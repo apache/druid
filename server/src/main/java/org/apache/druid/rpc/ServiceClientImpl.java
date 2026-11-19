@@ -156,7 +156,9 @@ public class ServiceClientImpl implements ServiceClient
               );
 
               connectExec.schedule(
-                  () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of()),
+                  RequestHeaders.wrap(
+                      () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of())
+                  ),
                   backoffMs,
                   TimeUnit.MILLISECONDS
               );
@@ -250,7 +252,9 @@ public class ServiceClientImpl implements ServiceClient
                       }
 
                       connectExec.schedule(
-                          () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of()),
+                          RequestHeaders.wrap(
+                              () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of())
+                          ),
                           backoffMs,
                           TimeUnit.MILLISECONDS
                       );
@@ -309,7 +313,9 @@ public class ServiceClientImpl implements ServiceClient
                     }
                   }
                   connectExec.schedule(
-                      () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of()),
+                      RequestHeaders.wrap(
+                          () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of())
+                      ),
                       backoffMs,
                       TimeUnit.MILLISECONDS
                   );
@@ -354,7 +360,9 @@ public class ServiceClientImpl implements ServiceClient
                         );
 
                         connectExec.schedule(
-                            () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of()),
+                            RequestHeaders.wrap(
+                                () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of())
+                            ),
                             backoffMs,
                             TimeUnit.MILLISECONDS
                         );
@@ -367,7 +375,9 @@ public class ServiceClientImpl implements ServiceClient
                       final ImmutableSet<String> newRedirectLocations =
                           ImmutableSet.<String>builder().addAll(redirectLocations).add(newUri).build();
                       connectExec.submit(
-                          () -> tryRequest(requestBuilder, handler, retVal, requestExec, attemptNumber, newRedirectLocations)
+                          RequestHeaders.wrap(
+                              () -> tryRequest(requestBuilder, handler, retVal, requestExec, attemptNumber, newRedirectLocations)
+                          )
                       );
                     }
                   } else {
@@ -384,7 +394,9 @@ public class ServiceClientImpl implements ServiceClient
                       );
 
                       connectExec.schedule(
-                          () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of()),
+                          RequestHeaders.wrap(
+                              () -> tryRequest(requestBuilder, handler, retVal, requestExec, nextAttemptNumber, ImmutableSet.of())
+                          ),
                           backoffMs,
                           TimeUnit.MILLISECONDS
                       );

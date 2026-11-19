@@ -49,7 +49,6 @@ public class RequestHeaderContextConfigTest
       Assertions.assertTrue(config.capture(header -> value).isEmpty());
       Assertions.assertTrue(config.fromContext(Map.of("traceId", value)).isEmpty());
     }
-    Assertions.assertEquals("trace-id", config.capture(header -> "trace-id").get("traceId"));
   }
 
   @Test

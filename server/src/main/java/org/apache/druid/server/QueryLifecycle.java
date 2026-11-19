@@ -264,8 +264,6 @@ public class QueryLifecycle
         queryContextKeysToAuthorize.add(key);
       }
     });
-    final Map<String, String> headers = requestHeaderConfig.fromContext(finalContext);
-    finalContext.putAll(requestHeaderConfig.capture(headers::get));
 
     this.baseQuery = baseQuery.withOverriddenContext(finalContext);
     this.toolChest = conglomerate.getToolChest(this.baseQuery);

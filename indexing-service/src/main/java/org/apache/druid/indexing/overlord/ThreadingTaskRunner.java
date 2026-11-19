@@ -169,7 +169,6 @@ public class ThreadingTaskRunner
                         public TaskStatus call()
                         {
                           try (RequestHeaders.Scope ignored = RequestHeaders.open(requestHeaderConfig, task.getContext())) {
-                            RequestHeaders.currentContext().forEach(task::addToContext);
                             return runWithHeaders();
                           }
                         }

@@ -29,6 +29,8 @@ import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.query.context.RequestHeaderContextConfig;
+import org.apache.druid.query.context.RequestHeaders;
 import org.apache.druid.rpc.ServiceLocation;
 import org.apache.druid.rpc.ServiceLocations;
 import org.hamcrest.CoreMatchers;
@@ -45,6 +47,8 @@ import org.mockito.quality.Strictness;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.STRICT_STUBS)
@@ -61,8 +65,9 @@ public class SpecificTaskServiceLocatorTest
   @Test
   public void test_locate_noLocationYet() throws Exception
   {
+    final SettableFuture<Map<String, TaskStatus>> statuses = SettableFuture.create();
     Mockito.when(overlordClient.taskStatuses(Collections.singleton(TASK_ID)))
-           .thenReturn(status(TaskState.RUNNING, TaskLocation.unknown()));
+           .thenReturn(statuses);
     final TaskStatusResponse response = new TaskStatusResponse(
         TASK_ID,
         new TaskStatusPlus(
@@ -80,12 +85,25 @@ public class SpecificTaskServiceLocatorTest
             null
         )
     );
+    final AtomicReference<Map<String, String>> fallbackHeaders = new AtomicReference<>();
     Mockito.when(overlordClient.taskStatus(TASK_ID))
-           .thenReturn(Futures.immediateFuture(response));
+           .thenAnswer(invocation -> {
+             fallbackHeaders.set(RequestHeaders.current());
+             return Futures.immediateFuture(response);
+           });
 
     final SpecificTaskServiceLocator locator = new SpecificTaskServiceLocator(TASK_ID, overlordClient);
-    final ListenableFuture<ServiceLocations> future = locator.locate();
-    Assertions.assertEquals(ServiceLocations.forLocations(Collections.emptySet()), future.get());
+    final RequestHeaderContextConfig config = new RequestHeaderContextConfig();
+    final ListenableFuture<ServiceLocations> future;
+    try (RequestHeaders.Scope ignored = RequestHeaders.open(config, Map.of("traceId", "origin"))) {
+      future = locator.locate();
+    }
+    try (RequestHeaders.Scope ignored = RequestHeaders.open(config, Map.of("traceId", "unrelated"))) {
+      statuses.set(Map.of(TASK_ID, TaskStatus.running(TASK_ID)));
+      Assertions.assertEquals(ServiceLocations.forLocations(Collections.emptySet()), future.get(10, TimeUnit.SECONDS));
+      Assertions.assertEquals(Map.of("X-Druid-Trace-Id", "unrelated"), RequestHeaders.current());
+    }
+    Assertions.assertEquals(Map.of("X-Druid-Trace-Id", "origin"), fallbackHeaders.get());
   }
 
   @Test

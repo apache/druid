@@ -57,8 +57,11 @@ import org.mockito.stubbing.OngoingStubbing;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -106,9 +109,15 @@ public class ServiceClientImplTest
   @ValueSource(booleans = {true, false})
   public void testHeadersSurviveDelayedDiscoveryAndRetries(final boolean traced) throws Exception
   {
+    exec.shutdownNow();
+    exec = new NoDelayScheduledExecutorService(Executors.newSingleThreadExecutor());
     final RequestBuilder builder = new RequestBuilder(HttpMethod.GET, "/trace");
     final SettableFuture<ServiceLocations> discovery = SettableFuture.create();
-    stubLocatorCall(discovery);
+    final List<Map<String, String>> discoveryHeaders = new CopyOnWriteArrayList<>();
+    Mockito.when(serviceLocator.locate()).thenAnswer(invocation -> {
+      discoveryHeaders.add(RequestHeaders.current());
+      return discovery;
+    });
     final AtomicInteger attempts = new AtomicInteger();
     Mockito.when(httpClient.go(
         ArgumentMatchers.any(Request.class),
@@ -132,6 +141,8 @@ public class ServiceClientImplTest
       Assertions.assertEquals("unrelated", RequestHeaders.current().get("X-Trace"));
     }
     Assertions.assertEquals(2, attempts.get());
+    final Map<String, String> expectedHeaders = traced ? Map.of("X-Trace", "origin") : Map.of();
+    Assertions.assertEquals(List.of(expectedHeaders, expectedHeaders), discoveryHeaders);
     Assertions.assertTrue(builder.build(SERVER1).getHeaders().isEmpty());
   }
 

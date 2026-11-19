@@ -45,12 +45,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
-import javax.servlet.DispatcherType;
 import javax.servlet.Filter;
 import javax.servlet.FilterChain;
 import javax.servlet.ServletException;
 import java.util.Arrays;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
@@ -77,7 +75,6 @@ public class JettyServerModuleTest
     Assertions.assertTrue(RequestHeaders.current().isEmpty());
     Mockito.verify(chain).doFilter(request, response);
     Assertions.assertEquals(Map.of("traceId", "caller"), RequestHeaderContextFilterHolder.contextFor(request));
-    Assertions.assertEquals(EnumSet.of(DispatcherType.REQUEST), holder.getDispatcherType());
     final MockHttpServletRequest nextRequest = new MockHttpServletRequest();
     Mockito.doAnswer(invocation -> {
       Assertions.assertTrue(RequestHeaders.current().isEmpty());

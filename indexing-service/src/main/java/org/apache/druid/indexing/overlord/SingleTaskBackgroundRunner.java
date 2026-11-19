@@ -273,7 +273,6 @@ public class SingleTaskBackgroundRunner implements TaskRunner, QuerySegmentWalke
   public ListenableFuture<TaskStatus> run(final Task task)
   {
     try (RequestHeaders.Scope ignored = RequestHeaders.open(requestHeaderConfig, task.getContext())) {
-      RequestHeaders.currentContext().forEach(task::addToContext);
       return runWithHeaders(task);
     }
   }
@@ -480,7 +479,6 @@ public class SingleTaskBackgroundRunner implements TaskRunner, QuerySegmentWalke
     public TaskStatus call()
     {
       try (RequestHeaders.Scope ignored = RequestHeaders.open(requestHeaderConfig, task.getContext())) {
-        RequestHeaders.currentContext().forEach(task::addToContext);
         return runWithHeaders();
       }
     }
