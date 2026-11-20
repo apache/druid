@@ -10,6 +10,8 @@ github:
     rebase: false
 
   pull_requests:
+    # Auto-merge waits for the required quality-gate check from the "Require CI" ruleset.
+    allow_auto_merge: true
     del_branch_on_merge: true
 
   rulesets:
