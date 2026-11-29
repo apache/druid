@@ -140,6 +140,8 @@ The bundled ZooKeeper client is now 3.9.7. It still works with ZooKeeper 3.5 and
 
 ZooKeeper 3.9 turns on FIPS mode by default (`zookeeper.fips-mode`). That disables SASL `DIGEST-MD5`. Clusters that log into ZooKeeper with a JAAS username and password need `-Dzookeeper.fips-mode=false` on Druid processes. Kerberos is unchanged. Druid's `druid.zk.service.user` digest ACL auth is a different mechanism and is unchanged.
 
+[#20977](https://github.com/apache/druid/pull/20977)
+
 ## 37.0.0
 
 ### Upgrade notes
