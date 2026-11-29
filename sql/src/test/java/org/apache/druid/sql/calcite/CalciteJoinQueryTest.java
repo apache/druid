@@ -127,6 +127,41 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
     return false;
   }
 
+  @MethodSource("provideQueryContexts")
+  @ParameterizedTest(name = "{0}")
+  public void testStackedLeftJoinBooleanFilter(final Map<String, Object> queryContext)
+  {
+    cannotVectorize();
+
+    final String withClause = "WITH "
+        + "t AS (SELECT * FROM (VALUES ('a', 'v1'), ('a', 'v1'), "
+        + "('a', 'v2'), ('a', 'v2'), ('b', 'v3')) AS x (k, v)), "
+        + "newest AS (SELECT * FROM (VALUES ('a', 'v2'), ('b', 'v3')) AS n (k, v)), "
+        + "extra AS (SELECT * FROM (VALUES ('a', 1), ('b', 2)) AS e (k, w)), "
+        + "flagged AS (SELECT t.k, t.v, n.v IS NOT NULL AS is_newest "
+        + "FROM t LEFT JOIN newest AS n ON t.k = n.k AND t.v = n.v), "
+        + "stacked AS (SELECT f.k, f.v, f.is_newest, e.w "
+        + "FROM flagged AS f LEFT JOIN extra AS e ON f.k = e.k) ";
+
+    // The extra join neither removes nor duplicates rows, so both queries must return the same count.
+    for (final String relation : ImmutableList.of("flagged", "stacked")) {
+      testBuilder()
+          .sql(withClause + "SELECT COUNT(*) FROM " + relation + " WHERE is_newest")
+          .queryContext(queryContext)
+          .expectedResults(ImmutableList.of(new Object[]{3L}))
+          .run();
+    }
+
+    testBuilder()
+        .sql(withClause + "SELECT COUNT(*) FROM stacked WHERE is_newest")
+        .queryContext(QueryContexts.override(
+            queryContext,
+            ImmutableMap.of(QueryContextParameters.ENABLE_JOIN_FILTER_PUSH_DOWN.getName(), false)
+        ))
+        .expectedResults(ImmutableList.of(new Object[]{3L}))
+        .run();
+  }
+
   @Test
   public void testInnerJoinWithLimitAndAlias()
   {
