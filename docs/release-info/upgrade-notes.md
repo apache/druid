@@ -134,6 +134,12 @@ The MariaDB JDBC connector has been upgraded from 2.7.3 to 3.5.10, which has the
 
 [#20036](https://github.com/apache/druid/pull/20036)
 
+#### ZooKeeper client 3.9
+
+The bundled ZooKeeper client is now 3.9.7. It still works with ZooKeeper 3.5 and later servers, so the ensemble does not have to move to 3.9.
+
+ZooKeeper 3.9 turns on FIPS mode by default (`zookeeper.fips-mode`). That disables SASL `DIGEST-MD5`. Clusters that log into ZooKeeper with a JAAS username and password need `-Dzookeeper.fips-mode=false` on Druid processes. Kerberos is unchanged. Druid's `druid.zk.service.user` digest ACL auth is a different mechanism and is unchanged.
+
 ## 37.0.0
 
 ### Upgrade notes
