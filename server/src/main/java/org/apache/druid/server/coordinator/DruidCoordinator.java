@@ -684,12 +684,35 @@ public class DruidCoordinator
     }
   }
 
+  public boolean isAtLeastOneReplicaExistsForHistorical(String historicalHostAndPort)
+  {
+    final SegmentReplicationStatus replicationStatus = segmentReplicationStatus;
+    if (replicationStatus == null) {
+      return false;
+    }
+
+    final DruidServer historical = serverInventoryView.getInventoryValue(historicalHostAndPort);
+    if (historical == null) {
+      return false;
+    }
+
+    for (DataSegment segment : historical.iterateAllSegments()) {
+      final SegmentReplicaCount replicaCount = replicationStatus.getReplicaCountsInCluster(segment.getId());
+      if (replicaCount == null || replicaCount.loadedNotDropping() < 2) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   /**
    * Used by {@link CoordinatorDutyGroup} to check leadership and emit stats.
    */
   public interface DutyGroupHelper
   {
     boolean isLeader();
+
     void emitStat(CoordinatorStat stat, RowKey rowKey, long value);
   }
 

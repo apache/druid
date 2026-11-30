@@ -25,6 +25,7 @@ import com.google.common.collect.Maps;
 import com.google.inject.Inject;
 import com.sun.jersey.spi.container.ResourceFilters;
 import org.apache.druid.server.coordinator.DruidCoordinator;
+import org.apache.druid.server.http.security.DatasourceResourceFilter;
 import org.apache.druid.server.http.security.StateResourceFilter;
 import org.apache.druid.timeline.DataSegment;
 
@@ -157,5 +158,16 @@ public class CoordinatorResource
   public Response getStatusOfDuties()
   {
     return Response.ok(new CoordinatorDutyStatus(coordinator.getStatusOfDuties())).build();
+  }
+
+  @GET
+  @Path("/isAtLeastOneReplicaExistsForHistorical")
+  @ResourceFilters(StateResourceFilter.class)
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response isAtLeastOneReplicaExistsForHistorical(
+      @QueryParam("historicalHostAndPort") String historicalHostAndPort
+  )
+  {
+    return Response.ok(coordinator.isAtLeastOneReplicaExistsForHistorical(historicalHostAndPort)).build();
   }
 }

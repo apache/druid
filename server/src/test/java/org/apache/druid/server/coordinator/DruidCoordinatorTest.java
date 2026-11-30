@@ -845,6 +845,136 @@ public class DruidCoordinatorTest
   }
 
   @Test
+  public void testIsAtLeastOneReplicaExistsForHistorical_beforeFirstRun_returnsFalse()
+  {
+    EasyMock.replay(serverInventoryView);
+
+    Assertions.assertFalse(coordinator.isAtLeastOneReplicaExistsForHistorical("historical1:8083"));
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testIsAtLeastOneReplicaExistsForHistorical_allSegmentsHaveAnotherReplica_returnsTrue() throws Exception
+  {
+    final DruidServer historical1 = createHistorical("historical1:8083");
+    final DruidServer historical2 = createHistorical("historical2:8083");
+    startCoordinatorWithHistoricals(2, 3, historical1, historical2);
+
+    try {
+      Assertions.assertEquals(3, historical1.getTotalSegments());
+      Assertions.assertEquals(3, historical2.getTotalSegments());
+      Assertions.assertTrue(coordinator.isAtLeastOneReplicaExistsForHistorical("historical1:8083"));
+      Assertions.assertTrue(coordinator.isAtLeastOneReplicaExistsForHistorical("historical2:8083"));
+    }
+    finally {
+      coordinator.stop();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testIsAtLeastOneReplicaExistsForHistorical_onlyReplicaOnHistorical_returnsFalse() throws Exception
+  {
+    final DruidServer historical1 = createHistorical("historical1:8083");
+    startCoordinatorWithHistoricals(1, 2, historical1);
+
+    try {
+      Assertions.assertEquals(2, historical1.getTotalSegments());
+      Assertions.assertFalse(coordinator.isAtLeastOneReplicaExistsForHistorical("historical1:8083"));
+    }
+    finally {
+      coordinator.stop();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testIsAtLeastOneReplicaExistsForHistorical_historicalWithNoSegments_returnsTrue() throws Exception
+  {
+    final DruidServer historical1 = createHistorical("historical1:8083");
+    startCoordinatorWithHistoricals(1, 0, historical1);
+
+    try {
+      Assertions.assertEquals(0, historical1.getTotalSegments());
+      Assertions.assertTrue(coordinator.isAtLeastOneReplicaExistsForHistorical("historical1:8083"));
+    }
+    finally {
+      coordinator.stop();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testIsAtLeastOneReplicaExistsForHistorical_unknownHistorical_returnsFalse() throws Exception
+  {
+    startCoordinatorWithHistoricals(1, 1, createHistorical("historical1:8083"));
+
+    try {
+      Assertions.assertFalse(coordinator.isAtLeastOneReplicaExistsForHistorical("unknown:8083"));
+    }
+    finally {
+      coordinator.stop();
+    }
+  }
+
+  private static DruidServer createHistorical(String hostAndPort)
+  {
+    return new DruidServer(hostAndPort, hostAndPort, null, 100L, null, ServerType.HISTORICAL, "hot", 0);
+  }
+
+  /**
+   * Starts the coordinator with one datasource of {@code numSegments} segments and a load rule of
+   * {@code requiredReplicas} replicas in the tier of the given historicals. Waits for two coordinator runs.
+   * The peons load each segment immediately, so the second run sees all the loaded replicas.
+   */
+  private void startCoordinatorWithHistoricals(
+      int requiredReplicas,
+      int numSegments,
+      DruidServer... historicals
+  ) throws InterruptedException
+  {
+    EasyMock.expect(metadataRuleManager.getRulesSnapshot())
+            .andReturn(clusterDefaultRules(new ForeverLoadRule(ImmutableMap.of("hot", requiredReplicas), null)))
+            .anyTimes();
+    EasyMock.replay(metadataRuleManager);
+
+    final DruidDataSource dataSource = new DruidDataSource("ds", Collections.emptyMap());
+    for (int i = 0; i < numSegments; i++) {
+      dataSource.addSegment(
+          DataSegment.builder(SegmentId.of("ds", Intervals.of("2010-01-%02d/P1D", i + 1), "v1", 0))
+                     .binaryVersion(0x9)
+                     .size(0)
+                     .build()
+      );
+    }
+    setupSegmentsMetadataMock(dataSource);
+
+    final ImmutableMap.Builder<String, LoadQueuePeon> peons = ImmutableMap.builder();
+    for (DruidServer historical : historicals) {
+      peons.put(historical.getName(), createImmediateLoadPeonFor(historical));
+    }
+    setupPeons(peons.build());
+
+    EasyMock.expect(serverInventoryView.getInventory()).andReturn(List.of(historicals)).anyTimes();
+    EasyMock.expect(serverInventoryView.getInventoryValue(EasyMock.anyString())).andAnswer(
+        () -> {
+          final String serverKey = EasyMock.getCurrentArgument(0);
+          for (DruidServer historical : historicals) {
+            if (historical.getName().equals(serverKey)) {
+              return historical;
+            }
+          }
+          return null;
+        }
+    ).anyTimes();
+    EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
+    EasyMock.replay(serverInventoryView, loadQueueTaskMaster);
+
+    coordinator.start();
+    serviceEmitter.coordinatorRunLatch.await();
+  }
+
+  @Test
   public void testSimulateRunWithEmptyDatasourceCompactionConfigs()
   {
     DataSourcesSnapshot dataSourcesSnapshot = DataSourcesSnapshot.fromUsedSegments(Collections.emptyList());

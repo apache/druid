@@ -64,6 +64,22 @@ public class CoordinatorResourceTest
   }
 
   @Test
+  public void testIsAtLeastOneReplicaExistsForHistorical()
+  {
+    EasyMock.expect(mock.isAtLeastOneReplicaExistsForHistorical("historical1:8083")).andReturn(true).once();
+    EasyMock.expect(mock.isAtLeastOneReplicaExistsForHistorical("historical2:8083")).andReturn(false).once();
+    EasyMock.replay(mock);
+
+    final Response response1 = new CoordinatorResource(mock).isAtLeastOneReplicaExistsForHistorical("historical1:8083");
+    Assertions.assertEquals(true, response1.getEntity());
+    Assertions.assertEquals(200, response1.getStatus());
+
+    final Response response2 = new CoordinatorResource(mock).isAtLeastOneReplicaExistsForHistorical("historical2:8083");
+    Assertions.assertEquals(false, response2.getEntity());
+    Assertions.assertEquals(200, response2.getStatus());
+  }
+
+  @Test
   public void testIsLeader()
   {
     EasyMock.expect(mock.isLeader()).andReturn(true).once();
