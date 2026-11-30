@@ -24,6 +24,8 @@ import org.apache.druid.query.context.QueryContextParameterValidator;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Map;
 
@@ -40,11 +42,10 @@ public class QueryContextDurationTest
   }
 
   @Test
-  public void testSubMillisecondTimeoutRoundsUp()
+  public void testSubMillisecondTimeoutIsRejected()
   {
-    final QueryContext context = QueryContext.of(Map.of("timeout", "250us"));
-    Assertions.assertEquals(1L, context.getTimeout(0L));
-    Assertions.assertEquals(1L, context.asMap().get("timeout"));
+    final QueryContext context = QueryContext.of(Map.of("timeout", "PT0.000001S"));
+    Assertions.assertThrows(BadQueryContextException.class, () -> context.getTimeout(0L));
   }
 
   @Test
@@ -67,7 +68,7 @@ public class QueryContextDurationTest
   @Test
   public void testLegacyLargeTimeoutRemainsAccepted()
   {
-    for (Object value : new Object[]{Long.MAX_VALUE, String.valueOf(Long.MAX_VALUE)}) {
+    for (Object value : new Object[]{Long.MAX_VALUE, String.valueOf(Long.MAX_VALUE), Long.MAX_VALUE + "ms"}) {
       Assertions.assertEquals(Long.MAX_VALUE, QueryContext.of(Map.of("timeout", value)).getTimeout(0L));
     }
   }
@@ -75,7 +76,7 @@ public class QueryContextDurationTest
   @Test
   public void testInvalidDurationsAreRejected()
   {
-    for (String value : new String[]{"-5s", "1.5h", "P1M", "30S", "9999999999d"}) {
+    for (String value : new String[]{"-5s", "1.5h", "P1M", "30S", "250us", "1ns", "9223372036854775808ms"}) {
       final QueryContext context = QueryContext.of(Map.of("timeout", value));
       Assertions.assertThrows(BadQueryContextException.class, () -> context.getTimeout(0L), value);
     }
@@ -99,20 +100,36 @@ public class QueryContextDurationTest
     Assertions.assertThrows(BadQueryContextException.class, () -> context.getTimeout(0L));
   }
 
+  @ParameterizedTest
+  @CsvSource({
+      "5m, 300000",
+      "5M, 5000000",
+      "10K, 10000",
+      "256MiB, 268435456",
+      "30000.0, 30000",
+      "3e4, 30000"
+  })
+  public void testDurationAndLegacyNumericRepresentations(String value, long expectedMillis)
+  {
+    final QueryContext context = QueryContext.of(Map.of("timeout", value));
+    Assertions.assertEquals(expectedMillis, context.getTimeout(0L));
+    Assertions.assertEquals(expectedMillis, context.asMap().get("timeout"));
+  }
+
   @Test
   public void testMinuteDurationOverflowBoundary()
   {
     Assertions.assertEquals(
-        9_223_372_020_000L,
+        9_223_372_036_854_720_000L,
         QueryContext.of(
-            Map.of("timeout", "153722867m")
+            Map.of("timeout", "153722867280912m")
         ).getTimeout(0L)
     );
 
     Assertions.assertThrows(
         BadQueryContextException.class,
         () -> QueryContext.of(
-            Map.of("timeout", "153722868m")
+            Map.of("timeout", "153722867280913m")
         ).getTimeout(0L)
     );
   }

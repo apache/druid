@@ -42,8 +42,8 @@ public class HumanReadableDurationTest
       "5m, 300000",
       "2h, 7200000",
       "7d, 604800000",
-      "250us, 1",
-      "1500000ns, 2",
+      "9223372036854775807, 9223372036854775807",
+      "9999999999d, 863999999913600000",
       "'  2h  ', 7200000",
       "PT30S, 30000",
       "PT1.5S, 1500",
@@ -51,7 +51,7 @@ public class HumanReadableDurationTest
   })
   public void testValidDurations(String text, long expectedMillis)
   {
-    Assertions.assertEquals(expectedMillis, HumanReadableDuration.parse(text).getMillis());
+    Assertions.assertEquals(expectedMillis, HumanReadableDuration.parse(text).getDuration().toMillis());
   }
 
   @ParameterizedTest
@@ -71,10 +71,14 @@ public class HumanReadableDurationTest
       "1w",
       "P1M",
       "P1Y",
-      "9999999999d", // Duration exceeds the nanosecond-backed long range.
+      "106751991168d", // Exceeds Long.MAX_VALUE milliseconds.
       "s",
       "-1",
-      "9223372036854775807" // Milliseconds overflow when converted to nanoseconds.
+      "250us",
+      "1ns",
+      "PT0.000001S",
+      "PT0.0015S",
+      "9223372036854775808"
   })
   public void testInvalidDurations(String text)
   {
@@ -90,33 +94,38 @@ public class HumanReadableDurationTest
   @Test
   public void testIsoWeekDurationCompatibility()
   {
-    Assertions.assertEquals(0L, HumanReadableDuration.parse("P0W").getMillis());
-    Assertions.assertEquals(604_800_000L, HumanReadableDuration.parse("P1W").getMillis());
-    Assertions.assertEquals(1_209_600_000L, HumanReadableDuration.parse("P2W").getMillis());
-    Assertions.assertEquals(777_600_000L, HumanReadableDuration.parse("P1W2D").getMillis());
-    Assertions.assertEquals(615_600_000L, HumanReadableDuration.parse("P1WT3H").getMillis());
-    Assertions.assertEquals(788_400_000L, HumanReadableDuration.parse("P1W2DT3H").getMillis());
+    Assertions.assertEquals(0L, HumanReadableDuration.parse("P0W").getDuration().toMillis());
+    Assertions.assertEquals(604_800_000L, HumanReadableDuration.parse("P1W").getDuration().toMillis());
+    Assertions.assertEquals(1_209_600_000L, HumanReadableDuration.parse("P2W").getDuration().toMillis());
+    Assertions.assertEquals(777_600_000L, HumanReadableDuration.parse("P1W2D").getDuration().toMillis());
+    Assertions.assertEquals(615_600_000L, HumanReadableDuration.parse("P1WT3H").getDuration().toMillis());
+    Assertions.assertEquals(788_400_000L, HumanReadableDuration.parse("P1W2DT3H").getDuration().toMillis());
 
     // Negative ISO week values are not supported.
     Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse("P-1W"));
-    // Twenty thousand weeks exceed the nanosecond-backed long range.
-    Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse("P20000W"));
+    Assertions.assertEquals(
+        Duration.ofDays(140_000),
+        HumanReadableDuration.parse("P20000W").getDuration()
+    );
   }
+
   @Test
-  public void testNanosecondPrecisionAndCeiling()
+  public void testDurationAccessor()
   {
-    Assertions.assertEquals(1, HumanReadableDuration.ofNanos(1).getMillis());
-    Assertions.assertEquals(1, HumanReadableDuration.ofNanos(1_000_000).getMillis());
-    Assertions.assertEquals(2, HumanReadableDuration.ofNanos(1_000_001).getMillis());
-    Assertions.assertEquals(Duration.ofNanos(250_000), HumanReadableDuration.parse("250us").toDuration());
+    final HumanReadableDuration value = HumanReadableDuration.parse("500ms");
+    Assertions.assertEquals(Duration.ofMillis(500), value.getDuration());
+    Assertions.assertSame(value.getDuration(), value.getDuration());
   }
 
   @Test
   public void testOverflowAndNegativeValues()
   {
-    Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.ofMillis(Long.MAX_VALUE));
+    Assertions.assertEquals(
+        Long.MAX_VALUE,
+        HumanReadableDuration.ofMillis(Long.MAX_VALUE).getDuration().toMillis()
+    );
     Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.ofMillis(-1));
-    Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.ofNanos(-1));
+    Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse("9223372036854775808ms"));
   }
 
   @Test
@@ -137,30 +146,35 @@ public class HumanReadableDurationTest
     Assertions.assertEquals(expected, MAPPER.readValue("30000", HumanReadableDuration.class));
     Assertions.assertEquals(expected, MAPPER.readValue("\"30000\"", HumanReadableDuration.class));
     Assertions.assertEquals(expected, MAPPER.readValue("\"PT30S\"", HumanReadableDuration.class));
+    Assertions.assertEquals(
+        HumanReadableDuration.ofMillis(Long.MAX_VALUE),
+        MAPPER.readValue(String.valueOf(Long.MAX_VALUE), HumanReadableDuration.class)
+    );
   }
 
   @ParameterizedTest
   @CsvSource({
-      "1ns, 1",
-      "1us, 1000",
-      "1ms, 1000000",
-      "1s, 1000000000",
-      "1m, 60000000000",
-      "1h, 3600000000000",
-      "1d, 86400000000000"
+      "1ms, 1",
+      "1s, 1000",
+      "1m, 60000",
+      "1h, 3600000",
+      "1d, 86400000"
   })
-  public void testJsonDeserializationUnitSuffixes(String value, long expectedNanos)
+  public void testJsonDeserializationUnitSuffixes(String value, long expectedMillis)
       throws JsonProcessingException
   {
     final String json = MAPPER.writeValueAsString(value);
-    Assertions.assertEquals(expectedNanos, MAPPER.readValue(json, HumanReadableDuration.class).getNanos());
+    Assertions.assertEquals(expectedMillis, MAPPER.readValue(json, HumanReadableDuration.class).getDuration().toMillis());
   }
 
   @Test
   public void testJsonSerialization() throws JsonProcessingException
   {
     Assertions.assertEquals("30000", MAPPER.writeValueAsString(HumanReadableDuration.parse("30s")));
-    Assertions.assertEquals("\"250us\"", MAPPER.writeValueAsString(HumanReadableDuration.parse("250us")));
+    Assertions.assertEquals(
+        String.valueOf(Long.MAX_VALUE),
+        MAPPER.writeValueAsString(HumanReadableDuration.ofMillis(Long.MAX_VALUE))
+    );
   }
 
   @Test

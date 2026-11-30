@@ -35,11 +35,7 @@ public class HumanReadableDurationSerializer extends JsonSerializer<HumanReadabl
       SerializerProvider provider
   ) throws IOException
   {
-    if (value.getNanos() % 1_000_000L == 0) {
-      generator.writeNumber(value.getMillis());
-    } else {
-      generator.writeString(value.toString());
-    }
+    generator.writeNumber(value.getDuration().toMillis());
   }
 
   @Override

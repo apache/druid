@@ -20,11 +20,12 @@
 package org.apache.druid.guice.http;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.HumanReadableDuration;
-import org.apache.druid.java.util.common.HumanReadableDurationMillisDeserializer;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.utils.JvmUtils;
@@ -78,9 +79,9 @@ public class DruidHttpClientConfig
   private ResourcePool.Implementation poolImplementation = ResourcePool.Implementation.RETAINING;
 
   @JsonProperty
-  @JsonDeserialize(using = HumanReadableDurationMillisDeserializer.class)
-  @Min(0)
-  private long clientConnectTimeout = 500;
+  @JsonSetter(nulls = Nulls.AS_EMPTY)
+  @NotNull
+  private HumanReadableDuration clientConnectTimeout = HumanReadableDuration.ofMillis(500);
 
   /**
    * Connect timeout for the HTTP client used for direct RPC between Druid services (broker → historical
@@ -106,7 +107,7 @@ public class DruidHttpClientConfig
 
   public Duration getReadTimeout()
   {
-    return readTimeout == null ? null : new Duration(readTimeout.getMillis());
+    return readTimeout == null ? null : new Duration(readTimeout.getDuration().toMillis());
   }
 
   public int getNumMaxThreads()
@@ -132,7 +133,7 @@ public class DruidHttpClientConfig
   public Duration getUnusedConnectionTimeout()
   {
     if (unusedConnectionTimeout != null && readTimeout != null
-        && unusedConnectionTimeout.getMillis() >= readTimeout.getMillis()) {
+        && unusedConnectionTimeout.getDuration().compareTo(readTimeout.getDuration()) >= 0) {
       LOG.warn(
           "Ohh no! UnusedConnectionTimeout[%s] is longer than readTimeout[%s], please correct"
           + " the configuration, this might not be supported in future.",
@@ -140,7 +141,7 @@ public class DruidHttpClientConfig
           readTimeout
       );
     }
-    return unusedConnectionTimeout == null ? null : new Duration(unusedConnectionTimeout.getMillis());
+    return unusedConnectionTimeout == null ? null : new Duration(unusedConnectionTimeout.getDuration().toMillis());
   }
 
   public long getMaxQueuedBytes()
@@ -163,12 +164,12 @@ public class DruidHttpClientConfig
 
   public long getClientConnectTimeout()
   {
-    return clientConnectTimeout;
+    return clientConnectTimeout.getDuration().toMillis();
   }
 
   public Duration getConnectTimeout()
   {
-    return connectTimeout == null ? null : new Duration(connectTimeout.getMillis());
+    return connectTimeout == null ? null : new Duration(connectTimeout.getDuration().toMillis());
   }
 
   public String getAllocator()

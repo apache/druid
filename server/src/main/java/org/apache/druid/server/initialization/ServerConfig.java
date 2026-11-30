@@ -20,6 +20,8 @@
 package org.apache.druid.server.initialization;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -37,7 +39,7 @@ import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.HumanReadableBytesRange;
-import org.apache.druid.java.util.common.HumanReadableDurationMillisDeserializer;
+import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.server.SubqueryGuardrailHelper;
 import org.apache.druid.utils.JvmUtils;
 import org.eclipse.jetty.http.UriCompliance;
@@ -48,7 +50,6 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
-import java.util.concurrent.TimeUnit;
 import java.util.zip.Deflater;
 
 /**
@@ -159,12 +160,12 @@ public class ServerConfig
     this.queueSize = queueSize;
     this.enableRequestLimit = enableRequestLimit;
     this.maxIdleTime = maxIdleTime;
-    this.defaultQueryTimeout = defaultQueryTimeout;
+    this.defaultQueryTimeout = HumanReadableDuration.ofMillis(defaultQueryTimeout);
     this.maxScatterGatherBytes = HumanReadableBytes.valueOf(maxScatterGatherBytes);
     this.maxSubqueryRows = maxSubqueryRows;
     this.maxSubqueryBytes = maxSubqueryBytes;
     this.useNestedForUnknownTypeInSubquery = useNestedForUnknownTypeInSubquery;
-    this.maxQueryTimeout = maxQueryTimeout;
+    this.maxQueryTimeout = HumanReadableDuration.ofMillis(maxQueryTimeout);
     this.maxRequestHeaderSize = maxRequestHeaderSize;
     this.gracefulShutdownTimeout = gracefulShutdownTimeout;
     this.unannouncePropagationDelay = unannouncePropagationDelay;
@@ -216,9 +217,9 @@ public class ServerConfig
   private Period maxIdleTime = new Period("PT5m");
 
   @JsonProperty
-  @JsonDeserialize(using = HumanReadableDurationMillisDeserializer.class)
-  @Min(0)
-  private long defaultQueryTimeout = TimeUnit.MINUTES.toMillis(5);
+  @JsonSetter(nulls = Nulls.AS_EMPTY)
+  @NotNull
+  private HumanReadableDuration defaultQueryTimeout = HumanReadableDuration.parse("5m");
 
   @JsonProperty
   @NotNull
@@ -236,9 +237,9 @@ public class ServerConfig
   private boolean useNestedForUnknownTypeInSubquery = false;
 
   @JsonProperty
-  @JsonDeserialize(using = HumanReadableDurationMillisDeserializer.class)
-  @Min(1)
-  private long maxQueryTimeout = Long.MAX_VALUE;
+  @JsonSetter(nulls = Nulls.AS_EMPTY)
+  @NotNull
+  private HumanReadableDuration maxQueryTimeout = HumanReadableDuration.ofMillis(Long.MAX_VALUE);
 
   @JsonProperty
   private int maxRequestHeaderSize = 8 * 1024;
@@ -329,7 +330,7 @@ public class ServerConfig
 
   public long getDefaultQueryTimeout()
   {
-    return defaultQueryTimeout;
+    return defaultQueryTimeout.getDuration().toMillis();
   }
 
   public long getMaxScatterGatherBytes()
@@ -352,9 +353,10 @@ public class ServerConfig
     return useNestedForUnknownTypeInSubquery;
   }
 
+  @Min(1)
   public long getMaxQueryTimeout()
   {
-    return maxQueryTimeout;
+    return maxQueryTimeout.getDuration().toMillis();
   }
 
   public int getMaxRequestHeaderSize()
@@ -398,12 +400,12 @@ public class ServerConfig
         queueSize,
         enableRequestLimit,
         maxIdleTime,
-        defaultQueryTimeout,
+        getDefaultQueryTimeout(),
         maxScatterGatherBytes.getBytes(),
         maxSubqueryRows,
         maxSubqueryBytes,
         useNestedForUnknownTypeInSubquery,
-        maxQueryTimeout,
+        getMaxQueryTimeout(),
         maxRequestHeaderSize,
         newGracefulShutdownTimeout,
         newUnannouncePropagationDelay,
@@ -502,11 +504,11 @@ public class ServerConfig
     return numThreads == that.numThreads &&
            queueSize == that.queueSize &&
            enableRequestLimit == that.enableRequestLimit &&
-           defaultQueryTimeout == that.defaultQueryTimeout &&
+           Objects.equals(defaultQueryTimeout, that.defaultQueryTimeout) &&
            maxSubqueryRows == that.maxSubqueryRows &&
            Objects.equals(maxSubqueryBytes, that.maxSubqueryBytes) &&
            useNestedForUnknownTypeInSubquery == that.useNestedForUnknownTypeInSubquery &&
-           maxQueryTimeout == that.maxQueryTimeout &&
+           Objects.equals(maxQueryTimeout, that.maxQueryTimeout) &&
            maxRequestHeaderSize == that.maxRequestHeaderSize &&
            inflateBufferSize == that.inflateBufferSize &&
            compressionLevel == that.compressionLevel &&

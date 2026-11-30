@@ -86,8 +86,8 @@ import java.util.regex.Pattern;
  */
 public final class QueryContextParameters
 {
-  private static final Pattern SUFFIXED_DURATION_PATTERN =
-      Pattern.compile("[0-9]+(?:ns|us|ms|s|m|h|d)");
+  private static final Pattern DURATION_PATTERN =
+      Pattern.compile("[0-9]+(?:ms|s|m|h|d)?");
 
 
   // region General query parameters
@@ -144,7 +144,7 @@ public final class QueryContextParameters
           """
           Query timeout in milliseconds, beyond which unfinished queries will be cancelled.
           Accepts an integer number of milliseconds, a suffixed duration such as `30s`, or a fixed-length
-          ISO-8601 duration such as `PT30S`. Sub-millisecond durations round up to the next millisecond.
+          ISO-8601 duration such as `PT30S`. Durations must have whole-millisecond precision.
           0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`).
           To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).
           """
@@ -2667,18 +2667,19 @@ public final class QueryContextParameters
         Long.class,
         value -> {
           if (value instanceof String text) {
-            try {
-              return HumanReadableDuration.parse(text).getMillis();
-            }
-            catch (IAE e) {
-              // Do not reinterpret an overflowing duration as a legacy numeric multiplier.
-              if (SUFFIXED_DURATION_PATTERN.matcher(text.trim()).matches()) {
+            final String trimmed = text.trim();
+            // Recognized duration syntax takes precedence over legacy numeric multipliers.
+            if (trimmed.startsWith("P") || DURATION_PATTERN.matcher(trimmed).matches()) {
+              try {
+                return HumanReadableDuration.parse(trimmed).getDuration().toMillis();
+              }
+              catch (IAE e) {
                 throw invalidValueException(name, "a valid duration within the supported range", value);
               }
-              // Preserve legacy numeric Long values that cannot fit in a nanosecond-backed duration.
-              return QueryContexts.getAsLong(name, value);
             }
           }
+
+          // Preserve non-conflicting legacy numeric representations.
           return QueryContexts.getAsLong(name, value);
         }
     );

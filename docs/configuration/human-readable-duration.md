@@ -45,8 +45,6 @@ druid.server.http.defaultQueryTimeout=30000
 
 | Suffix | Unit |
 |---|---|
-| `ns` | Nanoseconds |
-| `us` | Microseconds |
 | `ms` | Milliseconds |
 | `s` | Seconds |
 | `m` | Minutes |
@@ -73,16 +71,23 @@ ISO weeks represent fixed seven-day intervals. Calendar-based periods containing
 
 ## Precision and compatibility
 
-Human-readable durations support nanosecond resolution. When a supported timeout setting requires milliseconds, positive sub-millisecond values are rounded up to the next millisecond.
+Human-readable durations support millisecond precision. The smallest
+supported unit is one millisecond (`ms`).
 
-For example:
+Fixed-length ISO-8601 durations may contain fractional seconds when
+they represent a whole number of milliseconds. For example, `PT1.5S`
+and `PT0.001S` are supported, while `PT0.000001S` is not.
 
-```properties
-druid.global.http.clientConnectTimeout=250us
-```
+Negative durations, fractional-millisecond durations, and durations
+exceeding `Long.MAX_VALUE` milliseconds are rejected.
 
-This configuration produces a timeout of one millisecond.
+Existing numeric millisecond values remain supported across the full
+non-negative long range, subject to individual timeout validation
+constraints.
 
-The duration parser rejects negative values and durations exceeding its nanosecond-backed long range.
+For the query context `timeout` parameter, human-readable duration
+syntax takes precedence over legacy numeric multiplier syntax.
+For example, `5m` represents five minutes, while `5M` retains its
+legacy numeric interpretation of 5,000,000 milliseconds.
 
-Existing millisecond-backed settings retain their documented legacy numeric behavior. In particular, `clientConnectTimeout`, `defaultQueryTimeout`, and `maxQueryTimeout` preserve their full non-negative long millisecond range for numeric values, including `Long.MAX_VALUE`, where permitted by validation.
+Timeout values are serialized as numeric milliseconds.

@@ -127,14 +127,26 @@ public class ServerConfigTest
   }
 
   @Test
-  public void testQueryTimeoutSubMillisecondValuesRoundUp()
+  public void testSubMillisecondQueryTimeoutsAreRejected()
   {
     final Properties properties = new Properties();
     properties.setProperty("druid.server.http.defaultQueryTimeout", "250us");
+    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
+
+    properties.clear();
     properties.setProperty("druid.server.http.maxQueryTimeout", "PT0.000001S");
+    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
+  }
+
+  @Test
+  public void testMinimumQueryTimeoutValues()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.server.http.defaultQueryTimeout", "0");
+    properties.setProperty("druid.server.http.maxQueryTimeout", "1ms");
 
     final ServerConfig config = fromProperties(properties);
-    Assertions.assertEquals(1L, config.getDefaultQueryTimeout());
+    Assertions.assertEquals(0L, config.getDefaultQueryTimeout());
     Assertions.assertEquals(1L, config.getMaxQueryTimeout());
   }
 
@@ -155,7 +167,7 @@ public class ServerConfigTest
   @Test
   public void testInvalidQueryTimeoutPropertiesAreRejected()
   {
-    for (String invalid : new String[]{"-5s", "1.5h", "P1M", "30S", "9999999999d"}) {
+    for (String invalid : new String[]{"-5s", "1.5h", "P1M", "30S", "106751991168d"}) {
       final Properties properties = new Properties();
       properties.setProperty("druid.server.http.defaultQueryTimeout", invalid);
       Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties), invalid);
@@ -164,6 +176,28 @@ public class ServerConfigTest
     final Properties properties = new Properties();
     properties.setProperty("druid.server.http.maxQueryTimeout", "0");
     Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
+  }
+
+  @Test
+  public void testExplicitNullQueryTimeoutsPreservePrimitiveBehavior() throws Exception
+  {
+    final ServerConfig config = OBJECT_MAPPER.readValue(
+        "{\"defaultQueryTimeout\":null,\"maxQueryTimeout\":null}",
+        ServerConfig.class
+    );
+
+    Assertions.assertEquals(0L, config.getDefaultQueryTimeout());
+    Assertions.assertEquals(0L, config.getMaxQueryTimeout());
+
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final var violations = factory.getValidator().validate(config);
+
+      Assertions.assertEquals(1, violations.size());
+      Assertions.assertEquals(
+          "maxQueryTimeout",
+          violations.iterator().next().getPropertyPath().toString()
+      );
+    }
   }
 
   private static ServerConfig fromProperties(Properties properties)

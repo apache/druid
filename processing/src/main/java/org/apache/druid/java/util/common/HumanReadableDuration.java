@@ -28,46 +28,45 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Non-negative, fixed-length duration with nanosecond resolution.
- * Bare values use the legacy unit, milliseconds by default.
+ * Non-negative, fixed-length duration with millisecond precision.
+ * Bare numeric values represent milliseconds.
  */
 @JsonDeserialize(using = HumanReadableDurationDeserializer.class)
 @JsonSerialize(using = HumanReadableDurationSerializer.class)
 public final class HumanReadableDuration
 {
-  private static final long NANOS_PER_MILLI = 1_000_000L;
-  private static final Pattern BARE_NUMBER = Pattern.compile("[0-9]+");
-  private static final Pattern SUFFIXED_NUMBER = Pattern.compile("([0-9]+)(ns|us|ms|s|m|h|d)");
-  private static final Pattern ISO_WEEK_DURATION = Pattern.compile("P([0-9]+)W(?:([0-9]+)D)?(T.*)?");
+  private static final Pattern DURATION_PATTERN =
+      Pattern.compile("([0-9]+)(ms|s|m|h|d)?");
 
-  public static final HumanReadableDuration ZERO = new HumanReadableDuration(0L);
+  private static final Pattern ISO_WEEK_DURATION =
+      Pattern.compile("P([0-9]+)W(?:([0-9]+)D)?(T.*)?");
 
-  private final long nanos;
+  private static final Duration MAX_DURATION = Duration.ofMillis(Long.MAX_VALUE);
 
-  private HumanReadableDuration(long nanos)
+  public static final HumanReadableDuration ZERO = new HumanReadableDuration(Duration.ZERO);
+
+  private final Duration duration;
+
+  private HumanReadableDuration(Duration duration)
   {
-    this.nanos = nanos;
-  }
-
-  public static HumanReadableDuration ofNanos(long nanos)
-  {
-    if (nanos < 0) {
-      throw new IAE("Duration cannot be negative: %d ns", nanos);
+    if (duration.isNegative()) {
+      throw new IAE("Duration cannot be negative: %s", duration);
     }
-    return new HumanReadableDuration(nanos);
+
+    if (duration.getNano() % 1_000_000 != 0) {
+      throw new IAE("Duration must have millisecond precision: %s", duration);
+    }
+
+    if (duration.compareTo(MAX_DURATION) > 0) {
+      throw new IAE("Duration exceeds the supported millisecond range: %s", duration);
+    }
+
+    this.duration = duration;
   }
 
   public static HumanReadableDuration ofMillis(long millis)
   {
-    if (millis < 0) {
-      throw new IAE("Duration cannot be negative: %d ms", millis);
-    }
-    try {
-      return new HumanReadableDuration(Math.multiplyExact(millis, NANOS_PER_MILLI));
-    }
-    catch (ArithmeticException e) {
-      throw new IAE(e, "Duration overflows nanosecond range: %d ms", millis);
-    }
+    return new HumanReadableDuration(Duration.ofMillis(millis));
   }
 
   public static HumanReadableDuration parse(String value)
@@ -77,126 +76,84 @@ public final class HumanReadableDuration
     }
 
     final String text = value.trim();
-    if (text.startsWith("P")) {
-      return parsePeriod(text);
-    }
 
-    final long multiplier;
-    final String digits;
-    if (BARE_NUMBER.matcher(text).matches()) {
-      multiplier = NANOS_PER_MILLI;
-      digits = text;
-    } else {
-      final Matcher matcher = SUFFIXED_NUMBER.matcher(text);
+    try {
+      if (text.startsWith("P")) {
+        return new HumanReadableDuration(parsePeriod(text));
+      }
+
+      final Matcher matcher = DURATION_PATTERN.matcher(text);
+
       if (!matcher.matches()) {
         throw new IAE("Invalid duration format: %s", text);
       }
-      digits = matcher.group(1);
-      multiplier = nanosPerUnit(matcher.group(2));
-    }
 
-    try {
-      return new HumanReadableDuration(Math.multiplyExact(Long.parseLong(digits), multiplier));
-    }
-    catch (NumberFormatException | ArithmeticException e) {
-      throw new IAE(e, "Duration is out of range: %s", text);
-    }
-  }
+      final long amount = Long.parseLong(matcher.group(1));
+      final String unit = matcher.group(2);
 
-  private static HumanReadableDuration parsePeriod(String text)
-  {
-    try {
-      final Matcher weeks = ISO_WEEK_DURATION.matcher(text);
-      final Duration duration;
-
-      if (weeks.matches()) {
-        // Preserve legacy ISO weeks as fixed seven-day durations.
-        final long days = Math.addExact(
-            Math.multiplyExact(Long.parseLong(weeks.group(1)), 7L),
-            weeks.group(2) == null
-                ? 0L
-                : Long.parseLong(weeks.group(2))
-        );
-
-        duration = Duration.parse(
-            "P" + days + "D"
-            + (weeks.group(3) == null ? "" : weeks.group(3))
-        );
-      } else {
-        duration = Duration.parse(text);
+      if (unit == null) {
+        return ofMillis(amount);
       }
 
-      if (duration.isNegative()) {
-        throw new IAE("Duration cannot be negative: %s", text);
-      }
+      final Duration parsed = switch (unit) {
+        case "ms" -> Duration.ofMillis(amount);
+        case "s" -> Duration.ofSeconds(amount);
+        case "m" -> Duration.ofMinutes(amount);
+        case "h" -> Duration.ofHours(amount);
+        case "d" -> Duration.ofDays(amount);
+        default -> throw new IAE("Unsupported duration unit: %s", unit);
+      };
 
-      return ofNanos(duration.toNanos());
+      return new HumanReadableDuration(parsed);
     }
     catch (DateTimeException | ArithmeticException | NumberFormatException e) {
-      throw new IAE(e, "Invalid or out-of-range ISO duration: %s", text);
+      throw new IAE(e, "Invalid or out-of-range duration: %s", text);
     }
   }
 
-  private static long nanosPerUnit(String unit)
+  private static Duration parsePeriod(String text)
   {
-    switch (unit) {
-      case "ns":
-        return 1L;
-      case "us":
-        return 1_000L;
-      case "ms":
-        return NANOS_PER_MILLI;
-      case "s":
-        return 1_000_000_000L;
-      case "m":
-        return 60_000_000_000L;
-      case "h":
-        return 3_600_000_000_000L;
-      case "d":
-        return 86_400_000_000_000L;
-      default:
-        throw new IAE("Unsupported duration unit: %s", unit);
+    final Matcher weeks = ISO_WEEK_DURATION.matcher(text);
+
+    if (!weeks.matches()) {
+      return Duration.parse(text);
     }
+
+    // Preserve legacy ISO weeks as fixed seven-day durations.
+    final long days = Math.addExact(
+        Math.multiplyExact(Long.parseLong(weeks.group(1)), 7L),
+        weeks.group(2) == null
+            ? 0L
+            : Long.parseLong(weeks.group(2))
+    );
+
+    return Duration.parse(
+        "P" + days + "D"
+        + (weeks.group(3) == null ? "" : weeks.group(3))
+    );
   }
 
-  public long getNanos()
+  public Duration getDuration()
   {
-    return nanos;
-  }
-
-  /** Round positive sub-millisecond durations up to avoid treating them as zero. */
-  public long getMillis()
-  {
-    return nanos / NANOS_PER_MILLI + (nanos % NANOS_PER_MILLI == 0 ? 0 : 1);
-  }
-
-  public Duration toDuration()
-  {
-    return Duration.ofNanos(nanos);
+    return duration;
   }
 
   @Override
   public String toString()
   {
-    if (nanos % NANOS_PER_MILLI == 0) {
-      return Long.toString(nanos / NANOS_PER_MILLI);
-    }
-    if (nanos % 1_000L == 0) {
-      return nanos / 1_000L + "us";
-    }
-    return nanos + "ns";
+    return Long.toString(duration.toMillis());
   }
 
   @Override
   public boolean equals(Object other)
   {
     return this == other || other instanceof HumanReadableDuration
-           && nanos == ((HumanReadableDuration) other).nanos;
+           && duration.equals(((HumanReadableDuration) other).duration);
   }
 
   @Override
   public int hashCode()
   {
-    return Long.hashCode(nanos);
+    return duration.hashCode();
   }
 }

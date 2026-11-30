@@ -30,6 +30,12 @@ import java.io.IOException;
 public class HumanReadableDurationDeserializer extends JsonDeserializer<HumanReadableDuration>
 {
   @Override
+  public HumanReadableDuration getEmptyValue(DeserializationContext context)
+  {
+    return HumanReadableDuration.ZERO;
+  }
+
+  @Override
   public HumanReadableDuration deserialize(JsonParser parser, DeserializationContext context)
       throws IOException
   {

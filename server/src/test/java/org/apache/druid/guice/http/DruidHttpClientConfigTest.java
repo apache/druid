@@ -132,20 +132,41 @@ public class DruidHttpClientConfigTest
   }
 
   @Test
-  public void testFractionalMillisecondsAreRoundedUp()
+  public void testSubMillisecondClientConnectTimeoutIsRejected()
   {
     final Properties properties = new Properties();
     properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "250us");
-    Assertions.assertEquals(1L, configure(properties).getClientConnectTimeout());
+    Assertions.assertThrows(RuntimeException.class, () -> configure(properties));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"-5s", "1.5h", "P1M", "9999999999d"})
+  @ValueSource(strings = {"-5s", "1.5h", "P1M", "106751991168d"})
   public void testInvalidDurationPropertiesAreRejected(String input)
   {
     final Properties properties = new Properties();
     properties.setProperty(PROPERTY_BASE + ".readTimeout", input);
     Assertions.assertThrows(RuntimeException.class, () -> configure(properties), input);
+  }
+
+  @Test
+  public void testExplicitNullTimeoutCompatibility() throws Exception
+  {
+    final DruidHttpClientConfig config = new DefaultObjectMapper().readValue(
+        """
+        {
+          "clientConnectTimeout": null,
+          "readTimeout": null,
+          "unusedConnectionTimeout": null,
+          "connectTimeout": null
+        }
+        """,
+        DruidHttpClientConfig.class
+    );
+
+    Assertions.assertEquals(0L, config.getClientConnectTimeout());
+    Assertions.assertNull(config.getReadTimeout());
+    Assertions.assertNull(config.getUnusedConnectionTimeout());
+    Assertions.assertNull(config.getConnectTimeout());
   }
 
   private static DruidHttpClientConfig configure(Properties properties)
