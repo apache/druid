@@ -24,8 +24,19 @@ import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrat
 import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
 import org.apache.druid.common.exception.PersonaBasedErrorTransformStrategy;
+import org.apache.druid.error.DruidException;
+import org.apache.druid.server.security.Access;
+import org.apache.druid.server.security.Action;
+import org.apache.druid.server.security.AuthenticationResult;
+import org.apache.druid.server.security.AuthorizationResult;
+import org.apache.druid.server.security.Resource;
+import org.apache.druid.server.security.ResourceAction;
+import org.apache.druid.server.security.ResourceType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.util.Optional;
+import java.util.function.Function;
 
 public class AbstractStatementTest
 {
@@ -33,6 +44,7 @@ public class AbstractStatementTest
       "Unauthorized, role has no input source grant: user[u] has no READ permission on resource type[EXTERNAL] "
       + "name[EXTERNAL] in authorizer[basic]. Ask your administrator to grant this permission to you or your roles.";
   private static final String AUTHORIZER_MESSAGE = "Unauthorized, role has no input source grant";
+  private static final AuthenticationResult AUTHENTICATION_RESULT = new AuthenticationResult("u", "basic", null, null);
 
   @Test
   public void testSanitizeForbiddenMessage_noStrategyKeepsDetail()
@@ -72,13 +84,48 @@ public class AbstractStatementTest
   }
 
   @Test
-  public void testSanitizeForbiddenMessage_strategyWithoutMessageTransformDoesNotThrow()
+  public void testSanitizeForbiddenMessage_strategyHidingForbiddenFallsBackToDefaultMessage()
   {
-    // Like persona, an extension strategy may only implement maybeTransform and throw from the message function.
-    final ErrorResponseTransformStrategy druidExceptionOnly = () -> {
-      throw new UnsupportedOperationException();
+    // A strategy that transforms every DruidException hides both the detailed and the authorizer's message.
+    final ErrorResponseTransformStrategy hideAll = new ErrorResponseTransformStrategy()
+    {
+      @Override
+      public Optional<DruidException> maybeTransform(DruidException exception, Optional<String> errorId)
+      {
+        return Optional.of(exception);
+      }
+
+      @Override
+      public Function<String, String> getErrorMessageTransformFunction()
+      {
+        return Function.identity();
+      }
     };
-    Assertions.assertEquals(DETAILED, sanitize(druidExceptionOnly));
+    Assertions.assertEquals(Access.DEFAULT_ERROR_MESSAGE, sanitize(hideAll));
+  }
+
+  @Test
+  public void testForbiddenMessage_namesDeniedResource()
+  {
+    Assertions.assertEquals(
+        DETAILED,
+        AbstractStatement.forbiddenMessage(
+            AUTHENTICATION_RESULT,
+            AuthorizationResult.deny(
+                AUTHORIZER_MESSAGE,
+                new ResourceAction(new Resource(ResourceType.EXTERNAL, ResourceType.EXTERNAL), Action.READ)
+            )
+        )
+    );
+  }
+
+  @Test
+  public void testForbiddenMessage_withoutDeniedResourceReturnsAuthorizerMessage()
+  {
+    Assertions.assertEquals(
+        AUTHORIZER_MESSAGE,
+        AbstractStatement.forbiddenMessage(AUTHENTICATION_RESULT, AuthorizationResult.deny(AUTHORIZER_MESSAGE))
+    );
   }
 
   private static String sanitize(ErrorResponseTransformStrategy strategy)

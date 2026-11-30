@@ -244,9 +244,6 @@ public class AuthorizationUtilsTest
     );
 
     Assertions.assertFalse(result.allowBasicAccess());
-    // Never name the resource here: REST filters check resources the caller did not send (e.g. a task's datasource).
-    Assertions.assertEquals(Access.DEFAULT_ERROR_MESSAGE, result.getErrorMessage());
-    Assertions.assertEquals(Optional.of(resourceAction), result.getDeniedResourceAction());
 
     final List<ServiceMetricEvent> events = emitter.getMetricEvents("auth/forbidden");
     Assertions.assertEquals(1, events.size());

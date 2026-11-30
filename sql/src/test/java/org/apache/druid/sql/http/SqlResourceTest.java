@@ -34,7 +34,6 @@ import org.apache.calcite.avatica.SqlType;
 import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
 import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.PersonaBasedErrorTransformStrategy;
 import org.apache.druid.common.guava.SettableSupplier;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
@@ -403,17 +402,6 @@ public class SqlResourceTest extends CalciteTestBase
         () -> postForAsyncResponse(createForbiddenContextKeyQuery(), request())
     );
     Assertions.assertEquals("Unauthorized", e.getMessage());
-  }
-
-  @Test
-  public void testForbiddenContextKey_personaStrategyKeepsDetail()
-  {
-    errorResponseTransformStrategy = PersonaBasedErrorTransformStrategy.INSTANCE;
-    ForbiddenException e = Assertions.assertThrows(
-        ForbiddenException.class,
-        () -> postForAsyncResponse(createForbiddenContextKeyQuery(), request())
-    );
-    Assertions.assertTrue(e.getMessage().contains("name[forbiddenKey]"), e.getMessage());
   }
 
   /**

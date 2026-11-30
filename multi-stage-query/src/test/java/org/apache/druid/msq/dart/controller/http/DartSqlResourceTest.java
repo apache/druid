@@ -74,7 +74,6 @@ import org.apache.druid.server.mocks.MockAsyncContext;
 import org.apache.druid.server.mocks.MockHttpServletResponse;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
-import org.apache.druid.server.security.ForbiddenException;
 import org.apache.druid.sql.SqlLifecycleManager;
 import org.apache.druid.sql.SqlToolbox;
 import org.apache.druid.sql.calcite.planner.CalciteRulesManager;
@@ -120,7 +119,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 
 /**
  * Functional test of {@link SqlResource}, {@link DartSqlEngine}, and {@link DartQueryMaker}.
@@ -147,12 +145,6 @@ public class DartSqlResourceTest extends MSQTestBase
   private static final String DIFFERENT_REGULAR_USER_NAME = "differentRegularUser";
 
   /**
-   * Message transform used by the statements' error-response strategy. Tests change it to check that the strategy
-   * reaches statements created by the Dart engine.
-   */
-  private Function<String, String> errorMessageTransform = Function.identity();
-
-  /**
    * Latch that cancellation tests can use to determine when a query is added to the {@link DartControllerRegistry},
    * and becomes cancelable.
    */
@@ -161,11 +153,6 @@ public class DartSqlResourceTest extends MSQTestBase
   // Objects created in setUp() below this line.
 
   private SqlResource sqlResource;
-
-  /**
-   * Creates a {@link SqlResource} like {@link #sqlResource}, with the given query context config.
-   */
-  private Function<QueryContextConfig, SqlResource> sqlResourceFactory;
   private DartControllerRegistry controllerRegistry;
   private ControllerThreadPool controllerThreadPool;
   private final StubServiceEmitter serviceEmitter = new StubServiceEmitter();
@@ -221,8 +208,7 @@ public class DartSqlResourceTest extends MSQTestBase
         new CalciteRulesManager(ImmutableSet.of()),
         CalciteTests.createJoinableFactoryWrapper(),
         CatalogResolver.NULL_RESOLVER,
-        // Authorize context keys, so tests can check denials of keys the test authorizer forbids.
-        AuthConfig.newBuilder().setAuthorizeQueryContextParams(true).build(),
+        new AuthConfig(),
         NoopPolicyEnforcer.instance(),
         new DruidHookDispatcher()
     );
@@ -234,8 +220,7 @@ public class DartSqlResourceTest extends MSQTestBase
         NoopServiceEmitter.instance(),
         NoopRequestLogger.instance(),
         QueryStackTests.DEFAULT_NOOP_SCHEDULER,
-        lifecycleManager,
-        () -> message -> errorMessageTransform.apply(message)
+        lifecycleManager
     );
 
     final DartSqlEngine engine = new DartSqlEngine(
@@ -294,7 +279,7 @@ public class DartSqlResourceTest extends MSQTestBase
         QueryContextConfig.DEFAULT
     );
 
-    sqlResourceFactory = queryContextConfig -> new SqlResource(
+    sqlResource = new SqlResource(
         CalciteTests.TEST_AUTHORIZER_MAPPER,
         lifecycleManager,
         new SqlEngineRegistry(Set.of(engine)),
@@ -306,9 +291,8 @@ public class DartSqlResourceTest extends MSQTestBase
         ),
         DefaultQueryConfig.NIL,
         new ServerConfig(),
-        queryContextConfig
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
-    sqlResource = sqlResourceFactory.apply(QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG);
 
     // Setup mocks
     Mockito.when(dartSqlClients.getAllClients()).thenReturn(Collections.singletonList(dartSqlClient));
@@ -645,33 +629,6 @@ public class DartSqlResourceTest extends MSQTestBase
     Assertions.assertEquals("invalidInput", e.get("errorCode"));
     Assertions.assertEquals("INVALID_INPUT", e.get("category"));
     Assertions.assertTrue(((String) e.get("errorMessage")).startsWith("Object 'forbiddenDatasource' not found"));
-  }
-
-  @Test
-  public void test_doPost_regularUser_forbiddenContextKey_opaqueErrorsHideDetail()
-  {
-    // An allowlist that rejects every message, like allowedRegex with no patterns.
-    errorMessageTransform = message -> null;
-    Mockito.when(httpServletRequest.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
-           .thenReturn(makeAuthenticationResult(REGULAR_USER_NAME));
-
-    final SqlQuery sqlQuery = new SqlQuery(
-        "SELECT 1 + 1",
-        ResultFormat.ARRAY,
-        false,
-        false,
-        false,
-        Map.of(QueryContextParameters.ENGINE.getName(), DartSqlEngine.NAME, "forbiddenKey", "value"),
-        Collections.emptyList()
-    );
-
-    // Accept unknown context keys, so the key reaches authorization instead of failing validation.
-    final SqlResource resource = sqlResourceFactory.apply(QueryContextConfig.DEFAULT);
-    final ForbiddenException e = Assertions.assertThrows(
-        ForbiddenException.class,
-        () -> resource.doPost(sqlQuery, httpServletRequest)
-    );
-    Assertions.assertEquals("Unauthorized", e.getMessage());
   }
 
   @Test

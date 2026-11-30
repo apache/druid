@@ -187,7 +187,8 @@ public abstract class AbstractStatement implements Closeable
    * types, context keys), and the identity is the caller's own. The authorizer name is a config label, not a secret.
    * Returns the authorizer's own message when the denied resource was not recorded.
    */
-  private static String forbiddenMessage(
+  @VisibleForTesting
+  static String forbiddenMessage(
       AuthenticationResult authenticationResult,
       AuthorizationResult authorizationResult
   )

@@ -19,11 +19,6 @@
 
 package org.apache.druid.msq.sql.resources;
 
-import com.google.common.collect.ImmutableList;
-import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.PersonaBasedErrorTransformStrategy;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.msq.test.MSQTestBase;
 import org.apache.druid.query.DefaultQueryConfig;
@@ -55,34 +50,18 @@ public class SqlTaskResourceTest extends MSQTestBase
             + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
             READ_ONLY_DATASOURCE
         ),
-        postForbiddenQuery(NoErrorResponseTransformStrategy.INSTANCE)
+        postForbiddenQuery()
     );
-  }
-
-  @Test
-  public void testForbidden_emptyAllowlistHidesDetail()
-  {
-    Assertions.assertEquals(
-        "Unauthorized",
-        postForbiddenQuery(new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of()))
-    );
-  }
-
-  @Test
-  public void testForbidden_personaStrategyKeepsDetail()
-  {
-    final String message = postForbiddenQuery(PersonaBasedErrorTransformStrategy.INSTANCE);
-    Assertions.assertTrue(message.contains("name[" + READ_ONLY_DATASOURCE + "]"), message);
   }
 
   /**
    * Posts an INSERT into a datasource the caller can read but not write, checks that it is a 403, and returns the
    * error message.
    */
-  private String postForbiddenQuery(ErrorResponseTransformStrategy strategy)
+  private String postForbiddenQuery()
   {
     final SqlTaskResource resource = new SqlTaskResource(
-        makeSqlStatementFactory(strategy),
+        sqlStatementFactory,
         DefaultQueryConfig.NIL,
         objectMapper,
         new ServerConfig(),

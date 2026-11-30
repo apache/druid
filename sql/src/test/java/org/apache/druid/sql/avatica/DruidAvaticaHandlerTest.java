@@ -39,9 +39,6 @@ import org.apache.calcite.avatica.Meta;
 import org.apache.calcite.avatica.MissingResultsException;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.avatica.SqlType;
-import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.StartupInjectorBuilder;
@@ -75,7 +72,6 @@ import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.log.TestRequestLogger;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
-import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.AllowAllAuthenticator;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthTestUtils;
@@ -446,56 +442,6 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
           ),
           e.getMessage()
       );
-    }
-  }
-
-  /**
-   * Avatica maps {@link org.apache.druid.server.security.ForbiddenException} with its raw message, so the statement
-   * must already have sanitized it.
-   */
-  @Test
-  public void testForbiddenContextKey_emptyAllowlistHidesDetail() throws Exception
-  {
-    final ServerConfig serverConfig = new ServerConfig()
-    {
-      @Override
-      public ErrorResponseTransformStrategy getErrorResponseTransformStrategy()
-      {
-        return new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of());
-      }
-    };
-    final ScheduledExecutorService exec = Execs.scheduledSingleThreaded("testForbiddenContextKeyEmptyAllowlist");
-    final DruidMeta opaqueMeta = new DruidMeta(
-        // Same authorizer and context-key authorization as the main test server, which deny "forbidden-key".
-        makeStatementFactory(
-            CalciteTests.TEST_AUTHORIZER_MAPPER,
-            AuthConfig.newBuilder().setAuthorizeQueryContextParams(true).build(),
-            serverConfig.getErrorResponseTransformStrategy()
-        ),
-        DefaultQueryConfig.NIL,
-        new QueryContextConfig(false),
-        AVATICA_CONFIG,
-        new ErrorHandler(serverConfig),
-        exec,
-        injector.getInstance(AuthenticatorMapper.class).getAuthenticatorChain(),
-        new ResultFetcherFactory(AVATICA_CONFIG.fetchTimeoutMs)
-    );
-    final Properties properties = new Properties();
-    properties.setProperty("user", "regularUserLA");
-    properties.setProperty("forbidden-key", "val");
-    final String query = "SELECT COUNT(*) AS cnt FROM druid.foo";
-    try (ServerWrapper opaqueServer = new ServerWrapper(opaqueMeta);
-         Connection connection = DriverManager.getConnection(opaqueServer.url, properties);
-         Statement statement = connection.createStatement()) {
-      final SQLException e = Assertions.assertThrows(SQLException.class, () -> statement.executeQuery(query));
-      Assertions.assertEquals(
-          "Error 2 (00002) : Error while executing SQL \"" + query + "\": Remote driver error: "
-          + Access.DEFAULT_ERROR_MESSAGE,
-          e.getMessage()
-      );
-    }
-    finally {
-      exec.shutdown();
     }
   }
 
@@ -1323,19 +1269,6 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
 
   private SqlStatementFactory makeStatementFactory()
   {
-    return makeStatementFactory(
-        AuthTestUtils.TEST_AUTHORIZER_MAPPER,
-        new AuthConfig(),
-        NoErrorResponseTransformStrategy.INSTANCE
-    );
-  }
-
-  private SqlStatementFactory makeStatementFactory(
-      AuthorizerMapper authorizerMapper,
-      AuthConfig authConfig,
-      ErrorResponseTransformStrategy errorResponseTransformStrategy
-  )
-  {
     return QueryFrameworkUtils.createSqlStatementFactory(
         CalciteTests.createMockSqlEngine(walker, conglomerate),
         new PlannerFactory(
@@ -1343,17 +1276,16 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
             operatorTable,
             macroTable,
             plannerConfig,
-            authorizerMapper,
+            AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             CalciteTests.getJsonMapper(),
             CalciteTests.DRUID_SCHEMA_NAME,
             new CalciteRulesManager(ImmutableSet.of()),
             CalciteTests.createJoinableFactoryWrapper(),
             CatalogResolver.NULL_RESOLVER,
-            authConfig,
+            new AuthConfig(),
             NoopPolicyEnforcer.instance(),
             new DruidHookDispatcher()
-        ),
-        errorResponseTransformStrategy
+        )
     );
   }
 

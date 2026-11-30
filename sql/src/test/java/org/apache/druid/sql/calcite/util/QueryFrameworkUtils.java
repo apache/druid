@@ -25,7 +25,6 @@ import com.google.inject.Injector;
 import org.apache.calcite.avatica.remote.TypedValue;
 import org.apache.druid.client.InternalQueryConfig;
 import org.apache.druid.client.TimelineServerView;
-import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.GlobalTableDataSource;
@@ -120,25 +119,6 @@ public class QueryFrameworkUtils
     return new SqlStatementFactory(createTestToolbox(engine, plannerFactory));
   }
 
-  public static SqlStatementFactory createSqlStatementFactory(
-      final SqlEngine engine,
-      final PlannerFactory plannerFactory,
-      final ErrorResponseTransformStrategy errorResponseTransformStrategy
-  )
-  {
-    return new SqlStatementFactory(
-        new SqlToolbox(
-            engine,
-            plannerFactory,
-            NoopServiceEmitter.instance(),
-            NoopRequestLogger.instance(),
-            QueryStackTests.DEFAULT_NOOP_SCHEDULER,
-            new SqlLifecycleManager(),
-            errorResponseTransformStrategy
-        )
-    );
-  }
-
   /**
    * Create a {@link TestMultiStatementFactory}, a special {@link SqlStatementFactory} which allows multi-statement SET
    * parsing for {@link SqlStatementFactory#directStatement(SqlQueryPlus)} and
@@ -150,27 +130,6 @@ public class QueryFrameworkUtils
   )
   {
     return new TestMultiStatementFactory(createTestToolbox(engine, plannerFactory), engine, plannerFactory);
-  }
-
-  public static SqlStatementFactory createSqlMultiStatementFactory(
-      final SqlEngine engine,
-      final PlannerFactory plannerFactory,
-      final ErrorResponseTransformStrategy errorResponseTransformStrategy
-  )
-  {
-    return new TestMultiStatementFactory(
-        new SqlToolbox(
-            engine,
-            plannerFactory,
-            NoopServiceEmitter.instance(),
-            NoopRequestLogger.instance(),
-            QueryStackTests.DEFAULT_NOOP_SCHEDULER,
-            new SqlLifecycleManager(),
-            errorResponseTransformStrategy
-        ),
-        engine,
-        plannerFactory
-    );
   }
 
   private static SqlToolbox createTestToolbox(SqlEngine engine, PlannerFactory plannerFactory)

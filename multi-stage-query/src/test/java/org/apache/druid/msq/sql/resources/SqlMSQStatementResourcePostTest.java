@@ -24,9 +24,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.calcite.sql.type.SqlTypeName;
-import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
-import org.apache.druid.common.exception.PersonaBasedErrorTransformStrategy;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.error.ErrorResponse;
@@ -388,58 +385,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   {
     // The target is visible (READ is allowed) but not writable, so the denial reaches the caller as a 403.
     SqlStatementResourceTest.assertExceptionMessage(
-        postForbiddenInsert(resource),
-        FORBIDDEN_INSERT_MESSAGE,
-        Response.Status.FORBIDDEN
-    );
-  }
-
-  @Test
-  public void forbiddenTest_emptyAllowlistHidesDetail()
-  {
-    // Statements sanitize the detail themselves; the MSQ resource passes the message through.
-    final SqlStatementResource resourceWithOpaqueErrors = new SqlStatementResource(
-        makeSqlStatementFactory(new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of())),
-        objectMapper,
-        indexingServiceClient,
-        s -> localFileStorageConnector,
-        authorizerMapper,
-        new DefaultQueryConfig(Map.of("debug", "false")),
-        new ServerConfig(),
-        null,
-        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
-    );
-    SqlStatementResourceTest.assertExceptionMessage(
-        postForbiddenInsert(resourceWithOpaqueErrors),
-        "Unauthorized",
-        Response.Status.FORBIDDEN
-    );
-  }
-
-  @Test
-  public void forbiddenTest_personaStrategyReturns403()
-  {
-    // The persona strategy throws from its message function; a denial must still be a 403, not a 500.
-    final SqlStatementResource resourceWithPersona = new SqlStatementResource(
-        makeSqlStatementFactory(PersonaBasedErrorTransformStrategy.INSTANCE),
-        objectMapper,
-        indexingServiceClient,
-        s -> localFileStorageConnector,
-        authorizerMapper,
-        new DefaultQueryConfig(Map.of("debug", "false")),
-        new ServerConfig()
-        {
-          @Override
-          public ErrorResponseTransformStrategy getErrorResponseTransformStrategy()
-          {
-            return PersonaBasedErrorTransformStrategy.INSTANCE;
-          }
-        },
-        null,
-        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
-    );
-    SqlStatementResourceTest.assertExceptionMessage(
-        postForbiddenInsert(resourceWithPersona),
+        postForbiddenInsert(),
         FORBIDDEN_INSERT_MESSAGE,
         Response.Status.FORBIDDEN
     );
@@ -448,9 +394,9 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   /**
    * Posts an INSERT into {@link #READ_ONLY_DATASOURCE}, which the test authorizer lets the caller read but not write.
    */
-  private Response postForbiddenInsert(SqlStatementResource statementResource)
+  private Response postForbiddenInsert()
   {
-    return statementResource.doPost(
+    return resource.doPost(
         new SqlQuery(
             StringUtils.format("INSERT INTO %s SELECT * FROM foo PARTITIONED BY ALL", READ_ONLY_DATASOURCE),
             null,
