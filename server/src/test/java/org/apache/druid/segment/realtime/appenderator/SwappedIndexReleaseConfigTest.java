@@ -19,6 +19,7 @@
 
 package org.apache.druid.segment.realtime.appenderator;
 
+import nl.jqno.equalsverifier.EqualsVerifier;
 import org.apache.druid.error.DruidException;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
@@ -31,7 +32,7 @@ public class SwappedIndexReleaseConfigTest
   @Test
   public void testTimeoutNanos()
   {
-    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, Period.seconds(5), null);
+    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, Period.seconds(5), null, null);
     Assertions.assertEquals(TimeUnit.SECONDS.toNanos(5), config.getTimeoutNanos());
   }
 
@@ -39,5 +40,41 @@ public class SwappedIndexReleaseConfigTest
   public void testDefaultTimeoutNanos()
   {
     Assertions.assertEquals(TimeUnit.MINUTES.toNanos(5), SwappedIndexReleaseConfig.DEFAULT.getTimeoutNanos());
+  }
+
+  @Test
+  public void testPollNanos()
+  {
+    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, null, null, Period.seconds(2));
+    Assertions.assertEquals(TimeUnit.SECONDS.toNanos(2), config.getPollNanos());
+  }
+
+  @Test
+  public void testDefaultPollNanos()
+  {
+    Assertions.assertEquals(TimeUnit.MILLISECONDS.toNanos(100), SwappedIndexReleaseConfig.DEFAULT.getPollNanos());
+    Assertions.assertEquals(
+        SwappedIndexReleaseConfig.DEFAULT.getPollPeriod().toStandardDuration(),
+        Period.parse("PT0.1S").toStandardDuration()
+    );
+  }
+
+  @Test
+  public void testNonPositivePollPeriodIsRejected()
+  {
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> new SwappedIndexReleaseConfig(null, null, null, Period.ZERO)
+    );
+    Assertions.assertTrue(e.getMessage().contains("must be positive"), e.getMessage());
+  }
+
+  @Test
+  public void testEquals()
+  {
+    EqualsVerifier.forClass(SwappedIndexReleaseConfig.class)
+                  .withIgnoredFields("timeoutNanos", "pollNanos")
+                  .usingGetClass()
+                  .verify();
   }
 }

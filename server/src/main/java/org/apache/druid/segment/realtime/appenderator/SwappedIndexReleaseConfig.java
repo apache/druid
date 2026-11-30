@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class SwappedIndexReleaseConfig
 {
-  public static final SwappedIndexReleaseConfig DEFAULT = new SwappedIndexReleaseConfig(null, null, null);
+  public static final SwappedIndexReleaseConfig DEFAULT = new SwappedIndexReleaseConfig(null, null, null, null);
 
   public enum TimeoutAction
   {
@@ -55,12 +55,15 @@ public class SwappedIndexReleaseConfig
   private final Period timeout;
   private final long timeoutNanos;
   private final TimeoutAction onTimeout;
+  private final Period pollPeriod;
+  private final long pollNanos;
 
   @JsonCreator
   public SwappedIndexReleaseConfig(
       @JsonProperty("enabled") @Nullable Boolean enabled,
       @JsonProperty("timeout") @Nullable Period timeout,
-      @JsonProperty("onTimeout") @Nullable TimeoutAction onTimeout
+      @JsonProperty("onTimeout") @Nullable TimeoutAction onTimeout,
+      @JsonProperty("pollPeriod") @Nullable Period pollPeriod
   )
   {
     this.enabled = Configs.valueOrDefault(enabled, true);
@@ -68,8 +71,23 @@ public class SwappedIndexReleaseConfig
         timeout,
         new Period(QueryContextParameters.DEFAULT_TIMEOUT.getLiteralDefault().longValue())
     );
-    this.timeoutNanos = TimeUnit.MILLISECONDS.toNanos(this.timeout.toStandardDuration().getMillis());
+    this.timeoutNanos = toNanos(this.timeout);
     this.onTimeout = Configs.valueOrDefault(onTimeout, TimeoutAction.ALERT);
+    this.pollPeriod = Configs.valueOrDefault(pollPeriod, Period.millis(100));
+    this.pollNanos = toNanos(this.pollPeriod);
+    if (this.pollNanos <= 0) {
+      throw DruidException.forPersona(DruidException.Persona.OPERATOR)
+                          .ofCategory(DruidException.Category.INVALID_INPUT)
+                          .build(
+                              "druid.indexer.task.swappedIndexRelease.pollPeriod[%s] must be positive",
+                              this.pollPeriod
+                          );
+    }
+  }
+
+  private static long toNanos(final Period period)
+  {
+    return TimeUnit.MILLISECONDS.toNanos(period.toStandardDuration().getMillis());
   }
 
   @JsonProperty
@@ -95,6 +113,17 @@ public class SwappedIndexReleaseConfig
     return onTimeout;
   }
 
+  @JsonProperty
+  public Period getPollPeriod()
+  {
+    return pollPeriod;
+  }
+
+  public long getPollNanos()
+  {
+    return pollNanos;
+  }
+
   @Override
   public boolean equals(Object o)
   {
@@ -102,13 +131,16 @@ public class SwappedIndexReleaseConfig
       return false;
     }
     final SwappedIndexReleaseConfig that = (SwappedIndexReleaseConfig) o;
-    return enabled == that.enabled && Objects.equals(timeout, that.timeout) && onTimeout == that.onTimeout;
+    return enabled == that.enabled
+           && Objects.equals(timeout, that.timeout)
+           && onTimeout == that.onTimeout
+           && Objects.equals(pollPeriod, that.pollPeriod);
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(enabled, timeout, onTimeout);
+    return Objects.hash(enabled, timeout, onTimeout, pollPeriod);
   }
 
   @Override
@@ -118,6 +150,7 @@ public class SwappedIndexReleaseConfig
            "enabled=" + enabled +
            ", timeout=" + timeout +
            ", onTimeout=" + onTimeout +
+           ", pollPeriod=" + pollPeriod +
            '}';
   }
 }

@@ -159,7 +159,6 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   public static final String PROCESSING_RATE_RUNNING_AVG = "processingRateRunningAvg";
 
   private static final String CTX_KEY_LOOKUP_TIER = "lookupTier";
-  private static final long SWAPPED_INDEX_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
 
   public enum Status
   {
@@ -1617,7 +1616,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
       long nanos = releaseConfig.getTimeoutNanos();
       while (nanos > 0L && !gate.isWithinLimit() && !pauseRequested && !stopRequested.get()) {
         // pause() and stopGracefully() signal isAwaitingRetry, the gate does not: poll it in slices
-        final long slice = Math.min(nanos, SWAPPED_INDEX_POLL_NANOS);
+        final long slice = Math.min(nanos, releaseConfig.getPollNanos());
         nanos -= slice - isAwaitingRetry.awaitNanos(slice);
       }
     }
