@@ -229,11 +229,11 @@ public class DruidCoordinator
 
   public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(
       boolean useClusterView,
-      boolean ignorePendingHandoffAndCompaction
+      boolean queryableSegmentsOnly
   )
   {
     final Iterable<DataSegment> dataSegments = metadataManager.iterateAllUsedSegments();
-    return computeUnderReplicated(dataSegments, useClusterView, ignorePendingHandoffAndCompaction);
+    return computeUnderReplicated(dataSegments, useClusterView, queryableSegmentsOnly);
   }
 
   public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(
@@ -432,19 +432,19 @@ public class DruidCoordinator
   private Map<String, Object2LongMap<String>> computeUnderReplicated(
       Iterable<DataSegment> dataSegments,
       boolean computeUsingClusterView,
-      boolean ignorePendingHandoffAndCompaction
+      boolean queryableSegmentsOnly
   )
   {
     if (segmentReplicationStatus == null) {
       return Collections.emptyMap();
     } else {
-      final Set<SegmentId> overshadowingSegmentIds = ignorePendingHandoffAndCompaction
-          ? metadataManager.segments().getRecentDataSourcesSnapshot().getIdsOfSegmentsOvershadowingUsedSegments()
+      final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
+          ? metadataManager.segments().getRecentDataSourcesSnapshot().getOvershadowingSegmentIds()
           : Set.of();
       return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
           dataSegments,
           !computeUsingClusterView,
-          ignorePendingHandoffAndCompaction,
+          queryableSegmentsOnly,
           overshadowingSegmentIds
       );
     }

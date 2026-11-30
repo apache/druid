@@ -144,7 +144,7 @@ public class SegmentReplicationStatusTest
   }
 
   @Test
-  public void testIgnorePendingHandoffAndCompaction()
+  public void testGetTierToDatasourceToUnderReplicated_queryableSegmentsOnly()
   {
     final SegmentId segmentId = segments.get(0).getId();
 
@@ -177,17 +177,17 @@ public class SegmentReplicationStatusTest
     final DataSegment segment = segments.get(0);
     final SegmentReplicationStatus status =
         new SegmentReplicationStatus(Map.of(segment.getId(), Map.of(TIER_1, count)));
-    for (boolean ignorePendingHandoffAndCompaction : new boolean[]{false, true}) {
+    for (boolean queryableSegmentsOnly : new boolean[]{false, true}) {
       final Object2LongMap<String> datasourceToCount = status
           .getTierToDatasourceToUnderReplicated(
               List.of(segment),
               false,
-              ignorePendingHandoffAndCompaction,
+              queryableSegmentsOnly,
               overshadowingSegmentIds
           )
           .getOrDefault(TIER_1, new Object2LongOpenHashMap<>());
       Assertions.assertEquals(
-          ignorePendingHandoffAndCompaction ? expectedWithFlag : expectedWithoutFlag,
+          queryableSegmentsOnly ? expectedWithFlag : expectedWithoutFlag,
           datasourceToCount.getLong(segment.getDataSource())
       );
     }

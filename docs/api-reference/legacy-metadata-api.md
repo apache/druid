@@ -47,11 +47,11 @@ A segment is considered fully loaded when:
 - Druid has replicated it the number of times configured in the corresponding load rule.
 - Or the number of replicas for the segment in each tier where it is configured to be replicated equals the available nodes of a service type that are currently allowed to load the segment in the tier.
 
-`GET /druid/coordinator/v1/loadstatus?full&ignorePendingHandoffAndCompaction`
+`GET /druid/coordinator/v1/loadstatus?full&queryableSegmentsOnly`
 
 Returns the same result as `loadstatus?full`, but skips these segments:
-- Segments that a realtime task serves. The handoff of these segments to Historicals is not complete.
-- Segments that overshadow other used segments, for example the output of a compaction. The Coordinator has not yet marked the overshadowed segments as unused, so queries still use them.
+- Segments that are currently being served by a realtime task and are waiting for handoff.
+- Segments that overwrite other used segments but are not available to queries yet. For example, immediately after compaction of an interval, queries use the original segments in that interval until all the compacted segments have been loaded.
 
 All other segments count as usual, including new segments from batch ingestion and segments that lost their replicas.
 

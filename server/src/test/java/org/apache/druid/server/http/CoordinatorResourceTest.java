@@ -110,7 +110,7 @@ public class CoordinatorResourceTest
   }
 
   @Test
-  public void testGetLoadStatusFullPassesIgnorePendingHandoffAndCompaction()
+  public void testGetLoadStatus_full_queryableSegmentsOnly()
   {
     final Map<String, Object2LongMap<String>> underReplicated = Map.of("tier1", new Object2LongOpenHashMap<>());
     EasyMock.expect(mock.getTierToDatasourceToUnderReplicatedCount(false, true)).andReturn(underReplicated).once();
