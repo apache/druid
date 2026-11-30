@@ -653,6 +653,7 @@ Configure the Kafka `inputFormat` as follows:
 | `keyColumnName` | String | The name of the column for the Kafka key.| no |`kafka.key`|
 | `partitionColumnName` | String | The name of the column for the Kafka partition number. | no | `kafka.partition` |
 | `offsetColumnName` | String | The name of the column for the Kafka record offset. Ingesting this column enables filtering by offset in `transformSpec`, which is useful for recovering data from a specific offset range. | no | `kafka.offset` |
+| `schemaIdColumnName` | String | The name of the column for the schema ID of the Kafka record value, for values in the [Confluent Schema Registry wire format](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#wire-format). The schema ID is read from the 5-byte header (a `0x00` magic byte followed by a 4-byte schema ID) that producers using Schema Registry prepend to each value. Records whose value does not begin with the magic byte have no value for this column. Druid does not contact the schema registry to read this column. If not set, the schema ID is not ingested. | no ||
 
 #### Header format
 
