@@ -50,6 +50,9 @@ public class SegmentGenerationMetrics
   private final AtomicLong persistCpuTime = new AtomicLong(0);
   private final AtomicLong handOffCount = new AtomicLong(0);
   private final AtomicLong sinkCount = new AtomicLong(0);
+  // Estimated heap bytes of in-memory indexes that have been swapped out after a persist but are not yet closed,
+  // because a query still holds them. A gauge, not a counter.
+  private final AtomicLong unreleasedPersistBytes = new AtomicLong(0);
   private final AtomicLong messageMaxTimestamp = new AtomicLong(0);
   private final AtomicLong messageGap = new AtomicLong(0);
   private final AtomicBoolean processingDone = new AtomicBoolean(false);
@@ -166,6 +169,11 @@ public class SegmentGenerationMetrics
   public void setSinkCount(long sinkCount)
   {
     this.sinkCount.set(sinkCount);
+  }
+
+  public void addUnreleasedPersistBytes(long bytes)
+  {
+    unreleasedPersistBytes.addAndGet(bytes);
   }
 
   public void reportMessageGap(final long messageGap)
@@ -293,6 +301,11 @@ public class SegmentGenerationMetrics
     return sinkCount.get();
   }
 
+  public long unreleasedPersistBytes()
+  {
+    return unreleasedPersistBytes.get();
+  }
+
   /**
    * See {@code MessageGapStats} for current gaurantees on thread-safety.
    */
@@ -326,6 +339,7 @@ public class SegmentGenerationMetrics
     retVal.persistCpuTime.set(persistCpuTime.get());
     retVal.handOffCount.set(handOffCount.get());
     retVal.sinkCount.set(sinkCount.get());
+    retVal.unreleasedPersistBytes.set(unreleasedPersistBytes.get());
     retVal.maxSegmentHandoffTime.set(maxSegmentHandoffTime.get());
     retVal.mergedRows.set(mergedRows.get());
     retVal.pushedRows.set(pushedRows.get());

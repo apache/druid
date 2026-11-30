@@ -95,6 +95,8 @@ import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
 import org.apache.druid.segment.realtime.appenderator.SegmentsAndCommitMetadata;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderator;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderatorDriver;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseConfig;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseGate;
 import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.timeline.DataSegment;
@@ -689,6 +691,10 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
           checkPublishAndHandoffFailure();
 
           maybePersistAndPublishSequences(committerSupplier);
+
+          if (!awaitSwappedIndexRelease()) {
+            continue;
+          }
 
           // calling getRecord() ensures that exceptions specific to kafka/kinesis like OffsetOutOfRangeException
           // are handled in the subclasses.
@@ -1587,6 +1593,65 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     }
 
     return false;
+  }
+
+  /**
+   * Holds back reading while queries keep more in-memory indexes open, after persists swapped them out, than the
+   * {@link SwappedIndexReleaseGate} of the appenderator allows.
+   *
+   * @return false if a pause or stop request cut the wait short
+   */
+  private boolean awaitSwappedIndexRelease() throws InterruptedException
+  {
+    final SwappedIndexReleaseConfig releaseConfig = toolbox.getConfig().getSwappedIndexRelease();
+    if (!releaseConfig.isEnabled()) {
+      return true;
+    }
+    final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+    final ListenableFuture<?> withinLimit = gate.whenWithinLimit();
+    if (withinLimit.isDone()) {
+      return true;
+    }
+    // pause() and stopGracefully() signal isAwaitingRetry as well
+    withinLimit.addListener(this::signalAwaitingRetry, MoreExecutors.directExecutor());
+    pollRetryLock.lockInterruptibly();
+    try {
+      long nanos = TimeUnit.MILLISECONDS.toNanos(releaseConfig.getTimeout().toStandardDuration().getMillis());
+      while (nanos > 0L && !withinLimit.isDone() && !pauseRequested && !stopRequested.get()) {
+        nanos = isAwaitingRetry.awaitNanos(nanos);
+      }
+    }
+    finally {
+      pollRetryLock.unlock();
+    }
+    if (withinLimit.isDone()) {
+      return true;
+    }
+    if (pauseRequested || stopRequested.get()) {
+      return false;
+    }
+    final String message = StringUtils.format(
+        "Queries did not release persisted in-memory indexes within timeout[%s], unreleased bytes[%,d]",
+        releaseConfig.getTimeout(),
+        segmentGenerationMetrics.unreleasedPersistBytes()
+    );
+    if (releaseConfig.getOnTimeout() == SwappedIndexReleaseConfig.TimeoutAction.FAIL) {
+      throw new ISE("%s", message);
+    }
+    log.makeAlert(message).addData("dataSource", task.getDataSource()).emit();
+    gate.untrackAll();
+    return true;
+  }
+
+  private void signalAwaitingRetry()
+  {
+    pollRetryLock.lock();
+    try {
+      isAwaitingRetry.signalAll();
+    }
+    finally {
+      pollRetryLock.unlock();
+    }
   }
 
   private boolean isPaused()

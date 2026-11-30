@@ -229,6 +229,15 @@ public interface Appenderator extends QuerySegmentWalker
   }
 
   /**
+   * Returns the gate that tells when ingestion may continue without exceeding the heap budget of in-memory indexes
+   * handed over to {@link #persistAll(Committer)} but still held by queries.
+   */
+  default SwappedIndexReleaseGate getSwappedIndexReleaseGate()
+  {
+    return SwappedIndexReleaseGate.UNLIMITED;
+  }
+
+  /**
    * Result of {@link Appenderator#add} containing following information
    * - {@link SegmentIdWithShardSpec} - identifier of segment to which rows are being added
    * - int - positive number indicating how many summarized rows exist in this segment so far and

@@ -1,0 +1,114 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.druid.segment.realtime.appenderator;
+
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.druid.common.config.Configs;
+import org.apache.druid.query.context.QueryContextParameters;
+import org.joda.time.Period;
+
+import javax.annotation.Nullable;
+import java.util.Objects;
+
+/**
+ * Controls waiting for in-memory indexes that queries still hold after a persist swapped them out. While enabled, a
+ * streaming task stops reading while more of those indexes are held than its heap budget allows, as decided by
+ * {@link SwappedIndexReleaseGate}.
+ */
+public class SwappedIndexReleaseConfig
+{
+  public static final SwappedIndexReleaseConfig DEFAULT = new SwappedIndexReleaseConfig(null, null, null);
+
+  public enum TimeoutAction
+  {
+    /**
+     * Emit an alert and resume reading; the held indexes stay on heap outside the budget until released.
+     */
+    ALERT,
+    /**
+     * Fail the task.
+     */
+    FAIL
+  }
+
+  private final boolean enabled;
+  private final Period timeout;
+  private final TimeoutAction onTimeout;
+
+  @JsonCreator
+  public SwappedIndexReleaseConfig(
+      @JsonProperty("enabled") @Nullable Boolean enabled,
+      @JsonProperty("timeout") @Nullable Period timeout,
+      @JsonProperty("onTimeout") @Nullable TimeoutAction onTimeout
+  )
+  {
+    this.enabled = Configs.valueOrDefault(enabled, true);
+    this.timeout = Configs.valueOrDefault(
+        timeout,
+        new Period(QueryContextParameters.DEFAULT_TIMEOUT.getLiteralDefault().longValue())
+    );
+    this.onTimeout = Configs.valueOrDefault(onTimeout, TimeoutAction.ALERT);
+  }
+
+  @JsonProperty
+  public boolean isEnabled()
+  {
+    return enabled;
+  }
+
+  @JsonProperty
+  public Period getTimeout()
+  {
+    return timeout;
+  }
+
+  @JsonProperty
+  public TimeoutAction getOnTimeout()
+  {
+    return onTimeout;
+  }
+
+  @Override
+  public boolean equals(Object o)
+  {
+    if (o == null || getClass() != o.getClass()) {
+      return false;
+    }
+    final SwappedIndexReleaseConfig that = (SwappedIndexReleaseConfig) o;
+    return enabled == that.enabled && Objects.equals(timeout, that.timeout) && onTimeout == that.onTimeout;
+  }
+
+  @Override
+  public int hashCode()
+  {
+    return Objects.hash(enabled, timeout, onTimeout);
+  }
+
+  @Override
+  public String toString()
+  {
+    return "SwappedIndexReleaseConfig{" +
+           "enabled=" + enabled +
+           ", timeout=" + timeout +
+           ", onTimeout=" + onTimeout +
+           '}';
+  }
+}

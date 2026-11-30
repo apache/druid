@@ -20,12 +20,15 @@
 package org.apache.druid.segment.realtime;
 
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.segment.IncrementalIndexSegment;
 import org.apache.druid.segment.QueryableIndexSegment;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.TestIndex;
+import org.apache.druid.segment.incremental.IncrementalIndex;
+import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.SegmentId;
 import org.junit.jupiter.api.Assertions;
@@ -33,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.Optional;
 
 public class FireHydrantTest extends InitializedNullHandlingTest
@@ -49,6 +53,58 @@ public class FireHydrantTest extends InitializedNullHandlingTest
 
     // hydrant starts out with incremental segment loaded
     hydrant = new FireHydrant(incrementalIndexSegment, 0);
+  }
+
+  @Test
+  public void testIndexClosedFutureWaitsForLastReference() throws IOException
+  {
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    final Segment heldByQuery = liveHydrant.acquireSegment();
+    liveHydrant.swapSegment(null);
+    Assertions.assertTrue(liveHydrant.hasSwapped());
+    Assertions.assertFalse(liveHydrant.getIndexClosedFuture().isDone(), "index must stay open while a query holds it");
+
+    heldByQuery.close();
+    Assertions.assertTrue(liveHydrant.getIndexClosedFuture().isDone());
+  }
+
+  @Test
+  public void testIndexClosedFutureCompletesOnSwapWithoutReferences()
+  {
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    Assertions.assertFalse(liveHydrant.getIndexClosedFuture().isDone());
+
+    liveHydrant.swapSegment(null);
+    Assertions.assertTrue(liveHydrant.getIndexClosedFuture().isDone());
+  }
+
+  @Test
+  public void testIndexClosedFutureIsDoneForSegmentHydrant()
+  {
+    Assertions.assertTrue(hydrant.getIndexClosedFuture().isDone());
+  }
+
+  @Test
+  public void testHydrantDoesNotKeepClosedIndexReachable() throws InterruptedException
+  {
+    // Closing an index clears its rows but not its value dictionaries, so the hydrant must let go of it.
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    final WeakReference<IncrementalIndex> index = new WeakReference<>(liveHydrant.getIndex());
+    liveHydrant.swapSegment(null);
+
+    for (int i = 0; i < 500 && index.get() != null; i++) {
+      System.gc();
+      Thread.sleep(10);
+    }
+    Assertions.assertNull(index.get());
+  }
+
+  private static IncrementalIndex newIndex()
+  {
+    return new OnheapIncrementalIndex.Builder()
+        .setSimpleTestingIndexSchema(new CountAggregatorFactory("count"))
+        .setMaxRowCount(100)
+        .build();
   }
 
   @Test
