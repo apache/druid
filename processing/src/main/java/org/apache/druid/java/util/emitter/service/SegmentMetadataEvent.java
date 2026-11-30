@@ -105,7 +105,7 @@ public class SegmentMetadataEvent implements Event
 
     return EventMap.builder()
         .put(FEED, getFeed())
-        .put("timestamp", createdTime.toString())
+        .put(TIMESTAMP, createdTime.toString())
         .put(DATASOURCE, dataSource)
         .put(CREATED_TIME, createdTime)
         .put(START_TIME, startTime)
