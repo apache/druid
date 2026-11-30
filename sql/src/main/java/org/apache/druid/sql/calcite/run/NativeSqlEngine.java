@@ -168,34 +168,25 @@ public class NativeSqlEngine implements SqlEngine
       final AuthorizationResult stateReadAuthorization
   )
   {
-    final RunningQueryRegistry.Entry entry = findQuery(sqlQueryId);
-
-    if (entry == null) {
-      return null;
-    }
-
     final boolean canViewAllQueries = stateReadAuthorization.allowAccessWithNoRestriction();
-    if (!canViewAllQueries && !isOwnQuery(authenticationResult, entry)) {
-      return null;
-    }
 
-    final NativeQueryInfo queryInfo =
-        NativeQueryInfo.fromEntryWithText(entry, serializeQuery(entry.getNativeQuery()));
-
-    return new GetQueryReportResponse(
-        canViewAllQueries ? queryInfo : queryInfo.withoutAuthenticationResult(),
-        new TaskReport.ReportMap()
-    );
-  }
-
-  @Nullable
-  private RunningQueryRegistry.Entry findQuery(final String sqlQueryId)
-  {
     for (final RunningQueryRegistry.Entry entry : runningQueryRegistry.getAll()) {
-      if (sqlQueryId.equals(entry.getSqlQueryId()) || sqlQueryId.equals(entry.getQueryId())) {
-        return entry;
+      final boolean idMatches =
+          sqlQueryId.equals(entry.getSqlQueryId()) || sqlQueryId.equals(entry.getQueryId());
+
+      if (!idMatches || (!canViewAllQueries && !isOwnQuery(authenticationResult, entry))) {
+        continue;
       }
+
+      final NativeQueryInfo queryInfo =
+          NativeQueryInfo.fromEntryWithText(entry, serializeQuery(entry.getNativeQuery()));
+
+      return new GetQueryReportResponse(
+          canViewAllQueries ? queryInfo : queryInfo.withoutAuthenticationResult(),
+          new TaskReport.ReportMap()
+      );
     }
+
     return null;
   }
 

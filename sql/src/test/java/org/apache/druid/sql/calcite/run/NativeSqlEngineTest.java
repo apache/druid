@@ -257,6 +257,36 @@ public class NativeSqlEngineTest
   }
 
   @Test
+  public void testGetQueryReportSkipsOtherUsersQueriesWithTheSameId() throws Exception
+  {
+    final RunningQueryRegistry registryWithText = new RunningQueryRegistry(createServerConfig(true));
+    final NativeSqlEngine engineWithText = new NativeSqlEngine(
+        null,
+        new DefaultObjectMapper(),
+        (SqlStatementFactory) null,
+        registryWithText
+    );
+
+    // Another user's query with the same sqlQueryId, started first.
+    registryWithText.register(
+        createQuery("query-1", "timeseries", "shared-id", "foo"),
+        "SELECT 1",
+        OTHER_USER
+    );
+    registryWithText.register(
+        createQuery("query-2", "groupBy", "shared-id", "foo"),
+        "SELECT 2",
+        USER
+    );
+
+    // The user must see their own query, not the first query with the matching ID.
+    final GetQueryReportResponse report =
+        engineWithText.getQueryReport("shared-id", true, USER, AuthorizationResult.DENY);
+    Assertions.assertNotNull(report);
+    Assertions.assertEquals("query-2", report.getQueryInfo().executionId());
+  }
+
+  @Test
   public void testGetQueryReportHasNoTextWhenCaptureIsDisabled() throws Exception
   {
     final RunningQueryRegistry registryWithoutText = new RunningQueryRegistry();

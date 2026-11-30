@@ -393,7 +393,7 @@ The queries table provides information about currently running and recently comp
 |id|VARCHAR|Execution ID for the query. For Dart queries, this is the `dartQueryId`. For native engine queries, this is the native query ID.|
 |engine|VARCHAR|SQL engine that executed the query, e.g., `msq-dart` or `native`|
 |state|VARCHAR|Query status: `ACCEPTED`, `RUNNING`, `SUCCESS`, `FAILED`, or `CANCELED`|
-|info|VARCHAR|JSON-serialized query information including `sqlQueryId`, `sql`, `identity`, `startTime`, and other engine-specific details|
+|info|VARCHAR|JSON-serialized query information including `sqlQueryId`, `identity`, `startTime`, and other engine-specific details. Dart engine entries also include `sql`; native engine entries do not include query text.|
 
 For example, to retrieve all recently completed Dart queries:
 

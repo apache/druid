@@ -453,9 +453,10 @@ servers to build a complete list. The native engine always returns queries that 
 * `includeComplete`: If present, includes completed queries in the response. The number of completed queries returned is
 determined by engine-specific retention settings. The native engine does not retain completed queries.
 
-The response does not include query text. To get the text of a running query, use its `sqlQueryId` or `queryId` with
-the [get running query details](#get-running-query-details) API. Query text is only captured when
-`druid.server.http.enableRunningQueryText` is enabled, because it can include sensitive information.
+For the native engine, the response does not include query text. To get the text of a running native query, use its
+`sqlQueryId` or `queryId` with the [get running query details](#get-running-query-details) API. Native query text is
+only captured when `druid.server.http.enableRunningQueryText` is enabled, because it can include sensitive information.
+Entries from the Dart engine include the masked SQL text of the query.
 
 #### Sample request
 
