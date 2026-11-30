@@ -27,6 +27,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.fs.RawLocalFileSystem;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -39,7 +40,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 public class HdfsFileTimestampVersionFinderTest
@@ -199,5 +202,103 @@ public class HdfsFileTimestampVersionFinderTest
     Assertions.assertEquals(
         fileSystem.makeQualified(oldPath).toUri(),
         finder.getLatestVersion(fileSystem.makeQualified(perTestPath).toUri(), Pattern.compile(".*test\\.txt")));
+  }
+
+  @Test
+  public void testLatestVersionDoesNotCloseCachedSharedFileSystem() throws IOException
+  {
+    final File testRoot = FileUtils.createTempDir();
+    CloseTrackingFileSystem.resetCounters();
+    final Configuration trackingConf = new Configuration();
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    // Caching is enabled (default): the FileSystem is shared JVM-wide via FileSystem.CACHE.
+
+    final File dir = new File(testRoot, "dir");
+    Assertions.assertTrue(dir.mkdirs());
+    Assertions.assertTrue(new File(dir, "555test.txt").createNewFile());
+
+    final HdfsFileTimestampVersionFinder trackingFinder = new HdfsFileTimestampVersionFinder(trackingConf);
+    final String dirUri = StringUtils.format("%s://%s", CloseTrackingFileSystem.SCHEME, dir.getAbsolutePath());
+
+    Assertions.assertNotNull(trackingFinder.getLatestVersion(URI.create(dirUri), Pattern.compile(".*test\\.txt")));
+
+    // A single cached instance was created and it was never closed; closing it would make
+    // concurrent users of the same JVM-wide instance fail with "Filesystem closed".
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(0, CloseTrackingFileSystem.CLOSED.get());
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  @Test
+  public void testLatestVersionClosesUncachedFileSystemWhenCachingDisabled() throws IOException
+  {
+    final File testRoot = FileUtils.createTempDir();
+    CloseTrackingFileSystem.resetCounters();
+    final Configuration trackingConf = new Configuration();
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl.disable.cache", CloseTrackingFileSystem.SCHEME),
+        "true"
+    );
+
+    final File dir = new File(testRoot, "dir");
+    Assertions.assertTrue(dir.mkdirs());
+    Assertions.assertTrue(new File(dir, "555test.txt").createNewFile());
+
+    final HdfsFileTimestampVersionFinder trackingFinder = new HdfsFileTimestampVersionFinder(trackingConf);
+    final String dirUri = StringUtils.format("%s://%s", CloseTrackingFileSystem.SCHEME, dir.getAbsolutePath());
+
+    Assertions.assertNotNull(trackingFinder.getLatestVersion(URI.create(dirUri), Pattern.compile(".*test\\.txt")));
+
+    // With caching disabled, a fresh instance is created per Path#getFileSystem call (one in
+    // getLatestVersion and one in mostRecentInDir) and each must be closed to avoid leaking
+    // HDFS client resources.
+    Assertions.assertEquals(2, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(2, CloseTrackingFileSystem.CLOSED.get());
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  /**
+   * A local {@link FileSystem} exposed under a dedicated scheme that counts constructed and closed
+   * instances, so tests can assert ownership behavior of shared vs. uncached FileSystem instances.
+   */
+  public static class CloseTrackingFileSystem extends RawLocalFileSystem
+  {
+    private static final String SCHEME = "closetracking-finder";
+
+    private static final AtomicInteger CONSTRUCTED = new AtomicInteger();
+    private static final AtomicInteger CLOSED = new AtomicInteger();
+
+    static void resetCounters()
+    {
+      CONSTRUCTED.set(0);
+      CLOSED.set(0);
+    }
+
+    public CloseTrackingFileSystem()
+    {
+      CONSTRUCTED.incrementAndGet();
+    }
+
+    @Override
+    public URI getUri()
+    {
+      return URI.create(SCHEME + ":///");
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+      CLOSED.incrementAndGet();
+      super.close();
+    }
   }
 }

@@ -83,83 +83,94 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
     final Path segmentPath = getPath(segment);
     log.info("Killing segment[%s] mapped to path[%s]", segment.getId(), segmentPath);
 
-    // Note: do not close the FileSystem returned by Path#getFileSystem. It is a shared, cached instance
-    // (FileSystem.CACHE) and closing it would break concurrent HDFS operations in the same JVM.
+    // The FileSystem returned by Path#getFileSystem is shared JVM-wide through FileSystem.CACHE by
+    // default, and must not be closed, since that would make concurrent HDFS operations in the same
+    // JVM fail with "Filesystem closed". It is only a fresh, callee-owned instance when caching is
+    // disabled for the path's scheme (fs.<scheme>.impl.disable.cache = true), in which case it must
+    // be closed to avoid leaking HDFS client resources.
+    final boolean ownFileSystem = HdfsFileSystems.isCachingDisabled(segmentPath, config);
+
     try {
       final FileSystem fs = segmentPath.getFileSystem(config);
-      final String filename = segmentPath.getName();
-      final CompressionUtils.Format compressionFormat = CompressionUtils.Format.fromFileName(filename);
 
-      final String nameWithoutExtension = compressionFormat == null
-        ? filename
-        : filename.substring(0, filename.length() - compressionFormat.getSuffix().length());
+      try {
+        final String filename = segmentPath.getName();
+        final CompressionUtils.Format compressionFormat = CompressionUtils.Format.fromFileName(filename);
 
-      final boolean hasSupportedCompressionFormat =
-        compressionFormat == CompressionUtils.Format.ZIP
-          || compressionFormat == CompressionUtils.Format.LZ4;
+        final String nameWithoutExtension = compressionFormat == null
+          ? filename
+          : filename.substring(0, filename.length() - compressionFormat.getSuffix().length());
 
-      final boolean hasNoExtension = compressionFormat == null;
+        final boolean hasSupportedCompressionFormat =
+          compressionFormat == CompressionUtils.Format.ZIP
+            || compressionFormat == CompressionUtils.Format.LZ4;
 
-      if (!hasNoExtension && !hasSupportedCompressionFormat) {
-        throw new SegmentLoadingException("Unknown file type[%s]", segmentPath);
-      }
+        final boolean hasNoExtension = compressionFormat == null;
 
-      if (hasNoExtension && !isUncompressedDirectorySegment(filename)) {
-        throw new SegmentLoadingException("Unknown file type[%s]", segmentPath);
-      }
-
-      if (!fs.exists(segmentPath)) {
-        log.warn("Segment path [%s] does not exist", segmentPath);
-        return;
-      }
-
-      final boolean isUncompressed = fs.getFileStatus(segmentPath).isDirectory();
-
-      if (isUncompressed) {
-        if (!isUncompressedDirectorySegment(nameWithoutExtension)) {
-          throw new SegmentLoadingException("Unknown directory segment path[%s]", segmentPath);
+        if (!hasNoExtension && !hasSupportedCompressionFormat) {
+          throw new SegmentLoadingException("Unknown file type[%s]", segmentPath);
         }
-      } else {
-        if ((compressionFormat != CompressionUtils.Format.ZIP && compressionFormat != CompressionUtils.Format.LZ4)) {
-          throw new SegmentLoadingException("Segment path [%s] is not a directory", segmentPath);
+
+        if (hasNoExtension && !isUncompressedDirectorySegment(filename)) {
+          throw new SegmentLoadingException("Unknown file type[%s]", segmentPath);
         }
+
+        if (!fs.exists(segmentPath)) {
+          log.warn("Segment path [%s] does not exist", segmentPath);
+          return;
+        }
+
+        final boolean isUncompressed = fs.getFileStatus(segmentPath).isDirectory();
+
+        if (isUncompressed) {
+          if (!isUncompressedDirectorySegment(nameWithoutExtension)) {
+            throw new SegmentLoadingException("Unknown directory segment path[%s]", segmentPath);
+          }
+        } else {
+          if ((compressionFormat != CompressionUtils.Format.ZIP && compressionFormat != CompressionUtils.Format.LZ4)) {
+            throw new SegmentLoadingException("Segment path [%s] is not a directory", segmentPath);
+          }
+        }
+
+        // There are 3 supported path formats for each segment compression format:
+        //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum/index.zip
+        //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_index.zip
+        //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_UUID_index.zip
+        // The same formats with an index.lz4 suffix or without suffix (uncompressed directory) are also supported.
+        final String[] segmentParts = nameWithoutExtension.split("_");
+
+        Path descriptorPath = new Path(segmentPath.getParent(), "descriptor.json");
+        if (segmentParts.length > 1) {
+          Preconditions.checkState(
+              segmentParts.length <= 3 &&
+              StringUtils.isNumeric(segmentParts[0]) &&
+              "index".equals(segmentParts[segmentParts.length - 1]),
+              "Unexpected segmentPath format [%s]", segmentPath
+          );
+
+          descriptorPath = new Path(
+              segmentPath.getParent(),
+              org.apache.druid.java.util.common.StringUtils.format(
+                  "%s_%sdescriptor.json",
+                  segmentParts[0],
+                  segmentParts.length == 2 ? "" : segmentParts[1] + "_"
+              )
+          );
+        }
+
+        if (!fs.delete(segmentPath, isUncompressed)) {
+          throw new SegmentLoadingException("Unable to kill segment, failed to delete [%s]", segmentPath.toString());
+        }
+
+        // descriptor.json is a file to store segment metadata in deep storage. This file is deprecated and not stored
+        // anymore, but we still delete them if exists.
+        fs.delete(descriptorPath, false);
+
+        removeEmptyParentDirectories(fs, segmentPath, segmentParts.length > 1 ? 2 : 3);
       }
-
-      // There are 3 supported path formats for each segment compression format:
-      //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum/index.zip
-      //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_index.zip
-      //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_UUID_index.zip
-      // The same formats with an index.lz4 suffix or without suffix (uncompressed directory) are also supported.
-      final String[] segmentParts = nameWithoutExtension.split("_");
-
-      Path descriptorPath = new Path(segmentPath.getParent(), "descriptor.json");
-      if (segmentParts.length > 1) {
-        Preconditions.checkState(
-            segmentParts.length <= 3 &&
-            StringUtils.isNumeric(segmentParts[0]) &&
-            "index".equals(segmentParts[segmentParts.length - 1]),
-            "Unexpected segmentPath format [%s]", segmentPath
-        );
-
-        descriptorPath = new Path(
-            segmentPath.getParent(),
-            org.apache.druid.java.util.common.StringUtils.format(
-                "%s_%sdescriptor.json",
-                segmentParts[0],
-                segmentParts.length == 2 ? "" : segmentParts[1] + "_"
-            )
-        );
+      finally {
+        HdfsFileSystems.closeIfOwned(ownFileSystem, fs);
       }
-
-      if (!fs.delete(segmentPath, isUncompressed)) {
-        throw new SegmentLoadingException("Unable to kill segment, failed to delete [%s]", segmentPath.toString());
-      }
-
-      // descriptor.json is a file to store segment metadata in deep storage. This file is deprecated and not stored
-      // anymore, but we still delete them if exists.
-      fs.delete(descriptorPath, false);
-
-      removeEmptyParentDirectories(fs, segmentPath, segmentParts.length > 1 ? 2 : 3);
     }
     catch (IOException e) {
       throw new SegmentLoadingException(e, "Unable to kill segment");

@@ -54,17 +54,26 @@ public class HdfsFileTimestampVersionFinder extends HdfsDataSegmentPuller implem
     };
     long modifiedTime = Long.MIN_VALUE;
     URI mostRecentURI = null;
-    // Note: do not close the FileSystem returned by Path#getFileSystem. It is a shared, cached instance
-    // (FileSystem.CACHE) and closing it would break concurrent HDFS operations in the same JVM.
+    // The FileSystem returned by Path#getFileSystem is shared JVM-wide through FileSystem.CACHE by
+    // default, and must not be closed, since that would make concurrent HDFS operations in the same
+    // JVM fail with "Filesystem closed". It is only a fresh, callee-owned instance when caching is
+    // disabled for the path's scheme (fs.<scheme>.impl.disable.cache = true), in which case it must
+    // be closed to avoid leaking HDFS client resources.
+    final boolean ownFileSystem = HdfsFileSystems.isCachingDisabled(dir, config);
     final FileSystem fs = dir.getFileSystem(config);
-    for (FileStatus status : fs.listStatus(dir, filter)) {
-      if (status.isFile()) {
-        final long thisModifiedTime = status.getModificationTime();
-        if (thisModifiedTime >= modifiedTime) {
-          modifiedTime = thisModifiedTime;
-          mostRecentURI = status.getPath().toUri();
+    try {
+      for (FileStatus status : fs.listStatus(dir, filter)) {
+        if (status.isFile()) {
+          final long thisModifiedTime = status.getModificationTime();
+          if (thisModifiedTime >= modifiedTime) {
+            modifiedTime = thisModifiedTime;
+            mostRecentURI = status.getPath().toUri();
+          }
         }
       }
+    }
+    finally {
+      HdfsFileSystems.closeIfOwned(ownFileSystem, fs);
     }
     return mostRecentURI;
   }
@@ -84,13 +93,21 @@ public class HdfsFileTimestampVersionFinder extends HdfsDataSegmentPuller implem
     try {
       return RetryUtils.retry(
           () -> {
+            // Same ownership reasoning as in mostRecentInDir: close the FileSystem only when caching
+            // is disabled for the path's scheme and the instance is therefore owned by this call.
+            final boolean ownFileSystem = HdfsFileSystems.isCachingDisabled(path, config);
             final FileSystem fs = path.getFileSystem(config);
 
-            if (fs.exists(path)) {
-              FileStatus fileStatus = fs.getFileStatus(path);
-              return mostRecentInDir(fileStatus.isDirectory() ? path : path.getParent(), pattern);
-            } else {
-              return null;
+            try {
+              if (fs.exists(path)) {
+                FileStatus fileStatus = fs.getFileStatus(path);
+                return mostRecentInDir(fileStatus.isDirectory() ? path : path.getParent(), pattern);
+              } else {
+                return null;
+              }
+            }
+            finally {
+              HdfsFileSystems.closeIfOwned(ownFileSystem, fs);
             }
           },
           shouldRetryPredicate(),
