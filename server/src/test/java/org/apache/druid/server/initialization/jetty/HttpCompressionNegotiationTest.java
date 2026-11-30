@@ -36,6 +36,7 @@ import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.BytesFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.BytesFullResponseHolder;
 import org.apache.druid.server.initialization.HttpServerCompression;
+import org.eclipse.jetty.compression.server.CompressionHandler;
 import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee8.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
@@ -76,8 +77,12 @@ public class HttpCompressionNegotiationTest
   private static final String OLD_CLIENT_ACCEPT_ENCODING = "gzip";
   private static final String NEW_CLIENT_ACCEPT_ENCODING = "zstd, gzip;q=0.5";
 
+  /**
+   * An old server, which only supports gzip, and a new server with zstd enabled. zstd is opt-in, so a new server
+   * with the default settings behaves like an old one.
+   */
   private static final HttpServerCompression OLD_SERVER = config(ImmutableList.of("gzip"));
-  private static final HttpServerCompression NEW_SERVER = HttpServerCompression.DEFAULT;
+  private static final HttpServerCompression ZSTD_SERVER = config(ImmutableList.of("zstd", "gzip"));
 
   private final List<Server> servers = new ArrayList<>();
   private final List<Lifecycle> lifecycles = new ArrayList<>();
@@ -97,7 +102,7 @@ public class HttpCompressionNegotiationTest
   public void testRollingUpgradeMatrix() throws Exception
   {
     final URL oldServer = startServer(OLD_SERVER);
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
 
     assertResponseEncoding(oldServer, OLD_CLIENT_ACCEPT_ENCODING, "gzip");
     assertResponseEncoding(newServer, OLD_CLIENT_ACCEPT_ENCODING, "gzip");
@@ -106,17 +111,26 @@ public class HttpCompressionNegotiationTest
   }
 
   @Test
+  public void testDefaultServerUsesGzip() throws Exception
+  {
+    // zstd is opt-in: a server with the default settings answers a new client with gzip.
+    final URL defaultServer = startServer(HttpServerCompression.DEFAULT);
+    assertResponseEncoding(defaultServer, NEW_CLIENT_ACCEPT_ENCODING, "gzip");
+    assertResponseEncoding(defaultServer, "zstd", null);
+  }
+
+  @Test
   public void testServerPreferenceWins() throws Exception
   {
     // Among the encodings the client accepts, the server picks its own most preferred one.
-    assertResponseEncoding(startServer(NEW_SERVER), "gzip, zstd;q=0.5", "zstd");
+    assertResponseEncoding(startServer(ZSTD_SERVER), "gzip, zstd;q=0.5", "zstd");
     assertResponseEncoding(startServer(config(ImmutableList.of("gzip", "zstd"))), "zstd, gzip;q=0.5", "gzip");
   }
 
   @Test
   public void testNoCompression() throws Exception
   {
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
     assertResponseEncoding(newServer, null, null);
     assertResponseEncoding(newServer, "identity", null);
     assertResponseEncoding(newServer, "br", null);
@@ -127,7 +141,7 @@ public class HttpCompressionNegotiationTest
   @Test
   public void testWildcardDoesNotPickDeclinedCodec() throws Exception
   {
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
     assertResponseEncoding(newServer, "*", "zstd");
     assertResponseEncoding(newServer, "zstd;q=0, *;q=1", "gzip");
     assertResponseEncoding(newServer, "ZSTD;q=0, *", "gzip");
@@ -138,16 +152,41 @@ public class HttpCompressionNegotiationTest
   @Test
   public void testCodecNamesIgnoreCase() throws Exception
   {
-    assertResponseEncoding(startServer(NEW_SERVER), "ZSTD, GZIP;q=0.5", "zstd");
+    assertResponseEncoding(startServer(ZSTD_SERVER), "ZSTD, GZIP;q=0.5", "zstd");
     assertResponseEncoding(startServer(OLD_SERVER), "Gzip", "gzip");
     assertResponseEncoding(startServer(config(ImmutableList.of())), "br, GZIP", null);
     assertResponseEncoding(startServer(config(ImmutableList.of("zstd"))), "br, GZIP", null);
   }
 
+  /**
+   * Checks that Jetty still has the negotiation bugs that {@link NormalizeAcceptEncodingHandler} works around, by
+   * running Jetty's {@code CompressionHandler} without it.
+   * If this test fails after a Jetty upgrade, Jetty has fixed a bug, and the workaround may no longer be needed.
+   */
+  @Test
+  public void testJettyStillHasNegotiationBugs() throws Exception
+  {
+    final String fixed = "Jetty no longer has this bug. Consider removing NormalizeAcceptEncodingHandler.";
+
+    // A * entry picks an encoding that the client declined with q=0.
+    Assertions.assertEquals(
+        "zstd",
+        responseEncoding(startServerWithoutWorkaround(ZSTD_SERVER), "zstd;q=0, *;q=1"),
+        fixed
+    );
+
+    // Excluded encodings are compared case-sensitively, so GZIP is not excluded when gzip is disabled.
+    Assertions.assertEquals(
+        "gzip",
+        responseEncoding(startServerWithoutWorkaround(config(ImmutableList.of())), "br, GZIP"),
+        fixed
+    );
+  }
+
   @Test
   public void testHandlerSeesOriginalAcceptEncoding() throws Exception
   {
-    final HttpURLConnection connection = (HttpURLConnection) startServer(NEW_SERVER).openConnection();
+    final HttpURLConnection connection = (HttpURLConnection) startServer(ZSTD_SERVER).openConnection();
     connection.setRequestProperty("Accept-Encoding", "ZSTD;q=0, *");
     try (InputStream in = connection.getInputStream()) {
       decode(connection.getContentEncoding(), in);
@@ -176,7 +215,7 @@ public class HttpCompressionNegotiationTest
   @Test
   public void testPostResponseIsCompressed() throws Exception
   {
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
     final HttpURLConnection connection = (HttpURLConnection) newServer.openConnection();
     connection.setRequestMethod("POST");
     connection.setRequestProperty("Accept-Encoding", NEW_CLIENT_ACCEPT_ENCODING);
@@ -198,7 +237,7 @@ public class HttpCompressionNegotiationTest
 
     // Level 0 stores the data without compressing it.
     final int gzipStoredSize = responseSize(startServer(gzipLevel(0)), "gzip");
-    final int gzipDefaultSize = responseSize(startServer(NEW_SERVER), "gzip");
+    final int gzipDefaultSize = responseSize(startServer(ZSTD_SERVER), "gzip");
     Assertions.assertTrue(gzipStoredSize > PAYLOAD.length, "gzip level 0 size: " + gzipStoredSize);
     Assertions.assertTrue(gzipDefaultSize < PAYLOAD.length / 2, "gzip default size: " + gzipDefaultSize);
   }
@@ -207,7 +246,7 @@ public class HttpCompressionNegotiationTest
   public void testDruidHttpClient() throws Exception
   {
     final URL oldServer = startServer(OLD_SERVER);
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
     final HttpClient oldClient = makeClient(ImmutableList.of(CompressionCodec.GZIP));
     final HttpClient newClient = makeClient(null);
     final HttpClient identityClient = makeClient(ImmutableList.of());
@@ -235,7 +274,7 @@ public class HttpCompressionNegotiationTest
   @Test
   public void testRequestDecompression() throws Exception
   {
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
 
     final byte[] gzipped = gzip(PAYLOAD);
     Assertions.assertArrayEquals(PAYLOAD, postAndReadEcho(newServer, "gzip", gzipped));
@@ -255,7 +294,7 @@ public class HttpCompressionNegotiationTest
   public void testRequestDecompressionOfAnyMethod() throws Exception
   {
     // As with the old GzipHandler, request bodies are decompressed for every method, not only POST.
-    final URL newServer = startServer(NEW_SERVER);
+    final URL newServer = startServer(ZSTD_SERVER);
     final HttpClient client = makeClient(null);
     for (String method : ImmutableList.of("GET", "PUT", "DELETE", "PATCH", "OPTIONS")) {
       for (String encoding : ImmutableList.of("gzip", "zstd")) {
@@ -278,10 +317,10 @@ public class HttpCompressionNegotiationTest
     final byte[] body = Zstd.compress(PAYLOAD, 3);
     final HttpClient client = makeClient(null);
 
-    final URL allowedServer = startServer(NEW_SERVER, List.of(method));
+    final URL allowedServer = startServer(ZSTD_SERVER, List.of(method));
     Assertions.assertArrayEquals(PAYLOAD, sendAndReadEcho(client, allowedServer, method, "zstd", body));
 
-    final URL notAllowedServer = startServer(NEW_SERVER);
+    final URL notAllowedServer = startServer(ZSTD_SERVER);
     Assertions.assertArrayEquals(body, sendAndReadEcho(client, notAllowedServer, method, "zstd", body));
   }
 
@@ -291,7 +330,7 @@ public class HttpCompressionNegotiationTest
     // As with the old GzipHandler, an inflateBufferSize of 0 disables request decompression, for every codec.
     // Compressed bodies reach the servlet as is.
     final URL server = startServer(
-        new HttpServerCompression(null, null, new HttpServerCompression.Gzip(null, 0))
+        new HttpServerCompression(ImmutableList.of("zstd", "gzip"), null, new HttpServerCompression.Gzip(null, 0))
     );
     final byte[] gzipBody = gzip(PAYLOAD);
     final byte[] zstdBody = Zstd.compress(PAYLOAD, 3);
@@ -422,6 +461,35 @@ public class HttpCompressionNegotiationTest
     servers.add(server);
     server.start();
     return URIs.toURL(StringUtils.format("http://localhost:%d/payload", connector.getLocalPort()));
+  }
+
+  private URL startServerWithoutWorkaround(final HttpServerCompression compressionConfig) throws Exception
+  {
+    final Server server = new Server();
+    final ServerConnector connector = new ServerConnector(server);
+    connector.setPort(0);
+    server.addConnector(connector);
+
+    final ServletContextHandler root = new ServletContextHandler();
+    root.addServlet(new ServletHolder(new PayloadServlet()), "/*");
+    final CompressionHandler compressionHandler =
+        JettyServerInitUtils.createCompressionHandler(compressionConfig, List.of());
+    compressionHandler.setHandler(root.get());
+    server.setHandler(compressionHandler);
+    servers.add(server);
+    server.start();
+    return URIs.toURL(StringUtils.format("http://localhost:%d/payload", connector.getLocalPort()));
+  }
+
+  @Nullable
+  private static String responseEncoding(final URL url, final String acceptEncoding) throws IOException
+  {
+    final HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+    connection.setRequestProperty("Accept-Encoding", acceptEncoding);
+    try (InputStream in = connection.getInputStream()) {
+      IOUtils.toByteArray(in);
+    }
+    return connection.getContentEncoding();
   }
 
   private static byte[] decode(@Nullable final String encoding, final InputStream in) throws IOException

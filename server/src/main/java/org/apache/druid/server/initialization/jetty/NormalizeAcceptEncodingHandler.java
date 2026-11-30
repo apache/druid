@@ -55,11 +55,11 @@ import java.util.Set;
  *   <li>Jetty looks up encodings ignoring case, but compares them with excluded encodings case-sensitively, so
  *   {@code GZIP} is not excluded by {@code compressExcludeEncoding("gzip")}.</li>
  * </ul>
- *
+ * <p>
  * {@link #normalizeAcceptEncoding} rewrites the header to avoid both. {@link RestoreHandler}, placed between the
  * {@link CompressionHandler} and the handler it wraps, then restores the header the client sent, so that servlets,
  * including the proxy servlets that forward the header, see it unchanged. Use {@link #wrap} to set up both.
- *
+ * <p>
  * This class can be removed once Jetty fixes these bugs.
  */
 public class NormalizeAcceptEncodingHandler extends Handler.Wrapper

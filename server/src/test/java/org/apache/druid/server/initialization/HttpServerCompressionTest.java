@@ -41,8 +41,8 @@ public class HttpServerCompressionTest
   public void testDefaults()
   {
     final HttpServerCompression config = configure(new Properties());
-    Assertions.assertEquals(ImmutableList.of(CompressionCodec.ZSTD, CompressionCodec.GZIP), config.getCodecs());
-    Assertions.assertEquals(ImmutableList.of("zstd", "gzip"), config.getCodecNames());
+    Assertions.assertEquals(ImmutableList.of(CompressionCodec.GZIP), config.getCodecs());
+    Assertions.assertEquals(ImmutableList.of("gzip"), config.getCodecNames());
     Assertions.assertEquals(1, config.getZstd().level());
     Assertions.assertEquals(-1, config.getGzip().levelOrDefault());
     Assertions.assertEquals(4096, config.getGzip().inflateBufferSizeOrDefault());

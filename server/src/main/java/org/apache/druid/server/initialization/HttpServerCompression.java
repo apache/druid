@@ -49,8 +49,9 @@ public class HttpServerCompression
       @JsonProperty("gzip") @Nullable final Gzip gzip
   )
   {
+    // zstd is opt-in, because it uses much more native memory per in-flight response than gzip.
     this.codecs = codecs == null
-                  ? List.of(CompressionCodec.ZSTD, CompressionCodec.GZIP)
+                  ? List.of(CompressionCodec.GZIP)
                   : codecs.stream()
                           .map(name -> {
                             final CompressionCodec codec = CompressionCodec.fromString(name);
@@ -159,7 +160,7 @@ public class HttpServerCompression
    * gzip settings. A null value means it is not set, so that {@link ServerConfig} can fall back to the deprecated
    * {@code druid.server.http.compressionLevel} and {@code druid.server.http.inflateBufferSize} properties. If neither
    * is set, the defaults are {@link #DEFAULT_LEVEL} and {@link #DEFAULT_INFLATE_BUFFER_SIZE}.
-   *
+   * <p>
    * {@code inflateBufferSize} is the buffer size of the gzip request decoder. Setting it to 0 disables request
    * decompression for all codecs, as {@code druid.server.http.inflateBufferSize} did.
    */

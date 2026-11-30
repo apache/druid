@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.initialization.jetty;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
@@ -52,16 +53,16 @@ public class JettyServerInitUtils
   /**
    * Wraps the handler with a {@link CompressionHandler} that compresses responses to GET and POST requests and
    * decompresses request bodies.
-   *
+   * <p>
    * The response encoding is picked from the request's {@code Accept-Encoding} header: among the encodings the client
    * accepts, the first one in {@link HttpServerCompression#getCodecs()} is used. If the client accepts none of them,
    * the response is not compressed. {@link NormalizeAcceptEncodingHandler} works around two Jetty negotiation bugs, so
    * that encoding names match ignoring case and a {@code *} entry never picks an encoding the client declined.
-   *
+   * <p>
    * Request bodies may be gzip-compressed, or zstd-compressed if zstd is enabled in
    * {@link HttpServerCompression#getCodecs()}. zstd is not registered at all when it is disabled, so that disabling it
    * also avoids loading its native library.
-   *
+   * <p>
    * {@link HttpServerCompression.Gzip#inflateBufferSizeOrDefault()} sets the buffer size of the gzip request
    * decoder. If it is 0, request bodies are not decompressed, for any codec, as with the old {@code GzipHandler}.
    *
@@ -74,7 +75,25 @@ public class JettyServerInitUtils
       final List<String> allowedHttpMethods
   )
   {
-    final CompressionHandler compressionHandler = createCompressionHandler(compressionConfig);
+    return NormalizeAcceptEncodingHandler.wrap(
+        createCompressionHandler(compressionConfig, allowedHttpMethods),
+        handler.get(),
+        compressionConfig.getCodecNames()
+    );
+  }
+
+  /**
+   * Creates the {@link CompressionHandler} that {@link #wrapWithCompressionHandler} uses, without
+   * {@link NormalizeAcceptEncodingHandler}. Visible for tests that check whether Jetty still has the negotiation bugs
+   * that {@link NormalizeAcceptEncodingHandler} works around.
+   */
+  @VisibleForTesting
+  static CompressionHandler createCompressionHandler(
+      final HttpServerCompression compressionConfig,
+      final List<String> allowedHttpMethods
+  )
+  {
+    final CompressionHandler compressionHandler = newCompressionHandler(compressionConfig);
 
     // defaults() compresses responses to GET and POST and skips already-compressed types. It decompresses only POST
     // bodies, and its method include list cannot be cleared. The old GzipHandler inflated request bodies of any
@@ -98,11 +117,10 @@ public class JettyServerInitUtils
       config.decompressExcludePath("/*");
     }
     compressionHandler.putConfiguration("/", config.build());
-
-    return NormalizeAcceptEncodingHandler.wrap(compressionHandler, handler.get(), compressionConfig.getCodecNames());
+    return compressionHandler;
   }
 
-  private static CompressionHandler createCompressionHandler(final HttpServerCompression compressionConfig)
+  private static CompressionHandler newCompressionHandler(final HttpServerCompression compressionConfig)
   {
     final CompressionHandler compressionHandler = new CompressionHandler();
 

@@ -95,13 +95,6 @@ public class HttpClientConfig
     }
   }
 
-  /**
-   * Response encodings the client accepts when {@link Builder#withCompressionCodecs} is not called, most preferred
-   * first. Servers that do not support zstd, or have it disabled, respond with gzip.
-   */
-  public static final List<CompressionCodec> DEFAULT_COMPRESSION_CODECS =
-      List.of(CompressionCodec.ZSTD, CompressionCodec.GZIP);
-
   // Default from SelectorUtil.DEFAULT_IO_THREADS, which is private:
   private static final int DEFAULT_WORKER_COUNT = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 2;
 
@@ -210,7 +203,7 @@ public class HttpClientConfig
 
   /**
    * Response encodings the client accepts, most preferred first, or null if not set, in which case the client accepts
-   * {@link #DEFAULT_COMPRESSION_CODECS}.
+   * {@link HttpClientInit#defaultCompressionCodecs}.
    */
   @Nullable
   public List<CompressionCodec> getCompressionCodecs()
@@ -308,7 +301,7 @@ public class HttpClientConfig
     }
 
     /**
-     * Sets the only response encoding the client accepts. Null uses {@link #DEFAULT_COMPRESSION_CODECS}.
+     * Sets the only response encoding the client accepts. Null uses {@link HttpClientInit#defaultCompressionCodecs}.
      */
     public Builder withCompressionCodec(@Nullable CompressionCodec compressionCodec)
     {
@@ -320,7 +313,7 @@ public class HttpClientConfig
      * Sets the response encodings the client accepts, most preferred first.
      * Duplicates are dropped, keeping the first occurrence.
      * An empty list makes the client ask for uncompressed responses.
-     * Null uses {@link #DEFAULT_COMPRESSION_CODECS}.
+     * Null uses {@link HttpClientInit#defaultCompressionCodecs}.
      */
     public Builder withCompressionCodecs(@Nullable List<CompressionCodec> compressionCodecs)
     {

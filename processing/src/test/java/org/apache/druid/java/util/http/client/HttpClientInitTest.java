@@ -43,4 +43,15 @@ public class HttpClientInitTest
         )
     );
   }
+
+  @Test
+  public void testDefaultCompressionCodecs()
+  {
+    Assertions.assertEquals(
+        ImmutableList.of(CompressionCodec.ZSTD, CompressionCodec.GZIP),
+        HttpClientInit.defaultCompressionCodecs(true)
+    );
+    // Netty cannot decode zstd without the native library, so the client does not ask for it.
+    Assertions.assertEquals(ImmutableList.of(CompressionCodec.GZIP), HttpClientInit.defaultCompressionCodecs(false));
+  }
 }

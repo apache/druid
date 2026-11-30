@@ -19,6 +19,9 @@
 
 package org.apache.druid.java.util.http.client;
 
+import com.github.luben.zstd.util.Native;
+import com.google.common.base.Supplier;
+import com.google.common.base.Suppliers;
 import com.google.common.base.Throwables;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import io.netty.bootstrap.Bootstrap;
@@ -30,6 +33,7 @@ import io.netty.util.internal.logging.InternalLoggerFactory;
 import io.netty.util.internal.logging.Slf4JLoggerFactory;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
+import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.netty.HttpClientChannelInitializer;
 import org.apache.druid.java.util.http.client.pool.ChannelResourceFactory;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
@@ -48,6 +52,14 @@ import java.util.concurrent.TimeUnit;
  */
 public class HttpClientInit
 {
+  private static final Logger log = new Logger(HttpClientInit.class);
+
+  /**
+   * {@link #defaultCompressionCodecs}, checking once whether the zstd native library can be loaded.
+   */
+  private static final Supplier<List<HttpClientConfig.CompressionCodec>> DEFAULT_COMPRESSION_CODECS =
+      Suppliers.memoize(() -> defaultCompressionCodecs(isZstdAvailable()));
+
   public static HttpClient createClient(HttpClientConfig config, Lifecycle lifecycle)
   {
     return createNettyClient(config, lifecycle);
@@ -80,7 +92,7 @@ public class HttpClientInit
               config.getReadTimeout(),
               toAcceptEncoding(
                   config.getCompressionCodecs() == null
-                  ? HttpClientConfig.DEFAULT_COMPRESSION_CODECS
+                  ? DEFAULT_COMPRESSION_CODECS.get()
                   : config.getCompressionCodecs()
               )
           )
@@ -88,6 +100,30 @@ public class HttpClientInit
     }
     catch (Exception e) {
       throw new RuntimeException(e);
+    }
+  }
+
+  /**
+   * Response encodings the client accepts when {@link HttpClientConfig#getCompressionCodecs()} is null, most preferred
+   * first. Servers that do not support zstd, or have it disabled, respond with gzip. zstd is left out if it is not
+   * available, because Netty cannot decode zstd responses without its native library.
+   */
+  static List<HttpClientConfig.CompressionCodec> defaultCompressionCodecs(final boolean zstdAvailable)
+  {
+    return zstdAvailable
+           ? List.of(HttpClientConfig.CompressionCodec.ZSTD, HttpClientConfig.CompressionCodec.GZIP)
+           : List.of(HttpClientConfig.CompressionCodec.GZIP);
+  }
+
+  private static boolean isZstdAvailable()
+  {
+    try {
+      Native.load();
+      return true;
+    }
+    catch (Throwable t) {
+      log.warn(t, "Cannot load the zstd native library. The HTTP client will not ask for zstd responses.");
+      return false;
     }
   }
 
