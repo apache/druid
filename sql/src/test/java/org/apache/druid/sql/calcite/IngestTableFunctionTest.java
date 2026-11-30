@@ -28,9 +28,9 @@ import com.google.common.collect.Sets;
 import com.google.inject.Binder;
 import org.apache.calcite.avatica.SqlType;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactoryImpl;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.type.SqlOperandMetadata;
-import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.catalog.model.Columns;
 import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.HttpInputSource;
@@ -45,6 +45,7 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.UOE;
 import org.apache.druid.metadata.DefaultPasswordProvider;
+import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.security.Access;
@@ -63,8 +64,10 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Arrays;
@@ -305,10 +308,11 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   /**
-   * A CAST of a bound parameter is accepted, since the value is not a literal in the SQL text.
+   * A CAST of a bound parameter is rejected, like a CAST of a literal.
+   * The bound value must match the parameter type on its own, so the CAST could only contradict it.
    */
   @Test
-  public void testHttpExternWithCastParameter()
+  public void testHttpExternCastParameterRejected()
   {
     testIngestionQuery()
         .sql(
@@ -317,18 +321,11 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
         )
         .parameters(Collections.singletonList(new SqlParameter(SqlType.VARCHAR, toJson(httpDataSource.getInputSource()))))
         .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
-        .expectTarget("dst", httpDataSource.getSignature())
-        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
-        .expectQuery(
-            newScanQueryBuilder()
-                .dataSource(httpDataSource)
-                .intervals(querySegmentSpec(Filtration.eternity()))
-                .columns("x", "y", "z")
-                .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
-                .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
-                .build()
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [inputSource] of table function [EXTERN] must be a literal, not an expression. Remove the CAST."
+            )
         )
-        .expectLogicalPlanFrom("httpExtern")
         .verify();
   }
 
@@ -472,46 +469,98 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   /**
-   * A BIGINT parameter accepts a dynamic parameter that is bound as an exact integer.
+   * A BIGINT parameter accepts an exact numeric literal whose value is integral, however it is written.
+   * {@code 3.0} is a DECIMAL, but it has no fraction, so it converts to 3 without loss.
    */
-  @Test
-  public void testHttpFnSkipHeaderRowsWithParameter()
+  @ParameterizedTest
+  @ValueSource(strings = {"+3", "3.0", "3.000"})
+  public void testHttpFnSkipHeaderRowsAcceptsIntegralLiteral(final String skipHeaderRows)
   {
-    final int skipHeaderRows = 3;
-
     testIngestionQuery()
-        .sql("""
+        .sql(StringUtils.format(
+            """
             INSERT INTO dst SELECT * FROM TABLE(http(
                 userName => 'bob',
                 password => 'secret',
                 uris => ARRAY['http://foo.com/bar.csv'],
                 format => 'csv',
-                skipHeaderRows => ?
+                skipHeaderRows => %s
             )) EXTEND (x VARCHAR, y VARCHAR, z BIGINT)
             PARTITIONED BY ALL TIME
-            """)
-        .parameters(Collections.singletonList(new SqlParameter(SqlType.BIGINT, (long) skipHeaderRows)))
+            """,
+            skipHeaderRows
+        ))
         .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
         .expectTarget("dst", httpDataSource.getSignature())
         .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
-        .expectQuery(
-            newScanQueryBuilder()
-                .dataSource(new ExternalDataSource(
-                    httpDataSource.getInputSource(),
-                    new CsvInputFormat(ImmutableList.of("x", "y", "z"), null, false, false, skipHeaderRows, null),
-                    httpDataSource.getSignature()
-                ))
-                .intervals(querySegmentSpec(Filtration.eternity()))
-                .columns("x", "y", "z")
-                .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
-                .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
-                .build()
-        )
+        .expectQuery(scanHttpSkippingHeaderRows(3))
         .verify();
   }
 
   /**
-   * A BIGINT parameter accepts only an exact integer that fits in 64 bits.
+   * A BIGINT parameter accepts a dynamic parameter that is bound as an exact integer.
+   */
+  @Test
+  public void testHttpFnSkipHeaderRowsWithParameter()
+  {
+    testIngestionQuery()
+        .sql(SKIP_HEADER_ROWS_PARAMETER_SQL)
+        .parameters(Collections.singletonList(new SqlParameter(SqlType.BIGINT, 3L)))
+        .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
+        .expectTarget("dst", httpDataSource.getSignature())
+        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
+        .expectQuery(scanHttpSkippingHeaderRows(3))
+        .verify();
+  }
+
+  /**
+   * A dynamic parameter bound as a DECIMAL with no fraction is exact and integral, so a BIGINT parameter accepts it.
+   */
+  @Test
+  public void testHttpFnSkipHeaderRowsWithIntegralDecimalParameter()
+  {
+    testIngestionQuery()
+        .sql(SKIP_HEADER_ROWS_PARAMETER_SQL)
+        .parameters(Collections.singletonList(new SqlParameter(SqlType.DECIMAL, new BigDecimal("3.0"))))
+        .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
+        .expectTarget("dst", httpDataSource.getSignature())
+        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
+        .expectQuery(scanHttpSkippingHeaderRows(3))
+        .verify();
+  }
+
+  private static final String SKIP_HEADER_ROWS_PARAMETER_SQL =
+      """
+      INSERT INTO dst SELECT * FROM TABLE(http(
+          userName => 'bob',
+          password => 'secret',
+          uris => ARRAY['http://foo.com/bar.csv'],
+          format => 'csv',
+          skipHeaderRows => ?
+      )) EXTEND (x VARCHAR, y VARCHAR, z BIGINT)
+      PARTITIONED BY ALL TIME
+      """;
+
+  /**
+   * Returns the scan that reads {@link #httpDataSource} as CSV after skipping the given number of header rows.
+   */
+  private ScanQuery scanHttpSkippingHeaderRows(final int skipHeaderRows)
+  {
+    return newScanQueryBuilder()
+        .dataSource(new ExternalDataSource(
+            httpDataSource.getInputSource(),
+            new CsvInputFormat(ImmutableList.of("x", "y", "z"), null, false, false, skipHeaderRows, null),
+            httpDataSource.getSignature()
+        ))
+        .intervals(querySegmentSpec(Filtration.eternity()))
+        .columns("x", "y", "z")
+        .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
+        .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
+        .build();
+  }
+
+  /**
+   * A BIGINT parameter accepts only an exact numeric literal with an integral value that fits in 64 bits.
    * {@code 1e2} is integral, but it is rejected because the exponent makes it an approximate DOUBLE.
    */
   @ParameterizedTest
@@ -544,6 +593,96 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
                     + " or a compatible type, but %s.",
                     actual
                 )
+            )
+        )
+        .verify();
+  }
+
+  /**
+   * A bound value must match the declared parameter type, exactly like a literal written in the SQL text.
+   */
+  @Test
+  public void testHttpFnRejectsDoubleSkipHeaderRowsParameter()
+  {
+    testIngestionQuery()
+        .sql("""
+            INSERT INTO dst SELECT * FROM TABLE(http(
+                uris => ARRAY['http://foo.com/bar.csv'],
+                format => 'csv',
+                skipHeaderRows => ?
+            )) EXTEND (x VARCHAR, y VARCHAR, z BIGINT)
+            PARTITIONED BY ALL TIME
+            """)
+        .parameters(Collections.singletonList(new SqlParameter(SqlType.DOUBLE, 3.0)))
+        .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [skipHeaderRows] of table function [http] must be a literal of type [BIGINT]"
+                + " or a compatible type, but is of type [DOUBLE]."
+            )
+        )
+        .verify();
+  }
+
+  @Test
+  public void testHttpFnRejectsIntegerUserNameParameter()
+  {
+    testIngestionQuery()
+        .sql("""
+            INSERT INTO dst SELECT * FROM TABLE(http(
+                uris => ARRAY['http://foo.com/bar.csv'],
+                format => 'csv',
+                password => 'secret',
+                userName => ?
+            )) EXTEND (x VARCHAR, y VARCHAR, z BIGINT)
+            PARTITIONED BY ALL TIME
+            """)
+        .parameters(Collections.singletonList(new SqlParameter(SqlType.INTEGER, 123)))
+        .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [userName] of table function [http] must be a literal of type [VARCHAR]"
+                + " or a compatible type, but is of type [INTEGER]."
+            )
+        )
+        .verify();
+  }
+
+  @Test
+  public void testHttpFnRejectsIntegerElementInUrisParameter()
+  {
+    testIngestionQuery()
+        .sql("""
+            INSERT INTO dst SELECT * FROM TABLE(http(uris => ?, format => 'csv'))
+            EXTEND (x VARCHAR, y VARCHAR, z BIGINT)
+            PARTITIONED BY ALL TIME
+            """)
+        .parameters(Collections.singletonList(new SqlParameter(SqlType.ARRAY, Arrays.asList(123, 456))))
+        .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [uris] of table function [http] must be a literal of type [VARCHAR ARRAY]"
+                + " or a compatible type, but element [1] is of type [INTEGER]."
+            )
+        )
+        .verify();
+  }
+
+  @Test
+  public void testHttpFnRejectsNullElementInUrisParameter()
+  {
+    testIngestionQuery()
+        .sql("""
+            INSERT INTO dst SELECT * FROM TABLE(http(uris => ?, format => 'csv'))
+            EXTEND (x VARCHAR, y VARCHAR, z BIGINT)
+            PARTITIONED BY ALL TIME
+            """)
+        .parameters(Collections.singletonList(new SqlParameter(SqlType.ARRAY, Arrays.asList("http://foo.com/bar.csv", null))))
+        .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [uris] of table function [http] must be a literal of type [VARCHAR ARRAY]"
+                + " or a compatible type, but element [2] is NULL."
             )
         )
         .verify();
@@ -685,7 +824,7 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   @Test
-  public void testHttpFnWithCastParameter()
+  public void testHttpFnCastParameterRejected()
   {
     testIngestionQuery()
         .sql("INSERT INTO dst SELECT *\n" +
@@ -697,23 +836,16 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
              "PARTITIONED BY ALL TIME")
         .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
         .parameters(Collections.singletonList(new SqlParameter(SqlType.VARCHAR, "csv")))
-        .expectTarget("dst", httpDataSource.getSignature())
-        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
-        .expectQuery(
-            newScanQueryBuilder()
-                .dataSource(httpDataSource)
-                .intervals(querySegmentSpec(Filtration.eternity()))
-                .columns("x", "y", "z")
-                .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
-                .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
-                .build()
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [format] of table function [http] must be a literal, not an expression. Remove the CAST."
+            )
         )
-        .expectLogicalPlanFrom("httpExtern")
         .verify();
   }
 
   @Test
-  public void testHttpFnWithCastArrayParameter()
+  public void testHttpFnCastArrayParameterRejected()
   {
     testIngestionQuery()
         .sql("INSERT INTO dst SELECT *\n" +
@@ -725,18 +857,11 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
              "PARTITIONED BY ALL TIME")
         .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
         .parameters(Collections.singletonList(new SqlParameter(SqlType.ARRAY, new String[] {"http://foo.com/bar.csv"})))
-        .expectTarget("dst", httpDataSource.getSignature())
-        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
-        .expectQuery(
-            newScanQueryBuilder()
-                .dataSource(httpDataSource)
-                .intervals(querySegmentSpec(Filtration.eternity()))
-                .columns("x", "y", "z")
-                .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
-                .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
-                .build()
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [uris] of table function [http] must be a literal, not an expression. Remove the CAST."
+            )
         )
-        .expectLogicalPlanFrom("httpExtern")
         .verify();
   }
 
@@ -865,7 +990,7 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
 
   /**
    * Fails when a table function declares a parameter type that argument conversion does not handle.
-   * {@link BaseUserDefinedTableMacro#convertArguments} converts only VARCHAR, BIGINT, BOOLEAN and VARCHAR ARRAY.
+   * {@link BaseUserDefinedTableMacro#convertArguments} is tested for VARCHAR, BIGINT and VARCHAR ARRAY only.
    * If this test fails for a new type, add the conversion and its tests, then extend this check.
    */
   @Test
@@ -886,11 +1011,15 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
       for (int i = 0; i < types.size(); i++) {
         final RelDataType type = types.get(i);
         final RelDataType componentType = type.getComponentType();
+        // The conversion dispatches on the Java class of the parameter type, so check that rather than the SQL type.
+        // BOOLEAN is left out until a table function declares one, since its conversion has no test yet.
+        final RelDataType scalarType = componentType == null ? type : componentType;
+        final Class<?> javaClass = scalarType instanceof RelDataTypeFactoryImpl.JavaType javaType
+                                   ? javaType.getJavaClass()
+                                   : null;
         final boolean supported = componentType == null
-                                  ? type.getSqlTypeName() == SqlTypeName.VARCHAR
-                                    || type.getSqlTypeName() == SqlTypeName.BIGINT
-                                    || type.getSqlTypeName() == SqlTypeName.BOOLEAN
-                                  : componentType.getSqlTypeName() == SqlTypeName.VARCHAR;
+                                  ? javaClass == String.class || javaClass == Long.class
+                                  : javaClass == String.class;
         Assertions.assertTrue(
             supported,
             StringUtils.format(
@@ -1391,7 +1520,7 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   @Test
-  public void testInlineFnWithCastParameter()
+  public void testInlineFnCastParameterRejected()
   {
     testIngestionQuery()
         .sql("INSERT INTO dst SELECT *\n" +
@@ -1401,18 +1530,11 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
              "PARTITIONED BY ALL TIME")
         .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
         .parameters(Collections.singletonList(new SqlParameter(SqlType.VARCHAR, "csv")))
-        .expectTarget("dst", externalDataSource.getSignature())
-        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
-        .expectQuery(
-            newScanQueryBuilder()
-                .dataSource(externalDataSource)
-                .intervals(querySegmentSpec(Filtration.eternity()))
-                .columns("x", "y", "z")
-                .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
-                .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
-                .build()
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [format] of table function [inline] must be a literal, not an expression. Remove the CAST."
+            )
         )
-        .expectLogicalPlanFrom("insertFromExternal")
         .verify();
   }
 
@@ -1435,7 +1557,7 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   @Test
-  public void testLocalFilesFnWithCastParameter()
+  public void testLocalFilesFnCastParameterRejected()
   {
     testIngestionQuery()
         .sql("INSERT INTO dst SELECT *\n" +
@@ -1445,18 +1567,11 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
              "PARTITIONED BY ALL TIME")
         .authentication(CalciteTests.SUPER_USER_AUTH_RESULT)
         .parameters(Collections.singletonList(new SqlParameter(SqlType.VARCHAR, "csv")))
-        .expectTarget("dst", localDataSource.getSignature())
-        .expectResources(dataSourceRead("dst"), dataSourceWrite("dst"), Externals.EXTERNAL_RESOURCE_ACTION)
-        .expectQuery(
-            newScanQueryBuilder()
-                .dataSource(localDataSource)
-                .intervals(querySegmentSpec(Filtration.eternity()))
-                .columns("x", "y", "z")
-                .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.LONG)
-                .context(CalciteIngestionDmlTest.PARTITIONED_BY_ALL_TIME_QUERY_CONTEXT)
-                .build()
+        .expectValidationError(
+            DruidExceptionMatcher.invalidSqlInput().expectMessageIs(
+                "Argument [format] of table function [localfiles] must be a literal, not an expression. Remove the CAST."
+            )
         )
-        .expectLogicalPlanFrom("localExtern")
         .verify();
   }
 

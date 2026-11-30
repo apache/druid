@@ -42,13 +42,11 @@ import org.apache.calcite.sql.type.SqlOperandTypeInference;
 import org.apache.calcite.sql.type.SqlReturnTypeInference;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.validate.SqlUserDefinedTableMacro;
-import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.util.NlsString;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.sql.calcite.planner.DruidSqlValidator;
 import org.apache.druid.sql.calcite.planner.SqlParameterizerShuttle;
 
 import javax.annotation.Nullable;
@@ -158,21 +156,21 @@ public class BaseUserDefinedTableMacro extends SqlUserDefinedTableMacro
   }
 
   /**
-   * Returns whether operand {@code i} contains an explicit CAST of a literal, as opposed to one added by type
-   * coercion. {@link SqlOperatorBinding#isOperandLiteral} accepts such a CAST, but it adds nothing to a literal.
-   * A CAST of a bound dynamic parameter is allowed, since
-   * {@link SqlParameterizerShuttle} has already replaced the parameter with a literal before validation.
+   * Returns whether operand {@code i} contains an explicit CAST, as opposed to one added by type coercion.
+   * {@link SqlOperatorBinding#isOperandLiteral} accepts such a CAST, but it adds nothing to a literal.
+   * A CAST of a bound dynamic parameter is rejected as well.
+   * {@link SqlParameterizerShuttle} has already replaced the parameter with a literal before validation, and that
+   * value must match the declared parameter type on its own, so the CAST could only contradict it.
    */
   private static boolean containsExplicitCast(SqlOperatorBinding callBinding, int i)
   {
     if (!(callBinding instanceof SqlCallBinding)) {
       return false;
     }
-    final SqlCallBinding sqlCallBinding = (SqlCallBinding) callBinding;
-    return containsExplicitCast(sqlCallBinding.operand(i), sqlCallBinding.getValidator());
+    return containsExplicitCast(((SqlCallBinding) callBinding).operand(i));
   }
 
-  private static boolean containsExplicitCast(SqlNode node, SqlValidator validator)
+  private static boolean containsExplicitCast(SqlNode node)
   {
     switch (node.getKind()) {
       case CAST:
@@ -181,13 +179,12 @@ public class BaseUserDefinedTableMacro extends SqlUserDefinedTableMacro
             || node.getParserPosition().getLineNum() == 0) {
           // Implicit CAST added by type coercion, which gives the CAST the position of its operand.
           // Coercion of ARRAY and MAP elements starts the position at line 0, which the parser never assigns.
-          return containsExplicitCast(operand, validator);
+          return containsExplicitCast(operand);
         }
-        return !(validator instanceof DruidSqlValidator
-                 && ((DruidSqlValidator) validator).getPlannerContext().isBoundParameter(operand));
+        return true;
       case ARRAY_VALUE_CONSTRUCTOR:
       case MAP_VALUE_CONSTRUCTOR:
-        return ((SqlCall) node).getOperandList().stream().anyMatch(o -> containsExplicitCast(o, validator));
+        return ((SqlCall) node).getOperandList().stream().anyMatch(BaseUserDefinedTableMacro::containsExplicitCast);
       default:
         return false;
     }
@@ -201,7 +198,8 @@ public class BaseUserDefinedTableMacro extends SqlUserDefinedTableMacro
    * <li>{@code 100} is an exact INTEGER: false.</li>
    * <li>{@code 100.0} and {@code 1.5} are exact DECIMALs: false.</li>
    * <li>{@code 1e2} and {@code 1.5E0} are written with an exponent, which makes them DOUBLEs: true.</li>
-   * <li>A dynamic parameter bound as BIGINT becomes an exact literal: false.</li>
+   * <li>A dynamic parameter bound as FLOAT, REAL or DOUBLE: true.</li>
+   * <li>A dynamic parameter bound as INTEGER, BIGINT or DECIMAL: false.</li>
    * </ul>
    * An approximate value is rejected for a BIGINT parameter even when it is integral, such as {@code 1e2}.
    * An exact value with a fraction, such as {@code 1.5}, is not handled here, {@link #convertLiteral} rejects it.
@@ -273,9 +271,7 @@ public class BaseUserDefinedTableMacro extends SqlUserDefinedTableMacro
             throw new IncompatibleLiteralException(null, numeric.stripTrailingZeros().scale() <= 0);
           }
         }
-        // Calcite uses NlsString for character literals.
-        // A plain String can come from DATE or TIME syntax.
-        case Object literal when targetClass != String.class && targetClass.isInstance(literal) -> literal;
+        case Boolean literal when targetClass == Boolean.class -> literal;
         default -> throw new IncompatibleLiteralException();
       };
     }
