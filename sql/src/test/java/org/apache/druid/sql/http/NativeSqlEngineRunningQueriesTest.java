@@ -114,6 +114,7 @@ public class NativeSqlEngineRunningQueriesTest
     );
     final AtomicReference<NativeSqlEngine> engineRef = new AtomicReference<>();
     final AtomicReference<NativeQueryInfo> runningQuerySeenDuringExecution = new AtomicReference<>();
+    final AtomicReference<GetQueryReportResponse> reportSeenDuringExecution = new AtomicReference<>();
 
     // Wraps the real test walker, so that we can observe the API from within query execution.
     final QuerySegmentWalker observingWalker = new QuerySegmentWalker()
@@ -149,7 +150,17 @@ public class NativeSqlEngineRunningQueriesTest
                              AuthorizationResult.ALLOW_NO_RESTRICTION
                          )
                          .getQueries();
-            runningQuerySeenDuringExecution.set((NativeQueryInfo) runningQueries.get(0));
+            final NativeQueryInfo runningQuery = (NativeQueryInfo) runningQueries.get(0);
+            runningQuerySeenDuringExecution.set(runningQuery);
+            reportSeenDuringExecution.set(
+                engineRef.get()
+                         .getQueryReport(
+                             runningQuery.executionId(),
+                             true,
+                             CalciteTests.SUPER_USER_AUTH_RESULT,
+                             AuthorizationResult.ALLOW_NO_RESTRICTION
+                         )
+            );
             return runner.run(queryPlus, responseContext);
           }
         };
@@ -248,11 +259,18 @@ public class NativeSqlEngineRunningQueriesTest
 
     Assertions.assertEquals(200, response.getStatus());
 
-    // While the native query was executing, the API reported it, along with the SQL text and the native query.
+    // While the native query was executing, the list API reported it without query text.
     final NativeQueryInfo runningQuery = runningQuerySeenDuringExecution.get();
     Assertions.assertNotNull(runningQuery);
-    Assertions.assertEquals("SELECT COUNT(*) AS c FROM druid.foo", runningQuery.getSql());
-    Assertions.assertNotNull(runningQuery.getNativeQuery());
+    Assertions.assertNull(runningQuery.getSql());
+    Assertions.assertNull(runningQuery.getNativeQuery());
+
+    // The per-query report API returns the SQL text and the native query.
+    final GetQueryReportResponse report = reportSeenDuringExecution.get();
+    Assertions.assertNotNull(report);
+    final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
+    Assertions.assertEquals("SELECT COUNT(*) AS c FROM druid.foo", reportQuery.getSql());
+    Assertions.assertNotNull(reportQuery.getNativeQuery());
 
     // Once the query completed, it is no longer reported.
     Assertions.assertTrue(

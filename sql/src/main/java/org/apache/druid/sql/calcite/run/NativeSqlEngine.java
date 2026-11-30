@@ -28,6 +28,7 @@ import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.guice.LazySingleton;
+import org.apache.druid.indexer.report.TaskReport;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.JoinAlgorithm;
 import org.apache.druid.query.Query;
@@ -43,6 +44,7 @@ import org.apache.druid.sql.SqlToolbox;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.destination.IngestDestination;
 import org.apache.druid.sql.http.GetQueriesResponse;
+import org.apache.druid.sql.http.GetQueryReportResponse;
 import org.apache.druid.sql.http.NativeQueryInfo;
 
 import javax.annotation.Nullable;
@@ -135,7 +137,7 @@ public class NativeSqlEngine implements SqlEngine
     final List<NativeQueryInfo> queries = new ArrayList<>();
 
     for (final RunningQueryRegistry.Entry entry : runningQueryRegistry.getAll()) {
-      queries.add(NativeQueryInfo.fromEntry(entry, serializeQuery(entry.getNativeQuery())));
+      queries.add(NativeQueryInfo.fromEntry(entry));
     }
 
     if (stateReadAuthorization.allowAccessWithNoRestriction()) {
@@ -150,6 +152,51 @@ public class NativeSqlEngine implements SqlEngine
                  .collect(Collectors.toList())
       );
     }
+  }
+
+  /**
+   * Returns the query info, including query text, for a query that is running on this server. The query can be
+   * looked up by its {@code sqlQueryId} or by its query ID. Returns null if the query is not running, or if the
+   * caller is not allowed to see it.
+   */
+  @Nullable
+  @Override
+  public GetQueryReportResponse getQueryReport(
+      final String sqlQueryId,
+      final boolean selfOnly,
+      final AuthenticationResult authenticationResult,
+      final AuthorizationResult stateReadAuthorization
+  )
+  {
+    final RunningQueryRegistry.Entry entry = findQuery(sqlQueryId);
+
+    if (entry == null) {
+      return null;
+    }
+
+    final boolean canViewAllQueries = stateReadAuthorization.allowAccessWithNoRestriction();
+    if (!canViewAllQueries && !isOwnQuery(authenticationResult, entry)) {
+      return null;
+    }
+
+    final NativeQueryInfo queryInfo =
+        NativeQueryInfo.fromEntryWithText(entry, serializeQuery(entry.getNativeQuery()));
+
+    return new GetQueryReportResponse(
+        canViewAllQueries ? queryInfo : queryInfo.withoutAuthenticationResult(),
+        new TaskReport.ReportMap()
+    );
+  }
+
+  @Nullable
+  private RunningQueryRegistry.Entry findQuery(final String sqlQueryId)
+  {
+    for (final RunningQueryRegistry.Entry entry : runningQueryRegistry.getAll()) {
+      if (sqlQueryId.equals(entry.getSqlQueryId()) || sqlQueryId.equals(entry.getQueryId())) {
+        return entry;
+      }
+    }
+    return null;
   }
 
   /**
@@ -181,10 +228,27 @@ public class NativeSqlEngine implements SqlEngine
       final NativeQueryInfo queryInfo
   )
   {
+    return isOwnQuery(authenticationResult, queryInfo.getAuthenticator(), queryInfo.getIdentity());
+  }
+
+  private static boolean isOwnQuery(
+      final AuthenticationResult authenticationResult,
+      final RunningQueryRegistry.Entry entry
+  )
+  {
+    return isOwnQuery(authenticationResult, entry.getAuthenticator(), entry.getIdentity());
+  }
+
+  private static boolean isOwnQuery(
+      final AuthenticationResult authenticationResult,
+      @Nullable final String authenticator,
+      @Nullable final String identity
+  )
+  {
     return authenticationResult.getAuthenticatedBy() != null
            && authenticationResult.getIdentity() != null
-           && Objects.equals(authenticationResult.getAuthenticatedBy(), queryInfo.getAuthenticator())
-           && Objects.equals(authenticationResult.getIdentity(), queryInfo.getIdentity());
+           && Objects.equals(authenticationResult.getAuthenticatedBy(), authenticator)
+           && Objects.equals(authenticationResult.getIdentity(), identity);
   }
 
   @Override

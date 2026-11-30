@@ -453,9 +453,9 @@ servers to build a complete list. The native engine always returns queries that 
 * `includeComplete`: If present, includes completed queries in the response. The number of completed queries returned is
 determined by engine-specific retention settings. The native engine does not retain completed queries.
 
-For the native engine, `sql` and `nativeQuery` are only included when
-`druid.server.http.enableRunningQueryText` is enabled. Query text can include sensitive information, so this setting is
-disabled by default.
+The response does not include query text. To get the text of a running query, use its `sqlQueryId` or `queryId` with
+the [get running query details](#get-running-query-details) API. Query text is only captured when
+`druid.server.http.enableRunningQueryText` is enabled, because it can include sensitive information.
 
 #### Sample request
 
@@ -480,12 +480,61 @@ cancel API for SQL queries.
       "datasources": ["wikipedia"],
       "identity": "user",
       "authenticator": "basic",
-      "sql": "SELECT COUNT(*) AS c FROM wikipedia",
-      "nativeQuery": "{\"queryType\":\"timeseries\",...}",
       "startTime": "2026-11-26T06:11:46.887Z",
       "state": "RUNNING"
     }
   ]
+}
+```
+
+### Get running query details
+
+Returns the details of a single query, including its query text, for each SQL engine that supports query reports. The
+native engine and the Dart engine support this API.
+
+For the native engine, the query can be looked up by its `sqlQueryId` or by its `queryId`, as returned by the
+[list running queries](#list-running-queries) API. The query text is only included when
+`druid.server.http.enableRunningQueryText` is enabled on the server. Queries that are no longer running cannot be
+looked up with this API.
+
+Users with READ permission on the `STATE` resource see any query. Other users can only look up their own queries, and
+get `404` for other users' queries.
+
+#### URL
+
+`GET` `/druid/v2/sql/queries/{queryId}/reports`
+
+#### Query parameters
+
+* `selfOnly`: If present, checks this server only. The native engine always answers from the local server.
+
+#### Sample request
+
+```shell
+curl "http://ROUTER_IP:ROUTER_PORT/druid/v2/sql/queries/b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54/reports"
+```
+
+#### Sample response
+
+For the native engine, the response contains the query details in `query`, including `sql` and `nativeQuery` when
+captured, and an empty `report`.
+
+```json
+{
+  "query": {
+    "engine": "native",
+    "queryId": "b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54",
+    "sqlQueryId": "request01",
+    "queryType": "timeseries",
+    "datasources": ["wikipedia"],
+    "identity": "user",
+    "authenticator": "basic",
+    "sql": "SELECT COUNT(*) AS c FROM wikipedia",
+    "nativeQuery": "{\"queryType\":\"timeseries\",...}",
+    "startTime": "2026-11-26T06:11:46.887Z",
+    "state": "RUNNING"
+  },
+  "report": {}
 }
 ```
 

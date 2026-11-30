@@ -74,8 +74,26 @@ public class NativeQueryInfo implements QueryInfo
     this.startTime = startTime;
   }
 
-  public static NativeQueryInfo fromEntry(
+  public static NativeQueryInfo fromEntry(final RunningQueryRegistry.Entry entry)
+  {
+    return fromEntry(entry, null, null);
+  }
+
+  /**
+   * Returns the info for a query, including its text. The text is only included if the server captured it; see
+   * {@code druid.server.http.enableRunningQueryText}.
+   */
+  public static NativeQueryInfo fromEntryWithText(
       final RunningQueryRegistry.Entry entry,
+      @Nullable final String nativeQuery
+  )
+  {
+    return fromEntry(entry, entry.getSql(), nativeQuery);
+  }
+
+  private static NativeQueryInfo fromEntry(
+      final RunningQueryRegistry.Entry entry,
+      @Nullable final String sql,
       @Nullable final String nativeQuery
   )
   {
@@ -86,7 +104,7 @@ public class NativeQueryInfo implements QueryInfo
         entry.getDatasources(),
         entry.getIdentity(),
         entry.getAuthenticator(),
-        entry.getSql(),
+        sql,
         nativeQuery,
         entry.getStartTime()
     );

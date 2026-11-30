@@ -2506,6 +2506,60 @@ public class SqlResourceTest extends CalciteTestBase
     Assertions.assertEquals("query-1", regularUserResult.getQueries().get(0).executionId());
   }
 
+  @Test
+  public void testGetRunningQueryReport() throws Exception
+  {
+    final RunningQueryRegistry registry = new RunningQueryRegistry(
+        new DefaultObjectMapper().readValue("{\"enableRunningQueryText\":true}", ServerConfig.class)
+    );
+
+    final Query<?> ownQuery = Mockito.mock(Query.class);
+    Mockito.when(ownQuery.getId()).thenReturn("query-1");
+    Mockito.when(ownQuery.getType()).thenReturn("timeseries");
+    Mockito.when(ownQuery.getSqlQueryId()).thenReturn("sql-1");
+    Mockito.when(ownQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    final AuthenticationResult regularUser =
+        new AuthenticationResult("regularUser", "testAuthorizer", "testAuthenticator", null);
+    registry.register(ownQuery, "SELECT COUNT(*) AS c FROM foo", regularUser);
+
+    final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
+    Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
+
+    final NativeSqlEngine nativeEngine =
+        new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registry);
+    final SqlResource nativeResource = new SqlResource(
+        CalciteTests.TEST_AUTHORIZER_MAPPER,
+        lifecycleManager,
+        new SqlEngineRegistry(Set.of(nativeEngine)),
+        new SqlResourceQueryResultPusherFactory(
+            JSON_MAPPER,
+            new ServerConfig(),
+            TEST_RESPONSE_CONTEXT_CONFIG,
+            DUMMY_DRUID_NODE
+        ),
+        DefaultQueryConfig.NIL,
+        new ServerConfig(),
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+
+    // The list API does not include query text.
+    final GetQueriesResponse listResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, makeSuperUserReq()).getEntity();
+    Assertions.assertEquals(1, listResult.getQueries().size());
+    Assertions.assertNull(((NativeQueryInfo) listResult.getQueries().get(0)).getSql());
+
+    // The report API returns the query text for a known query ID.
+    final Response reportResponse = nativeResource.doGetQueryReport("sql-1", "true", makeSuperUserReq());
+    Assertions.assertEquals(200, reportResponse.getStatus());
+    final GetQueryReportResponse report = (GetQueryReportResponse) reportResponse.getEntity();
+    final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
+    Assertions.assertEquals("SELECT COUNT(*) AS c FROM foo", reportQuery.getSql());
+    Assertions.assertEquals("{\"queryType\":\"timeseries\"}", reportQuery.getNativeQuery());
+
+    // Unknown query IDs return 404.
+    Assertions.assertEquals(404, nativeResource.doGetQueryReport("unknown", "true", makeSuperUserReq()).getStatus());
+  }
+
   private MockHttpServletRequest makeSuperUserReq()
   {
     return makeExpectedReq(CalciteTests.SUPER_USER_AUTH_RESULT);

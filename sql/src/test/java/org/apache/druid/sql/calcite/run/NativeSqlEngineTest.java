@@ -19,7 +19,6 @@
 
 package org.apache.druid.sql.calcite.run;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.query.Query;
@@ -31,6 +30,7 @@ import org.apache.druid.server.security.AuthorizationResult;
 import org.apache.druid.sql.SqlStatementFactory;
 import org.apache.druid.sql.guice.SqlModule;
 import org.apache.druid.sql.http.GetQueriesResponse;
+import org.apache.druid.sql.http.GetQueryReportResponse;
 import org.apache.druid.sql.http.NativeQueryInfo;
 import org.apache.druid.sql.http.QueryInfo;
 import org.junit.jupiter.api.Assertions;
@@ -158,7 +158,7 @@ public class NativeSqlEngineTest
   }
 
   @Test
-  public void testGetQueriesSerializesNativeQueryWhenEnabled() throws Exception
+  public void testGetQueriesDoesNotIncludeQueryText() throws Exception
   {
     final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
     Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
@@ -168,7 +168,7 @@ public class NativeSqlEngineTest
         new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registryWithText);
 
     registryWithText.register(
-        createQuery("query-1", "timeseries", null, "foo"),
+        createQuery("query-1", "timeseries", "sql-1", "foo"),
         "SELECT * FROM foo",
         USER
     );
@@ -180,37 +180,104 @@ public class NativeSqlEngineTest
         AuthorizationResult.ALLOW_NO_RESTRICTION
     ).getQueries().get(0);
 
-    Assertions.assertEquals("SELECT * FROM foo", queryInfo.getSql());
-    Assertions.assertEquals("{\"queryType\":\"timeseries\"}", queryInfo.getNativeQuery());
+    Assertions.assertNull(queryInfo.getSql());
+    Assertions.assertNull(queryInfo.getNativeQuery());
   }
 
   @Test
-  public void testGetQueriesOmitsNativeQueryWhenSerializationFails() throws Exception
+  public void testGetQueryReportIncludesQueryText() throws Exception
   {
     final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
-    Mockito.when(jsonMapper.writeValueAsString(Mockito.any()))
-           .thenThrow(new JsonProcessingException("fail")
-           {
-           });
+    Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
 
     final RunningQueryRegistry registryWithText = new RunningQueryRegistry(createServerConfig(true));
     final NativeSqlEngine engineWithText =
         new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registryWithText);
 
     registryWithText.register(
-        createQuery("query-1", "timeseries", null, "foo"),
+        createQuery("query-1", "timeseries", "sql-1", "foo"),
         "SELECT * FROM foo",
         USER
     );
 
-    final NativeQueryInfo queryInfo = (NativeQueryInfo) engineWithText.getQueries(
-        false,
-        false,
+    // Look up by sqlQueryId.
+    final GetQueryReportResponse bySqlQueryId = engineWithText.getQueryReport(
+        "sql-1",
+        true,
         USER,
         AuthorizationResult.ALLOW_NO_RESTRICTION
-    ).getQueries().get(0);
-
+    );
+    Assertions.assertNotNull(bySqlQueryId);
+    final NativeQueryInfo queryInfo = (NativeQueryInfo) bySqlQueryId.getQueryInfo();
     Assertions.assertEquals("SELECT * FROM foo", queryInfo.getSql());
+    Assertions.assertEquals("{\"queryType\":\"timeseries\"}", queryInfo.getNativeQuery());
+
+    // Look up by query ID.
+    Assertions.assertNotNull(
+        engineWithText.getQueryReport("query-1", true, USER, AuthorizationResult.ALLOW_NO_RESTRICTION)
+    );
+  }
+
+  @Test
+  public void testGetQueryReportIsEmptyForUnknownQuery() throws Exception
+  {
+    final NativeSqlEngine engineWithText = new NativeSqlEngine(
+        null,
+        new DefaultObjectMapper(),
+        (SqlStatementFactory) null,
+        new RunningQueryRegistry()
+    );
+
+    Assertions.assertNull(
+        engineWithText.getQueryReport("unknown", true, USER, AuthorizationResult.ALLOW_NO_RESTRICTION)
+    );
+  }
+
+  @Test
+  public void testGetQueryReportIsEmptyForOtherUsersQueryWithoutStateRead() throws Exception
+  {
+    final RunningQueryRegistry registryWithText = new RunningQueryRegistry();
+    final NativeSqlEngine engineWithText = new NativeSqlEngine(
+        null,
+        new DefaultObjectMapper(),
+        (SqlStatementFactory) null,
+        registryWithText
+    );
+
+    registryWithText.register(
+        createQuery("query-1", "timeseries", "sql-1", "foo"),
+        null,
+        OTHER_USER
+    );
+
+    Assertions.assertNull(engineWithText.getQueryReport("sql-1", true, USER, AuthorizationResult.DENY));
+    Assertions.assertNotNull(
+        engineWithText.getQueryReport("sql-1", true, USER, AuthorizationResult.ALLOW_NO_RESTRICTION)
+    );
+  }
+
+  @Test
+  public void testGetQueryReportHasNoTextWhenCaptureIsDisabled() throws Exception
+  {
+    final RunningQueryRegistry registryWithoutText = new RunningQueryRegistry();
+    final NativeSqlEngine engineWithoutText = new NativeSqlEngine(
+        null,
+        new DefaultObjectMapper(),
+        (SqlStatementFactory) null,
+        registryWithoutText
+    );
+
+    registryWithoutText.register(
+        createQuery("query-1", "timeseries", "sql-1", "foo"),
+        "SELECT * FROM foo",
+        USER
+    );
+
+    final GetQueryReportResponse report =
+        engineWithoutText.getQueryReport("sql-1", true, USER, AuthorizationResult.ALLOW_NO_RESTRICTION);
+    Assertions.assertNotNull(report);
+    final NativeQueryInfo queryInfo = (NativeQueryInfo) report.getQueryInfo();
+    Assertions.assertNull(queryInfo.getSql());
     Assertions.assertNull(queryInfo.getNativeQuery());
   }
 
