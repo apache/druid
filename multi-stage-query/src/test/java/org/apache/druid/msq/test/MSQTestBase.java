@@ -39,6 +39,7 @@ import org.apache.calcite.avatica.remote.TypedValue;
 import org.apache.druid.client.ImmutableSegmentLoadInfo;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.coordinator.NoopCoordinatorClient;
+import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
@@ -359,6 +360,8 @@ public class MSQTestBase extends BaseCalciteQueryTest
   protected MSQTestOverlordServiceClient indexingServiceClient;
   protected MSQTestTaskActionClient testTaskActionClient;
   protected SqlStatementFactory sqlStatementFactory;
+  private SqlEngine sqlEngine;
+  private PlannerFactory plannerFactory;
   protected AuthorizerMapper authorizerMapper;
   private IndexIO indexIO;
   // Contains the metadata of loaded segments
@@ -642,6 +645,7 @@ public class MSQTestBase extends BaseCalciteQueryTest
                 .defaultPolicyOnReadTable(CalciteTests.POLICY_RESTRICTION)
                 .allowIfSuperuser(CalciteTests.TEST_SUPERUSER_NAME)
                 .denyIfResourceNameHasKeyword("forbidden")
+                .denyWriteIfResourceNameHasKeyword("readOnly")
                 .allowIfResourceTypeIs(Set.of(
                     ResourceType.DATASOURCE,
                     ResourceType.VIEW,
@@ -669,9 +673,20 @@ public class MSQTestBase extends BaseCalciteQueryTest
     );
 
     sqlStatementFactory = QueryFrameworkUtils.createSqlMultiStatementFactory(engine, plannerFactory);
+    this.sqlEngine = engine;
+    this.plannerFactory = plannerFactory;
 
     EmittingLogger.registerEmitter(new NoopServiceEmitter());
   }
+
+  /**
+   * Same as {@link #sqlStatementFactory}, but statements apply the given error-response transform strategy.
+   */
+  protected SqlStatementFactory makeSqlStatementFactory(ErrorResponseTransformStrategy errorResponseTransformStrategy)
+  {
+    return QueryFrameworkUtils.createSqlMultiStatementFactory(sqlEngine, plannerFactory, errorResponseTransformStrategy);
+  }
+
   // Better would be to sort through the Guice stuff and move it into the
   // configureGuice() method above: use the SQL test framework injector so
   // that everything is coordinated. Use the planner factory provided by that

@@ -244,6 +244,9 @@ public class AuthorizationUtilsTest
     );
 
     Assertions.assertFalse(result.allowBasicAccess());
+    // Never name the resource here: REST filters check resources the caller did not send (e.g. a task's datasource).
+    Assertions.assertEquals(Access.DEFAULT_ERROR_MESSAGE, result.getErrorMessage());
+    Assertions.assertEquals(Optional.of(resourceAction), result.getDeniedResourceAction());
 
     final List<ServiceMetricEvent> events = emitter.getMetricEvents("auth/forbidden");
     Assertions.assertEquals(1, events.size());
@@ -253,6 +256,40 @@ public class AuthorizationUtilsTest
     Assertions.assertEquals("myDatasource", dims.get("resourceName"));
     Assertions.assertEquals(ResourceType.DATASOURCE, dims.get("resourceType"));
     Assertions.assertEquals(Action.READ.toString(), dims.get("action"));
+  }
+
+  @Test
+  public void testAuthorizeAllResourceActions_denyMessageDoesNotNameResourceButRecordsIt()
+  {
+    final String authorizerName = "testAuthorizer";
+    final AuthenticationResult authenticationResult = new AuthenticationResult(
+        "someUser",
+        authorizerName,
+        "authenticator",
+        null
+    );
+    final Authorizer denyExternal = (authResult, resource, action) ->
+        ResourceType.EXTERNAL.equals(resource.getType()) ? Access.deny("role has no input source grant") : Access.OK;
+
+    final Map<String, Authorizer> authorizerMap = new HashMap<>();
+    authorizerMap.put(authorizerName, denyExternal);
+    final AuthorizerMapper mapper = new AuthorizerMapper(authorizerMap);
+
+    final AuthorizationResult result = AuthorizationUtils.authorizeAllResourceActions(
+        authenticationResult,
+        List.of(
+            new ResourceAction(new Resource("dst", ResourceType.DATASOURCE), Action.WRITE),
+            new ResourceAction(new Resource("http", ResourceType.EXTERNAL), Action.READ)
+        ),
+        mapper
+    );
+
+    Assertions.assertFalse(result.allowBasicAccess());
+    Assertions.assertEquals("Unauthorized, role has no input source grant", result.getErrorMessage());
+    Assertions.assertEquals(
+        Optional.of(new ResourceAction(new Resource("http", ResourceType.EXTERNAL), Action.READ)),
+        result.getDeniedResourceAction()
+    );
   }
 
   @Test

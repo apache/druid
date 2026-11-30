@@ -24,6 +24,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
+import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
+import org.apache.druid.common.exception.PersonaBasedErrorTransformStrategy;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.error.ErrorResponse;
@@ -69,6 +72,16 @@ import java.util.Map;
 
 public class SqlMSQStatementResourcePostTest extends MSQTestBase
 {
+  /**
+   * The test authorizer allows reading this datasource but denies writing it.
+   */
+  private static final String READ_ONLY_DATASOURCE = "readOnlyDatasource";
+  private static final String FORBIDDEN_INSERT_MESSAGE = StringUtils.format(
+      "Unauthorized: user[allowAll] has no WRITE permission on resource type[DATASOURCE] name[%s] "
+      + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
+      READ_ONLY_DATASOURCE
+  );
+
   private SqlStatementResource resource;
 
 
@@ -367,6 +380,87 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         DruidExceptionMatcher.invalidInput().expectMessageContains(
             StringUtils.format("Object '%s' not found", CalciteTests.FORBIDDEN_DATASOURCE)
         )
+    );
+  }
+
+  @Test
+  public void forbiddenTest_namesDeniedResource()
+  {
+    // The target is visible (READ is allowed) but not writable, so the denial reaches the caller as a 403.
+    SqlStatementResourceTest.assertExceptionMessage(
+        postForbiddenInsert(resource),
+        FORBIDDEN_INSERT_MESSAGE,
+        Response.Status.FORBIDDEN
+    );
+  }
+
+  @Test
+  public void forbiddenTest_emptyAllowlistHidesDetail()
+  {
+    // Statements sanitize the detail themselves; the MSQ resource passes the message through.
+    final SqlStatementResource resourceWithOpaqueErrors = new SqlStatementResource(
+        makeSqlStatementFactory(new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of())),
+        objectMapper,
+        indexingServiceClient,
+        s -> localFileStorageConnector,
+        authorizerMapper,
+        new DefaultQueryConfig(Map.of("debug", "false")),
+        new ServerConfig(),
+        null,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+    SqlStatementResourceTest.assertExceptionMessage(
+        postForbiddenInsert(resourceWithOpaqueErrors),
+        "Unauthorized",
+        Response.Status.FORBIDDEN
+    );
+  }
+
+  @Test
+  public void forbiddenTest_personaStrategyReturns403()
+  {
+    // The persona strategy throws from its message function; a denial must still be a 403, not a 500.
+    final SqlStatementResource resourceWithPersona = new SqlStatementResource(
+        makeSqlStatementFactory(PersonaBasedErrorTransformStrategy.INSTANCE),
+        objectMapper,
+        indexingServiceClient,
+        s -> localFileStorageConnector,
+        authorizerMapper,
+        new DefaultQueryConfig(Map.of("debug", "false")),
+        new ServerConfig()
+        {
+          @Override
+          public ErrorResponseTransformStrategy getErrorResponseTransformStrategy()
+          {
+            return PersonaBasedErrorTransformStrategy.INSTANCE;
+          }
+        },
+        null,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+    SqlStatementResourceTest.assertExceptionMessage(
+        postForbiddenInsert(resourceWithPersona),
+        FORBIDDEN_INSERT_MESSAGE,
+        Response.Status.FORBIDDEN
+    );
+  }
+
+  /**
+   * Posts an INSERT into {@link #READ_ONLY_DATASOURCE}, which the test authorizer lets the caller read but not write.
+   */
+  private Response postForbiddenInsert(SqlStatementResource statementResource)
+  {
+    return statementResource.doPost(
+        new SqlQuery(
+            StringUtils.format("INSERT INTO %s SELECT * FROM foo PARTITIONED BY ALL", READ_ONLY_DATASOURCE),
+            null,
+            false,
+            false,
+            false,
+            defaultAsyncContext(),
+            null
+        ),
+        SqlStatementResourceTest.makeOkRequest()
     );
   }
 
