@@ -22,6 +22,7 @@ package org.apache.druid.client;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelException;
 import io.netty.handler.codec.http.DefaultHttpContent;
 import io.netty.handler.codec.http.DefaultHttpResponse;
 import io.netty.handler.codec.http.HttpHeaders;
@@ -36,19 +37,39 @@ import org.apache.druid.java.util.http.client.response.ClientResponse;
 import org.apache.druid.java.util.http.client.response.HttpResponseHandler;
 import org.joda.time.Duration;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * An {@link HttpClient} that delivers the headers and the start of the body and then stays silent for good. It
- * never finishes the response and never reports an exception, like a connection to a peer that vanished without a
- * packet. Like Netty, it calls the handler from one transport thread only.
+ * An {@link HttpClient} whose peer delivers the headers and the start of the body and then stays silent for good,
+ * like a peer that vanished without a packet. With {@code reportsClose}, it reports the connection closed after
+ * {@link HttpResponseHandler.TrafficCop#abort}.
  */
 class SilentPeerHttpClient implements HttpClient, AutoCloseable
 {
   private static final String PARTIAL_BODY = "[{\"timestamp\":\"2000-01-01T00:00:00.000Z\",\"result\":{\"minTime\":";
 
   private final ExecutorService transportThread = Execs.singleThreaded("silent-peer-transport");
+  private final List<Thread> abortCallers = new CopyOnWriteArrayList<>();
+  private final boolean reportsClose;
+
+  SilentPeerHttpClient()
+  {
+    this(false);
+  }
+
+  SilentPeerHttpClient(boolean reportsClose)
+  {
+    this.reportsClose = reportsClose;
+  }
+
+  List<Thread> getAbortCallers()
+  {
+    return abortCallers;
+  }
 
   @Override
   public void close()
@@ -81,6 +102,7 @@ class SilentPeerHttpClient implements HttpClient, AutoCloseable
       HttpResponseHandler<Intermediate, Final> handler
   )
   {
+    final AtomicReference<ClientResponse<Intermediate>> latestResponse = new AtomicReference<>();
     final HttpResponseHandler.TrafficCop trafficCop = new HttpResponseHandler.TrafficCop()
     {
       @Override
@@ -92,18 +114,27 @@ class SilentPeerHttpClient implements HttpClient, AutoCloseable
       @Override
       public void abort()
       {
+        abortCallers.add(Thread.currentThread());
+        if (reportsClose) {
+          transportThread.execute(
+              () -> handler.exceptionCaught(latestResponse.get(), new ChannelException("Channel disconnected"))
+          );
+        }
       }
     };
+    handler.requestStarted(trafficCop);
     final HttpResponse response = new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK);
     response.headers().set(HttpHeaders.Names.CONTENT_TYPE, "application/json");
-    final ClientResponse<Intermediate> afterHeaders = handler.handleResponse(response, trafficCop);
-    final ClientResponse<Intermediate> afterChunk = handler.handleChunk(
-        afterHeaders,
-        new DefaultHttpContent(Unpooled.wrappedBuffer(StringUtils.toUtf8(PARTIAL_BODY))),
-        0
+    latestResponse.set(handler.handleResponse(response, trafficCop));
+    latestResponse.set(
+        handler.handleChunk(
+            latestResponse.get(),
+            new DefaultHttpContent(Unpooled.wrappedBuffer(StringUtils.toUtf8(PARTIAL_BODY))),
+            0
+        )
     );
     @SuppressWarnings("unchecked")
-    final Final alreadyCompletedResult = (Final) afterChunk.getObj();
+    final Final alreadyCompletedResult = (Final) latestResponse.get().getObj();
     return Futures.immediateFuture(alreadyCompletedResult);
   }
 }

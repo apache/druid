@@ -38,6 +38,8 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutors;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.query.CloneQueryMode;
@@ -55,6 +57,8 @@ import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordination.TestCoordinatorClient;
+import org.apache.druid.server.coordinator.simulate.BlockingExecutorService;
+import org.apache.druid.server.coordinator.simulate.WrappingScheduledExecutorService;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -65,12 +69,14 @@ import org.apache.druid.timeline.partition.PartitionHolder;
 import org.apache.druid.timeline.partition.SingleElementPartitionChunk;
 import org.easymock.EasyMock;
 import org.joda.time.Interval;
+import org.joda.time.Period;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -99,6 +105,9 @@ public class BrokerServerViewTest
   private CountDownLatch serverRemovedLatch;
   private CountDownLatch segmentAddedLatch;
   private CountDownLatch segmentRemovedLatch;
+
+  private final List<RecordingDirectDruidClient> recordingClients = Collections.synchronizedList(new ArrayList<>());
+  private BlockingExecutorService removedServerTasks;
 
   private TestServerInventoryView baseView;
   private BrokerServerView brokerServerView;
@@ -671,7 +680,8 @@ public class BrokerServerViewTest
               QueryRunnerTestHelper.NOOP_QUERYWATCHER,
               new DefaultObjectMapper(),
               httpClient
-          )
+          ),
+          ScheduledExecutors::fixed
       );
       final DruidServer druidServer = setupHistoricalServer("default_tier", "localhost:1234", 0);
       Assertions.assertTrue(awaitLatch(serverAddedLatch));
@@ -777,6 +787,93 @@ public class BrokerServerViewTest
     }
   }
 
+  @Test
+  public void testRemovedServerFailsItsRequestsAfterGrace() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    serverAddedLatch = new CountDownLatch(1);
+    serverRemovedLatch = new CountDownLatch(1);
+    setupViewsFailingRemovedServerRequests(Period.seconds(60));
+
+    final DruidServer druidServer = setupHistoricalServer("default_tier", "localhost:1234", 0);
+    Assertions.assertTrue(awaitLatch(serverAddedLatch));
+    baseView.removeServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverRemovedLatch));
+
+    Assertions.assertEquals(1, recordingClients.size());
+    Assertions.assertTrue(removedServerTasks.hasPendingTasks());
+    Assertions.assertEquals(0, recordingClients.get(0).getFailCount());
+
+    removedServerTasks.finishAllPendingTasks();
+
+    Assertions.assertEquals(1, recordingClients.get(0).getFailCount());
+  }
+
+  @Test
+  public void testRemovedServerThatReturnsWithinGraceKeepsItsRequests() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    serverAddedLatch = new CountDownLatch(1);
+    serverRemovedLatch = new CountDownLatch(1);
+    setupViewsFailingRemovedServerRequests(Period.seconds(60));
+
+    final DruidServer druidServer = setupHistoricalServer("default_tier", "localhost:1234", 0);
+    Assertions.assertTrue(awaitLatch(serverAddedLatch));
+    baseView.removeServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverRemovedLatch));
+    serverAddedLatch = new CountDownLatch(1);
+    baseView.addServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverAddedLatch));
+
+    Assertions.assertEquals(2, recordingClients.size());
+    Assertions.assertTrue(removedServerTasks.hasPendingTasks());
+
+    removedServerTasks.finishAllPendingTasks();
+
+    Assertions.assertEquals(0, recordingClients.get(0).getFailCount());
+    Assertions.assertEquals(0, recordingClients.get(1).getFailCount());
+  }
+
+  @Test
+  public void testRemovedServerKeepsItsRequestsWhenGraceIsOff() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    serverAddedLatch = new CountDownLatch(1);
+    serverRemovedLatch = new CountDownLatch(1);
+    setupViewsFailingRemovedServerRequests(Period.ZERO);
+
+    final DruidServer druidServer = setupHistoricalServer("default_tier", "localhost:1234", 0);
+    Assertions.assertTrue(awaitLatch(serverAddedLatch));
+    baseView.removeServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverRemovedLatch));
+
+    Assertions.assertFalse(removedServerTasks.hasPendingTasks());
+    Assertions.assertEquals(0, recordingClients.get(0).getFailCount());
+  }
+
+  private void setupViewsFailingRemovedServerRequests(Period failAfter) throws InterruptedException
+  {
+    removedServerTasks = new BlockingExecutorService("BrokerServerViewTest-removedServer");
+    setupViews(
+        new HighestPriorityTierSelectorStrategy(new RandomServerSelectorStrategy()),
+        new HighestPriorityTierSelectorStrategy(new RandomServerSelectorStrategy()),
+        new BrokerSegmentWatcherConfig()
+        {
+          @Override
+          public Period getFailRequestsOfRemovedServerAfter()
+          {
+            return failAfter;
+          }
+        },
+        server -> {
+          final RecordingDirectDruidClient client = new RecordingDirectDruidClient(server, getSmileMapper());
+          recordingClients.add(client);
+          return new QueryableDruidServer(server, client);
+        },
+        (corePoolSize, nameFormat) -> new WrappingScheduledExecutorService(nameFormat, removedServerTasks, false)
+    );
+  }
+
   private void setupViews() throws InterruptedException
   {
     setupViews(null, null, true);
@@ -828,7 +925,8 @@ public class BrokerServerViewTest
             EasyMock.createMock(QueryWatcher.class),
             getSmileMapper(),
             EasyMock.createMock(HttpClient.class)
-        )
+        ),
+        ScheduledExecutors::fixed
     );
   }
 
@@ -836,7 +934,8 @@ public class BrokerServerViewTest
       TierSelectorStrategy historicalStrategy,
       TierSelectorStrategy realtimeStrategy,
       BrokerSegmentWatcherConfig brokerSegmentWatcherConfig,
-      QueryableDruidServer.Maker druidClientMaker
+      QueryableDruidServer.Maker druidClientMaker,
+      ScheduledExecutorFactory removedServerExecutorFactory
   )
       throws InterruptedException
   {
@@ -919,7 +1018,8 @@ public class BrokerServerViewTest
         realtimeStrategy,
         new NoopServiceEmitter(),
         brokerSegmentWatcherConfig,
-        brokerViewOfCoordinatorConfig
+        brokerViewOfCoordinatorConfig,
+        removedServerExecutorFactory
     );
 
     baseView.start();
@@ -954,6 +1054,28 @@ public class BrokerServerViewTest
     final ObjectMapper retVal = new DefaultObjectMapper(smileFactory, "broker");
     retVal.getFactory().setCodec(retVal);
     return retVal;
+  }
+
+  private static class RecordingDirectDruidClient extends DirectDruidClient<Object>
+  {
+    private int failCount;
+
+    RecordingDirectDruidClient(DruidServer server, ObjectMapper smileMapper)
+    {
+      super(null, null, smileMapper, null, server.getScheme(), server.getHost(), new NoopServiceEmitter(), null);
+    }
+
+    int getFailCount()
+    {
+      return failCount;
+    }
+
+    @Override
+    public int failOpenRequests(String reason)
+    {
+      failCount++;
+      return 1;
+    }
   }
 
   @AfterEach
