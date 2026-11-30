@@ -44,6 +44,7 @@ export interface InputFormat {
   readonly keepNullColumns?: boolean;
   readonly assumeNewlineDelimited?: boolean;
   readonly useJsonNodeReader?: boolean;
+  readonly schemaRegistryWireFormat?: boolean;
 
   // type: kafka
   readonly timestampColumnName?: string;
@@ -69,6 +70,22 @@ const KNOWN_TYPES = [
   'kafka',
   'kinesis',
 ];
+
+const SCHEMA_REGISTRY_WIRE_FORMAT_INFO = (
+  <>
+    <p>
+      Set to true if the data is serialized in the{' '}
+      <ExternalLink href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#wire-format">
+        Confluent Schema Registry wire format
+      </ExternalLink>
+      , for example by <Code>KafkaJsonSchemaSerializer</Code>.
+    </p>
+    <p>
+      The 5-byte header (a magic byte and a schema ID) is stripped before the JSON is parsed. Data
+      without the header is parsed as is.
+    </p>
+  </>
+);
 
 function generateInputFormatFields(streaming: boolean) {
   return compact([
@@ -180,6 +197,16 @@ function generateInputFormatFields(streaming: boolean) {
               </p>
             </>
           ),
+        }
+      : undefined,
+    streaming
+      ? {
+          name: 'schemaRegistryWireFormat',
+          label: 'Schema Registry wire format',
+          type: 'boolean',
+          defined: typeIsKnown(KNOWN_TYPES, 'json'),
+          defaultValue: false,
+          info: SCHEMA_REGISTRY_WIRE_FORMAT_INFO,
         }
       : undefined,
     {
@@ -453,6 +480,15 @@ export const KAFKA_METADATA_INPUT_FORMAT_FIELDS: Field<InputFormat>[] = [
         </p>
       </>
     ),
+  },
+  {
+    name: 'keyFormat.schemaRegistryWireFormat',
+    label: 'Kafka key Schema Registry wire format',
+    type: 'boolean',
+    defined: inputFormat => oneOfKnown(deepGet(inputFormat, 'keyFormat.type'), KNOWN_TYPES, 'json'),
+    defaultValue: false,
+    hideInMore: true,
+    info: SCHEMA_REGISTRY_WIRE_FORMAT_INFO,
   },
   {
     name: 'keyFormat.delimiter',
