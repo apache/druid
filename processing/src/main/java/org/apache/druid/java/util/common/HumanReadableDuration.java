@@ -79,7 +79,26 @@ public final class HumanReadableDuration
 
     try {
       if (text.startsWith("P")) {
-        return new HumanReadableDuration(parsePeriod(text));
+        final Matcher weeks = ISO_WEEK_DURATION.matcher(text);
+
+        if (!weeks.matches()) {
+          return new HumanReadableDuration(Duration.parse(text));
+        }
+
+        // Preserve legacy ISO weeks as fixed seven-day durations.
+        final long days = Math.addExact(
+            Math.multiplyExact(Long.parseLong(weeks.group(1)), 7L),
+            weeks.group(2) == null
+                ? 0L
+                : Long.parseLong(weeks.group(2))
+        );
+
+        return new HumanReadableDuration(
+            Duration.parse(
+                "P" + days + "D"
+                + (weeks.group(3) == null ? "" : weeks.group(3))
+            )
+        );
       }
 
       final Matcher matcher = DURATION_PATTERN.matcher(text);
@@ -111,27 +130,6 @@ public final class HumanReadableDuration
     }
   }
 
-  private static Duration parsePeriod(String text)
-  {
-    final Matcher weeks = ISO_WEEK_DURATION.matcher(text);
-
-    if (!weeks.matches()) {
-      return Duration.parse(text);
-    }
-
-    // Preserve legacy ISO weeks as fixed seven-day durations.
-    final long days = Math.addExact(
-        Math.multiplyExact(Long.parseLong(weeks.group(1)), 7L),
-        weeks.group(2) == null
-            ? 0L
-            : Long.parseLong(weeks.group(2))
-    );
-
-    return Duration.parse(
-        "P" + days + "D"
-        + (weeks.group(3) == null ? "" : weeks.group(3))
-    );
-  }
 
   public Duration getDuration()
   {

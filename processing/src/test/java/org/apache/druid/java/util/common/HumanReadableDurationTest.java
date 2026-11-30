@@ -78,7 +78,11 @@ public class HumanReadableDurationTest
       "1ns",
       "PT0.000001S",
       "PT0.0015S",
-      "9223372036854775808"
+      "9223372036854775808",
+      "P9223372036854775808W",
+      "P1W9223372036854775808D",
+      "P9223372036854775807W",
+      "P1W9223372036854775807D"
   })
   public void testInvalidDurations(String text)
   {
