@@ -37,12 +37,21 @@ import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
+import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.query.CloneQueryMode;
+import org.apache.druid.query.Druids;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
+import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryWatcher;
 import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.realtime.appenderator.SegmentSchemas;
+import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordination.TestCoordinatorClient;
@@ -60,23 +69,34 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 
 public class BrokerServerViewTest
 {
   private static final long AWAIT_SECONDS = 10;
+  private static final long QUERY_TIMEOUT_MILLIS = 30_000;
+  private static final long REMOVED_SERVER_FAILURE_SECONDS = 5;
+
+  @RegisterExtension
+  public static QueryStackTests.ConglomerateExtension conglomerateRule = new QueryStackTests.ConglomerateExtension();
 
   private CountDownLatch segmentViewInitLatch;
   private CountDownLatch serverAddedLatch;
+  private CountDownLatch serverRemovedLatch;
   private CountDownLatch segmentAddedLatch;
   private CountDownLatch segmentRemovedLatch;
 
@@ -630,6 +650,66 @@ public class BrokerServerViewTest
     );
   }
 
+  @Test
+  public void testOpenRequestToRemovedServerFails() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    serverAddedLatch = new CountDownLatch(1);
+    serverRemovedLatch = new CountDownLatch(1);
+    final ExecutorService consumer = Execs.singleThreaded("removed-server-consumer");
+    try (SilentPeerHttpClient httpClient = new SilentPeerHttpClient()) {
+      setupViews(
+          new HighestPriorityTierSelectorStrategy(new RandomServerSelectorStrategy()),
+          new HighestPriorityTierSelectorStrategy(new RandomServerSelectorStrategy()),
+          new DefaultObjectMapper().readValue(
+              "{\"failRequestsOfRemovedServerAfter\":\"PT0.2S\"}",
+              BrokerSegmentWatcherConfig.class
+          ),
+          new DirectDruidClientFactory(
+              new NoopServiceEmitter(),
+              conglomerateRule.getConglomerate(),
+              QueryRunnerTestHelper.NOOP_QUERYWATCHER,
+              new DefaultObjectMapper(),
+              httpClient
+          )
+      );
+      final DruidServer druidServer = setupHistoricalServer("default_tier", "localhost:1234", 0);
+      Assertions.assertTrue(awaitLatch(serverAddedLatch));
+      final QueryRunner runner = brokerServerView.getQueryRunner(druidServer);
+      final QueryPlus queryPlus = QueryPlus.wrap(
+          Druids.newTimeBoundaryQueryBuilder()
+                .dataSource("test")
+                .context(
+                    QueryContext.ofMap(
+                        QueryContextParameters.QUERY_FAIL_TIME,
+                        System.currentTimeMillis() + QUERY_TIMEOUT_MILLIS
+                    )
+                )
+                .randomQueryId()
+                .build()
+      );
+      final Sequence results = runner.run(queryPlus, DirectDruidClient.makeResponseContextForQuery());
+      final Future<List> result = consumer.submit(() -> results.toList());
+      Assertions.assertThrows(
+          TimeoutException.class,
+          () -> result.get(500, TimeUnit.MILLISECONDS),
+          "The request must wait while the server is in the view"
+      );
+
+      baseView.removeServer(druidServer);
+      Assertions.assertTrue(awaitLatch(serverRemovedLatch));
+
+      Assertions.assertThrows(
+          ExecutionException.class,
+          () -> result.get(REMOVED_SERVER_FAILURE_SECONDS, TimeUnit.SECONDS),
+          "The open request to the removed server still waits"
+      );
+    }
+    finally {
+      consumer.shutdownNow();
+    }
+  }
+
   /**
    * Creates a DruidServer of type HISTORICAL and adds it to the test inventory view.
    */
@@ -738,6 +818,28 @@ public class BrokerServerViewTest
   private void setupViews(TierSelectorStrategy historicalStrategy, TierSelectorStrategy realtimeStrategy, BrokerSegmentWatcherConfig brokerSegmentWatcherConfig)
       throws InterruptedException
   {
+    setupViews(
+        historicalStrategy,
+        realtimeStrategy,
+        brokerSegmentWatcherConfig,
+        new DirectDruidClientFactory(
+            new NoopServiceEmitter(),
+            EasyMock.createMock(QueryRunnerFactoryConglomerate.class),
+            EasyMock.createMock(QueryWatcher.class),
+            getSmileMapper(),
+            EasyMock.createMock(HttpClient.class)
+        )
+    );
+  }
+
+  private void setupViews(
+      TierSelectorStrategy historicalStrategy,
+      TierSelectorStrategy realtimeStrategy,
+      BrokerSegmentWatcherConfig brokerSegmentWatcherConfig,
+      QueryableDruidServer.Maker druidClientMaker
+  )
+      throws InterruptedException
+  {
     baseView = new TestServerInventoryView()
     {
       @Override
@@ -759,7 +861,11 @@ public class BrokerServerViewTest
               @Override
               public CallbackAction serverRemoved(DruidServer server)
               {
-                return callback.serverRemoved(server);
+                final CallbackAction res = callback.serverRemoved(server);
+                if (serverRemovedLatch != null) {
+                  serverRemovedLatch.countDown();
+                }
+                return res;
               }
             }
         );
@@ -806,16 +912,8 @@ public class BrokerServerViewTest
       }
     };
 
-    DirectDruidClientFactory druidClientFactory = new DirectDruidClientFactory(
-        new NoopServiceEmitter(),
-        EasyMock.createMock(QueryRunnerFactoryConglomerate.class),
-        EasyMock.createMock(QueryWatcher.class),
-        getSmileMapper(),
-        EasyMock.createMock(HttpClient.class)
-    );
-
     brokerServerView = new BrokerServerView(
-        druidClientFactory,
+        druidClientMaker,
         baseView,
         historicalStrategy,
         realtimeStrategy,
