@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class FireHydrantTest extends InitializedNullHandlingTest
 {
@@ -56,32 +57,42 @@ public class FireHydrantTest extends InitializedNullHandlingTest
   }
 
   @Test
-  public void testIndexClosedFutureWaitsForLastReference() throws IOException
+  public void testIndexClosedListenerWaitsForLastReference() throws IOException
   {
     final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    final AtomicBoolean closed = listenForIndexClosed(liveHydrant);
     final Segment heldByQuery = liveHydrant.acquireSegment();
     liveHydrant.swapSegment(null);
     Assertions.assertTrue(liveHydrant.hasSwapped());
-    Assertions.assertFalse(liveHydrant.getIndexClosedFuture().isDone(), "index must stay open while a query holds it");
+    Assertions.assertFalse(closed.get(), "index must stay open while a query holds it");
 
     heldByQuery.close();
-    Assertions.assertTrue(liveHydrant.getIndexClosedFuture().isDone());
+    Assertions.assertTrue(closed.get());
   }
 
   @Test
-  public void testIndexClosedFutureCompletesOnSwapWithoutReferences()
+  public void testIndexClosedListenerRunsOnSwapWithoutReferences()
   {
     final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
-    Assertions.assertFalse(liveHydrant.getIndexClosedFuture().isDone());
+    final AtomicBoolean closed = listenForIndexClosed(liveHydrant);
+    Assertions.assertFalse(closed.get());
 
     liveHydrant.swapSegment(null);
-    Assertions.assertTrue(liveHydrant.getIndexClosedFuture().isDone());
+    Assertions.assertTrue(closed.get());
   }
 
   @Test
-  public void testIndexClosedFutureIsDoneForSegmentHydrant()
+  public void testIndexClosedListenerRunsAtOnceWhenIndexIsClosedAlready()
   {
-    Assertions.assertTrue(hydrant.getIndexClosedFuture().isDone());
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    liveHydrant.swapSegment(null);
+    Assertions.assertTrue(listenForIndexClosed(liveHydrant).get());
+  }
+
+  @Test
+  public void testIndexClosedListenerRunsAtOnceForSegmentHydrant()
+  {
+    Assertions.assertTrue(listenForIndexClosed(hydrant).get());
   }
 
   @Test
@@ -97,6 +108,13 @@ public class FireHydrantTest extends InitializedNullHandlingTest
       Thread.sleep(10);
     }
     Assertions.assertNull(index.get());
+  }
+
+  private static AtomicBoolean listenForIndexClosed(final FireHydrant hydrant)
+  {
+    final AtomicBoolean closed = new AtomicBoolean();
+    hydrant.addIndexClosedListener(() -> closed.set(true));
+    return closed;
   }
 
   private static IncrementalIndex newIndex()

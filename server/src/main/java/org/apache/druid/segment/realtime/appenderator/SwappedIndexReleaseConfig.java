@@ -22,11 +22,13 @@ package org.apache.druid.segment.realtime.appenderator;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.joda.time.Period;
 
 import javax.annotation.Nullable;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Controls waiting for in-memory indexes that queries still hold after a persist swapped them out. While enabled, a
@@ -51,6 +53,7 @@ public class SwappedIndexReleaseConfig
 
   private final boolean enabled;
   private final Period timeout;
+  private final long timeoutNanos;
   private final TimeoutAction onTimeout;
 
   @JsonCreator
@@ -65,6 +68,7 @@ public class SwappedIndexReleaseConfig
         timeout,
         new Period(QueryContextParameters.DEFAULT_TIMEOUT.getLiteralDefault().longValue())
     );
+    this.timeoutNanos = TimeUnit.MILLISECONDS.toNanos(this.timeout.toStandardDuration().getMillis());
     this.onTimeout = Configs.valueOrDefault(onTimeout, TimeoutAction.ALERT);
   }
 
@@ -78,6 +82,11 @@ public class SwappedIndexReleaseConfig
   public Period getTimeout()
   {
     return timeout;
+  }
+
+  public long getTimeoutNanos()
+  {
+    return timeoutNanos;
   }
 
   @JsonProperty

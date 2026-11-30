@@ -50,8 +50,7 @@ public class SegmentGenerationMetrics
   private final AtomicLong persistCpuTime = new AtomicLong(0);
   private final AtomicLong handOffCount = new AtomicLong(0);
   private final AtomicLong sinkCount = new AtomicLong(0);
-  // Estimated heap bytes of in-memory indexes that have been swapped out after a persist but are not yet closed,
-  // because a query still holds them. A gauge, not a counter.
+  /** Estimated heap bytes of swapped-out in-memory indexes that queries still hold. */
   private final AtomicLong unreleasedPersistBytes = new AtomicLong(0);
   private final AtomicLong messageMaxTimestamp = new AtomicLong(0);
   private final AtomicLong messageGap = new AtomicLong(0);

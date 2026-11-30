@@ -159,6 +159,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   public static final String PROCESSING_RATE_RUNNING_AVG = "processingRateRunningAvg";
 
   private static final String CTX_KEY_LOOKUP_TIER = "lookupTier";
+  private static final long SWAPPED_INDEX_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
 
   public enum Status
   {
@@ -1608,23 +1609,22 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
       return true;
     }
     final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
-    final ListenableFuture<?> withinLimit = gate.whenWithinLimit();
-    if (withinLimit.isDone()) {
+    if (gate.isWithinLimit()) {
       return true;
     }
-    // pause() and stopGracefully() signal isAwaitingRetry as well
-    withinLimit.addListener(this::signalAwaitingRetry, MoreExecutors.directExecutor());
     pollRetryLock.lockInterruptibly();
     try {
-      long nanos = TimeUnit.MILLISECONDS.toNanos(releaseConfig.getTimeout().toStandardDuration().getMillis());
-      while (nanos > 0L && !withinLimit.isDone() && !pauseRequested && !stopRequested.get()) {
-        nanos = isAwaitingRetry.awaitNanos(nanos);
+      long nanos = releaseConfig.getTimeoutNanos();
+      while (nanos > 0L && !gate.isWithinLimit() && !pauseRequested && !stopRequested.get()) {
+        // pause() and stopGracefully() signal isAwaitingRetry, the gate does not: poll it in slices
+        final long slice = Math.min(nanos, SWAPPED_INDEX_POLL_NANOS);
+        nanos -= slice - isAwaitingRetry.awaitNanos(slice);
       }
     }
     finally {
       pollRetryLock.unlock();
     }
-    if (withinLimit.isDone()) {
+    if (gate.isWithinLimit()) {
       return true;
     }
     if (pauseRequested || stopRequested.get()) {
@@ -1641,17 +1641,6 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     log.makeAlert(message).addData("dataSource", task.getDataSource()).emit();
     gate.untrackAll();
     return true;
-  }
-
-  private void signalAwaitingRetry()
-  {
-    pollRetryLock.lock();
-    try {
-      isAwaitingRetry.signalAll();
-    }
-    finally {
-      pollRetryLock.unlock();
-    }
   }
 
   private boolean isPaused()

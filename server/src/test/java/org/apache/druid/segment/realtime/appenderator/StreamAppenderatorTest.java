@@ -545,17 +545,16 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
       final Sequence<Result<TimeseriesResultValue>> holdingFirst =
           QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
       appenderator.persistAll(null).get();
-      Assertions.assertTrue(gate.whenWithinLimit().isDone());
+      Assertions.assertTrue(gate.isWithinLimit());
 
       appenderator.add(IDENTIFIERS.get(1), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
       final Sequence<Result<TimeseriesResultValue>> holdingSecond =
           QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
       appenderator.persistAll(null).get();
-      final ListenableFuture<?> withinLimit = gate.whenWithinLimit();
-      Assertions.assertFalse(withinLimit.isDone());
+      Assertions.assertFalse(gate.isWithinLimit());
 
       Assertions.assertEquals(countResult(1L), holdingFirst.toList());
-      Assertions.assertTrue(withinLimit.isDone());
+      Assertions.assertTrue(gate.isWithinLimit());
       Assertions.assertEquals(countResult(2L), holdingSecond.toList());
       appenderator.close();
     }

@@ -1814,10 +1814,7 @@ public class StreamAppenderator implements Appenderator
     final long bytes = index.getBytesInMemory().get();
     hydrant.swapSegment(newSegment);
     metrics.addUnreleasedPersistBytes(bytes);
-    hydrant.getIndexClosedFuture().addListener(
-        () -> metrics.addUnreleasedPersistBytes(-bytes),
-        MoreExecutors.directExecutor()
-    );
+    hydrant.addIndexClosedListener(() -> metrics.addUnreleasedPersistBytes(-bytes));
   }
 
   private int calculateMMappedHydrantMemoryInUsed(FireHydrant hydrant)

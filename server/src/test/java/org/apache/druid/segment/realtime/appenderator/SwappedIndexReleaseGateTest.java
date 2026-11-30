@@ -19,9 +19,9 @@
 
 package org.apache.druid.segment.realtime.appenderator;
 
-import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.segment.Segment;
+import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.segment.realtime.FireHydrant;
 import org.apache.druid.testing.InitializedNullHandlingTest;
@@ -34,15 +34,15 @@ import java.io.IOException;
 public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
 {
   @Test
-  public void testOpenWhileTrackedIndexesFitTheLimit()
+  public void testWithinLimitWhileTrackedIndexesFitTheLimit()
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
     gate.track(newHydrant());
-    Assertions.assertTrue(gate.whenWithinLimit().isDone());
+    Assertions.assertTrue(gate.isWithinLimit());
   }
 
   @Test
-  public void testCompletesOnceQueriesCloseEnoughIndexes() throws IOException
+  public void testWithinLimitAgainOnceQueriesCloseEnoughIndexes() throws IOException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
     final FireHydrant first = newHydrant();
@@ -51,12 +51,10 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     gate.track(second);
     final Segment heldByQuery = first.acquireSegment();
     first.swapSegment(null);
-
-    final ListenableFuture<?> withinLimit = gate.whenWithinLimit();
-    Assertions.assertFalse(withinLimit.isDone());
+    Assertions.assertFalse(gate.isWithinLimit());
 
     heldByQuery.close();
-    Assertions.assertTrue(withinLimit.isDone());
+    Assertions.assertTrue(gate.isWithinLimit());
   }
 
   @Test
@@ -66,7 +64,16 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     final FireHydrant hydrant = newHydrant();
     gate.track(hydrant);
     gate.track(hydrant);
-    Assertions.assertTrue(gate.whenWithinLimit().isDone());
+    Assertions.assertTrue(gate.isWithinLimit());
+  }
+
+  @Test
+  public void testHydrantsAreCountedByIdentity()
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
+    gate.track(newHydrantEqualToAll());
+    gate.track(newHydrantEqualToAll());
+    Assertions.assertFalse(gate.isWithinLimit());
   }
 
   @Test
@@ -76,33 +83,50 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     final FireHydrant hydrant = newHydrant();
     hydrant.swapSegment(null);
     gate.track(hydrant);
-    Assertions.assertTrue(gate.whenWithinLimit().isDone());
+    Assertions.assertTrue(gate.isWithinLimit());
   }
 
   @Test
-  public void testUntrackAllCompletesWaitersWhileIndexesStayOpen()
+  public void testUntrackAllStopsCountingWhileIndexesStayOpen()
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
     final FireHydrant hydrant = newHydrant();
     gate.track(hydrant);
-    final ListenableFuture<?> withinLimit = gate.whenWithinLimit();
-    Assertions.assertFalse(withinLimit.isDone());
+    Assertions.assertFalse(gate.isWithinLimit());
 
     gate.untrackAll();
-    Assertions.assertTrue(withinLimit.isDone());
-    Assertions.assertFalse(hydrant.getIndexClosedFuture().isDone());
-    Assertions.assertTrue(gate.whenWithinLimit().isDone());
+    Assertions.assertTrue(gate.isWithinLimit());
+    Assertions.assertFalse(hydrant.hasSwapped());
   }
 
   private static FireHydrant newHydrant()
   {
-    return new FireHydrant(
-        new OnheapIncrementalIndex.Builder()
-            .setSimpleTestingIndexSchema(new CountAggregatorFactory("count"))
-            .setMaxRowCount(100)
-            .build(),
-        0,
-        SegmentId.dummy("test")
-    );
+    return new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+  }
+
+  private static FireHydrant newHydrantEqualToAll()
+  {
+    return new FireHydrant(newIndex(), 0, SegmentId.dummy("test"))
+    {
+      @Override
+      public boolean equals(Object o)
+      {
+        return o instanceof FireHydrant;
+      }
+
+      @Override
+      public int hashCode()
+      {
+        return 0;
+      }
+    };
+  }
+
+  private static IncrementalIndex newIndex()
+  {
+    return new OnheapIncrementalIndex.Builder()
+        .setSimpleTestingIndexSchema(new CountAggregatorFactory("count"))
+        .setMaxRowCount(100)
+        .build();
   }
 }

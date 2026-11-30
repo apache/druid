@@ -20,7 +20,7 @@
 package org.apache.druid.segment.realtime;
 
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.SettableFuture;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.segment.IncrementalIndexSegment;
@@ -207,13 +207,13 @@ public class FireHydrant
   }
 
   /**
-   * Completes once the {@link IncrementalIndex} this hydrant was created with is closed, which happens after
-   * {@link #swapSegment} swapped it out and every query that acquired it released it. Listeners run on the thread
-   * releasing the last reference. Already complete for a hydrant created from a segment.
+   * Runs the listener once the {@link IncrementalIndex} this hydrant was created with is closed, which happens after
+   * {@link #swapSegment} swapped it out and every query that acquired it released it. The listener runs on the thread
+   * releasing the last reference, or at once if the index is closed already or the hydrant was created from a segment.
    */
-  public ListenableFuture<?> getIndexClosedFuture()
+  public void addIndexClosedListener(Runnable listener)
   {
-    return indexClosed;
+    indexClosed.addListener(listener, MoreExecutors.directExecutor());
   }
 
   @VisibleForTesting
