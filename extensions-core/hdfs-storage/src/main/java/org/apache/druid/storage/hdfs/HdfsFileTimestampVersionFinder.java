@@ -54,14 +54,15 @@ public class HdfsFileTimestampVersionFinder extends HdfsDataSegmentPuller implem
     };
     long modifiedTime = Long.MIN_VALUE;
     URI mostRecentURI = null;
-    try (final FileSystem fs = dir.getFileSystem(config)) {
-      for (FileStatus status : fs.listStatus(dir, filter)) {
-        if (status.isFile()) {
-          final long thisModifiedTime = status.getModificationTime();
-          if (thisModifiedTime >= modifiedTime) {
-            modifiedTime = thisModifiedTime;
-            mostRecentURI = status.getPath().toUri();
-          }
+    // Note: do not close the FileSystem returned by Path#getFileSystem. It is a shared, cached instance
+    // (FileSystem.CACHE) and closing it would break concurrent HDFS operations in the same JVM.
+    final FileSystem fs = dir.getFileSystem(config);
+    for (FileStatus status : fs.listStatus(dir, filter)) {
+      if (status.isFile()) {
+        final long thisModifiedTime = status.getModificationTime();
+        if (thisModifiedTime >= modifiedTime) {
+          modifiedTime = thisModifiedTime;
+          mostRecentURI = status.getPath().toUri();
         }
       }
     }

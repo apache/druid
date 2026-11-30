@@ -83,7 +83,10 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
     final Path segmentPath = getPath(segment);
     log.info("Killing segment[%s] mapped to path[%s]", segment.getId(), segmentPath);
 
-    try (final FileSystem fs = segmentPath.getFileSystem(config)) {
+    // Note: do not close the FileSystem returned by Path#getFileSystem. It is a shared, cached instance
+    // (FileSystem.CACHE) and closing it would break concurrent HDFS operations in the same JVM.
+    try {
+      final FileSystem fs = segmentPath.getFileSystem(config);
       final String filename = segmentPath.getName();
       final CompressionUtils.Format compressionFormat = CompressionUtils.Format.fromFileName(filename);
 
