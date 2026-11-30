@@ -25,6 +25,7 @@ import com.google.common.collect.ImmutableMap;
 import org.apache.druid.data.input.MapBasedRow;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -145,6 +146,28 @@ public class StreamingMergeSortedGrouperTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testResetAfterWriterFailure() throws Exception
+  {
+    final GroupByTestColumnSelectorFactory selector = GrouperTestUtil.newColumnSelectorFactory();
+    try (StreamingMergeSortedGrouper<IntKey> grouper = newGrouper(selector, 1024)) {
+      selector.setRow(new MapBasedRow(0, ImmutableMap.of("value", 10L)));
+      grouper.aggregate(new IntKey(3));
+      grouper.fail(new IllegalStateException("first batch failed"));
+
+      grouper.reset();
+      grouper.aggregate(new IntKey(7));
+      grouper.finish();
+
+      try (CloseableIterator<Entry<IntKey>> rows = grouper.iterator()) {
+        GrouperTestUtil.assertEntriesEquals(
+            ImmutableList.<Entry<IntKey>>of(new ReusableEntry<>(new IntKey(7), new Object[]{10L, 1L})).iterator(),
+            rows
+        );
+      }
+    }
+  }
+
+  @Test
   public void testNotEnoughBuffer()
   {
     IllegalStateException e = Assertions.assertThrows(
@@ -168,13 +191,142 @@ public class StreamingMergeSortedGrouperTest extends InitializedNullHandlingTest
     });
   }
 
+  @Test
+  public void testInterruptedWriterOnFullBufferThrowsWithoutWriting()
+  {
+    final ByteBuffer buffer = ByteBuffer.allocate(100);
+    final StreamingMergeSortedGrouper<IntKey> grouper = fillFourSlots(buffer);
+
+    // the next key has to wait for a reader; an interrupt must fail the write instead of reusing slot 0
+    Thread.currentThread().interrupt();
+    try {
+      Assertions.assertThrows(QueryInterruptedException.class, () -> grouper.aggregate(new IntKey(14)));
+    }
+    finally {
+      Thread.interrupted();
+    }
+    Assertions.assertEquals(10, buffer.getInt(0), "slot 0 was overwritten");
+  }
+
+  @Test
+  @Timeout(value = 5, unit = TimeUnit.SECONDS)
+  public void testWriterInterruptedWhileWaitingThrowsWithoutWriting() throws Exception
+  {
+    final ByteBuffer buffer = ByteBuffer.allocate(100);
+    final GroupByTestColumnSelectorFactory columnSelectorFactory = GrouperTestUtil.newColumnSelectorFactory();
+    final StreamingMergeSortedGrouper<IntKey> grouper =
+        newGrouper(columnSelectorFactory, buffer, System.currentTimeMillis() + 60_000L);
+    final ExecutorService exec = Execs.singleThreaded("streaming-grouper-writer-%d");
+    try {
+      final Future<?> writer = exec.submit(() -> {
+        // the row is thread-local, so it has to be set on the writing thread
+        columnSelectorFactory.setRow(new MapBasedRow(0, ImmutableMap.of("value", 10L)));
+        for (int key = 10; key < 15; key++) {
+          grouper.aggregate(new IntKey(key));
+        }
+      });
+      // let the writer fill the four slots and start waiting for a reader that never comes
+      Thread.sleep(200);
+      Assertions.assertFalse(writer.isDone());
+
+      writer.cancel(true);
+      exec.shutdown();
+      Assertions.assertTrue(exec.awaitTermination(4, TimeUnit.SECONDS), "the writer kept waiting after an interrupt");
+      Assertions.assertEquals(10, buffer.getInt(0), "slot 0 was overwritten");
+    }
+    finally {
+      exec.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testInterruptedReaderOnEmptyBufferThrows()
+  {
+    final StreamingMergeSortedGrouper<IntKey> grouper = newGrouper(GrouperTestUtil.newColumnSelectorFactory(), 100);
+
+    Thread.currentThread().interrupt();
+    try {
+      Assertions.assertThrows(QueryInterruptedException.class, grouper::iterator);
+    }
+    finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  @Timeout(value = 5, unit = TimeUnit.SECONDS)
+  public void testWriterFailureReachesReaderInsteadOfTimeout()
+  {
+    final GroupByTestColumnSelectorFactory columnSelectorFactory = GrouperTestUtil.newColumnSelectorFactory();
+    final StreamingMergeSortedGrouper<IntKey> grouper = newGrouper(
+        columnSelectorFactory,
+        ByteBuffer.allocate(100),
+        System.currentTimeMillis() + 60_000L
+    );
+    columnSelectorFactory.setRow(new MapBasedRow(0, ImmutableMap.of("value", 10L)));
+    grouper.aggregate(new IntKey(10));
+
+    final RuntimeException failure = new RuntimeException("writer failed");
+    grouper.fail(failure);
+
+    Assertions.assertSame(failure, Assertions.assertThrows(RuntimeException.class, grouper::iterator));
+  }
+
+  @Test
+  @Timeout(value = 5, unit = TimeUnit.SECONDS)
+  public void testAggregateFailureIsNotReportedAsEndOfStream()
+  {
+    final StreamingMergeSortedGrouper<IntKey> grouper = fillFourSlots(ByteBuffer.allocate(100));
+
+    // the next key has to wait for the reader to free a slot, and the writer is interrupted while waiting
+    Thread.currentThread().interrupt();
+    try {
+      Assertions.assertThrows(QueryInterruptedException.class, () -> grouper.aggregate(new IntKey(14)));
+    }
+    finally {
+      Thread.interrupted();
+    }
+
+    // the four keys written before the failure must not be read as a complete result
+    Assertions.assertThrows(QueryInterruptedException.class, () -> {
+      try (CloseableIterator<Entry<IntKey>> iterator = grouper.iterator()) {
+        while (iterator.hasNext()) {
+          iterator.next();
+        }
+      }
+    });
+  }
+
+  /**
+   * Fills every slot of a 100-byte buffer (4 records of 21 bytes) with keys 10 to 13 and no reader.
+   */
+  private StreamingMergeSortedGrouper<IntKey> fillFourSlots(ByteBuffer buffer)
+  {
+    final GroupByTestColumnSelectorFactory columnSelectorFactory = GrouperTestUtil.newColumnSelectorFactory();
+    final StreamingMergeSortedGrouper<IntKey> grouper =
+        newGrouper(columnSelectorFactory, buffer, System.currentTimeMillis() + 1000L);
+    columnSelectorFactory.setRow(new MapBasedRow(0, ImmutableMap.of("value", 10L)));
+    for (int key = 10; key < 14; key++) {
+      grouper.aggregate(new IntKey(key));
+    }
+    Assertions.assertEquals(10, buffer.getInt(0));
+    return grouper;
+  }
+
   private StreamingMergeSortedGrouper<IntKey> newGrouper(
       GroupByTestColumnSelectorFactory columnSelectorFactory,
       int bufferSize
   )
   {
-    final ByteBuffer buffer = ByteBuffer.allocate(bufferSize);
+    return newGrouper(columnSelectorFactory, ByteBuffer.allocate(bufferSize), System.currentTimeMillis() + 1000L);
+  }
 
+  private StreamingMergeSortedGrouper<IntKey> newGrouper(
+      GroupByTestColumnSelectorFactory columnSelectorFactory,
+      ByteBuffer buffer,
+      long queryTimeoutAtMs
+  )
+  {
     final StreamingMergeSortedGrouper<IntKey> grouper = new StreamingMergeSortedGrouper<>(
         Suppliers.ofInstance(buffer),
         GrouperTestUtil.intKeySerde(),
@@ -183,7 +335,7 @@ public class StreamingMergeSortedGrouperTest extends InitializedNullHandlingTest
             new LongSumAggregatorFactory("valueSum", "value"),
             new CountAggregatorFactory("count")
         },
-        System.currentTimeMillis() + 1000L
+        queryTimeoutAtMs
     );
     grouper.init();
     return grouper;

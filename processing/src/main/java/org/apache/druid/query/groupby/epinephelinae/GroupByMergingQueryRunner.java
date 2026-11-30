@@ -22,6 +22,7 @@ package org.apache.druid.query.groupby.epinephelinae;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Function;
 import com.google.common.base.Predicates;
+import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
@@ -63,8 +64,8 @@ import org.apache.druid.query.groupby.GroupByStatsProvider;
 import org.apache.druid.query.groupby.ResultRow;
 import org.apache.druid.query.groupby.epinephelinae.RowBasedGrouperHelper.RowBasedKey;
 
-import java.io.Closeable;
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,6 +74,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Class that knows how to merge a collection of groupBy {@link QueryRunner} objects, called {@code queryables},
@@ -203,14 +205,36 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
               // If parallelCombine is enabled, we need two merge buffers for parallel aggregating and parallel combining
               final int numMergeBuffers = querySpecificConfig.getNumParallelCombineThreads() > 1 ? 2 : 1;
 
+              final GroupByQueryResources groupByResources = getGroupByResources(query);
               final List<ReferenceCountingResourceHolder<ByteBuffer>> mergeBufferHolders =
-                  getMergeBuffersHolder(query, numMergeBuffers);
-              resources.registerAll(mergeBufferHolders);
+                  getMergeBuffersHolder(groupByResources, numMergeBuffers, resources);
 
               final ReferenceCountingResourceHolder<ByteBuffer> mergeBufferHolder = mergeBufferHolders.get(0);
               final ReferenceCountingResourceHolder<ByteBuffer> combineBufferHolder = numMergeBuffers == 2 ?
                                                                                       mergeBufferHolders.get(1) :
                                                                                       null;
+
+              final List<ReferenceCountingResourceHolder<?>> bufferAndStorageHolders = new ArrayList<>();
+              bufferAndStorageHolders.add(mergeBufferHolder);
+              if (combineBufferHolder != null) {
+                bufferAndStorageHolders.add(combineBufferHolder);
+              }
+              bufferAndStorageHolders.add(temporaryStorageHolder);
+
+              // set once the grouper exists. Weak, because the grouper holds the executor below: a strong reference
+              // would make grouperHolder reachable from its own Cleaner, so neither would ever be collected. While
+              // results are read, and sort and combine tasks are submitted, "resources" holds it strongly.
+              final AtomicReference<WeakReference<ReferenceCountingResourceHolder<?>>> grouperHolderRef =
+                  new AtomicReference<>(new WeakReference<>(null));
+              final Supplier<List<ReferenceCountingResourceHolder<?>>> sortAndCombineHolders = () -> {
+                final ReferenceCountingResourceHolder<?> grouperHolder = grouperHolderRef.get().get();
+                if (grouperHolder == null) {
+                  return bufferAndStorageHolders;
+                }
+                final List<ReferenceCountingResourceHolder<?>> holders = new ArrayList<>(bufferAndStorageHolders);
+                holders.add(grouperHolder);
+                return holders;
+              };
 
               Pair<Grouper<RowBasedKey>, Accumulator<AggregateResult, ResultRow>> pair =
                   RowBasedGrouperHelper.createGrouperAccumulatorPair(
@@ -223,7 +247,9 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
                       concurrencyHint,
                       temporaryStorage,
                       spillMapper,
-                      queryProcessingPool, // Passed as executor service
+                      // sort and combine tasks use the merge buffers, spill files and grouper too, so they hold them
+                      // the same way as the per-segment tasks below
+                      new ReferenceHoldingExecutorService(queryProcessingPool, sortAndCombineHolders),
                       priority,
                       hasTimeout,
                       timeoutAt,
@@ -231,12 +257,20 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
                       perQueryStats
                   );
               final Grouper<RowBasedKey> grouper = pair.lhs;
-              final Accumulator<AggregateResult, ResultRow> accumulator = pair.rhs;
+              final Accumulator<AggregateResult, ResultRow> accumulator = (priorResult, row) -> {
+                // a task that missed the cancel interrupt still stops once the query is closed
+                if (groupByResources.isClosed()) {
+                  throw new QueryInterruptedException(new CancellationException("Query was closed"));
+                }
+                return pair.rhs.accumulate(priorResult, row);
+              };
               grouper.init();
 
               final ReferenceCountingResourceHolder<Grouper<RowBasedKey>> grouperHolder =
                   ReferenceCountingResourceHolder.fromCloseable(grouper);
               resources.register(grouperHolder);
+              // sort and combine tasks are only submitted while the results are read, after this point
+              grouperHolderRef.set(new WeakReference<>(grouperHolder));
 
               List<ListenableFuture<AggregateResult>> futures = Lists.newArrayList(
                       Iterables.transform(
@@ -255,22 +289,25 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
                                 @Override
                                 public AggregateResult call()
                                 {
-                                  try (
-                                      // These variables are used to close releasers automatically.
-                                      @SuppressWarnings("unused")
-                                      Closeable bufferReleaser = mergeBufferHolder.increment();
-                                      @SuppressWarnings("unused")
-                                      Closeable grouperReleaser = grouperHolder.increment()
-                                  ) {
-                                    try {
-                                      // Return false if resources were exhausted.
-                                      return input.run(queryPlusForRunners, responseContext)
-                                                  .accumulate(AggregateResult.ok(), accumulator);
-                                    }
-                                    finally {
-                                      // Clear worker references before releasing the grouper and its merge buffer.
-                                      grouper.clearThreadLocalState();
-                                    }
+                                  try {
+                                    // the references keep the merge buffer, grouper and spill files alive until this
+                                    // task finishes, even if the query is cancelled and closed while it still runs.
+                                    // They are released in reverse, so the grouper records the size of its spill
+                                    // files before the storage deletes them.
+                                    return ReferenceHoldingExecutorService.callWithReferences(
+                                        ImmutableList.of(mergeBufferHolder, temporaryStorageHolder, grouperHolder),
+                                        () -> {
+                                          try {
+                                            // Return false if resources were exhausted.
+                                            return input.run(queryPlusForRunners, responseContext)
+                                                        .accumulate(AggregateResult.ok(), accumulator);
+                                          }
+                                          finally {
+                                            // Clear worker references before releasing the grouper and its merge buffer.
+                                            grouper.clearThreadLocalState();
+                                          }
+                                        }
+                                    );
                                   }
                                   catch (QueryInterruptedException | QueryTimeoutException e) {
                                     throw e;
@@ -340,7 +377,7 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
     );
   }
 
-  private List<ReferenceCountingResourceHolder<ByteBuffer>> getMergeBuffersHolder(GroupByQuery query, int numBuffers)
+  private GroupByQueryResources getGroupByResources(GroupByQuery query)
   {
     QueryResourceId queryResourceId = query.context().getQueryResourceId();
     GroupByQueryResources resource = groupByResourcesReservationPool.fetch(queryResourceId);
@@ -351,6 +388,20 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
           queryResourceId
       );
     }
+    return resource;
+  }
+
+  /**
+   * Checks out {@code numBuffers} merge buffers, registering each with {@code closer} as soon as it is checked out. A
+   * later checkout can fail, for example when the query is closed in between, and the buffers already checked out
+   * must still go back to the pool.
+   */
+  private static List<ReferenceCountingResourceHolder<ByteBuffer>> getMergeBuffersHolder(
+      GroupByQueryResources resource,
+      int numBuffers,
+      Closer closer
+  )
+  {
     if (numBuffers > resource.getNumMergingQueryRunnerMergeBuffers()) {
       // Defensive exception, because we should have acquired the correct number of merge buffers beforehand, or
       // thrown an RLE in the caller of the runner
@@ -362,8 +413,10 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
     }
     final List<ReferenceCountingResourceHolder<ByteBuffer>> mergeBufferHolders = new ArrayList<>();
     for (int i = 0; i < numBuffers; ++i) {
-      ResourceHolder<ByteBuffer> mergeBufferHolder = resource.getMergingQueryRunnerMergeBuffer();
-      mergeBufferHolders.add(new ReferenceCountingResourceHolder<>(mergeBufferHolder.get(), mergeBufferHolder));
+      final ResourceHolder<ByteBuffer> mergeBufferHolder = resource.getMergingQueryRunnerMergeBuffer();
+      mergeBufferHolders.add(
+          closer.register(new ReferenceCountingResourceHolder<>(mergeBufferHolder.get(), mergeBufferHolder))
+      );
     }
     return mergeBufferHolders;
   }

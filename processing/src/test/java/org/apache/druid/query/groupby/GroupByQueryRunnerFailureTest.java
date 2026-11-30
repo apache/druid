@@ -19,12 +19,11 @@
 
 package org.apache.druid.query.groupby;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
-import org.apache.druid.collections.CloseableDefaultBlockingPool;
 import org.apache.druid.collections.CloseableStupidPool;
+import org.apache.druid.collections.DefaultBlockingPool;
 import org.apache.druid.collections.ReferenceCountingResourceHolder;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidInput;
@@ -75,7 +74,6 @@ import java.util.concurrent.atomic.AtomicReference;
 @MethodSource("constructorFeeder")
 public class GroupByQueryRunnerFailureTest
 {
-  private QueryProcessingPool processingPool;
   private static final DruidProcessingConfig DEFAULT_PROCESSING_CONFIG = new DruidProcessingConfig()
   {
 
@@ -105,20 +103,20 @@ public class GroupByQueryRunnerFailureTest
   };
 
   private static GroupByQueryRunnerFactory makeQueryRunnerFactory(
-      final ObjectMapper mapper,
+      final DefaultBlockingPool<ByteBuffer> mergeBufferPool,
       final GroupByQueryConfig config
   )
   {
     final Supplier<GroupByQueryConfig> configSupplier = Suppliers.ofInstance(config);
     final GroupByStatsProvider groupByStatsProvider = new GroupByStatsProvider();
     final GroupByResourcesReservationPool groupByResourcesReservationPool =
-        new GroupByResourcesReservationPool(MERGE_BUFFER_POOL, config);
+        new GroupByResourcesReservationPool(mergeBufferPool, config);
     final GroupingEngine groupingEngine = new GroupingEngine(
         DEFAULT_PROCESSING_CONFIG,
         configSupplier,
         groupByResourcesReservationPool,
         TestHelper.makeJsonMapper(),
-        mapper,
+        GroupByQueryRunnerTest.DEFAULT_MAPPER,
         QueryRunnerTestHelper.NOOP_QUERYWATCHER,
         groupByStatsProvider
     );
@@ -131,63 +129,76 @@ public class GroupByQueryRunnerFailureTest
       "GroupByQueryEngine-bufferPool",
       () -> ByteBuffer.allocate(DEFAULT_PROCESSING_CONFIG.intermediateComputeSizeBytes())
   );
-  private static final CloseableDefaultBlockingPool<ByteBuffer> MERGE_BUFFER_POOL = new CloseableDefaultBlockingPool<>(
-      () -> ByteBuffer.allocate(DEFAULT_PROCESSING_CONFIG.intermediateComputeSizeBytes()),
-      DEFAULT_PROCESSING_CONFIG.getNumMergeBuffers()
+  private final DefaultBlockingPool<ByteBuffer> mergeBufferPool;
+  private final GroupByQueryRunnerFactory defaultFactory;
+  private final QueryRunner<ResultRow> runner;
+  private final QueryProcessingPool processingPool = new ForwardingQueryProcessingPool(
+      Execs.multiThreaded(2, "GroupByQueryRunnerFailureTestExecutor-%d"),
+      Execs.scheduledSingleThreaded("GroupByQueryRunnerFailureTestExecutor-Timeout-%d")
   );
-
-  private static final GroupByQueryRunnerFactory FACTORY = makeQueryRunnerFactory(
-      GroupByQueryRunnerTest.DEFAULT_MAPPER,
-      new GroupByQueryConfig()
-      {
-      }
-  );
-
-  private QueryRunner<ResultRow> runner;
 
   @BeforeEach
   public void setUp()
   {
     Assertions.assertEquals(
-        MERGE_BUFFER_POOL.maxSize(),
-        MERGE_BUFFER_POOL.getPoolSize(),
+        mergeBufferPool.maxSize(),
+        mergeBufferPool.getPoolSize(),
         "MERGE_BUFFER_POOL size, pre-test"
-    );
-    processingPool = new ForwardingQueryProcessingPool(
-        Execs.multiThreaded(2, "GroupByQueryRunnerFailureTestExecutor-%d"),
-        Execs.scheduledSingleThreaded("GroupByQueryRunnerFailureTestExecutor-Timeout-%d")
     );
   }
 
   @AfterEach
-  public void tearDown()
+  public void tearDown() throws InterruptedException
   {
+    // A timed-out segment can still hold the merge buffer until its worker exits.
+    processingPool.shutdown();
+    try {
+      Assertions.assertTrue(
+          processingPool.awaitTermination(10, TimeUnit.SECONDS),
+          "Processing workers did not terminate"
+      );
+    }
+    finally {
+      if (!processingPool.isTerminated()) {
+        processingPool.shutdownNow();
+      }
+    }
     Assertions.assertEquals(
-        MERGE_BUFFER_POOL.maxSize(),
-        MERGE_BUFFER_POOL.getPoolSize(),
+        mergeBufferPool.maxSize(),
+        mergeBufferPool.getPoolSize(),
         "MERGE_BUFFER_POOL size, post-test"
     );
-    processingPool.shutdown();
   }
 
   @AfterAll
   public static void teardownClass()
   {
     BUFFER_POOL.close();
-    MERGE_BUFFER_POOL.close();
   }
   public static Collection<Object[]> constructorFeeder()
   {
+    // Each parameterized run shares one merge pool across its runners and pool-size assertions.
+    final DefaultBlockingPool<ByteBuffer> mergeBufferPool = new DefaultBlockingPool<>(
+        () -> ByteBuffer.allocate(DEFAULT_PROCESSING_CONFIG.intermediateComputeSizeBytes()),
+        DEFAULT_PROCESSING_CONFIG.getNumMergeBuffers()
+    );
+    final GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(mergeBufferPool, new GroupByQueryConfig());
     final List<Object[]> args = new ArrayList<>();
-    for (QueryRunner<ResultRow> runner : QueryRunnerTestHelper.makeQueryRunners(FACTORY, true)) {
-      args.add(new Object[]{runner});
+    for (final QueryRunner<ResultRow> runner : QueryRunnerTestHelper.makeQueryRunners(factory, true)) {
+      args.add(new Object[]{runner, factory, mergeBufferPool});
     }
     return args;
   }
 
-  public GroupByQueryRunnerFailureTest(QueryRunner<ResultRow> runner)
+  public GroupByQueryRunnerFailureTest(
+      final QueryRunner<ResultRow> runner,
+      final GroupByQueryRunnerFactory factory,
+      final DefaultBlockingPool<ByteBuffer> mergeBufferPool
+  )
   {
-    this.runner = FACTORY.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+    this.runner = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+    this.defaultFactory = factory;
+    this.mergeBufferPool = mergeBufferPool;
   }
 
   @Test
@@ -280,23 +291,23 @@ public class GroupByQueryRunnerFailureTest
             return Collections.<ResultRow>emptyIterator();
           })
       );
-      final QueryRunner<ResultRow> mergedRunner = FACTORY.mergeRunners(workerPool, ImmutableList.of(input));
+      final QueryRunner<ResultRow> mergedRunner = defaultFactory.mergeRunners(workerPool, ImmutableList.of(input));
       if (failure == WorkerFailure.INPUT || failure == WorkerFailure.AGGREGATION) {
         final RuntimeException exception = Assertions.assertThrows(
             RuntimeException.class,
-            () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, mergedRunner, query)
+            () -> GroupByQueryRunnerTestHelper.runQuery(defaultFactory, mergedRunner, query)
         );
         Assertions.assertInstanceOf(ISE.class, exception.getCause().getCause());
       } else if (failure == WorkerFailure.TIMEOUT) {
         Assertions.assertThrows(
             QueryTimeoutException.class,
-            () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, mergedRunner, query)
+            () -> GroupByQueryRunnerTestHelper.runQuery(defaultFactory, mergedRunner, query)
         );
         Assertions.assertEquals(0, inputConsumed.getCount(), "Worker must aggregate before cancellation");
       } else {
         Assertions.assertEquals(
             ImmutableList.of(ResultRow.of(1L)),
-            GroupByQueryRunnerTestHelper.runQuery(FACTORY, mergedRunner, query)
+            GroupByQueryRunnerTestHelper.runQuery(defaultFactory, mergedRunner, query)
         );
       }
       workerPool.submit(() -> {
@@ -351,7 +362,7 @@ public class GroupByQueryRunnerFailureTest
 
     final ResourceLimitExceededException exception = Assertions.assertThrows(
         ResourceLimitExceededException.class,
-        () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+        () -> GroupByQueryRunnerTestHelper.runQuery(defaultFactory, runner, query)
     );
     Assertions.assertTrue(
         exception.getMessage().contains("Query needs 2 merge buffers, but only 1 merge buffers were configured")
@@ -394,7 +405,7 @@ public class GroupByQueryRunnerFailureTest
 
     Assertions.assertThrows(
         ResourceLimitExceededException.class,
-        () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+        () -> GroupByQueryRunnerTestHelper.runQuery(defaultFactory, runner, query)
     );
   }
 
@@ -423,10 +434,10 @@ public class GroupByQueryRunnerFailureTest
 
     List<ReferenceCountingResourceHolder<ByteBuffer>> holder = null;
     try {
-      holder = MERGE_BUFFER_POOL.takeBatch(1, 10);
+      holder = mergeBufferPool.takeBatch(1, 10);
       final ResourceLimitExceededException exception = Assertions.assertThrows(
           ResourceLimitExceededException.class,
-          () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+          () -> GroupByQueryRunnerTestHelper.runQuery(defaultFactory, runner, query)
       );
       Assertions.assertTrue(
           exception.getMessage().contains("Query needs 2 merge buffers, but only 1 merge buffers were configured")
@@ -455,7 +466,7 @@ public class GroupByQueryRunnerFailureTest
         .build();
 
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
-        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        mergeBufferPool,
         new GroupByQueryConfig()
         {
 
@@ -501,7 +512,7 @@ public class GroupByQueryRunnerFailureTest
         .build();
 
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
-        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        mergeBufferPool,
         new GroupByQueryConfig()
         {
           @Override
@@ -549,7 +560,7 @@ public class GroupByQueryRunnerFailureTest
         .build();
 
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
-        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        mergeBufferPool,
         new GroupByQueryConfig()
         {
 
@@ -604,7 +615,7 @@ public class GroupByQueryRunnerFailureTest
         .build();
 
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
-        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        mergeBufferPool,
         new GroupByQueryConfig()
         {
 
@@ -659,7 +670,7 @@ public class GroupByQueryRunnerFailureTest
         .build();
 
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
-        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        mergeBufferPool,
         new GroupByQueryConfig()
         {
 
@@ -698,7 +709,7 @@ public class GroupByQueryRunnerFailureTest
   public void test_perSegmentTimeout_crossQuery() throws Exception
   {
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
-        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        mergeBufferPool,
         new GroupByQueryConfig()
         {
           @Override

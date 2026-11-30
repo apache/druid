@@ -19,12 +19,14 @@
 
 package org.apache.druid.query.groupby.epinephelinae;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.Iterables;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.MoreExecutors;
 import it.unimi.dsi.fastutil.objects.Object2IntArrayMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import org.apache.druid.collections.ReferenceCountingResourceHolder;
@@ -32,8 +34,10 @@ import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.AbstractPrioritizedCallable;
+import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.dimension.DimensionSpec;
@@ -45,17 +49,22 @@ import org.apache.druid.segment.ColumnValueSelector;
 import org.apache.druid.segment.DimensionSelector;
 import org.apache.druid.segment.ObjectBasedColumnSelector;
 import org.apache.druid.segment.column.ColumnCapabilities;
+import org.apache.druid.utils.CloseableUtils;
 
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * ParallelCombiner builds a combining tree which asynchronously aggregates input entries.  Each node of the combining
@@ -63,6 +72,8 @@ import java.util.concurrent.Future;
  */
 public class ParallelCombiner<KeyType>
 {
+  private static final Logger LOG = new Logger(ParallelCombiner.class);
+
   // The combining tree created by this class can have two different degrees for intermediate nodes.
   // The "leaf combine degree (LCD)" is the number of leaf nodes combined together, while the "intermediate combine
   // degree (ICD)" is the number of non-leaf nodes combined together. The below picture shows an example where LCD = 2
@@ -139,6 +150,14 @@ public class ParallelCombiner<KeyType>
     // CombineBuffer is initialized when this method is called and closed after the result iterator is done
     final Closer closer = Closer.create();
     try {
+      // registered first, so any failure below, including sizing the tree, cancels the tasks submitted so far and
+      // closes the inputs no task has taken over. For spilled data, those inputs hold open files.
+      final List<Future> combineFutures = new ArrayList<>();
+      closer.register(() -> checkCombineFutures(combineFutures));
+      final Set<CloseableIterator<Entry<KeyType>>> unclaimedInputs = Collections.newSetFromMap(new IdentityHashMap<>());
+      unclaimedInputs.addAll(sortedIterators);
+      closer.register(() -> CloseableUtils.closeAll(unclaimedInputs));
+
       final ByteBuffer combineBuffer = combineBufferHolder.get();
       final int minimumRequiredBufferCapacity = StreamingMergeSortedGrouper.requiredBufferCapacity(
           combineKeySerdeFactory.factorizeWithDictionary(mergedDictionary),
@@ -160,18 +179,18 @@ public class ParallelCombiner<KeyType>
 
       final Supplier<ByteBuffer> bufferSupplier = createCombineBufferSupplier(combineBuffer, numBuffers, sliceSize);
 
-      final Pair<List<CloseableIterator<Entry<KeyType>>>, List<Future>> combineIteratorAndFutures = buildCombineTree(
+      final List<CloseableIterator<Entry<KeyType>>> rootIterators = buildCombineTree(
           sortedIterators,
           bufferSupplier,
           combiningFactories,
           leafCombineDegree,
-          mergedDictionary
+          mergedDictionary,
+          combineFutures,
+          unclaimedInputs
       );
-
-      final CloseableIterator<Entry<KeyType>> combineIterator = Iterables.getOnlyElement(combineIteratorAndFutures.lhs);
-      final List<Future> combineFutures = combineIteratorAndFutures.rhs;
-
-      closer.register(() -> checkCombineFutures(combineFutures));
+      final CloseableIterator<Entry<KeyType>> combineIterator = Iterables.getOnlyElement(rootIterators);
+      // an input that is the root itself is read directly by the caller and must stay open
+      unclaimedInputs.remove(combineIterator);
 
       return CloseableIterators.wrap(combineIterator, closer);
     }
@@ -186,23 +205,51 @@ public class ParallelCombiner<KeyType>
     }
   }
 
-  private static void checkCombineFutures(List<Future> combineFutures)
+  @VisibleForTesting
+  static void checkCombineFutures(List<Future> combineFutures)
   {
-    for (Future future : combineFutures) {
+    // only failures of tasks that ended before this call count. Cancelling a task makes the tasks reading from it fail
+    // as well, which is expected when the caller closes the results early (for example after a limit) and must not
+    // fail a query that already has its results. A failure while the results are read in full reaches the reader
+    // through StreamingMergeSortedGrouper instead.
+    final List<Future> finished = new ArrayList<>(combineFutures.size());
+    for (final Future future : combineFutures) {
+      if (future.isDone()) {
+        finished.add(future);
+      }
+    }
+
+    // cancel every unfinished task before looking at failures; otherwise one failed task would leave the others
+    // waiting on a StreamingMergeSortedGrouper that nobody reads any more
+    for (final Future future : combineFutures) {
+      if (!future.isDone()) {
+        future.cancel(true);
+      }
+    }
+
+    RuntimeException failure = null;
+    for (final Future future : finished) {
+      RuntimeException taskFailure = null;
       try {
-        if (!future.isDone()) {
-          // Cancel futures if close() for the iterator is called early due to some reason (e.g., test failure)
-          future.cancel(true);
-        } else {
-          future.get();
-        }
+        future.get();
       }
       catch (InterruptedException | CancellationException e) {
-        throw new QueryInterruptedException(e);
+        taskFailure = new QueryInterruptedException(e);
       }
       catch (ExecutionException e) {
-        throw new RuntimeException(e);
+        taskFailure = new RuntimeException(e);
       }
+      if (taskFailure != null) {
+        if (failure == null) {
+          failure = taskFailure;
+        } else {
+          failure.addSuppressed(taskFailure);
+        }
+      }
+    }
+
+    if (failure != null) {
+      throw failure;
     }
   }
 
@@ -306,20 +353,23 @@ public class ParallelCombiner<KeyType>
    * @param combineDegree      combining degree for the current level
    * @param dictionary         merged dictionary
    *
-   * @return a pair of a list of iterators of the current level in the combining tree and a list of futures of all
-   * executed combining tasks
+   * @param combineFutures     receives the future of every submitted combining task
+   * @param unclaimedInputs    inputs no combining task has taken over yet; a task removes its inputs when submitted
+   *
+   * @return the iterators of the current level in the combining tree
    */
-  private Pair<List<CloseableIterator<Entry<KeyType>>>, List<Future>> buildCombineTree(
+  private List<CloseableIterator<Entry<KeyType>>> buildCombineTree(
       List<? extends CloseableIterator<Entry<KeyType>>> childIterators,
       Supplier<ByteBuffer> bufferSupplier,
       AggregatorFactory[] combiningFactories,
       int combineDegree,
-      List<String> dictionary
+      List<String> dictionary,
+      List<Future> combineFutures,
+      Set<CloseableIterator<Entry<KeyType>>> unclaimedInputs
   )
   {
     final int numChildLevelIterators = childIterators.size();
     final List<CloseableIterator<Entry<KeyType>>> childIteratorsOfNextLevel = new ArrayList<>();
-    final List<Future> combineFutures = new ArrayList<>();
 
     // The below algorithm creates the combining nodes of the current level. It first checks that the number of children
     // to be combined together is 1. If it is, the intermediate combining node for that child is not needed. Instead, it
@@ -344,15 +394,16 @@ public class ParallelCombiner<KeyType>
             i,
             Math.min(i + combineDegree, numChildLevelIterators)
         );
-        final Pair<CloseableIterator<Entry<KeyType>>, Future> iteratorAndFuture = runCombiner(
-            subIterators,
-            bufferSupplier.get(),
-            combiningFactories,
-            dictionary
+        childIteratorsOfNextLevel.add(
+            runCombiner(
+                subIterators,
+                bufferSupplier.get(),
+                combiningFactories,
+                dictionary,
+                combineFutures,
+                unclaimedInputs
+            )
         );
-
-        childIteratorsOfNextLevel.add(iteratorAndFuture.lhs);
-        combineFutures.add(iteratorAndFuture.rhs);
       } else {
         // If there remains one child, it can be directly connected to a node of the parent level.
         childIteratorsOfNextLevel.add(childIterators.get(i));
@@ -361,27 +412,28 @@ public class ParallelCombiner<KeyType>
 
     if (childIteratorsOfNextLevel.size() == 1) {
       // This is the root
-      return Pair.of(childIteratorsOfNextLevel, combineFutures);
+      return childIteratorsOfNextLevel;
     } else {
       // Build the parent level iterators
-      final Pair<List<CloseableIterator<Entry<KeyType>>>, List<Future>> parentIteratorsAndFutures =
-          buildCombineTree(
-              childIteratorsOfNextLevel,
-              bufferSupplier,
-              combiningFactories,
-              intermediateCombineDegree,
-              dictionary
-          );
-      combineFutures.addAll(parentIteratorsAndFutures.rhs);
-      return Pair.of(parentIteratorsAndFutures.lhs, combineFutures);
+      return buildCombineTree(
+          childIteratorsOfNextLevel,
+          bufferSupplier,
+          combiningFactories,
+          intermediateCombineDegree,
+          dictionary,
+          combineFutures,
+          unclaimedInputs
+      );
     }
   }
 
-  private Pair<CloseableIterator<Entry<KeyType>>, Future> runCombiner(
+  private CloseableIterator<Entry<KeyType>> runCombiner(
       List<? extends CloseableIterator<Entry<KeyType>>> iterators,
       ByteBuffer combineBuffer,
       AggregatorFactory[] combiningFactories,
-      List<String> dictionary
+      List<String> dictionary,
+      List<Future> combineFutures,
+      Set<CloseableIterator<Entry<KeyType>>> unclaimedInputs
   )
   {
     final SettableColumnSelectorFactory settableColumnSelectorFactory =
@@ -395,22 +447,49 @@ public class ParallelCombiner<KeyType>
     );
     grouper.init(); // init() must be called before iterator(), so cannot be called inside the below callable.
 
-    final ListenableFuture future = executor.submit(
+    // whoever claims the inputs first closes them: the task when it starts, or the listener below if the task is
+    // cancelled or fails before it starts and so never runs its try-with-resources
+    final AtomicBoolean inputsClaimed = new AtomicBoolean(false);
+
+    final ListenableFuture<Void> future = executor.submit(
         new AbstractPrioritizedCallable<Void>(priority)
         {
           @Override
           public Void call()
           {
+            if (!inputsClaimed.compareAndSet(false, true)) {
+              return null;
+            }
+            try {
+              combineInputs();
+              grouper.finish();
+            }
+            catch (Throwable t) {
+              grouper.fail(t);
+              throw t;
+            }
+            return null;
+          }
+
+          private void combineInputs()
+          {
+            final CloseableIterator<Entry<KeyType>> mergedIterator;
+            try {
+              mergedIterator = CloseableIterators.mergeSorted(iterators, keyObjComparator);
+            }
+            catch (Throwable t) {
+              // building the merge already reads from every input, for spilled data from disk. This task has claimed
+              // the inputs, so neither the listener below nor try-with-resources would close them.
+              throw CloseableUtils.closeAndWrapInCatch(t, () -> CloseableUtils.closeAll(iterators));
+            }
             try (
-                CloseableIterator<Entry<KeyType>> mergedIterator = CloseableIterators.mergeSorted(
-                    iterators,
-                    keyObjComparator
-                );
+                mergedIterator;
                 // This variable is used to close releaser automatically.
                 @SuppressWarnings("unused")
                 final Closeable releaser = combineBufferHolder.increment()
             ) {
               while (mergedIterator.hasNext()) {
+                BaseQuery.checkInterrupted();
                 final Entry<KeyType> next = mergedIterator.next();
 
                 settableColumnSelectorFactory.set(next.getValues());
@@ -421,14 +500,28 @@ public class ParallelCombiner<KeyType>
             catch (IOException e) {
               throw new RuntimeException(e);
             }
-
-            grouper.finish();
-            return null;
           }
         }
     );
+    future.addListener(
+        () -> {
+          if (inputsClaimed.compareAndSet(false, true)) {
+            grouper.fail(new QueryInterruptedException(new CancellationException("Combining task did not start")));
+            try {
+              CloseableUtils.closeAll(iterators);
+            }
+            catch (IOException e) {
+              LOG.warn(e, "Failed to close the inputs of a combining task that did not start");
+            }
+          }
+        },
+        MoreExecutors.directExecutor()
+    );
+    combineFutures.add(future);
+    iterators.forEach(unclaimedInputs::remove);
 
-    return new Pair<>(grouper.iterator(), future);
+    // this waits for the first row, so it must come after the task and its inputs are tracked
+    return grouper.iterator();
   }
 
   private static class SettableColumnSelectorFactory implements ColumnSelectorFactory

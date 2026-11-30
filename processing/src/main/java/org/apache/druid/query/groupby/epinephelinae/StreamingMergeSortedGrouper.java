@@ -21,16 +21,20 @@ package org.apache.druid.query.groupby.epinephelinae;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Supplier;
+import com.google.common.base.Throwables;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.BufferAggregator;
 import org.apache.druid.segment.ColumnSelectorFactory;
 
+import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 import java.util.NoSuchElementException;
 import java.util.concurrent.TimeUnit;
@@ -105,6 +109,14 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
    * the writing and the reading threads.
    */
   private volatile int nextReadIndex;
+
+  /**
+   * Why the writing thread stopped before calling {@link #finish()}. Set by the writing thread through
+   * {@link #fail(Throwable)}. Without it, the reading thread would wait for more data until the query times out, and
+   * then report a timeout instead of the actual failure.
+   */
+  @Nullable
+  private volatile Throwable writerFailure;
 
   /**
    * Returns the minimum buffer capacity required for this grouper.  This grouper keeps track read/write indexes
@@ -217,7 +229,9 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
       return AggregateResult.ok();
     }
     catch (RuntimeException e) {
-      finished = true;
+      // a failure must reach the reader as a failure; setting finished here would let it read the slots written so
+      // far as a complete, successful result
+      fail(e);
       throw e;
     }
   }
@@ -300,7 +314,9 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
       // thread to start reading only when the writing thread tries to overwrite the first slot for the first time.
 
       // The below condition is checked in a while loop instead of using a lock to avoid frequent thread park.
-      while ((nextReadIndex == -1 || nextReadIndex == 0) && !Thread.currentThread().isInterrupted()) {
+      while (nextReadIndex == -1 || nextReadIndex == 0) {
+        // carrying on after an interrupt would overwrite slots the reader has not consumed yet
+        BaseQuery.checkInterrupted();
         if (timeoutNs <= 0L) {
           throw new QueryTimeoutException();
         }
@@ -319,7 +335,8 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
       final int nextWriteIndex = curWriteIndex + 1;
 
       // The below condition is checked in a while loop instead of using a lock to avoid frequent thread park.
-      while ((nextWriteIndex == nextReadIndex) && !Thread.currentThread().isInterrupted()) {
+      while (nextWriteIndex == nextReadIndex) {
+        BaseQuery.checkInterrupted();
         if (timeoutNs <= 0L) {
           throw new QueryTimeoutException();
         }
@@ -343,6 +360,7 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
     curWriteIndex = -1;
     nextReadIndex = -1;
     finished = false;
+    writerFailure = null;
   }
 
   @Override
@@ -368,6 +386,28 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
     // Once finished is set, curWriteIndex must not be changed. This guarantees that the remaining number of items in
     // the array is always decreased as the reading thread proceeds. See hasNext() and remaining() below.
     finished = true;
+  }
+
+  /**
+   * Signal that the writing thread failed and no more inputs are added. The reading thread then throws the failure
+   * instead of waiting for more inputs.
+   */
+  public void fail(Throwable t)
+  {
+    // keep the first failure; the writing task also reports the failure that aggregate() already published
+    if (writerFailure == null) {
+      writerFailure = t;
+    }
+  }
+
+  private void checkWriterFailure()
+  {
+    final Throwable t = writerFailure;
+    if (t != null) {
+      // rethrow as is, so a timeout or an interruption keeps its error code
+      Throwables.throwIfUnchecked(t);
+      throw new RE(t, "Combining task failed");
+    }
   }
 
   /**
@@ -402,6 +442,10 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
         // The below line can be executed between increasing curWriteIndex and setting finished in
         // StreamingMergeSortedGrouper.finish(), but it is also a valid case because there should be at least one slot
         // which is not read yet before finished is set.
+        //
+        // finished is set only by a successful finish(), so a writer that failed is reported here instead of letting
+        // the reader stop at the last slot written as if the input had ended.
+        checkWriterFailure();
         return !finished || remaining() > 0;
       }
 
@@ -469,8 +513,10 @@ public class StreamingMergeSortedGrouper<KeyType> implements Grouper<KeyType>
         long spinTimeoutNs = SPIN_FOR_TIMEOUT_THRESHOLD_NS;
 
         // The below condition is checked in a while loop instead of using a lock to avoid frequent thread park.
-        while ((curWriteIndex == -1 || target == curWriteIndex) &&
-               !finished && !Thread.currentThread().isInterrupted()) {
+        while ((curWriteIndex == -1 || target == curWriteIndex) && !finished) {
+          // carrying on after an interrupt or a writer failure would read slots the writer has not finished
+          BaseQuery.checkInterrupted();
+          checkWriterFailure();
           if (timeoutNs <= 0L) {
             throw new QueryTimeoutException();
           }
