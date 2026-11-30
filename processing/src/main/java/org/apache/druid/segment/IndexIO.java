@@ -358,95 +358,106 @@ public class IndexIO
       }
 
       SmooshedFileMapper smooshedFiles = Smoosh.map(inDir);
-      ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
+      boolean handedOff = false;
+      try {
+        ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
 
-      indexBuffer.get(); // Skip the version byte
-      final GenericIndexed<String> availableDimensions = GenericIndexed.read(
-          indexBuffer,
-          GenericIndexed.STRING_STRATEGY,
-          smooshedFiles
-      );
-      final GenericIndexed<String> availableMetrics = GenericIndexed.read(
-          indexBuffer,
-          GenericIndexed.STRING_STRATEGY,
-          smooshedFiles
-      );
-      final Interval dataInterval = Intervals.of(SERIALIZER_UTILS.readString(indexBuffer));
-      final BitmapSerdeFactory bitmapSerdeFactory = new BitmapSerde.LegacyBitmapSerdeFactory();
+        indexBuffer.get(); // Skip the version byte
+        final GenericIndexed<String> availableDimensions = GenericIndexed.read(
+            indexBuffer,
+            GenericIndexed.STRING_STRATEGY,
+            smooshedFiles
+        );
+        final GenericIndexed<String> availableMetrics = GenericIndexed.read(
+            indexBuffer,
+            GenericIndexed.STRING_STRATEGY,
+            smooshedFiles
+        );
+        final Interval dataInterval = Intervals.of(SERIALIZER_UTILS.readString(indexBuffer));
+        final BitmapSerdeFactory bitmapSerdeFactory = new BitmapSerde.LegacyBitmapSerdeFactory();
 
-      CompressedColumnarLongsSupplier timestamps = CompressedColumnarLongsSupplier.fromByteBuffer(
-          smooshedFiles.mapFile(makeTimeFile(inDir, BYTE_ORDER).getName()),
-          BYTE_ORDER,
-          smooshedFiles
-      );
+        CompressedColumnarLongsSupplier timestamps = CompressedColumnarLongsSupplier.fromByteBuffer(
+            smooshedFiles.mapFile(makeTimeFile(inDir, BYTE_ORDER).getName()),
+            BYTE_ORDER,
+            smooshedFiles
+        );
 
-      Map<String, MetricHolder> metrics = Maps.newLinkedHashMap();
-      for (String metric : availableMetrics) {
-        final String metricFilename = makeMetricFile(inDir, metric, BYTE_ORDER).getName();
-        final MetricHolder holder = MetricHolder.fromByteBuffer(smooshedFiles.mapFile(metricFilename));
+        Map<String, MetricHolder> metrics = Maps.newLinkedHashMap();
+        for (String metric : availableMetrics) {
+          final String metricFilename = makeMetricFile(inDir, metric, BYTE_ORDER).getName();
+          final MetricHolder holder = MetricHolder.fromByteBuffer(smooshedFiles.mapFile(metricFilename));
 
-        if (!metric.equals(holder.getName())) {
-          throw new ISE("Metric[%s] loaded up metric[%s] from disk.  File names do matter.", metric, holder.getName());
+          if (!metric.equals(holder.getName())) {
+            throw new ISE("Metric[%s] loaded up metric[%s] from disk.  File names do matter.", metric, holder.getName());
+          }
+          metrics.put(metric, holder);
         }
-        metrics.put(metric, holder);
-      }
 
-      Map<String, GenericIndexed<ByteBuffer>> dimValueUtf8Lookups = new HashMap<>();
-      Map<String, VSizeColumnarMultiInts> dimColumns = new HashMap<>();
-      Map<String, GenericIndexed<ImmutableBitmap>> bitmaps = new HashMap<>();
+        Map<String, GenericIndexed<ByteBuffer>> dimValueUtf8Lookups = new HashMap<>();
+        Map<String, VSizeColumnarMultiInts> dimColumns = new HashMap<>();
+        Map<String, GenericIndexed<ImmutableBitmap>> bitmaps = new HashMap<>();
 
-      for (String dimension : IndexedIterable.create(availableDimensions)) {
-        ByteBuffer dimBuffer = smooshedFiles.mapFile(makeDimFile(inDir, dimension).getName());
-        String fileDimensionName = SERIALIZER_UTILS.readString(dimBuffer);
-        Preconditions.checkState(
-            dimension.equals(fileDimensionName),
-            "Dimension file[%s] has dimension[%s] in it!?",
-            makeDimFile(inDir, dimension),
-            fileDimensionName
+        for (String dimension : IndexedIterable.create(availableDimensions)) {
+          ByteBuffer dimBuffer = smooshedFiles.mapFile(makeDimFile(inDir, dimension).getName());
+          String fileDimensionName = SERIALIZER_UTILS.readString(dimBuffer);
+          Preconditions.checkState(
+              dimension.equals(fileDimensionName),
+              "Dimension file[%s] has dimension[%s] in it!?",
+              makeDimFile(inDir, dimension),
+              fileDimensionName
+          );
+
+          dimValueUtf8Lookups.put(
+              dimension,
+              GenericIndexed.read(dimBuffer, GenericIndexed.UTF8_STRATEGY, smooshedFiles)
+          );
+          dimColumns.put(dimension, VSizeColumnarMultiInts.readFromByteBuffer(dimBuffer));
+        }
+
+        ByteBuffer invertedBuffer = smooshedFiles.mapFile("inverted.drd");
+        for (int i = 0; i < availableDimensions.size(); ++i) {
+          bitmaps.put(
+              SERIALIZER_UTILS.readString(invertedBuffer),
+              GenericIndexed.read(invertedBuffer, bitmapSerdeFactory.getObjectStrategy(), smooshedFiles)
+          );
+        }
+
+        Map<String, ImmutableRTree> spatialIndexed = new HashMap<>();
+        ByteBuffer spatialBuffer = smooshedFiles.mapFile("spatial.drd");
+        while (spatialBuffer != null && spatialBuffer.hasRemaining()) {
+          spatialIndexed.put(
+              SERIALIZER_UTILS.readString(spatialBuffer),
+              new ImmutableRTreeObjectStrategy(bitmapSerdeFactory.getBitmapFactory()).fromByteBufferWithSize(
+                  spatialBuffer
+              )
+          );
+        }
+
+        final MMappedIndex retVal = new MMappedIndex(
+            availableDimensions,
+            availableMetrics,
+            dataInterval,
+            timestamps,
+            metrics,
+            dimValueUtf8Lookups,
+            dimColumns,
+            bitmaps,
+            spatialIndexed,
+            smooshedFiles
         );
 
-        dimValueUtf8Lookups.put(
-            dimension,
-            GenericIndexed.read(dimBuffer, GenericIndexed.UTF8_STRATEGY, smooshedFiles)
-        );
-        dimColumns.put(dimension, VSizeColumnarMultiInts.readFromByteBuffer(dimBuffer));
+        log.debug("Mapped v8 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
+
+        handedOff = true;
+        return retVal;
       }
-
-      ByteBuffer invertedBuffer = smooshedFiles.mapFile("inverted.drd");
-      for (int i = 0; i < availableDimensions.size(); ++i) {
-        bitmaps.put(
-            SERIALIZER_UTILS.readString(invertedBuffer),
-            GenericIndexed.read(invertedBuffer, bitmapSerdeFactory.getObjectStrategy(), smooshedFiles)
-        );
+      finally {
+        // The returned MMappedIndex owns smooshedFiles; if we failed before handing it over,
+        // nothing else will unmap the segment buffers.
+        if (!handedOff) {
+          smooshedFiles.close();
+        }
       }
-
-      Map<String, ImmutableRTree> spatialIndexed = new HashMap<>();
-      ByteBuffer spatialBuffer = smooshedFiles.mapFile("spatial.drd");
-      while (spatialBuffer != null && spatialBuffer.hasRemaining()) {
-        spatialIndexed.put(
-            SERIALIZER_UTILS.readString(spatialBuffer),
-            new ImmutableRTreeObjectStrategy(bitmapSerdeFactory.getBitmapFactory()).fromByteBufferWithSize(
-                spatialBuffer
-            )
-        );
-      }
-
-      final MMappedIndex retVal = new MMappedIndex(
-          availableDimensions,
-          availableMetrics,
-          dataInterval,
-          timestamps,
-          metrics,
-          dimValueUtf8Lookups,
-          dimColumns,
-          bitmaps,
-          spatialIndexed,
-          smooshedFiles
-      );
-
-      log.debug("Mapped v8 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
-
-      return retVal;
     }
   }
 
@@ -579,6 +590,8 @@ public class IndexIO
       }
 
       SmooshedFileMapper smooshedFiles = Smoosh.map(inDir);
+      boolean handedOff = false;
+      try {
 
       ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
       /**
@@ -717,7 +730,16 @@ public class IndexIO
 
       log.debug("Mapped v9 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
 
+      handedOff = true;
       return index;
+      }
+      finally {
+        // The returned SimpleQueryableIndex owns smooshedFiles; if we failed before handing it
+        // over, nothing else will unmap the smoosh file buffers.
+        if (!handedOff) {
+          smooshedFiles.close();
+        }
+      }
     }
 
     private ColumnHolderTable readProjectionColumns(
@@ -970,6 +992,8 @@ public class IndexIO
           segmentFile,
           mapper
       );
+      boolean handedOff = false;
+      try {
 
       // we need to convert back to v9 metadatas until queryable index is refactored to use v10 metadata...
       final SegmentFileMetadata metadata = fileMapper.getSegmentFileMetadata();
@@ -1082,7 +1106,7 @@ public class IndexIO
                                               ? new ListIndexed<>(List.of())
                                               : new ListIndexed<>(baseSchema.getDimensionNames());
 
-      return new SimpleQueryableIndex(
+      final QueryableIndex result = new SimpleQueryableIndex(
           Intervals.fromString(metadata.getInterval()),
           dimensionsIndex,
           metadata.getBitmapEncoding().getBitmapFactory(),
@@ -1107,6 +1131,16 @@ public class IndexIO
           return reconstructedMetadata;
         }
       };
+      handedOff = true;
+      return result;
+      }
+      finally {
+        // The returned SimpleQueryableIndex owns fileMapper; if we failed before handing it
+        // over, nothing else will unmap the memory-mapped container buffers.
+        if (!handedOff) {
+          fileMapper.close();
+        }
+      }
     }
 
     private ColumnHolderTable readProjectionColumns(
