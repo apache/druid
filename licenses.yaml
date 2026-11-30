@@ -2297,7 +2297,7 @@ libraries:
 notices:
   - zookeeper: |
       Apache ZooKeeper
-      Copyright 2009-2024 The Apache Software Foundation
+      Copyright 2009-2026 The Apache Software Foundation
 
 ---
 
