@@ -204,12 +204,12 @@ Iceberg V2 tables support row-level deletes through two types of delete files:
 | Position delete | Deletes specific rows by file path and row position |
 | Equality delete | Deletes any row where specified column values match a set of keys |
 
-The Iceberg extension automatically detects delete files during table scan planning. No changes to the ingestion spec are required — the same spec works for both V1 and V2 tables.
+The Iceberg extension automatically detects delete files during table scan planning, and the same ingestion spec works for V1 and V2 tables. When any file in the scanned snapshot has delete files, every file in the scan, including files without deletes, is read through the native reader described below. On that path, non-local storage is accessed through the catalog's `FileIO` and its credentials rather than through `warehouseSource`, and `splitHintSpec` is not applied: each data file becomes its own split.
 
 **How it works:**
 
 - **V1 path (no delete files):** Data file paths are extracted and read via the configured `warehouseSource`. All three formats (Parquet, ORC, Avro) are supported.
-- **V2 path (delete files present):** The extension reads data files and delete files directly using Iceberg's native Parquet reader, applying deletes row by row before producing Druid rows. The `warehouseSource` field is still required in the spec but is not used for reading.
+- **V2 path (delete files present):** The extension reads data files and delete files directly using Iceberg's native Parquet reader, applying deletes row by row before producing Druid rows. The `warehouseSource` field is still required in the spec but is not used for reading. Data files that were added to the table without Parquet field IDs, for example through `migrate`, `snapshot`, or `add_files`, are read using the table's `schema.name-mapping.default` property.
 
 :::note
 Iceberg V2 delete file support currently requires **Parquet** format for both data files and delete files. ORC and Avro V2 tables are not yet supported.
@@ -220,7 +220,7 @@ Because the V2 path reads through Iceberg's native reader instead of the configu
 - `binaryAsString` (a `parquet` `inputFormat` option) is honored: binary and fixed-width columns are decoded as UTF-8 strings when it's set to `true`, matching the V1 behavior.
 - A non-default `flattenSpec` is not supported for V2 tables with delete files, since the native reader has no generic flattening layer over Iceberg records. This means a `flattenSpec` with one or more `fields`, or with `useFieldDiscovery` set to `false`. Ingestion fails with a clear error rather than silently reading different dimensions than the V1 path would. Remove the customization from the `inputFormat` to ingest such a table.
 - When the `dimensionsSpec` has no explicit dimensions and `useSchemaDiscovery` is `false`, only primitive top-level columns are discovered as dimensions, as in V1. Struct, list, and map columns are not discovered, but you can still list them explicitly in `dimensions`. Set `useSchemaDiscovery` to `true` to discover them.
-- Temporal columns are converted to the same units as the Iceberg Arrow reader. `timestamp`, `timestamptz`, and their nanosecond variants become epoch milliseconds, `date` becomes epoch milliseconds at midnight UTC, and `time` becomes milliseconds since midnight.
+- Temporal columns are converted to the same units as the Iceberg Arrow reader. `timestamp`, `timestamptz`, and their nanosecond variants become epoch milliseconds, `date` becomes epoch milliseconds at midnight UTC, and `time` becomes milliseconds since midnight. This differs from the Parquet `inputFormat` used on the V1 path, which returns `time` in microseconds and `uuid` as 16 raw bytes. The native reader returns `uuid` as a string, so these values change when a table gets its first delete file.
 
 Example ingestion spec for a V2 table (identical to a V1 spec — no extra configuration needed):
 

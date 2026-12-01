@@ -39,6 +39,7 @@ import org.apache.druid.iceberg.filter.IcebergFilter;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Table;
@@ -285,6 +286,10 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
     /** JSON-serialized Iceberg Schema, captured at planning time, embedded in V2 splits. */
     private String tableSchemaJson;
 
+    /** The table's default name mapping JSON (nullable), embedded in V2 splits. */
+    @Nullable
+    private String nameMappingJson;
+
     StandardDelegate(final InputSourceFactory warehouseSource)
     {
       this.warehouseSource = warehouseSource;
@@ -413,9 +418,11 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
       boolean anyDeletes = tasks.stream().anyMatch(t -> !t.deletes().isEmpty());
 
       if (anyDeletes) {
+        validateNativeReaderFormats(tasks);
         hasDeleteFiles = true;
         v2Tasks = tasks;
         tableSchemaJson = result.getTableSchemaJson();
+        nameMappingJson = result.getNameMappingJson();
         // delegateInputSource remains null; the V2 path handles reading directly.
       } else {
         // V1 path: extract file paths and delegate to the warehouse input source.
@@ -425,6 +432,39 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
         delegateInputSource = paths.isEmpty() ? new EmptyInputSource() : warehouseSource.create(paths);
       }
       isLoaded = true;
+    }
+
+    /**
+     * The native reader only reads Parquet. Fail at planning time, naming the offending file, rather than on a worker
+     * after the other delete files have been loaded. This also rejects v3 deletion vectors, which are Puffin files.
+     */
+    private void validateNativeReaderFormats(List<FileScanTask> tasks)
+    {
+      for (final FileScanTask task : tasks) {
+        if (task.file().format() != FileFormat.PARQUET) {
+          throw unsupportedFormat("data", task.file().location(), task.file().format());
+        }
+        for (final DeleteFile deleteFile : task.deletes()) {
+          if (deleteFile.format() != FileFormat.PARQUET) {
+            throw unsupportedFormat("delete", deleteFile.location(), deleteFile.format());
+          }
+        }
+      }
+    }
+
+    private DruidException unsupportedFormat(String kind, String location, FileFormat format)
+    {
+      return DruidException.forPersona(DruidException.Persona.USER)
+                           .ofCategory(DruidException.Category.UNSUPPORTED)
+                           .build(
+                               "Table [%s.%s] has delete files, which are only supported when all data and delete files "
+                               + "are Parquet, but %s file [%s] has format [%s]",
+                               namespace,
+                               tableName,
+                               kind,
+                               location,
+                               format
+                           );
     }
 
     // ---- V2 split encoding / decoding ----
@@ -439,7 +479,8 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
      * parts[3] = data file size in bytes
      * parts[4] = data file record count
      * parts[5] = table schema as JSON (from SchemaParser.toJson)
-     * parts[6+] = delete file entries:
+     * parts[6] = table default name mapping as JSON, or "" if the table has none
+     * parts[7+] = delete file entries:
      *   position delete  → "POS:<size>:<count>:<path>"
      *   equality delete  → "EQ:<fieldIds>:<size>:<count>:<path>"
      * </pre>
@@ -455,6 +496,7 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
           task.file().fileSizeInBytes(),
           task.file().recordCount(),
           tableSchemaJson,
+          nameMappingJson,
           task.deletes()
               .stream()
               .map(IcebergFileTaskInputSource.DeleteFileInfo::fromDeleteFile)
@@ -469,19 +511,20 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
     {
       // parts[0] = "v2", parts[1] = dataFilePath, parts[2] = format,
       // parts[3] = dataFileSize, parts[4] = dataFileRecordCount,
-      // parts[5] = tableSchemaJson, parts[6+] = delete file tokens
+      // parts[5] = tableSchemaJson, parts[6] = nameMappingJson ("" if none), parts[7+] = delete file tokens
       String dataFilePath = parts.get(1);
       String fileFormat = parts.get(2);
       long dataFileSize;
       long dataFileCount;
       String schemaJson = parts.get(5);
+      String nameMapping = parts.get(6).isEmpty() ? null : parts.get(6);
 
       List<IcebergFileTaskInputSource.DeleteFileInfo> deleteFiles = new ArrayList<>();
       try {
         dataFileSize = Long.parseLong(parts.get(3));
         dataFileCount = Long.parseLong(parts.get(4));
 
-        for (int i = 6; i < parts.size(); i++) {
+        for (int i = 7; i < parts.size(); i++) {
           String token = parts.get(i);
           if (token.startsWith("POS:")) {
             // "POS:<size>:<count>:<path>"  — split on at most 4 colons (path is last)
@@ -529,6 +572,7 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
           dataFileCount,
           deleteFiles,
           schemaJson,
+          nameMapping,
           namespace,
           tableName,
           icebergCatalog,
@@ -553,6 +597,7 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
           task.file().recordCount(),
           deleteInfos,
           tableSchemaJson,
+          nameMappingJson,
           namespace,
           tableName,
           icebergCatalog,

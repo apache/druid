@@ -79,6 +79,11 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
   @JsonProperty
   private final String tableSchemaJson;
 
+  /** The table's {@code schema.name-mapping.default} JSON, or null; used to read data files without field IDs. */
+  @JsonProperty
+  @Nullable
+  private final String nameMappingJson;
+
   @JsonProperty
   private final String tableNamespace;
 
@@ -103,6 +108,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
       @JsonProperty("dataFileRecordCount") long dataFileRecordCount,
       @JsonProperty("deleteFiles") List<DeleteFileInfo> deleteFiles,
       @JsonProperty("tableSchemaJson") String tableSchemaJson,
+      @JsonProperty("nameMappingJson") @Nullable String nameMappingJson,
       @JsonProperty("tableNamespace") String tableNamespace,
       @JsonProperty("tableName") String tableName,
       @JsonProperty("icebergCatalog") IcebergCatalog icebergCatalog,
@@ -115,6 +121,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
     this.dataFileRecordCount = dataFileRecordCount;
     this.deleteFiles = deleteFiles != null ? deleteFiles : Collections.emptyList();
     this.tableSchemaJson = tableSchemaJson;
+    this.nameMappingJson = nameMappingJson;
     this.tableNamespace = tableNamespace;
     this.tableName = tableName;
     this.icebergCatalog = icebergCatalog;
@@ -148,7 +155,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
   )
   {
     return Stream.of(
-        encodeV2Split(dataFilePath, fileFormat, dataFileSizeInBytes, dataFileRecordCount, tableSchemaJson, deleteFiles)
+        encodeV2Split(dataFilePath, fileFormat, dataFileSizeInBytes, dataFileRecordCount, tableSchemaJson, nameMappingJson, deleteFiles)
     );
   }
 
@@ -178,6 +185,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
         dataFileRecordCount,
         deleteFiles,
         tableSchemaJson,
+        nameMappingJson,
         tableNamespace,
         tableName,
         icebergCatalog,
@@ -217,6 +225,12 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
     return tableSchemaJson;
   }
 
+  @Nullable
+  public String getNameMappingJson()
+  {
+    return nameMappingJson;
+  }
+
   public String getTableNamespace()
   {
     return tableNamespace;
@@ -229,7 +243,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
 
   /**
    * Encodes one file scan task as a V2 split: {@code [V2_MARKER, dataFilePath, format, dataFileSize,
-   * dataFileRecordCount, tableSchemaJson, deleteToken...]} where each delete token is
+   * dataFileRecordCount, tableSchemaJson, nameMappingJson-or-empty, deleteToken...]} where each delete token is
    * {@code POS:<size>:<count>:<path>} or {@code EQ:<fieldIds>:<size>:<count>:<path>}.
    * {@link IcebergInputSource#withSplit} decodes this format.
    */
@@ -239,6 +253,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
       long dataFileSizeInBytes,
       long dataFileRecordCount,
       String tableSchemaJson,
+      @Nullable String nameMappingJson,
       List<DeleteFileInfo> deleteFiles
   )
   {
@@ -249,6 +264,7 @@ public class IcebergFileTaskInputSource implements SplittableInputSource<List<St
     parts.add(String.valueOf(dataFileSizeInBytes));
     parts.add(String.valueOf(dataFileRecordCount));
     parts.add(tableSchemaJson);
+    parts.add(nameMappingJson == null ? "" : nameMappingJson);
 
     for (DeleteFileInfo deleteFile : deleteFiles) {
       if (deleteFile.isPositionDelete()) {

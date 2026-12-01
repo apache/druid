@@ -44,21 +44,22 @@ import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.parquet.Parquet;
+import org.apache.iceberg.types.TypeUtil;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * An {@link InputSourceReader} that reads one Iceberg data file and applies any associated
@@ -97,6 +98,8 @@ public class IcebergNativeRecordReader implements InputSourceReader
   private final long dataFileRecordCount;
   private final List<IcebergFileTaskInputSource.DeleteFileInfo> deleteFiles;
   private final String tableSchemaJson;
+  @Nullable
+  private final String nameMappingJson;
   private final String tableNamespace;
   private final String tableName;
   @Nullable
@@ -106,6 +109,10 @@ public class IcebergNativeRecordReader implements InputSourceReader
   private final InputRowSchema inputRowSchema;
   private final boolean binaryAsString;
 
+  /** Catalog FileIO, loaded at most once per reader and shared by the data file and its delete files. */
+  @Nullable
+  private FileIO catalogFileIO;
+
   public IcebergNativeRecordReader(
       String dataFilePath,
       String fileFormat,
@@ -113,6 +120,7 @@ public class IcebergNativeRecordReader implements InputSourceReader
       long dataFileRecordCount,
       List<IcebergFileTaskInputSource.DeleteFileInfo> deleteFiles,
       String tableSchemaJson,
+      @Nullable String nameMappingJson,
       String tableNamespace,
       String tableName,
       @Nullable IcebergCatalog icebergCatalog,
@@ -127,6 +135,7 @@ public class IcebergNativeRecordReader implements InputSourceReader
     this.dataFileRecordCount = dataFileRecordCount;
     this.deleteFiles = deleteFiles;
     this.tableSchemaJson = tableSchemaJson;
+    this.nameMappingJson = nameMappingJson;
     this.tableNamespace = tableNamespace;
     this.tableName = tableName;
     this.icebergCatalog = icebergCatalog;
@@ -248,14 +257,19 @@ public class IcebergNativeRecordReader implements InputSourceReader
       inputStats.incrementProcessedBytes(dataFileSizeInBytes);
     }
 
-    final CloseableIterable<Record> dataRecords = Parquet.read(io.newInputFile(dataFilePath))
-                                                         .project(tableSchema)
-                                                         .createReaderFunc(
-                                                             fileSchema -> GenericParquetReaders.buildReader(
-                                                                 tableSchema,
-                                                                 fileSchema
-                                                             ))
-                                                         .build();
+    final Parquet.ReadBuilder dataReadBuilder = Parquet.read(io.newInputFile(dataFilePath))
+                                                       .project(tableSchema)
+                                                       .createReaderFunc(
+                                                           fileSchema -> GenericParquetReaders.buildReader(
+                                                               tableSchema,
+                                                               fileSchema
+                                                           ));
+    if (nameMappingJson != null) {
+      // Data files added via migrate/snapshot/add_files have no Parquet field IDs; resolve columns by name instead of
+      // by position. Delete files are always written by Iceberg with field IDs, so they don't need this.
+      dataReadBuilder.withNameMapping(NameMappingParser.fromJson(nameMappingJson));
+    }
+    final CloseableIterable<Record> dataRecords = dataReadBuilder.build();
     final Iterator<Record> rawIter = dataRecords.iterator();
 
     return new CloseableIterator<InputRow>()
@@ -366,10 +380,14 @@ public class IcebergNativeRecordReader implements InputSourceReader
    */
   private FileIO getCatalogFileIO()
   {
+    if (catalogFileIO != null) {
+      return catalogFileIO;
+    }
     Catalog catalog = icebergCatalog.retrieveCatalog();
     try {
       TableIdentifier id = TableIdentifier.of(Namespace.of(tableNamespace), tableName);
-      return catalog.loadTable(id).io();
+      catalogFileIO = catalog.loadTable(id).io();
+      return catalogFileIO;
     }
     catch (Exception e) {
       throw new RE(e, "Failed to obtain catalog FileIO for path [%s]", dataFilePath);
@@ -410,22 +428,38 @@ public class IcebergNativeRecordReader implements InputSourceReader
       List<EqualityDeleteSet> equalityDeleteSets
   ) throws IOException
   {
-    List<Integer> fieldIds = deleteFile.getEqualityFieldIds();
-    List<String> fieldNames = fieldIds.stream()
-                                      .map(tableSchema::findColumnName)
-                                      .filter(name -> name != null)
-                                      .collect(Collectors.toList());
-
-    if (fieldNames.isEmpty()) {
-      log.warn(
-          "Equality delete file [%s] references field IDs %s that are not found in table schema — skipping",
-          deleteFile.getPath(), fieldIds
-      );
-      return;
+    final List<Integer> fieldIds = deleteFile.getEqualityFieldIds();
+    if (fieldIds.isEmpty()) {
+      throw DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.UNSUPPORTED)
+                          .build("Equality delete file [%s] does not declare any equality field IDs", deleteFile.getPath());
     }
 
-    Schema eqSchema = tableSchema.select(fieldNames.toArray(new String[0]));
-    Set<Map<String, Object>> keys = new HashSet<>();
+    // Build each key column's path from field IDs rather than from dotted names, so that a top-level column whose name
+    // contains '.' is not mistaken for a nested field.
+    final Map<Integer, Integer> parents = TypeUtil.indexParents(tableSchema.asStruct());
+    final List<List<String>> fieldPaths = new ArrayList<>();
+    for (final Integer fieldId : fieldIds) {
+      if (tableSchema.findField(fieldId) == null) {
+        throw DruidException.forPersona(DruidException.Persona.USER)
+                            .ofCategory(DruidException.Category.UNSUPPORTED)
+                            .build(
+                                "Equality delete file [%s] references field ID [%s] that is not in the table schema",
+                                deleteFile.getPath(),
+                                fieldId
+                            );
+      }
+      final LinkedList<String> path = new LinkedList<>();
+      Integer currentId = fieldId;
+      while (currentId != null) {
+        path.addFirst(tableSchema.findField(currentId).name());
+        currentId = parents.get(currentId);
+      }
+      fieldPaths.add(path);
+    }
+
+    final Schema eqSchema = TypeUtil.project(tableSchema, new HashSet<>(fieldIds));
+    final Set<List<Object>> keys = new HashSet<>();
 
     try (CloseableIterable<Record> records = Parquet.read(io.newInputFile(deleteFile.getPath()))
                                                     .project(eqSchema)
@@ -436,15 +470,11 @@ public class IcebergNativeRecordReader implements InputSourceReader
                                                         ))
                                                     .build()) {
       for (Record eqRecord : records) {
-        Map<String, Object> key = new HashMap<>();
-        for (String fieldName : fieldNames) {
-          key.put(fieldName, getNestedFieldValue(eqRecord, fieldName));
-        }
-        keys.add(key);
+        keys.add(buildKey(eqRecord, fieldPaths));
       }
     }
 
-    equalityDeleteSets.add(new EqualityDeleteSet(fieldNames, keys));
+    equalityDeleteSets.add(new EqualityDeleteSet(fieldPaths, keys));
     log.debug(
         "Collected [%d] equality delete keys from file [%s]",
         keys.size(), deleteFile.getPath()
@@ -453,53 +483,56 @@ public class IcebergNativeRecordReader implements InputSourceReader
 
   // ---- helper ----
 
+  private static List<Object> buildKey(Record record, List<List<String>> fieldPaths)
+  {
+    final List<Object> key = new ArrayList<>(fieldPaths.size());
+    for (final List<String> path : fieldPaths) {
+      key.add(getNestedFieldValue(record, path));
+    }
+    return key;
+  }
+
   /**
-   * Resolves the value of a (possibly dotted, e.g. {@code "payload.id"}) field name against a
-   * {@link Record}, walking nested struct fields one level at a time. {@link Record#getField}
-   * only resolves names in its own immediate schema, so dotted names produced by
-   * {@link Schema#findColumnName} must be walked manually.
+   * Resolves the value at {@code path} (one field name per struct level) against a {@link Record}.
+   * {@link Record#getField} only resolves names in its own immediate schema, so nested fields are walked one level
+   * at a time.
    *
    * <p>Fixed-width binary values are normalized to {@link ByteBuffer} so that equality-delete
    * keys compare by content rather than array identity.
    */
-  private static Object getNestedFieldValue(Record baseRecord, String dottedFieldName)
+  private static Object getNestedFieldValue(Record baseRecord, List<String> path)
   {
-    String[] parts = dottedFieldName.split("\\.");
     Object current = baseRecord;
-    for (int i = 0; i < parts.length - 1; i++) {
+    for (int i = 0; i < path.size() - 1; i++) {
       if (current == null) {
         return null;
       }
-      current = ((Record) current).getField(parts[i]);
+      current = ((Record) current).getField(path.get(i));
     }
     if (current == null) {
       return null;
     }
-    Object value = ((Record) current).getField(parts[parts.length - 1]);
+    final Object value = ((Record) current).getField(path.get(path.size() - 1));
     return value instanceof byte[] ? ByteBuffer.wrap((byte[]) value) : value;
   }
 
   /**
-   * Holds the equality field names and a set of key maps read from one equality-delete file.
+   * Holds the equality key column paths and the set of key tuples read from one equality-delete file.
    */
   private static class EqualityDeleteSet
   {
-    private final List<String> fieldNames;
-    private final Set<Map<String, Object>> keys;
+    private final List<List<String>> fieldPaths;
+    private final Set<List<Object>> keys;
 
-    EqualityDeleteSet(List<String> fieldNames, Set<Map<String, Object>> keys)
+    EqualityDeleteSet(List<List<String>> fieldPaths, Set<List<Object>> keys)
     {
-      this.fieldNames = fieldNames;
+      this.fieldPaths = fieldPaths;
       this.keys = keys;
     }
 
     boolean matches(Record dataRecord)
     {
-      Map<String, Object> key = new HashMap<>();
-      for (String fieldName : fieldNames) {
-        key.put(fieldName, getNestedFieldValue(dataRecord, fieldName));
-      }
-      return keys.contains(key);
+      return keys.contains(buildKey(dataRecord, fieldPaths));
     }
   }
 }

@@ -30,6 +30,7 @@ import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.SchemaParser;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.Namespace;
@@ -39,6 +40,7 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.joda.time.DateTime;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -105,11 +107,14 @@ public abstract class IcebergCatalog
   {
     private final List<FileScanTask> tasks;
     private final String tableSchemaJson;
+    @Nullable
+    private final String nameMappingJson;
 
-    public FileScanResult(List<FileScanTask> tasks, String tableSchemaJson)
+    public FileScanResult(List<FileScanTask> tasks, String tableSchemaJson, @Nullable String nameMappingJson)
     {
       this.tasks = tasks;
       this.tableSchemaJson = tableSchemaJson;
+      this.nameMappingJson = nameMappingJson;
     }
 
     public List<FileScanTask> getTasks()
@@ -120,6 +125,16 @@ public abstract class IcebergCatalog
     public String getTableSchemaJson()
     {
       return tableSchemaJson;
+    }
+
+    /**
+     * The table's {@code schema.name-mapping.default} property, or null if unset. Needed to resolve columns of
+     * data files that have no Parquet field IDs (e.g. added via migrate/snapshot/add_files).
+     */
+    @Nullable
+    public String getNameMappingJson()
+    {
+      return nameMappingJson;
     }
   }
 
@@ -150,6 +165,7 @@ public abstract class IcebergCatalog
     String tableIdentifier = tableNamespace + "." + tableName;
     List<FileScanTask> tasks = new ArrayList<>();
     String tableSchemaJson;
+    String nameMappingJson;
 
     ClassLoader currCtxClassloader = Thread.currentThread().getContextClassLoader();
     try {
@@ -161,7 +177,7 @@ public abstract class IcebergCatalog
 
       long start = System.currentTimeMillis();
       Table table = catalog.loadTable(icebergTableIdentifier);
-      tableSchemaJson = SchemaParser.toJson(table.schema());
+      nameMappingJson = table.properties().get(TableProperties.DEFAULT_NAME_MAPPING);
 
       TableScan tableScan = table.newScan();
       if (icebergFilter != null) {
@@ -171,6 +187,9 @@ public abstract class IcebergCatalog
         tableScan = tableScan.asOfTime(snapshotTime.getMillis());
       }
       tableScan = tableScan.caseSensitive(isCaseSensitive());
+      // Capture the schema after asOfTime: the scan resolves the schema of the selected snapshot, which can differ
+      // from the table's current schema when the table has had schema changes since.
+      tableSchemaJson = SchemaParser.toJson(tableScan.schema());
 
       Expression detectedResidual = null;
       try (CloseableIterable<FileScanTask> taskIterable = tableScan.planFiles()) {
@@ -214,7 +233,7 @@ public abstract class IcebergCatalog
     finally {
       Thread.currentThread().setContextClassLoader(currCtxClassloader);
     }
-    return new FileScanResult(tasks, tableSchemaJson);
+    return new FileScanResult(tasks, tableSchemaJson, nameMappingJson);
   }
 
   /**
