@@ -35,11 +35,11 @@ The [Distinct Count Aggregator](https://druid.apache.org/docs/latest/development
 | Exact Count | Distinct Count |
 | -- | -- |
 | No prerequisites needed (e.g. configuring hash partition, segment granularity) | Prerequisites needed to perform aggregation |
-| Works on integer number columns only (BIGINT) | Works on dimension columns (Including Strings, Complex Types, etc) |
+| Works on number columns only | Works on dimension columns (Including Strings, Complex Types, etc) |
 
 ## 32-bit and 64-bit variants
 
-The extension comes in two variants. The `Bitmap32` aggregators count LONG columns whose values all fit in a signed 32-bit integer (`-2147483648` to `2147483647`). The `Bitmap64` aggregators count any LONG value. They are used in the same way, only the names differ:
+The extension comes in two variants. The `Bitmap32` aggregators count LONG columns whose values all fit in a signed 32-bit integer (`-2147483648` to `2147483647`). The `Bitmap64` aggregators count any LONG value. They are used in the same way, and have different names:
 
 | | `Bitmap32` | `Bitmap64` |
 | -- | -- | -- |
@@ -61,7 +61,7 @@ It has these limitations:
 
 - **Limited value range**: A value outside the signed 32-bit range fails the query or the ingestion with an error. It is never truncated. This rules out most 64-bit IDs and hashes, and also unsigned 32-bit IDs above `2147483647`.
 - **Hard to switch later**: The two variants store bitmaps in different formats, so one cannot merge the bitmaps of the other, and there is no conversion between them. If the values of a column can outgrow the 32-bit range, you have to rebuild its bitmaps from the raw data to move to `Bitmap64`.
-- **LONG columns only**: `Bitmap32` accepts only LONG columns (BIGINT or another integer type in SQL). It rejects FLOAT and DOUBLE columns, because their fractional part would be dropped.
+- **LONG columns only**: When querying, `Bitmap32` accepts only LONG columns (BIGINT or another integer type in SQL). It rejects FLOAT and DOUBLE columns, because their fractional part would be dropped. `Bitmap64` currently accepts these columns, and drops the fractional part. This check does not apply to the raw input of ingestion, where each value is converted to a long first. For example, `1.1` and `1.9` are both counted as `1`, without an error. Make sure that the input field only contains integers.
 
 Use `Bitmap32` only if you are sure that the values will stay in the 32-bit range. Otherwise, use `Bitmap64`.
 

@@ -22,6 +22,7 @@ package org.apache.druid.query.aggregation.exact.count.bitmap32;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.query.aggregation.Aggregator;
+import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
 import org.apache.druid.segment.ColumnSelectorFactory;
@@ -42,6 +43,12 @@ public class Bitmap32ExactCountMergeAggregatorFactory extends Bitmap32ExactCount
   }
 
   @Override
+  public AggregatorFactory withName(final String newName)
+  {
+    return new Bitmap32ExactCountMergeAggregatorFactory(newName, getFieldName());
+  }
+
+  @Override
   protected byte getCacheTypeId()
   {
     return AggregatorUtil.BITMAP32_EXACT_COUNT_MERGE_CACHE_TYPE_ID;
@@ -50,14 +57,14 @@ public class Bitmap32ExactCountMergeAggregatorFactory extends Bitmap32ExactCount
   @Override
   public Aggregator factorize(ColumnSelectorFactory metricFactory)
   {
-    ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(getFieldName());
+    final ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(getFieldName());
     return new Bitmap32ExactCountMergeAggregator(selector);
   }
 
   @Override
   public BufferAggregator factorizeBuffered(ColumnSelectorFactory metricFactory)
   {
-    ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(getFieldName());
+    final ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(getFieldName());
     return new Bitmap32ExactCountMergeBufferAggregator(selector);
   }
 

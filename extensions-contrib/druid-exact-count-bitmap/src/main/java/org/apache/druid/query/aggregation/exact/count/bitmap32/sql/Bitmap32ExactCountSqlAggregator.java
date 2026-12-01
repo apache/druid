@@ -167,7 +167,7 @@ public class Bitmap32ExactCountSqlAggregator implements SqlAggregator
     if (columnArg.isDirectColumnAccess()) {
       dimensionSpec = columnArg.getSimpleExtraction().toDimensionSpec(null, inputType);
     } else {
-      String virtualColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(columnArg, dataType);
+      final String virtualColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(columnArg, dataType);
       dimensionSpec = new DefaultDimensionSpec(virtualColumnName, null, inputType);
     }
 

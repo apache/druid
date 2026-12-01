@@ -94,9 +94,9 @@ public class Bitmap32ExactCountBuildBufferAggregator implements BufferAggregator
   {
     clearLastCollector();
     createNewCollector(newBuffer, newPosition);
-    Bitmap32 collector = collectors.get(oldBuffer).get(oldPosition);
+    final Bitmap32 collector = collectors.get(oldBuffer).get(oldPosition);
     putCollectors(newBuffer, newPosition, collector);
-    Int2ObjectMap<Bitmap32> collectorMap = collectors.get(oldBuffer);
+    final Int2ObjectMap<Bitmap32> collectorMap = collectors.get(oldBuffer);
     if (collectorMap != null) {
       collectorMap.remove(oldPosition);
       if (collectorMap.isEmpty()) {
@@ -107,7 +107,7 @@ public class Bitmap32ExactCountBuildBufferAggregator implements BufferAggregator
 
   private void putCollectors(final ByteBuffer buffer, final int position, final Bitmap32 collector)
   {
-    Int2ObjectMap<Bitmap32> map = collectors.computeIfAbsent(buffer, buf -> new Int2ObjectOpenHashMap<>());
+    final Int2ObjectMap<Bitmap32> map = collectors.computeIfAbsent(buffer, buf -> new Int2ObjectOpenHashMap<>());
     map.put(position, collector);
   }
 
@@ -116,7 +116,7 @@ public class Bitmap32ExactCountBuildBufferAggregator implements BufferAggregator
     if (buf == lastBuffer && position == lastPosition) {
       return lastCollector;
     }
-    Int2ObjectMap<Bitmap32> collectMap = collectors.get(buf);
+    final Int2ObjectMap<Bitmap32> collectMap = collectors.get(buf);
     Bitmap32 bitmap32Counter = collectMap != null ? collectMap.get(position) : null;
     if (bitmap32Counter == null) {
       bitmap32Counter = createNewCollector(buf, position);
@@ -135,8 +135,8 @@ public class Bitmap32ExactCountBuildBufferAggregator implements BufferAggregator
 
   private Bitmap32 createNewCollector(ByteBuffer buf, int position)
   {
-    Bitmap32 bitmap32Counter = new RoaringBitmap32Counter();
-    Int2ObjectMap<Bitmap32> collectorMap = collectors.computeIfAbsent(buf, k -> new Int2ObjectOpenHashMap<>());
+    final Bitmap32 bitmap32Counter = new RoaringBitmap32Counter();
+    final Int2ObjectMap<Bitmap32> collectorMap = collectors.computeIfAbsent(buf, k -> new Int2ObjectOpenHashMap<>());
     collectorMap.put(position, bitmap32Counter);
     return bitmap32Counter;
   }

@@ -154,7 +154,7 @@ public class Bitmap32ExactCountBuildBufferAggregatorTest
   }
 
   @Test
-  public void testCloseIsNoOp()
+  public void testCloseReleasesCounters()
   {
     aggregator.init(buffer, POSITION_1);
     EasyMock.expect(mockSelector.getLong()).andReturn(10L).once();

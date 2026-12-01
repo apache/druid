@@ -71,12 +71,13 @@ public class Bitmap32ExactCountPostAggregator implements PostAggregator
     return ArithmeticPostAggregator.DEFAULT_COMPARATOR;
   }
 
+  @Nullable
   @Override
   @JsonProperty
   public Object compute(Map<String, Object> combinedAggregators)
   {
-    Object value = combinedAggregators.get(fieldName);
-    return ((Bitmap32) value).getCardinality();
+    final Object value = combinedAggregators.get(fieldName);
+    return value == null ? null : ((Bitmap32) value).getCardinality();
   }
 
   @Override
@@ -125,7 +126,7 @@ public class Bitmap32ExactCountPostAggregator implements PostAggregator
     if (o == null || getClass() != o.getClass()) {
       return false;
     }
-    Bitmap32ExactCountPostAggregator that = (Bitmap32ExactCountPostAggregator) o;
+    final Bitmap32ExactCountPostAggregator that = (Bitmap32ExactCountPostAggregator) o;
     return name.equals(that.name) &&
            fieldName.equals(that.fieldName);
   }

@@ -304,4 +304,69 @@ class RoaringBitmap32CounterTest
     }
     Assertions.assertEquals(200_000, source.getCardinality());
   }
+
+  /**
+   * Guards against the counter holding on to every bitmap folded into it, which grows the heap with the number of rows
+   * merged. Folds many views over serialized data, as a merge of stored values does, and checks after every fold how
+   * many bitmaps the counter still refers to. It does not measure the heap itself.
+   */
+  @Test
+  void testFoldingManyCountersKeepsFewBitmaps()
+  {
+    final Random random = new Random(10);
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    final Set<Integer> expected = new HashSet<>();
+    for (int i = 0; i < 1000; i++) {
+      final Set<Integer> values = randomValues(random, 1 + random.nextInt(5));
+      expected.addAll(values);
+      union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(values))));
+      Assertions.assertTrue(union.getPendingBitmapCount() < RoaringBitmap32Counter.MAX_PENDING_BITMAPS);
+    }
+    Assertions.assertEquals(expected.size(), union.getCardinality());
+    Assertions.assertEquals(0, union.getPendingBitmapCount());
+    Assertions.assertEquals(expected, contents(bytes(union)));
+  }
+
+  /**
+   * An accumulator that has merged its inputs is itself folded into another one, and keeps changing afterwards.
+   */
+  @Test
+  void testFoldOfAMergedAccumulatorDoesNotShareState()
+  {
+    final RoaringBitmap32Counter source = new RoaringBitmap32Counter();
+    source.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(new HashSet<>(Arrays.asList(1, 2))))));
+    source.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(new HashSet<>(Arrays.asList(2, 3))))));
+    Assertions.assertEquals(3, source.getCardinality());
+
+    final RoaringBitmap32Counter first = new RoaringBitmap32Counter();
+    first.fold(source);
+    first.add(100);
+    source.add(200);
+
+    Assertions.assertEquals(new HashSet<>(Arrays.asList(1, 2, 3, 100)), contents(bytes(first)));
+    Assertions.assertEquals(new HashSet<>(Arrays.asList(1, 2, 3, 200)), contents(bytes(source)));
+  }
+
+  /**
+   * A few large bitmaps must be merged although their number is far below the limit.
+   * One large bitmap on its own stays as it is, so that reading it does not copy it.
+   */
+  @Test
+  void testLargeBitmapsAreMergedBeforeTheirNumberReachesTheLimit()
+  {
+    final Set<Integer> values = new HashSet<>();
+    for (int i = 0; i < 2000; i++) {
+      values.add(i * 7);
+    }
+    final byte[] serialized = bytes(counterOf(values));
+    Assertions.assertTrue(serialized.length > RoaringBitmap32Counter.MAX_PENDING_BYTES / 2);
+    Assertions.assertTrue(serialized.length <= RoaringBitmap32Counter.MAX_PENDING_BYTES);
+
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    union.fold(RoaringBitmap32Counter.fromBytes(serialized));
+    Assertions.assertEquals(1, union.getPendingBitmapCount());
+    union.fold(RoaringBitmap32Counter.fromBytes(serialized));
+    Assertions.assertEquals(0, union.getPendingBitmapCount());
+    Assertions.assertEquals(values.size(), union.getCardinality());
+  }
 }

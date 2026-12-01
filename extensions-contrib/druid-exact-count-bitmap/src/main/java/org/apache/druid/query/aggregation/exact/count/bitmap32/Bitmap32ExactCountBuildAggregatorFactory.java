@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.aggregation.Aggregator;
+import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
 import org.apache.druid.segment.ColumnSelectorFactory;
@@ -41,6 +42,12 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
   )
   {
     super(name, fieldName);
+  }
+
+  @Override
+  public AggregatorFactory withName(final String newName)
+  {
+    return new Bitmap32ExactCountBuildAggregatorFactory(newName, getFieldName());
   }
 
   @Override
@@ -80,6 +87,9 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
    * native Druid query. FLOAT and DOUBLE columns are rejected as well, because reading them as a long would silently
    * truncate their fractional part, and collapse distinct values. We must enforce the constraint here to provide a
    * clear and early failure if the query references a column of another type, e.g. STRING.
+   * <p>
+   * At ingestion, raw input fields have no column capabilities, so this check does not apply to them.
+   * The selector converts their values to long, which drops a fractional part.
    *
    * @throws IllegalArgumentException if the column exists and is not of type LONG.
    */

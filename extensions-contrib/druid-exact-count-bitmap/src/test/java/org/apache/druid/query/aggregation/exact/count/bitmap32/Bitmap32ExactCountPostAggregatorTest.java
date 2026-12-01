@@ -81,6 +81,12 @@ public class Bitmap32ExactCountPostAggregatorTest
   }
 
   @Test
+  public void testComputeWithMissingInputReturnsNull()
+  {
+    Assertions.assertNull(postAggregator.compute(Collections.emptyMap()));
+  }
+
+  @Test
   public void testGetType()
   {
     Assertions.assertEquals(ColumnType.LONG, postAggregator.getType(null));

@@ -168,6 +168,8 @@ public class ExactCountBitmap32Benchmark
 
   /**
    * Serialize an already merged value.
+   * The same counter is serialized again and again, so merging happens only once, in the setup.
+   * Do not compare it with an implementation that merges on every read as a measure of query speed.
    */
   @Benchmark
   public void bitmap32SerializeMerged(Blackhole blackhole)

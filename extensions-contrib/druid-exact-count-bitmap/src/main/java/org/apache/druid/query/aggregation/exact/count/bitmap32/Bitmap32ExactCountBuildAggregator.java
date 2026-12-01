@@ -26,7 +26,7 @@ import javax.annotation.Nullable;
 
 public class Bitmap32ExactCountBuildAggregator implements Aggregator
 {
-  private BaseLongColumnValueSelector selector;
+  private final BaseLongColumnValueSelector selector;
   private Bitmap32 bitmap;
 
   public Bitmap32ExactCountBuildAggregator(BaseLongColumnValueSelector selector)

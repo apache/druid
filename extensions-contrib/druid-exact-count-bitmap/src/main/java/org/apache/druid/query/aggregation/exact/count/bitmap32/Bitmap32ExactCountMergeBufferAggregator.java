@@ -46,14 +46,14 @@ public class Bitmap32ExactCountMergeBufferAggregator implements BufferAggregator
   public void init(ByteBuffer buf, int position)
   {
     clearLastCounter();
-    RoaringBitmap32Counter emptyCounter = new RoaringBitmap32Counter();
+    final RoaringBitmap32Counter emptyCounter = new RoaringBitmap32Counter();
     addToCache(buf, position, emptyCounter);
   }
 
   @Override
   public void aggregate(ByteBuffer buf, int position)
   {
-    Object x = selector.getObject();
+    final Object x = selector.getObject();
     if (x == null) {
       return;
     }
@@ -96,9 +96,9 @@ public class Bitmap32ExactCountMergeBufferAggregator implements BufferAggregator
   public void relocate(int oldPosition, int newPosition, ByteBuffer oldBuffer, ByteBuffer newBuffer)
   {
     clearLastCounter();
-    Bitmap32 counter = counterCache.get(oldBuffer).get(oldPosition);
+    final Bitmap32 counter = counterCache.get(oldBuffer).get(oldPosition);
     addToCache(newBuffer, newPosition, counter);
-    Int2ObjectMap<Bitmap32> counterMap = counterCache.get(oldBuffer);
+    final Int2ObjectMap<Bitmap32> counterMap = counterCache.get(oldBuffer);
     if (counterMap != null) {
       counterMap.remove(oldPosition);
       if (counterMap.isEmpty()) {
@@ -127,7 +127,7 @@ public class Bitmap32ExactCountMergeBufferAggregator implements BufferAggregator
 
   private void addToCache(final ByteBuffer buffer, final int position, final Bitmap32 counter)
   {
-    Int2ObjectMap<Bitmap32> map = counterCache.computeIfAbsent(buffer, buf -> new Int2ObjectOpenHashMap<>());
+    final Int2ObjectMap<Bitmap32> map = counterCache.computeIfAbsent(buffer, buf -> new Int2ObjectOpenHashMap<>());
     map.put(position, counter);
   }
 }

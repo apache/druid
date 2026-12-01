@@ -184,4 +184,29 @@ public class Bitmap32ExactCountBuildAggregatorFactoryTest
     String expected = "Bitmap32ExactCountBuildAggregatorFactory { name=" + NAME + ", fieldName=" + FIELD_NAME + " }";
     Assertions.assertEquals(expected, factory.toString());
   }
+
+  /**
+   * MSQ rollup ingestion, compaction and projection matching rename aggregators, and the default implementation of
+   * withName throws.
+   */
+  @Test
+  public void testWithName()
+  {
+    final Bitmap32ExactCountBuildAggregatorFactory original =
+        new Bitmap32ExactCountBuildAggregatorFactory("original", "field");
+
+    Assertions.assertEquals(
+        new Bitmap32ExactCountBuildAggregatorFactory("renamed", "field"),
+        original.withName("renamed")
+    );
+    Assertions.assertEquals(
+        new Bitmap32ExactCountMergeAggregatorFactory("renamed", "renamed"),
+        original.withName("renamed").getCombiningFactory()
+    );
+    // projection matching: this factory can be answered from the same aggregator stored under another name
+    Assertions.assertEquals(
+        new Bitmap32ExactCountMergeAggregatorFactory("original", "original"),
+        original.substituteCombiningFactory(original.withName("stored"))
+    );
+  }
 }
