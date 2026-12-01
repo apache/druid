@@ -20,8 +20,10 @@
 package org.apache.druid.server.http;
 
 import com.google.common.collect.ImmutableMap;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.server.coordinator.DruidCoordinator;
+import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
 import org.apache.druid.server.coordinator.duty.DutyGroupStatus;
 import org.apache.druid.server.coordinator.loading.TestLoadQueuePeon;
 import org.easymock.EasyMock;
@@ -64,19 +66,78 @@ public class CoordinatorResourceTest
   }
 
   @Test
-  public void testIsAtLeastOneReplicaExistsForHistorical()
+  public void testGetHistoricalReplicationStatus()
   {
-    EasyMock.expect(mock.isAtLeastOneReplicaExistsForHistorical("historical1:8083")).andReturn(true).once();
-    EasyMock.expect(mock.isAtLeastOneReplicaExistsForHistorical("historical2:8083")).andReturn(false).once();
+    final HistoricalReplicationStatus replicated = new HistoricalReplicationStatus(true, 100, 0);
+    final HistoricalReplicationStatus unreplicated = new HistoricalReplicationStatus(false, 100, 1);
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", null)).andReturn(replicated).once();
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical2:8083", null)).andReturn(unreplicated).once();
     EasyMock.replay(mock);
 
-    final Response response1 = new CoordinatorResource(mock).isAtLeastOneReplicaExistsForHistorical("historical1:8083");
-    Assertions.assertEquals(true, response1.getEntity());
+    final CoordinatorResource resource = new CoordinatorResource(mock);
+    final Response response1 = resource.getHistoricalReplicationStatus("historical1:8083", null);
+    Assertions.assertEquals(replicated, response1.getEntity());
     Assertions.assertEquals(200, response1.getStatus());
 
-    final Response response2 = new CoordinatorResource(mock).isAtLeastOneReplicaExistsForHistorical("historical2:8083");
-    Assertions.assertEquals(false, response2.getEntity());
+    final Response response2 = resource.getHistoricalReplicationStatus("historical2:8083", null);
+    Assertions.assertEquals(unreplicated, response2.getEntity());
     Assertions.assertEquals(200, response2.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_withMinReplicas()
+  {
+    final HistoricalReplicationStatus status = new HistoricalReplicationStatus(false, 100, 5);
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", 3)).andReturn(status).once();
+    EasyMock.replay(mock);
+
+    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("historical1:8083", 3);
+    Assertions.assertEquals(status, response.getEntity());
+    Assertions.assertEquals(200, response.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_unknownHistorical_returns404()
+  {
+    EasyMock.expect(mock.getHistoricalReplicationStatus("unknown:8083", null)).andReturn(null).once();
+    EasyMock.replay(mock);
+
+    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("unknown:8083", null);
+    Assertions.assertEquals(404, response.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_noHistorical_returns400()
+  {
+    EasyMock.replay(mock);
+
+    final CoordinatorResource resource = new CoordinatorResource(mock);
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus(null, null).getStatus());
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("", 2).getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_invalidMinReplicas_returns400()
+  {
+    EasyMock.replay(mock);
+
+    final CoordinatorResource resource = new CoordinatorResource(mock);
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("historical1:8083", 0).getStatus());
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("historical1:8083", -1).getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_replicationStatusNotAvailable_returns503()
+  {
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", null)).andThrow(
+        DruidException.forPersona(DruidException.Persona.OPERATOR)
+                      .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
+                      .build("Segment replication status is not available.")
+    ).once();
+    EasyMock.replay(mock);
+
+    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("historical1:8083", null);
+    Assertions.assertEquals(503, response.getStatus());
   }
 
   @Test

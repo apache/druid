@@ -24,7 +24,11 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
 import com.sun.jersey.spi.container.ResourceFilters;
+import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
+import org.apache.druid.error.NotFound;
 import org.apache.druid.server.coordinator.DruidCoordinator;
+import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
 import org.apache.druid.server.http.security.StateResourceFilter;
 import org.apache.druid.timeline.DataSegment;
 
@@ -160,13 +164,32 @@ public class CoordinatorResource
   }
 
   @GET
-  @Path("/isAtLeastOneReplicaExistsForHistorical")
+  @Path("/replication/status")
   @ResourceFilters(StateResourceFilter.class)
   @Produces(MediaType.APPLICATION_JSON)
-  public Response isAtLeastOneReplicaExistsForHistorical(
-      @QueryParam("historicalHostAndPort") String historicalHostAndPort
+  public Response getHistoricalReplicationStatus(
+      @QueryParam("historical") String historical,
+      @QueryParam("minReplicas") Integer minReplicas
   )
   {
-    return Response.ok(coordinator.isAtLeastOneReplicaExistsForHistorical(historicalHostAndPort)).build();
+    if (historical == null || historical.isEmpty()) {
+      return ServletResourceUtils.buildErrorResponseFrom(InvalidInput.exception("No historical specified"));
+    }
+    if (minReplicas != null && minReplicas < 1) {
+      return ServletResourceUtils.buildErrorResponseFrom(
+          InvalidInput.exception("Invalid minReplicas[%d]. Value must be at least 1.", minReplicas)
+      );
+    }
+
+    try {
+      final HistoricalReplicationStatus status = coordinator.getHistoricalReplicationStatus(historical, minReplicas);
+      if (status == null) {
+        return ServletResourceUtils.buildErrorResponseFrom(NotFound.exception("Unknown historical[%s]", historical));
+      }
+      return Response.ok(status).build();
+    }
+    catch (DruidException e) {
+      return ServletResourceUtils.buildErrorResponseFrom(e);
+    }
   }
 }

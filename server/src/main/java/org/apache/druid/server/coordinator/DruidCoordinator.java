@@ -37,6 +37,7 @@ import org.apache.druid.client.ServerInventoryView;
 import org.apache.druid.client.coordinator.Coordinator;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.discovery.DruidLeaderSelector;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.java.util.common.DateTimes;
@@ -684,26 +685,33 @@ public class DruidCoordinator
     }
   }
 
-  public boolean isAtLeastOneReplicaExistsForHistorical(String historicalHostAndPort)
+  @Nullable
+  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historicalHostAndPort, Integer minReplicas)
   {
-    final SegmentReplicationStatus replicationStatus = segmentReplicationStatus;
-    if (replicationStatus == null) {
-      return false;
+    if (segmentReplicationStatus == null) {
+      throw DruidException.forPersona(DruidException.Persona.OPERATOR)
+                          .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
+                          .build("Segment replication status is not available. Retry after the next coordinator run.");
     }
 
     final DruidServer historical = serverInventoryView.getInventoryValue(historicalHostAndPort);
     if (historical == null) {
-      return false;
+      return null;
     }
 
+    final int minReplicasToCheck = minReplicas != null ? minReplicas : 2;
+
+    int loadedSegments = 0;
+    int nonReplicatedSegments = 0;
     for (DataSegment segment : historical.iterateAllSegments()) {
-      final SegmentReplicaCount replicaCount = replicationStatus.getReplicaCountsInCluster(segment.getId());
-      if (replicaCount == null || replicaCount.loadedNotDropping() < 2) {
-        return false;
+      ++loadedSegments;
+      final SegmentReplicaCount replicaCount = segmentReplicationStatus.getReplicaCountsInCluster(segment.getId());
+      if (replicaCount == null || replicaCount.loadedNotDropping() < minReplicasToCheck) {
+        ++nonReplicatedSegments;
       }
     }
 
-    return true;
+    return new HistoricalReplicationStatus(nonReplicatedSegments == 0, loadedSegments, nonReplicatedSegments);
   }
 
   /**
