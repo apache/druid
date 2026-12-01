@@ -19,8 +19,6 @@
 
 package org.apache.druid.client;
 
-import com.google.common.base.Supplier;
-import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import org.apache.druid.java.util.common.DateTimes;
@@ -37,13 +35,12 @@ import org.joda.time.Interval;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * An immutable snapshot of metadata information about used segments and overshadowed segments, coming from
@@ -162,8 +159,6 @@ public class DataSourcesSnapshot
   private final Map<String, ImmutableDruidDataSource> dataSourcesWithAllUsedSegments;
   private final Map<String, SegmentTimeline> usedSegmentsTimelinesPerDataSource;
   private final ImmutableSet<DataSegment> overshadowedSegments;
-  private final Supplier<Set<SegmentId>> overshadowingSegmentIds =
-      Suppliers.memoize(this::determineOvershadowingSegmentIds);
 
   private DataSourcesSnapshot(
       DateTime snapshotTime,
@@ -232,13 +227,36 @@ public class DataSourcesSnapshot
   }
 
   /**
-   * Returns the IDs of the used segments that overshadow at least one used segment.
-   * For v1 -> v2 -> v3, this returns v2 and v3.
-   * The result is cached.
+   * Returns the IDs of the used segments that overshadow at least one of the given segments.
    */
-  public Set<SegmentId> getOvershadowingSegmentIds()
+  public Set<SegmentId> findIdsOfSegmentsOvershadowing(Set<DataSegment> segments)
   {
-    return overshadowingSegmentIds.get();
+    final Map<String, List<DataSegment>> dataSourceToSegments = segments
+        .stream()
+        .collect(Collectors.groupingBy(DataSegment::getDataSource));
+
+    final Set<SegmentId> overshadowingSegmentIds = new HashSet<>();
+    dataSourceToSegments.forEach((dataSource, dsSegments) -> {
+      final ImmutableDruidDataSource usedSegments = getDataSource(dataSource);
+      if (usedSegments == null) {
+        return;
+      }
+
+      // Find the given segments that overlap each interval only once
+      final Map<Interval, List<DataSegment>> intervalToOverlappingSegments = new HashMap<>();
+      for (DataSegment candidate : usedSegments.getSegments()) {
+        final List<DataSegment> overlappingSegments = intervalToOverlappingSegments.computeIfAbsent(
+            candidate.getInterval(),
+            interval -> dsSegments.stream()
+                                            .filter(segment -> segment.getInterval().overlaps(interval))
+                                            .collect(Collectors.toList())
+        );
+        if (overlappingSegments.stream().anyMatch(candidate::overshadows)) {
+          overshadowingSegmentIds.add(candidate.getId());
+        }
+      }
+    });
+    return overshadowingSegmentIds;
   }
 
   /**
@@ -303,65 +321,5 @@ public class DataSourcesSnapshot
       }
     }
     return overshadowedSegments;
-  }
-
-  /**
-   * Finds the IDs of the used segments that overshadow at least one segment in {@link #overshadowedSegments}.
-   */
-  private Set<SegmentId> determineOvershadowingSegmentIds()
-  {
-    // Group the overshadowed segments by datasource and interval, to examine each interval only once.
-    final Map<String, Map<Interval, List<DataSegment>>> dataSourceToIntervalToOvershadowed = new HashMap<>();
-    for (DataSegment segment : overshadowedSegments) {
-      dataSourceToIntervalToOvershadowed.computeIfAbsent(segment.getDataSource(), ds -> new HashMap<>())
-                                        .computeIfAbsent(segment.getInterval(), i -> new ArrayList<>())
-                                        .add(segment);
-    }
-
-    final Set<SegmentId> overshadowingSegmentIds = new HashSet<>();
-    for (Map.Entry<String, Map<Interval, List<DataSegment>>> entry : dataSourceToIntervalToOvershadowed.entrySet()) {
-      final String dataSource = entry.getKey();
-      final Map<Interval, List<DataSegment>> intervalToOvershadowed = entry.getValue();
-
-      intervalToOvershadowed.forEach((interval, dsList) -> {
-        final String minVersion = Collections.min(dsList, Comparator.comparing(DataSegment::getVersion)).getVersion();
-        final Set<DataSegment> candidates = new HashSet<>(getAllUsedNonOvershadowedSegments(dataSource, interval));
-
-        // Also add the overshadowed segments that overlap the interval (e.g, intermediate compaction outputs).
-        intervalToOvershadowed.forEach((otherInterval, otherOvershadowed) -> {
-          if (otherInterval.overlaps(interval)) {
-            candidates.addAll(otherOvershadowed);
-          }
-        });
-
-        for (DataSegment candidate : candidates) {
-          final SegmentId id = candidate.getId();
-          if (overshadowingSegmentIds.contains(id)) {
-            continue;
-          }
-          if (overshadowsAny(candidate, minVersion, dsList)) {
-            overshadowingSegmentIds.add(id);
-          }
-        }
-      });
-    }
-    return Collections.unmodifiableSet(overshadowingSegmentIds);
-  }
-
-  /**
-   * Returns true if the candidate overshadows one of the overlapping segments.
-   * {@code minVersion} is the lowest version of the segments.
-   */
-  private static boolean overshadowsAny(DataSegment dataSegment, String minVersion, List<DataSegment> segments)
-  {
-    final int versionCompare = dataSegment.getVersion().compareTo(minVersion);
-    if (versionCompare > 0) {
-      return true;
-    } else if (versionCompare == 0 && dataSegment.getMinorVersion() > 0) {
-      // With the same version, only a higher minor version can overshadow (segment locking).
-      return segments.stream().anyMatch(dataSegment::overshadows);
-    } else {
-      return false;
-    }
   }
 }

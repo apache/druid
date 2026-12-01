@@ -132,50 +132,47 @@ public class DataSourcesSnapshotTest
   }
 
   @Test
-  public void testGetOvershadowingSegmentIds()
+  public void testFindIdsOfSegmentsOvershadowing()
   {
-    // Two days of version v1. A compaction replaced only the first day with version v2.
-    final List<DataSegment> oldSegments = segmentsOf(DS1, "2024-01-01", 2, Granularities.DAY, "v1");
-    final DataSegment newSegment = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
+    // v1 is served. v2 overshadows v1 but is not loaded yet.
+    final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
+    final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
+    final DataSegment otherDay = segmentsOf(DS1, "2024-01-02", 1, Granularities.DAY, "v1").get(0);
 
-    final DataSourcesSnapshot snapshot = snapshotOf(oldSegments, List.of(newSegment));
+    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2, otherDay));
 
-    Assertions.assertEquals(Set.of(newSegment.getId()), snapshot.getOvershadowingSegmentIds());
-    Assertions.assertEquals(Set.of(), baseSnapshot().getOvershadowingSegmentIds());
+    Assertions.assertEquals(Set.of(v2.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v1)));
   }
 
   @Test
-  public void testGetOvershadowingSegmentIds_includesIntermediateCompactionOutput()
+  public void testFindIdsOfSegmentsOvershadowing_withMultipleNewerVersions()
   {
-    // Compaction created v2 over v1 and then v3 over v2. The Coordinator did not mark v1 and v2 as unused yet.
     final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
     final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
     final DataSegment v3 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v3").get(0);
 
     final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2, v3));
 
-    Assertions.assertEquals(Set.of(v2.getId(), v3.getId()), snapshot.getOvershadowingSegmentIds());
+    Assertions.assertEquals(Set.of(v2.getId(), v3.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v1)));
+    Assertions.assertEquals(Set.of(v3.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v2)));
   }
 
   @Test
-  public void testGetOvershadowingSegmentIds_withCoarserPartiallyOvershadowedSegment()
+  public void testFindIdsOfSegmentsOvershadowing_withCoarserSegment()
   {
-    // v2 covers the month and overshadows v1 on the first day. v3 overshadows v2 on the first day only,
-    // so v2 is visible on the other days of the month. The result does not contain v2, because v2 is
-    // not visible in the interval of v1. The Coordinator loads v2 because v2 is visible on the other days.
+    // The month segment v2 contains the interval of the day segment v1
     final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
     final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.MONTH, "v2").get(0);
-    final DataSegment v3 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v3").get(0);
 
-    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2, v3));
+    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2));
 
-    Assertions.assertEquals(Set.of(v3.getId()), snapshot.getOvershadowingSegmentIds());
+    Assertions.assertEquals(Set.of(v2.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v1)));
   }
 
   @Test
-  public void testGetOvershadowingSegmentIds_withSameMajorVersion()
+  public void testFindIdsOfSegmentsOvershadowing_withSameMajorVersion()
   {
-    // Segment locking: the overwrite segment has the same major version and overshadows only root partition 0.
+    // Segment locking: the overwrite segment has the same major version and overshadows only root partition 0
     final Interval interval = Intervals.of("2024-01-01/2024-01-02");
     final DataSegment partition0 = segmentOf(interval, new NumberedShardSpec(0, 2));
     final DataSegment partition1 = segmentOf(interval, new NumberedShardSpec(1, 2));
@@ -186,36 +183,22 @@ public class DataSourcesSnapshotTest
 
     final DataSourcesSnapshot snapshot = snapshotOf(List.of(partition0, partition1, overwrite));
 
-    Assertions.assertEquals(Set.of(partition0), snapshot.getOvershadowedSegments());
-    Assertions.assertEquals(Set.of(overwrite.getId()), snapshot.getOvershadowingSegmentIds());
+    Assertions.assertEquals(Set.of(overwrite.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(partition0)));
+    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of(partition1)));
   }
 
   @Test
-  public void testGetOvershadowingSegmentIds_returnsCachedResult()
+  public void testFindIdsOfSegmentsOvershadowing_returnsEmptySet()
   {
-    final DataSourcesSnapshot snapshot = snapshotOf(
-        segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1"),
-        segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2")
-    );
+    final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
+    final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
+    final DataSegment unknownDataSource = segmentsOf(DS2, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
 
-    Assertions.assertSame(snapshot.getOvershadowingSegmentIds(), snapshot.getOvershadowingSegmentIds());
-  }
+    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2));
 
-  @Test
-  public void testGetOvershadowingSegmentIds_afterUpdateSnapshot()
-  {
-    final List<DataSegment> oldSegments = segmentsOf(DS1, "2024-01-01", 2, Granularities.DAY, "v1");
-    final DataSegment newSegment = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
-    final Set<DataSegment> ds1Segments = new HashSet<>(oldSegments);
-    ds1Segments.add(newSegment);
-
-    final DataSourcesSnapshot updated = baseSnapshot().updateSnapshotForDataSources(
-        Map.of(DS1, ds1Segments),
-        Set.of(),
-        SNAPSHOT_TIME
-    );
-
-    Assertions.assertEquals(Set.of(newSegment.getId()), updated.getOvershadowingSegmentIds());
+    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of()));
+    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v2)));
+    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of(unknownDataSource)));
   }
 
   private static List<DataSegment> segmentsOf(

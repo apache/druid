@@ -167,6 +167,12 @@ public class DruidCoordinator
    */
   private volatile Set<DataSegment> broadcastSegments = null;
 
+  /**
+   * IDs of the used segments that overshadow a segment which is still being served,
+   * determined in the latest Coordinator run.
+   */
+  private volatile Set<SegmentId> segmentIdsOvershadowingServedSegments = Set.of();
+
   private static final String HISTORICAL_MANAGEMENT_DUTIES_DUTY_GROUP = "HistoricalManagementDuties";
   private static final String METADATA_STORE_MANAGEMENT_DUTIES_DUTY_GROUP = "MetadataStoreManagementDuties";
   private static final String INDEXING_SERVICE_DUTIES_DUTY_GROUP = "IndexingServiceDuties";
@@ -439,7 +445,7 @@ public class DruidCoordinator
       return Collections.emptyMap();
     } else {
       final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
-          ? metadataManager.segments().getRecentDataSourcesSnapshot().getOvershadowingSegmentIds()
+          ? segmentIdsOvershadowingServedSegments
           : Set.of();
       return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
           dataSegments,
@@ -579,10 +585,10 @@ public class DruidCoordinator
             serverInventoryView
         ),
         new RunRules(deleteSegments),
+        new MarkOvershadowedSegmentsAsUnused(deleteSegments),
         new UpdateReplicationStatus(),
         new CollectSegmentStats(),
         new UnloadUnusedSegments(loadQueueManager),
-        new MarkOvershadowedSegmentsAsUnused(deleteSegments),
         new MarkEternityTombstonesAsUnused(deleteSegments),
         new BalanceSegments(config.getCoordinatorPeriod()),
         new CloneHistoricals(loadQueueManager, cloneStatusManager),
@@ -799,7 +805,8 @@ public class DruidCoordinator
   /**
    * Updates replication status of all used segments. This duty must run after
    * {@link RunRules} so that the number of required replicas for all segments
-   * has been determined.
+   * has been determined, and after {@link MarkOvershadowedSegmentsAsUnused} so that
+   * the overshadowed segments which are still being served have been determined.
    */
   private class UpdateReplicationStatus implements CoordinatorDuty
   {
@@ -808,6 +815,9 @@ public class DruidCoordinator
     {
       broadcastSegments = params.getBroadcastSegments();
       segmentReplicationStatus = params.getSegmentReplicationStatus();
+      segmentIdsOvershadowingServedSegments = params.getDataSourcesSnapshot().findIdsOfSegmentsOvershadowing(
+          params.getOvershadowedButServedSegments()
+      );
 
       if (coordinatorSegmentMetadataCache != null) {
         coordinatorSegmentMetadataCache.updateSegmentReplicationStatus(segmentReplicationStatus);
