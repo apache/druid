@@ -432,8 +432,12 @@ A successful response results in an `HTTP 202` message code and an empty respons
 
 ### List running queries
 
-Returns the queries that are currently running, for each SQL engine that supports listing its queries. The native
-engine and the Dart engine support this API.
+Returns the queries that are currently running on the server, for each query engine that supports listing its queries.
+The native engine and the Dart engine support this API.
+
+Although this API is served under `/druid/v2/sql/`, it is not limited to queries that were submitted with SQL. The
+native engine entry includes native queries that were submitted directly to `/druid/v2`, as well as the native queries
+that execute SQL statements. Use the `engine` field of each entry to tell which engine reported the query.
 
 For the native engine, the list contains the queries that are running on the server that receives the request. The
 native engine runs a single native query per SQL statement, so each SQL query appears as a single entry. The list also
@@ -494,7 +498,8 @@ Returns the details of a single query, including its query text, for each SQL en
 native engine and the Dart engine support this API.
 
 For the native engine, the query can be looked up by its `sqlQueryId` or by its `queryId`, as returned by the
-[list running queries](#list-running-queries) API. The query text is only included when
+[list running queries](#list-running-queries) API. This also works for native queries that were submitted directly to
+`/druid/v2`, which have a `queryId` but no `sqlQueryId`. The query text is only included when
 `druid.server.http.enableRunningQueryText` is enabled on the server. Queries that are no longer running cannot be
 looked up with this API.
 

@@ -142,7 +142,9 @@ public class SqlResource
   }
 
   /**
-   * API to list all running queries, for all engines that supports such listings.
+   * API to list all running queries, for all engines that supports such listings. Although this API lives under
+   * {@code /druid/v2/sql/}, it is not limited to SQL queries: the native engine also reports the native queries that
+   * were submitted directly to {@code /druid/v2/}.
    *
    * @param selfOnly        if present, return queries running on this server only. If absent, return queries
    *                        running on all servers.
@@ -188,7 +190,7 @@ public class SqlResource
   /**
    * API to get query reports, for all engines that support such reports.
    *
-   * @param sqlQueryId SQL query ID
+   * @param sqlQueryId SQL query ID, or native query ID for engines that support native queries
    * @param selfOnly   if true, check reports from this server only. If false, check reports on all servers.
    * @param request    http request.
    */
