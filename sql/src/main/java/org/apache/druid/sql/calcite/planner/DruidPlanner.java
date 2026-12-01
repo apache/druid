@@ -263,7 +263,7 @@ public class DruidPlanner implements Closeable
   {
     Preconditions.checkState(state == State.VALIDATED);
     Set<ResourceAction> sqlResourceActions = plannerContext.getResourceActions();
-    // Keep query order, so the first denied resource named in a forbidden error is the same on every broker.
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
     Set<ResourceAction> allResourceActions = new LinkedHashSet<>(sqlResourceActions);
     allResourceActions.addAll(extraActions);
     AuthorizationResult authorizationResult = authorizer.apply(allResourceActions);

@@ -163,6 +163,7 @@ public abstract class SchemaAwareUserDefinedTableMacro
     @Override
     public Set<ResourceAction> computeResources(final SqlCall call, final boolean inputSourceTypeSecurityEnabled)
     {
+      // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
       Set<ResourceAction> resourceActions = new LinkedHashSet<>();
       if (table instanceof ExternalTable && inputSourceTypeSecurityEnabled) {
         resourceActions.addAll(((ExternalTable) table)

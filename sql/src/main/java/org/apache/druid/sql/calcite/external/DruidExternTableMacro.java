@@ -56,6 +56,7 @@ public class DruidExternTableMacro extends DruidUserDefinedTableMacro
 
     try {
       InputSource inputSource = ((DruidTableMacro) macro).getJsonMapper().readValue(inputSourceStr, InputSource.class);
+      // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
       return inputSource.getTypes().stream()
           .map(AuthorizationUtils::createExternalResourceReadAction)
           .collect(Collectors.toCollection(LinkedHashSet::new));

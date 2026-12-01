@@ -62,7 +62,7 @@ public class SqlResourceCollectorShuttle extends SqlShuttle
   public SqlResourceCollectorShuttle(SqlValidator validator, PlannerContext plannerContext)
   {
     this.validator = validator;
-    // Keep query order, so the first denied resource named in a forbidden error is the same on every broker.
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
     this.resourceActions = new LinkedHashSet<>();
     this.plannerContext = plannerContext;
   }

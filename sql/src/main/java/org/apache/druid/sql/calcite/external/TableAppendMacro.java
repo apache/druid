@@ -332,6 +332,7 @@ public class TableAppendMacro extends SqlUserDefinedTableMacro implements Author
   @Override
   public Set<ResourceAction> computeResources(SqlCall call, boolean inputSourceTypeSecurityEnabled)
   {
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
     Set<ResourceAction> ret = new LinkedHashSet<>();
     for (SqlNode operand : call.getOperandList()) {
       if (operand.getKind() != SqlKind.LITERAL) {

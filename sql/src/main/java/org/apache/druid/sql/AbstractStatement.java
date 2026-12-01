@@ -158,6 +158,7 @@ public abstract class AbstractStatement implements Closeable
   {
     Set<String> securedKeys = this.sqlToolbox.plannerFactory.getAuthConfig()
         .contextKeysToAuthorize(plannerContext.authContextKeys());
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
     Set<ResourceAction> contextResources = new LinkedHashSet<>();
     securedKeys.forEach(key -> contextResources.add(
         new ResourceAction(new Resource(key, ResourceType.QUERY_CONTEXT), Action.WRITE)
