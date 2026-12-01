@@ -42,7 +42,7 @@ import org.apache.druid.sql.calcite.planner.PlannerHook;
 import javax.annotation.Nullable;
 
 import java.io.Closeable;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -158,7 +158,7 @@ public abstract class AbstractStatement implements Closeable
   {
     Set<String> securedKeys = this.sqlToolbox.plannerFactory.getAuthConfig()
         .contextKeysToAuthorize(plannerContext.authContextKeys());
-    Set<ResourceAction> contextResources = new HashSet<>();
+    Set<ResourceAction> contextResources = new LinkedHashSet<>();
     securedKeys.forEach(key -> contextResources.add(
         new ResourceAction(new Resource(key, ResourceType.QUERY_CONTEXT), Action.WRITE)
     ));

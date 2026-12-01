@@ -31,6 +31,7 @@ import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.sql.calcite.table.DruidTable;
 
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -57,7 +58,7 @@ public class DruidExternTableMacro extends DruidUserDefinedTableMacro
       InputSource inputSource = ((DruidTableMacro) macro).getJsonMapper().readValue(inputSourceStr, InputSource.class);
       return inputSource.getTypes().stream()
           .map(AuthorizationUtils::createExternalResourceReadAction)
-          .collect(Collectors.toSet());
+          .collect(Collectors.toCollection(LinkedHashSet::new));
     }
     catch (JsonProcessingException e) {
       // this shouldn't happen, the input source paraemeter should have been validated before this
