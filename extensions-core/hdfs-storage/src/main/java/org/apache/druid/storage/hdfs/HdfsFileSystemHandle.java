@@ -30,6 +30,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 
 /**
  * A {@link Closeable} handle that manages the ownership of a {@link FileSystem} obtained from
@@ -130,15 +131,22 @@ public final class HdfsFileSystemHandle implements Closeable
 
   /**
    * Returns true if Hadoop's FileSystem caching is disabled for the scheme of the given path, the
-   * same check that {@link FileSystem#get(java.net.URI, Configuration)} consults, meaning every call
-   * returns a fresh, uncached instance.
+   * same resolution that {@link FileSystem#get(java.net.URI, Configuration)} performs: the default
+   * URI's scheme is only consulted when both the scheme and the authority are absent (e.g.
+   * {@code /path}); a scheme-less URI that carries an authority (e.g. {@code //namenode/path}) is
+   * resolved against {@code fs.null.impl.disable.cache} instead. Returns true when the check says
+   * every call returns a fresh, uncached instance.
    */
-  private static boolean isCachingDisabled(final Path path, final Configuration conf)
+  static boolean isCachingDisabled(final Path path, final Configuration conf)
   {
-    String scheme = path.toUri().getScheme();
-    if (scheme == null) {
+    final URI uri = path.toUri();
+    String scheme = uri.getScheme();
+    if (scheme == null && uri.getAuthority() == null) {
       scheme = FileSystem.getDefaultUri(conf).getScheme();
+    } else if (scheme == null) {
+      // Same literal key that FileSystem.CACHE consults for scheme-less URIs with an authority.
+      scheme = "null";
     }
-    return scheme != null && conf.getBoolean(StringUtils.format("fs.%s.impl.disable.cache", scheme), false);
+    return conf.getBoolean(StringUtils.format("fs.%s.impl.disable.cache", scheme), false);
   }
 }
