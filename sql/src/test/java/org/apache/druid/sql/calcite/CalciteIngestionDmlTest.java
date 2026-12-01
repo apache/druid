@@ -460,6 +460,7 @@ public class CalciteIngestionDmlTest extends BaseCalciteQueryTest
     {
       return SqlQueryPlus.builder(sql)
           .queryContext(QueryContext.of(queryContext))
+          .parameters(parameters)
           .auth(authenticationResult)
           .build();
     }
