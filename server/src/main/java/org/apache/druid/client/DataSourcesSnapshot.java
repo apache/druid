@@ -226,17 +226,14 @@ public class DataSourcesSnapshot
     return usedSegmentsTimelinesPerDataSource;
   }
 
-  /**
-   * Returns the overshadowed used segments, for example the compaction inputs.
-   */
   public ImmutableSet<DataSegment> getOvershadowedSegments()
   {
     return overshadowedSegments;
   }
 
   /**
-   * Returns the IDs of the used segments that overshadow a used segment, for example the compaction outputs.
-   * For v1 -> v2 -> v3, this returns v2 and v3, and {@link #getOvershadowedSegments()} returns v1 and v2.
+   * Returns the IDs of the used segments that overshadow at least one used segment.
+   * For v1 -> v2 -> v3, this returns v2 and v3.
    * The result is cached.
    */
   public Set<SegmentId> getOvershadowingSegmentIds()
@@ -309,8 +306,7 @@ public class DataSourcesSnapshot
   }
 
   /**
-   * Finds the IDs of the compaction outputs. It starts from the inputs in {@link #overshadowedSegments}.
-   * Do not confuse with {@link #getOvershadowedSegments()}, which returns the compaction inputs, not the outputs.
+   * Finds the IDs of the used segments that overshadow at least one segment in {@link #overshadowedSegments}.
    */
   private Set<SegmentId> determineOvershadowingSegmentIds()
   {
