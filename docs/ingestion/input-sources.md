@@ -901,10 +901,10 @@ Filters above a join are pushed into the remote side when possible.
 The source uses the target query's `sqlTimeZone`, current timestamp, and approximate-aggregation settings.
 
 Multi-value string columns are stored as multi-value strings on the target.
-Without aggregation, expressions over string columns, such as `UPPER(tags)`, run on the target.
-An equality filter such as `tags = 'a'` still runs on the source,
-but it keeps every value of the matching rows,
-whereas the same query on a Druid table may keep only the filtered value.
+Without aggregation, selected expressions over string columns, such as `UPPER(tags)`, run on the target.
+Filters still run on the source, where a multi-value row matches if any of its values does, as on the target.
+A matching row keeps all of its values,
+whereas the same query on a Druid table may keep only the value that an equality filter such as `tags = 'a'` matched.
 
 ### Splitting
 

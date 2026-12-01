@@ -223,6 +223,17 @@ public class RemoteFunctionPushdownTest extends CalciteIngestionDmlTest
             .path("sql").asText()
     );
 
+    // A filter over a string expression also runs on the source, which matches a multi-value row as the target would.
+    Assertions.assertEquals(
+        """
+        SELECT TIMESTAMP_TO_MILLIS("__time") AS "__time", MV_TO_ARRAY("a") AS "a"
+        FROM "events"
+        WHERE TIMESTAMP_TO_MILLIS("__time") >= ? AND TIMESTAMP_TO_MILLIS("__time") < ? AND UPPER("a") = 'X'\
+        """,
+        remoteInputSource(explainInsert("SELECT __time, a FROM %s WHERE UPPER(a) = 'X'", "").path("dataSource"))
+            .path("sql").asText()
+    );
+
     // So is an equality with the empty string, which multi-value rows can contain too.
     Assertions.assertTrue(
         remoteInputSource(explainInsert("SELECT __time, a FROM %s WHERE a = ''", "").path("dataSource"))

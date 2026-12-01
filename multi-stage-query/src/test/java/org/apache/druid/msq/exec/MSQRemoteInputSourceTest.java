@@ -296,6 +296,34 @@ public class MSQRemoteInputSourceTest extends MSQTestBase
   }
 
   @Test
+  public void testStringExpressionFilterOverMultiValueColumn()
+  {
+    // A filter over a string expression runs on the source.
+    // Druid matches a multi-value row there as it would on the target: the row matches if any value does, and it keeps
+    // all of its values.
+    testIngestQuery()
+        .setSql(StringUtils.format(
+            """
+            INSERT INTO foo1
+            SELECT __time, dim3 FROM %s
+            WHERE UPPER(dim3) = 'B'
+            PARTITIONED BY DAY
+            """,
+            remote("")
+        ))
+        .setQueryContext(DEFAULT_MSQ_CONTEXT)
+        .setExpectedDataSource("foo1")
+        .setExpectedRowSignature(
+            RowSignature.builder().add("__time", ColumnType.LONG).add("dim3", ColumnType.STRING).build()
+        )
+        .setExpectedResultRows(List.<Object[]>of(
+            new Object[]{DateTimes.of("2000-01-01").getMillis(), List.of("a", "b")},
+            new Object[]{DateTimes.of("2000-01-02").getMillis(), List.of("b", "c")}
+        ))
+        .verifyResults();
+  }
+
+  @Test
   public void testFilterOnSwappedNamesOfNestedAggregation()
   {
     // Each of the six source rows has cnt 1, so the inner aggregation is (k = 1, v = 6) and the outer one swaps the
