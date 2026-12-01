@@ -24,8 +24,6 @@ title: "Exact Count Bitmap"
 
 This extension provides exact cardinality counting functionality for LONG type columns using [Roaring Bitmaps](https://roaringbitmap.org/). Unlike approximate cardinality aggregators like HyperLogLog, this aggregator provides precise distinct counts.
 
-It comes in two variants. The `Bitmap64` aggregators described in this page count any LONG value. The `Bitmap32` aggregators count LONG columns whose values all fit in 32 bits, and are described in [32-bit variant](#32-bit-variant).
-
 ## Installation
 
 To use this Apache Druid extension, [include](../../configuration/extensions.md#loading-extensions) `druid-exact-count-bitmap` in the extensions load list.
@@ -37,11 +35,39 @@ The [Distinct Count Aggregator](https://druid.apache.org/docs/latest/development
 | Exact Count | Distinct Count |
 | -- | -- |
 | No prerequisites needed (e.g. configuring hash partition, segment granularity) | Prerequisites needed to perform aggregation |
-| Works on 64-bit number columns only (BIGINT) | Works on dimension columns (Including Strings, Complex Types, etc) |
+| Works on integer number columns only (BIGINT) | Works on dimension columns (Including Strings, Complex Types, etc) |
+
+## 32-bit and 64-bit variants
+
+The extension comes in two variants. The `Bitmap32` aggregators count LONG columns whose values all fit in a signed 32-bit integer (`-2147483648` to `2147483647`). The `Bitmap64` aggregators count any LONG value. They are used in the same way, only the names differ:
+
+| | `Bitmap32` | `Bitmap64` |
+| -- | -- | -- |
+| Build aggregator type | `Bitmap32ExactCountBuild` | `Bitmap64ExactCountBuild` |
+| Merge aggregator type | `Bitmap32ExactCountMerge` | `Bitmap64ExactCountMerge` |
+| Post-aggregator type | `bitmap32ExactCount` | `bitmap64ExactCount` |
+| SQL function | `BITMAP32_EXACT_COUNT` | `BITMAP64_EXACT_COUNT` |
+
+With both variants, null values are ignored, and `0` is counted like any other value. The rest of this page uses the `Bitmap64` names in its descriptions and examples.
+
+### Pros and cons of the 32-bit variant
+
+Compared with `Bitmap64`, `Bitmap32` has these advantages:
+
+- **Smaller stored values**: A value is stored as a plain 32-bit roaring bitmap. `Bitmap64` adds a header, and keeps a separate bitmap for each distinct upper 32 bits of the values. The saving matters most when each row holds only a few values, and is small for large bitmaps.
+- **Less work when querying**: A `Bitmap32` value is read directly from the segment, while a `Bitmap64` value is deserialized into memory first.
+
+It has these limitations:
+
+- **Limited value range**: A value outside the signed 32-bit range fails the query or the ingestion with an error. It is never truncated. This rules out most 64-bit IDs and hashes, and also unsigned 32-bit IDs above `2147483647`.
+- **Hard to switch later**: The two variants store bitmaps in different formats, so one cannot merge the bitmaps of the other, and there is no conversion between them. If the values of a column can outgrow the 32-bit range, you have to rebuild its bitmaps from the raw data to move to `Bitmap64`.
+- **LONG columns only**: `Bitmap32` accepts only LONG columns (BIGINT or another integer type in SQL). It rejects FLOAT and DOUBLE columns, because their fractional part would be dropped.
+
+Use `Bitmap32` only if you are sure that the values will stay in the 32-bit range. Otherwise, use `Bitmap64`.
 
 ## How it Works
 
-The extension uses `Roaring64NavigableMap` as its underlying data structure to efficiently store and compute exact cardinality of 64-bit integers. It provides two types of aggregators that serve different purposes:
+The `Bitmap32` aggregators use a 32-bit roaring bitmap as their underlying data structure. The `Bitmap64` aggregators use `Roaring64NavigableMap` to efficiently store and compute exact cardinality of 64-bit integers. Both variants provide two types of aggregators that serve different purposes:
 
 ### Build Aggregator (Bitmap64ExactCountBuild)
 
@@ -137,30 +163,6 @@ You can also use the post-aggregator for further processing:
   "fieldName": "<aggregator_name>"
 }
 ```
-
-## 32-bit variant
-
-If all values of the column fit in a signed 32-bit integer (`-2147483648` to `2147483647`), the `Bitmap32` aggregators can be used instead of the `Bitmap64` ones. They store a plain 32-bit roaring bitmap per row, instead of one bitmap per distinct high 32 bits of the value. They are used in the same way as the `Bitmap64` ones, only the names differ:
-
-| | `Bitmap64` | `Bitmap32` |
-| -- | -- | -- |
-| Build aggregator type | `Bitmap64ExactCountBuild` | `Bitmap32ExactCountBuild` |
-| Merge aggregator type | `Bitmap64ExactCountMerge` | `Bitmap32ExactCountMerge` |
-| Post-aggregator type | `bitmap64ExactCount` | `bitmap32ExactCount` |
-| SQL function | `BITMAP64_EXACT_COUNT` | `BITMAP32_EXACT_COUNT` |
-
-```json
-{
-  "type": "Bitmap32ExactCountBuild",
-  "name": "unique_users",
-  "fieldName": "user_id"
-}
-```
-
-- Only LONG columns (BIGINT in SQL) are accepted. FLOAT and DOUBLE columns are rejected, because their fractional part would be dropped.
-- A value outside the 32-bit range fails the query or the ingestion with an error. It is never truncated.
-- A bitmap built by one variant cannot be merged by the other, the stored formats are different.
-- Null values are ignored, and `0` is counted like any other value.
 
 ## Considerations
 
