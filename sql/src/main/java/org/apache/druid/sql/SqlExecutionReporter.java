@@ -55,7 +55,7 @@ public class SqlExecutionReporter
   private final long startNs;
   private Throwable e;
   private long bytesWritten;
-  private long planningTimeNanos;
+  private long planningTimeMillis;
 
   public SqlExecutionReporter(
       final AbstractStatement stmt,
@@ -91,9 +91,9 @@ public class SqlExecutionReporter
     this.bytesWritten = bytesWritten;
   }
 
-  public void planningTimeNanos(final long planningTimeNanos)
+  public void planningTimeMillis(final long planningTimeMillis)
   {
-    this.planningTimeNanos = planningTimeNanos;
+    this.planningTimeMillis = planningTimeMillis;
   }
 
   public void emit()
@@ -135,16 +135,13 @@ public class SqlExecutionReporter
       if (bytesWritten >= 0) {
         emitter.emit(metricBuilder.setMetric("sqlQuery/bytes", bytesWritten));
       }
-      if (planningTimeNanos >= 0) {
-        emitter.emit(metricBuilder.setMetric(
-            "sqlQuery/planningTimeMs",
-            TimeUnit.NANOSECONDS.toMillis(planningTimeNanos)
-        ));
+      if (planningTimeMillis >= 0) {
+        emitter.emit(metricBuilder.setMetric("sqlQuery/planningTimeMs", planningTimeMillis));
       }
 
       final Map<String, Object> statsMap = new LinkedHashMap<>();
       statsMap.put("sqlQuery/time", TimeUnit.NANOSECONDS.toMillis(queryTimeNs));
-      statsMap.put("sqlQuery/planningTimeMs", TimeUnit.NANOSECONDS.toMillis(planningTimeNanos));
+      statsMap.put("sqlQuery/planningTimeMs", planningTimeMillis);
       statsMap.put("sqlQuery/bytes", bytesWritten);
       statsMap.put("success", success);
       statsMap.put(DruidMetrics.STATUS_CODE, statusCode);
