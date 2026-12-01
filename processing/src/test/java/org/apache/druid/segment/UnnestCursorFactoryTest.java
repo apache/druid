@@ -28,6 +28,7 @@ import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.NestedDataTestUtils;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
@@ -55,6 +56,7 @@ import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.LinearShardSpec;
 import org.apache.druid.utils.CloseableUtils;
 import org.hamcrest.CoreMatchers;
@@ -101,10 +103,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     CLOSER = Closer.create();
     final GeneratorSchemaInfo schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get("expression-testbench");
 
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource("foo")
-                                               .interval(schemaInfo.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of("foo", schemaInfo.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();
@@ -256,6 +255,28 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void test_unnest_factory_ordering_ends_at_query_virtual_column() throws IOException
+  {
+    // The query's virtual columns apply on top of the unnest, where the base cannot see them, so the unnest must end
+    // the ordering at any that shadows a base column.
+    try (final QueryableIndex index = SmallSegmentTestHelper.makeIndex(SHARED_TEMPORARY_FOLDER.newFolder("ordering"))) {
+      final UnnestCursorFactory factory = new UnnestCursorFactory(
+          new QueryableIndexCursorFactory(index),
+          new ExpressionVirtualColumn("u", "\"mv\"", null, ExprMacroTable.nil()),
+          null
+      );
+      final List<OrderBy> baseOrdering = index.getOrdering();
+      Assertions.assertEquals("dim2", baseOrdering.get(2).getColumnName());
+
+      final VirtualColumn dim2 = new ExpressionVirtualColumn("dim2", "'q'", null, ExprMacroTable.nil());
+      final CursorBuildSpec spec = CursorBuildSpec.builder().setVirtualColumns(VirtualColumns.create(dim2)).build();
+      try (final CursorHolder holder = factory.makeCursorHolder(spec)) {
+        Assertions.assertEquals(baseOrdering.subList(0, 2), holder.getOrdering());
+      }
+    }
+  }
+
+  @Test
   public void test_unnest_factory_async_awaits_base_then_produces_unnest_cursor()
   {
     // base produces its holder asynchronously (mimics a partial segment downloading its columns). The unnest async
@@ -293,6 +314,50 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       // no-op after release(); cancels the base load if an assertion above bailed before release()
       asyncHolder.close();
     }
+  }
+
+  @Test
+  public void test_unnest_factory_prefetch_delegates_base_spec()
+  {
+    // prefetch must warm the base with exactly the spec the async build hands it (rewritten for the unnest input
+    // column), and the handle tracks the base's handle.
+    final DeferredCursorFactory base = new DeferredCursorFactory(INCREMENTAL_INDEX_CURSOR_FACTORY);
+    final UnnestCursorFactory unnest = new UnnestCursorFactory(
+        base,
+        new ExpressionVirtualColumn(OUTPUT_COLUMN_NAME, "\"" + INPUT_COLUMN_NAME + "\"", null, ExprMacroTable.nil()),
+        null
+    );
+    final CursorBuildSpec spec = CursorBuildSpec.builder().setPhysicalColumns(Set.of(OUTPUT_COLUMN_NAME)).build();
+
+    unnest.makeCursorHolderAsync(spec).close();
+    final CursorPrefetch prefetch = unnest.prefetch(spec);
+    try {
+      Assertions.assertEquals(base.getPendingSpec(), base.getPrefetchSpec(), "prefetch spec must match the build spec");
+      Assertions.assertNotEquals(spec, base.getPrefetchSpec(), "the base sees the rewritten spec, not the caller's");
+      Assertions.assertFalse(prefetch.isReady(), "prefetch waits for the base");
+      base.completePrefetch();
+      Assertions.assertTrue(prefetch.isReady());
+    }
+    finally {
+      prefetch.close();
+    }
+    Assertions.assertFalse(base.prefetchCanceled.get());
+  }
+
+  @Test
+  public void test_unnest_factory_prefetch_close_before_ready_cancels_base()
+  {
+    final DeferredCursorFactory base = new DeferredCursorFactory(INCREMENTAL_INDEX_CURSOR_FACTORY);
+    final UnnestCursorFactory unnest = new UnnestCursorFactory(
+        base,
+        new ExpressionVirtualColumn(OUTPUT_COLUMN_NAME, "\"" + INPUT_COLUMN_NAME + "\"", null, ExprMacroTable.nil()),
+        null
+    );
+
+    final CursorPrefetch prefetch = unnest.prefetch(CursorBuildSpec.FULL_SCAN);
+    Assertions.assertFalse(prefetch.isReady());
+    prefetch.close();
+    Assertions.assertTrue(base.prefetchCanceled.get(), "closing the prefetch before it's ready cancels the base");
   }
 
   @Test
@@ -854,10 +919,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     final String inputColumn = "multi-string5";
     final GeneratorSchemaInfo schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get("expression-testbench");
 
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource("foo")
-                                               .interval(schemaInfo.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of("foo", schemaInfo.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();

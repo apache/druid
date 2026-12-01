@@ -22,6 +22,7 @@ package org.apache.druid.segment;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.filter.Filters;
 
 import javax.annotation.Nullable;
 
@@ -40,19 +41,19 @@ public class FilteredCursorFactory implements CursorFactory
   @Override
   public CursorHolder makeCursorHolder(CursorBuildSpec spec)
   {
-    if (filter == null) {
-      return delegate.makeCursorHolder(spec);
-    }
-    return delegate.makeCursorHolder(CursorBuildSpec.builder(spec).andFilter(filter.toFilter()).build());
+    return delegate.makeCursorHolder(delegateSpec(spec));
   }
 
   @Override
   public AsyncCursorHolder makeCursorHolderAsync(CursorBuildSpec spec)
   {
-    if (filter == null) {
-      return delegate.makeCursorHolderAsync(spec);
-    }
-    return delegate.makeCursorHolderAsync(CursorBuildSpec.builder(spec).andFilter(filter.toFilter()).build());
+    return delegate.makeCursorHolderAsync(delegateSpec(spec));
+  }
+
+  @Override
+  public CursorPrefetch prefetch(CursorBuildSpec spec)
+  {
+    return delegate.prefetch(delegateSpec(spec));
   }
 
   @Override
@@ -66,5 +67,13 @@ public class FilteredCursorFactory implements CursorFactory
   public ColumnCapabilities getColumnCapabilities(String column)
   {
     return delegate.getColumnCapabilities(column);
+  }
+
+  private CursorBuildSpec delegateSpec(final CursorBuildSpec spec)
+  {
+    if (filter == null) {
+      return spec;
+    }
+    return CursorBuildSpec.builder(spec).andBaseFilter(Filters.toFilter(filter)).build();
   }
 }
