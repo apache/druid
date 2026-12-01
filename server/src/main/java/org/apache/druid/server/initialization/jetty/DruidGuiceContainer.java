@@ -109,7 +109,9 @@ public class DruidGuiceContainer extends GuiceContainer
    * without a response, it sets the status 204 on the request thread. If the method has put the request in
    * asynchronous mode, the response is no longer Jersey's to answer, and that 204 would replace the status of the
    * real answer whenever it lands after that status is set and before the response is committed: the client would
-   * get 204 and no body.
+   * get 204 and no body. This relies on Jetty reporting {@link HttpServletRequest#isAsyncStarted()} as true until the
+   * dispatch returns, even after {@link javax.servlet.AsyncContext#complete()}, which the servlet spec does not
+   * promise.
    */
   private static class JerseyResponse extends HttpServletResponseWrapper
   {

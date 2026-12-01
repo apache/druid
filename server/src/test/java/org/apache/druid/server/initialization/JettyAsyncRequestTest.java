@@ -66,7 +66,7 @@ import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 
@@ -128,9 +128,23 @@ public class JettyAsyncRequestTest extends BaseJettyTest
     Assertions.assertEquals(503, open("/async/unavailable").getResponseCode());
   }
 
+  @Test
+  @Timeout(60)
+  public void test_asyncTimeout_respondsWith204() throws Exception
+  {
+    Assertions.assertEquals(204, open("/async/timeout").getResponseCode());
+  }
+
+  @Test
+  @Timeout(60)
+  public void test_voidMethodWithoutAsync_respondsWith204() throws Exception
+  {
+    Assertions.assertEquals(204, open("/async/sync").getResponseCode());
+  }
+
   private HttpURLConnection open(String path) throws IOException
   {
-    return (HttpURLConnection) new URL("http://localhost:" + port + path).openConnection();
+    return (HttpURLConnection) URI.create("http://localhost:" + port + path).toURL().openConnection();
   }
 
   @Path("/async")
@@ -161,6 +175,23 @@ public class JettyAsyncRequestTest extends BaseJettyTest
     public void unavailable(@Context HttpServletRequest request)
     {
       AsyncRequest.completed(request, JSON_MAPPER, AsyncResponse.status(503));
+    }
+
+    @GET
+    @Path("/timeout")
+    public void timeout(@Context HttpServletRequest request)
+    {
+      AsyncRequest.create(request, SettableFuture.<String>create(), 200)
+                  .contentType(JSON_MAPPER, MediaType.APPLICATION_JSON)
+                  .onSuccess(r -> AsyncResponse.of(200, r))
+                  .onFailure(t -> AsyncResponse.error(500, t.getMessage()))
+                  .start();
+    }
+
+    @GET
+    @Path("/sync")
+    public void sync()
+    {
     }
   }
 
