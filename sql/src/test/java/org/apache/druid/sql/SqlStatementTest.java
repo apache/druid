@@ -36,6 +36,8 @@ import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.guava.LazySequence;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
+import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.Query;
@@ -49,11 +51,9 @@ import org.apache.druid.query.policy.RestrictAllTablesPolicyEnforcer;
 import org.apache.druid.segment.join.JoinableFactoryWrapper;
 import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QueryStackTests;
-import org.apache.druid.server.RequestLogLine;
 import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.TestRequestLogger;
-import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.server.scheduling.HiLoQueryLaningStrategy;
 import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
 import org.apache.druid.server.security.AuthConfig;
@@ -115,6 +115,7 @@ public class SqlStatementTest
   private PolicyEnforcer policyEnforcer;
   private SqlStatementFactory sqlStatementFactory;
   private SqlToolbox sqlToolbox;
+  private StubServiceEmitter emitter;
 
   @BeforeAll
   public static void setUpClass()
@@ -221,13 +222,13 @@ public class SqlStatementTest
   }
 
   /**
-   * The {@code sqlQuery/planningTimeMs} stat logged for the one SQL query that the test ran.
+   * The {@code sqlQuery/planningTimeMs} metric emitted for the one SQL query that the test ran.
    */
-  private long loggedPlanningTimeMs()
+  private long emittedPlanningTimeMs()
   {
-    final List<RequestLogLine> logs = ((TestRequestLogger) sqlToolbox.requestLogger).getSqlQueryLogs();
-    assertEquals(1, logs.size());
-    return (Long) logs.get(0).getQueryStats().getStats().get("sqlQuery/planningTimeMs");
+    final List<ServiceMetricEvent> events = emitter.getMetricEvents("sqlQuery/planningTimeMs");
+    assertEquals(1, events.size());
+    return events.get(0).getValue().longValue();
   }
 
   /**
@@ -273,7 +274,7 @@ public class SqlStatementTest
     assertThrows(DruidException.class, stmt::plan);
     stmt.close();
 
-    assertTrue(loggedPlanningTimeMs() >= 50);
+    assertTrue(emittedPlanningTimeMs() >= 50);
   }
 
   @Test
@@ -284,7 +285,7 @@ public class SqlStatementTest
     assertThrows(DruidException.class, stmt::plan);
     stmt.close();
 
-    assertTrue(loggedPlanningTimeMs() >= 50);
+    assertTrue(emittedPlanningTimeMs() >= 50);
   }
 
   @Test
@@ -298,7 +299,7 @@ public class SqlStatementTest
     assertThrows(DruidException.class, stmt::plan);
     stmt.close();
 
-    assertTrue(loggedPlanningTimeMs() >= 50);
+    assertTrue(emittedPlanningTimeMs() >= 50);
   }
 
   /**
@@ -329,7 +330,7 @@ public class SqlStatementTest
     assertThrows(QueryTimeoutException.class, stmt::plan);
     stmt.close();
 
-    assertTrue(loggedPlanningTimeMs() >= 100);
+    assertTrue(emittedPlanningTimeMs() >= 100);
   }
 
   @Test
@@ -724,10 +725,11 @@ public class SqlStatementTest
         new DruidHookDispatcher()
     );
 
+    this.emitter = new StubServiceEmitter();
     this.sqlToolbox = new SqlToolbox(
         CalciteTests.createMockSqlEngine(walker, conglomerate),
         plannerFactory,
-        new NoopServiceEmitter(),
+        emitter,
         testRequestLogger,
         QueryStackTests.DEFAULT_NOOP_SCHEDULER,
         new SqlLifecycleManager()
