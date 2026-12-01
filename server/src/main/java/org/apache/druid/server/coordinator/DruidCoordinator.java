@@ -37,7 +37,6 @@ import org.apache.druid.client.ServerInventoryView;
 import org.apache.druid.client.coordinator.Coordinator;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.discovery.DruidLeaderSelector;
-import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.java.util.common.DateTimes;
@@ -57,6 +56,7 @@ import org.apache.druid.segment.metadata.CoordinatorSegmentMetadataCache;
 import org.apache.druid.server.compaction.CompactionRunSimulator;
 import org.apache.druid.server.compaction.CompactionSimulateResult;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.balancer.BalancerStrategyFactory;
 import org.apache.druid.server.coordinator.config.CoordinatorKillConfigs;
 import org.apache.druid.server.coordinator.config.DruidCoordinatorConfig;
@@ -685,28 +685,38 @@ public class DruidCoordinator
     }
   }
 
+  /**
+   * Computes the replication status from the current server inventory, not from the last coordinator run.
+   *
+   * @return null if the server is not a known historical.
+   */
   @Nullable
   public HistoricalReplicationStatus getHistoricalReplicationStatus(String historicalHostAndPort, Integer minReplicas)
   {
-    if (segmentReplicationStatus == null) {
-      throw DruidException.forPersona(DruidException.Persona.OPERATOR)
-                          .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
-                          .build("Segment replication status is not available. Retry after the next coordinator run.");
-    }
-
-    final DruidServer historical = serverInventoryView.getInventoryValue(historicalHostAndPort);
-    if (historical == null) {
+    final DruidServer target = serverInventoryView.getInventoryValue(historicalHostAndPort);
+    if (target == null || target.getType() != ServerType.HISTORICAL) {
       return null;
     }
 
-    final int minReplicasToCheck = minReplicas != null ? minReplicas : 2;
+    final List<DruidServer> historicals = new ArrayList<>();
+    for (DruidServer server : serverInventoryView.getInventory()) {
+      if (server.getType() == ServerType.HISTORICAL) {
+        historicals.add(server);
+      }
+    }
 
+    final int minReplicasToCheck = minReplicas != null ? minReplicas : 2;
     int loadedSegments = 0;
     int nonReplicatedSegments = 0;
-    for (DataSegment segment : historical.iterateAllSegments()) {
+    for (DataSegment segment : target.iterateAllSegments()) {
       ++loadedSegments;
-      final SegmentReplicaCount replicaCount = segmentReplicationStatus.getReplicaCountsInCluster(segment.getId());
-      if (replicaCount == null || replicaCount.loadedNotDropping() < minReplicasToCheck) {
+      int replicas = 0;
+      for (DruidServer historical : historicals) {
+        if (historical.getSegment(segment.getId()) != null) {
+          ++replicas;
+        }
+      }
+      if (replicas < minReplicasToCheck) {
         ++nonReplicatedSegments;
       }
     }

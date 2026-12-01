@@ -39,7 +39,6 @@ import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.client.ServerInventoryView;
 import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.discovery.DruidLeaderSelector;
-import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
@@ -846,160 +845,140 @@ public class DruidCoordinatorTest
   }
 
   @Test
-  public void testGetHistoricalReplicationStatus_beforeFirstRun_throwsServiceUnavailable()
+  public void testGetHistoricalReplicationStatus_allSegmentsHaveAnotherReplica_fullyReplicated()
   {
-    final DruidServer historical1 = createHistorical("historical1:8083");
-    historical1.addDataSegment(createSegment(1));
-    EasyMock.expect(serverInventoryView.getInventoryValue("historical1:8083")).andReturn(historical1).anyTimes();
-    EasyMock.replay(serverInventoryView);
-
-    final DruidException exception = Assertions.assertThrows(
-        DruidException.class,
-        () -> coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    setupInventory(
+        createHistorical("historical1:8083", 1, 2, 3),
+        createHistorical("historical2:8083", 1, 2, 3)
     );
-    Assertions.assertEquals(DruidException.Category.SERVICE_UNAVAILABLE, exception.getCategory());
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical2:8083", null)
+    );
   }
 
   @Test
-  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
-  public void testGetHistoricalReplicationStatus_allSegmentsHaveAnotherReplica_fullyReplicated() throws Exception
+  public void testGetHistoricalReplicationStatus_someSegmentsUnreplicated_countsAllUnreplicated()
   {
-    final DruidServer historical1 = createHistorical("historical1:8083");
-    final DruidServer historical2 = createHistorical("historical2:8083");
-    startCoordinatorWithHistoricals(2, 3, historical1, historical2);
+    setupInventory(
+        createHistorical("historical1:8083", 1, 2, 3, 4, 5),
+        createHistorical("historical2:8083", 1, 2, 3)
+    );
 
-    try {
-      Assertions.assertEquals(3, historical1.getTotalSegments());
-      Assertions.assertEquals(3, historical2.getTotalSegments());
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 3, 0),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", null)
-      );
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 3, 0),
-          coordinator.getHistoricalReplicationStatus("historical2:8083", null)
-      );
-    }
-    finally {
-      coordinator.stop();
-    }
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 5, 2),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical2:8083", null)
+    );
   }
 
   @Test
-  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
-  public void testGetHistoricalReplicationStatus_withMinReplicas() throws Exception
+  public void testGetHistoricalReplicationStatus_onlyReplicaOnHistorical_notFullyReplicated()
   {
-    final DruidServer historical1 = createHistorical("historical1:8083");
-    final DruidServer historical2 = createHistorical("historical2:8083");
-    final DruidServer historical3 = createHistorical("historical3:8083");
-    startCoordinatorWithHistoricals(3, 3, historical1, historical2, historical3);
+    setupInventory(createHistorical("historical1:8083", 1, 2));
 
-    try {
-      Assertions.assertEquals(3, historical1.getTotalSegments());
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 3, 0),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
-      );
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 3, 0),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", 2)
-      );
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 3, 0),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", 3)
-      );
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(false, 3, 3),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", 4)
-      );
-    }
-    finally {
-      coordinator.stop();
-    }
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 2, 2),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
   }
 
   @Test
-  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
-  public void testGetHistoricalReplicationStatus_someSegmentsUnreplicated_countsAllUnreplicated() throws Exception
+  public void testGetHistoricalReplicationStatus_withMinReplicas()
   {
-    final DruidServer historical1 = createHistorical("historical1:8083");
-    final DruidServer historical2 = createHistorical("historical2:8083");
-    startCoordinatorWithHistoricals(2, 3, historical1, historical2);
+    setupInventory(
+        createHistorical("historical1:8083", 1, 2, 3),
+        createHistorical("historical2:8083", 1, 2, 3),
+        createHistorical("historical3:8083", 1, 2, 3)
+    );
 
-    try {
-      // Add segments that only historical1 has and that the last coordinator run did not see
-      historical1.addDataSegment(createSegment(10));
-      historical1.addDataSegment(createSegment(11));
-
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(false, 5, 2),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", null)
-      );
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 3, 0),
-          coordinator.getHistoricalReplicationStatus("historical2:8083", null)
-      );
-    }
-    finally {
-      coordinator.stop();
-    }
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 3)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 3, 3),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 4)
+    );
   }
 
   @Test
-  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
-  public void testGetHistoricalReplicationStatus_onlyReplicaOnHistorical_notFullyReplicated() throws Exception
+  public void testGetHistoricalReplicationStatus_otherReplicaRemoved_usesCurrentInventory()
   {
-    final DruidServer historical1 = createHistorical("historical1:8083");
-    startCoordinatorWithHistoricals(1, 2, historical1);
+    final DruidServer historical2 = createHistorical("historical2:8083", 1, 2);
+    setupInventory(createHistorical("historical1:8083", 1, 2), historical2);
 
-    try {
-      Assertions.assertEquals(2, historical1.getTotalSegments());
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(false, 2, 2),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", null)
-      );
-    }
-    finally {
-      coordinator.stop();
-    }
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 2, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
+
+    historical2.removeDataSegment(createSegment(1).getId());
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 2, 1),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
   }
 
   @Test
-  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
-  public void testGetHistoricalReplicationStatus_historicalWithNoSegments_fullyReplicated() throws Exception
+  public void testGetHistoricalReplicationStatus_replicaOnNonHistorical_notCounted()
   {
-    final DruidServer historical1 = createHistorical("historical1:8083");
-    startCoordinatorWithHistoricals(1, 0, historical1);
+    setupInventory(
+        createHistorical("historical1:8083", 1),
+        createServer("broker1:8082", ServerType.BROKER, 1),
+        createServer("indexer1:8091", ServerType.INDEXER_EXECUTOR, 1)
+    );
 
-    try {
-      Assertions.assertEquals(0, historical1.getTotalSegments());
-      Assertions.assertEquals(
-          new HistoricalReplicationStatus(true, 0, 0),
-          coordinator.getHistoricalReplicationStatus("historical1:8083", null)
-      );
-    }
-    finally {
-      coordinator.stop();
-    }
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 1, 1),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("broker1:8082", null));
   }
 
   @Test
-  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
-  public void testGetHistoricalReplicationStatus_unknownHistorical_returnsNull() throws Exception
+  public void testGetHistoricalReplicationStatus_historicalWithNoSegments_fullyReplicated()
   {
-    startCoordinatorWithHistoricals(1, 1, createHistorical("historical1:8083"));
+    setupInventory(createHistorical("historical1:8083"));
 
-    try {
-      Assertions.assertNull(coordinator.getHistoricalReplicationStatus("unknown:8083", null));
-    }
-    finally {
-      coordinator.stop();
-    }
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 0, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", null)
+    );
   }
 
-  private static DruidServer createHistorical(String hostAndPort)
+  @Test
+  public void testGetHistoricalReplicationStatus_unknownHistorical_returnsNull()
   {
-    return new DruidServer(hostAndPort, hostAndPort, null, 100L, null, ServerType.HISTORICAL, "hot", 0);
+    setupInventory(createHistorical("historical1:8083", 1));
+
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("unknown:8083", null));
+  }
+
+  private static DruidServer createHistorical(String hostAndPort, int... segmentDays)
+  {
+    return createServer(hostAndPort, ServerType.HISTORICAL, segmentDays);
+  }
+
+  private static DruidServer createServer(String hostAndPort, ServerType type, int... segmentDays)
+  {
+    final DruidServer server = new DruidServer(hostAndPort, hostAndPort, null, 100L, null, type, "hot", 0);
+    for (int day : segmentDays) {
+      server.addDataSegment(createSegment(day));
+    }
+    return server;
   }
 
   private static DataSegment createSegment(int dayOfMonth)
@@ -1011,50 +990,23 @@ public class DruidCoordinatorTest
   }
 
   /**
-   * Starts the coordinator with one datasource of {@code numSegments} segments and a load rule of
-   * {@code requiredReplicas} replicas in the tier of the given historicals. Waits for two coordinator runs.
-   * The peons load each segment immediately, so the second run sees all the loaded replicas.
+   * Sets up the server inventory with the given servers.
    */
-  private void startCoordinatorWithHistoricals(
-      int requiredReplicas,
-      int numSegments,
-      DruidServer... historicals
-  ) throws InterruptedException
+  private void setupInventory(DruidServer... servers)
   {
-    EasyMock.expect(metadataRuleManager.getRulesSnapshot())
-            .andReturn(clusterDefaultRules(new ForeverLoadRule(ImmutableMap.of("hot", requiredReplicas), null)))
-            .anyTimes();
-    EasyMock.replay(metadataRuleManager);
-
-    final DruidDataSource dataSource = new DruidDataSource("ds", Collections.emptyMap());
-    for (int i = 0; i < numSegments; i++) {
-      dataSource.addSegment(createSegment(i + 1));
-    }
-    setupSegmentsMetadataMock(dataSource);
-
-    final ImmutableMap.Builder<String, LoadQueuePeon> peons = ImmutableMap.builder();
-    for (DruidServer historical : historicals) {
-      peons.put(historical.getName(), createImmediateLoadPeonFor(historical));
-    }
-    setupPeons(peons.build());
-
-    EasyMock.expect(serverInventoryView.getInventory()).andReturn(List.of(historicals)).anyTimes();
+    EasyMock.expect(serverInventoryView.getInventory()).andReturn(List.of(servers)).anyTimes();
     EasyMock.expect(serverInventoryView.getInventoryValue(EasyMock.anyString())).andAnswer(
         () -> {
           final String serverKey = EasyMock.getCurrentArgument(0);
-          for (DruidServer historical : historicals) {
-            if (historical.getName().equals(serverKey)) {
-              return historical;
+          for (DruidServer server : servers) {
+            if (server.getName().equals(serverKey)) {
+              return server;
             }
           }
           return null;
         }
     ).anyTimes();
-    EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
-    EasyMock.replay(serverInventoryView, loadQueueTaskMaster);
-
-    coordinator.start();
-    serviceEmitter.coordinatorRunLatch.await();
+    EasyMock.replay(serverInventoryView);
   }
 
   @Test

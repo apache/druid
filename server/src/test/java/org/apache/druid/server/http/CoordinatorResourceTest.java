@@ -20,7 +20,6 @@
 package org.apache.druid.server.http;
 
 import com.google.common.collect.ImmutableMap;
-import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.server.coordinator.DruidCoordinator;
 import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
@@ -124,20 +123,6 @@ public class CoordinatorResourceTest
     final CoordinatorResource resource = new CoordinatorResource(mock);
     Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("historical1:8083", 0).getStatus());
     Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("historical1:8083", -1).getStatus());
-  }
-
-  @Test
-  public void testGetHistoricalReplicationStatus_replicationStatusNotAvailable_returns503()
-  {
-    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", null)).andThrow(
-        DruidException.forPersona(DruidException.Persona.OPERATOR)
-                      .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
-                      .build("Segment replication status is not available.")
-    ).once();
-    EasyMock.replay(mock);
-
-    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("historical1:8083", null);
-    Assertions.assertEquals(503, response.getStatus());
   }
 
   @Test

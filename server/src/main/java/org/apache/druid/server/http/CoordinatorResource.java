@@ -24,7 +24,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
 import com.sun.jersey.spi.container.ResourceFilters;
-import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.error.NotFound;
 import org.apache.druid.server.coordinator.DruidCoordinator;
@@ -181,15 +180,10 @@ public class CoordinatorResource
       );
     }
 
-    try {
-      final HistoricalReplicationStatus status = coordinator.getHistoricalReplicationStatus(historical, minReplicas);
-      if (status == null) {
-        return ServletResourceUtils.buildErrorResponseFrom(NotFound.exception("Unknown historical[%s]", historical));
-      }
-      return Response.ok(status).build();
+    final HistoricalReplicationStatus status = coordinator.getHistoricalReplicationStatus(historical, minReplicas);
+    if (status == null) {
+      return ServletResourceUtils.buildErrorResponseFrom(NotFound.exception("Unknown historical[%s]", historical));
     }
-    catch (DruidException e) {
-      return ServletResourceUtils.buildErrorResponseFrom(e);
-    }
+    return Response.ok(status).build();
   }
 }
