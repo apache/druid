@@ -39,7 +39,7 @@ public final class HumanReadableDuration
       Pattern.compile("([0-9]+)(ms|s|m|h|d)?");
 
   private static final Pattern ISO_WEEK_DURATION =
-      Pattern.compile("P([0-9]+)W(?:([0-9]+)D)?(T.*)?");
+      Pattern.compile("P([0-9]+)W(?:([0-9]+)D)?(T.*)?", Pattern.CASE_INSENSITIVE);
 
   private static final Duration MAX_DURATION = Duration.ofMillis(Long.MAX_VALUE);
 
@@ -69,6 +69,16 @@ public final class HumanReadableDuration
     return new HumanReadableDuration(Duration.ofMillis(millis));
   }
 
+  public static HumanReadableDuration ofSecond(long seconds)
+  {
+    return new HumanReadableDuration(Duration.ofSeconds(seconds));
+  }
+
+  public static HumanReadableDuration ofMinute(long minutes)
+  {
+    return new HumanReadableDuration(Duration.ofMinutes(minutes));
+  }
+
   public static HumanReadableDuration parse(String value)
   {
     if (value == null || value.trim().isEmpty()) {
@@ -78,7 +88,7 @@ public final class HumanReadableDuration
     final String text = value.trim();
 
     try {
-      if (text.startsWith("P")) {
+      if (text.startsWith("P") || text.startsWith("p")) {
         final Matcher weeks = ISO_WEEK_DURATION.matcher(text);
 
         if (!weeks.matches()) {
@@ -129,7 +139,6 @@ public final class HumanReadableDuration
       throw new IAE(e, "Invalid or out-of-range duration: %s", text);
     }
   }
-
 
   public Duration getDuration()
   {

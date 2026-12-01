@@ -54,7 +54,6 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 /**
  * Central catalog of query context parameter descriptors.
@@ -86,10 +85,6 @@ import java.util.regex.Pattern;
  */
 public final class QueryContextParameters
 {
-  private static final Pattern DURATION_PATTERN =
-      Pattern.compile("[0-9]+(?:ms|s|m|h|d)?");
-
-
   // region General query parameters
   //
   // Parameters that apply across query types. Public ones are documented in query-context-reference.md.
@@ -142,9 +137,9 @@ public final class QueryContextParameters
       .since("0.6.122").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
       .description(
           """
-          Query timeout in milliseconds, beyond which unfinished queries will be cancelled.
-          Accepts an integer number of milliseconds, a suffixed duration such as `30s`, or a fixed-length
-          ISO-8601 duration such as `PT30S`. Durations must have whole-millisecond precision.
+          Query timeout, beyond which unfinished queries are cancelled.
+          Accepts a number of milliseconds or a [human-readable duration](../configuration/human-readable-duration.md),
+          such as `30s` or `PT30S`.
           0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`).
           To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).
           """
@@ -2659,28 +2654,24 @@ public final class QueryContextParameters
     );
   }
 
-  /** Parse duration strings as milliseconds while retaining the existing numeric-long behavior. */
+  /** Parse human-readable durations as milliseconds. */
   static QueryContextParameter.Builder<Long> durationParameter(final String name)
   {
     return QueryContextParameter.builder(
         name,
         Long.class,
         value -> {
-          if (value instanceof String text) {
-            final String trimmed = text.trim();
-            // Recognized duration syntax takes precedence over legacy numeric multipliers.
-            if (trimmed.startsWith("P") || DURATION_PATTERN.matcher(trimmed).matches()) {
-              try {
-                return HumanReadableDuration.parse(trimmed).getDuration().toMillis();
-              }
-              catch (IAE e) {
-                throw invalidValueException(name, "a valid duration within the supported range", value);
-              }
+          if (value instanceof String
+              || (value instanceof Number
+                  && !(value instanceof Double || value instanceof Float || value instanceof BigDecimal))) {
+            try {
+              return HumanReadableDuration.parse(value.toString()).getDuration().toMillis();
+            }
+            catch (IAE e) {
+              throw invalidValueException(name, "a valid duration within the supported range", value);
             }
           }
-
-          // Preserve non-conflicting legacy numeric representations.
-          return QueryContexts.getAsLong(name, value);
+          throw invalidValueException(name, "a valid duration", value);
         }
     );
   }

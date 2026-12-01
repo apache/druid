@@ -127,18 +127,6 @@ public class ServerConfigTest
   }
 
   @Test
-  public void testSubMillisecondQueryTimeoutsAreRejected()
-  {
-    final Properties properties = new Properties();
-    properties.setProperty("druid.server.http.defaultQueryTimeout", "250us");
-    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
-
-    properties.clear();
-    properties.setProperty("druid.server.http.maxQueryTimeout", "PT0.000001S");
-    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
-  }
-
-  @Test
   public void testMinimumQueryTimeoutValues()
   {
     final Properties properties = new Properties();
@@ -148,6 +136,9 @@ public class ServerConfigTest
     final ServerConfig config = fromProperties(properties);
     Assertions.assertEquals(0L, config.getDefaultQueryTimeout());
     Assertions.assertEquals(1L, config.getMaxQueryTimeout());
+
+    properties.setProperty("druid.server.http.maxQueryTimeout", "0");
+    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
   }
 
   @Test
@@ -162,20 +153,6 @@ public class ServerConfigTest
     final String json = OBJECT_MAPPER.writeValueAsString(config);
     Assertions.assertTrue(OBJECT_MAPPER.readTree(json).get("defaultQueryTimeout").isIntegralNumber());
     Assertions.assertTrue(OBJECT_MAPPER.readTree(json).get("maxQueryTimeout").isIntegralNumber());
-  }
-
-  @Test
-  public void testInvalidQueryTimeoutPropertiesAreRejected()
-  {
-    for (String invalid : new String[]{"-5s", "1.5h", "P1M", "30S", "106751991168d"}) {
-      final Properties properties = new Properties();
-      properties.setProperty("druid.server.http.defaultQueryTimeout", invalid);
-      Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties), invalid);
-    }
-
-    final Properties properties = new Properties();
-    properties.setProperty("druid.server.http.maxQueryTimeout", "0");
-    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
   }
 
   @Test

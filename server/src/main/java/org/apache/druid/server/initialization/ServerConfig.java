@@ -40,6 +40,7 @@ import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.HumanReadableBytesRange;
 import org.apache.druid.java.util.common.HumanReadableDuration;
+import org.apache.druid.java.util.common.HumanReadableDurationRange;
 import org.apache.druid.server.SubqueryGuardrailHelper;
 import org.apache.druid.utils.JvmUtils;
 import org.eclipse.jetty.http.UriCompliance;
@@ -219,7 +220,7 @@ public class ServerConfig
   @JsonProperty
   @JsonSetter(nulls = Nulls.AS_EMPTY)
   @NotNull
-  private HumanReadableDuration defaultQueryTimeout = HumanReadableDuration.parse("5m");
+  private HumanReadableDuration defaultQueryTimeout = HumanReadableDuration.ofMinute(5);
 
   @JsonProperty
   @NotNull
@@ -239,6 +240,7 @@ public class ServerConfig
   @JsonProperty
   @JsonSetter(nulls = Nulls.AS_EMPTY)
   @NotNull
+  @HumanReadableDurationRange(min = 1)
   private HumanReadableDuration maxQueryTimeout = HumanReadableDuration.ofMillis(Long.MAX_VALUE);
 
   @JsonProperty
@@ -353,7 +355,6 @@ public class ServerConfig
     return useNestedForUnknownTypeInSubquery;
   }
 
-  @Min(1)
   public long getMaxQueryTimeout()
   {
     return maxQueryTimeout.getDuration().toMillis();

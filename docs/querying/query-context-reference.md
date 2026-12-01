@@ -381,7 +381,7 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 
 | | |
 |---|---|
-|**Description**|Query timeout in milliseconds, beyond which unfinished queries will be cancelled. Accepts an integer number of milliseconds, a suffixed duration such as `30s`, or a fixed-length ISO-8601 duration such as `PT30S`. Durations must have whole-millisecond precision. 0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`). To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).|
+|**Description**|Query timeout, beyond which unfinished queries are cancelled. Accepts a number of milliseconds or a [human-readable duration](../configuration/human-readable-duration.md), such as `30s` or `PT30S`. 0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`). To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).|
 |**Type**|Long|
 |**Default**|`druid.server.http.defaultQueryTimeout`|
 |**Query**|JSON, SQL|

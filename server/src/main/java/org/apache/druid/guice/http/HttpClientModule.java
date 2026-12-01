@@ -125,20 +125,25 @@ public class HttpClientModule implements Module
     public HttpClient get()
     {
       final DruidHttpClientConfig config = getConfigProvider().get().get();
+      final java.time.Duration readTimeout = config.getReadTimeout();
+      final java.time.Duration connectTimeout = config.getConnectTimeout();
+      final java.time.Duration unusedConnectionTimeout = config.getUnusedConnectionTimeout();
 
       final HttpClientConfig.Builder builder = HttpClientConfig
           .builder()
           .withNumConnections(config.getNumConnections())
           .withEagerInitialization(config.isEagerInitialization(eagerByDefault))
           .withPoolImplementation(config.getPoolImplementation())
-          .withReadTimeout(config.getReadTimeout())
-          .withConnectTimeout(config.getConnectTimeout())
+          .withReadTimeout(readTimeout == null ? null : new Duration(readTimeout.toMillis()))
+          .withConnectTimeout(connectTimeout == null ? null : new Duration(connectTimeout.toMillis()))
           .withByteBufAllocator(resolveAllocator(config.getAllocator()))
           .withWorkerCount(config.getNumMaxThreads())
           .withCompressionCodec(
               HttpClientConfig.CompressionCodec.valueOf(StringUtils.toUpperCase(config.getCompressionCodec()))
           )
-          .withUnusedConnectionTimeoutDuration(config.getUnusedConnectionTimeout());
+          .withUnusedConnectionTimeoutDuration(
+              unusedConnectionTimeout == null ? null : new Duration(unusedConnectionTimeout.toMillis())
+          );
 
       final Binding<SSLContext> sslContextBinding = getSslContextBinding();
 

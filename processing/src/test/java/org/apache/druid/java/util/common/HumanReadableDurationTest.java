@@ -46,6 +46,10 @@ public class HumanReadableDurationTest
       "9999999999d, 863999999913600000",
       "'  2h  ', 7200000",
       "PT30S, 30000",
+      "pt5m, 300000",
+      "p1w, 604800000",
+      "pT1m, 60000",
+      "p1w2dt3h, 788400000",
       "PT1.5S, 1500",
       "P1DT12H, 129600000"
   })
@@ -114,6 +118,19 @@ public class HumanReadableDurationTest
   }
 
   @Test
+  public void testDurationFactories()
+  {
+    Assertions.assertEquals(
+        Duration.ofSeconds(10),
+        HumanReadableDuration.ofSecond(10).getDuration()
+    );
+    Assertions.assertEquals(
+        Duration.ofMinutes(15),
+        HumanReadableDuration.ofMinute(15).getDuration()
+    );
+  }
+
+  @Test
   public void testDurationAccessor()
   {
     final HumanReadableDuration value = HumanReadableDuration.parse("500ms");
@@ -178,6 +195,16 @@ public class HumanReadableDurationTest
     Assertions.assertEquals(
         String.valueOf(Long.MAX_VALUE),
         MAPPER.writeValueAsString(HumanReadableDuration.ofMillis(Long.MAX_VALUE))
+    );
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"30000.0", "3e4", "1.5", "\"30000.0\"", "\"3e4\""})
+  public void testJsonRejectsFloatingPointValues(String value)
+  {
+    Assertions.assertThrows(
+        JsonProcessingException.class,
+        () -> MAPPER.readValue(value, HumanReadableDuration.class)
     );
   }
 

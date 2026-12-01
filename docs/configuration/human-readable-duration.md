@@ -85,9 +85,20 @@ Existing numeric millisecond values remain supported across the full
 non-negative long range, subject to individual timeout validation
 constraints.
 
-For the query context `timeout` parameter, human-readable duration
-syntax takes precedence over legacy numeric multiplier syntax.
-For example, `5m` represents five minutes, while `5M` retains its
-legacy numeric interpretation of 5,000,000 milliseconds.
+For the query context `timeout` parameter, use non-negative integer
+milliseconds or one of the supported human-readable duration formats.
+Legacy numeric multiplier strings such as `5M` and `10K`, decimal
+numeric values, and scientific notation strings are not supported.
 
-Timeout values are serialized as numeric milliseconds.
+The lowercase `m` suffix now represents minutes rather than a numeric
+multiplier. For example, `5m` previously represented 5,000,000
+milliseconds in the query context, but now represents 300,000
+milliseconds. Use integer milliseconds to preserve the previous timeout.
+
+ISO-8601 duration parsing is case-insensitive.
+
+Configuration duration values are serialized as numeric milliseconds.
+Query context values retain their original representation.
+
+Use human-readable query context timeout values only after all Druid
+nodes have been upgraded to a version supporting this feature.

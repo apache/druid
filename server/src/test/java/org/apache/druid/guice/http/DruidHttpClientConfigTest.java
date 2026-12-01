@@ -82,9 +82,9 @@ public class DruidHttpClientConfigTest
   public void testDurationDefaultsPreserveExistingValues()
   {
     final DruidHttpClientConfig config = configure(new Properties());
-    Assertions.assertEquals(900_000L, config.getReadTimeout().getMillis());
-    Assertions.assertEquals(240_000L, config.getUnusedConnectionTimeout().getMillis());
-    Assertions.assertEquals(10_000L, config.getConnectTimeout().getMillis());
+    Assertions.assertEquals(900_000L, config.getReadTimeout().toMillis());
+    Assertions.assertEquals(240_000L, config.getUnusedConnectionTimeout().toMillis());
+    Assertions.assertEquals(10_000L, config.getConnectTimeout().toMillis());
     Assertions.assertEquals(500L, config.getClientConnectTimeout());
   }
 
@@ -98,9 +98,9 @@ public class DruidHttpClientConfigTest
     properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "250ms");
 
     final DruidHttpClientConfig config = configure(properties);
-    Assertions.assertEquals(30_000L, config.getReadTimeout().getMillis());
-    Assertions.assertEquals(5_000L, config.getUnusedConnectionTimeout().getMillis());
-    Assertions.assertEquals(2_000L, config.getConnectTimeout().getMillis());
+    Assertions.assertEquals(30_000L, config.getReadTimeout().toMillis());
+    Assertions.assertEquals(5_000L, config.getUnusedConnectionTimeout().toMillis());
+    Assertions.assertEquals(2_000L, config.getConnectTimeout().toMillis());
     Assertions.assertEquals(250L, config.getClientConnectTimeout());
   }
 
@@ -114,9 +114,9 @@ public class DruidHttpClientConfigTest
     properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "500");
 
     final DruidHttpClientConfig config = configure(properties);
-    Assertions.assertEquals(900_000L, config.getReadTimeout().getMillis());
-    Assertions.assertEquals(240_000L, config.getUnusedConnectionTimeout().getMillis());
-    Assertions.assertEquals(10_000L, config.getConnectTimeout().getMillis());
+    Assertions.assertEquals(900_000L, config.getReadTimeout().toMillis());
+    Assertions.assertEquals(240_000L, config.getUnusedConnectionTimeout().toMillis());
+    Assertions.assertEquals(10_000L, config.getConnectTimeout().toMillis());
     Assertions.assertEquals(500L, config.getClientConnectTimeout());
   }
 
@@ -191,8 +191,8 @@ public class DruidHttpClientConfigTest
 
     final DruidHttpClientConfig config = configure(properties);
 
-    Assertions.assertEquals(1_209_600_000L, config.getReadTimeout().getMillis());
-    Assertions.assertEquals(777_600_000L, config.getUnusedConnectionTimeout().getMillis());
-    Assertions.assertEquals(615_600_000L, config.getConnectTimeout().getMillis());
+    Assertions.assertEquals(1_209_600_000L, config.getReadTimeout().toMillis());
+    Assertions.assertEquals(777_600_000L, config.getUnusedConnectionTimeout().toMillis());
+    Assertions.assertEquals(615_600_000L, config.getConnectTimeout().toMillis());
   }
 }

@@ -25,7 +25,7 @@ import com.fasterxml.jackson.databind.SerializerProvider;
 
 import java.io.IOException;
 
-/** Writes legacy whole-millisecond values as JSON numbers for rolling-upgrade compatibility. */
+/** Serializes durations as whole-millisecond JSON numbers. */
 public class HumanReadableDurationSerializer extends JsonSerializer<HumanReadableDuration>
 {
   @Override

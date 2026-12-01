@@ -321,15 +321,20 @@ public class TLSTest extends EmbeddedClusterTestBase
 
   private HttpClientConfig.Builder getHttpClientConfigBuilder(SSLContext sslContext)
   {
+    final java.time.Duration readTimeout = httpClientConfig.getReadTimeout();
+    final java.time.Duration unusedConnectionTimeout = httpClientConfig.getUnusedConnectionTimeout();
+
     return HttpClientConfig
         .builder()
         .withNumConnections(httpClientConfig.getNumConnections())
-        .withReadTimeout(httpClientConfig.getReadTimeout())
+        .withReadTimeout(readTimeout == null ? null : new Duration(readTimeout.toMillis()))
         .withWorkerCount(httpClientConfig.getNumMaxThreads())
         .withCompressionCodec(
             HttpClientConfig.CompressionCodec.valueOf(StringUtils.toUpperCase(httpClientConfig.getCompressionCodec()))
         )
-        .withUnusedConnectionTimeoutDuration(httpClientConfig.getUnusedConnectionTimeout())
+        .withUnusedConnectionTimeoutDuration(
+            unusedConnectionTimeout == null ? null : new Duration(unusedConnectionTimeout.toMillis())
+        )
         .withSslHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT)
         .withSslContext(sslContext);
   }

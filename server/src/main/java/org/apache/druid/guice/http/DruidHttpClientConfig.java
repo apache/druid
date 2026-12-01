@@ -29,7 +29,8 @@ import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.utils.JvmUtils;
-import org.joda.time.Duration;
+
+import java.time.Duration;
 
 /**
  *
@@ -46,7 +47,7 @@ public class DruidHttpClientConfig
   private int numConnections = 20;
 
   @JsonProperty
-  private HumanReadableDuration readTimeout = HumanReadableDuration.parse("15m");
+  private HumanReadableDuration readTimeout = HumanReadableDuration.ofMinute(15);
 
   @JsonProperty
   @Min(1)
@@ -63,7 +64,7 @@ public class DruidHttpClientConfig
   private int requestBuffersize = 8 * 1024;
 
   @JsonProperty
-  private HumanReadableDuration unusedConnectionTimeout = HumanReadableDuration.parse("4m");
+  private HumanReadableDuration unusedConnectionTimeout = HumanReadableDuration.ofMinute(4);
 
   /**
    * Maximum number of bytes queued per query before exerting backpressure. Not always used; currently, it's only
@@ -91,7 +92,7 @@ public class DruidHttpClientConfig
    * request-forwarding servlets (Router query proxying, management API forwarding).
    */
   @JsonProperty
-  private HumanReadableDuration connectTimeout = HumanReadableDuration.parse("10s");
+  private HumanReadableDuration connectTimeout = HumanReadableDuration.ofSecond(10);
 
   /**
    * Netty ByteBufAllocator to use for the direct-RPC HTTP client. One of "adaptive" (default, matches Netty's own
@@ -107,7 +108,7 @@ public class DruidHttpClientConfig
 
   public Duration getReadTimeout()
   {
-    return readTimeout == null ? null : new Duration(readTimeout.getDuration().toMillis());
+    return readTimeout == null ? null : readTimeout.getDuration();
   }
 
   public int getNumMaxThreads()
@@ -141,7 +142,7 @@ public class DruidHttpClientConfig
           readTimeout
       );
     }
-    return unusedConnectionTimeout == null ? null : new Duration(unusedConnectionTimeout.getDuration().toMillis());
+    return unusedConnectionTimeout == null ? null : unusedConnectionTimeout.getDuration();
   }
 
   public long getMaxQueuedBytes()
@@ -169,7 +170,7 @@ public class DruidHttpClientConfig
 
   public Duration getConnectTimeout()
   {
-    return connectTimeout == null ? null : new Duration(connectTimeout.getDuration().toMillis());
+    return connectTimeout == null ? null : connectTimeout.getDuration();
   }
 
   public String getAllocator()

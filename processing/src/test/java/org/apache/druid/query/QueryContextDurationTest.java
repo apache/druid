@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.math.BigDecimal;
 import java.util.Map;
 
 public class QueryContextDurationTest
@@ -34,10 +35,10 @@ public class QueryContextDurationTest
   @Test
   public void testDurationFormsAreEquivalent()
   {
-    for (Object value : new Object[]{30_000L, "30000", "30s", "PT30S", "  30s  "}) {
+    for (Object value : new Object[]{30_000, 30_000L, "30000", "30s", "PT30S", "pt30s", "  30s  "}) {
       final QueryContext context = QueryContext.of(Map.of("timeout", value));
       Assertions.assertEquals(30_000L, context.getTimeout(1L), String.valueOf(value));
-      Assertions.assertEquals(30_000L, context.asMap().get("timeout"), String.valueOf(value));
+      Assertions.assertEquals(value, context.asMap().get("timeout"), String.valueOf(value));
     }
   }
 
@@ -49,20 +50,20 @@ public class QueryContextDurationTest
   }
 
   @Test
-  public void testSerializationForOlderNodesUsesMilliseconds() throws Exception
+  public void testSerializationPreservesRawDuration() throws Exception
   {
     final QueryContext context = QueryContext.of(Map.of("timeout", "30s"));
-    Assertions.assertEquals("{\"timeout\":30000}", new ObjectMapper().writeValueAsString(context));
+    Assertions.assertEquals("{\"timeout\":\"30s\"}", new ObjectMapper().writeValueAsString(context));
   }
 
   @Test
-  public void testOverridesAreNormalized()
+  public void testOverridesPreserveRawDuration()
   {
     final QueryContext original = QueryContext.of(Map.of("timeout", "10s"));
     final QueryContext updated = original.override(Map.of("timeout", "PT1.5S"));
     Assertions.assertEquals(10_000L, original.getTimeout(0L));
     Assertions.assertEquals(1_500L, updated.getTimeout(0L));
-    Assertions.assertEquals(1_500L, updated.asMap().get("timeout"));
+    Assertions.assertEquals("PT1.5S", updated.asMap().get("timeout"));
   }
 
   @Test
@@ -103,17 +104,36 @@ public class QueryContextDurationTest
   @ParameterizedTest
   @CsvSource({
       "5m, 300000",
-      "5M, 5000000",
-      "10K, 10000",
-      "256MiB, 268435456",
-      "30000.0, 30000",
-      "3e4, 30000"
+      "pt5m, 300000",
+      "p1w, 604800000",
+      "pT1m, 60000"
   })
-  public void testDurationAndLegacyNumericRepresentations(String value, long expectedMillis)
+  public void testHumanReadableDurationRepresentations(String value, long expectedMillis)
   {
     final QueryContext context = QueryContext.of(Map.of("timeout", value));
     Assertions.assertEquals(expectedMillis, context.getTimeout(0L));
-    Assertions.assertEquals(expectedMillis, context.asMap().get("timeout"));
+    Assertions.assertEquals(value, context.asMap().get("timeout"));
+  }
+
+  @Test
+  public void testUnsupportedNumericFormatsAreRejected()
+  {
+    for (Object value : new Object[]{
+        "5M",
+        "10K",
+        "256MiB",
+        "30000.0",
+        "3e4",
+        30000.0,
+        30000.0f,
+        new BigDecimal("30000.0")
+    }) {
+      Assertions.assertThrows(
+          BadQueryContextException.class,
+          () -> QueryContext.of(Map.of("timeout", value)).getTimeout(0L),
+          String.valueOf(value)
+      );
+    }
   }
 
   @Test
