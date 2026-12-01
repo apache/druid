@@ -19,6 +19,7 @@
 
 package org.apache.druid.storage.hdfs;
 
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
@@ -57,7 +58,7 @@ final class HdfsFileSystems
     if (scheme == null) {
       scheme = FileSystem.getDefaultUri(config).getScheme();
     }
-    return scheme != null && config.getBoolean(String.format("fs.%s.impl.disable.cache", scheme), false);
+    return scheme != null && config.getBoolean(StringUtils.format("fs.%s.impl.disable.cache", scheme), false);
   }
 
   /**
