@@ -28,6 +28,7 @@ import org.apache.druid.segment.data.Indexed;
 import org.apache.druid.segment.projections.ClusteredValueGroupsBaseTableSchema;
 import org.apache.druid.segment.projections.QueryableProjection;
 import org.apache.druid.segment.projections.TableClusterGroupSpec;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
@@ -55,6 +56,13 @@ public interface QueryableIndex extends Closeable, ColumnInspector
   BitmapFactory getBitmapFactoryForDimensions();
   @Nullable
   Metadata getMetadata();
+
+  /** Reads the optional Bloom summaries from the loaded segment. */
+  @Nullable
+  default Map<String, SegmentBloomFilter> getSegmentBloomFilters()
+  {
+    return null;
+  }
 
   /**
    * Map of column name to {@link DimensionHandler}, whose contents and iteration order matches

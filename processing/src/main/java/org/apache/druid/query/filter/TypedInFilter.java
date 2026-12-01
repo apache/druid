@@ -205,6 +205,11 @@ public class TypedInFilter extends AbstractOptimizableDimFilter implements Filte
     return sortedMatchValues.get();
   }
 
+  int getValueCountUpperBound()
+  {
+    return unsortedValues == null ? sortedMatchValues.get().size() : unsortedValues.size();
+  }
+
   @JsonProperty
   public ColumnType getMatchValueType()
   {

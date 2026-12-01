@@ -28,9 +28,8 @@ import org.apache.druid.java.util.metrics.AbstractMonitor;
 import java.util.Map;
 
 /**
- * Emits one row per remote end that an HTTP client of this process pools connections for: what happened since the
- * previous emission, plus what that remote end holds right now. Aggregating the rows of a client is left to whoever
- * receives them.
+ * Emits pool events since the previous emission and current connection counts. Pools with bounded keys emit a
+ * single row, including events for evicted addresses. Other pools emit one row per remote end.
  *
  * This monitor drains the counters of the pools it reads, so it must be the only reader of them.
  */
@@ -60,22 +59,35 @@ public class HttpClientPoolMonitor extends AbstractMonitor
   public boolean doMonitor(ServiceEmitter emitter)
   {
     for (Map.Entry<String, ResourcePool<?, ?>> client : registry.getPools().entrySet()) {
-      for (Map.Entry<?, ResourcePool.Stats> pool : client.getValue().drainStats().entrySet()) {
-        final ResourcePool.Stats stats = pool.getValue();
-        final ServiceMetricEvent.Builder builder = ServiceMetricEvent.builder()
-            .setDimension(CLIENT_DIMENSION, client.getKey())
-            .setDimension(SERVER_DIMENSION, serverOf(pool.getKey()));
-        emitter.emit(builder.setMetric(OPENED_METRIC, stats.opened()));
-        emitter.emit(builder.setMetric(CLOSED_METRIC, stats.closed()));
-        emitter.emit(builder.setMetric(ERRORED_METRIC, stats.errored()));
-        emitter.emit(builder.setMetric(TIMED_OUT_METRIC, stats.timedOut()));
-        emitter.emit(builder.setMetric(TAKEN_METRIC, stats.taken()));
-        emitter.emit(builder.setMetric(RETURNED_METRIC, stats.returned()));
-        emitter.emit(builder.setMetric(USED_METRIC, stats.used()));
-        emitter.emit(builder.setMetric(IDLE_METRIC, stats.idle()));
+      final ResourcePool.Stats aggregate = client.getValue().drainAggregateStats();
+      if (aggregate != null) {
+        emitStats(emitter, ServiceMetricEvent.builder().setDimension(CLIENT_DIMENSION, client.getKey()), aggregate);
+      } else {
+        for (Map.Entry<?, ResourcePool.Stats> pool : client.getValue().drainStats().entrySet()) {
+          final ServiceMetricEvent.Builder builder = ServiceMetricEvent.builder()
+              .setDimension(CLIENT_DIMENSION, client.getKey())
+              .setDimension(SERVER_DIMENSION, serverOf(pool.getKey()));
+          emitStats(emitter, builder, pool.getValue());
+        }
       }
     }
     return true;
+  }
+
+  private static void emitStats(
+      ServiceEmitter emitter,
+      ServiceMetricEvent.Builder builder,
+      ResourcePool.Stats stats
+  )
+  {
+    emitter.emit(builder.setMetric(OPENED_METRIC, stats.opened()));
+    emitter.emit(builder.setMetric(CLOSED_METRIC, stats.closed()));
+    emitter.emit(builder.setMetric(ERRORED_METRIC, stats.errored()));
+    emitter.emit(builder.setMetric(TIMED_OUT_METRIC, stats.timedOut()));
+    emitter.emit(builder.setMetric(TAKEN_METRIC, stats.taken()));
+    emitter.emit(builder.setMetric(RETURNED_METRIC, stats.returned()));
+    emitter.emit(builder.setMetric(USED_METRIC, stats.used()));
+    emitter.emit(builder.setMetric(IDLE_METRIC, stats.idle()));
   }
 
   /**

@@ -38,10 +38,12 @@ import org.apache.druid.segment.realtime.appenderator.SegmentSchemas;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
 
+import javax.annotation.Nullable;
 import javax.inject.Named;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -62,6 +64,13 @@ import java.util.stream.Collectors;
 @ManageLifecycle
 public class BrokerServerView implements TimelineServerView
 {
+  @Nullable
+  @Override
+  public Map<String, SegmentBloomFilter> getSegmentBloomFilters(DruidServer server, DataSegment replica)
+  {
+    return baseView.getSegmentBloomFilters(server, replica);
+  }
+
   public static final String REALTIME_SELECTOR = "realtime";
   private static final Logger log = new Logger(BrokerServerView.class);
 

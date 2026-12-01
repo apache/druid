@@ -509,6 +509,29 @@ For information on defining an `indexSpec` in a query context, see [SQL-based in
 |longEncoding|Encoding format for long-typed columns. Applies regardless of whether they are dimensions or metrics. Options are `auto` or `longs`. `auto` encodes the values using offset or lookup table depending on column cardinality, and store them with variable size. `longs` stores the value as-is with 8 bytes each.|`longs`|
 |complexMetricCompression|Compression format for complex type metric columns. Options are `lz4`, `lzf`, `zstd`, `uncompressed`. Options other than `uncompressed` are not compatible with Druid versions older than 31, and only applies to complex metrics which do not have specialized column formats.|`uncompressed`|
 |jsonCompression|Compression format to use for nested column raw data. Options are `lz4`, `lzf`, `zstd`, or `uncompressed`.|`lz4`|
+|`segmentBloomFilterColumns`|Dictionary-encoded string columns for which streaming ingestion builds per-segment Bloom summaries. Applies to physical columns in segments without clustered projections.|empty|
+|`segmentBloomFilterBytesPerColumn`|Size in bytes of each configured column's Bloom filter bit set. Larger summaries can reduce false positives at the cost of more segment metadata. The combined bit sets for all configured columns may use up to 64 KiB per segment.|0|
+
+Bloom pruning applies to native `groupBy` queries on table datasources when `secondaryPartitionPruning` and `segmentBloomPruning` are enabled.
+Both settings default to `true`. Set `segmentBloomPruning` to `false` in the query context to disable Bloom pruning while keeping range and hash pruning enabled.
+Queries that require a projection, force vectorization, or can return a summary row on empty input use the regular execution path.
+Streaming ingestion stores the summaries in the index and a fingerprint in the published segment descriptor.
+Historicals announce verified fingerprints and the largest useful `IN` list size for each covered column for segments published to unique storage paths.
+Broker Bloom pruning requires a Historical with on-demand segment loading disabled.
+Brokers fetch summaries from the selected Historical in the background when the query filters on the covered columns with `IN` lists within those limits. Brokers share identical summaries across verified replicas.
+Each Broker fetches up to 16 summaries in a single outstanding request using a separate connection pool and caps the response size.
+This pool keeps at most one connection per Historical address and evicts older entries as it reaches 64 addresses.
+When the fetch queue fills, the Broker samples additional candidates in reserved slots while preserving queued requests.
+The Broker coalesces fetches by summary fingerprint across replicas and waits up to one minute before fetching a recently evicted summary again.
+If a fetch does not return a verified summary, the Broker can retry on another Historical already identified for that fingerprint.
+The response has a five-second deadline after the Broker acquires a connection. After a failed fetch, the Broker waits one minute before fetching from that Historical instance again.
+Each Historical reads summaries from the loaded index and serves up to two Bloom requests concurrently.
+The Broker limits the estimated memory used by cached summaries with `druid.serverview.http.segmentBloomFilterCacheBytes` (default 32 MiB). Set it to zero to disable Bloom fetches and caching. The Historical check can still use local summaries.
+A Broker cache miss sends the segment to the selected Historical without waiting for the background fetch. Up to 64 eligible cache misses per Historical request can use verified local summaries to skip segment execution. Later queries can reuse the Broker's cached summaries to prune before dispatch.
+The Broker skips a Bloom fetch and probe when the number of values in the `IN` list and the filter's bit density give an estimated rejection rate below 5% even when all requested values are absent.
+Brokers and Historicals emit `query/segments/bloomPruned` for the segments they prune.
+
+Size the bit set using the number of distinct values **per segment** and the typical number of values in the query's `IN` list. A segment remains a candidate if any list value might match. Measure pruning on representative segments before increasing the size.
 
 #### Front coding
 

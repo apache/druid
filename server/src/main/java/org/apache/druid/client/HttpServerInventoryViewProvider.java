@@ -71,7 +71,8 @@ public class HttpServerInventoryViewProvider implements ServerInventoryViewProvi
         config,
         serviceEmitter,
         executorFactory,
-        "HttpServerInventoryView"
+        "HttpServerInventoryView",
+        null
     );
   }
 }

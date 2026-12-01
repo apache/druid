@@ -85,6 +85,34 @@ public class ResourcePoolTest
 
   @ParameterizedTest
   @EnumSource(ResourcePool.Implementation.class)
+  public void testBoundedPoolEvictsIdleAndLentKeys(ResourcePool.Implementation implementation)
+  {
+    try (final var pool = new ResourcePool<>(
+        factory,
+        new ResourcePoolConfig(1, NEVER_EXPIRES, implementation),
+        false,
+        2
+    )) {
+      pool.take("idle").returnResource();
+      final ResourceContainer<String> lent = pool.take("lent");
+      pool.take("new").returnResource();
+      Assertions.assertEquals(List.of("idle#0"), factory.closed());
+      Assertions.assertEquals(new ResourcePool.Stats(3, 1, 0, 0, 3, 2, 1, 1), pool.drainAggregateStats());
+
+      pool.take("newer").returnResource();
+      Assertions.assertEquals("lent#0", lent.get());
+      Assertions.assertEquals(List.of("idle#0"), factory.closed());
+      Assertions.assertEquals(new ResourcePool.Stats(1, 0, 0, 0, 1, 1, 1, 2), pool.drainAggregateStats());
+
+      lent.returnResource();
+      Assertions.assertEquals(List.of("idle#0", "lent#0"), factory.closed());
+      Assertions.assertEquals(new ResourcePool.Stats(0, 1, 0, 0, 0, 1, 0, 2), pool.drainAggregateStats());
+      Assertions.assertTrue(pool.drainStats().isEmpty());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
   public void testEagerInitializationFillsAKeyOnItsFirstTake(ResourcePool.Implementation implementation)
   {
     final ResourcePool<String, String> pool = createPool(implementation, 2, NEVER_EXPIRES, true);

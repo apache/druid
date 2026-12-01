@@ -827,7 +827,7 @@ public class BatchAppenderator implements Appenderator
             schema.getAggregators(),
             schema.getDimensionsSpec(),
             mergedTarget,
-            tuningConfig.getIndexSpec(),
+            tuningConfig.getIndexSpec().withoutSegmentBloomFilters(),
             tuningConfig.getIndexSpecForIntermediatePersists(),
             new BaseProgressIndicator(),
             tuningConfig.getSegmentWriteOutMediumFactory(),
@@ -1194,7 +1194,7 @@ public class BatchAppenderator implements Appenderator
           indexToPersist.getIndex(),
           identifier.getInterval(),
           new File(persistDir, String.valueOf(sm.getNumHydrants())),
-          tuningConfig.getIndexSpecForIntermediatePersists(),
+          tuningConfig.getIndexSpecForIntermediatePersists().withoutSegmentBloomFilters(),
           tuningConfig.getSegmentWriteOutMediumFactory()
       );
       sm.setPersistedFileDir(persistDir);

@@ -32,8 +32,12 @@ import org.apache.druid.segment.data.CompressionStrategy;
 import org.apache.druid.segment.file.SegmentFileBuilderV10;
 import org.apache.druid.segment.loading.SegmentizerFactory;
 import org.apache.druid.segment.nested.NestedCommonFormatColumnFormatSpec;
+import org.apache.druid.timeline.SegmentBloomFilter;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -79,6 +83,8 @@ public class IndexSpec
   private final StringColumnFormatSpec stringColumnFormatSpec;
   @Nullable
   private final CompressionStrategy metadataCompression;
+  private final List<String> segmentBloomFilterColumns;
+  private final int segmentBloomFilterBytesPerColumn;
 
   /**
    * Creates an IndexSpec with the given storage format settings.
@@ -114,6 +120,10 @@ public class IndexSpec
    *                                 auto columns. Defaults to null upon calling {@link #getEffectiveSpec()}.
    * @param stringColumnFormatSpec   specify the default {@link StringColumnFormatSpec} to use for string columns.
    *                                 Defaults to null upon calling {@link #getEffectiveSpec()}.
+   * @param segmentBloomFilterColumns string dimensions whose dictionary values should be summarized for segment
+   *                                  pruning. Empty disables segment Bloom summaries.
+   * @param segmentBloomFilterBytesPerColumn byte budget for each configured dimension's summary. Zero disables
+   *                                         summaries and must be positive when columns are configured.
    */
   @JsonCreator
   public IndexSpec(
@@ -127,7 +137,9 @@ public class IndexSpec
       @Deprecated @JsonProperty("jsonCompression") @Nullable CompressionStrategy jsonCompression,
       @JsonProperty("segmentLoader") @Nullable SegmentizerFactory segmentLoader,
       @JsonProperty("autoColumnFormatSpec") @Nullable NestedCommonFormatColumnFormatSpec autoColumnFormatSpec,
-      @JsonProperty("stringColumnFormatSpec") @Nullable StringColumnFormatSpec stringColumnFormatSpec
+      @JsonProperty("stringColumnFormatSpec") @Nullable StringColumnFormatSpec stringColumnFormatSpec,
+      @JsonProperty("segmentBloomFilterColumns") @Nullable List<String> segmentBloomFilterColumns,
+      @JsonProperty("segmentBloomFilterBytesPerColumn") int segmentBloomFilterBytesPerColumn
   )
   {
     this.bitmapSerdeFactory = bitmapSerdeFactory;
@@ -141,6 +153,54 @@ public class IndexSpec
     this.segmentLoader = segmentLoader;
     this.autoColumnFormatSpec = autoColumnFormatSpec;
     this.stringColumnFormatSpec = stringColumnFormatSpec;
+    this.segmentBloomFilterColumns = segmentBloomFilterColumns == null
+                                     ? Collections.emptyList()
+                                     : Collections.unmodifiableList(new ArrayList<>(segmentBloomFilterColumns));
+    if (segmentBloomFilterBytesPerColumn < 0) {
+      throw new IllegalArgumentException("segmentBloomFilterBytesPerColumn must be non-negative");
+    }
+    if (!this.segmentBloomFilterColumns.isEmpty() && segmentBloomFilterBytesPerColumn == 0) {
+      throw new IllegalArgumentException("segmentBloomFilterBytesPerColumn must be positive when columns are configured");
+    }
+    if (segmentBloomFilterBytesPerColumn > SegmentBloomFilter.MAX_BIT_SET_BYTES
+        || (long) this.segmentBloomFilterColumns.size() * segmentBloomFilterBytesPerColumn
+           > SegmentBloomFilter.MAX_BIT_SET_BYTES) {
+      throw new IllegalArgumentException(
+          "The combined segment Bloom filter size must be at most " + SegmentBloomFilter.MAX_BIT_SET_BYTES + " bytes"
+      );
+    }
+    this.segmentBloomFilterBytesPerColumn = segmentBloomFilterBytesPerColumn;
+  }
+
+  public IndexSpec(
+      @Nullable BitmapSerdeFactory bitmapSerdeFactory,
+      @Nullable CompressionStrategy metadataCompression,
+      @Nullable CompressionStrategy dimensionCompression,
+      @Nullable StringEncodingStrategy stringDictionaryEncoding,
+      @Nullable CompressionStrategy metricCompression,
+      @Nullable CompressionFactory.LongEncodingStrategy longEncoding,
+      @Nullable CompressionStrategy complexMetricCompression,
+      @Nullable CompressionStrategy jsonCompression,
+      @Nullable SegmentizerFactory segmentLoader,
+      @Nullable NestedCommonFormatColumnFormatSpec autoColumnFormatSpec,
+      @Nullable StringColumnFormatSpec stringColumnFormatSpec
+  )
+  {
+    this(
+        bitmapSerdeFactory,
+        metadataCompression,
+        dimensionCompression,
+        stringDictionaryEncoding,
+        metricCompression,
+        longEncoding,
+        complexMetricCompression,
+        jsonCompression,
+        segmentLoader,
+        autoColumnFormatSpec,
+        stringColumnFormatSpec,
+        null,
+        0
+    );
   }
 
   @JsonProperty("bitmap")
@@ -225,6 +285,38 @@ public class IndexSpec
   public StringColumnFormatSpec getStringColumnFormatSpec()
   {
     return stringColumnFormatSpec;
+  }
+
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_EMPTY)
+  public List<String> getSegmentBloomFilterColumns()
+  {
+    return segmentBloomFilterColumns;
+  }
+
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public int getSegmentBloomFilterBytesPerColumn()
+  {
+    return segmentBloomFilterBytesPerColumn;
+  }
+
+  /** Returns this index spec with segment Bloom summaries disabled. */
+  public IndexSpec withoutSegmentBloomFilters()
+  {
+    return segmentBloomFilterBytesPerColumn == 0 ? this : new IndexSpec(
+        bitmapSerdeFactory,
+        metadataCompression,
+        dimensionCompression,
+        stringDictionaryEncoding,
+        metricCompression,
+        longEncoding,
+        complexMetricCompression,
+        jsonCompression,
+        segmentLoader,
+        autoColumnFormatSpec,
+        stringColumnFormatSpec
+    );
   }
 
   /**
@@ -323,6 +415,9 @@ public class IndexSpec
       );
     }
 
+    bob.withSegmentBloomFilterColumns(segmentBloomFilterColumns);
+    bob.withSegmentBloomFilterBytesPerColumn(segmentBloomFilterBytesPerColumn);
+
     return bob.build();
   }
 
@@ -346,7 +441,9 @@ public class IndexSpec
            Objects.equals(jsonCompression, indexSpec.jsonCompression) &&
            Objects.equals(segmentLoader, indexSpec.segmentLoader) &&
            Objects.equals(autoColumnFormatSpec, indexSpec.autoColumnFormatSpec) &&
-           Objects.equals(stringColumnFormatSpec, indexSpec.stringColumnFormatSpec);
+           Objects.equals(stringColumnFormatSpec, indexSpec.stringColumnFormatSpec) &&
+           Objects.equals(segmentBloomFilterColumns, indexSpec.segmentBloomFilterColumns) &&
+           segmentBloomFilterBytesPerColumn == indexSpec.segmentBloomFilterBytesPerColumn;
   }
 
   @Override
@@ -363,7 +460,9 @@ public class IndexSpec
         jsonCompression,
         segmentLoader,
         autoColumnFormatSpec,
-        stringColumnFormatSpec
+        stringColumnFormatSpec,
+        segmentBloomFilterColumns,
+        segmentBloomFilterBytesPerColumn
     );
   }
 
@@ -380,6 +479,10 @@ public class IndexSpec
            ", complexMetricCompression=" + complexMetricCompression +
            ", autoColumnFormatSpec=" + autoColumnFormatSpec +
            ", stringColumnFormatSpec=" + stringColumnFormatSpec +
+           (segmentBloomFilterColumns.isEmpty() && segmentBloomFilterBytesPerColumn == 0
+            ? ""
+            : ", segmentBloomFilterColumns=" + segmentBloomFilterColumns +
+              ", segmentBloomFilterBytesPerColumn=" + segmentBloomFilterBytesPerColumn) +
            ", jsonCompression=" + jsonCompression +
            ", segmentLoader=" + segmentLoader +
            '}';
@@ -409,6 +512,8 @@ public class IndexSpec
     private NestedCommonFormatColumnFormatSpec autoColumnFormatSpec;
     @Nullable
     private StringColumnFormatSpec stringColumnFormatSpec;
+    private List<String> segmentBloomFilterColumns = Collections.emptyList();
+    private int segmentBloomFilterBytesPerColumn;
 
     public Builder withBitmapSerdeFactory(@Nullable BitmapSerdeFactory bitmapSerdeFactory)
     {
@@ -477,6 +582,18 @@ public class IndexSpec
       return this;
     }
 
+    public Builder withSegmentBloomFilterColumns(List<String> columns)
+    {
+      this.segmentBloomFilterColumns = columns == null ? Collections.emptyList() : columns;
+      return this;
+    }
+
+    public Builder withSegmentBloomFilterBytesPerColumn(int bytes)
+    {
+      this.segmentBloomFilterBytesPerColumn = bytes;
+      return this;
+    }
+
     public IndexSpec build()
     {
       return new IndexSpec(
@@ -490,7 +607,9 @@ public class IndexSpec
           jsonCompression,
           segmentLoader,
           autoColumnFormatSpec,
-          stringColumnFormatSpec
+          stringColumnFormatSpec,
+          segmentBloomFilterColumns,
+          segmentBloomFilterBytesPerColumn
       );
     }
   }

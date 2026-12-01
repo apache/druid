@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.google.inject.Binder;
+import com.google.inject.BindingAnnotation;
 import com.google.inject.Module;
 import org.apache.druid.client.FilteredServerInventoryView;
 import org.apache.druid.client.FilteredServerInventoryViewProvider;
@@ -28,7 +29,12 @@ import org.apache.druid.client.InventoryView;
 import org.apache.druid.client.ServerInventoryView;
 import org.apache.druid.client.ServerInventoryViewProvider;
 import org.apache.druid.client.ServerView;
+import org.apache.druid.guice.http.HttpClientModule;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.StringJoiner;
 
 /**
@@ -40,9 +46,17 @@ public class ServerViewModule implements Module
   public static final String SERVERVIEW_TYPE_PROPERTY = "druid.serverview.type";
   public static final String SERVERVIEW_TYPE_HTTP = "http";
 
+  @Target(ElementType.FIELD)
+  @Retention(RetentionPolicy.RUNTIME)
+  @BindingAnnotation
+  public @interface BloomFilterHttpClient
+  {
+  }
+
   @Override
   public void configure(Binder binder)
   {
+    HttpClientModule.bindSingleConnectionEscalatedBrokerClient(binder, BloomFilterHttpClient.class);
     JsonConfigProvider.bind(binder, SERVERVIEW_PREFIX, ServerInventoryViewProvider.class);
     JsonConfigProvider.bind(binder, SERVERVIEW_PREFIX, FilteredServerInventoryViewProvider.class);
     JsonConfigProvider.bind(

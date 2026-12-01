@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.http;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.jaxrs.smile.SmileMediaTypes;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -28,7 +29,9 @@ import org.apache.druid.client.HttpServerInventoryView;
 import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.java.util.emitter.EmittingLogger;
+import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
+import org.apache.druid.server.SegmentManager;
 import org.apache.druid.server.coordination.BatchDataSegmentAnnouncer;
 import org.apache.druid.server.coordination.ChangeRequestHistory;
 import org.apache.druid.server.coordination.ChangeRequestsSnapshot;
@@ -38,6 +41,9 @@ import org.apache.druid.server.coordination.SegmentLoadDropHandler;
 import org.apache.druid.server.coordinator.loading.HttpLoadQueuePeon;
 import org.apache.druid.server.http.AsyncRequest.AsyncResponse;
 import org.apache.druid.server.http.security.StateResourceFilter;
+import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
+import org.apache.druid.timeline.SegmentId;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletRequest;
@@ -48,10 +54,15 @@ import javax.ws.rs.POST;
 import javax.ws.rs.Path;
 import javax.ws.rs.Produces;
 import javax.ws.rs.QueryParam;
+import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
+import javax.ws.rs.core.StreamingOutput;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 /**
  * Endpoints exposed here are to be used only for druid internal management of segments by Coordinators, Brokers etc.
@@ -60,25 +71,35 @@ import java.util.List;
 @ResourceFilters(StateResourceFilter.class)
 public class SegmentListerResource
 {
+  public static final String BLOOM_FILTERS_PATH = "/bloomFilters";
+  public static final int MAX_BLOOM_REQUEST_SEGMENTS = 16;
+
+  // Limit transient decoded summaries across all Brokers, including while a response is being written.
+  private static final Semaphore BLOOM_READ_SLOTS = new Semaphore(2);
+
   protected static final EmittingLogger log = new EmittingLogger(SegmentListerResource.class);
 
   protected final ObjectMapper jsonMapper;
   protected final ObjectMapper smileMapper;
   private final BatchDataSegmentAnnouncer announcer;
   private final SegmentLoadDropHandler loadDropRequestHandler;
+  @Nullable
+  private final SegmentManager segmentManager;
 
   @Inject
   public SegmentListerResource(
       @Json ObjectMapper jsonMapper,
       @Smile ObjectMapper smileMapper,
       @Nullable BatchDataSegmentAnnouncer announcer,
-      @Nullable SegmentLoadDropHandler loadDropRequestHandler
+      @Nullable SegmentLoadDropHandler loadDropRequestHandler,
+      @Nullable SegmentManager segmentManager
   )
   {
     this.jsonMapper = jsonMapper;
     this.smileMapper = smileMapper;
     this.announcer = announcer;
     this.loadDropRequestHandler = loadDropRequestHandler;
+    this.segmentManager = segmentManager;
   }
 
   /**
@@ -151,6 +172,80 @@ public class SegmentListerResource
                                   : AsyncResponse.error(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, th.getMessage()))
                 .start();
     return null;
+  }
+
+  /**
+   * Reads verified summaries for the selected replica. The request size bounds the additional response payload and
+   * the number of local index reads. A loaded segment can disappear while the request is in flight.
+   */
+  @POST
+  @Path(BLOOM_FILTERS_PATH)
+  @Produces({MediaType.APPLICATION_JSON, SmileMediaTypes.APPLICATION_JACKSON_SMILE})
+  @Consumes({MediaType.APPLICATION_JSON, SmileMediaTypes.APPLICATION_JACKSON_SMILE})
+  public Response getBloomFilters(
+      @Nullable List<BloomFilterRequest> requests,
+      @Context HttpServletRequest req
+  )
+  {
+    if (announcer == null || segmentManager == null) {
+      return Response.status(Response.Status.NOT_FOUND).build();
+    }
+    if (requests == null || requests.size() > MAX_BLOOM_REQUEST_SEGMENTS) {
+      return Response.status(Response.Status.BAD_REQUEST).build();
+    }
+
+    final ResponseContext context = createContext(req.getHeader("Accept"));
+    final StreamingOutput output = response -> {
+      if (!BLOOM_READ_SLOTS.tryAcquire()) {
+        throw new WebApplicationException(Response.Status.SERVICE_UNAVAILABLE);
+      }
+      try {
+        context.inputMapper.writeValue(response, readBloomFilters(requests));
+      }
+      finally {
+        BLOOM_READ_SLOTS.release();
+      }
+    };
+    return Response.ok(output, context.contentType).build();
+  }
+
+  private Map<String, SegmentBloomFilter.Summaries> readBloomFilters(List<BloomFilterRequest> requests)
+  {
+    final Map<String, SegmentBloomFilter.Summaries> summaries = new HashMap<>();
+    for (BloomFilterRequest request : requests) {
+      if (request == null || request.dataSource() == null || request.descriptor() == null
+          || request.fingerprint() == null || summaries.containsKey(request.fingerprint())) {
+        continue;
+      }
+
+      final SegmentDescriptor descriptor = request.descriptor();
+      if (descriptor.getInterval() == null || descriptor.getVersion() == null) {
+        continue;
+      }
+      final SegmentId id = SegmentId.of(
+          request.dataSource(),
+          descriptor.getInterval(),
+          descriptor.getVersion(),
+          descriptor.getPartitionNumber()
+      );
+      final DataSegment announced = announcer.getAnnouncedSegment(id);
+      if (announced != null && request.fingerprint().equals(announced.getBloomFilterFingerprint())) {
+        final Map<String, SegmentBloomFilter> filters =
+            segmentManager.readVerifiedBloomFilters(id, request.fingerprint());
+        if (filters != null) {
+          summaries.put(request.fingerprint(), new SegmentBloomFilter.Summaries(filters));
+        }
+      }
+    }
+    return summaries;
+  }
+
+  public record BloomFilterRequest(
+      @JsonProperty("dataSource") String dataSource,
+      @JsonProperty("descriptor") SegmentDescriptor descriptor,
+      @JsonProperty("fingerprint") String fingerprint
+  )
+  {
   }
 
   /**

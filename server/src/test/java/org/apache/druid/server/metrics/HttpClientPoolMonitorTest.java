@@ -76,6 +76,31 @@ public class HttpClientPoolMonitorTest
     Assertions.assertEquals(List.of(1), emitter.getMetricValues(HttpClientPoolMonitor.IDLE_METRIC, HISTORICAL2));
   }
 
+  @Test
+  public void testBoundedPoolReportsOneRowIncludingEvictedRemoteEnds()
+  {
+    try (final ResourcePool<String, String> boundedPool = new ResourcePool<>(
+        new TestResourceFactory(),
+        new ResourcePoolConfig(1, TimeUnit.MINUTES.toMillis(5)),
+        false,
+        1
+    )) {
+      registry.register("bloomFilterHttpClient", boundedPool);
+      boundedPool.take(HISTORICAL1_URL).returnResource();
+      boundedPool.take(HISTORICAL2_URL).returnResource();
+
+      new HttpClientPoolMonitor(registry).doMonitor(emitter);
+
+      final var opened = emitter.getMetricEvents(HttpClientPoolMonitor.OPENED_METRIC);
+      Assertions.assertEquals(1, opened.size());
+      Assertions.assertEquals(2L, opened.get(0).getValue());
+      Assertions.assertEquals(
+          Map.of(HttpClientPoolMonitor.CLIENT_DIMENSION, "bloomFilterHttpClient"),
+          opened.get(0).getUserDims()
+      );
+    }
+  }
+
   /**
    * The counted events are drained as they are emitted, so a quiet remote end reports zeroes rather than the totals
    * of the previous emission, while what it holds keeps being reported.

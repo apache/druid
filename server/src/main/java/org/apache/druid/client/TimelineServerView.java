@@ -25,10 +25,13 @@ import org.apache.druid.query.TableDataSource;
 import org.apache.druid.segment.realtime.appenderator.SegmentSchemas;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.TimelineLookup;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 
@@ -64,6 +67,12 @@ public interface TimelineServerView extends ServerView
   List<ImmutableDruidServer> getDruidServers();
 
   <T> QueryRunner<T> getQueryRunner(DruidServer server);
+
+  @Nullable
+  default Map<String, SegmentBloomFilter> getSegmentBloomFilters(DruidServer server, DataSegment replica)
+  {
+    return null;
+  }
 
   /**
    * Register a callback for state changes in the timeline managed by this TimelineServerView. The callback will be

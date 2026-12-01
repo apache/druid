@@ -109,6 +109,7 @@ public class StreamAppenderatorTester implements AutoCloseable
       final boolean enablePushFailure,
       final RowIngestionMeters rowIngestionMeters,
       final boolean skipBytesInMemoryOverheadCheck,
+      final IndexSpec indexSpec,
       final DataSegmentAnnouncer announcer,
       final CentralizedDatasourceSchemaConfig centralizedDatasourceSchemaConfig,
       final ServiceEmitter serviceEmitter,
@@ -143,7 +144,7 @@ public class StreamAppenderatorTester implements AutoCloseable
         maxRowsInMemory,
         maxSizeInBytes == 0L ? getDefaultMaxBytesInMemory() : maxSizeInBytes,
         skipBytesInMemoryOverheadCheck,
-        IndexSpec.getDefault(),
+        indexSpec,
         0,
         false,
         0L,
@@ -187,7 +188,9 @@ public class StreamAppenderatorTester implements AutoCloseable
           throw new IOException("Push failure test");
         }
         pushedSegments.add(segment);
-        return segment;
+        return indexSpec.getSegmentBloomFilterColumns().isEmpty()
+               ? segment
+               : segment.withLoadSpec(Map.of("type", "local", "path", file.getAbsolutePath()));
       }
 
       @Override
@@ -330,6 +333,7 @@ public class StreamAppenderatorTester implements AutoCloseable
     private boolean enablePushFailure;
     private RowIngestionMeters rowIngestionMeters;
     private boolean skipBytesInMemoryOverheadCheck;
+    private IndexSpec indexSpec = IndexSpec.getDefault();
     private int delayInMilli = 0;
     private ServiceEmitter serviceEmitter;
     private PolicyEnforcer policyEnforcer = NoopPolicyEnforcer.instance();
@@ -379,6 +383,12 @@ public class StreamAppenderatorTester implements AutoCloseable
       return this;
     }
 
+    public Builder indexSpec(IndexSpec indexSpec)
+    {
+      this.indexSpec = indexSpec;
+      return this;
+    }
+
     public Builder withSegmentDropDelayInMilli(int delayInMilli)
     {
       this.delayInMilli = delayInMilli;
@@ -419,6 +429,7 @@ public class StreamAppenderatorTester implements AutoCloseable
           enablePushFailure,
           rowIngestionMeters == null ? new SimpleRowIngestionMeters() : rowIngestionMeters,
           skipBytesInMemoryOverheadCheck,
+          indexSpec,
           new NoopDataSegmentAnnouncer(),
           CentralizedDatasourceSchemaConfig.create(),
           serviceEmitter,
@@ -442,6 +453,7 @@ public class StreamAppenderatorTester implements AutoCloseable
           enablePushFailure,
           rowIngestionMeters == null ? new SimpleRowIngestionMeters() : rowIngestionMeters,
           skipBytesInMemoryOverheadCheck,
+          indexSpec,
           dataSegmentAnnouncer,
           config,
           serviceEmitter,

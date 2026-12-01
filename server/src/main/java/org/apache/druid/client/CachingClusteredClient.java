@@ -73,13 +73,17 @@ import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.aggregation.MetricManipulatorFns;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.filter.FilterSegmentPruner;
 import org.apache.druid.query.filter.SegmentPruner;
+import org.apache.druid.query.groupby.GroupingEngine;
 import org.apache.druid.query.planning.ExecutionVertex;
 import org.apache.druid.server.QueryResource;
 import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.coordination.DruidServerMetadata;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.Overshadowable;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.TimelineLookup;
 import org.apache.druid.timeline.TimelineObjectHolder;
@@ -344,7 +348,8 @@ public class CachingClusteredClient implements QuerySegmentWalker
         computeUncoveredIntervals(timeline);
       }
 
-      final Set<SegmentServerSelector> segmentServers = computeSegmentsToQuery(timeline, specificSegments);
+      final SegmentPruner segmentPruner = ev.getSegmentPruner();
+      final Set<SegmentServerSelector> segmentServers = computeSegmentsToQuery(timeline, specificSegments, segmentPruner);
       final CloneQueryMode cloneQueryMode = query.context().getCloneQueryMode();
       @Nullable
       final byte[] queryCacheKey = cacheKeyManager.computeSegmentLevelQueryCacheKey();
@@ -364,19 +369,33 @@ public class CachingClusteredClient implements QuerySegmentWalker
       final List<Pair<Interval, byte[]>> alreadyCachedResults =
           pruneSegmentsWithCachedResults(queryCacheKey, segmentServers);
 
+      // Assign priority before selecting replicas. Bloom cache state does not affect lane assignment.
       query = scheduler.prioritizeAndLaneQuery(queryPlus, segmentServers);
-      queryPlus = queryPlus.withQuery(query);
-      queryPlus = queryPlus.withQueryMetrics(toolChest);
-      queryPlus.getQueryMetrics().reportQueriedSegmentCount(segmentServers.size()).emit(emitter);
+      queryPlus = queryPlus.withQuery(query).withQueryMetrics(toolChest);
 
-      final SortedMap<DruidServer, List<SegmentDescriptor>> segmentsByServer = groupSegmentsByServer(
-          segmentServers,
-          cloneQueryMode
-      );
+      final int segmentsBeforeBloomPruning = segmentServers.size();
+      final FilterSegmentPruner bloomPruner = !specificSegments
+                                              && !isBySegment
+                                              && segmentPruner instanceof FilterSegmentPruner filterPruner
+                                              && GroupingEngine.canPruneSegmentsWithBloom(query)
+                                              && filterPruner.hasBloomFilterPredicate()
+                                              ? filterPruner
+                                              : null;
+      // Pruning depends on the chosen replica. Use the same replica for pruning and dispatch.
+      final Map<DruidServer, List<Integer>> bloomCacheMisses = bloomPruner == null ? Map.of() : new HashMap<>();
+      final SortedMap<DruidServer, List<SegmentDescriptor>> segmentsByServer =
+          groupSegmentsByServer(segmentServers, cloneQueryMode, bloomPruner, bloomCacheMisses);
+      final int bloomPrunedCount = segmentsBeforeBloomPruning - segmentServers.size();
+      final QueryMetrics<?> queryMetrics = queryPlus.getQueryMetrics();
+      queryMetrics.reportQueriedSegmentCount(segmentServers.size());
+      if (bloomPrunedCount > 0) {
+        queryMetrics.reportBloomPrunedSegmentCount(bloomPrunedCount);
+      }
+      queryMetrics.emit(emitter);
       LazySequence<T> mergedResultSequence = new LazySequence<>(() -> {
         List<Sequence<T>> sequencesByInterval = new ArrayList<>(alreadyCachedResults.size() + segmentsByServer.size());
         addSequencesFromCache(sequencesByInterval, alreadyCachedResults);
-        addSequencesFromServer(sequencesByInterval, segmentsByServer);
+        addSequencesFromServer(sequencesByInterval, segmentsByServer, bloomCacheMisses);
         return merge(sequencesByInterval);
       });
 
@@ -429,7 +448,8 @@ public class CachingClusteredClient implements QuerySegmentWalker
 
     private Set<SegmentServerSelector> computeSegmentsToQuery(
         TimelineLookup<String, ServerSelector> timeline,
-        boolean specificSegments
+        boolean specificSegments,
+        @Nullable SegmentPruner segmentPruner
     )
     {
       final java.util.function.Function<Interval, List<TimelineObjectHolder<String, ServerSelector>>> lookupFn
@@ -443,7 +463,6 @@ public class CachingClusteredClient implements QuerySegmentWalker
       );
 
       final Set<SegmentServerSelector> segments = new LinkedHashSet<>();
-      final SegmentPruner segmentPruner = ev.getSegmentPruner();
 
       RealtimeSegmentsMode realtimeSegmentsMode = query.context().getRealtimeSegmentsMode();
       // Filter unneeded chunks based on partition dimension
@@ -601,11 +620,15 @@ public class CachingClusteredClient implements QuerySegmentWalker
 
     private SortedMap<DruidServer, List<SegmentDescriptor>> groupSegmentsByServer(
         Set<SegmentServerSelector> segments,
-        CloneQueryMode cloneQueryMode
+        CloneQueryMode cloneQueryMode,
+        @Nullable FilterSegmentPruner bloomPruner,
+        Map<DruidServer, List<Integer>> bloomCacheMisses
     )
     {
       final SortedMap<DruidServer, List<SegmentDescriptor>> serverSegments = new TreeMap<>();
-      for (SegmentServerSelector segmentServer : segments) {
+      final Iterator<SegmentServerSelector> iterator = segments.iterator();
+      while (iterator.hasNext()) {
+        final SegmentServerSelector segmentServer = iterator.next();
         final QueryableDruidServer queryableDruidServer = segmentServer.getServer()
                                                                        .pick(query, cloneQueryMode);
 
@@ -617,7 +640,29 @@ public class CachingClusteredClient implements QuerySegmentWalker
           ).emit();
         } else {
           final DruidServer server = queryableDruidServer.getServer();
-          serverSegments.computeIfAbsent(server, s -> new ArrayList<>()).add(segmentServer.getSegmentDescriptor());
+          boolean bloomCacheMiss = false;
+          if (bloomPruner != null && server.getType() == ServerType.HISTORICAL) {
+            // Use the selected replica's announcement. A selector can hold another replica's descriptor.
+            final DataSegment segment = server.getSegment(segmentServer.getServer().getSegment().getId());
+            if (segment != null && bloomPruner.canUseBloomSummary(segment.getBloomFilterMaxInValues())) {
+              final Map<String, SegmentBloomFilter> filters = serverView.getSegmentBloomFilters(server, segment);
+              if (filters == null) {
+                bloomCacheMiss = segment.getBloomFilterFingerprint() != null;
+              } else if (!bloomPruner.includeBloomFilters(filters)) {
+                iterator.remove();
+                continue;
+              }
+            }
+          }
+          final List<SegmentDescriptor> descriptors = serverSegments.computeIfAbsent(server, s -> new ArrayList<>());
+          if (bloomCacheMiss) {
+            final List<Integer> misses = bloomCacheMisses.computeIfAbsent(server, s -> new ArrayList<>());
+            if (misses.size() < QueryContextParameters.MAX_SEGMENT_BLOOM_CACHE_MISSES) {
+              // Positions refer to this server's outgoing descriptor list after Broker pruning.
+              misses.add(descriptors.size());
+            }
+          }
+          descriptors.add(segmentServer.getSegmentDescriptor());
         }
       }
       return serverSegments;
@@ -673,7 +718,8 @@ public class CachingClusteredClient implements QuerySegmentWalker
      */
     private void addSequencesFromServer(
         final List<Sequence<T>> listOfSequences,
-        final SortedMap<DruidServer, List<SegmentDescriptor>> segmentsByServer
+        final SortedMap<DruidServer, List<SegmentDescriptor>> segmentsByServer,
+        final Map<DruidServer, List<Integer>> bloomCacheMisses
     )
     {
       segmentsByServer.forEach((server, segmentsOfServer) -> {
@@ -687,14 +733,22 @@ public class CachingClusteredClient implements QuerySegmentWalker
         // Divide user-provided maxQueuedBytes by the number of servers, and limit each server to that much.
         final long maxQueuedBytes = query.context().getMaxQueuedBytes(httpClientConfig.getMaxQueuedBytes());
         final long maxQueuedBytesPerServer = maxQueuedBytes / segmentsByServer.size();
+        final List<Integer> misses = bloomCacheMisses.get(server);
+        final QueryPlus<T> serverQuery = misses == null
+                                         && query.context().get(QueryContextParameters.SEGMENT_BLOOM_CACHE_MISSES) == null
+                                         ? queryPlus
+                                         : queryPlus.withQuery(query.withOverriddenContext(
+                                             QueryContextParameters.SEGMENT_BLOOM_CACHE_MISSES,
+                                             misses
+                                         ));
         final Sequence<T> serverResults;
 
         if (isBySegment) {
-          serverResults = getBySegmentServerResults(serverRunner, segmentsOfServer, maxQueuedBytesPerServer);
+          serverResults = getBySegmentServerResults(serverRunner, serverQuery, segmentsOfServer, maxQueuedBytesPerServer);
         } else if (!server.isSegmentReplicationTarget() || !populateCache) {
-          serverResults = getSimpleServerResults(serverRunner, segmentsOfServer, maxQueuedBytesPerServer);
+          serverResults = getSimpleServerResults(serverRunner, serverQuery, segmentsOfServer, maxQueuedBytesPerServer);
         } else {
-          serverResults = getAndCacheServerResults(serverRunner, segmentsOfServer, maxQueuedBytesPerServer);
+          serverResults = getAndCacheServerResults(serverRunner, serverQuery, segmentsOfServer, maxQueuedBytesPerServer);
         }
         listOfSequences.add(serverResults);
       });
@@ -703,14 +757,15 @@ public class CachingClusteredClient implements QuerySegmentWalker
     @SuppressWarnings("unchecked")
     private Sequence<T> getBySegmentServerResults(
         final QueryRunner serverRunner,
+        final QueryPlus<T> serverQuery,
         final List<SegmentDescriptor> segmentsOfServer,
         long maxQueuedBytesPerServer
     )
     {
       Sequence<Result<BySegmentResultValueClass<T>>> resultsBySegments = serverRunner
           .run(
-              queryPlus.withQuery(
-                  Queries.withSpecificSegments(queryPlus.getQuery(), segmentsOfServer)
+              serverQuery.withQuery(
+                  Queries.withSpecificSegments(serverQuery.getQuery(), segmentsOfServer)
               ).withMaxQueuedBytes(maxQueuedBytesPerServer),
               responseContext
           );
@@ -726,13 +781,14 @@ public class CachingClusteredClient implements QuerySegmentWalker
     @SuppressWarnings("unchecked")
     private Sequence<T> getSimpleServerResults(
         final QueryRunner serverRunner,
+        final QueryPlus<T> serverQuery,
         final List<SegmentDescriptor> segmentsOfServer,
         long maxQueuedBytesPerServer
     )
     {
       return serverRunner.run(
-          queryPlus.withQuery(
-              Queries.withSpecificSegments(queryPlus.getQuery(), segmentsOfServer)
+          serverQuery.withQuery(
+              Queries.withSpecificSegments(serverQuery.getQuery(), segmentsOfServer)
           ).withMaxQueuedBytes(maxQueuedBytesPerServer),
           responseContext
       );
@@ -740,14 +796,15 @@ public class CachingClusteredClient implements QuerySegmentWalker
 
     private Sequence<T> getAndCacheServerResults(
         final QueryRunner serverRunner,
+        final QueryPlus<T> serverQuery,
         final List<SegmentDescriptor> segmentsOfServer,
         long maxQueuedBytesPerServer
     )
     {
       @SuppressWarnings("unchecked")
-      final Query<T> downstreamQuery = query.withOverriddenContext(makeDownstreamQueryContext());
+      final Query<T> downstreamQuery = serverQuery.getQuery().withOverriddenContext(makeDownstreamQueryContext());
       final Sequence<Result<BySegmentResultValueClass<T>>> resultsBySegments = serverRunner.run(
-          queryPlus
+          serverQuery
               .withQuery(
                   Queries.withSpecificSegments(
                       downstreamQuery,

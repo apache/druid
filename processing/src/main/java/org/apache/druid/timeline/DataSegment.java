@@ -50,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 
@@ -129,6 +130,7 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
   private static final Interner<String> STRING_INTERNER = Interners.newWeakInterner();
   private static final Interner<List<String>> DIMENSIONS_INTERNER = Interners.newWeakInterner();
   private static final Interner<List<String>> METRICS_INTERNER = Interners.newWeakInterner();
+  private static final Interner<Map<String, Integer>> BLOOM_FILTER_LIMITS_INTERNER = Interners.newWeakInterner();
   private static final Interner<List<String>> PROJECTIONS_INTERNER = Interners.newWeakInterner();
   private static final Interner<ClusterGroupTuples> CLUSTER_GROUPS_INTERNER = Interners.newWeakInterner();
   private static final Interner<VirtualColumn> VIRTUAL_COLUMN_INTERNER = Interners.newWeakInterner();
@@ -196,6 +198,9 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
    */
   @Nullable
   private final String indexingStateFingerprint;
+  @Nullable
+  private final String bloomFilterFingerprint;
+  private final Map<String, Integer> bloomFilterMaxInValues;
 
   @JsonCreator
   private DataSegment(
@@ -217,6 +222,8 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
       @JsonProperty("size") long size,
       @JsonProperty("totalRows") Integer totalRows,
       @JsonProperty("indexingStateFingerprint") @Nullable String indexingStateFingerprint,
+      @JsonProperty("bloomFilterFingerprint") @Nullable String bloomFilterFingerprint,
+      @JsonProperty("bloomFilterMaxInValues") @Nullable Map<String, Integer> bloomFilterMaxInValues,
       @JacksonInject PruneSpecsHolder pruneSpecsHolder
   )
   {
@@ -235,6 +242,8 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
         size,
         totalRows,
         indexingStateFingerprint,
+        bloomFilterFingerprint,
+        bloomFilterMaxInValues,
         pruneSpecsHolder
     );
   }
@@ -254,6 +263,47 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
       long size,
       Integer totalRows,
       String indexingStateFingerprint,
+      PruneSpecsHolder pruneSpecsHolder
+  )
+  {
+    this(
+        dataSource,
+        interval,
+        version,
+        loadSpec,
+        dimensions,
+        metrics,
+        projections,
+        clusterGroups,
+        shardSpec,
+        lastCompactionState,
+        binaryVersion,
+        size,
+        totalRows,
+        indexingStateFingerprint,
+        null,
+        null,
+        pruneSpecsHolder
+    );
+  }
+
+  public DataSegment(
+      String dataSource,
+      Interval interval,
+      String version,
+      @Nullable Map<String, Object> loadSpec,
+      @Nullable List<String> dimensions,
+      @Nullable List<String> metrics,
+      @Nullable List<String> projections,
+      @Nullable ClusterGroupTuples clusterGroups,
+      @Nullable ShardSpec shardSpec,
+      @Nullable CompactionState lastCompactionState,
+      Integer binaryVersion,
+      long size,
+      Integer totalRows,
+      @Nullable String indexingStateFingerprint,
+      @Nullable String bloomFilterFingerprint,
+      @Nullable Map<String, Integer> bloomFilterMaxInValues,
       PruneSpecsHolder pruneSpecsHolder
   )
   {
@@ -277,6 +327,16 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
     this.indexingStateFingerprint = indexingStateFingerprint == null ?
                                     null :
                                     STRING_INTERNER.intern(indexingStateFingerprint);
+    this.bloomFilterFingerprint = pruneSpecsHolder.pruneLoadSpec ? null : bloomFilterFingerprint;
+    this.bloomFilterMaxInValues = this.bloomFilterFingerprint == null
+                                 || bloomFilterMaxInValues == null
+                                 || bloomFilterMaxInValues.isEmpty()
+                                 || bloomFilterMaxInValues.entrySet().stream()
+                                                          .anyMatch(e -> e.getKey() == null
+                                                                         || e.getValue() == null
+                                                                         || e.getValue() <= 0)
+                                 ? Map.of()
+                                 : BLOOM_FILTER_LIMITS_INTERNER.intern(Map.copyOf(bloomFilterMaxInValues));
   }
 
   /**
@@ -297,6 +357,8 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
     this.size = other.size;
     this.totalRows = other.totalRows;
     this.indexingStateFingerprint = other.indexingStateFingerprint;
+    this.bloomFilterFingerprint = other.bloomFilterFingerprint;
+    this.bloomFilterMaxInValues = other.bloomFilterMaxInValues;
   }
 
   /**
@@ -420,6 +482,22 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
   public String getIndexingStateFingerprint()
   {
     return indexingStateFingerprint;
+  }
+
+  @Nullable
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public String getBloomFilterFingerprint()
+  {
+    return bloomFilterFingerprint;
+  }
+
+  /** Largest useful IN list for each column verified by the serving Historical. */
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_EMPTY)
+  public Map<String, Integer> getBloomFilterMaxInValues()
+  {
+    return bloomFilterMaxInValues;
   }
 
   @Override
@@ -548,6 +626,10 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
           .indexingStateFingerprint(
               details.contains(SegmentDetail.INDEXING_STATE_FINGERPRINT) ? indexingStateFingerprint : null
           )
+          .bloomFilterFingerprint(
+              details.contains(SegmentDetail.BLOOM_FILTER_FINGERPRINT) ? bloomFilterFingerprint : null
+          )
+          .bloomFilterMaxInValues(bloomFilterMaxInValues)
           .build();
     }
   }
@@ -706,6 +788,9 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
     private long size;
     private Integer totalRows;
     private String indexingStateFingerprint;
+    @Nullable
+    private String bloomFilterFingerprint;
+    private Map<String, Integer> bloomFilterMaxInValues = Map.of();
 
     private Builder(SegmentId segmentId)
     {
@@ -736,6 +821,8 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
       this.size = segment.getSize();
       this.totalRows = segment.getTotalRows();
       this.indexingStateFingerprint = segment.getIndexingStateFingerprint();
+      this.bloomFilterFingerprint = segment.getBloomFilterFingerprint();
+      this.bloomFilterMaxInValues = segment.getBloomFilterMaxInValues();
     }
 
     private Builder(DataSegment.Builder segmentBuilder)
@@ -754,6 +841,8 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
       this.size = segmentBuilder.size;
       this.totalRows = segmentBuilder.totalRows;
       this.indexingStateFingerprint = segmentBuilder.indexingStateFingerprint;
+      this.bloomFilterFingerprint = segmentBuilder.bloomFilterFingerprint;
+      this.bloomFilterMaxInValues = segmentBuilder.bloomFilterMaxInValues;
     }
 
     public Builder dataSource(String dataSource)
@@ -776,6 +865,9 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
 
     public Builder loadSpec(Map<String, Object> loadSpec)
     {
+      if (!Objects.equals(this.loadSpec, loadSpec)) {
+        bloomFilterFingerprint(null);
+      }
       this.loadSpec = loadSpec;
       return this;
     }
@@ -840,6 +932,21 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
       return this;
     }
 
+    public Builder bloomFilterFingerprint(@Nullable String fingerprint)
+    {
+      if (!Objects.equals(bloomFilterFingerprint, fingerprint)) {
+        bloomFilterMaxInValues = Map.of();
+      }
+      this.bloomFilterFingerprint = fingerprint;
+      return this;
+    }
+
+    public Builder bloomFilterMaxInValues(Map<String, Integer> limits)
+    {
+      this.bloomFilterMaxInValues = limits;
+      return this;
+    }
+
     public DataSegment build()
     {
       // Check stuff that goes into the id, at least.
@@ -863,6 +970,8 @@ public class DataSegment implements Comparable<DataSegment>, Overshadowable<Data
           size,
           totalRows,
           indexingStateFingerprint,
+          bloomFilterFingerprint,
+          bloomFilterMaxInValues,
           PruneSpecsHolder.DEFAULT
       );
     }

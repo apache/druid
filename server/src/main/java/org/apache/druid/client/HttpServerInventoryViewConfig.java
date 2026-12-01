@@ -43,11 +43,15 @@ public class HttpServerInventoryViewConfig
   @JsonProperty
   private final int numThreads;
 
+  @JsonProperty
+  private final long segmentBloomFilterCacheBytes;
+
   @JsonCreator
   public HttpServerInventoryViewConfig(
       @JsonProperty("serverTimeout") Period serverTimeout,
       @JsonProperty("serverUnstabilityTimeout") Period serverUnstabilityTimeout,
-      @JsonProperty("numThreads") Integer numThreads
+      @JsonProperty("numThreads") Integer numThreads,
+      @JsonProperty("segmentBloomFilterCacheBytes") Long segmentBloomFilterCacheBytes
   )
   {
     this.serverTimeout = serverTimeout != null
@@ -59,6 +63,9 @@ public class HttpServerInventoryViewConfig
                          : TimeUnit.MINUTES.toMillis(1);
 
     this.numThreads = numThreads != null ? numThreads.intValue() : 5;
+
+    this.segmentBloomFilterCacheBytes = segmentBloomFilterCacheBytes == null ? 32L << 20 : segmentBloomFilterCacheBytes;
+    Preconditions.checkArgument(this.segmentBloomFilterCacheBytes >= 0, "segmentBloomFilterCacheBytes must be >= 0");
 
     Preconditions.checkArgument(this.serverTimeout > 0, "server timeout must be > 0 ms");
     Preconditions.checkArgument(this.numThreads > 1, "numThreads must be > 1");
@@ -72,6 +79,11 @@ public class HttpServerInventoryViewConfig
   public long getServerUnstabilityTimeout()
   {
     return serverUnstabilityTimeout;
+  }
+
+  public long getSegmentBloomFilterCacheBytes()
+  {
+    return segmentBloomFilterCacheBytes;
   }
 
   public int getNumThreads()

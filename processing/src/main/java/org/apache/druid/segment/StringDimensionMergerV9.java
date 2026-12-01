@@ -45,6 +45,7 @@ import org.apache.druid.segment.data.ListIndexed;
 import org.apache.druid.segment.data.ObjectStrategy;
 import org.apache.druid.segment.serde.DictionaryEncodedColumnPartSerde;
 import org.apache.druid.segment.writeout.SegmentWriteOutMedium;
+import org.apache.druid.timeline.SegmentBloomFilter;
 
 import javax.annotation.Nullable;
 import java.io.File;
@@ -65,6 +66,9 @@ public class StringDimensionMergerV9 extends DictionaryEncodedColumnMerger<Strin
   private ByteBufferWriter<ImmutableRTree> spatialWriter;
   @Nullable
   private final StringColumnFormatSpec columnFormatSpec;
+  private int segmentBloomFilterBytes;
+  @Nullable
+  private SegmentBloomFilter segmentBloomFilter;
 
   /**
    * @param dimensionName         column name
@@ -94,6 +98,32 @@ public class StringDimensionMergerV9 extends DictionaryEncodedColumnMerger<Strin
   {
     super(dimensionName, outputName, indexSpec, segmentWriteOutMedium, capabilities, progress, segmentBaseDir, closer);
     this.columnFormatSpec = columnFormatSpec;
+  }
+
+  @Override
+  public void enableSegmentBloomFilter(int maxBytes)
+  {
+    segmentBloomFilterBytes = maxBytes;
+  }
+
+  @Override
+  protected void writeDictionary(Iterable<String> dictionaryValues) throws IOException
+  {
+    if (segmentBloomFilterBytes == 0) {
+      super.writeDictionary(dictionaryValues);
+      return;
+    }
+
+    final SegmentBloomFilter.Builder bloomBuilder = new SegmentBloomFilter.Builder(dimensionName, segmentBloomFilterBytes);
+    super.writeDictionary(bloomBuilder.addDictionaryValues(dictionaryValues));
+    segmentBloomFilter = bloomBuilder.buildIfUseful();
+  }
+
+  @Nullable
+  @Override
+  public SegmentBloomFilter getSegmentBloomFilter()
+  {
+    return segmentBloomFilter;
   }
 
   @Override

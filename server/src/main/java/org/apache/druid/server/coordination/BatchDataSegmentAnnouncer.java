@@ -62,7 +62,10 @@ public class BatchDataSegmentAnnouncer implements DataSegmentAnnouncer
   public void announceSegment(DataSegment segment)
   {
     final DataSegment prev = announcedSegments.put(segment.getId(), segment);
-    if (prev != null && Objects.equals(prev.getLoadSpec(), segment.getLoadSpec())) {
+    if (prev != null
+        && Objects.equals(prev.getLoadSpec(), segment.getLoadSpec())
+        && Objects.equals(prev.getBloomFilterFingerprint(), segment.getBloomFilterFingerprint())
+        && prev.getBloomFilterMaxInValues().equals(segment.getBloomFilterMaxInValues())) {
       log.info("Skipping announcement of segment [%s]. Announcement exists already.", segment.getId());
       return;
     }
@@ -88,7 +91,10 @@ public class BatchDataSegmentAnnouncer implements DataSegmentAnnouncer
     List<DataSegmentChangeRequest> changesBatch = new ArrayList<>();
     for (DataSegment segment : segments) {
       final DataSegment prev = announcedSegments.put(segment.getId(), segment);
-      if (prev != null && Objects.equals(prev.getLoadSpec(), segment.getLoadSpec())) {
+      if (prev != null
+          && Objects.equals(prev.getLoadSpec(), segment.getLoadSpec())
+          && Objects.equals(prev.getBloomFilterFingerprint(), segment.getBloomFilterFingerprint())
+          && prev.getBloomFilterMaxInValues().equals(segment.getBloomFilterMaxInValues())) {
         log.info("Skipping announcement of segment [%s]. Announcement exists already.", segment.getId());
       } else {
         changesBatch.add(SegmentChangeRequestLoad.forAnnouncement(segment));
@@ -130,6 +136,12 @@ public class BatchDataSegmentAnnouncer implements DataSegmentAnnouncer
   {
     log.info("Unannouncing task [%s].", taskId);
     taskSinkSchema.remove(taskId);
+  }
+
+  @Nullable
+  public DataSegment getAnnouncedSegment(SegmentId segmentId)
+  {
+    return announcedSegments.get(segmentId);
   }
 
   /**

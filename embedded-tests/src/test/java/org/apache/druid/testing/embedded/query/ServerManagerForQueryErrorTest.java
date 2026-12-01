@@ -61,11 +61,14 @@ import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
 
+import javax.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * This server manager is designed to test various query failures.
@@ -250,7 +253,8 @@ public class ServerManagerForQueryErrorTest extends ServerManager
       final QueryRunnerFactory<T, Query<T>> factory,
       final QueryToolChest<T, Query<T>> toolChest,
       final AtomicLong cpuTimeAccumulator,
-      final Optional<byte[]> cacheKeyPrefix
+      final Optional<byte[]> cacheKeyPrefix,
+      @Nullable final BooleanSupplier skipSegment
   )
   {
     final QueryRunner<T> baseRunner = super.buildQueryRunnerForSegment(
@@ -259,7 +263,8 @@ public class ServerManagerForQueryErrorTest extends ServerManager
         factory,
         toolChest,
         cpuTimeAccumulator,
-        cacheKeyPrefix
+        cacheKeyPrefix,
+        skipSegment
     );
 
     return (queryPlus, responseContext) -> {

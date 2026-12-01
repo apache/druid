@@ -37,6 +37,7 @@ import org.apache.druid.segment.transform.CompactionTransformSpec;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.timeline.CompactionState;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.timeline.partition.ShardSpec;
@@ -108,5 +109,31 @@ public class LoadableDataSegmentTest
         LoadableDataSegment.class
     );
     Assertions.assertEquals(segment.toString(), loadableDataSegment.toString());
+
+    final Map<String, SegmentBloomFilter> bloomFilters = Map.of(
+        "dim1",
+        SegmentBloomFilter.fromValues("dim1", List.of("present"), 256)
+    );
+    final String bloomFingerprint = SegmentBloomFilter.fingerprint(bloomFilters);
+    final DataSegment withBloom = segment.toBuilder()
+                                         .bloomFilterFingerprint(bloomFingerprint)
+                                         .build();
+    final var persistedDescriptor = MAPPER.readTree(MAPPER.writeValueAsBytes(withBloom));
+    Assertions.assertEquals(bloomFingerprint, persistedDescriptor.get("bloomFilterFingerprint").asText());
+    Assertions.assertFalse(persistedDescriptor.has("segmentBloomFilters"));
+    Assertions.assertFalse(persistedDescriptor.has("publishedBloomFilters"));
+    Assertions.assertFalse(persistedDescriptor.has("bloomFilterMaxInValues"));
+    final Map<String, Integer> limits = Map.of("dim1", bloomFilters.get("dim1").maxUsefulInValues());
+    final SegmentChangeRequestLoad announcement = MAPPER.readValue(
+        MAPPER.writeValueAsBytes(SegmentChangeRequestLoad.forAnnouncement(
+            withBloom.toBuilder().bloomFilterMaxInValues(limits).build()
+        )),
+        SegmentChangeRequestLoad.class
+    );
+    Assertions.assertEquals(bloomFingerprint, announcement.getSegment().getBloomFilterFingerprint());
+    Assertions.assertEquals(limits, announcement.getSegment().getBloomFilterMaxInValues());
+    final DataSegment moved = announcement.getSegment().withLoadSpec(Map.of("type", "local", "path", "/other"));
+    Assertions.assertNull(moved.getBloomFilterFingerprint());
+    Assertions.assertTrue(moved.getBloomFilterMaxInValues().isEmpty());
   }
 }
