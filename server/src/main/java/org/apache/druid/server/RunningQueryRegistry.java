@@ -41,6 +41,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * Queries are added by {@link QueryLifecycle} when execution starts, and removed when execution finishes. The registry
  * is a best-effort, in-memory view of in-flight queries: it is local to this process and is not persisted. It is used
  * by the "list running queries" APIs, such as {@code GET /druid/v2/sql/queries} and {@code sys.queries}.
+ * <p>
+ * This class is thread-safe. {@link #register} and {@link #unregister} are called by query execution threads, and
+ * {@link #getAll} is called by HTTP threads. All state lives in a {@link ConcurrentHashMap}, so readers and writers do
+ * not block each other. {@link #getAll} returns a snapshot, and the returned entries are immutable.
  */
 @LazySingleton
 public class RunningQueryRegistry
@@ -123,7 +127,7 @@ public class RunningQueryRegistry
   }
 
   /**
-   * Information about a single running query.
+   * Information about a single running query. Instances are immutable.
    */
   public static class Entry
   {
