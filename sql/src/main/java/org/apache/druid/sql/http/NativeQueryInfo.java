@@ -125,6 +125,10 @@ public class NativeQueryInfo implements QueryInfo
     return NativeSqlEngine.NAME;
   }
 
+  /**
+   * Always {@link StandardQueryState#RUNNING}, because the native engine does not retain completed queries, so
+   * {@code includeComplete} has no effect on it.
+   */
   @Override
   public String state()
   {
