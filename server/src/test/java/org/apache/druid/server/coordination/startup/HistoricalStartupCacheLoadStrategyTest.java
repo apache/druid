@@ -114,21 +114,19 @@ class HistoricalStartupCacheLoadStrategyTest
   void testConfiguredLazyLoadOnStart() throws Exception
   {
     final SegmentLoaderConfig unset = readConfig("{}");
-    Assertions.assertNull(unset.getConfiguredLazyLoadOnStart());
-    Assertions.assertFalse(unset.isLazyLoadOnStart());
+    Assertions.assertNull(unset.isLazyLoadOnStart());
 
     final SegmentLoaderConfig disabled = readConfig("""
         {"lazyLoadOnStart": false}
         """);
-    Assertions.assertEquals(Boolean.FALSE, disabled.getConfiguredLazyLoadOnStart());
+    Assertions.assertEquals(Boolean.FALSE, disabled.isLazyLoadOnStart());
     Assertions.assertSame(HistoricalStartupCacheLoadStrategy.Eager.INSTANCE, disabled.getStartupCacheLoadStrategy());
 
     final SegmentLoaderConfig enabled = readConfig("""
         {"lazyLoadOnStart": true}
         """);
-    Assertions.assertEquals(Boolean.TRUE, enabled.getConfiguredLazyLoadOnStart());
-    Assertions.assertTrue(enabled.isLazyLoadOnStart());
-    Assertions.assertEquals(Boolean.TRUE, enabled.toBuilder().build().getConfiguredLazyLoadOnStart());
+    Assertions.assertEquals(Boolean.TRUE, enabled.isLazyLoadOnStart());
+    Assertions.assertEquals(Boolean.TRUE, enabled.toBuilder().build().isLazyLoadOnStart());
   }
 
   @Test
@@ -239,7 +237,7 @@ class HistoricalStartupCacheLoadStrategyTest
     );
 
     final SegmentLoaderConfig ephemeral = config.toEphemeralVirtualStorage();
-    Assertions.assertNull(ephemeral.getConfiguredLazyLoadOnStart());
+    Assertions.assertNull(ephemeral.isLazyLoadOnStart());
     Assertions.assertSame(HistoricalStartupCacheLoadStrategy.Eager.INSTANCE, ephemeral.getStartupCacheLoadStrategy());
   }
 

@@ -159,11 +159,11 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
 
     log.info("Using storage location strategy[%s].", this.strategy.getClass().getSimpleName());
     log.info("Using startup cache load strategy[%s].", startupCacheLoadStrategy);
-    if (config.getConfiguredLazyLoadOnStart() != null) {
+    if (config.isLazyLoadOnStart() != null) {
       log.warn(
           "druid.segmentCache.lazyLoadOnStart[%s] is deprecated, use druid.segmentCache.startupLoadStrategy.type "
           + "instead. Using startup cache load strategy[%s].",
-          config.getConfiguredLazyLoadOnStart(),
+          config.isLazyLoadOnStart(),
           startupCacheLoadStrategy
       );
     }

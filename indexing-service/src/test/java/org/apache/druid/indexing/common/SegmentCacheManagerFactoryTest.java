@@ -30,6 +30,7 @@ import org.apache.druid.segment.loading.SegmentCacheManager;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.loading.SegmentLocalCacheManager;
 import org.apache.druid.segment.loading.StorageLoadingThreadPool;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
@@ -184,7 +185,7 @@ class SegmentCacheManagerFactoryTest
     Assertions.assertEquals(0, derived.getNumThreadsToLoadSegmentsIntoPageCacheOnDownload());
     Assertions.assertTrue(derived.isDeleteOnRemove());
     Assertions.assertNull(derived.getInfoDir());
-    Assertions.assertFalse(derived.isLazyLoadOnStart());
+    Assertions.assertSame(HistoricalStartupCacheLoadStrategy.Eager.INSTANCE, derived.getStartupCacheLoadStrategy());
     // The per-task location is still applied.
     Assertions.assertEquals(1, derived.getLocations().size());
     Assertions.assertEquals(new File(tempDir, "eager"), derived.getLocations().get(0).getPath());

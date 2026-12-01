@@ -246,22 +246,15 @@ public class SegmentLoaderConfig
   }
 
   /**
-   * @deprecated Use {@link #getStartupCacheLoadStrategy()} instead.
-   */
-  @Deprecated
-  public boolean isLazyLoadOnStart()
-  {
-    return Boolean.TRUE.equals(lazyLoadOnStart);
-  }
-
-  /**
    * Returns {@code lazyLoadOnStart} as configured, or null when it is not set.
+   * Removing this requires {@link #getStartupCacheLoadStrategy()} to default to
+   * {@link HistoricalStartupCacheLoadStrategy.Eager} when {@link #startupLoadStrategy} is null.
    *
    * @deprecated Use {@link #getStartupCacheLoadStrategy()} instead.
    */
   @Deprecated
   @Nullable
-  public Boolean getConfiguredLazyLoadOnStart()
+  public Boolean isLazyLoadOnStart()
   {
     return lazyLoadOnStart;
   }
