@@ -552,10 +552,11 @@ public class IcebergInputSourceTest
         .requiredLong("__time")
         .endRecord();
 
-    final File dataFileOnDisk = new File(
-        table.location().replaceFirst("^file:", "") + "/data/" + UUID.randomUUID() + ".parquet"
-    );
-    Assertions.assertTrue(dataFileOnDisk.getParentFile().mkdirs() || dataFileOnDisk.getParentFile().isDirectory());
+    final String tableLocation = table.location().startsWith("file:")
+                                 ? table.location().substring("file:".length())
+                                 : table.location();
+    final File dataFileOnDisk = new File(tableLocation + "/data/" + UUID.randomUUID() + ".parquet");
+    FileUtils.mkdirp(dataFileOnDisk.getParentFile());
     try (ParquetWriter<GenericData.Record> writer =
              AvroParquetWriter.<GenericData.Record>builder(new Path(dataFileOnDisk.toURI()))
                               .withSchema(avroSchema)

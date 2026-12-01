@@ -53,9 +53,9 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -449,12 +449,14 @@ public class IcebergNativeRecordReader implements InputSourceReader
                                 fieldId
                             );
       }
-      final LinkedList<String> path = new LinkedList<>();
+      final List<String> path = new ArrayList<>();
       Integer currentId = fieldId;
       while (currentId != null) {
-        path.addFirst(tableSchema.findField(currentId).name());
+        path.add(tableSchema.findField(currentId).name());
         currentId = parents.get(currentId);
       }
+      // Collected leaf-to-root; reverse to root-to-leaf.
+      Collections.reverse(path);
       fieldPaths.add(path);
     }
 
