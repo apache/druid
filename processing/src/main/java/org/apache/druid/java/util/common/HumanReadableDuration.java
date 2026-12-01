@@ -36,7 +36,7 @@ import java.util.regex.Pattern;
 public final class HumanReadableDuration
 {
   private static final Pattern DURATION_PATTERN =
-      Pattern.compile("([0-9]+)(ms|s|m|h|d)?");
+      Pattern.compile("([+]?[0-9]+)(ms|s|m|h|d)?");
 
   private static final Pattern ISO_WEEK_DURATION =
       Pattern.compile("P([0-9]+)W(?:([0-9]+)D)?(T.*)?", Pattern.CASE_INSENSITIVE);

@@ -51,6 +51,7 @@ druid.server.http.defaultQueryTimeout=30000
 | `h` | Hours |
 | `d` | Days |
 
+An optional leading plus sign is accepted for integer values (for example, `+30000` or `+30s`).
 Suffixes are lowercase and must follow an integer directly. For example, `5m` is valid, while `5 m` and `1.5h` are not supported.
 
 ## ISO-8601 durations
@@ -67,7 +68,8 @@ Supported fixed-length ISO-8601 values include:
 | `P1W2D` | 9 days |
 | `PT1.5S` | 1.5 seconds |
 
-ISO weeks represent fixed seven-day intervals. Calendar-based periods containing months or years, such as `P1M` or `P1Y`, are not supported.
+ISO weeks represent fixed seven-day intervals. ISO durations containing weeks require unsigned week and day components.
+Calendar-based periods containing months or years, such as `P1M` or `P1Y`, are not supported, even when those components are zero (for example, `P0Y`).
 
 ## Precision and compatibility
 
@@ -80,6 +82,7 @@ and `PT0.001S` are supported, while `PT0.000001S` is not.
 
 Negative durations, fractional-millisecond durations, and durations
 exceeding `Long.MAX_VALUE` milliseconds are rejected.
+Empty duration strings are also rejected; use `0` for a zero duration where supported.
 
 Existing numeric millisecond values remain supported across the full
 non-negative long range, subject to individual timeout validation

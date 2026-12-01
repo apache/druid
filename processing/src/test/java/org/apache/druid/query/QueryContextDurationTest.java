@@ -28,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Map;
 
 public class QueryContextDurationTest
@@ -35,7 +36,9 @@ public class QueryContextDurationTest
   @Test
   public void testDurationFormsAreEquivalent()
   {
-    for (Object value : new Object[]{30_000, 30_000L, "30000", "30s", "PT30S", "pt30s", "  30s  "}) {
+    for (Object value : new Object[]{
+        30_000, 30_000L, "30000", "+30000", "30s", "PT30S", "pt30s", "  30s  "
+    }) {
       final QueryContext context = QueryContext.of(Map.of("timeout", value));
       Assertions.assertEquals(30_000L, context.getTimeout(1L), String.valueOf(value));
       Assertions.assertEquals(value, context.asMap().get("timeout"), String.valueOf(value));
@@ -91,6 +94,26 @@ public class QueryContextDurationTest
     final QueryContext context = QueryContext.of(Map.of("timeout", "30s"));
     Assertions.assertDoesNotThrow(() -> context.verifyMaxQueryTimeout(30_000L));
     Assertions.assertThrows(BadQueryContextException.class, () -> context.verifyMaxQueryTimeout(29_999L));
+  }
+
+  @Test
+  public void testNegativeTimeoutValidation()
+  {
+    for (Object value : new Object[]{-1, -1L, "-1", BigInteger.valueOf(-1)}) {
+      Assertions.assertThrows(BadQueryContextException.class, () -> QueryContextParameters.TIMEOUT.parse(value));
+      Assertions.assertThrows(
+          BadQueryContextException.class,
+          () -> QueryContextParameterValidator.validate(Map.of("timeout", value), false)
+      );
+      Assertions.assertThrows(
+          BadQueryContextException.class,
+          () -> QueryContext.of(Map.of("timeout", value)).getTimeout(0L)
+      );
+    }
+    for (long value : new long[]{0L, Long.MAX_VALUE}) {
+      Assertions.assertEquals(value, QueryContextParameters.TIMEOUT.parse(value));
+      Assertions.assertDoesNotThrow(() -> QueryContextParameterValidator.validate(Map.of("timeout", value), false));
+    }
   }
 
   @Test

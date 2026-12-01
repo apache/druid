@@ -144,6 +144,7 @@ public final class QueryContextParameters
           To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).
           """
       )
+      .constraint(Range.closedRange(0L, Long.MAX_VALUE))
       .defaultValue(DefaultValue.fromProperty("druid.server.http.defaultQueryTimeout"))
       .build();
 

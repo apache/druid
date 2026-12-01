@@ -37,6 +37,8 @@ public class HumanReadableDurationTest
   @CsvSource({
       "0, 0",
       "30000, 30000",
+      "+30000, 30000",
+      "+30s, 30000",
       "500ms, 500",
       "30s, 30000",
       "5m, 300000",
@@ -166,6 +168,7 @@ public class HumanReadableDurationTest
 
     Assertions.assertEquals(expected, MAPPER.readValue("30000", HumanReadableDuration.class));
     Assertions.assertEquals(expected, MAPPER.readValue("\"30000\"", HumanReadableDuration.class));
+    Assertions.assertEquals(expected, MAPPER.readValue("\"+30000\"", HumanReadableDuration.class));
     Assertions.assertEquals(expected, MAPPER.readValue("\"PT30S\"", HumanReadableDuration.class));
     Assertions.assertEquals(
         HumanReadableDuration.ofMillis(Long.MAX_VALUE),
