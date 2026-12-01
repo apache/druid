@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.io.ByteStreams;
 import com.google.common.io.Files;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.storage.hdfs.HdfsFileSystemHandle;
 import org.apache.druid.storage.hdfs.tasklog.HdfsTaskLogs;
 import org.apache.druid.storage.hdfs.tasklog.HdfsTaskLogsConfig;
 import org.apache.druid.tasklogs.TaskLogs;
@@ -116,7 +117,11 @@ public class HdfsTaskLogsTest
     final File logFile = new File(tmpDir, "log");
 
     final Path logDirPath = new Path(logDir.toString());
-    FileSystem fs = new Path(logDir.toString()).getFileSystem(new Configuration());
+    final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(
+        logDirPath,
+        new Configuration()
+    );
+    final FileSystem fs = handle.get();
 
     final TaskLogs taskLogs = new HdfsTaskLogs(new HdfsTaskLogsConfig(logDir.toString()), new Configuration());
 

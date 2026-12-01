@@ -890,9 +890,10 @@ public class HdfsDataSegmentKillerTest
     Assertions.assertEquals(0, CloseTrackingFileSystem.CLOSED.get());
 
     // The cached instance is handed out again and is still usable.
-    final FileSystem fs = new Path(segmentUri).getFileSystem(config);
-    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
-    Assertions.assertFalse(fs.exists(new Path(segmentUri)));
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(new Path(segmentUri), config)) {
+      Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+      Assertions.assertFalse(handle.get().exists(new Path(segmentUri)));
+    }
 
     FileUtils.deleteDirectory(testRoot);
   }

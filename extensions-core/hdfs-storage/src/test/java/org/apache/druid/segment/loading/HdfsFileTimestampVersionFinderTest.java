@@ -217,7 +217,7 @@ public class HdfsFileTimestampVersionFinderTest
     // Caching is enabled (default): the FileSystem is shared JVM-wide via FileSystem.CACHE.
 
     final File dir = new File(testRoot, "dir");
-    Assertions.assertTrue(dir.mkdirs());
+    FileUtils.mkdirp(dir);
     Assertions.assertTrue(new File(dir, "555test.txt").createNewFile());
 
     final HdfsFileTimestampVersionFinder trackingFinder = new HdfsFileTimestampVersionFinder(trackingConf);
@@ -249,7 +249,7 @@ public class HdfsFileTimestampVersionFinderTest
     );
 
     final File dir = new File(testRoot, "dir");
-    Assertions.assertTrue(dir.mkdirs());
+    FileUtils.mkdirp(dir);
     Assertions.assertTrue(new File(dir, "555test.txt").createNewFile());
 
     final HdfsFileTimestampVersionFinder trackingFinder = new HdfsFileTimestampVersionFinder(trackingConf);
