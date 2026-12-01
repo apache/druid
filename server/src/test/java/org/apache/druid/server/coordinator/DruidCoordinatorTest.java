@@ -107,6 +107,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
@@ -318,6 +319,10 @@ public class DruidCoordinatorTest
     // under-replicated.
     Assertions.assertEquals(0L, underRepliicationCountsPerDataSourceUsingClusterView.getLong(dataSource));
     Assertions.assertEquals(Integer.valueOf(2), coordinator.getReplicationFactor(dataSegment.getId()));
+
+    Assertions.assertTrue(
+        serviceEmitter.emittedMetricNames.contains(Stats.Segments.LOAD_STATUS_SKIP_COMPUTE_TIME.getMetricName())
+    );
 
     coordinator.stop();
 
@@ -1146,6 +1151,7 @@ public class DruidCoordinatorTest
   private static class LatchableServiceEmitter extends ServiceEmitter
   {
     private final CountDownLatch coordinatorRunLatch = new CountDownLatch(2);
+    private final Set<String> emittedMetricNames = ConcurrentHashMap.newKeySet();
 
     /**
      * Set when {@code DruidCoordinator.DutiesRunnable.run()} catches an exception thrown
@@ -1164,6 +1170,7 @@ public class DruidCoordinatorTest
     {
       if (event instanceof ServiceMetricEvent) {
         final ServiceMetricEvent metricEvent = (ServiceMetricEvent) event;
+        emittedMetricNames.add(metricEvent.getMetric());
 
         // Count down when the historical management duties group has finished
         String dutyGroupName = (String) metricEvent.getUserDims().get("dutyGroup");

@@ -40,6 +40,7 @@ import org.apache.druid.discovery.DruidLeaderSelector;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutors;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStart;
@@ -815,9 +816,13 @@ public class DruidCoordinator
     {
       broadcastSegments = params.getBroadcastSegments();
       segmentReplicationStatus = params.getSegmentReplicationStatus();
+
+      final Stopwatch computeTime = Stopwatch.createStarted();
       segmentIdsOvershadowingServedSegments = params.getDataSourcesSnapshot().findIdsOfSegmentsOvershadowing(
           params.getOvershadowedButServedSegments()
       );
+      params.getCoordinatorStats().add(Stats.Segments.LOAD_STATUS_SKIP_COMPUTE_TIME, computeTime.millisElapsed());
+      computeTime.stop();
 
       if (coordinatorSegmentMetadataCache != null) {
         coordinatorSegmentMetadataCache.updateSegmentReplicationStatus(segmentReplicationStatus);
