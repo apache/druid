@@ -129,7 +129,7 @@ public class SuperSorterBenchmark
   private Scale scale;
 
   /**
-   * {@link SuperSorter#UNLIMITED} is a control: the sort runs the same way with or without in-memory top-K mode.
+   * {@link SuperSorter#UNLIMITED} is a control: the sort runs the same way with or without truncating merges.
    */
   @Param({"-1", "100", "10000", "100000"})
   private long rowLimit;

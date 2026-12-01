@@ -95,10 +95,10 @@ import java.util.function.Consumer;
  * {@link #runNextTruncatingMerge()} merges it in memory, keeping only the first rowLimit rows, and puts the output
  * frames (the "retained run") back into the {@link #inputBuffer}. Each of those frames is individually sorted, so later
  * merges treat them like any other input frame. Each truncating merge's output is capped at
- * {@link #getMaxRetainedRunFrames()}, so that memory use stays within the buffer. The sorter stops compacting and
- * switches to external mode if, before the first truncating merge, the row limit is unlikely to fit within the cap, or
- * if a truncating merge's output exceeds the cap. In the latter case, the merge's input frames go back into the
- * {@link #inputBuffer}.
+ * {@link #getMaxRetainedRunFrames()}, so that memory use stays within the buffer. The sorter stops compacting if,
+ * before the first truncating merge, the row limit is unlikely to fit within the cap, or if a truncating merge's output
+ * exceeds the cap. In the latter case, the merge's input frames go back into the {@link #inputBuffer}. After that, the
+ * sorter still uses direct mode if the {@link #inputBuffer} does not fill up, and external mode otherwise.
  *
  * Otherwise, the sorter operates in "external mode". In this mode, {@link #totalMergingLevels} is 2 or more. Logic
  * for external mode is:
@@ -197,13 +197,12 @@ public class SuperSorter
    * Whether {@link #runNextTruncatingMerge()} may compact the {@link #inputBuffer}. Once false, stays false.
    */
   @GuardedBy("runWorkersLock")
-  private boolean inMemoryTopKEnabled;
-
-  @GuardedBy("runWorkersLock")
-  private boolean truncatingMergeRunning = false;
+  private boolean truncatingMergesEnabled;
 
   /**
-   * Number of frames from the {@link #inputBuffer} held by the running truncating merge.
+   * Number of frames from the {@link #inputBuffer} held by the running truncating merge. Nonzero if and only if a
+   * truncating merge is running, since {@link #runNextTruncatingMerge()} never launches one with an empty
+   * {@link #inputBuffer}.
    */
   @GuardedBy("runWorkersLock")
   private int framesInTruncatingMerge = 0;
@@ -304,7 +303,7 @@ public class SuperSorter
     this.superSorterProgressTracker = superSorterProgressTracker;
     this.removeNullBytes = removeNullBytes;
     this.combinerFactory = combinerFactory;
-    this.inMemoryTopKEnabled = rowLimit != UNLIMITED && getMaxRetainedRunFrames() > 0;
+    this.truncatingMergesEnabled = rowLimit != UNLIMITED && getMaxRetainedRunFrames() > 0;
 
     for (int i = 0; i < inputChannels.size(); i++) {
       inputChannelsToRead.add(i);
@@ -586,8 +585,8 @@ public class SuperSorter
   @GuardedBy("runWorkersLock")
   private boolean runNextTruncatingMerge()
   {
-    if (!inMemoryTopKEnabled
-        || truncatingMergeRunning
+    if (!truncatingMergesEnabled
+        || framesInTruncatingMerge > 0
         || inputChannelsToRead.isEmpty()
         || inputBuffer.isEmpty()
         || getRoomForInput() > 0) {
@@ -596,7 +595,7 @@ public class SuperSorter
     }
 
     if (truncatingMergesRunSoFar == 0 && !isRowLimitLikelyToFitInRetainedRun()) {
-      inMemoryTopKEnabled = false;
+      truncatingMergesEnabled = false;
       return false;
     }
 
@@ -607,7 +606,6 @@ public class SuperSorter
     }
     inputBuffer.clear();
     framesInTruncatingMerge = mergeInput.size();
-    truncatingMergeRunning = true;
     truncatingMergesRunSoFar++;
 
     final ListWritableFrameChannel out = new ListWritableFrameChannel(getMaxRetainedRunFrames());
@@ -632,11 +630,10 @@ public class SuperSorter
     runWorker(worker, ignored -> {
       synchronized (runWorkersLock) {
         framesInTruncatingMerge = 0;
-        truncatingMergeRunning = false;
 
         if (out.isOverflowed()) {
           addToInputBuffer(mergeInput);
-          inMemoryTopKEnabled = false;
+          truncatingMergesEnabled = false;
         } else {
           final List<Frame> retainedRun = out.getFrames();
           final int framesDropped = mergeInput.size() - retainedRun.size();
@@ -700,7 +697,7 @@ public class SuperSorter
       return false;
     }
 
-    if (inMemoryTopKEnabled) {
+    if (truncatingMergesEnabled) {
       // The inputBuffer is merged by runNextTruncatingMerge, not this method.
       return false;
     }
@@ -1022,7 +1019,7 @@ public class SuperSorter
   @GuardedBy("runWorkersLock")
   private void finishInputIfPossible()
   {
-    if (inputChannelsToRead.isEmpty() && !truncatingMergeRunning && totalInputFrames == UNKNOWN_TOTAL) {
+    if (inputChannelsToRead.isEmpty() && framesInTruncatingMerge == 0 && totalInputFrames == UNKNOWN_TOTAL) {
       setTotalInputFrames(inputFramesReadSoFar - framesDroppedByTruncatingMerges);
       setTotalMergingLevelsIfPossible();
     }
@@ -1251,7 +1248,7 @@ public class SuperSorter
   private int getRoomForInput()
   {
     int room = getMaxInputBufferFramesForDirectMerging() - inputBuffer.size();
-    if (inMemoryTopKEnabled) {
+    if (truncatingMergesEnabled) {
       room -= getMaxRetainedRunFrames() + framesInTruncatingMerge;
     }
     return room;

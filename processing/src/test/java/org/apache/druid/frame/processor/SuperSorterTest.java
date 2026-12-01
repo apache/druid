@@ -305,7 +305,7 @@ public class SuperSorterTest
     @Test
     public void testLimitHint_limitTooLargeForMemory_spills() throws Exception
     {
-      // The 95-row limit needs more than its cap of one small frame, so the sorter skips in-memory top-K mode up front
+      // The 95-row limit needs more than its cap of one small frame, so the sorter skips truncating merges up front
       // and spills.
       final SortResult result = sort(makeInput(ColumnType.LONG, shuffledLongs(100), 10, 1), 95);
 
