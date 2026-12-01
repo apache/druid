@@ -37,7 +37,8 @@ public class HdfsFileSystemHandleTest
   private static final Path BARE_PATH = new Path("/druid/segments");
 
   @Test
-  public void testSchemeMatchesDisableCacheSetting() {
+  public void testSchemeMatchesDisableCacheSetting()
+  {
     final Configuration conf = new Configuration();
     conf.set("fs.hdfs.impl.disable.cache", "true");
     Assertions.assertTrue(HdfsFileSystemHandle.isCachingDisabled(SCHEMED_PATH, conf));
