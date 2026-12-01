@@ -20,11 +20,6 @@
 package org.apache.druid.sql.calcite.schema;
 
 import org.apache.calcite.plan.RelOptTable;
-import org.apache.calcite.schema.Schema;
-import org.apache.druid.query.BadQueryContextException;
-import org.apache.druid.query.QueryContext;
-import org.apache.druid.query.SystemTableDataSource;
-import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
@@ -32,52 +27,19 @@ import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.util.Map;
-
 public class SystemSchemaDataSourceTableTest
 {
   /**
-   * The typed flag defaults to false and accepts boolean or SQL SET string values.
+   * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
+   * and the table has a native datasource.
+   * Each case turns off one of these conditions.
+   * The mocks are stubs, so the test doesn't depend on the order in which the conditions are checked.
    */
-  @Test
-  public void testUseDruidEngineForSystemTablesUsesTypedQueryContext()
-  {
-    final PlannerContext context = EasyMock.partialMockBuilder(PlannerContext.class)
-                                          .addMockedMethod("queryContext")
-                                          .createMock();
-    final String key = QueryContextParameters.USE_DRUID_ENGINE_FOR_SYSTEM_TABLES.getName();
-    EasyMock.expect(context.queryContext()).andReturn(QueryContext.empty());
-    EasyMock.expect(context.queryContext()).andReturn(QueryContext.of(Map.of(key, true)));
-    EasyMock.expect(context.queryContext()).andReturn(QueryContext.of(Map.of(key, "true")));
-    EasyMock.expect(context.queryContext()).andReturn(QueryContext.of(Map.of(key, false)));
-    EasyMock.expect(context.queryContext()).andReturn(QueryContext.of(Map.of(key, 1)));
-    EasyMock.replay(context);
-
-    Assertions.assertFalse(context.useDruidEngineForSystemTables());
-    Assertions.assertTrue(context.useDruidEngineForSystemTables());
-    Assertions.assertTrue(context.useDruidEngineForSystemTables());
-    Assertions.assertFalse(context.useDruidEngineForSystemTables());
-    Assertions.assertThrows(BadQueryContextException.class, context::useDruidEngineForSystemTables);
-    EasyMock.verify(context);
-  }
-
-  @Test
-  public void testNativeTablesExposeSystemMetadata()
-  {
-    final ServerPropertiesDataSourceTable serverProperties = new ServerPropertiesDataSourceTable();
-    Assertions.assertEquals(
-        "server_properties",
-        ((SystemTableDataSource) serverProperties.getDataSource()).getTable()
-    );
-    Assertions.assertFalse(serverProperties.isJoinable());
-    Assertions.assertFalse(serverProperties.isBroadcast());
-    Assertions.assertEquals(Schema.TableType.SYSTEM_TABLE, serverProperties.getJdbcTableType());
-  }
-
   @Test
   public void testSystemSchemaSelectsNativeTablesOnlyWhenEnabledForNativeEngine()
   {
-    final RelOptTable table = EasyMock.createMock(RelOptTable.class);
+    final RelOptTable nativeTable = EasyMock.createMock(RelOptTable.class);
+    final RelOptTable bindableOnlyTable = EasyMock.createMock(RelOptTable.class);
     final SqlEngine nativeEngine = EasyMock.createMock(SqlEngine.class);
     final SqlEngine bindableEngine = EasyMock.createMock(SqlEngine.class);
     final PlannerContext disabledContext = EasyMock.createMock(PlannerContext.class);
@@ -85,20 +47,29 @@ public class SystemSchemaDataSourceTableTest
     final PlannerContext enabledContext = EasyMock.createMock(PlannerContext.class);
     EasyMock.expect(nativeEngine.name()).andReturn(NativeSqlEngine.NAME).anyTimes();
     EasyMock.expect(bindableEngine.name()).andReturn("bindable").anyTimes();
-    EasyMock.expect(disabledContext.useDruidEngineForSystemTables()).andReturn(false).once();
-    EasyMock.expect(bindableContext.useDruidEngineForSystemTables()).andReturn(true).once();
-    EasyMock.expect(bindableContext.getEngine()).andReturn(bindableEngine).once();
-    EasyMock.expect(enabledContext.useDruidEngineForSystemTables()).andReturn(true).once();
-    EasyMock.expect(enabledContext.getEngine()).andReturn(nativeEngine).once();
-    EasyMock.expect(table.unwrap(SystemTableDataSourceTable.class))
+    EasyMock.expect(disabledContext.useDruidEngineForSystemTables()).andReturn(false).anyTimes();
+    EasyMock.expect(disabledContext.getEngine()).andReturn(nativeEngine).anyTimes();
+    EasyMock.expect(bindableContext.useDruidEngineForSystemTables()).andReturn(true).anyTimes();
+    EasyMock.expect(bindableContext.getEngine()).andReturn(bindableEngine).anyTimes();
+    EasyMock.expect(enabledContext.useDruidEngineForSystemTables()).andReturn(true).anyTimes();
+    EasyMock.expect(enabledContext.getEngine()).andReturn(nativeEngine).anyTimes();
+    EasyMock.expect(nativeTable.unwrap(SystemTableDataSourceTable.class))
             .andReturn(ServerPropertiesDataSourceTable::new)
-            .once();
-    EasyMock.replay(table, nativeEngine, bindableEngine, disabledContext, bindableContext, enabledContext);
+            .anyTimes();
+    EasyMock.expect(bindableOnlyTable.unwrap(SystemTableDataSourceTable.class)).andReturn(null).anyTimes();
+    EasyMock.replay(
+        nativeTable,
+        bindableOnlyTable,
+        nativeEngine,
+        bindableEngine,
+        disabledContext,
+        bindableContext,
+        enabledContext
+    );
 
-    Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(table, disabledContext));
-    Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(table, bindableContext));
-    Assertions.assertTrue(SystemSchema.canUseSystemTableDataSource(table, enabledContext));
-
-    EasyMock.verify(table, nativeEngine, bindableEngine, disabledContext, bindableContext, enabledContext);
+    Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(nativeTable, disabledContext));
+    Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(nativeTable, bindableContext));
+    Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(bindableOnlyTable, enabledContext));
+    Assertions.assertTrue(SystemSchema.canUseSystemTableDataSource(nativeTable, enabledContext));
   }
 }

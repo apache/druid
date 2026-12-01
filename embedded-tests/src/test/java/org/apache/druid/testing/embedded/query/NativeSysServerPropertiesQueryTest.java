@@ -190,6 +190,10 @@ public class NativeSysServerPropertiesQueryTest extends EmbeddedClusterTestBase
   /**
    * An IN subquery on the same system table is planned as a join of two system-table leaves, each fanned out
    * separately. This is the query reported in review to return no rows.
+   * Every returned row must belong to the Broker, the only server that the subquery selects.
+   * The rows of all servers are gathered in no fixed order, so {@code LIMIT 5} alone may return only Broker rows even
+   * without the IN filter.
+   * The {@code DISTINCT} query reads every matching row, so it fails if the IN filter is dropped.
    */
   @ParameterizedTest(name = "plannerStrategy = {0}")
   @EnumSource(QueryContexts.PlannerStrategy.class)
@@ -197,7 +201,7 @@ public class NativeSysServerPropertiesQueryTest extends EmbeddedClusterTestBase
   {
     final String result = cluster.runSql(
         """
-        SELECT property
+        SELECT service_name
         FROM sys.server_properties
         WHERE server IN (SELECT server FROM sys.server_properties WHERE service_name = '%s')
         LIMIT 5
@@ -206,7 +210,22 @@ public class NativeSysServerPropertiesQueryTest extends EmbeddedClusterTestBase
         SERVICE_NAME
     );
 
-    Assertions.assertEquals(5, result.split("\n").length, result);
+    final String[] rows = result.split("\n");
+    Assertions.assertEquals(5, rows.length, result);
+    for (final String row : rows) {
+      Assertions.assertEquals(SERVICE_NAME, row, result);
+    }
+
+    final String distinctServices = cluster.runSql(
+        """
+        SELECT DISTINCT service_name
+        FROM sys.server_properties
+        WHERE server IN (SELECT server FROM sys.server_properties WHERE service_name = '%s')
+        """,
+        nativeQueryContext(plannerStrategy),
+        SERVICE_NAME
+    );
+    Assertions.assertEquals(SERVICE_NAME, distinctServices.strip());
   }
 
   /**

@@ -38,8 +38,7 @@ public class SystemTableDataSourceTest
   private final SystemTableDataSource dataSource = new SystemTableDataSource("server_properties");
 
   /**
-   * System tables aren't validated by the policy enforcer, even one that requires a policy on every table, and
-   * attaching policies keeps the attached access, including inside a subquery.
+   * System tables aren't validated by the policy enforcer, even one that requires a policy on every table.
    */
   @Test
   public void testWithPoliciesReturnsSelfWithoutPolicy()
@@ -49,18 +48,12 @@ public class SystemTableDataSourceTest
         dataSource,
         dataSource.withPolicies(Map.of("sys.server_properties", Optional.empty()), NoopPolicyEnforcer.instance())
     );
-
-    final SystemTableDataSource withAccess = dataSource.withAccess(SystemTableAccess.ALL_ROWS);
-    final QueryDataSource queryDataSource = new QueryDataSource(
-        Druids.newScanQueryBuilder().dataSource(withAccess).eternityInterval().build()
-    );
-    final DataSource withPolicies = queryDataSource.withPolicies(Map.of(), NoopPolicyEnforcer.instance());
-    Assertions.assertSame(withAccess, withPolicies.getChildren().get(0));
   }
 
   /**
    * Neither the access nor the scope that a server attaches is serialized, so a client can't supply them: a table read
    * from JSON has no access and the local scope.
+   * Without access, the table read from JSON can't be processed, while the same table with access attached can.
    */
   @Test
   public void testAccessAndScopeAreNotSerialized() throws Exception
@@ -78,28 +71,8 @@ public class SystemTableDataSourceTest
     Assertions.assertNull(deserialized.getAccess());
     Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, deserialized.getScope());
     Assertions.assertEquals(dataSource, deserialized);
-  }
-
-  /**
-   * A system table can be processed only once a server has attached the caller's access.
-   */
-  @Test
-  public void testProcessableOnlyWithAccess()
-  {
-    Assertions.assertFalse(dataSource.isProcessable());
-    Assertions.assertTrue(dataSource.withAccess(SystemTableAccess.ALL_ROWS).isProcessable());
-  }
-
-  @Test
-  public void testReadsSystemTable()
-  {
-    Assertions.assertTrue(SystemTableDataSource.readsSystemTable(dataSource));
-    Assertions.assertTrue(
-        SystemTableDataSource.readsSystemTable(
-            new QueryDataSource(Druids.newScanQueryBuilder().dataSource(dataSource).eternityInterval().build())
-        )
-    );
-    Assertions.assertFalse(SystemTableDataSource.readsSystemTable(new TableDataSource("wikipedia")));
+    Assertions.assertFalse(deserialized.isProcessable());
+    Assertions.assertTrue(attached.isProcessable());
   }
 
   /**

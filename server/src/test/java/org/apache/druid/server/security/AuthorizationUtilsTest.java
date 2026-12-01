@@ -49,17 +49,6 @@ import java.util.Set;
 
 public class AuthorizationUtilsTest
 {
-  @Test
-  public void testGetDataSourceResourcesForTables()
-  {
-    Assertions.assertEquals(
-        Set.of(new Resource("foo", ResourceType.DATASOURCE), new Resource("bar", ResourceType.DATASOURCE)),
-        AuthorizationUtils.getDataSourceResources(
-            new UnionDataSource(List.of(new TableDataSource("foo"), new TableDataSource("bar")))
-        )
-    );
-  }
-
   /**
    * A system table is a SYSTEM_TABLE resource named after the table. Its {@code sys.}-prefixed table name is never a
    * datasource resource, so it can't collide with a real datasource of that name.

@@ -97,39 +97,39 @@ public class DruidBindableTableScanRuleTest
     Assertions.assertFalse(rule.matches(call));
   }
 
+  /**
+   * The converted scan keeps the filter and the projection of the Bindable scan.
+   * An identity projection is dropped, so the filter is the root of the converted plan.
+   * Any other projection becomes a project node above the filter.
+   */
   @Test
-  public void testConvertPreservesFilter()
+  public void testConvertPreservesFilterAndProjection()
   {
     final RexNode filter = equalsLiteral(3, "some.property");
-    final Bindables.BindableTableScan bindableScan = createScan(
+    final Bindables.BindableTableScan identityScan = createScan(
         new SystemServerPropertiesTable(null, null, null, null, null, true),
         List.of(filter),
         identityProjects()
     );
 
-    final DruidFilter converted = Assertions.assertInstanceOf(DruidFilter.class, rule.convert(bindableScan));
-    Assertions.assertEquals(filter, converted.getCondition());
-    Assertions.assertInstanceOf(DruidTableScan.class, converted.getInput());
-  }
+    final DruidFilter convertedIdentity = Assertions.assertInstanceOf(DruidFilter.class, rule.convert(identityScan));
+    Assertions.assertEquals(filter, convertedIdentity.getCondition());
+    Assertions.assertInstanceOf(DruidTableScan.class, convertedIdentity.getInput());
 
-  @Test
-  public void testConvertPreservesFilterAndProjection()
-  {
-    final RexNode filter = equalsLiteral(3, "some.property");
-    final Bindables.BindableTableScan bindableScan = createScan(
+    final Bindables.BindableTableScan projectingScan = createScan(
         new SystemServerPropertiesTable(null, null, null, null, null, true),
         List.of(filter),
         List.of(3, 1)
     );
 
-    final DruidProject converted = Assertions.assertInstanceOf(DruidProject.class, rule.convert(bindableScan));
-    final DruidFilter convertedFilter = Assertions.assertInstanceOf(DruidFilter.class, converted.getInput());
+    final DruidProject convertedProjection = Assertions.assertInstanceOf(DruidProject.class, rule.convert(projectingScan));
+    final DruidFilter convertedFilter = Assertions.assertInstanceOf(DruidFilter.class, convertedProjection.getInput());
     Assertions.assertEquals(filter, convertedFilter.getCondition());
     Assertions.assertInstanceOf(DruidTableScan.class, convertedFilter.getInput());
-    Assertions.assertEquals(bindableScan.getRowType(), converted.getRowType());
+    Assertions.assertEquals(projectingScan.getRowType(), convertedProjection.getRowType());
     Assertions.assertEquals(
         List.of(3, 1),
-        converted.getProjects().stream().map(project -> ((RexInputRef) project).getIndex()).toList()
+        convertedProjection.getProjects().stream().map(project -> ((RexInputRef) project).getIndex()).toList()
     );
   }
 

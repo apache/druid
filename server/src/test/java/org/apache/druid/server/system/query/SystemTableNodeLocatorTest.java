@@ -30,48 +30,49 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
 public class SystemTableNodeLocatorTest
 {
   /**
-   * Every discovered node with one of the table's node roles serves the table.
+   * Every discovered node with one of the table's node roles serves the table, and each server is listed once.
+   * A Coordinator that is also the Overlord is discovered under both roles with the same host and port, so it's one
+   * node with both roles.
+   * The node roles are iterated in the table's order, so the nodes are listed in the order they are first discovered.
    */
   @Test
-  public void testLocatesEveryNodeOfTheTableRoles()
+  public void testMergesRolesOfNodesWithTheSameHostAndPort()
   {
-    final DiscoveryDruidNode first = node(8081);
-    final DiscoveryDruidNode second = node(8082);
-    final SystemTableNodeLocator locator = new SystemTableNodeLocator(discoveryProvider(List.of(first, second)));
+    final DiscoveryDruidNode coordinator = node(NodeRole.COORDINATOR, 8081);
+    final DiscoveryDruidNode coordinatorAsOverlord = node(NodeRole.OVERLORD, 8081);
+    final DiscoveryDruidNode overlord = node(NodeRole.OVERLORD, 8090);
+    final DruidNodeDiscoveryProvider provider = Mockito.mock(DruidNodeDiscoveryProvider.class);
+    final DruidNodeDiscovery coordinatorDiscovery = discovery(List.of(coordinator));
+    final DruidNodeDiscovery overlordDiscovery = discovery(List.of(coordinatorAsOverlord, overlord));
+    Mockito.when(provider.getForNodeRole(NodeRole.COORDINATOR)).thenReturn(coordinatorDiscovery);
+    Mockito.when(provider.getForNodeRole(NodeRole.OVERLORD)).thenReturn(overlordDiscovery);
+    final SystemTableNodeLocator locator = new SystemTableNodeLocator(provider);
     final SystemTableDescriptor descriptor = Mockito.mock(SystemTableDescriptor.class);
-    Mockito.when(descriptor.getNodeRoles()).thenReturn(Set.of(NodeRole.OVERLORD));
+    final Set<NodeRole> tableRoles = new LinkedHashSet<>(List.of(NodeRole.COORDINATOR, NodeRole.OVERLORD));
+    Mockito.when(descriptor.getNodeRoles()).thenReturn(tableRoles);
 
     final List<SystemTableNode> nodes = locator.locate(descriptor);
 
-    Assertions.assertEquals(List.of(first, second), nodes.stream().map(SystemTableNode::getDiscoveryNode).toList());
+    Assertions.assertEquals(
+        List.of(coordinator, overlord),
+        nodes.stream().map(SystemTableNode::getDiscoveryNode).toList()
+    );
+    Assertions.assertEquals(List.of(NodeRole.COORDINATOR, NodeRole.OVERLORD), List.copyOf(nodes.get(0).getNodeRoles()));
+    Assertions.assertEquals(List.of(NodeRole.OVERLORD), List.copyOf(nodes.get(1).getNodeRoles()));
   }
 
-  private static DruidNodeDiscoveryProvider discoveryProvider(final List<DiscoveryDruidNode> nodes)
-  {
-    return discoveryProvider(NodeRole.OVERLORD, nodes);
-  }
-
-  private static DruidNodeDiscoveryProvider discoveryProvider(
-      final NodeRole nodeRole,
-      final List<DiscoveryDruidNode> nodes
-  )
+  private static DruidNodeDiscovery discovery(final List<DiscoveryDruidNode> nodes)
   {
     final DruidNodeDiscovery discovery = Mockito.mock(DruidNodeDiscovery.class);
     Mockito.when(discovery.getAllNodes()).thenReturn(nodes);
-    final DruidNodeDiscoveryProvider provider = Mockito.mock(DruidNodeDiscoveryProvider.class);
-    Mockito.when(provider.getForNodeRole(nodeRole)).thenReturn(discovery);
-    return provider;
-  }
-
-  private static DiscoveryDruidNode node(final int port)
-  {
-    return node(NodeRole.OVERLORD, port);
+    return discovery;
   }
 
   private static DiscoveryDruidNode node(final NodeRole nodeRole, final int port)
@@ -82,5 +83,4 @@ public class SystemTableNodeLocatorTest
         Collections.emptyMap()
     );
   }
-
 }

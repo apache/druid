@@ -25,6 +25,7 @@ import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.StatusResponseHandler;
 import org.apache.druid.java.util.http.client.response.StatusResponseHolder;
+import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.SystemTableDataSource;
@@ -46,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import javax.ws.rs.core.MediaType;
 
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Verifies that, without {@code druid.query.enableDruidEngineForSystemTables}, servers don't serve system-table
@@ -96,11 +98,20 @@ public class DruidEngineForSystemTablesDisabledTest extends EmbeddedClusterTestB
 
   /**
    * The Router doesn't answer system-table queries itself: it forwards them to the Broker, which rejects them.
+   * The Router would reject the query with the same response if it ran the query itself.
+   * So the test also waits for the Broker to emit the {@code query/time} metric of the query, which proves the Broker
+   * served it.
    */
   @Test
   public void testRouterForwardsSystemTableQuery()
   {
-    assertSystemTableQueryRejected(router);
+    final String queryId = "router-forwarded-" + UUID.randomUUID();
+    assertSystemTableQueryRejected(postSystemTableQuery(router, queryId));
+    broker.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName("query/time")
+                      .hasDimension(DruidMetrics.ID, queryId)
+                      .hasDimension(DruidMetrics.SUCCESS, "false")
+    );
   }
 
   /**
@@ -115,7 +126,11 @@ public class DruidEngineForSystemTablesDisabledTest extends EmbeddedClusterTestB
 
   private void assertSystemTableQueryRejected(final EmbeddedDruidServer<?> server)
   {
-    final StatusResponseHolder response = postSystemTableQuery(server);
+    assertSystemTableQueryRejected(postSystemTableQuery(server));
+  }
+
+  private static void assertSystemTableQueryRejected(final StatusResponseHolder response)
+  {
     Assertions.assertEquals(HttpResponseStatus.NOT_IMPLEMENTED, response.getStatus(), response.getContent());
     Assertions.assertTrue(
         response.getContent().contains(SystemTableModule.ENABLE_DRUID_ENGINE_FOR_SYSTEM_TABLES_PROPERTY),
@@ -125,9 +140,15 @@ public class DruidEngineForSystemTablesDisabledTest extends EmbeddedClusterTestB
 
   private static StatusResponseHolder postSystemTableQuery(final EmbeddedDruidServer<?> server)
   {
+    return postSystemTableQuery(server, UUID.randomUUID().toString());
+  }
+
+  private static StatusResponseHolder postSystemTableQuery(final EmbeddedDruidServer<?> server, final String queryId)
+  {
     final ScanQuery query = Druids.newScanQueryBuilder()
                                   .dataSource(new SystemTableDataSource("server_properties"))
                                   .eternityInterval()
+                                  .context(QueryContext.ofMap(QueryContextParameters.QUERY_ID, queryId))
                                   .build();
     try {
       final Request request = new Request(HttpMethod.POST, URIs.toURL(getServerUrl(server) + "/druid/v2/"))

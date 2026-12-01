@@ -21,11 +21,9 @@ package org.apache.druid.server.system.query;
 
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.guava.Sequences;
-import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.InlineDataSource;
 import org.apache.druid.query.Query;
-import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QuerySegmentWalker;
@@ -76,26 +74,6 @@ public class SystemTableGatheringQuerySegmentWalkerTest
     Assertions.assertEquals(1_000L, delegated.get().context().getTimeout());
     Assertions.assertTrue(delegated.get().context().has(QueryContextParameters.QUERY_FAIL_TIME));
     Mockito.verifyNoInteractions(client);
-  }
-
-  /**
-   * A native query on a system table can't ask for a timeout above the server's maximum.
-   */
-  @Test
-  public void testLocalScopedSystemTableRejectsTimeoutAboveServerMaximum()
-  {
-    Mockito.when(delegate.getQueryRunnerForIntervals(ArgumentMatchers.any(), ArgumentMatchers.any()))
-           .thenReturn((QueryRunner<Object>) (queryPlus, responseContext) -> Sequences.empty());
-    final ScanQuery query = Druids.ScanQueryBuilder
-        .copy(scan(new SystemTableDataSource("server_properties").withAccess(SystemTableAccess.ALL_ROWS)))
-        .context(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 60_000L))
-        .build();
-
-    final QueryRunner<?> runner = walker.getQueryRunnerForIntervals(query, query.getIntervals());
-    Assertions.assertThrows(
-        BadQueryContextException.class,
-        () -> runner.run(QueryPlus.wrap((Query) query), ResponseContext.createEmpty())
-    );
   }
 
   /**

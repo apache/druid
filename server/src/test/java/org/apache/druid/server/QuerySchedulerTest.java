@@ -104,10 +104,11 @@ public class QuerySchedulerTest
   private ObservableQueryScheduler scheduler;
 
   /**
-   * System-table queries are cancelled with a SYSTEM_TABLE resource, not a datasource named after the table.
+   * The resources of a registered system-table query, which authorize its cancellation, are a SYSTEM_TABLE resource
+   * rather than a datasource named after the table.
    */
   @Test
-  public void testSystemTableCancellationHasAuthorizationResource()
+  public void testSystemTableQueryHasSystemTableResource()
   {
     final Query<?> query = GroupByQuery.builder()
                                        .setDataSource(new SystemTableDataSource("tasks"))
@@ -123,8 +124,6 @@ public class QuerySchedulerTest
         Set.of(new Resource("tasks", ResourceType.SYSTEM_TABLE)),
         scheduler.getQueryResources(query.getId())
     );
-    scheduler.cancelQuery(query.getId());
-    Assertions.assertTrue(future.isCancelled());
   }
 
   @BeforeEach

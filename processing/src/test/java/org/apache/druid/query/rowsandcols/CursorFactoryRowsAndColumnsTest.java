@@ -41,28 +41,22 @@ public class CursorFactoryRowsAndColumnsTest extends RowsAndColumnsTestBase
       CursorFactoryRowsAndColumnsTest::buildFrame;
 
   /**
-   * Exceeding a single frame's capacity must fail instead of returning a truncated row count.
+   * Rows that fit in a single frame of the bounded allocator are all retained with their original values.
+   * Exceeding the frame's capacity must fail instead of returning a truncated row count.
    */
   @Test
-  public void testMaterializationFailsWhenFrameIsFull()
+  public void testMaterializationFailsOnlyWhenFrameIsFull()
   {
-    final CursorFactoryRowsAndColumns rows = smallMaterializer(32);
+    final CursorFactoryRowsAndColumns fittingRows = smallMaterializer(2);
+    Assertions.assertEquals(2, fittingRows.numRows());
+    Assertions.assertEquals("x".repeat(512), fittingRows.findColumn("value").toAccessor().getObject(1));
+
+    final CursorFactoryRowsAndColumns overflowingRows = smallMaterializer(32);
     final ResourceLimitExceededException exception = Assertions.assertThrows(
         ResourceLimitExceededException.class,
-        rows::numRows
+        overflowingRows::numRows
     );
     Assertions.assertTrue(exception.getMessage().contains("4,096"));
-  }
-
-  /**
-   * Rows that fit in the same bounded allocator are all retained with their original values.
-   */
-  @Test
-  public void testMaterializationWithinFrameCapacity()
-  {
-    final CursorFactoryRowsAndColumns rows = smallMaterializer(2);
-    Assertions.assertEquals(2, rows.numRows());
-    Assertions.assertEquals("x".repeat(512), rows.findColumn("value").toAccessor().getObject(1));
   }
 
   private static CursorFactoryRowsAndColumns smallMaterializer(final int numRows)

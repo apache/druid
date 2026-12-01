@@ -285,21 +285,79 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
   }
 
   /**
-   * The Router answers native system-table queries with its own rows. A Router-local system table query reports the
-   * length of its reserialized body, not the original request body.
-   * It also keeps the caller's identity and isn't marked as authorized, so the Router's local
-   * {@code QueryResource} authorizes the caller as any other node would.
+   * The Router answers native system-table queries with its own rows.
+   * A Router-local system table query reports the length of its reserialized body, not the original request body.
+   * The original body is padded with whitespace, so the two lengths differ.
    */
   @Test
   public void testLocalSystemTableQueryUsesReserializedBodyLength() throws Exception
   {
-    final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
+    final byte[] originalBody = paddedSystemTableQueryBody();
+    final HttpServletRequest request = systemTableQueryRequest(originalBody);
+    Mockito.when(request.getContentLength()).thenReturn(originalBody.length);
+    Mockito.when(request.getContentLengthLong()).thenReturn((long) originalBody.length);
+    Mockito.when(request.getHeader(HttpHeader.CONTENT_LENGTH.asString()))
+           .thenReturn(String.valueOf(originalBody.length));
+
+    final HttpServletRequest reserializedRequest = serviceLocalSystemTableQuery(request);
+
+    final byte[] reserializedBody = IOUtils.toByteArray(reserializedRequest.getInputStream());
+    Assertions.assertNotEquals(originalBody.length, reserializedBody.length);
+    Assertions.assertEquals(reserializedBody.length, reserializedRequest.getContentLength());
+    Assertions.assertEquals(reserializedBody.length, reserializedRequest.getContentLengthLong());
+    Assertions.assertEquals(
+        String.valueOf(reserializedBody.length),
+        reserializedRequest.getHeader(HttpHeader.CONTENT_LENGTH.asString())
+    );
+    Assertions.assertEquals(
+        Collections.singletonList(String.valueOf(reserializedBody.length)),
+        Collections.list(reserializedRequest.getHeaders(HttpHeader.CONTENT_LENGTH.asString()))
+    );
+    Assertions.assertEquals(
+        reserializedBody.length,
+        reserializedRequest.getIntHeader(HttpHeader.CONTENT_LENGTH.asString())
+    );
+  }
+
+  /**
+   * A Router-local system table query keeps the caller's identity and isn't marked as authorized, so the Router's
+   * local {@code QueryResource} authorizes the caller as any other node would.
+   */
+  @Test
+  public void testLocalSystemTableQueryKeepsCallerIdentityAndIsNotMarkedAuthorized() throws Exception
+  {
+    final HttpServletRequest request = systemTableQueryRequest(paddedSystemTableQueryBody());
+    final AuthenticationResult caller = new AuthenticationResult("caller", "basic", "basic", null);
+    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT)).thenReturn(caller);
+
+    final HttpServletRequest localRequest = serviceLocalSystemTableQuery(request);
+
+    Assertions.assertSame(caller, localRequest.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT));
+    // The request is a mock, so getAttribute returns the stub even after a setAttribute: verify no call replaces it.
+    Mockito.verify(request, Mockito.never())
+           .setAttribute(Mockito.eq(AuthConfig.DRUID_AUTHENTICATION_RESULT), Mockito.any());
+    Mockito.verify(request, Mockito.never())
+           .setAttribute(Mockito.eq(AuthConfig.DRUID_AUTHORIZATION_CHECKED), Mockito.any());
+  }
+
+  /**
+   * Returns a native Scan on {@code sys.server_properties}, padded with whitespace.
+   */
+  private static byte[] paddedSystemTableQueryBody() throws IOException
+  {
     final Query<?> query = Druids.newScanQueryBuilder()
                                   .dataSource(new SystemTableDataSource("server_properties"))
                                   .eternityInterval()
                                   .build();
-    final byte[] originalBody = StringUtils.toUtf8("  " + objectMapper.writeValueAsString(query) + "  ");
-    final ByteArrayInputStream input = new ByteArrayInputStream(originalBody);
+    return StringUtils.toUtf8("  " + TestHelper.makeJsonMapper().writeValueAsString(query) + "  ");
+  }
+
+  /**
+   * Returns a mocked POST to {@code /druid/v2} with the given JSON body, authenticated as {@code caller}.
+   */
+  private static HttpServletRequest systemTableQueryRequest(final byte[] body) throws IOException
+  {
+    final ByteArrayInputStream input = new ByteArrayInputStream(body);
     final ServletInputStream requestInputStream = new ServletInputStream()
     {
       @Override
@@ -326,7 +384,23 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
         return input.read();
       }
     };
+    final HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+    Mockito.when(request.getContentType()).thenReturn(MediaType.APPLICATION_JSON);
+    Mockito.when(request.getRequestURI()).thenReturn("/druid/v2");
+    Mockito.when(request.getMethod()).thenReturn("POST");
+    Mockito.when(request.getInputStream()).thenReturn(requestInputStream);
+    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
+           .thenReturn(new AuthenticationResult("caller", "basic", "basic", null));
+    return request;
+  }
 
+  /**
+   * Services the request with a Router that runs native system-table queries itself, and returns the request that the
+   * Router passed to its local query resource.
+   */
+  private static HttpServletRequest serviceLocalSystemTableQuery(final HttpServletRequest request) throws Exception
+  {
+    final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
     final AsyncQueryForwardingServlet servlet = new AsyncQueryForwardingServlet(
         new MapQueryToolChestWarehouse(ImmutableMap.of()),
         objectMapper,
@@ -343,45 +417,13 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
     );
     final GuiceContainer localQueryContainer = Mockito.mock(GuiceContainer.class);
     servlet.setLocalQueryContainer(localQueryContainer);
-
-    final HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
     final HttpServletResponse response = Mockito.mock(HttpServletResponse.class);
-    Mockito.when(request.getContentType()).thenReturn(MediaType.APPLICATION_JSON);
-    Mockito.when(request.getRequestURI()).thenReturn("/druid/v2");
-    Mockito.when(request.getMethod()).thenReturn("POST");
-    Mockito.when(request.getInputStream()).thenReturn(requestInputStream);
-    Mockito.when(request.getContentLength()).thenReturn(originalBody.length);
-    Mockito.when(request.getContentLengthLong()).thenReturn((long) originalBody.length);
-    Mockito.when(request.getHeader(HttpHeader.CONTENT_LENGTH.asString()))
-           .thenReturn(String.valueOf(originalBody.length));
-    final AuthenticationResult caller = new AuthenticationResult("caller", "basic", "basic", null);
-    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT)).thenReturn(caller);
 
     servlet.service(request, response);
 
     final ArgumentCaptor<HttpServletRequest> localRequest = ArgumentCaptor.forClass(HttpServletRequest.class);
     Mockito.verify(localQueryContainer).service(localRequest.capture(), Mockito.same(response));
-    final HttpServletRequest reserializedRequest = localRequest.getValue();
-    final byte[] reserializedBody = IOUtils.toByteArray(reserializedRequest.getInputStream());
-    Assertions.assertNotEquals(originalBody.length, reserializedBody.length);
-    Assertions.assertEquals(reserializedBody.length, reserializedRequest.getContentLength());
-    Assertions.assertEquals(reserializedBody.length, reserializedRequest.getContentLengthLong());
-    Assertions.assertEquals(
-        String.valueOf(reserializedBody.length),
-        reserializedRequest.getHeader(HttpHeader.CONTENT_LENGTH.asString())
-    );
-    Assertions.assertEquals(
-        Collections.singletonList(String.valueOf(reserializedBody.length)),
-        Collections.list(reserializedRequest.getHeaders(HttpHeader.CONTENT_LENGTH.asString()))
-    );
-    Assertions.assertEquals(
-        reserializedBody.length,
-        reserializedRequest.getIntHeader(HttpHeader.CONTENT_LENGTH.asString())
-    );
-
-    Assertions.assertSame(caller, reserializedRequest.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT));
-    Mockito.verify(request, Mockito.never())
-           .setAttribute(Mockito.eq(AuthConfig.DRUID_AUTHORIZATION_CHECKED), Mockito.any());
+    return localRequest.getValue();
   }
 
   /**

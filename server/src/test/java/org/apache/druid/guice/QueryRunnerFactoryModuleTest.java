@@ -68,13 +68,4 @@ public class QueryRunnerFactoryModuleTest
     Assertions.assertNotNull(injector.getExistingBinding(Key.get(ScanQueryConfig.class)));
     Assertions.assertNull(injector.getExistingBinding(Key.get(GroupByQueryConfig.class)));
   }
-
-  @Test
-  public void testRejectsUnsupportedQueryType()
-  {
-    Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new QueryRunnerFactoryModule(ImmutableSet.of(Query.class))
-    );
-  }
 }

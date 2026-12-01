@@ -22,6 +22,8 @@ package org.apache.druid.server.system.query;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.query.QueryUnsupportedException;
+import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.server.QueryLifecycle;
 import org.apache.druid.server.QueryLifecycleFactory;
 import org.apache.druid.server.QueryResourceQueryResultPusherFactory;
@@ -101,14 +103,14 @@ public class SystemTableQueryResourceTest
   }
 
   /**
-   * A direct local system-table Scan is admitted to normal authentication, authorization, and execution.
+   * Negative control for the rejection tests: a Scan on a system table isn't rejected, and reaches
+   * {@link QueryLifecycle#initialize}.
+   * The rest of the request is mocked, so this test doesn't check authorization or execution.
    */
   @Test
-  public void testAcceptsDirectSystemTableScanQuery() throws IOException
+  public void testSystemTableScanQueryIsNotRejected() throws IOException
   {
     final QueryLifecycle queryLifecycle = Mockito.mock(QueryLifecycle.class);
-    final QueryResourceQueryResultPusherFactory.QueryResourceQueryResultPusher resultPusher =
-        Mockito.mock(QueryResourceQueryResultPusherFactory.QueryResourceQueryResultPusher.class);
     Mockito.when(queryLifecycleFactory.factorize()).thenReturn(queryLifecycle);
     Mockito.when(queryLifecycle.threadName(ArgumentMatchers.anyString())).thenReturn("system-table-query-test");
     Mockito.when(queryLifecycle.authorize(request)).thenReturn(AuthorizationResult.ALLOW_NO_RESTRICTION);
@@ -117,13 +119,15 @@ public class SystemTableQueryResourceTest
         Mockito.eq(request),
         Mockito.eq(queryLifecycle),
         ArgumentMatchers.any()
-    )).thenReturn(resultPusher);
-    Mockito.when(resultPusher.push()).thenReturn(Response.ok().build());
+    )).thenReturn(Mockito.mock(QueryResourceQueryResultPusherFactory.QueryResourceQueryResultPusher.class));
 
-    final Response response = post(systemTableScanContext(""));
+    post(systemTableScanContext(""));
 
-    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
-    Mockito.verify(queryLifecycle).initialize(ArgumentMatchers.any());
+    Mockito.verify(queryLifecycle).initialize(
+        ArgumentMatchers.argThat(
+            query -> query instanceof ScanQuery && query.getDataSource() instanceof SystemTableDataSource
+        )
+    );
   }
 
   private void assertRejected(final String queryJson) throws IOException

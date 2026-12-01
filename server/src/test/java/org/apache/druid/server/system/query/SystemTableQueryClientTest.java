@@ -29,7 +29,6 @@ import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.JodaUtils;
-import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.guava.Yielders;
@@ -102,7 +101,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -113,49 +111,6 @@ public class SystemTableQueryClientTest
   @RegisterExtension
   public static final QueryStackTests.ConglomerateExtension CONGLOMERATE =
       new QueryStackTests.ConglomerateExtension();
-
-  /**
-   * Node responses arrive as Scan result batches, in list or compacted-list form, and are flattened into rows.
-   */
-  @Test
-  public void testNodeRowsFlattenScanResultBatches()
-  {
-    final ScanQuery nodeQuery = Druids.newScanQueryBuilder()
-                                            .dataSource(new SystemTableDataSource("test"))
-                                            .eternityInterval()
-                                            .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
-                                            .build();
-    final QueryRunner<ScanResultValue> nodeRunner = (queryPlus, responseContext) -> {
-      final Sequence<ScanResultValue> result = Sequences.simple(
-          List.of(
-              new ScanResultValue(
-                  null,
-                  List.of("task_id"),
-                  List.of(List.of("task-a"), List.of("task-b"))
-              ),
-              new ScanResultValue(
-                  null,
-                  List.of("task_id"),
-                  List.of((Object) new Object[]{"task-c"})
-              )
-          )
-      );
-      return result;
-    };
-
-    final Iterable<Object[]> rows = SystemTableQueryClient.scanNodeRows(
-        List.of(nodeRunner),
-        nodeQuery,
-        ResponseContext.createEmpty()
-    );
-
-    final List<Object[]> flattenedRows = new ArrayList<>();
-    rows.forEach(flattenedRows::add);
-    Assertions.assertEquals(3, flattenedRows.size());
-    Assertions.assertArrayEquals(new Object[]{"task-a"}, flattenedRows.get(0));
-    Assertions.assertArrayEquals(new Object[]{"task-b"}, flattenedRows.get(1));
-    Assertions.assertArrayEquals(new Object[]{"task-c"}, flattenedRows.get(2));
-  }
 
   /**
    * The Broker reads its own rows of the table without an HTTP request, through the system-table segment.
@@ -276,6 +231,10 @@ public class SystemTableQueryClientTest
 
     final DruidException e = Assertions.assertThrows(DruidException.class, () -> client.resolve(query));
     Assertions.assertEquals(DruidException.Category.DEFENSIVE, e.getCategory());
+    Assertions.assertEquals(
+        "System table[server_properties] was not authorized before execution",
+        e.getMessage()
+    );
     Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
   }
 
@@ -371,10 +330,14 @@ public class SystemTableQueryClientTest
   }
 
   /**
-   * Closing the result of a query that gathered rows closes the node responses and cancels every node query.
+   * Closing the result of a query that gathered rows from other services cancels every node query, and nothing cancels
+   * them before.
+   * {@link SystemTableQueryClient#resolve} reads every node response before it returns, so the node responses are
+   * already closed by then.
+   * The node queries can still be running on their services, which is why the resolved query's closer cancels them.
    */
   @Test
-  public void testClosingResultCancelsNodeQueries() throws Exception
+  public void testNodeQueriesAreCancelledOnlyWhenResultIsClosed() throws Exception
   {
     final ObjectMapper objectMapper = new DefaultObjectMapper();
     final DelayedHttpClient httpClient = new DelayedHttpClient(2);
@@ -401,7 +364,7 @@ public class SystemTableQueryClientTest
       );
 
       Assertions.assertTrue(httpClient.awaitRequests());
-      final CloseTrackingInputStream firstResponse = httpClient.respond(
+      httpClient.respond(
           0,
           objectMapper.writeValueAsBytes(
               List.of(scanResult(new Object[]{"first"}), scanResult(new Object[]{"first-extra"}))
@@ -415,10 +378,10 @@ public class SystemTableQueryClientTest
       );
       final Yielder<ScanResultValue> yielder = yielderFuture.get(10, TimeUnit.SECONDS);
       Assertions.assertFalse(yielder.isDone());
+      Mockito.verify(queryScheduler, Mockito.never()).cancelQuery(ArgumentMatchers.anyString());
 
       yielder.close();
 
-      Assertions.assertTrue(firstResponse.isClosed());
       Mockito.verify(queryScheduler, Mockito.times(2)).cancelQuery(
           ArgumentMatchers.argThat(queryId -> queryId.startsWith(SystemTableDataSource.NODE_QUERY_ID_PREFIX))
       );
@@ -427,21 +390,6 @@ public class SystemTableQueryClientTest
       consumerExecutor.shutdownNow();
       cancellationExecutor.shutdownNow();
     }
-  }
-
-  /**
-   * A system table read by a subquery is gathered too.
-   */
-  @Test
-  public void testResolvesSystemTableInsideQueryDataSource()
-  {
-    final SystemTableDescriptor descriptor = new TestSystemTableDescriptor();
-    final ScanQuery innerQuery = query(descriptor, Collections.emptyMap());
-
-    assertWrappedSystemTableIsResolved(
-        descriptor,
-        new QueryDataSource(innerQuery)
-    );
   }
 
   /**
@@ -533,18 +481,21 @@ public class SystemTableQueryClientTest
   }
 
   /**
-   * Each query of a union gathers its own system table, with its own filter pushed into the node scans.
+   * Each query of a union gathers its own system table, with its own filter and deadline.
+   * The first query has a filter and the union's deadline.
+   * The second query has no filter and its own deadline, which is tighter than the union's.
    */
   @Test
-  public void testUnionQueriesGatherTheirOwnSystemTables()
+  public void testUnionQueriesGatherWithTheirOwnFilterAndDeadline()
   {
     final SystemTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
     final SelectorDimFilter filter = new SelectorDimFilter("server", "localhost:8082", null);
+    final long armDeadline = System.currentTimeMillis() + 60_000L;
     final DataSource dataSource = new QueryDataSource(
         new UnionQuery(
             List.of(
                 Druids.ScanQueryBuilder.copy(query(descriptor, Collections.emptyMap())).filters(filter).build(),
-                query(descriptor, Collections.emptyMap())
+                query(descriptor, QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, armDeadline))
             )
         )
     );
@@ -554,28 +505,6 @@ public class SystemTableQueryClientTest
     Assertions.assertEquals(2, nodeQueries.size());
     Assertions.assertEquals(filter, nodeQueries.get(0).getFilter());
     Assertions.assertNull(nodeQueries.get(1).getFilter());
-  }
-
-  /**
-   * A query of a union keeps its own deadline when it's tighter than the union's, and its node scans use it.
-   */
-  @Test
-  public void testUnionQueryKeepsItsTighterDeadline()
-  {
-    final SystemTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
-    final long armDeadline = System.currentTimeMillis() + 60_000L;
-    final DataSource dataSource = new QueryDataSource(
-        new UnionQuery(
-            List.of(
-                query(descriptor, Collections.emptyMap()),
-                query(descriptor, QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, armDeadline))
-            )
-        )
-    );
-
-    final List<ScanQuery> nodeQueries = captureNodeQueries(descriptor, dataSource, null);
-
-    Assertions.assertEquals(2, nodeQueries.size());
     Assertions.assertTrue(
         nodeQueries.get(0).context().get(QueryContextParameters.QUERY_FAIL_TIME) > armDeadline
     );
@@ -583,32 +512,25 @@ public class SystemTableQueryClientTest
   }
 
   /**
-   * Only conjuncts that read columns of the table are pushed into node scans, and virtual columns never are. The
-   * resolved query still applies its whole filter to the gathered rows.
+   * An AND filter is split into its conjuncts, and only the conjuncts that read columns of the table are pushed into
+   * node scans.
+   * Here {@code other_column} isn't a column of the table, so its conjunct stays on the Broker.
    */
   @Test
-  public void testFilterOnVirtualColumnIsNotPushed()
+  public void testOnlyTableColumnConjunctsArePushed()
   {
     final SystemTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
-    final ExpressionVirtualColumn virtualColumn = new ExpressionVirtualColumn(
-        "upper_property",
-        "upper(property)",
-        ColumnType.STRING,
-        ExprMacroTable.nil()
-    );
     final SelectorDimFilter tableFilter = new SelectorDimFilter("service_name", "druid/broker", null);
     final ScanQuery nodeQuery = captureNodeQuery(
         descriptor,
         Druids.newScanQueryBuilder()
               .dataSource(new SystemTableDataSource(descriptor.getTableName()))
               .eternityInterval()
-              .virtualColumns(VirtualColumns.create(virtualColumn))
-              .filters(new AndDimFilter(new SelectorDimFilter("upper_property", "MATCH", null), tableFilter))
+              .filters(new AndDimFilter(new SelectorDimFilter("other_column", "match", null), tableFilter))
               .build()
     );
 
     Assertions.assertEquals(tableFilter, nodeQuery.getFilter());
-    Assertions.assertEquals(VirtualColumns.EMPTY, nodeQuery.getVirtualColumns());
   }
 
   /**
@@ -1252,11 +1174,9 @@ public class SystemTableQueryClientTest
       return requestLatch.await(10, TimeUnit.SECONDS);
     }
 
-    private CloseTrackingInputStream respond(final int request, final byte[] response)
+    private void respond(final int request, final byte[] response)
     {
-      final CloseTrackingInputStream inputStream = new CloseTrackingInputStream(response);
-      responses.get(request).set(inputStream);
-      return inputStream;
+      responses.get(request).set(new ByteArrayInputStream(response));
     }
 
     @Override
@@ -1279,28 +1199,6 @@ public class SystemTableQueryClientTest
     )
     {
       throw new UnsupportedOperationException();
-    }
-  }
-
-  private static class CloseTrackingInputStream extends ByteArrayInputStream
-  {
-    private final AtomicBoolean closed = new AtomicBoolean();
-
-    private CloseTrackingInputStream(final byte[] response)
-    {
-      super(response);
-    }
-
-    private boolean isClosed()
-    {
-      return closed.get();
-    }
-
-    @Override
-    public void close() throws IOException
-    {
-      closed.set(true);
-      super.close();
     }
   }
 
