@@ -392,6 +392,7 @@ These properties specify the JDBC connection and other configuration around the 
 |`druid.metadata.storage.tables.supervisors`|Used by the indexing service to store supervisor configurations.|`druid_supervisors`|
 |`druid.metadata.storage.tables.audit`|The table to use for audit history of configuration changes, such as Coordinator rules.|`druid_audit`|
 |`druid.metadata.storage.tables.useShortIndexNames`|Whether to use SHA-based unique index names to ensure all indices are created.|`false`|
+|`druid.metadata.storage.tables.migrateSegmentsUsedIndex`|Whether to migrate the indices of an existing segments table on Coordinator and Overlord startup, by creating the covering index `IDX_<table>_USED_USLU_DATASOURCE` and dropping the redundant index `IDX_<table>_USED`. Creating this index on a large segments table can be slow and may block other queries on the table. When this is `false`, an existing segments table keeps its current indices and you can create the covering index manually. Newly created segments tables always get the covering index.|`false`|
 
 ### Deep storage
 

@@ -670,6 +670,15 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
         "IDX_%S_DATASOURCE_UPGRADED_FROM_SEGMENT_ID",
         List.of("dataSource", "upgraded_from_segment_id")
     );
+
+    if (!tablesConfigSupplier.get().isMigrateSegmentsUsedIndex()) {
+      log.info(
+          "Skipping migration of used segments index on table[%s] as 'migrateSegmentsUsedIndex' is disabled.",
+          tableName
+      );
+      return;
+    }
+
     // Migration for existing tables: covering index backing the used-segment ID
     // scan on every cache sync (see createSegmentTable).
     createIndex(
