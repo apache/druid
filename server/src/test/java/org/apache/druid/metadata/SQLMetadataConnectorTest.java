@@ -465,7 +465,9 @@ public class SQLMetadataConnectorTest
     final String segmentsTable = tablesConfig.getSegmentsTable();
 
     createSegmentsTableWithLegacyUsedIndex(segmentsTable);
-    connector.alterSegmentTable();
+
+    // Run the full startup path for an existing segments table
+    connector.createSegmentTable();
 
     assertIndicesPresentOnTable(
         segmentsTable,
@@ -494,7 +496,9 @@ public class SQLMetadataConnectorTest
     final String segmentsTable = tablesConfig.getSegmentsTable();
 
     createSegmentsTableWithLegacyUsedIndex(segmentsTable);
-    connector.alterSegmentTable();
+
+    // Run the full startup path for an existing segments table
+    connector.createSegmentTable();
 
     assertIndicesPresentOnTable(
         segmentsTable,

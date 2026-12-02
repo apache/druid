@@ -239,13 +239,17 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
   /**
    * Creates the given table and indexes if the table doesn't already exist.
+   *
+   * @return true if the table was created by this call, false if it already
+   * existed or could not be created.
    */
-  public void createTable(final String tableName, final Iterable<String> sql)
+  public boolean createTable(final String tableName, final Iterable<String> sql)
   {
     try {
-      retryWithHandle(handle -> {
+      return retryWithHandle(handle -> {
         if (tableExists(handle, tableName)) {
           log.info("Table[%s] already exists", tableName);
+          return false;
         } else {
           log.info("Creating table[%s]", tableName);
           final Batch batch = handle.createBatch();
@@ -253,12 +257,13 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
             batch.add(s);
           }
           batch.execute();
+          return true;
         }
-        return null;
       });
     }
     catch (Exception e) {
       log.warn(e, "Exception creating table");
+      return false;
     }
   }
 
@@ -380,7 +385,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
     createStatementBuilder.append("PRIMARY KEY (id)\n)");
 
-    createTable(
+    final boolean isNewTable = createTable(
         tableName,
         ImmutableList.of(
             StringUtils.format(
@@ -406,11 +411,15 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     // engines like InnoDB that append the primary key to secondary indexes).
     // Its leading 'used' column also serves plain 'WHERE used = ?' lookups, so a
     // separate IDX_%S_USED index is not created.
-    createIndex(
-        tableName,
-        "IDX_%S_USED_USLU_DATASOURCE",
-        List.of("used", "used_status_last_updated", "dataSource", "id")
-    );
+    // On an existing table, this index is created only by alterSegmentTable()
+    // if migrateSegmentsUsedIndex is enabled.
+    if (isNewTable) {
+      createIndex(
+          tableName,
+          "IDX_%S_USED_USLU_DATASOURCE",
+          List.of("used", "used_status_last_updated", "dataSource", "id")
+      );
+    }
   }
 
   private void createUpgradeSegmentsTable(final String tableName)
