@@ -21,15 +21,14 @@ package org.apache.druid.server.system.table;
 
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
-import org.apache.druid.client.DruidServerConfig;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.filter.SelectorFilter;
 import org.apache.druid.server.DruidNode;
+import org.apache.druid.server.security.SensitiveProperties;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -52,20 +51,20 @@ public class ServerPropertiesTableDataProvider implements SystemTableDataProvide
   private final DruidNode selfNode;
   private final Set<NodeRole> selfNodeRoles;
   private final Properties properties;
-  private final DruidServerConfig druidServerConfig;
+  private final SensitiveProperties sensitiveProperties;
 
   @Inject
   public ServerPropertiesTableDataProvider(
       @Self final DruidNode selfNode,
       @Self final Set<NodeRole> selfNodeRoles,
       final Properties properties,
-      final DruidServerConfig druidServerConfig
+      final SensitiveProperties sensitiveProperties
   )
   {
     this.selfNode = selfNode;
     this.selfNodeRoles = selfNodeRoles;
     this.properties = properties;
-    this.druidServerConfig = druidServerConfig;
+    this.sensitiveProperties = sensitiveProperties;
   }
 
   @Override
@@ -151,13 +150,9 @@ public class ServerPropertiesTableDataProvider implements SystemTableDataProvide
   private Map<String, String> getProperties()
   {
     final Map<String, String> allProperties = Maps.fromProperties(properties);
-    final Set<String> hiddenProperties = druidServerConfig.getHiddenProperties();
+    // Hide the same properties as /status/properties, which the SQL interpreter reads for this table.
     final Map<String, String> filteredProperties = new HashMap<>(allProperties);
-    filteredProperties.keySet().removeIf(
-        key -> hiddenProperties.stream().anyMatch(
-            hiddenProperty -> StringUtils.toLowerCase(key).contains(StringUtils.toLowerCase(hiddenProperty))
-        )
-    );
+    filteredProperties.keySet().removeIf(sensitiveProperties::isSensitive);
     return new TreeMap<>(filteredProperties);
   }
 

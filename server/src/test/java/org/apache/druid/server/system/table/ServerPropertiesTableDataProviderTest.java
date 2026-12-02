@@ -26,6 +26,8 @@ import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.server.DruidNode;
+import org.apache.druid.server.log.StartupLoggingConfig;
+import org.apache.druid.server.security.SensitiveProperties;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -67,21 +69,60 @@ public class ServerPropertiesTableDataProviderTest
   {
     final Properties properties = new Properties();
     properties.setProperty("druid.test.visible", "visible");
-    properties.setProperty("druid.test.MySecretValue", "hidden");
-    properties.setProperty("druid.mysecret.endpoint", "hidden");
+    properties.setProperty("druid.test.MyHiddenValue", "hidden");
+    properties.setProperty("druid.myhidden.endpoint", "hidden");
 
     final ServerPropertiesTableDataProvider supplier = new ServerPropertiesTableDataProvider(
         new DruidNode("overlord", "localhost", false, 8080, null, true, false),
         Set.of(NodeRole.OVERLORD),
         properties,
-        new DruidServerConfig(null, null)
-        {
-          @Override
-          public Set<String> getHiddenProperties()
-          {
-            return Set.of("mySecret");
-          }
-        }
+        new SensitiveProperties(
+            new DruidServerConfig(null, null)
+            {
+              @Override
+              public Set<String> getHiddenProperties()
+              {
+                return Set.of("myHidden");
+              }
+            },
+            null
+        )
+    );
+    final List<Object[]> rows = toRows(supplier.getRows(List.of()));
+
+    Assertions.assertEquals(1, rows.size());
+    Assertions.assertEquals("druid.test.visible", rows.getFirst()[3]);
+  }
+
+  /**
+   * Words of the deprecated {@code druid.startup.logging.maskProperties} are hidden too, as on
+   * {@code /status/properties}.
+   * The word isn't one of the default hidden properties, so only the deprecated setting hides it.
+   * The SQL interpreter reads {@code sys.server_properties} from that endpoint, so both paths must hide the same
+   * properties.
+   */
+  @Test
+  public void testMasksDeprecatedStartupLoggingMaskProperties()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.test.visible", "visible");
+    properties.setProperty("druid.test.legacyMasked", "hidden");
+
+    final ServerPropertiesTableDataProvider supplier = new ServerPropertiesTableDataProvider(
+        new DruidNode("overlord", "localhost", false, 8080, null, true, false),
+        Set.of(NodeRole.OVERLORD),
+        properties,
+        new SensitiveProperties(
+            new DruidServerConfig(null, null),
+            new StartupLoggingConfig()
+            {
+              @Override
+              public List<String> getMaskProperties()
+              {
+                return List.of("legacyMasked");
+              }
+            }
+        )
     );
     final List<Object[]> rows = toRows(supplier.getRows(List.of()));
 
@@ -146,7 +187,7 @@ public class ServerPropertiesTableDataProviderTest
         new DruidNode(serviceName, "localhost", false, 8080, null, true, false),
         Set.of(NodeRole.OVERLORD),
         properties,
-        new DruidServerConfig(null, null)
+        new SensitiveProperties(new DruidServerConfig(null, null), null)
     );
   }
 
