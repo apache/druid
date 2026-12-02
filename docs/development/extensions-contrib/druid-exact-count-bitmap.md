@@ -61,7 +61,6 @@ It has these limitations:
 
 - **Limited value range**: A value outside the signed 32-bit range fails the query or the ingestion with an error. It is never truncated. This rules out most 64-bit IDs and hashes, and also unsigned 32-bit IDs above `2147483647`.
 - **Hard to switch later**: The two variants store bitmaps in different formats, so one cannot merge the bitmaps of the other, and there is no conversion between them. If the values of a column can outgrow the 32-bit range, you have to rebuild its bitmaps from the raw data to move to `Bitmap64`.
-- **LONG columns only**: When querying, `Bitmap32` accepts only LONG columns (BIGINT or another integer type in SQL). It rejects FLOAT and DOUBLE columns, because their fractional part would be dropped. `Bitmap64` currently accepts these columns, and drops the fractional part. This check does not apply to the raw input of ingestion, where each value is converted to a long first. For example, `1.1` and `1.9` are both counted as `1`, without an error. Make sure that the input field only contains integers.
 
 Use `Bitmap32` only if you are sure that the values will stay in the 32-bit range. Otherwise, use `Bitmap64`.
 
@@ -74,7 +73,7 @@ The `Bitmap32` aggregators use a 32-bit roaring bitmap as their underlying data 
 The BUILD aggregator is used when you want to compute cardinality directly from raw LONG values:
 
 - Used during ingestion or when querying raw data
-- Must be used on columns of type LONG.
+- Must be used on numeric columns. FLOAT and DOUBLE values are read as longs, see [Considerations](#considerations).
 
 Example:
 
@@ -167,7 +166,7 @@ You can also use the post-aggregator for further processing:
 ## Considerations
 
 - **Memory Usage**: While Roaring Bitmaps are efficient, storing exact unique values will generally consume more memory than approximate algorithms like HyperLogLog.
-- **Input Type**: This aggregator only works with LONG (64-bit integer) columns. String or other data types must be converted to longs before using this aggregator.
+- **Input Type**: This aggregator works with LONG (64-bit integer) columns. String or other data types must be converted to longs before using this aggregator. Both variants also accept FLOAT and DOUBLE columns, and read their values as longs, which drops the fractional part. For example, `1.1` and `1.9` are both counted as `1`, without an error. The same applies to the raw input of ingestion. Make sure that the input only contains integers.
 - **Build vs Merge**: Always use BUILD for raw numeric data and MERGE for pre-aggregated data. Using BUILD on pre-aggregated data or MERGE on raw data will not work correctly.
 
 ## Example Use Cases

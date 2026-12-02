@@ -59,14 +59,14 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
   @Override
   public Aggregator factorize(ColumnSelectorFactory metricFactory)
   {
-    validateLongColumn(metricFactory);
+    validateNumericColumn(metricFactory);
     return new Bitmap32ExactCountBuildAggregator(metricFactory.makeColumnValueSelector(getFieldName()));
   }
 
   @Override
   public BufferAggregator factorizeBuffered(ColumnSelectorFactory metricFactory)
   {
-    validateLongColumn(metricFactory);
+    validateNumericColumn(metricFactory);
     return new Bitmap32ExactCountBuildBufferAggregator(metricFactory.makeColumnValueSelector(getFieldName()));
   }
 
@@ -83,24 +83,27 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
   }
 
   /**
-   * Ensures that the column referenced by {@link #getFieldName()} is of type LONG when this aggregator is used in a
-   * native Druid query. FLOAT and DOUBLE columns are rejected as well, because reading them as a long would silently
-   * truncate their fractional part, and collapse distinct values. We must enforce the constraint here to provide a
-   * clear and early failure if the query references a column of another type, e.g. STRING.
+   * Ensures that the column referenced by {@link #getFieldName()} is numeric when this aggregator is used in a native
+   * Druid query.
+   * We must enforce the constraint here to provide a clear and early failure if the query references a non-numeric
+   * column, e.g. STRING.
+   * <p>
+   * FLOAT and DOUBLE columns are accepted, like they are by the {@code Bitmap64} aggregators.
+   * Their values are read as longs, which drops the fractional part.
+   * A value that does not fit in 32 bits after that still fails the query.
    * <p>
    * At ingestion, raw input fields have no column capabilities, so this check does not apply to them.
-   * The selector converts their values to long, which drops a fractional part.
    *
-   * @throws IllegalArgumentException if the column exists and is not of type LONG.
+   * @throws IllegalArgumentException if the column exists and is not numeric.
    */
-  private void validateLongColumn(ColumnSelectorFactory metricFactory)
+  private void validateNumericColumn(ColumnSelectorFactory metricFactory)
   {
     final ColumnCapabilities capabilities = metricFactory.getColumnCapabilities(getFieldName());
     if (capabilities != null) {
       final ValueType valueType = capabilities.getType();
-      if (valueType != ValueType.LONG) {
+      if (!valueType.isNumeric()) {
         throw new IAE(
-            "Aggregation [%s] does not support column [%s] of type [%s]. Supported types: LONG.",
+            "Aggregation [%s] does not support column [%s] of type [%s]. Supported types: numeric.",
             Bitmap32ExactCountModule.BUILD_TYPE_NAME, getFieldName(), valueType);
       }
     }

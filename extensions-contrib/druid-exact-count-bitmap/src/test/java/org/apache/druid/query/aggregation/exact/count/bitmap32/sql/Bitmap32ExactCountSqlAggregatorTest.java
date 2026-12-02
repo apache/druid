@@ -129,21 +129,32 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
     Assertions.assertTrue(e.getMessage().contains("Aggregation [BITMAP32_EXACT_COUNT] does not support type [STRING]"));
   }
 
+  /**
+   * FLOAT and DOUBLE columns are accepted, and their values are read as longs, which drops the fractional part.
+   * dbl1 has 1.0, 1.7 and 0.0, and f1 has 1.0, 0.1 and 0.0, so both count 2 distinct values.
+   */
   @Test
-  public void testExactCountOnFloatingPointColumnsThrowsError()
+  public void testExactCountOnFloatingPointColumns()
   {
-    for (String column : new String[]{"dbl1", "f1"}) {
-      DruidException e = Assertions.assertThrows(
-          DruidException.class,
-          () -> testQuery(
-              "SELECT BITMAP32_EXACT_COUNT(" + column + ") FROM " + DATA_SOURCE,
-              ImmutableList.of(),
-              ImmutableList.of()
-          )
-      );
-
-      Assertions.assertTrue(e.getMessage().contains("Cannot apply 'BITMAP32_EXACT_COUNT' to arguments of type"));
-    }
+    cannotVectorize();
+    testQuery(
+        "SELECT BITMAP32_EXACT_COUNT(dbl1), BITMAP32_EXACT_COUNT(f1) FROM " + DATA_SOURCE,
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(DATA_SOURCE)
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .aggregators(
+                      ImmutableList.of(
+                          new Bitmap32ExactCountBuildAggregatorFactory("a0", "dbl1"),
+                          new Bitmap32ExactCountBuildAggregatorFactory("a1", "f1")
+                      )
+                  )
+                  .context(Collections.emptyMap())
+                  .build()
+        ),
+        ImmutableList.of(new Object[]{2L, 2L})
+    );
   }
 
   @Test

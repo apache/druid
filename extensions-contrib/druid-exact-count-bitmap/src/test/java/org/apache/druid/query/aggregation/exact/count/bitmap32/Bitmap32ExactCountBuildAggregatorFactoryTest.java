@@ -90,18 +90,23 @@ public class Bitmap32ExactCountBuildAggregatorFactoryTest
   }
 
   @Test
-  public void testFactorizeWithFloatingPointColumnsThrowsIAE()
+  public void testFactorizeWithFloatingPointColumns()
   {
-    for (ValueType type : new ValueType[]{ValueType.FLOAT, ValueType.DOUBLE}) {
-      ColumnSelectorFactory selectorFactory = EasyMock.createMock(ColumnSelectorFactory.class);
-      ColumnCapabilities capabilities = EasyMock.createMock(ColumnCapabilities.class);
+    for (final ValueType type : new ValueType[]{ValueType.FLOAT, ValueType.DOUBLE}) {
+      final ColumnSelectorFactory selectorFactory = EasyMock.createMock(ColumnSelectorFactory.class);
+      final ColumnCapabilities capabilities = EasyMock.createMock(ColumnCapabilities.class);
 
       EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(capabilities).anyTimes();
       EasyMock.expect(capabilities.getType()).andReturn(type).anyTimes();
+      EasyMock.expect(selectorFactory.makeColumnValueSelector(FIELD_NAME))
+              .andReturn(new TestObjectColumnSelector<>(null)).anyTimes();
       EasyMock.replay(selectorFactory, capabilities);
 
-      Assertions.assertThrows(IAE.class, () -> factory.factorize(selectorFactory));
-      Assertions.assertThrows(IAE.class, () -> factory.factorizeBuffered(selectorFactory));
+      Assertions.assertInstanceOf(Bitmap32ExactCountBuildAggregator.class, factory.factorize(selectorFactory));
+      Assertions.assertInstanceOf(
+          Bitmap32ExactCountBuildBufferAggregator.class,
+          factory.factorizeBuffered(selectorFactory)
+      );
     }
   }
 
