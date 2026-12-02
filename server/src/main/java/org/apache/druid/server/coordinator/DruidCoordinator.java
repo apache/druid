@@ -56,6 +56,7 @@ import org.apache.druid.segment.metadata.CoordinatorSegmentMetadataCache;
 import org.apache.druid.server.compaction.CompactionRunSimulator;
 import org.apache.druid.server.compaction.CompactionSimulateResult;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.balancer.BalancerStrategyFactory;
 import org.apache.druid.server.coordinator.config.CoordinatorKillConfigs;
 import org.apache.druid.server.coordinator.config.DruidCoordinatorConfig;
@@ -159,7 +160,7 @@ public class DruidCoordinator
    * unavailable even if they are fully replicated. But if a segment is reported
    * as fully replicated, it is guaranteed to be so.
    */
-  private volatile SegmentReplicationStatus segmentReplicationStatus = null;
+  volatile SegmentReplicationStatus segmentReplicationStatus = null;
 
   /**
    * Set of broadcast segments determined in the latest coordinator run of the {@link RunRules} duty.
@@ -685,11 +686,46 @@ public class DruidCoordinator
   }
 
   /**
+   * Computes the replication status of the segments that are loaded on the given historical.
+   * The replica counts come from the {@link SegmentReplicationStatus} of the last coordinator run.
+   * Thus, the result can be slightly stale.
+   *
+   * @param historical  Host and port of the historical.
+   * @param minReplicas Minimum number of loaded replicas of each segment on historicals other than the given one.
+   * @return null if the server is not a known historical.
+   */
+  @Nullable
+  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historical, int minReplicas)
+  {
+    final DruidServer targetHistorical = serverInventoryView.getInventoryValue(historical);
+    if (segmentReplicationStatus == null
+        || targetHistorical == null
+        || targetHistorical.getType() != ServerType.HISTORICAL) {
+      return null;
+    }
+    int loadedSegments = 0;
+    int underReplicatedSegments = 0;
+
+    for (DataSegment segment : targetHistorical.iterateAllSegments()) {
+      ++loadedSegments;
+      final SegmentReplicaCount replicaCount = segmentReplicationStatus.getReplicaCountsInCluster(segment.getId());
+
+      // The loaded count includes the replica on the target historical, so exclude it
+      if (replicaCount == null || replicaCount.loadedNotDropping() - 1 < minReplicas) {
+        ++underReplicatedSegments;
+      }
+    }
+
+    return new HistoricalReplicationStatus(underReplicatedSegments == 0, loadedSegments, underReplicatedSegments);
+  }
+
+  /**
    * Used by {@link CoordinatorDutyGroup} to check leadership and emit stats.
    */
   public interface DutyGroupHelper
   {
     boolean isLeader();
+
     void emitStat(CoordinatorStat stat, RowKey rowKey, long value);
   }
 
