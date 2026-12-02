@@ -108,11 +108,15 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     Path storageDir = new Path(config.getStorageDirectory());
     this.fullyQualifiedStorageDirectory = Suppliers.memoize(
         () -> {
-          try {
-            return FileSystem.newInstance(storageDir.toUri(), hadoopConfig)
-                             .makeQualified(storageDir)
-                             .toUri()
-                             .toString();
+          // FileSystem#newInstance always creates a fresh client; go through the handle instead,
+          // so the shared FileSystem.CACHE instance is used (and never closed) in the default
+          // configuration, and a fresh instance is closed right after use when caching is
+          // disabled for the path's scheme.
+          try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(storageDir, hadoopConfig)) {
+            return handle.get()
+                         .makeQualified(storageDir)
+                         .toUri()
+                         .toString();
           }
           catch (Exception e) {
             throw new RuntimeException(e);
