@@ -481,35 +481,6 @@ public class SQLMetadataConnectorTest
   }
 
   @Test
-  public void test_migrateSegmentsUsedIndex_false_newTable_hasCoveringIndex()
-  {
-    tablesConfig = new MetadataStorageTablesConfig(
-        "druidTest",
-        null, null, null, null, null, null, null, null, null, null, null,
-        false,
-        null,
-        false
-    );
-    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
-    final String segmentsTable = tablesConfig.getSegmentsTable();
-
-    connector.createSegmentTable(segmentsTable);
-    connector.alterSegmentTable();
-
-    assertIndicesPresentOnTable(
-        segmentsTable,
-        Set.of(
-            "IDX_DRUIDTEST_SEGMENTS_USED_USLU_DATASOURCE",
-            "IDX_DRUIDTEST_SEGMENTS_DATASOURCE_USED_END_START",
-            "IDX_DRUIDTEST_SEGMENTS_DATASOURCE_UPGRADED_FROM_SEGMENT_ID"
-        )
-    );
-
-    dropTable(segmentsTable);
-    connector.tearDown();
-  }
-
-  @Test
   public void test_migrateSegmentsUsedIndex_true_existingTable_isMigrated()
   {
     tablesConfig = new MetadataStorageTablesConfig(

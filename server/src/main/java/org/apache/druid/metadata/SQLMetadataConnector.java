@@ -672,6 +672,11 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     );
 
     if (tablesConfigSupplier.get().isMigrateSegmentsUsedIndex()) {
+      log.info(
+          "Migrating used segments index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateSegmentsUsedIndex] is enabled.",
+          tableName
+      );
       // Migration for existing tables: covering index backing the used-segment ID
       // scan on every cache sync (see createSegmentTable).
       createIndex(
