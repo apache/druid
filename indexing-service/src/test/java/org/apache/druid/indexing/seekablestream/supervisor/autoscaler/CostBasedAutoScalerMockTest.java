@@ -344,10 +344,9 @@ public class CostBasedAutoScalerMockTest
     int currentTaskCount = 50;
     int optimalCount = 30;
 
-    // Set up lastKnownMetrics by calling computeTaskCountForScaleAction first without scaling
+    // Set up lastKnownMetrics without scaling
     doReturn(currentTaskCount).when(autoScaler).computeOptimalTaskCount(any());
     setupMocksForMetricsCollection(autoScaler, currentTaskCount, 10.0, 0.9);
-    autoScaler.computeTaskCountForScaleAction(); // This populates lastKnownMetrics
 
     doReturn(optimalCount).when(autoScaler).computeOptimalTaskCount(any());
     Assertions.assertEquals(
@@ -378,6 +377,7 @@ public class CostBasedAutoScalerMockTest
         0.
     );
     doReturn(metrics).when(autoScaler).collectMetrics();
+    autoScaler.refreshMetrics();
 
     SeekableStreamSupervisorIOConfig ioConfig = mock(SeekableStreamSupervisorIOConfig.class);
     doReturn(ioConfig).when(mockSupervisor).getIoConfig();

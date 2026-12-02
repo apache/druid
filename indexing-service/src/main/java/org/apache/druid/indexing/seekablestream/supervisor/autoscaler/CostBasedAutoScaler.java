@@ -173,8 +173,19 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
   @Override
   public void start()
   {
+    // Fetch metrics on the autoscaler thread so that the supervisor notice thread
+    // is not blocked while stats are being fetched from all the tasks.
+    // The scale action notice then uses only the recently fetched metrics.
     autoscalerExecutor.scheduleAtFixedRate(
-        supervisor.buildDynamicAllocationTask(this::computeTaskCountForScaleAction, () -> {}),
+        () -> {
+          try {
+            refreshMetrics();
+            supervisor.submitScalingNotice(this::computeTaskCountForScaleAction, () -> {});
+          }
+          catch (Throwable t) {
+            log.warn(t, "Could not submit scale action for supervisor[%s]", supervisorId);
+          }
+        },
         config.getScaleActionPeriodMillis(),
         config.getScaleActionPeriodMillis(),
         TimeUnit.MILLISECONDS
@@ -209,10 +220,22 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
     return computeOptimalTaskCount(lastKnownMetrics);
   }
 
-  public int computeTaskCountForScaleAction()
+  /**
+   * Collects fresh metrics and stores them as {@link #lastKnownMetrics}.
+   * This method may block while stats are being fetched from the tasks and
+   * must not be called on the supervisor notice thread.
+   */
+  void refreshMetrics()
   {
     lastKnownMetrics = collectMetrics();
+  }
 
+  /**
+   * Computes the task count for a scale action using the metrics most recently
+   * collected by {@link #refreshMetrics()}. Does not fetch any metrics itself.
+   */
+  public int computeTaskCountForScaleAction()
+  {
     final int optimalTaskCount = computeOptimalTaskCount(lastKnownMetrics);
     if (optimalTaskCount <= 0) {
       return CANNOT_COMPUTE;
