@@ -55,7 +55,7 @@ With both variants, null values are ignored, and `0` is counted like any other v
 Compared with `Bitmap64`, `Bitmap32` has these advantages:
 
 - **Smaller stored values**: A value is stored as a plain 32-bit roaring bitmap. `Bitmap64` adds a header, and keeps a separate bitmap for each distinct upper 32 bits of the values. The saving matters most when each row holds only a few values, and is small for large bitmaps.
-- **Less work when querying**: A `Bitmap32` value is read directly from the segment, while a `Bitmap64` value is deserialized into memory first.
+- **Faster reads of stored values**: A `Bitmap32` value is read directly from the segment, while a `Bitmap64` value is deserialized into memory first.
 
 It has these limitations:
 
