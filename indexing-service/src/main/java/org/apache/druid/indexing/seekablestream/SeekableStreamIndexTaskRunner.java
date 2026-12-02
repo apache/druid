@@ -1599,7 +1599,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
    * Holds back reading while queries keep more in-memory indexes open, after persists swapped them out, than the
    * {@link SwappedIndexReleaseGate} of the appenderator allows.
    *
-   * @return false if a pause or stop request cut the wait short
+   * @return false if a pause or stop request, or the failure of a background thread, cut the wait short
    */
   private boolean awaitSwappedIndexRelease() throws InterruptedException
   {
@@ -1608,25 +1608,15 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
       return true;
     }
     final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
-    if (gate.isWithinLimit()) {
+    final SwappedIndexReleaseGate.WaitResult waitResult = gate.awaitWithinLimit(
+        releaseConfig.getTimeoutNanos(),
+        releaseConfig.getPollNanos(),
+        () -> pauseRequested || stopRequested.get() || backgroundThreadException != null
+    );
+    if (waitResult == SwappedIndexReleaseGate.WaitResult.WITHIN_LIMIT) {
       return true;
     }
-    pollRetryLock.lockInterruptibly();
-    try {
-      long nanos = releaseConfig.getTimeoutNanos();
-      while (nanos > 0L && !gate.isWithinLimit() && !pauseRequested && !stopRequested.get()) {
-        // pause() and stopGracefully() signal isAwaitingRetry, the gate does not: poll it in slices
-        final long slice = Math.min(nanos, releaseConfig.getPollNanos());
-        nanos -= slice - isAwaitingRetry.awaitNanos(slice);
-      }
-    }
-    finally {
-      pollRetryLock.unlock();
-    }
-    if (gate.isWithinLimit()) {
-      return true;
-    }
-    if (pauseRequested || stopRequested.get()) {
+    if (waitResult == SwappedIndexReleaseGate.WaitResult.CANCELLED) {
       return false;
     }
     final String message = StringUtils.format(

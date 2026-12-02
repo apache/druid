@@ -19,20 +19,31 @@
 
 package org.apache.druid.segment.realtime.appenderator;
 
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.segment.realtime.FireHydrant;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseGate.WaitResult;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.SegmentId;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
 {
+  private static final long SHORT_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
+  private static final long LONG_NANOS = TimeUnit.HOURS.toNanos(1);
+
   @Test
   public void testWithinLimitWhileTrackedIndexesFitTheLimit()
   {
@@ -97,6 +108,92 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     gate.untrackAll();
     Assertions.assertTrue(gate.isWithinLimit());
     Assertions.assertFalse(hydrant.hasSwapped());
+  }
+
+  @Test
+  public void testAwaitReturnsAtOnceWhileWithinLimit() throws InterruptedException
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
+    gate.track(newHydrant());
+    Assertions.assertEquals(WaitResult.WITHIN_LIMIT, gate.awaitWithinLimit(0L, SHORT_NANOS, () -> true));
+  }
+
+  @Test
+  public void testAwaitTimesOutWhileIndexStaysOpen() throws InterruptedException
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    gate.track(newHydrant());
+    Assertions.assertEquals(
+        WaitResult.TIMED_OUT,
+        gate.awaitWithinLimit(TimeUnit.MILLISECONDS.toNanos(50), SHORT_NANOS, () -> false)
+    );
+  }
+
+  @Test
+  public void testAwaitChecksCancelledEveryPollUntilCancelled() throws InterruptedException
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    gate.track(newHydrant());
+    final AtomicInteger checks = new AtomicInteger();
+
+    Assertions.assertEquals(
+        WaitResult.CANCELLED,
+        gate.awaitWithinLimit(LONG_NANOS, SHORT_NANOS, () -> checks.incrementAndGet() == 3)
+    );
+    Assertions.assertEquals(3, checks.get());
+  }
+
+  @Test
+  @Timeout(value = 30, unit = TimeUnit.SECONDS)
+  public void testAwaitWakesUpOnceQueryClosesIndex() throws Exception
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    final FireHydrant hydrant = newHydrant();
+    gate.track(hydrant);
+    final Segment heldByQuery = hydrant.acquireSegment();
+    hydrant.swapSegment(null);
+
+    final CountDownLatch waiting = new CountDownLatch(1);
+    final ExecutorService executor = Execs.singleThreaded("gate-await");
+    try {
+      final Future<WaitResult> waitResult = executor.submit(
+          () -> gate.awaitWithinLimit(LONG_NANOS, LONG_NANOS, () -> {
+            waiting.countDown();
+            return false;
+          })
+      );
+      waiting.await();
+      heldByQuery.close();
+      Assertions.assertEquals(WaitResult.WITHIN_LIMIT, waitResult.get());
+    }
+    finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  @Timeout(value = 30, unit = TimeUnit.SECONDS)
+  public void testAwaitWakesUpOnceIndexesAreUntracked() throws Exception
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    gate.track(newHydrant());
+
+    final CountDownLatch waiting = new CountDownLatch(1);
+    final ExecutorService executor = Execs.singleThreaded("gate-await");
+    try {
+      final Future<WaitResult> waitResult = executor.submit(
+          () -> gate.awaitWithinLimit(LONG_NANOS, LONG_NANOS, () -> {
+            waiting.countDown();
+            return false;
+          })
+      );
+      waiting.await();
+      gate.untrackAll();
+      Assertions.assertEquals(WaitResult.WITHIN_LIMIT, waitResult.get());
+    }
+    finally {
+      executor.shutdownNow();
+    }
   }
 
   private static FireHydrant newHydrant()
