@@ -369,4 +369,37 @@ class RoaringBitmap32CounterTest
     Assertions.assertEquals(0, union.getPendingBitmapCount());
     Assertions.assertEquals(values.size(), union.getCardinality());
   }
+
+  /**
+   * Sparse and non sparse inputs are merged in different ways, depending on what was merged already.
+   * Folds both kinds in turn, many times, so that both ways are used on the same counter, and compares with the values.
+   */
+  @Test
+  void testMergingSparseAndDenseInputsGivesTheUnion()
+  {
+    final Random random = new Random(11);
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    final Set<Integer> expected = new HashSet<>();
+    for (int i = 0; i < 600; i++) {
+      final Set<Integer> values = new HashSet<>();
+      if (i % 50 < 40) {
+        // sparse: a few values that are far apart
+        for (int j = 0; j < 3; j++) {
+          values.add(random.nextInt(Integer.MAX_VALUE));
+        }
+      } else {
+        // clustered: many values in a few containers
+        for (int j = 0; j < 300; j++) {
+          values.add(random.nextInt(1 << 18));
+        }
+      }
+      expected.addAll(values);
+      union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(values))));
+      if (i % 97 == 0) {
+        Assertions.assertEquals(expected.size(), union.getCardinality());
+      }
+    }
+    Assertions.assertEquals(expected.size(), union.getCardinality());
+    Assertions.assertEquals(expected, contents(bytes(union)));
+  }
 }

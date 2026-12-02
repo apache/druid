@@ -21,6 +21,7 @@ package org.apache.druid.query.aggregation.exact.count.bitmap32;
 
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.java.util.common.IAE;
+import org.roaringbitmap.buffer.BufferFastAggregation;
 import org.roaringbitmap.buffer.ImmutableRoaringBitmap;
 import org.roaringbitmap.buffer.MutableRoaringBitmap;
 
@@ -54,10 +55,17 @@ public class RoaringBitmap32Counter implements Bitmap32
    * Waiting bitmaps can hold the same values many times, so they can be much larger than their union.
    */
   static final int MAX_PENDING_BYTES = 4096;
+  /**
+   * Number of bitmaps that must have been merged before sparse bitmaps are merged key by key.
+   * A merged bitmap with fewer containers is cheap to insert into, so merging one after the other is faster.
+   */
+  static final int MIN_MERGED_FOR_KEY_BY_KEY_MERGE = 64;
 
   // folded bitmaps that are not merged yet, these are never modified
   private final List<ImmutableRoaringBitmap> pending = new ArrayList<>(1);
   private long pendingBytes;
+  // number of bitmaps that were merged into the merged bitmap, a measure of how large it is
+  private int mergedCount;
   // added values and merged bitmaps, owned and modified by this counter only
   @Nullable
   private MutableRoaringBitmap merged;
@@ -139,6 +147,8 @@ public class RoaringBitmap32Counter implements Bitmap32
         } else {
           merged.or(snapshot.mergedCopy);
         }
+        // the size of a copied bitmap is not known, assume it is large
+        mergedCount = Math.max(mergedCount, MIN_MERGED_FOR_KEY_BY_KEY_MERGE);
       }
       for (ImmutableRoaringBitmap bitmap : snapshot.pending) {
         addPending(bitmap);
@@ -192,15 +202,48 @@ public class RoaringBitmap32Counter implements Bitmap32
 
   private MutableRoaringBitmap mergePending()
   {
-    if (merged == null) {
-      merged = new MutableRoaringBitmap();
+    if (mergedCount >= MIN_MERGED_FOR_KEY_BY_KEY_MERGE && isPendingSparse()) {
+      // OR-ing tiny bitmaps into a large one, one after the other, inserts every new container in the middle of a
+      // sorted array, which takes quadratic time. Merging the waiting bitmaps first, key by key, avoids most of that.
+      final MutableRoaringBitmap union = BufferFastAggregation.horizontal_or(
+          pending.toArray(new ImmutableRoaringBitmap[0])
+      );
+      if (merged == null) {
+        merged = union;
+      } else {
+        merged.or(union);
+      }
+    } else {
+      if (merged == null) {
+        merged = new MutableRoaringBitmap();
+      }
+      for (ImmutableRoaringBitmap bitmap : pending) {
+        merged.or(bitmap);
+      }
     }
-    for (ImmutableRoaringBitmap bitmap : pending) {
-      merged.or(bitmap);
-    }
+    mergedCount = (int) Math.min(Integer.MAX_VALUE, (long) mergedCount + pending.size());
     pending.clear();
     pendingBytes = 0;
     return merged;
+  }
+
+  /**
+   * Whether the waiting bitmaps are sparse: tiny, with almost every value in a container of its own.
+   * Merging them key by key is much faster than one after the other then, but slower when the bitmaps have many values
+   * in a container, which is why it is not always used.
+   * Bitmaps use more than 8 bytes per value when they are this sparse.
+   * The check only counts the values of bitmaps that are small, so it stays cheap.
+   */
+  private boolean isPendingSparse()
+  {
+    if (pending.size() < 2 || pendingBytes > MAX_PENDING_BYTES) {
+      return false;
+    }
+    long values = 0;
+    for (ImmutableRoaringBitmap bitmap : pending) {
+      values += bitmap.getLongCardinality();
+    }
+    return values * 8 < pendingBytes;
   }
 
   private void addPending(final ImmutableRoaringBitmap bitmap)
@@ -209,16 +252,6 @@ public class RoaringBitmap32Counter implements Bitmap32
     pendingBytes += bitmap.serializedSizeInBytes();
   }
 
-  private static class Snapshot
-  {
-    private final List<ImmutableRoaringBitmap> pending;
-    @Nullable
-    private final MutableRoaringBitmap mergedCopy;
-
-    private Snapshot(final List<ImmutableRoaringBitmap> pending, @Nullable final MutableRoaringBitmap mergedCopy)
-    {
-      this.pending = pending;
-      this.mergedCopy = mergedCopy;
-    }
+  private record Snapshot(List<ImmutableRoaringBitmap> pending, @Nullable MutableRoaringBitmap mergedCopy) {
   }
 }
