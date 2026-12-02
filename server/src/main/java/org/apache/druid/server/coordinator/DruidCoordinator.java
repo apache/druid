@@ -447,10 +447,8 @@ public class DruidCoordinator
     if (segmentReplicationStatus == null) {
       return Collections.emptyMap();
     } else {
-      final Set<SegmentId> currentOvershadowingSegmentIds = segmentIdsOvershadowingServedSegments;
-      final Set<SegmentId> overshadowingSegmentIds =
-          queryableSegmentsOnly && currentOvershadowingSegmentIds != null
-          ? currentOvershadowingSegmentIds
+      final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
+          ? segmentIdsOvershadowingServedSegments
           : Set.of();
       return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
           dataSegments,

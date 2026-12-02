@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -41,11 +40,13 @@ public class DataSourcesSnapshotTest
 
   private static Set<DataSegment> segmentsOf(String dataSource, String start, int numIntervals)
   {
-    return new HashSet<>(CreateDataSegments.ofDatasource(dataSource)
-                                           .forIntervals(numIntervals, Granularities.DAY)
-                                           .startingAt(start)
-                                           .withNumPartitions(1)
-                                           .eachOfSizeInMb(500));
+    return CreateDataSegments.ofDatasource(dataSource)
+                             .forIntervals(numIntervals, Granularities.DAY)
+                             .startingAt(start)
+                             .withNumPartitions(1)
+                             .eachOfSizeInMb(500)
+                             .stream()
+                             .collect(Collectors.toSet());
   }
 
   private static Set<String> idsOf(DataSourcesSnapshot snapshot, String dataSource)

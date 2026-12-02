@@ -264,7 +264,7 @@ public class DataSourcesSnapshot
 
   /**
    * This method builds timelines from all data sources and finds the overshadowed segments list
-   * <p>
+   *
    * This method should be deduplicated with {@link VersionedIntervalTimeline#findFullyOvershadowed()}: see
    * https://github.com/apache/druid/issues/8070.
    *
