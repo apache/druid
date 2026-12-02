@@ -45,7 +45,7 @@ public class DruidHttpClientConfig
   private int numConnections = 20;
 
   @JsonProperty
-  private HumanReadableDuration readTimeout = HumanReadableDuration.ofMinute(15);
+  private HumanReadableDuration readTimeout = HumanReadableDuration.ofMinutes(15);
 
   @JsonProperty
   @Min(1)
@@ -62,7 +62,7 @@ public class DruidHttpClientConfig
   private int requestBuffersize = 8 * 1024;
 
   @JsonProperty
-  private HumanReadableDuration unusedConnectionTimeout = HumanReadableDuration.ofMinute(4);
+  private HumanReadableDuration unusedConnectionTimeout = HumanReadableDuration.ofMinutes(4);
 
   /**
    * Maximum number of bytes queued per query before exerting backpressure. Not always used; currently, it's only
@@ -89,7 +89,7 @@ public class DruidHttpClientConfig
    * request-forwarding servlets (Router query proxying, management API forwarding).
    */
   @JsonProperty
-  private HumanReadableDuration connectTimeout = HumanReadableDuration.ofSecond(10);
+  private HumanReadableDuration connectTimeout = HumanReadableDuration.ofSeconds(10);
 
   /**
    * Netty ByteBufAllocator to use for the direct-RPC HTTP client. One of "adaptive" (default, matches Netty's own

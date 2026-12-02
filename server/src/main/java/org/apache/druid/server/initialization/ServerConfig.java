@@ -217,7 +217,7 @@ public class ServerConfig
 
   @JsonProperty
   @NotNull
-  private HumanReadableDuration defaultQueryTimeout = HumanReadableDuration.ofMinute(5);
+  private HumanReadableDuration defaultQueryTimeout = HumanReadableDuration.ofMinutes(5);
 
   @JsonProperty
   @NotNull

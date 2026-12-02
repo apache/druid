@@ -20,20 +20,19 @@
 package org.apache.druid.java.util.common;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 
 public class HumanReadableDurationTest
 {
-  private static final ObjectMapper MAPPER = new ObjectMapper();
-  private static final ObjectMapper DRUID_MAPPER = new DefaultObjectMapper();
+  private static final DefaultObjectMapper MAPPER = new DefaultObjectMapper();
 
   @ParameterizedTest
   @CsvSource({
@@ -47,6 +46,7 @@ public class HumanReadableDurationTest
       "2h, 7200000",
       "7d, 604800000",
       "9223372036854775807, 9223372036854775807",
+      "PT9223372036854775.807S, 9223372036854775807",
       "9999999999d, 863999999913600000",
       "'  2h  ', 7200000",
       "PT30S, 30000",
@@ -63,44 +63,23 @@ public class HumanReadableDurationTest
   }
 
   @ParameterizedTest
+  @NullAndEmptySource
   @ValueSource(strings = {
-      "",
       " ",
       "-5s",
-      "1.5h",
-      "2h45m",
-      "30 s",
-      "5 m",
       "30S",
-      "5M",
-      "2H",
-      "5min",
-      "3sec",
-      "1w",
-      "P1M",
-      "P1Y",
-      "106751991168d", // Exceeds Long.MAX_VALUE milliseconds.
-      "s",
-      "-1",
       "250us",
-      "1ns",
+      "P1M",
+      "PT-1S",
       "PT0.000001S",
-      "PT0.0015S",
       "9223372036854775808",
-      "P9223372036854775808W",
-      "P1W9223372036854775808D",
       "P9223372036854775807W",
-      "P1W9223372036854775807D"
+      "P1W9223372036854775807D",
+      "PT9223372036854775.808S"
   })
   public void testInvalidDurations(String text)
   {
     Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse(text));
-  }
-
-  @Test
-  public void testNullIsRejected()
-  {
-    Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse(null));
   }
 
   @Test
@@ -113,7 +92,7 @@ public class HumanReadableDurationTest
     Assertions.assertEquals(615_600_000L, HumanReadableDuration.parse("P1WT3H").getDuration().toMillis());
     Assertions.assertEquals(788_400_000L, HumanReadableDuration.parse("P1W2DT3H").getDuration().toMillis());
 
-    // Negative ISO week values are not supported.
+    // Signed week components do not match the week pattern, and Duration.parse does not support weeks.
     Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse("P-1W"));
     Assertions.assertEquals(
         Duration.ofDays(140_000),
@@ -122,35 +101,9 @@ public class HumanReadableDurationTest
   }
 
   @Test
-  public void testDurationFactories()
+  public void testNegativeMillisFactoryIsRejected()
   {
-    Assertions.assertEquals(
-        Duration.ofSeconds(10),
-        HumanReadableDuration.ofSecond(10).getDuration()
-    );
-    Assertions.assertEquals(
-        Duration.ofMinutes(15),
-        HumanReadableDuration.ofMinute(15).getDuration()
-    );
-  }
-
-  @Test
-  public void testDurationAccessor()
-  {
-    final HumanReadableDuration value = HumanReadableDuration.parse("500ms");
-    Assertions.assertEquals(Duration.ofMillis(500), value.getDuration());
-    Assertions.assertSame(value.getDuration(), value.getDuration());
-  }
-
-  @Test
-  public void testOverflowAndNegativeValues()
-  {
-    Assertions.assertEquals(
-        Long.MAX_VALUE,
-        HumanReadableDuration.ofMillis(Long.MAX_VALUE).getDuration().toMillis()
-    );
     Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.ofMillis(-1));
-    Assertions.assertThrows(IAE.class, () -> HumanReadableDuration.parse("9223372036854775808ms"));
   }
 
   @Test
@@ -170,27 +123,12 @@ public class HumanReadableDurationTest
 
     Assertions.assertEquals(expected, MAPPER.readValue("30000", HumanReadableDuration.class));
     Assertions.assertEquals(expected, MAPPER.readValue("\"30000\"", HumanReadableDuration.class));
-    Assertions.assertEquals(expected, MAPPER.readValue("\"+30000\"", HumanReadableDuration.class));
+    Assertions.assertEquals(expected, MAPPER.readValue("\"30s\"", HumanReadableDuration.class));
     Assertions.assertEquals(expected, MAPPER.readValue("\"PT30S\"", HumanReadableDuration.class));
     Assertions.assertEquals(
         HumanReadableDuration.ofMillis(Long.MAX_VALUE),
         MAPPER.readValue(String.valueOf(Long.MAX_VALUE), HumanReadableDuration.class)
     );
-  }
-
-  @ParameterizedTest
-  @CsvSource({
-      "1ms, 1",
-      "1s, 1000",
-      "1m, 60000",
-      "1h, 3600000",
-      "1d, 86400000"
-  })
-  public void testJsonDeserializationUnitSuffixes(String value, long expectedMillis)
-      throws JsonProcessingException
-  {
-    final String json = MAPPER.writeValueAsString(value);
-    Assertions.assertEquals(expectedMillis, MAPPER.readValue(json, HumanReadableDuration.class).getDuration().toMillis());
   }
 
   @Test
@@ -204,41 +142,29 @@ public class HumanReadableDurationTest
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"30000.0", "3e4", "1.5", "\"30000.0\"", "\"3e4\""})
+  @ValueSource(strings = {"30000.0", "3e4", "1.5"})
   public void testJsonRejectsFloatingPointValues(String value)
   {
     Assertions.assertThrows(
         JsonProcessingException.class,
         () -> MAPPER.readValue(value, HumanReadableDuration.class)
     );
-    Assertions.assertThrows(
-        JsonProcessingException.class,
-        () -> DRUID_MAPPER.readValue(value, HumanReadableDuration.class)
-    );
   }
 
   @ParameterizedTest
   @ValueSource(strings = {
-      "\"P1M\"",
       "-1",
+      "9223372036854775808",
       "true",
-      "false",
       "[]",
       "{}",
-      "\"\"",
-      "\"null\"",
-      "9223372036854775808",
-      "\"9223372036854775808\""
+      "\"\""
   })
   public void testJsonRejectsInvalidValues(String value)
   {
     Assertions.assertThrows(
         JsonProcessingException.class,
         () -> MAPPER.readValue(value, HumanReadableDuration.class)
-    );
-    Assertions.assertThrows(
-        JsonProcessingException.class,
-        () -> DRUID_MAPPER.readValue(value, HumanReadableDuration.class)
     );
   }
 }

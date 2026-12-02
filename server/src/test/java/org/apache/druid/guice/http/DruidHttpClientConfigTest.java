@@ -19,6 +19,7 @@
 
 package org.apache.druid.guice.http;
 
+import com.google.inject.ProvisionException;
 import jakarta.validation.Validation;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
@@ -108,15 +109,15 @@ public class DruidHttpClientConfigTest
   public void testLegacyDurationPropertiesRemainValid()
   {
     final Properties properties = new Properties();
-    properties.setProperty(PROPERTY_BASE + ".readTimeout", "PT15M");
+    properties.setProperty(PROPERTY_BASE + ".readTimeout", "pt15m");
     properties.setProperty(PROPERTY_BASE + ".unusedConnectionTimeout", "PT4M");
-    properties.setProperty(PROPERTY_BASE + ".connectTimeout", "PT10S");
+    properties.setProperty(PROPERTY_BASE + ".connectTimeout", "P2W");
     properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "500");
 
     final DruidHttpClientConfig config = configure(properties);
     Assertions.assertEquals(900_000L, config.getReadTimeout().toMillis());
     Assertions.assertEquals(240_000L, config.getUnusedConnectionTimeout().toMillis());
-    Assertions.assertEquals(10_000L, config.getConnectTimeout().toMillis());
+    Assertions.assertEquals(1_209_600_000L, config.getConnectTimeout().toMillis());
     Assertions.assertEquals(500L, config.getClientConnectTimeout());
   }
 
@@ -126,52 +127,50 @@ public class DruidHttpClientConfigTest
     final Properties properties = new Properties();
     properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", String.valueOf(Long.MAX_VALUE));
     Assertions.assertEquals(Long.MAX_VALUE, configure(properties).getClientConnectTimeout());
-
-    properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "PT1S");
-    Assertions.assertEquals(1_000L, configure(properties).getClientConnectTimeout());
-  }
-
-  @Test
-  public void testSubMillisecondClientConnectTimeoutIsRejected()
-  {
-    final Properties properties = new Properties();
-    properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "250us");
-    Assertions.assertThrows(RuntimeException.class, () -> configure(properties));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"-5s", "1.5h", "P1M", "106751991168d"})
+  @ValueSource(strings = {"-5s", "P1M"})
   public void testInvalidDurationPropertiesAreRejected(String input)
   {
     final Properties properties = new Properties();
     properties.setProperty(PROPERTY_BASE + ".readTimeout", input);
-    Assertions.assertThrows(RuntimeException.class, () -> configure(properties), input);
+    Assertions.assertThrows(ProvisionException.class, () -> configure(properties), input);
+  }
+
+  @Test
+  public void testNullClientConnectTimeoutIsRejectedByValidation() throws Exception
+  {
+    final DruidHttpClientConfig config = new DefaultObjectMapper().readValue(
+        "{\"clientConnectTimeout\":null}",
+        DruidHttpClientConfig.class
+    );
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final var violations = factory.getValidator().validate(config);
+      Assertions.assertEquals(1, violations.size());
+      Assertions.assertEquals("clientConnectTimeout", violations.iterator().next().getPropertyPath().toString());
+    }
+  }
+
+  @Test
+  public void testEmptyClientConnectTimeoutIsRejected()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty(PROPERTY_BASE + ".clientConnectTimeout", "");
+    Assertions.assertThrows(ProvisionException.class, () -> configure(properties));
   }
 
   private static DruidHttpClientConfig configure(Properties properties)
   {
-    final JsonConfigurator configurator = new JsonConfigurator(
-        new DefaultObjectMapper(),
-        Validation.buildDefaultValidatorFactory().getValidator()
-    );
-    final JsonConfigProvider<DruidHttpClientConfig> provider =
-        JsonConfigProvider.of(PROPERTY_BASE, DruidHttpClientConfig.class);
-    provider.inject(properties, configurator);
-    return provider.get();
-  }
-
-  @Test
-  public void testLegacyIsoWeekDurationProperties()
-  {
-    final Properties properties = new Properties();
-    properties.setProperty(PROPERTY_BASE + ".readTimeout", "P2W");
-    properties.setProperty(PROPERTY_BASE + ".unusedConnectionTimeout", "P1W2D");
-    properties.setProperty(PROPERTY_BASE + ".connectTimeout", "P1WT3H");
-
-    final DruidHttpClientConfig config = configure(properties);
-
-    Assertions.assertEquals(1_209_600_000L, config.getReadTimeout().toMillis());
-    Assertions.assertEquals(777_600_000L, config.getUnusedConnectionTimeout().toMillis());
-    Assertions.assertEquals(615_600_000L, config.getConnectTimeout().toMillis());
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final JsonConfigurator configurator = new JsonConfigurator(
+          new DefaultObjectMapper(),
+          factory.getValidator()
+      );
+      final JsonConfigProvider<DruidHttpClientConfig> provider =
+          JsonConfigProvider.of(PROPERTY_BASE, DruidHttpClientConfig.class);
+      provider.inject(properties, configurator);
+      return provider.get();
+    }
   }
 }

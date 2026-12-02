@@ -66,12 +66,12 @@ public final class HumanReadableDuration
     return new HumanReadableDuration(Duration.ofMillis(millis));
   }
 
-  public static HumanReadableDuration ofSecond(long seconds)
+  public static HumanReadableDuration ofSeconds(long seconds)
   {
     return new HumanReadableDuration(Duration.ofSeconds(seconds));
   }
 
-  public static HumanReadableDuration ofMinute(long minutes)
+  public static HumanReadableDuration ofMinutes(long minutes)
   {
     return new HumanReadableDuration(Duration.ofMinutes(minutes));
   }

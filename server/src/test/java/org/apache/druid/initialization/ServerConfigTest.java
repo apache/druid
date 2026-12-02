@@ -20,6 +20,7 @@
 package org.apache.druid.initialization;
 
 import com.google.common.collect.ImmutableList;
+import com.google.inject.ProvisionException;
 import jakarta.validation.Validation;
 import nl.jqno.equalsverifier.EqualsVerifier;
 import nl.jqno.equalsverifier.Warning;
@@ -155,13 +156,37 @@ public class ServerConfigTest
     Assertions.assertTrue(OBJECT_MAPPER.readTree(json).get("maxQueryTimeout").isIntegralNumber());
   }
 
+  @Test
+  public void testNullDefaultQueryTimeoutIsRejectedByValidation() throws Exception
+  {
+    final ServerConfig config = OBJECT_MAPPER.readValue(
+        "{\"defaultQueryTimeout\":null}",
+        ServerConfig.class
+    );
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final var violations = factory.getValidator().validate(config);
+      Assertions.assertEquals(1, violations.size());
+      Assertions.assertEquals("defaultQueryTimeout", violations.iterator().next().getPropertyPath().toString());
+    }
+  }
+
+  @Test
+  public void testEmptyDefaultQueryTimeoutIsRejected()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.server.http.defaultQueryTimeout", "");
+    Assertions.assertThrows(ProvisionException.class, () -> fromProperties(properties));
+  }
+
   private static ServerConfig fromProperties(Properties properties)
   {
-    final JsonConfigurator configurator = new JsonConfigurator(
-        OBJECT_MAPPER,
-        Validation.buildDefaultValidatorFactory().getValidator()
-    );
-    return configurator.configurate(properties, "druid.server.http", ServerConfig.class);
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final JsonConfigurator configurator = new JsonConfigurator(
+          OBJECT_MAPPER,
+          factory.getValidator()
+      );
+      return configurator.configurate(properties, "druid.server.http", ServerConfig.class);
+    }
   }
 
   @Test
