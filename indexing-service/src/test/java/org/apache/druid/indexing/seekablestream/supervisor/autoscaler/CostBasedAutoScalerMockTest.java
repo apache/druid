@@ -27,14 +27,20 @@ import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.List;
+import java.util.concurrent.Callable;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class CostBasedAutoScalerMockTest
@@ -354,6 +360,35 @@ public class CostBasedAutoScalerMockTest
         autoScaler.computeTaskCountForRollover(),
         "Should scale-down during rollover when scaleDownDuringTaskRolloverOnly is true"
     );
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testRefreshMetricsAndSubmitScalingNotice() throws Exception
+  {
+    CostBasedAutoScaler autoScaler = spy(new CostBasedAutoScaler(mockSupervisor, config, mockSpec, mockEmitter));
+    doReturn(17).when(autoScaler).computeOptimalTaskCount(any());
+    setupMocksForMetricsCollection(autoScaler, 10, 5000.0, 0.1);
+
+    autoScaler.refreshMetricsAndSubmitScalingNotice();
+
+    // Metrics are fetched before submitting the notice, not inside the scale action
+    verify(autoScaler, times(2)).collectMetrics();
+    ArgumentCaptor<Callable<Integer>> scaleAction = ArgumentCaptor.forClass(Callable.class);
+    verify(mockSupervisor).submitScalingNotice(scaleAction.capture(), any());
+
+    Assertions.assertEquals(17, scaleAction.getValue().call().intValue());
+    verify(autoScaler, times(2)).collectMetrics();
+  }
+
+  @Test
+  public void testRefreshMetricsAndSubmitScalingNoticeDoesNotThrowOnFailure()
+  {
+    CostBasedAutoScaler autoScaler = spy(new CostBasedAutoScaler(mockSupervisor, config, mockSpec, mockEmitter));
+    doThrow(new RuntimeException("Could not fetch stats")).when(autoScaler).collectMetrics();
+
+    Assertions.assertDoesNotThrow(autoScaler::refreshMetricsAndSubmitScalingNotice);
+    verify(mockSupervisor, never()).submitScalingNotice(any(), any());
   }
 
   // Skip-reason emissions ("Already at max/min task count") moved to SeekableStreamSupervisor —

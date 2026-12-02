@@ -173,19 +173,8 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
   @Override
   public void start()
   {
-    // Fetch metrics on the autoscaler thread so that the supervisor notice thread
-    // is not blocked while stats are being fetched from all the tasks.
-    // The scale action notice then uses only the recently fetched metrics.
     autoscalerExecutor.scheduleAtFixedRate(
-        () -> {
-          try {
-            refreshMetrics();
-            supervisor.submitScalingNotice(this::computeTaskCountForScaleAction, () -> {});
-          }
-          catch (Throwable t) {
-            log.warn(t, "Could not submit scale action for supervisor[%s]", supervisorId);
-          }
-        },
+        this::refreshMetricsAndSubmitScalingNotice,
         config.getScaleActionPeriodMillis(),
         config.getScaleActionPeriodMillis(),
         TimeUnit.MILLISECONDS
@@ -218,6 +207,22 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
     // If a scaling has happened recently, the caller may not invoke this method
     // at all or simply reject the task count returned.
     return computeOptimalTaskCount(lastKnownMetrics);
+  }
+
+  /**
+   * Fetches metrics on the autoscaler thread so that the supervisor notice thread
+   * is not blocked while stats are being fetched from all the tasks. The scaling
+   * notice submitted to the supervisor then uses only the recently fetched metrics.
+   */
+  void refreshMetricsAndSubmitScalingNotice()
+  {
+    try {
+      refreshMetrics();
+      supervisor.submitScalingNotice(this::computeTaskCountForScaleAction, () -> {});
+    }
+    catch (Throwable t) {
+      log.warn(t, "Could not submit scale action for supervisor[%s]", supervisorId);
+    }
   }
 
   /**
