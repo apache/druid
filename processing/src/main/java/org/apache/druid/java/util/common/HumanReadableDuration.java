@@ -19,8 +19,8 @@
 
 package org.apache.druid.java.util.common;
 
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
 
 import java.time.DateTimeException;
 import java.time.Duration;
@@ -31,8 +31,6 @@ import java.util.regex.Pattern;
  * Non-negative, fixed-length duration with millisecond precision.
  * Bare numeric values represent milliseconds.
  */
-@JsonDeserialize(using = HumanReadableDurationDeserializer.class)
-@JsonSerialize(using = HumanReadableDurationSerializer.class)
 public final class HumanReadableDuration
 {
   private static final Pattern DURATION_PATTERN =
@@ -42,8 +40,6 @@ public final class HumanReadableDuration
       Pattern.compile("P([0-9]+)W(?:([0-9]+)D)?(T.*)?", Pattern.CASE_INSENSITIVE);
 
   private static final Duration MAX_DURATION = Duration.ofMillis(Long.MAX_VALUE);
-
-  public static final HumanReadableDuration ZERO = new HumanReadableDuration(Duration.ZERO);
 
   private final Duration duration;
 
@@ -64,6 +60,7 @@ public final class HumanReadableDuration
     this.duration = duration;
   }
 
+  @JsonCreator
   public static HumanReadableDuration ofMillis(long millis)
   {
     return new HumanReadableDuration(Duration.ofMillis(millis));
@@ -79,6 +76,7 @@ public final class HumanReadableDuration
     return new HumanReadableDuration(Duration.ofMinutes(minutes));
   }
 
+  @JsonCreator
   public static HumanReadableDuration parse(String value)
   {
     if (value == null || value.trim().isEmpty()) {
@@ -143,6 +141,12 @@ public final class HumanReadableDuration
   public Duration getDuration()
   {
     return duration;
+  }
+
+  @JsonValue
+  public long toMillis()
+  {
+    return duration.toMillis();
   }
 
   @Override

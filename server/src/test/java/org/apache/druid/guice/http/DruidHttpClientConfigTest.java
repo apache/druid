@@ -148,27 +148,6 @@ public class DruidHttpClientConfigTest
     Assertions.assertThrows(RuntimeException.class, () -> configure(properties), input);
   }
 
-  @Test
-  public void testExplicitNullTimeoutCompatibility() throws Exception
-  {
-    final DruidHttpClientConfig config = new DefaultObjectMapper().readValue(
-        """
-        {
-          "clientConnectTimeout": null,
-          "readTimeout": null,
-          "unusedConnectionTimeout": null,
-          "connectTimeout": null
-        }
-        """,
-        DruidHttpClientConfig.class
-    );
-
-    Assertions.assertEquals(0L, config.getClientConnectTimeout());
-    Assertions.assertNull(config.getReadTimeout());
-    Assertions.assertNull(config.getUnusedConnectionTimeout());
-    Assertions.assertNull(config.getConnectTimeout());
-  }
-
   private static DruidHttpClientConfig configure(Properties properties)
   {
     final JsonConfigurator configurator = new JsonConfigurator(

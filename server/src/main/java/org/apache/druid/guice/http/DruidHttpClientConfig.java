@@ -20,8 +20,6 @@
 package org.apache.druid.guice.http;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonSetter;
-import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.java.util.common.HumanReadableBytes;
@@ -80,7 +78,6 @@ public class DruidHttpClientConfig
   private ResourcePool.Implementation poolImplementation = ResourcePool.Implementation.RETAINING;
 
   @JsonProperty
-  @JsonSetter(nulls = Nulls.AS_EMPTY)
   @NotNull
   private HumanReadableDuration clientConnectTimeout = HumanReadableDuration.ofMillis(500);
 

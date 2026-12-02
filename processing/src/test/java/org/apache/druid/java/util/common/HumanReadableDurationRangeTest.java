@@ -46,7 +46,7 @@ public class HumanReadableDurationRangeTest
       );
 
       Assertions.assertFalse(
-          validator.validateValue(DurationConfig.class, "timeout", HumanReadableDuration.ZERO).isEmpty()
+          validator.validateValue(DurationConfig.class, "timeout", HumanReadableDuration.ofMillis(0)).isEmpty()
       );
 
       Assertions.assertFalse(

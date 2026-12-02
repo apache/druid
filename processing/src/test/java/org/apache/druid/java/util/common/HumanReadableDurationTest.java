@@ -21,6 +21,7 @@ package org.apache.druid.java.util.common;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,6 +33,7 @@ import java.time.Duration;
 public class HumanReadableDurationTest
 {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final ObjectMapper DRUID_MAPPER = new DefaultObjectMapper();
 
   @ParameterizedTest
   @CsvSource({
@@ -209,18 +211,34 @@ public class HumanReadableDurationTest
         JsonProcessingException.class,
         () -> MAPPER.readValue(value, HumanReadableDuration.class)
     );
+    Assertions.assertThrows(
+        JsonProcessingException.class,
+        () -> DRUID_MAPPER.readValue(value, HumanReadableDuration.class)
+    );
   }
 
-  @Test
-  public void testJsonRejectsInvalidValues()
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "\"P1M\"",
+      "-1",
+      "true",
+      "false",
+      "[]",
+      "{}",
+      "\"\"",
+      "\"null\"",
+      "9223372036854775808",
+      "\"9223372036854775808\""
+  })
+  public void testJsonRejectsInvalidValues(String value)
   {
     Assertions.assertThrows(
         JsonProcessingException.class,
-        () -> MAPPER.readValue("\"P1M\"", HumanReadableDuration.class)
+        () -> MAPPER.readValue(value, HumanReadableDuration.class)
     );
     Assertions.assertThrows(
         JsonProcessingException.class,
-        () -> MAPPER.readValue("-1", HumanReadableDuration.class)
+        () -> DRUID_MAPPER.readValue(value, HumanReadableDuration.class)
     );
   }
 }

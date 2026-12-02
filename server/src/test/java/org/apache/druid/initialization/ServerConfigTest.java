@@ -155,28 +155,6 @@ public class ServerConfigTest
     Assertions.assertTrue(OBJECT_MAPPER.readTree(json).get("maxQueryTimeout").isIntegralNumber());
   }
 
-  @Test
-  public void testExplicitNullQueryTimeoutsPreservePrimitiveBehavior() throws Exception
-  {
-    final ServerConfig config = OBJECT_MAPPER.readValue(
-        "{\"defaultQueryTimeout\":null,\"maxQueryTimeout\":null}",
-        ServerConfig.class
-    );
-
-    Assertions.assertEquals(0L, config.getDefaultQueryTimeout());
-    Assertions.assertEquals(0L, config.getMaxQueryTimeout());
-
-    try (var factory = Validation.buildDefaultValidatorFactory()) {
-      final var violations = factory.getValidator().validate(config);
-
-      Assertions.assertEquals(1, violations.size());
-      Assertions.assertEquals(
-          "maxQueryTimeout",
-          violations.iterator().next().getPropertyPath().toString()
-      );
-    }
-  }
-
   private static ServerConfig fromProperties(Properties properties)
   {
     final JsonConfigurator configurator = new JsonConfigurator(

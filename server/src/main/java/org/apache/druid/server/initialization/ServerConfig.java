@@ -20,8 +20,6 @@
 package org.apache.druid.server.initialization;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonSetter;
-import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -218,7 +216,6 @@ public class ServerConfig
   private Period maxIdleTime = new Period("PT5m");
 
   @JsonProperty
-  @JsonSetter(nulls = Nulls.AS_EMPTY)
   @NotNull
   private HumanReadableDuration defaultQueryTimeout = HumanReadableDuration.ofMinute(5);
 
@@ -238,7 +235,6 @@ public class ServerConfig
   private boolean useNestedForUnknownTypeInSubquery = false;
 
   @JsonProperty
-  @JsonSetter(nulls = Nulls.AS_EMPTY)
   @NotNull
   @HumanReadableDurationRange(min = 1)
   private HumanReadableDuration maxQueryTimeout = HumanReadableDuration.ofMillis(Long.MAX_VALUE);
