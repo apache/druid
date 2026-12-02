@@ -65,8 +65,6 @@ public class Stats
     // Values computed in a run
     public static final CoordinatorStat REPLICATION_THROTTLE_LIMIT
         = CoordinatorStat.toDebugOnly("replicationThrottleLimit");
-    public static final CoordinatorStat LOAD_STATUS_SKIP_COMPUTE_TIME
-        = CoordinatorStat.toDebugAndEmit("loadStatusSkipTime", "segment/loadStatusSkip/time");
 
     // Cloned segments in a run
     public static final CoordinatorStat ASSIGNED_TO_CLONE

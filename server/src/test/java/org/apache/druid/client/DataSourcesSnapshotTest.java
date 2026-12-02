@@ -20,24 +20,15 @@
 package org.apache.druid.client;
 
 import org.apache.druid.java.util.common.DateTimes;
-import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
-import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.server.coordinator.CreateDataSegments;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.timeline.SegmentId;
-import org.apache.druid.timeline.partition.NumberedOverwriteShardSpec;
-import org.apache.druid.timeline.partition.NumberedShardSpec;
-import org.apache.druid.timeline.partition.PartitionIds;
-import org.apache.druid.timeline.partition.ShardSpec;
 import org.joda.time.DateTime;
-import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -129,109 +120,5 @@ public class DataSourcesSnapshotTest
 
     Assertions.assertNull(updated.getDataSource(DS2));
     Assertions.assertNotNull(updated.getDataSource(DS1));
-  }
-
-  @Test
-  public void testFindIdsOfSegmentsOvershadowing()
-  {
-    // v1 is served. v2 overshadows v1 but is not loaded yet.
-    final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
-    final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
-    final DataSegment otherDay = segmentsOf(DS1, "2024-01-02", 1, Granularities.DAY, "v1").get(0);
-
-    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2, otherDay));
-
-    Assertions.assertEquals(Set.of(v2.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v1)));
-  }
-
-  @Test
-  public void testFindIdsOfSegmentsOvershadowing_withMultipleNewerVersions()
-  {
-    final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
-    final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
-    final DataSegment v3 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v3").get(0);
-
-    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2, v3));
-
-    Assertions.assertEquals(Set.of(v2.getId(), v3.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v1)));
-    Assertions.assertEquals(Set.of(v3.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v2)));
-  }
-
-  @Test
-  public void testFindIdsOfSegmentsOvershadowing_withCoarserSegment()
-  {
-    // The month segment v2 contains the interval of the day segment v1
-    final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
-    final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.MONTH, "v2").get(0);
-
-    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2));
-
-    Assertions.assertEquals(Set.of(v2.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v1)));
-  }
-
-  @Test
-  public void testFindIdsOfSegmentsOvershadowing_withSameMajorVersion()
-  {
-    // Segment locking: the overwrite segment has the same major version and overshadows only root partition 0
-    final Interval interval = Intervals.of("2024-01-01/2024-01-02");
-    final DataSegment partition0 = segmentOf(interval, new NumberedShardSpec(0, 2));
-    final DataSegment partition1 = segmentOf(interval, new NumberedShardSpec(1, 2));
-    final DataSegment overwrite = segmentOf(
-        interval,
-        new NumberedOverwriteShardSpec(PartitionIds.NON_ROOT_GEN_START_PARTITION_ID, 0, 1, (short) 1, (short) 1)
-    );
-
-    final DataSourcesSnapshot snapshot = snapshotOf(List.of(partition0, partition1, overwrite));
-
-    Assertions.assertEquals(Set.of(overwrite.getId()), snapshot.findIdsOfSegmentsOvershadowing(Set.of(partition0)));
-    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of(partition1)));
-  }
-
-  @Test
-  public void testFindIdsOfSegmentsOvershadowing_returnsEmptySet()
-  {
-    final DataSegment v1 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
-    final DataSegment v2 = segmentsOf(DS1, "2024-01-01", 1, Granularities.DAY, "v2").get(0);
-    final DataSegment unknownDataSource = segmentsOf(DS2, "2024-01-01", 1, Granularities.DAY, "v1").get(0);
-
-    final DataSourcesSnapshot snapshot = snapshotOf(List.of(v1, v2));
-
-    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of()));
-    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of(v2)));
-    Assertions.assertEquals(Set.of(), snapshot.findIdsOfSegmentsOvershadowing(Set.of(unknownDataSource)));
-  }
-
-  private static List<DataSegment> segmentsOf(
-      String dataSource,
-      String start,
-      int numIntervals,
-      Granularity granularity,
-      String version
-  )
-  {
-    return CreateDataSegments.ofDatasource(dataSource)
-                             .forIntervals(numIntervals, granularity)
-                             .startingAt(start)
-                             .withNumPartitions(1)
-                             .withVersion(version)
-                             .eachOfSizeInMb(500);
-  }
-
-  private static DataSegment segmentOf(Interval interval, ShardSpec shardSpec)
-  {
-    return DataSegment.builder(SegmentId.of(DS1, interval, "v1", shardSpec))
-                      .shardSpec(shardSpec)
-                      .size(500)
-                      .build();
-  }
-
-  @SafeVarargs
-  private static DataSourcesSnapshot snapshotOf(List<DataSegment>... segmentLists)
-  {
-    final Set<DataSegment> usedSegments = new HashSet<>();
-    for (List<DataSegment> segments : segmentLists) {
-      usedSegments.addAll(segments);
-    }
-    return DataSourcesSnapshot.fromUsedSegments(Map.of(DS1, usedSegments), SNAPSHOT_TIME);
   }
 }

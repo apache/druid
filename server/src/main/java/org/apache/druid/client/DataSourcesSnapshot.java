@@ -25,7 +25,6 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.metadata.SegmentsMetadataManager;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.Partitions;
-import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.SegmentTimeline;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.utils.CollectionUtils;
@@ -40,7 +39,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * An immutable snapshot of metadata information about used segments and overshadowed segments, coming from
@@ -224,39 +222,6 @@ public class DataSourcesSnapshot
   public ImmutableSet<DataSegment> getOvershadowedSegments()
   {
     return overshadowedSegments;
-  }
-
-  /**
-   * Returns the IDs of the used segments that overshadow at least one of the given segments.
-   */
-  public Set<SegmentId> findIdsOfSegmentsOvershadowing(Set<DataSegment> segments)
-  {
-    final Map<String, List<DataSegment>> dataSourceToSegments = segments
-        .stream()
-        .collect(Collectors.groupingBy(DataSegment::getDataSource));
-
-    final Set<SegmentId> overshadowingSegmentIds = new HashSet<>();
-    dataSourceToSegments.forEach((dataSource, dsSegments) -> {
-      final ImmutableDruidDataSource usedSegments = getDataSource(dataSource);
-      if (usedSegments == null) {
-        return;
-      }
-
-      // Find the given segments that overlap each interval only once
-      final Map<Interval, List<DataSegment>> intervalToOverlappingSegments = new HashMap<>();
-      for (DataSegment candidate : usedSegments.getSegments()) {
-        final List<DataSegment> overlappingSegments = intervalToOverlappingSegments.computeIfAbsent(
-            candidate.getInterval(),
-            interval -> dsSegments.stream()
-                                            .filter(segment -> segment.getInterval().overlaps(interval))
-                                            .collect(Collectors.toList())
-        );
-        if (overlappingSegments.stream().anyMatch(candidate::overshadows)) {
-          overshadowingSegmentIds.add(candidate.getId());
-        }
-      }
-    });
-    return overshadowingSegmentIds;
   }
 
   /**

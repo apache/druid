@@ -121,7 +121,7 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
       if (timeline != null && timeline.isOvershadowed(dataSegment)) {
         datasourceToUnusedSegments.computeIfAbsent(dataSegment.getDataSource(), ds -> new HashSet<>())
                                   .add(dataSegment.getId());
-      } else if (isServed(dataSegment, cluster)) {
+      } else if (timeline != null && isServed(dataSegment, timeline)) {
         overshadowedButServed.add(dataSegment);
       }
     }
@@ -146,14 +146,10 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
                  .build();
   }
 
-  private static boolean isServed(DataSegment segment, DruidCluster cluster)
+  private static boolean isServed(DataSegment segment, SegmentTimeline timeline)
   {
-    for (ServerHolder server : cluster.getAllManagedServers()) {
-      if (server.getServer().getSegment(segment.getId()) != null) {
-        return true;
-      }
-    }
-    return false;
+    return timeline.findChunk(segment.getInterval(), segment.getVersion(), segment.getShardSpec().getPartitionNum())
+           != null;
   }
 
   private void addSegmentsFromServer(

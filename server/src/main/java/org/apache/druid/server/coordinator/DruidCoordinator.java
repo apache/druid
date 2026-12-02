@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.coordinator;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
@@ -40,7 +41,6 @@ import org.apache.druid.discovery.DruidLeaderSelector;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.java.util.common.DateTimes;
-import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutors;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStart;
@@ -101,11 +101,13 @@ import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.joda.time.Duration;
+import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -170,7 +172,7 @@ public class DruidCoordinator
 
   /**
    * IDs of the used segments that overshadow a segment which is still being served,
-   * determined in the latest Coordinator run.
+   * determined in the latest coordinator run of the {@link UpdateQueryableSegmentIds} duty.
    */
   private volatile Set<SegmentId> segmentIdsOvershadowingServedSegments = Set.of();
 
@@ -445,8 +447,10 @@ public class DruidCoordinator
     if (segmentReplicationStatus == null) {
       return Collections.emptyMap();
     } else {
-      final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
-          ? segmentIdsOvershadowingServedSegments
+      final Set<SegmentId> currentOvershadowingSegmentIds = segmentIdsOvershadowingServedSegments;
+      final Set<SegmentId> overshadowingSegmentIds =
+          queryableSegmentsOnly && currentOvershadowingSegmentIds != null
+          ? currentOvershadowingSegmentIds
           : Set.of();
       return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
           dataSegments,
@@ -586,10 +590,11 @@ public class DruidCoordinator
             serverInventoryView
         ),
         new RunRules(deleteSegments),
-        new MarkOvershadowedSegmentsAsUnused(deleteSegments),
         new UpdateReplicationStatus(),
         new CollectSegmentStats(),
         new UnloadUnusedSegments(loadQueueManager),
+        new UpdateQueryableSegmentIds(),
+        new MarkOvershadowedSegmentsAsUnused(deleteSegments),
         new MarkEternityTombstonesAsUnused(deleteSegments),
         new BalanceSegments(config.getCoordinatorPeriod()),
         new CloneHistoricals(loadQueueManager, cloneStatusManager),
@@ -709,6 +714,7 @@ public class DruidCoordinator
   public interface DutyGroupHelper
   {
     boolean isLeader();
+
     void emitStat(CoordinatorStat stat, RowKey rowKey, long value);
   }
 
@@ -806,8 +812,7 @@ public class DruidCoordinator
   /**
    * Updates replication status of all used segments. This duty must run after
    * {@link RunRules} so that the number of required replicas for all segments
-   * has been determined, and after {@link MarkOvershadowedSegmentsAsUnused} so that
-   * the overshadowed segments which are still being served have been determined.
+   * has been determined.
    */
   private class UpdateReplicationStatus implements CoordinatorDuty
   {
@@ -817,18 +822,69 @@ public class DruidCoordinator
       broadcastSegments = params.getBroadcastSegments();
       segmentReplicationStatus = params.getSegmentReplicationStatus();
 
-      final Stopwatch computeTime = Stopwatch.createStarted();
-      segmentIdsOvershadowingServedSegments = params.getDataSourcesSnapshot().findIdsOfSegmentsOvershadowing(
-          params.getOvershadowedButServedSegments()
-      );
-      params.getCoordinatorStats().add(Stats.Segments.LOAD_STATUS_SKIP_COMPUTE_TIME, computeTime.millisElapsed());
-      computeTime.stop();
-
       if (coordinatorSegmentMetadataCache != null) {
         coordinatorSegmentMetadataCache.updateSegmentReplicationStatus(segmentReplicationStatus);
       }
 
       return params;
+    }
+  }
+
+  /**
+   * Updates the IDs of the used segments that overshadow a segment which is
+   * still being served. The load status API skips these segments when the
+   * {@code queryableSegmentsOnly} parameter is set. This duty must run after
+   * {@link MarkOvershadowedSegmentsAsUnused} so that the overshadowed segments
+   * which are still being served have been determined.
+   */
+  class UpdateQueryableSegmentIds implements CoordinatorDuty
+  {
+    @Override
+    public DruidCoordinatorRuntimeParams run(DruidCoordinatorRuntimeParams params)
+    {
+      segmentIdsOvershadowingServedSegments = findIdsOfSegmentsOvershadowing(
+          params.getDataSourcesSnapshot(),
+          params.getOvershadowedButServedSegments()
+      );
+      return params;
+    }
+
+    /**
+     * Returns the IDs of the used segments in the given snapshot that overshadow
+     * at least one of the given segments.
+     */
+    @VisibleForTesting
+    static Set<SegmentId> findIdsOfSegmentsOvershadowing(
+        DataSourcesSnapshot snapshot,
+        Set<DataSegment> segments
+    )
+    {
+      final Map<String, List<DataSegment>> dataSourceToSegments = segments
+          .stream()
+          .collect(Collectors.groupingBy(DataSegment::getDataSource));
+
+      final Set<SegmentId> overshadowingSegmentIds = new HashSet<>();
+      dataSourceToSegments.forEach((dataSource, dsSegments) -> {
+        final ImmutableDruidDataSource usedSegments = snapshot.getDataSource(dataSource);
+        if (usedSegments == null) {
+          return;
+        }
+
+        // Find the given segments that overlap each interval only once
+        final Map<Interval, List<DataSegment>> intervalToOverlappingSegments = new HashMap<>();
+        for (DataSegment candidate : usedSegments.getSegments()) {
+          final List<DataSegment> overlappingSegments = intervalToOverlappingSegments.computeIfAbsent(
+              candidate.getInterval(),
+              interval -> dsSegments.stream()
+                                    .filter(segment -> segment.getInterval().overlaps(interval))
+                                    .collect(Collectors.toList())
+          );
+          if (overlappingSegments.stream().anyMatch(candidate::overshadows)) {
+            overshadowingSegmentIds.add(candidate.getId());
+          }
+        }
+      });
+      return overshadowingSegmentIds;
     }
   }
 
