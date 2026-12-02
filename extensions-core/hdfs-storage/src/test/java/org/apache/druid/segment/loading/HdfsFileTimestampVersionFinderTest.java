@@ -24,6 +24,7 @@ import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.storage.hdfs.HdfsFileTimestampVersionFinder;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Path;
@@ -269,6 +270,8 @@ public class HdfsFileTimestampVersionFinderTest
   /**
    * A local {@link FileSystem} exposed under a dedicated scheme that counts constructed and closed
    * instances, so tests can assert ownership behavior of shared vs. uncached FileSystem instances.
+   * Unlike {@link RawLocalFileSystem}, it fails like a real closed HDFS client once closed, so
+   * tests also catch use of an instance after its handle has closed it.
    */
   public static class CloseTrackingFileSystem extends RawLocalFileSystem
   {
@@ -276,6 +279,8 @@ public class HdfsFileTimestampVersionFinderTest
 
     private static final AtomicInteger CONSTRUCTED = new AtomicInteger();
     private static final AtomicInteger CLOSED = new AtomicInteger();
+
+    private volatile boolean closed;
 
     static void resetCounters()
     {
@@ -298,7 +303,36 @@ public class HdfsFileTimestampVersionFinderTest
     public void close() throws IOException
     {
       CLOSED.incrementAndGet();
+      closed = true;
       super.close();
+    }
+
+    @Override
+    public FileStatus getFileStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.getFileStatus(f);
+    }
+
+    @Override
+    public FileStatus[] listStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.listStatus(f);
+    }
+
+    @Override
+    public boolean delete(Path p, boolean recursive) throws IOException
+    {
+      checkOpen();
+      return super.delete(p, recursive);
+    }
+
+    private void checkOpen() throws IOException
+    {
+      if (closed) {
+        throw new IOException("Filesystem closed");
+      }
     }
   }
 }

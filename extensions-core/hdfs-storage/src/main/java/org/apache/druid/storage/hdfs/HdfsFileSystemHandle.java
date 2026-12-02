@@ -116,6 +116,14 @@ public final class HdfsFileSystemHandle implements Closeable
   {
     return new FilterOutputStream(out)
     {
+      // FilterOutputStream#write(byte[], int, int) writes one byte at a time through write(int);
+      // forward bulk writes directly to the wrapped stream instead.
+      @Override
+      public void write(final byte[] b, final int off, final int len) throws IOException
+      {
+        out.write(b, off, len);
+      }
+
       @Override
       public void close() throws IOException
       {
