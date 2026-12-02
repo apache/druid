@@ -65,8 +65,8 @@ import org.apache.druid.sql.calcite.table.DatasourceTable;
 import org.apache.druid.sql.calcite.table.DatasourceTable.EffectiveMetadata;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -332,7 +332,8 @@ public class TableAppendMacro extends SqlUserDefinedTableMacro implements Author
   @Override
   public Set<ResourceAction> computeResources(SqlCall call, boolean inputSourceTypeSecurityEnabled)
   {
-    Set<ResourceAction> ret = new HashSet<>();
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
+    Set<ResourceAction> ret = new LinkedHashSet<>();
     for (SqlNode operand : call.getOperandList()) {
       if (operand.getKind() != SqlKind.LITERAL) {
         throw DruidSqlValidator.buildCalciteContextException(

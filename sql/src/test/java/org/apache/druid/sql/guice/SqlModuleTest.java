@@ -31,9 +31,11 @@ import org.apache.druid.client.FilteredServerInventoryView;
 import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.coordinator.NoopCoordinatorClient;
+import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.guice.CatalogCoreModule;
 import org.apache.druid.guice.DruidGuiceExtensions;
+import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
@@ -64,11 +66,14 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QuerySchedulerProvider;
 import org.apache.druid.server.ResponseContextConfig;
 import org.apache.druid.server.initialization.AuthenticatorMapperModule;
+import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.NoopRequestLogger;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.Escalator;
 import org.apache.druid.server.security.NoopEscalator;
+import org.apache.druid.sql.SqlLifecycleManager;
+import org.apache.druid.sql.SqlToolbox;
 import org.apache.druid.sql.calcite.planner.CatalogResolver;
 import org.apache.druid.sql.calcite.planner.PlannerFactory;
 import org.apache.druid.sql.calcite.util.CalciteTests;
@@ -151,6 +156,34 @@ public class SqlModuleTest
   }
 
   @Test
+  public void testSqlToolboxUsesConfiguredErrorResponseTransformStrategy()
+  {
+    // Forbidden SQL errors are sanitized only through this wiring, so a non-default strategy must reach the toolbox.
+    final Properties props = new Properties();
+    props.setProperty("druid.server.http.errorResponseTransform.strategy", "allowedRegex");
+    props.setProperty("druid.server.http.errorResponseTransform.allowedRegex", "[\"Unauthorized\"]");
+    injector = makeInjectorWithProperties(props);
+
+    // Call the provider directly: building SqlToolbox through the injector would build the whole planner stack.
+    final SqlToolbox toolbox = new SqlModule.SqlStatementFactoryModule().makeSqlToolbox(
+        null,
+        serviceEmitter,
+        NoopRequestLogger.instance(),
+        null,
+        new SqlLifecycleManager(),
+        injector.getInstance(ServerConfig.class)
+    );
+    Assertions.assertEquals(
+        new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of("Unauthorized")),
+        toolbox.getErrorResponseTransformStrategy()
+    );
+    Assertions.assertEquals(
+        toolbox.getErrorResponseTransformStrategy(),
+        toolbox.withEngine(null).getErrorResponseTransformStrategy()
+    );
+  }
+
+  @Test
   public void testDefaultViewManagerBind()
   {
     final Properties props = new Properties();
@@ -199,6 +232,7 @@ public class SqlModuleTest
               binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
               binder.bind(JsonConfigurator.class).in(LazySingleton.class);
               binder.bind(Properties.class).toInstance(props);
+              JsonConfigProvider.bind(binder, "druid.server.http", ServerConfig.class);
               binder.bind(ExprMacroTable.class).toInstance(ExprMacroTable.nil());
               binder.bind(AuthorizerMapper.class).toInstance(CalciteTests.TEST_AUTHORIZER_MAPPER);
               binder.bind(Escalator.class).toInstance(new NoopEscalator());
