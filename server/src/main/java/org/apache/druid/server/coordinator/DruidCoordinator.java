@@ -160,7 +160,7 @@ public class DruidCoordinator
    * unavailable even if they are fully replicated. But if a segment is reported
    * as fully replicated, it is guaranteed to be so.
    */
-  private volatile SegmentReplicationStatus segmentReplicationStatus = null;
+  volatile SegmentReplicationStatus segmentReplicationStatus = null;
 
   /**
    * Set of broadcast segments determined in the latest coordinator run of the {@link RunRules} duty.
@@ -686,42 +686,37 @@ public class DruidCoordinator
   }
 
   /**
-   * Computes the replication status from the current server inventory, not from the last coordinator run.
+   * Computes the replication status of the segments that are loaded on the given historical.
+   * The replica counts come from the {@link SegmentReplicationStatus} of the last coordinator run.
+   * Thus, the result can be slightly stale.
    *
+   * @param historical  Host and port of the historical.
+   * @param minReplicas Minimum number of loaded replicas of each segment on historicals other than the given one.
    * @return null if the server is not a known historical.
    */
   @Nullable
-  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historicalHostAndPort, Integer minReplicas)
+  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historical, int minReplicas)
   {
-    final DruidServer target = serverInventoryView.getInventoryValue(historicalHostAndPort);
-    if (target == null || target.getType() != ServerType.HISTORICAL) {
+    final DruidServer targetHistorical = serverInventoryView.getInventoryValue(historical);
+    if (segmentReplicationStatus == null
+        || targetHistorical == null
+        || targetHistorical.getType() != ServerType.HISTORICAL) {
       return null;
     }
-
-    final List<DruidServer> historicals = new ArrayList<>();
-    for (DruidServer server : serverInventoryView.getInventory()) {
-      if (server.getType() == ServerType.HISTORICAL) {
-        historicals.add(server);
-      }
-    }
-
-    final int minReplicasToCheck = minReplicas != null ? minReplicas : 2;
     int loadedSegments = 0;
-    int nonReplicatedSegments = 0;
-    for (DataSegment segment : target.iterateAllSegments()) {
+    int underReplicatedSegments = 0;
+
+    for (DataSegment segment : targetHistorical.iterateAllSegments()) {
       ++loadedSegments;
-      int replicas = 0;
-      for (DruidServer historical : historicals) {
-        if (historical.getSegment(segment.getId()) != null) {
-          ++replicas;
-        }
-      }
-      if (replicas < minReplicasToCheck) {
-        ++nonReplicatedSegments;
+      final SegmentReplicaCount replicaCount = segmentReplicationStatus.getReplicaCountsInCluster(segment.getId());
+
+      // The loaded count includes the replica on the target historical, so exclude it
+      if (replicaCount == null || replicaCount.loadedNotDropping() - 1 < minReplicas) {
+        ++underReplicatedSegments;
       }
     }
 
-    return new HistoricalReplicationStatus(nonReplicatedSegments == 0, loadedSegments, nonReplicatedSegments);
+    return new HistoricalReplicationStatus(underReplicatedSegments == 0, loadedSegments, underReplicatedSegments);
   }
 
   /**

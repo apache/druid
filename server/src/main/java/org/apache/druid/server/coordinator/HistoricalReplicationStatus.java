@@ -24,18 +24,18 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 /**
  * Replication status of the segments that are loaded on a single historical server.
  * The coordinator compares the number of loaded replicas of each segment with a minimum value.
- * Only replicas on historicals count.
- * The count of loaded replicas includes the replica on the historical.
+ * Only replicas on other historicals count. The replica on the historical itself does not count.
  *
- * @param fullyReplicated      True if each segment on the historical has at least the minimum number of
- *                             loaded replicas.
- * @param loadedSegments       Total number of segments that are loaded on the historical.
- * @param unreplicatedSegments Number of segments on the historical that have fewer loaded replicas than the minimum.
+ * @param fullyReplicated         True if each segment on the historical has at least the minimum number of
+ *                                loaded replicas on other historicals.
+ * @param loadedSegments          Total number of segments that are loaded on the historical.
+ * @param underReplicatedSegments Number of segments on the historical that have fewer loaded replicas on other
+ *                                historicals than the minimum.
  */
 public record HistoricalReplicationStatus(
     @JsonProperty("fullyReplicated") boolean fullyReplicated,
     @JsonProperty("loadedSegments") int loadedSegments,
-    @JsonProperty("unreplicatedSegments") int unreplicatedSegments
+    @JsonProperty("underReplicatedSegments") int underReplicatedSegments
 )
 {
 }

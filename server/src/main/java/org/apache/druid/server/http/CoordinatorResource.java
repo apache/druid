@@ -32,6 +32,7 @@ import org.apache.druid.server.http.security.StateResourceFilter;
 import org.apache.druid.timeline.DataSegment;
 
 import javax.annotation.Nullable;
+import javax.ws.rs.DefaultValue;
 import javax.ws.rs.GET;
 import javax.ws.rs.Path;
 import javax.ws.rs.Produces;
@@ -168,13 +169,13 @@ public class CoordinatorResource
   @Produces(MediaType.APPLICATION_JSON)
   public Response getHistoricalReplicationStatus(
       @QueryParam("historical") String historical,
-      @QueryParam("minReplicas") Integer minReplicas
+      @QueryParam("minReplicas") @DefaultValue("1") int minReplicas
   )
   {
     if (historical == null || historical.isEmpty()) {
       return ServletResourceUtils.buildErrorResponseFrom(InvalidInput.exception("No historical specified"));
     }
-    if (minReplicas != null && minReplicas < 1) {
+    if (minReplicas < 1) {
       return ServletResourceUtils.buildErrorResponseFrom(
           InvalidInput.exception("Invalid minReplicas[%d]. Value must be at least 1.", minReplicas)
       );

@@ -68,18 +68,18 @@ public class CoordinatorResourceTest
   public void testGetHistoricalReplicationStatus()
   {
     final HistoricalReplicationStatus replicated = new HistoricalReplicationStatus(true, 100, 0);
-    final HistoricalReplicationStatus unreplicated = new HistoricalReplicationStatus(false, 100, 1);
-    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", null)).andReturn(replicated).once();
-    EasyMock.expect(mock.getHistoricalReplicationStatus("historical2:8083", null)).andReturn(unreplicated).once();
+    final HistoricalReplicationStatus underReplicated = new HistoricalReplicationStatus(false, 100, 1);
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", 1)).andReturn(replicated).once();
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical2:8083", 1)).andReturn(underReplicated).once();
     EasyMock.replay(mock);
 
     final CoordinatorResource resource = new CoordinatorResource(mock);
-    final Response response1 = resource.getHistoricalReplicationStatus("historical1:8083", null);
+    final Response response1 = resource.getHistoricalReplicationStatus("historical1:8083", 1);
     Assertions.assertEquals(replicated, response1.getEntity());
     Assertions.assertEquals(200, response1.getStatus());
 
-    final Response response2 = resource.getHistoricalReplicationStatus("historical2:8083", null);
-    Assertions.assertEquals(unreplicated, response2.getEntity());
+    final Response response2 = resource.getHistoricalReplicationStatus("historical2:8083", 1);
+    Assertions.assertEquals(underReplicated, response2.getEntity());
     Assertions.assertEquals(200, response2.getStatus());
   }
 
@@ -98,10 +98,10 @@ public class CoordinatorResourceTest
   @Test
   public void testGetHistoricalReplicationStatus_unknownHistorical_returns404()
   {
-    EasyMock.expect(mock.getHistoricalReplicationStatus("unknown:8083", null)).andReturn(null).once();
+    EasyMock.expect(mock.getHistoricalReplicationStatus("unknown:8083", 1)).andReturn(null).once();
     EasyMock.replay(mock);
 
-    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("unknown:8083", null);
+    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("unknown:8083", 1);
     Assertions.assertEquals(404, response.getStatus());
   }
 
@@ -111,7 +111,7 @@ public class CoordinatorResourceTest
     EasyMock.replay(mock);
 
     final CoordinatorResource resource = new CoordinatorResource(mock);
-    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus(null, null).getStatus());
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus(null, 1).getStatus());
     Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("", 2).getStatus());
   }
 
