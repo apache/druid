@@ -21,52 +21,52 @@ package org.apache.druid.query.aggregation.exact.count.bitmap32;
 
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.java.util.common.IAE;
-import org.roaringbitmap.buffer.BufferFastAggregation;
+import org.roaringbitmap.IntIterator;
 import org.roaringbitmap.buffer.ImmutableRoaringBitmap;
 import org.roaringbitmap.buffer.MutableRoaringBitmap;
 
 import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * A set of 32 bit values backed by roaring bitmaps.
  * The serialized form is the portable serialization of a roaring bitmap.
  * <p>
  * A counter read from a segment is a view over the segment buffer.
- * Folding counters first only collects their bitmaps, so that a single one is never copied.
- * The collected bitmaps are OR-ed, one after the other, into one bitmap owned by the counter when the result is needed,
- * or once {@link #MAX_PENDING_BITMAPS} of them, or more than {@link #MAX_PENDING_BYTES}, are waiting.
- * Their references are then dropped.
- * That limits what a counter holds besides its own bitmap, however many counters are folded into it.
+ * A counter that only has one folded bitmap keeps it as it is, so that reading or serializing it does not copy it.
+ * Anything else is held in one bitmap that the counter owns.
  * A counter that is a view over a buffer is only valid while that buffer stays valid and unmodified, which includes
- * counters it was folded into.
+ * counters it was folded into while it was their only bitmap.
  */
 public class RoaringBitmap32Counter implements Bitmap32
 {
   /**
-   * Maximum number of folded bitmaps that wait to be merged.
+   * A folded bitmap with at most this many values is added value by value.
+   * <p>
+   * Adding a value searches for its container, and inserts the value there, or inserts a new container.
+   * An OR walks all containers of the owned bitmap, and rebuilds every container it changes,
+   * which usually costs more for a few values.
    */
-  static final int MAX_PENDING_BITMAPS = 16;
+  static final int MAX_VALUES_ADDED_ONE_BY_ONE = 32;
   /**
-   * Maximum serialized size of folded bitmaps that wait to be merged, unless only one is waiting.
-   * Waiting bitmaps can hold the same values many times, so they can be much larger than their union.
+   * A folded bitmap is also added value by value when its number of values, times this factor,
+   * is at most the number of containers of the owned bitmap.
+   * The walk of an OR over a bitmap with that many containers usually costs more.
+   * Values that need new containers make adding them slower, so neither way is always the faster one.
+   * <p>
+   * The factor leaves a margin for that, since one added value costs more than one step of the walk:
+   * a binary search over the containers, and often a shift of the container array to insert a new container.
+   * 16 is not tuned to a sharp optimum.
+   * Folding sparse, clustered and dense bitmaps into 1 and 100 groups took about the same time with 4, 16 and 64,
+   * so the choice barely matters, and 16 sits between the values that were measured.
    */
-  static final int MAX_PENDING_BYTES = 4096;
-  /**
-   * Number of bitmaps that must have been merged before sparse bitmaps are merged key by key.
-   * A merged bitmap with fewer containers is cheap to insert into, so merging one after the other is faster.
-   */
-  static final int MIN_MERGED_FOR_KEY_BY_KEY_MERGE = 64;
+  static final int ADD_VALUES_FACTOR = 16;
 
-  // folded bitmaps that are not merged yet, these are never modified
-  private final List<ImmutableRoaringBitmap> pending = new ArrayList<>(1);
-  private long pendingBytes;
-  // number of bitmaps that were merged into the merged bitmap, a measure of how large it is
-  private int mergedCount;
-  // added values and merged bitmaps, owned and modified by this counter only
+  // the only folded bitmap, when nothing else was added, it is never modified
+  @Nullable
+  private ImmutableRoaringBitmap view;
+  // all values otherwise, owned and modified by this counter only
   @Nullable
   private MutableRoaringBitmap merged;
 
@@ -76,7 +76,7 @@ public class RoaringBitmap32Counter implements Bitmap32
 
   private RoaringBitmap32Counter(final ImmutableRoaringBitmap bitmap)
   {
-    addPending(bitmap);
+    this.view = bitmap;
   }
 
   /**
@@ -119,10 +119,7 @@ public class RoaringBitmap32Counter implements Bitmap32
   @Override
   public synchronized void add(final int value)
   {
-    if (merged == null) {
-      merged = new MutableRoaringBitmap();
-    }
-    merged.add(value);
+    owned().add(value);
   }
 
   @Override
@@ -140,49 +137,68 @@ public class RoaringBitmap32Counter implements Bitmap32
     // take the snapshot under the lock of the other counter, then add it under the lock of this one, so that the locks
     // are never held together
     final Snapshot snapshot = ((RoaringBitmap32Counter) rhs).snapshot();
+    if (snapshot == null) {
+      return this;
+    }
     synchronized (this) {
-      if (snapshot.mergedCopy != null) {
-        if (merged == null) {
-          merged = snapshot.mergedCopy;
+      if (view == null && merged == null) {
+        // a copy is owned by this counter from now on, a view is kept as it is
+        if (snapshot.copy != null) {
+          merged = snapshot.copy;
         } else {
-          merged.or(snapshot.mergedCopy);
+          view = snapshot.view;
         }
-        // the size of a copied bitmap is not known, assume it is large
-        mergedCount = Math.max(mergedCount, MIN_MERGED_FOR_KEY_BY_KEY_MERGE);
+        return this;
       }
-      for (ImmutableRoaringBitmap bitmap : snapshot.pending) {
-        addPending(bitmap);
-      }
-      // a single bitmap is left as it is, so that it is not copied
-      if (pending.size() >= MAX_PENDING_BITMAPS || (pending.size() > 1 && pendingBytes > MAX_PENDING_BYTES)) {
-        mergePending();
+      final ImmutableRoaringBitmap other = snapshot.bitmap();
+      final MutableRoaringBitmap bitmap = owned();
+      final long values = other.getLongCardinality();
+      if (values <= MAX_VALUES_ADDED_ONE_BY_ONE || values * ADD_VALUES_FACTOR <= bitmap.getContainerCount()) {
+        final IntIterator iterator = other.getIntIterator();
+        while (iterator.hasNext()) {
+          bitmap.add(iterator.next());
+        }
+      } else {
+        bitmap.or(other);
       }
     }
     return this;
   }
 
+  /**
+   * Whether this counter holds a folded bitmap as it is, without a copy.
+   */
   @VisibleForTesting
-  synchronized int getPendingBitmapCount()
+  synchronized boolean isView()
   {
-    return pending.size();
+    return view != null;
   }
 
   /**
-   * The content of this counter. The bitmap it owns can still change, so that one is copied, and the result does not
-   * change when this counter is modified afterwards.
+   * The content of this counter, or null if it is empty. The bitmap it owns can still change, so that one is copied,
+   * and the result does not change when this counter is modified afterwards.
    */
+  @Nullable
   private synchronized Snapshot snapshot()
   {
-    return new Snapshot(new ArrayList<>(pending), merged == null ? null : merged.clone());
+    if (merged != null) {
+      return merged.isEmpty() ? null : new Snapshot(null, merged.clone());
+    }
+    if (view != null && !view.isEmpty()) {
+      return new Snapshot(view, null);
+    }
+    return null;
   }
 
   @Override
   public synchronized ByteBuffer toByteBuffer()
   {
-    final ImmutableRoaringBitmap bitmap = bitmap();
+    // optimizing changes containers of the owned bitmap to run containers where that is smaller, which keeps the values
+    // and makes the serialized form smaller
     if (merged != null) {
       merged.runOptimize();
     }
+    final ImmutableRoaringBitmap bitmap = bitmap();
     final ByteBuffer buffer = ByteBuffer.allocate(bitmap.serializedSizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
     bitmap.serialize(buffer);
     buffer.rewind();
@@ -190,68 +206,33 @@ public class RoaringBitmap32Counter implements Bitmap32
   }
 
   /**
-   * The bitmap with all values of this counter. A counter that only has one folded bitmap returns that one as is.
+   * All values of this counter, without a copy.
    */
   private ImmutableRoaringBitmap bitmap()
   {
-    if (merged == null && pending.size() == 1) {
-      return pending.get(0);
-    }
-    return mergePending();
+    return view != null ? view : owned();
   }
 
-  private MutableRoaringBitmap mergePending()
+  /**
+   * The bitmap this counter owns, which is created on first use, as a copy of the folded bitmap if there is one.
+   */
+  private MutableRoaringBitmap owned()
   {
-    if (mergedCount >= MIN_MERGED_FOR_KEY_BY_KEY_MERGE && isPendingSparse()) {
-      // OR-ing tiny bitmaps into a large one, one after the other, inserts every new container in the middle of a
-      // sorted array, which takes quadratic time. Merging the waiting bitmaps first, key by key, avoids most of that.
-      final MutableRoaringBitmap union = BufferFastAggregation.horizontal_or(
-          pending.toArray(new ImmutableRoaringBitmap[0])
-      );
-      if (merged == null) {
-        merged = union;
-      } else {
-        merged.or(union);
-      }
-    } else {
-      if (merged == null) {
-        merged = new MutableRoaringBitmap();
-      }
-      for (ImmutableRoaringBitmap bitmap : pending) {
-        merged.or(bitmap);
-      }
+    if (merged == null) {
+      merged = view == null ? new MutableRoaringBitmap() : view.toMutableRoaringBitmap();
+      view = null;
     }
-    mergedCount = (int) Math.min(Integer.MAX_VALUE, (long) mergedCount + pending.size());
-    pending.clear();
-    pendingBytes = 0;
     return merged;
   }
 
   /**
-   * Whether the waiting bitmaps are sparse: tiny, with almost every value in a container of its own.
-   * Merging them key by key is much faster than one after the other then, but slower when the bitmaps have many values
-   * in a container, which is why it is not always used.
-   * Bitmaps use more than 8 bytes per value when they are this sparse.
-   * The check only counts the values of bitmaps that are small, so it stays cheap.
+   * The content of a counter: either the folded bitmap it holds as it is, or a copy of the bitmap it owns.
    */
-  private boolean isPendingSparse()
+  private record Snapshot(@Nullable ImmutableRoaringBitmap view, @Nullable MutableRoaringBitmap copy)
   {
-    if (pending.size() < 2 || pendingBytes > MAX_PENDING_BYTES) {
-      return false;
+    ImmutableRoaringBitmap bitmap()
+    {
+      return copy != null ? copy : view;
     }
-    long values = 0;
-    for (ImmutableRoaringBitmap bitmap : pending) {
-      values += bitmap.getLongCardinality();
-    }
-    return values * 8 < pendingBytes;
-  }
-
-  private void addPending(final ImmutableRoaringBitmap bitmap)
-  {
-    pending.add(bitmap);
-    pendingBytes += bitmap.serializedSizeInBytes();
-  }
-
-  private record Snapshot(List<ImmutableRoaringBitmap> pending, @Nullable MutableRoaringBitmap mergedCopy) {
   }
 }

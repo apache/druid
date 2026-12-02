@@ -27,8 +27,10 @@ import org.roaringbitmap.buffer.MutableRoaringBitmap;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
@@ -306,12 +308,11 @@ class RoaringBitmap32CounterTest
   }
 
   /**
-   * Guards against the counter holding on to every bitmap folded into it, which grows the heap with the number of rows
-   * merged. Folds many views over serialized data, as a merge of stored values does, and checks after every fold how
-   * many bitmaps the counter still refers to. It does not measure the heap itself.
+   * Folds many views over serialized data, as a merge of stored values does.
+   * The counter copies the first one when the second one is folded, and then only refers to the bitmap it owns.
    */
   @Test
-  void testFoldingManyCountersKeepsFewBitmaps()
+  void testFoldingManyCountersOwnsOneBitmap()
   {
     final Random random = new Random(10);
     final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
@@ -320,10 +321,9 @@ class RoaringBitmap32CounterTest
       final Set<Integer> values = randomValues(random, 1 + random.nextInt(5));
       expected.addAll(values);
       union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(values))));
-      Assertions.assertTrue(union.getPendingBitmapCount() < RoaringBitmap32Counter.MAX_PENDING_BITMAPS);
+      Assertions.assertEquals(i == 0, union.isView());
     }
     Assertions.assertEquals(expected.size(), union.getCardinality());
-    Assertions.assertEquals(0, union.getPendingBitmapCount());
     Assertions.assertEquals(expected, contents(bytes(union)));
   }
 
@@ -348,26 +348,34 @@ class RoaringBitmap32CounterTest
   }
 
   /**
-   * A few large bitmaps must be merged although their number is far below the limit.
-   * One large bitmap on its own stays as it is, so that reading it does not copy it.
+   * A counter with one folded bitmap reads and serializes it without copying it, and gives the same bytes back.
+   * Folding a second bitmap, or adding a value, copies it, and leaves the folded bitmap as it was.
    */
   @Test
-  void testLargeBitmapsAreMergedBeforeTheirNumberReachesTheLimit()
+  void testSingleFoldedBitmapIsNotCopied()
   {
     final Set<Integer> values = new HashSet<>();
     for (int i = 0; i < 2000; i++) {
       values.add(i * 7);
     }
     final byte[] serialized = bytes(counterOf(values));
-    Assertions.assertTrue(serialized.length > RoaringBitmap32Counter.MAX_PENDING_BYTES / 2);
-    Assertions.assertTrue(serialized.length <= RoaringBitmap32Counter.MAX_PENDING_BYTES);
 
     final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
     union.fold(RoaringBitmap32Counter.fromBytes(serialized));
-    Assertions.assertEquals(1, union.getPendingBitmapCount());
-    union.fold(RoaringBitmap32Counter.fromBytes(serialized));
-    Assertions.assertEquals(0, union.getPendingBitmapCount());
     Assertions.assertEquals(values.size(), union.getCardinality());
+    Assertions.assertArrayEquals(serialized, bytes(union));
+    Assertions.assertTrue(union.isView());
+
+    union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(new HashSet<>(Arrays.asList(1, 3))))));
+    Assertions.assertFalse(union.isView());
+    Assertions.assertEquals(values.size() + 2, union.getCardinality());
+
+    final RoaringBitmap32Counter view = RoaringBitmap32Counter.fromBytes(serialized);
+    final RoaringBitmap32Counter other = new RoaringBitmap32Counter();
+    other.fold(view);
+    other.add(1);
+    Assertions.assertEquals(values.size(), view.getCardinality());
+    Assertions.assertEquals(values.size() + 1, other.getCardinality());
   }
 
   /**
@@ -401,5 +409,118 @@ class RoaringBitmap32CounterTest
     }
     Assertions.assertEquals(expected.size(), union.getCardinality());
     Assertions.assertEquals(expected, contents(bytes(union)));
+  }
+
+  /**
+   * Small bitmaps, or bitmaps that are small compared to the counter, are added value by value, the others are OR-ed
+   * into it.
+   * Bitmaps of 1 to 40 values, folded into a counter that grows to a few thousand containers, take both ways.
+   * Values at the ends of the range must end up in the union, and the folded bitmaps must stay as they were.
+   */
+  @Test
+  void testSmallAndLargeBitmapsFoldedIntoALargeCounter()
+  {
+    final Random random = new Random(12);
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    final Set<Integer> expected = new HashSet<>();
+    final List<byte[]> folded = new ArrayList<>();
+    for (int i = 0; i < 2000; i++) {
+      final Set<Integer> values = new HashSet<>();
+      final int size = 1 + i % 40;
+      for (int j = 0; j < size; j++) {
+        values.add(random.nextInt());
+      }
+      values.add(i % 3 == 0 ? 0 : -1);
+      expected.addAll(values);
+      final byte[] bytes = bytes(counterOf(values));
+      folded.add(bytes.clone());
+      union.fold(RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes)));
+    }
+    Assertions.assertEquals(expected.size(), union.getCardinality());
+    Assertions.assertEquals(expected, contents(bytes(union)));
+
+    // a counter that was folded into another one is not changed by it
+    final RoaringBitmap32Counter source = RoaringBitmap32Counter.fromBytes(folded.get(1));
+    final Set<Integer> sourceValues = contents(folded.get(1));
+    union.fold(source);
+    Assertions.assertEquals(sourceValues, contents(bytes(source)));
+  }
+
+  /**
+   * A counter that receives the copy of the bitmap that another counter owns owns that copy.
+   * Its serialized form is as small as that of the other counter, because the bitmap it owns is run optimized.
+   * It also stays independent of the other counter.
+   */
+  @Test
+  void testFoldingAnOwnedBitmapIntoAnEmptyCounter()
+  {
+    final RoaringBitmap32Counter source = new RoaringBitmap32Counter();
+    for (int i = 0; i < 1_000_000; i++) {
+      source.add(i);
+    }
+    final RoaringBitmap32Counter target = new RoaringBitmap32Counter();
+    target.fold(source);
+    Assertions.assertFalse(target.isView());
+    Assertions.assertEquals(source.toByteBuffer().remaining(), target.toByteBuffer().remaining());
+
+    source.add(-1);
+    target.add(-2);
+    Assertions.assertEquals(1_000_001, source.getCardinality());
+    Assertions.assertEquals(1_000_001, target.getCardinality());
+    Assertions.assertFalse(contents(bytes(target)).contains(-1));
+    Assertions.assertFalse(contents(bytes(source)).contains(-2));
+  }
+
+  /**
+   * Empty counters, which is what null and empty stored values are read as, are skipped, so that a counter that
+   * holds a single folded bitmap keeps it without a copy.
+   */
+  @Test
+  void testFoldingEmptyCountersKeepsTheView()
+  {
+    final byte[] serialized = bytes(counterOf(new HashSet<>(Arrays.asList(5, 6, 7))));
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    union.fold(new RoaringBitmap32Counter());
+    Assertions.assertFalse(union.isView());
+    union.fold(RoaringBitmap32Counter.fromBytes(serialized));
+    union.fold(new RoaringBitmap32Counter());
+    final RoaringBitmap32Counter emptyOwned = new RoaringBitmap32Counter();
+    Assertions.assertEquals(0, emptyOwned.getCardinality());
+    union.fold(emptyOwned);
+    Assertions.assertTrue(union.isView());
+    Assertions.assertArrayEquals(serialized, bytes(union));
+  }
+
+  /**
+   * Stored values are read from read only buffers. Folding views over them, and modifying the counters they were
+   * folded into, must work without writing to the buffers.
+   */
+  @Test
+  void testFoldingViewsOverReadOnlyBuffers()
+  {
+    final Random random = new Random(13);
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    final Set<Integer> expected = new HashSet<>();
+    final List<byte[]> originals = new ArrayList<>();
+    final List<ByteBuffer> buffers = new ArrayList<>();
+    for (int i = 0; i < 300; i++) {
+      final Set<Integer> values = randomValues(random, 1 + random.nextInt(100));
+      expected.addAll(values);
+      final byte[] bytes = bytes(counterOf(values));
+      originals.add(bytes.clone());
+      final ByteBuffer buffer = ByteBuffer.wrap(bytes).asReadOnlyBuffer();
+      buffers.add(buffer);
+      union.fold(RoaringBitmap32Counter.fromByteBuffer(buffer));
+      if (i % 50 == 0) {
+        union.add(i);
+        expected.add(i);
+      }
+    }
+    Assertions.assertEquals(expected, contents(bytes(union)));
+    for (int i = 0; i < buffers.size(); i++) {
+      final byte[] read = new byte[buffers.get(i).remaining()];
+      buffers.get(i).duplicate().get(read);
+      Assertions.assertArrayEquals(originals.get(i), read);
+    }
   }
 }
