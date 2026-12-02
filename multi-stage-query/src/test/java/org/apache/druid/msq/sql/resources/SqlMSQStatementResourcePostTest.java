@@ -69,6 +69,16 @@ import java.util.Map;
 
 public class SqlMSQStatementResourcePostTest extends MSQTestBase
 {
+  /**
+   * The test authorizer allows reading this datasource but denies writing it.
+   */
+  private static final String READ_ONLY_DATASOURCE = "readOnlyDatasource";
+  private static final String FORBIDDEN_INSERT_MESSAGE = StringUtils.format(
+      "Unauthorized: user[allowAll] has no WRITE permission on resource type[DATASOURCE] name[%s] "
+      + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
+      READ_ONLY_DATASOURCE
+  );
+
   private SqlStatementResource resource;
 
 
@@ -367,6 +377,36 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         DruidExceptionMatcher.invalidInput().expectMessageContains(
             StringUtils.format("Object '%s' not found", CalciteTests.FORBIDDEN_DATASOURCE)
         )
+    );
+  }
+
+  @Test
+  public void forbiddenTest_namesDeniedResource()
+  {
+    // The target is visible (READ is allowed) but not writable, so the denial reaches the caller as a 403.
+    SqlStatementResourceTest.assertExceptionMessage(
+        postForbiddenInsert(),
+        FORBIDDEN_INSERT_MESSAGE,
+        Response.Status.FORBIDDEN
+    );
+  }
+
+  /**
+   * Posts an INSERT into {@link #READ_ONLY_DATASOURCE}, which the test authorizer lets the caller read but not write.
+   */
+  private Response postForbiddenInsert()
+  {
+    return resource.doPost(
+        new SqlQuery(
+            StringUtils.format("INSERT INTO %s SELECT * FROM foo PARTITIONED BY ALL", READ_ONLY_DATASOURCE),
+            null,
+            false,
+            false,
+            false,
+            defaultAsyncContext(),
+            null
+        ),
+        SqlStatementResourceTest.makeOkRequest()
     );
   }
 
