@@ -71,37 +71,5 @@ Supported fixed-length ISO-8601 values include:
 ISO weeks represent fixed seven-day intervals. ISO durations containing weeks require unsigned week and day components.
 Calendar-based periods containing months or years, such as `P1M` or `P1Y`, are not supported, even when those components are zero (for example, `P0Y`).
 
-## Precision and compatibility
-
-Human-readable durations support millisecond precision. The smallest
-supported unit is one millisecond (`ms`).
-
-Fixed-length ISO-8601 durations may contain fractional seconds when
-they represent a whole number of milliseconds. For example, `PT1.5S`
-and `PT0.001S` are supported, while `PT0.000001S` is not.
-
-Negative durations, fractional-millisecond durations, and durations
-exceeding `Long.MAX_VALUE` milliseconds are rejected.
-Empty duration strings are also rejected; use `0` for a zero duration where supported.
-
-Existing numeric millisecond values remain supported across the full
-non-negative long range, subject to individual timeout validation
-constraints.
-
-For the query context `timeout` parameter, use non-negative integer
-milliseconds or one of the supported human-readable duration formats.
-Legacy numeric multiplier strings such as `5M` and `10K`, decimal
-numeric values, and scientific notation strings are not supported.
-
-The lowercase `m` suffix now represents minutes rather than a numeric
-multiplier. For example, `5m` previously represented 5,000,000
-milliseconds in the query context, but now represents 300,000
-milliseconds. Use integer milliseconds to preserve the previous timeout.
-
-ISO-8601 duration parsing is case-insensitive.
-
-Configuration duration values are serialized as numeric milliseconds.
-Query context values retain their original representation.
-
-Use human-readable query context timeout values only after all Druid
-nodes have been upgraded to a version supporting this feature.
+ISO-8601 parsing is case-insensitive, so `pt5m` is equivalent to `PT5M`.
+Fractional seconds must be a whole number of milliseconds: `PT1.5S` is supported, but `PT0.000001S` is not.
