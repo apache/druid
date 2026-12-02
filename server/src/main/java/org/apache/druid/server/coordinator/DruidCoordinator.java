@@ -19,7 +19,6 @@
 
 package org.apache.druid.server.coordinator;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
@@ -835,7 +834,7 @@ public class DruidCoordinator
    * {@link MarkOvershadowedSegmentsAsUnused} so that the overshadowed segments
    * which are still being served have been determined.
    */
-  class UpdateQueryableSegmentIds implements CoordinatorDuty
+  private class UpdateQueryableSegmentIds implements CoordinatorDuty
   {
     @Override
     public DruidCoordinatorRuntimeParams run(DruidCoordinatorRuntimeParams params)
@@ -851,8 +850,7 @@ public class DruidCoordinator
      * Returns the IDs of the used segments in the given snapshot that overshadow
      * at least one of the given segments.
      */
-    @VisibleForTesting
-    static Set<SegmentId> findIdsOfSegmentsOvershadowing(
+    private Set<SegmentId> findIdsOfSegmentsOvershadowing(
         DataSourcesSnapshot snapshot,
         Set<DataSegment> segments
     )

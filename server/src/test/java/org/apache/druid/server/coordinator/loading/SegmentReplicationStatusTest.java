@@ -144,53 +144,87 @@ public class SegmentReplicationStatusTest
   }
 
   @Test
-  public void testGetTierToDatasourceToUnderReplicated_queryableSegmentsOnly()
+  public void testGetTierToDatasourceToUnderReplicated_segmentWithNoReplica_isCounted()
   {
-    final SegmentId segmentId = segments.get(0).getId();
+    // For example, a new batch segment or a segment that lost its replicas
+    final SegmentReplicaCount observedCount = countOf(2, 2, 0);
+    final Set<SegmentId> overshadowingIds = Set.of();
 
-    // No replica, for example a new batch segment or a segment that lost its replicas: counted.
-    assertUnderReplicated(countOf(2, 2, 0), Set.of(), 2, 2);
-    // Partially loaded: counted.
-    assertUnderReplicated(countOf(2, 2, 1), Set.of(), 1, 1);
-
-    // A broker serves the segment: counted.
-    final SegmentReplicaCount onBroker = countOf(2, 2, 0);
-    onBroker.incrementLoadedOnNonHistoricalServer();
-    assertUnderReplicated(onBroker, Set.of(), 1, 1);
-
-    // A realtime task serves the segment (handoff is not complete): skipped.
-    final SegmentReplicaCount onRealtime = countOf(2, 2, 0);
-    onRealtime.incrementLoadedOnRealtimeServer();
-    assertUnderReplicated(onRealtime, Set.of(), 1, 0);
-
-    // The segment overshadows a used segment, for example after a compaction: skipped.
-    assertUnderReplicated(countOf(2, 2, 1), Set.of(segmentId), 1, 0);
+    Assertions.assertEquals(2, underReplicatedCount(observedCount, overshadowingIds));
+    Assertions.assertEquals(2, underReplicatedCountQueryableOnly(observedCount, overshadowingIds));
   }
 
-  private void assertUnderReplicated(
-      SegmentReplicaCount count,
-      Set<SegmentId> overshadowingSegmentIds,
-      long expectedWithoutFlag,
-      long expectedWithFlag
+  @Test
+  public void testGetTierToDatasourceToUnderReplicated_partiallyLoadedSegment_isCounted()
+  {
+    final SegmentReplicaCount observedCount = countOf(2, 2, 1);
+    final Set<SegmentId> overshadowingIds = Set.of();
+
+    Assertions.assertEquals(1, underReplicatedCount(observedCount, overshadowingIds));
+    Assertions.assertEquals(1, underReplicatedCountQueryableOnly(observedCount, overshadowingIds));
+  }
+
+  @Test
+  public void testGetTierToDatasourceToUnderReplicated_segmentOnBroker_isCounted()
+  {
+    final SegmentReplicaCount observedCount = countOf(2, 2, 0);
+    observedCount.incrementLoadedOnNonHistoricalServer();
+    final Set<SegmentId> overshadowingIds = Set.of();
+
+    Assertions.assertEquals(1, underReplicatedCount(observedCount, overshadowingIds));
+    Assertions.assertEquals(1, underReplicatedCountQueryableOnly(observedCount, overshadowingIds));
+  }
+
+  @Test
+  public void testGetTierToDatasourceToUnderReplicated_segmentOnRealtimeServer_isSkippedIfQueryableOnly()
+  {
+    // The handoff of the segment is not complete
+    final SegmentReplicaCount observedCount = countOf(2, 2, 0);
+    observedCount.incrementLoadedOnRealtimeServer();
+    final Set<SegmentId> overshadowingIds = Set.of();
+
+    Assertions.assertEquals(1, underReplicatedCount(observedCount, overshadowingIds));
+    Assertions.assertEquals(0, underReplicatedCountQueryableOnly(observedCount, overshadowingIds));
+  }
+
+  @Test
+  public void testGetTierToDatasourceToUnderReplicated_overshadowingSegment_isSkippedIfQueryableOnly()
+  {
+    // For example, a segment created by compaction which overshadows a used segment
+    final SegmentReplicaCount observedCount = countOf(2, 2, 1);
+    final Set<SegmentId> overshadowingIds = Set.of(segments.get(0).getId());
+
+    Assertions.assertEquals(1, underReplicatedCount(observedCount, overshadowingIds));
+    Assertions.assertEquals(0, underReplicatedCountQueryableOnly(observedCount, overshadowingIds));
+  }
+
+  private long underReplicatedCount(SegmentReplicaCount observedCount, Set<SegmentId> overshadowingIds)
+  {
+    return computeUnderReplicatedCount(observedCount, overshadowingIds, false);
+  }
+
+  private long underReplicatedCountQueryableOnly(SegmentReplicaCount observedCount, Set<SegmentId> overshadowingIds)
+  {
+    return computeUnderReplicatedCount(observedCount, overshadowingIds, true);
+  }
+
+  /**
+   * Computes the under-replicated count of the first segment in {@link #TIER_1}
+   * when the segment has the given replica count.
+   */
+  private long computeUnderReplicatedCount(
+      SegmentReplicaCount observedCount,
+      Set<SegmentId> overshadowingIds,
+      boolean queryableSegmentsOnly
   )
   {
     final DataSegment segment = segments.get(0);
     final SegmentReplicationStatus status =
-        new SegmentReplicationStatus(Map.of(segment.getId(), Map.of(TIER_1, count)));
-    for (boolean queryableSegmentsOnly : new boolean[]{false, true}) {
-      final Object2LongMap<String> datasourceToCount = status
-          .getTierToDatasourceToUnderReplicated(
-              List.of(segment),
-              false,
-              queryableSegmentsOnly,
-              overshadowingSegmentIds
-          )
-          .getOrDefault(TIER_1, new Object2LongOpenHashMap<>());
-      Assertions.assertEquals(
-          queryableSegmentsOnly ? expectedWithFlag : expectedWithoutFlag,
-          datasourceToCount.getLong(segment.getDataSource())
-      );
-    }
+        new SegmentReplicationStatus(Map.of(segment.getId(), Map.of(TIER_1, observedCount)));
+    return status
+        .getTierToDatasourceToUnderReplicated(List.of(segment), false, queryableSegmentsOnly, overshadowingIds)
+        .getOrDefault(TIER_1, new Object2LongOpenHashMap<>())
+        .getLong(segment.getDataSource());
   }
 
   private static SegmentReplicaCount countOf(int required, int requiredAndLoadable, int loaded)

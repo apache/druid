@@ -181,8 +181,7 @@ public class DruidCoordinatorRuntimeParams
 
   /**
    * Used segments which are overshadowed by other used segments but are still being served,
-   * since no served segment overshadows them. This set is populated by
-   * {@link org.apache.druid.server.coordinator.duty.MarkOvershadowedSegmentsAsUnused}.
+   * since no served segment overshadows them.
    */
   public Set<DataSegment> getOvershadowedButServedSegments()
   {
