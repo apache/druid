@@ -382,6 +382,21 @@ public class CostBasedAutoScalerMockTest
   }
 
   @Test
+  public void testScaleActionSkippedWhenTaskCountChangedAfterMetricsCollection()
+  {
+    CostBasedAutoScaler autoScaler = spy(new CostBasedAutoScaler(mockSupervisor, config, mockSpec, mockEmitter));
+    doReturn(17).when(autoScaler).computeOptimalTaskCount(any());
+    setupMocksForMetricsCollection(autoScaler, 10, 5000.0, 0.1);
+
+    // Task count changes after the metrics have been collected
+    final SeekableStreamSupervisorIOConfig ioConfig = mockSupervisor.getIoConfig();
+    doReturn(12).when(ioConfig).getTaskCount();
+
+    Assertions.assertEquals(CostBasedAutoScaler.CANNOT_COMPUTE, autoScaler.computeTaskCountForScaleAction());
+    verify(autoScaler, never()).computeOptimalTaskCount(any());
+  }
+
+  @Test
   public void testRefreshMetricsAndSubmitScalingNoticeDoesNotThrowOnFailure()
   {
     CostBasedAutoScaler autoScaler = spy(new CostBasedAutoScaler(mockSupervisor, config, mockSpec, mockEmitter));

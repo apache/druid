@@ -241,12 +241,24 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
    */
   public int computeTaskCountForScaleAction()
   {
-    final int optimalTaskCount = computeOptimalTaskCount(lastKnownMetrics);
-    if (optimalTaskCount <= 0) {
+    final CostMetrics metrics = lastKnownMetrics;
+    final int currentTaskCount = supervisor.getIoConfig().getTaskCount();
+
+    // Metrics are collected on the autoscaler thread, so the task count may have
+    // changed (e.g. due to a scale on task rollover) before this scale action ran.
+    if (metrics != null && metrics.getCurrentTaskCount() != currentTaskCount) {
+      log.info(
+          "Skipping scale action for supervisor[%s] as taskCount[%d] in collected metrics"
+          + " does not match current taskCount[%d].",
+          supervisorId, metrics.getCurrentTaskCount(), currentTaskCount
+      );
       return CANNOT_COMPUTE;
     }
 
-    final int currentTaskCount = supervisor.getIoConfig().getTaskCount();
+    final int optimalTaskCount = computeOptimalTaskCount(metrics);
+    if (optimalTaskCount <= 0) {
+      return CANNOT_COMPUTE;
+    }
 
     // Rollover-only scale-down mode: don't proactively scale down here.
     if (config.isScaleDownOnTaskRolloverOnly() && optimalTaskCount < currentTaskCount) {
