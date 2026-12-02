@@ -38,8 +38,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Shows Jetty's {@link CompressionHandler} a normalized {@code Accept-Encoding} header, to work around two bugs in its
- * response encoding negotiation ({@code CompressionConfig.getCompressionEncoding}, as of Jetty 12.1.15):
+ * Shows Jetty's {@link CompressionHandler} normalized {@code Accept-Encoding} and {@code Content-Encoding} headers, to
+ * work around two bugs in how it picks encodings ({@code CompressionConfig.getCompressionEncoding} and
+ * {@code getDecompressionEncoding}, as of Jetty 12.1.15):
  *
  * <table>
  *   <caption>Negotiation in Jetty</caption>
@@ -53,12 +54,21 @@ import java.util.Set;
  *   preferred encoding for {@code *}, even one the client just declined. RFC 9110 section 12.5.3 says {@code q=0} means
  *   "not acceptable" and {@code *} only covers encodings the header does not list.</li>
  *   <li>Jetty looks up encodings ignoring case, but compares them with excluded encodings case-sensitively, so
- *   {@code GZIP} is not excluded by {@code compressExcludeEncoding("gzip")}.</li>
+ *   {@code GZIP} is not excluded by {@code compressExcludeEncoding("gzip")}, and a {@code ZSTD} request body is not
+ *   excluded by {@code decompressExcludeEncoding("zstd")}.</li>
  * </ul>
  * <p>
- * {@link #normalizeAcceptEncoding} rewrites the header to avoid both. {@link RestoreHandler}, placed between the
- * {@link CompressionHandler} and the handler it wraps, then restores the header the client sent, so that servlets,
- * including the proxy servlets that forward the header, see it unchanged. Use {@link #wrap} to set up both.
+ * {@link #normalizeAcceptEncoding} rewrites {@code Accept-Encoding} to avoid both, and {@code Content-Encoding} is
+ * lowercased.
+ * {@link RestoreHandler}, placed between the {@link CompressionHandler} and the handler it wraps, then restores the
+ * {@code Accept-Encoding} header the client sent, so that servlets, including the proxy servlets that forward the
+ * header, see it unchanged.
+ * Use {@link #wrap} to set up both.
+ * {@code Content-Encoding} is not restored, because encoding names are case-insensitive.
+ * <p>
+ * A malformed {@code Accept-Encoding} header is hidden from {@link CompressionHandler}, so that the response is not
+ * compressed, as with the old {@code GzipHandler}.
+ * Otherwise {@link CompressionHandler} would reject the request with 400.
  * <p>
  * This class can be removed once Jetty fixes these bugs.
  */
@@ -94,18 +104,53 @@ public class NormalizeAcceptEncodingHandler extends Handler.Wrapper
   @Override
   public boolean handle(final Request request, final Response response, final Callback callback) throws Exception
   {
-    final List<HttpField> original = request.getHeaders().getFields(HttpHeader.ACCEPT_ENCODING);
-    if (original.isEmpty()) {
+    final List<HttpField> acceptEncoding = request.getHeaders().getFields(HttpHeader.ACCEPT_ENCODING);
+    final List<HttpField> contentEncoding = request.getHeaders().getFields(HttpHeader.CONTENT_ENCODING);
+
+    final boolean rewriteAcceptEncoding = !acceptEncoding.isEmpty();
+    final String normalizedAcceptEncoding = rewriteAcceptEncoding ? normalizeOrIgnore(acceptEncoding) : null;
+    final boolean rewriteContentEncoding = contentEncoding.stream().anyMatch(
+        field -> !field.getValue().equals(StringUtils.toLowerCase(field.getValue()))
+    );
+    if (!rewriteAcceptEncoding && !rewriteContentEncoding) {
       return super.handle(request, response, callback);
     }
 
-    final String normalized = normalizeAcceptEncoding(original.stream().map(HttpField::getValue).toList(), codecNames);
-    final HttpFields.Mutable headers = HttpFields.build(request.getHeaders(), EnumSet.of(HttpHeader.ACCEPT_ENCODING));
-    if (normalized != null) {
-      headers.add(HttpHeader.ACCEPT_ENCODING, normalized);
+    final EnumSet<HttpHeader> rewritten = EnumSet.noneOf(HttpHeader.class);
+    if (rewriteAcceptEncoding) {
+      rewritten.add(HttpHeader.ACCEPT_ENCODING);
     }
-    request.setAttribute(ORIGINAL_ACCEPT_ENCODING_ATTRIBUTE, original);
+    if (rewriteContentEncoding) {
+      rewritten.add(HttpHeader.CONTENT_ENCODING);
+    }
+    final HttpFields.Mutable headers = HttpFields.build(request.getHeaders(), rewritten);
+    if (rewriteAcceptEncoding) {
+      if (normalizedAcceptEncoding != null) {
+        headers.add(HttpHeader.ACCEPT_ENCODING, normalizedAcceptEncoding);
+      }
+      request.setAttribute(ORIGINAL_ACCEPT_ENCODING_ATTRIBUTE, acceptEncoding);
+    }
+    if (rewriteContentEncoding) {
+      for (HttpField field : contentEncoding) {
+        headers.add(HttpHeader.CONTENT_ENCODING, StringUtils.toLowerCase(field.getValue()));
+      }
+    }
     return super.handle(new HeadersRequest(request, headers.asImmutable()), response, callback);
+  }
+
+  /**
+   * {@link #normalizeAcceptEncoding}, or null if the header is malformed, which hides it from
+   * {@link CompressionHandler} so that the response is not compressed.
+   */
+  @Nullable
+  private String normalizeOrIgnore(final List<HttpField> acceptEncoding)
+  {
+    try {
+      return normalizeAcceptEncoding(acceptEncoding.stream().map(HttpField::getValue).toList(), codecNames);
+    }
+    catch (IllegalArgumentException e) {
+      return null;
+    }
   }
 
   /**

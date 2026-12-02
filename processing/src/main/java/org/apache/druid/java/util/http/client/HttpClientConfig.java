@@ -20,7 +20,6 @@
 package org.apache.druid.java.util.http.client;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.google.common.collect.ImmutableList;
 import io.netty.buffer.AdaptiveByteBufAllocator;
 import io.netty.buffer.ByteBufAllocator;
 import org.apache.druid.error.InvalidInput;
@@ -32,8 +31,6 @@ import org.joda.time.Period;
 import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
-import java.util.List;
 
 /**
  */
@@ -123,7 +120,7 @@ public class HttpClientConfig
   private final Duration connectTimeout;
   private final int workerPoolSize;
   @Nullable
-  private final List<CompressionCodec> compressionCodecs;
+  private final CompressionCodec compressionCodec;
   private final Duration unusedConnectionTimeoutDuration;
   private final ByteBufAllocator byteBufAllocator;
 
@@ -137,7 +134,7 @@ public class HttpClientConfig
       Duration sslHandshakeTimeout,
       Duration connectTimeout,
       int workerPoolSize,
-      @Nullable List<CompressionCodec> compressionCodecs,
+      @Nullable CompressionCodec compressionCodec,
       Duration unusedConnectionTimeoutDuration,
       ByteBufAllocator byteBufAllocator
   )
@@ -151,7 +148,7 @@ public class HttpClientConfig
     this.sslHandshakeTimeout = sslHandshakeTimeout;
     this.connectTimeout = connectTimeout;
     this.workerPoolSize = workerPoolSize;
-    this.compressionCodecs = compressionCodecs;
+    this.compressionCodec = compressionCodec;
     this.unusedConnectionTimeoutDuration = unusedConnectionTimeoutDuration;
     this.byteBufAllocator = byteBufAllocator;
   }
@@ -202,13 +199,13 @@ public class HttpClientConfig
   }
 
   /**
-   * Response encodings the client accepts, most preferred first, or null if not set, in which case the client accepts
-   * {@link HttpClientInit#defaultCompressionCodecs}.
+   * The only response encoding the client accepts, or null if not set, in which case the client accepts
+   * {@link HttpClientInit#defaultAcceptEncoding}.
    */
   @Nullable
-  public List<CompressionCodec> getCompressionCodecs()
+  public CompressionCodec getCompressionCodec()
   {
-    return compressionCodecs;
+    return compressionCodec;
   }
 
   public Duration getUnusedConnectionTimeoutDuration()
@@ -233,7 +230,7 @@ public class HttpClientConfig
     private Duration connectTimeout = DEFAULT_CONNECT_TIMEOUT_DURATION;
     private int workerCount = DEFAULT_WORKER_COUNT;
     @Nullable
-    private List<CompressionCodec> compressionCodecs = null;
+    private CompressionCodec compressionCodec = null;
     private Duration unusedConnectionTimeoutDuration = DEFAULT_UNUSED_CONNECTION_TIMEOUT_DURATION;
     private ByteBufAllocator byteBufAllocator = DEFAULT_BYTE_BUF_ALLOCATOR;
 
@@ -301,25 +298,11 @@ public class HttpClientConfig
     }
 
     /**
-     * Sets the only response encoding the client accepts. Null uses {@link HttpClientInit#defaultCompressionCodecs}.
+     * Sets the only response encoding the client accepts. Null uses {@link HttpClientInit#defaultAcceptEncoding}.
      */
     public Builder withCompressionCodec(@Nullable CompressionCodec compressionCodec)
     {
-      this.compressionCodecs = compressionCodec == null ? null : ImmutableList.of(compressionCodec);
-      return this;
-    }
-
-    /**
-     * Sets the response encodings the client accepts, most preferred first.
-     * Duplicates are dropped, keeping the first occurrence.
-     * An empty list makes the client ask for uncompressed responses.
-     * Null uses {@link HttpClientInit#defaultCompressionCodecs}.
-     */
-    public Builder withCompressionCodecs(@Nullable List<CompressionCodec> compressionCodecs)
-    {
-      this.compressionCodecs = compressionCodecs == null
-                               ? null
-                               : ImmutableList.copyOf(new LinkedHashSet<>(compressionCodecs));
+      this.compressionCodec = compressionCodec;
       return this;
     }
 
@@ -353,7 +336,7 @@ public class HttpClientConfig
           sslHandshakeTimeout,
           connectTimeout,
           workerCount,
-          compressionCodecs,
+          compressionCodec,
           unusedConnectionTimeoutDuration,
           byteBufAllocator
       );

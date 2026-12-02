@@ -181,6 +181,27 @@ public class HttpCompressionNegotiationTest
         responseEncoding(startServerWithoutWorkaround(config(ImmutableList.of())), "br, GZIP"),
         fixed
     );
+
+    // The same applies to request bodies, so a ZSTD request body is decompressed although zstd is excluded.
+    Assertions.assertArrayEquals(
+        PAYLOAD,
+        postAndReadEcho(startServerWithoutWorkaround(ZSTD_SERVER), "ZSTD", Zstd.compress(PAYLOAD, 3)),
+        fixed
+    );
+  }
+
+  @Test
+  public void testMalformedAcceptEncoding() throws Exception
+  {
+    // As with the old GzipHandler, a malformed Accept-Encoding header is ignored and the response is not compressed.
+    // Jetty alone would reject it with 400.
+    // The servlet still sees the header the client sent.
+    final HttpURLConnection connection = (HttpURLConnection) startServer(ZSTD_SERVER).openConnection();
+    connection.setRequestProperty("Accept-Encoding", "\"unterminated, gzip");
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertNull(connection.getContentEncoding());
+    Assertions.assertArrayEquals(PAYLOAD, IOUtils.toByteArray(connection.getInputStream()));
+    Assertions.assertEquals("\"unterminated, gzip", connection.getHeaderField(ECHO_ACCEPT_ENCODING_HEADER));
   }
 
   @Test
@@ -247,9 +268,9 @@ public class HttpCompressionNegotiationTest
   {
     final URL oldServer = startServer(OLD_SERVER);
     final URL newServer = startServer(ZSTD_SERVER);
-    final HttpClient oldClient = makeClient(ImmutableList.of(CompressionCodec.GZIP));
+    final HttpClient oldClient = makeClient(CompressionCodec.GZIP);
     final HttpClient newClient = makeClient(null);
-    final HttpClient identityClient = makeClient(ImmutableList.of());
+    final HttpClient identityClient = makeClient(CompressionCodec.IDENTITY);
 
     for (URL server : ImmutableList.of(oldServer, newServer)) {
       assertDruidClientResponse(oldClient, server, null, OLD_CLIENT_ACCEPT_ENCODING);
@@ -278,16 +299,19 @@ public class HttpCompressionNegotiationTest
 
     final byte[] gzipped = gzip(PAYLOAD);
     Assertions.assertArrayEquals(PAYLOAD, postAndReadEcho(newServer, "gzip", gzipped));
-    Assertions.assertArrayEquals(PAYLOAD, postAndReadEcho(newServer, "zstd", Zstd.compress(PAYLOAD, 3)));
+    Assertions.assertArrayEquals(PAYLOAD, postAndReadEcho(newServer, "GZIP", gzipped));
 
     // gzip request bodies are decompressed even when gzip is disabled for responses.
     final URL compressionOffServer = startServer(config(ImmutableList.of()));
     Assertions.assertArrayEquals(PAYLOAD, postAndReadEcho(compressionOffServer, "gzip", gzipped));
 
-    // zstd is not registered at all when disabled, so zstd request bodies pass through as is.
-    final URL gzipOnlyServer = startServer(OLD_SERVER);
+    // zstd request bodies pass through as is, whether or not zstd is enabled for responses, because Jetty's zstd
+    // decoder does not limit its window size.
     final byte[] zstdBody = Zstd.compress(PAYLOAD, 3);
-    Assertions.assertArrayEquals(zstdBody, postAndReadEcho(gzipOnlyServer, "zstd", zstdBody));
+    for (URL server : ImmutableList.of(newServer, startServer(OLD_SERVER))) {
+      Assertions.assertArrayEquals(zstdBody, postAndReadEcho(server, "zstd", zstdBody));
+      Assertions.assertArrayEquals(zstdBody, postAndReadEcho(server, "ZSTD", zstdBody));
+    }
   }
 
   @Test
@@ -297,14 +321,7 @@ public class HttpCompressionNegotiationTest
     final URL newServer = startServer(ZSTD_SERVER);
     final HttpClient client = makeClient(null);
     for (String method : ImmutableList.of("GET", "PUT", "DELETE", "PATCH", "OPTIONS")) {
-      for (String encoding : ImmutableList.of("gzip", "zstd")) {
-        final byte[] body = "gzip".equals(encoding) ? gzip(PAYLOAD) : Zstd.compress(PAYLOAD, 3);
-        Assertions.assertArrayEquals(
-            PAYLOAD,
-            sendAndReadEcho(client, newServer, method, encoding, body),
-            StringUtils.format("%s %s", method, encoding)
-        );
-      }
+      Assertions.assertArrayEquals(PAYLOAD, sendAndReadEcho(client, newServer, method, "gzip", gzip(PAYLOAD)), method);
     }
   }
 
@@ -314,14 +331,14 @@ public class HttpCompressionNegotiationTest
     // A method that Jetty does not know is decompressed only if druid.server.http.allowedHttpMethods allows it.
     // Otherwise AllowHttpMethodsResourceFilter rejects it, so it is not added here and its body passes through as is.
     final String method = "X-DRUID-CUSTOM";
-    final byte[] body = Zstd.compress(PAYLOAD, 3);
+    final byte[] body = gzip(PAYLOAD);
     final HttpClient client = makeClient(null);
 
     final URL allowedServer = startServer(ZSTD_SERVER, List.of(method));
-    Assertions.assertArrayEquals(PAYLOAD, sendAndReadEcho(client, allowedServer, method, "zstd", body));
+    Assertions.assertArrayEquals(PAYLOAD, sendAndReadEcho(client, allowedServer, method, "gzip", body));
 
     final URL notAllowedServer = startServer(ZSTD_SERVER);
-    Assertions.assertArrayEquals(body, sendAndReadEcho(client, notAllowedServer, method, "zstd", body));
+    Assertions.assertArrayEquals(body, sendAndReadEcho(client, notAllowedServer, method, "gzip", body));
   }
 
   @Test
@@ -425,16 +442,14 @@ public class HttpCompressionNegotiationTest
   }
 
   /**
-   * Creates a Druid HTTP client that accepts the given codecs, or the client's default codecs if null.
+   * Creates a Druid HTTP client that accepts only the given codec, or the client's default encodings if null.
    */
-  private HttpClient makeClient(@Nullable final List<CompressionCodec> codecs) throws Exception
+  private HttpClient makeClient(@Nullable final CompressionCodec codec) throws Exception
   {
     final Lifecycle lifecycle = new Lifecycle();
     lifecycles.add(lifecycle);
     final HttpClientConfig.Builder builder = HttpClientConfig.builder();
-    if (codecs != null) {
-      builder.withCompressionCodecs(codecs);
-    }
+    builder.withCompressionCodec(codec);
     final HttpClient client = HttpClientInit.createClient(builder.build(), lifecycle);
     lifecycle.start();
     return client;

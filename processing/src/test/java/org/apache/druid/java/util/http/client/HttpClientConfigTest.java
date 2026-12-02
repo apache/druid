@@ -20,7 +20,6 @@
 
 package org.apache.druid.java.util.http.client;
 
-import com.google.common.collect.ImmutableList;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.junit.jupiter.api.Assertions;
@@ -29,38 +28,18 @@ import org.junit.jupiter.api.Test;
 public class HttpClientConfigTest
 {
   @Test
-  public void testDefaultCompressionCodecs()
+  public void testDefaultCompressionCodec()
   {
-    final HttpClientConfig config = HttpClientConfig.builder().build();
-    Assertions.assertNull(config.getCompressionCodecs());
+    Assertions.assertNull(HttpClientConfig.builder().build().getCompressionCodec());
+    Assertions.assertNull(HttpClientConfig.builder().withCompressionCodec(null).build().getCompressionCodec());
   }
 
   @Test
-  public void testWithDuplicateCompressionCodecs()
+  public void testWithCompressionCodec()
   {
-    final HttpClientConfig config = HttpClientConfig.builder()
-                                                    .withCompressionCodecs(
-                                                        ImmutableList.of(
-                                                            CompressionCodec.GZIP,
-                                                            CompressionCodec.ZSTD,
-                                                            CompressionCodec.GZIP
-                                                        )
-                                                    )
-                                                    .build();
     Assertions.assertEquals(
-        ImmutableList.of(CompressionCodec.GZIP, CompressionCodec.ZSTD),
-        config.getCompressionCodecs()
-    );
-  }
-
-  @Test
-  public void testNullAndEmptyCompressionCodecs()
-  {
-    Assertions.assertNull(HttpClientConfig.builder().withCompressionCodec(null).build().getCompressionCodecs());
-    Assertions.assertNull(HttpClientConfig.builder().withCompressionCodecs(null).build().getCompressionCodecs());
-    Assertions.assertEquals(
-        ImmutableList.of(),
-        HttpClientConfig.builder().withCompressionCodecs(ImmutableList.of()).build().getCompressionCodecs()
+        CompressionCodec.ZSTD,
+        HttpClientConfig.builder().withCompressionCodec(CompressionCodec.ZSTD).build().getCompressionCodec()
     );
   }
 

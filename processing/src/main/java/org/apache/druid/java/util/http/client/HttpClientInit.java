@@ -31,7 +31,6 @@ import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.util.internal.logging.InternalLoggerFactory;
 import io.netty.util.internal.logging.Slf4JLoggerFactory;
-import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.netty.HttpClientChannelInitializer;
@@ -44,7 +43,6 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.FileInputStream;
 import java.security.KeyStore;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -55,10 +53,10 @@ public class HttpClientInit
   private static final Logger log = new Logger(HttpClientInit.class);
 
   /**
-   * {@link #defaultCompressionCodecs}, checking once whether the zstd native library can be loaded.
+   * {@link #defaultAcceptEncoding}, checking once whether the zstd native library can be loaded.
    */
-  private static final Supplier<List<HttpClientConfig.CompressionCodec>> DEFAULT_COMPRESSION_CODECS =
-      Suppliers.memoize(() -> defaultCompressionCodecs(isZstdAvailable()));
+  private static final Supplier<String> DEFAULT_ACCEPT_ENCODING =
+      Suppliers.memoize(() -> defaultAcceptEncoding(isZstdAvailable()));
 
   public static HttpClient createClient(HttpClientConfig config, Lifecycle lifecycle)
   {
@@ -90,11 +88,9 @@ public class HttpClientInit
                   config.isEagerInitialization()
               ),
               config.getReadTimeout(),
-              toAcceptEncoding(
-                  config.getCompressionCodecs() == null
-                  ? DEFAULT_COMPRESSION_CODECS.get()
-                  : config.getCompressionCodecs()
-              )
+              config.getCompressionCodec() == null
+              ? DEFAULT_ACCEPT_ENCODING.get()
+              : config.getCompressionCodec().getEncodingString()
           )
       );
     }
@@ -104,15 +100,13 @@ public class HttpClientInit
   }
 
   /**
-   * Response encodings the client accepts when {@link HttpClientConfig#getCompressionCodecs()} is null, most preferred
-   * first. Servers that do not support zstd, or have it disabled, respond with gzip. zstd is left out if it is not
-   * available, because Netty cannot decode zstd responses without its native library.
+   * The {@code Accept-Encoding} header the client sends when {@link HttpClientConfig#getCompressionCodec()} is null.
+   * It prefers zstd, and accepts gzip from servers that do not support zstd or have it disabled.
+   * zstd is left out if it is not available, because Netty cannot decode zstd responses without its native library.
    */
-  static List<HttpClientConfig.CompressionCodec> defaultCompressionCodecs(final boolean zstdAvailable)
+  static String defaultAcceptEncoding(final boolean zstdAvailable)
   {
-    return zstdAvailable
-           ? List.of(HttpClientConfig.CompressionCodec.ZSTD, HttpClientConfig.CompressionCodec.GZIP)
-           : List.of(HttpClientConfig.CompressionCodec.GZIP);
+    return zstdAvailable ? "zstd, gzip;q=0.5" : "gzip";
   }
 
   private static boolean isZstdAvailable()
@@ -125,35 +119,6 @@ public class HttpClientInit
       log.warn(t, "Cannot load the zstd native library. The HTTP client will not ask for zstd responses.");
       return false;
     }
-  }
-
-  /**
-   * Builds an {@code Accept-Encoding} header value that lists the given codecs in order of preference. The first codec
-   * has no quality value, which means {@code q=1}. Each later codec gets a lower quality value, so a server that honors
-   * quality values picks the earliest codec it supports. For example, {@code [ZSTD, GZIP]} gives
-   * {@code "zstd, gzip;q=0.5"}. An empty list gives {@code "identity"}.
-   */
-  public static String toAcceptEncoding(final List<HttpClientConfig.CompressionCodec> codecs)
-  {
-    if (codecs.isEmpty()) {
-      return HttpClientConfig.CompressionCodec.IDENTITY.getEncodingString();
-    }
-
-    final StringBuilder builder = new StringBuilder(codecs.get(0).getEncodingString());
-    final int numCodecs = codecs.size();
-    for (int i = 1; i < numCodecs; i++) {
-      // Quality values have at most three decimal places (RFC 9110, section 12.4.2).
-      final String quality = StringUtils.format("%03d", (numCodecs - i) * 1000 / numCodecs);
-      int length = quality.length();
-      while (length > 1 && quality.charAt(length - 1) == '0') {
-        length--;
-      }
-      builder.append(", ")
-             .append(codecs.get(i).getEncodingString())
-             .append(";q=0.")
-             .append(quality, 0, length);
-    }
-    return builder.toString();
   }
 
   public static SSLContext sslContextWithTrustedKeyStore(final String keyStorePath, final String keyStorePassword)

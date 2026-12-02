@@ -52,19 +52,21 @@ public class JettyServerInitUtils
 {
   /**
    * Wraps the handler with a {@link CompressionHandler} that compresses responses to GET and POST requests and
-   * decompresses request bodies.
+   * decompresses gzip request bodies.
    * <p>
    * The response encoding is picked from the request's {@code Accept-Encoding} header: among the encodings the client
    * accepts, the first one in {@link HttpServerCompression#getCodecs()} is used. If the client accepts none of them,
    * the response is not compressed. {@link NormalizeAcceptEncodingHandler} works around two Jetty negotiation bugs, so
    * that encoding names match ignoring case and a {@code *} entry never picks an encoding the client declined.
    * <p>
-   * Request bodies may be gzip-compressed, or zstd-compressed if zstd is enabled in
-   * {@link HttpServerCompression#getCodecs()}. zstd is not registered at all when it is disabled, so that disabling it
-   * also avoids loading its native library.
+   * Only gzip request bodies are decompressed, as with the old {@code GzipHandler}.
+   * zstd request bodies pass through as is, even if zstd is enabled for responses.
+   * Jetty's zstd decoder does not limit its window size, so a small request body could make it allocate about 128 MB of
+   * native memory, and no Druid client sends zstd request bodies.
+   * zstd is not registered at all when it is disabled, so that disabling it also avoids loading its native library.
    * <p>
    * {@link HttpServerCompression.Gzip#inflateBufferSizeOrDefault()} sets the buffer size of the gzip request
-   * decoder. If it is 0, request bodies are not decompressed, for any codec, as with the old {@code GzipHandler}.
+   * decoder. If it is 0, request bodies are not decompressed, as with the old {@code GzipHandler}.
    *
    * @param allowedHttpMethods methods allowed by {@code druid.server.http.allowedHttpMethods}, whose request bodies
    *                           are decompressed in addition to those of the methods Jetty knows
@@ -116,6 +118,9 @@ public class JettyServerInitUtils
       // The old GzipHandler did not inflate request bodies when inflateBufferSize was 0.
       config.decompressExcludePath("/*");
     }
+    // Jetty's zstd decoder does not limit its window size, and no Druid client sends zstd request bodies.
+    // The exclusion is case-sensitive, so NormalizeAcceptEncodingHandler lowercases Content-Encoding.
+    config.decompressExcludeEncoding(CompressionCodec.ZSTD.getEncodingString());
     compressionHandler.putConfiguration("/", config.build());
     return compressionHandler;
   }
