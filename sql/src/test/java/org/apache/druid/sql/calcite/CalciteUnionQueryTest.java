@@ -971,6 +971,33 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
         .run();
   }
 
+  @NotYetSupported(Modes.UNION_INPUT_WITH_UNPROJECTED_SORT_COLUMN)
+  @Test
+  public void testUnionAllWithInputOrderedByUnprojectedColumn()
+  {
+    // MSQ doesn't support a top-level union with a limit as an input.
+    msqIncompatible();
+
+    // The first input sorts by __time without selecting it.
+    testBuilder()
+        .sql("(SELECT m1 FROM foo ORDER BY __time DESC LIMIT 2) UNION ALL (SELECT m1 FROM foo WHERE m1 > 2)")
+        .expectedResults(
+            new UnorderedResultsVerifier(
+                ImmutableList.of(
+                    new Object[]{6.0f},
+                    new Object[]{5.0f},
+                    new Object[]{3.0f},
+                    new Object[]{4.0f},
+                    new Object[]{5.0f},
+                    new Object[]{6.0f}
+                ),
+                ResultMatchMode.EQUALS,
+                null
+            )
+        )
+        .run();
+  }
+
   @Test
   public void testUnionAllTablesColumnCountMismatch()
   {

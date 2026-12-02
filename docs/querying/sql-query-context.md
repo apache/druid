@@ -52,6 +52,7 @@ The following query context parameters apply to Druid SQL only. See the [query c
 |[`sqlQueryId`](query-context-reference.md#sqlqueryid)|SQL query ID.|auto-generated|
 |[`sqlReverseLookup`](query-context-reference.md#sqlreverselookup)|Whether to consider the [reverse-lookup rewrite](../querying/lookups.md#reverse-lookup) of the `LOOKUP` function during SQL planning.|`true`|
 |[`sqlReverseLookupThreshold`](query-context-reference.md#sqlreverselookupthreshold)|Maximum size of `IN` filter to create when applying a [reverse-lookup rewrite](../querying/lookups.md#reverse-lookup).|`10000`|
+|[`sqlScanTimeOrder`](query-context-reference.md#sqlscantimeorder)|When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order to tables.|`none`|
 |[`sqlStringifyArrays`](query-context-reference.md#sqlstringifyarrays)|If `true`, Druid serializes result columns with array values as JSON strings in the response instead of arrays.|`true`, except for JDBC connections, where it's always `false`|
 |[`sqlTimeCondition`](query-context-reference.md#sqltimecondition)|Time condition to apply to all tables that the query reads, except global tables on the right side of a JOIN.|none|
 |[`sqlTimeZone`](query-context-reference.md#sqltimezone)|Time zone for a connection.|`druid.sql.planner.sqlTimeZone`|

@@ -714,6 +714,18 @@ The following parameters apply to SQL queries only. For how to set them, see [SQ
 |**Engine**|Native, MSQ, Dart|
 |**Since**|30.0.1|
 
+### `sqlScanTimeOrder`
+
+| | |
+|---|---|
+|**Description**|When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order to tables. The ordering is preserved by filters, limits, and `UNION ALL`; it is discarded by other operations. Setting this parameter to `none` has the same effect as not setting it at all.|
+|**Type**|Enum (`ascending`, `descending`, `none`)|
+|**Default**|`none`|
+|**Query**|SQL|
+|**Engine**|Native, MSQ, Dart|
+|**Statement**|SELECT|
+|**Since**|40.0.0|
+
 ### `sqlStringifyArrays`
 
 | | |
