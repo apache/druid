@@ -24,6 +24,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.StringUtils;
 
+import javax.annotation.Nullable;
+
 /**
  */
 public class MetadataStorageTablesConfig
@@ -98,7 +100,7 @@ public class MetadataStorageTablesConfig
       @JsonProperty("segmentSchemas") String segmentSchemasTable,
       @JsonProperty("useShortIndexNames") Boolean useShortIndexNames,
       @JsonProperty("indexingStates") String indexingStatesTable,
-      @JsonProperty("migrateSegmentsUsedIndex") Boolean migrateSegmentsUsedIndex
+      @JsonProperty("migrateSegmentsUsedIndex") @Nullable Boolean migrateSegmentsUsedIndex
   )
   {
     this.base = (base == null) ? DEFAULT_BASE : base;
@@ -207,11 +209,8 @@ public class MetadataStorageTablesConfig
   /**
    * If enabled, an already existing segments table is migrated on startup by
    * creating the covering index {@code IDX_<table>_USED_USLU_DATASOURCE} and
-   * dropping the now-redundant {@code IDX_<table>_USED}. Building the covering
-   * index on a large segments table can be slow and may block concurrent queries
-   * on the table, so this is disabled by default and operators may create the
-   * index manually instead. A newly created segments table always gets the
-   * covering index.
+   * dropping the now-redundant {@code IDX_<table>_USED}. A newly created segments
+   * table always gets the covering index.
    */
   public boolean isMigrateSegmentsUsedIndex()
   {

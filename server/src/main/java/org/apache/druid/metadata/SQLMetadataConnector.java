@@ -671,24 +671,24 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
         List.of("dataSource", "upgraded_from_segment_id")
     );
 
-    if (!tablesConfigSupplier.get().isMigrateSegmentsUsedIndex()) {
+    if (tablesConfigSupplier.get().isMigrateSegmentsUsedIndex()) {
+      // Migration for existing tables: covering index backing the used-segment ID
+      // scan on every cache sync (see createSegmentTable).
+      createIndex(
+          tableName,
+          "IDX_%S_USED_USLU_DATASOURCE",
+          List.of("used", "used_status_last_updated", "dataSource", "id")
+      );
+      // The covering index above leads with 'used', so it supersedes the single-column
+      // IDX_%S_USED. Drop the now-redundant index on existing tables.
+      dropIndex(tableName, "IDX_%S_USED", List.of("used"));
+    } else {
       log.info(
-          "Skipping migration of used segments index on table[%s] as 'migrateSegmentsUsedIndex' is disabled.",
+          "Skipping migration of used segments index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateSegmentsUsedIndex] is disabled.",
           tableName
       );
-      return;
     }
-
-    // Migration for existing tables: covering index backing the used-segment ID
-    // scan on every cache sync (see createSegmentTable).
-    createIndex(
-        tableName,
-        "IDX_%S_USED_USLU_DATASOURCE",
-        List.of("used", "used_status_last_updated", "dataSource", "id")
-    );
-    // The covering index above leads with 'used', so it supersedes the single-column
-    // IDX_%S_USED. Drop the now-redundant index on existing tables.
-    dropIndex(tableName, "IDX_%S_USED", List.of("used"));
   }
 
   @Override
