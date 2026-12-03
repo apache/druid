@@ -25,7 +25,7 @@ description: "At-least-once ingestion from Apache Kafka using share groups (KIP-
   -->
 
 :::info
-Kafka share group ingestion is experimental. It requires Apache Kafka 4.2 or higher with share groups enabled on the broker.
+Kafka share group ingestion is experimental and not ready for production use. It requires Apache Kafka 4.2 or higher with share groups enabled on the broker. Review the [limitations](#limitations) before you use it.
 :::
 
 Kafka share groups (KIP-932) let several Druid tasks consume records from the same partition. You can run more tasks than partitions. Kafka assigns individual records, and records from one partition can arrive out of order.
@@ -96,3 +96,14 @@ Tune `max.poll.records` so parsing, segment publication, and acknowledgement com
 When eight published batches are waiting for Historical servers to load their segments, the task pauses before polling again. It resumes when there is room for another batch. A positive `handoffConditionTimeout` logs a warning after that many milliseconds at the limit. Set it to `0` to wait without a timeout warning. A stop request ends the wait.
 
 Once Kafka exhausts the delivery attempts for a record, the share group stops retrying it. Kafka 4.4 and later can send exhausted records to a [share group dead-letter queue](https://kafka.apache.org/44/operations/basic-kafka-operations/#configuring-dead-letter-queues-dlq-on-share-groups) for replay. Enable copying the original record when you need its payload for replay.
+
+## Limitations
+
+Share group ingestion is not ready for production use. It has these limitations:
+
+- **Many small segments.** Each poll is one batch, and each batch publishes its own segments. Druid must publish a batch before it acknowledges the records, and Kafka holds only a limited number of unacknowledged records per partition (`group.share.partition.max.record.locks`, 2000 by default) for the record lock duration. So a task cannot collect rows up to `maxRowsPerSegment` the way a [Kafka supervisor](./kafka-ingestion.md) task does. With a small `max.poll.records`, a low record rate, or many tasks, segments can hold only a few rows each. Many small segments add metadata, Coordinator, and Historical overhead and slow down queries. Use the largest `max.poll.records` that still completes within the record lock duration, and compact the datasource with [concurrent locks](./concurrent-append-replace.md#update-compaction-config-to-use-concurrent-locks). Without concurrent locks, automatic compaction skips the intervals that share group tasks hold.
+- **No durable buffer before publication.** Kafka supervisor tasks store their Kafka offsets with their segments. They can keep rows until segments are full or the task duration ends, and they read the same records again after a failure. Share group tasks do not store offsets. Rows wait in task memory and on local disk only until their batch is published, so the record lock duration and the lock limit above cap each batch.
+- **At-least-once delivery.** A failure between the segment metadata commit and Kafka's acknowledgement confirmation ingests the same records twice. See [Delivery semantics](#delivery-semantics).
+- **Throughput limited by handoff.** A task stops polling while eight of its published batches wait for handoff.
+- **No supervisor.** Druid does not restart failed share group tasks, and any batch error fails the task.
+- **Realtime queries on Peons.** When tasks run in Peon processes, such as on MiddleManagers or with the Kubernetes task runner, queries do not return rows that are waiting for handoff.
