@@ -781,7 +781,8 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
                                   false
                               )
                           ),
-                          "agg"
+                          "agg",
+                          null
                       )))
               .granularity(Granularities.ALL)
               .context(QueryContext.ofMap(QueryContextParameters.QUERY_ID, "dummy"))

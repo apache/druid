@@ -778,11 +778,6 @@ public class QueryContext
     return getOrDefault(QueryContextParameters.CATALOG_VALIDATION_ENABLED);
   }
 
-  public boolean isExtendedFilteredSumRewrite()
-  {
-    return getOrDefault(QueryContextParameters.EXTENDED_FILTERED_SUM_REWRITE);
-  }
-
   /**
    * Returns true if {@link QueryContextParameters#FULL_REPORT} is set to true, false if it is set to false or not set.
    */

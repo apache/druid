@@ -614,16 +614,6 @@ public class QueryContextTest
     );
   }
 
-  @Test
-  public void testExtendedFilteredSumRewrite()
-  {
-    assertTrue(QueryContext.empty().isExtendedFilteredSumRewrite());
-    assertFalse(
-        QueryContext.of(QueryContextParameters.EXTENDED_FILTERED_SUM_REWRITE, false)
-            .isExtendedFilteredSumRewrite()
-    );
-  }
-
   // This test is a bit silly. It is retained because another test uses the
   // LegacyContextQuery test.
   @Test

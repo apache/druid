@@ -1079,20 +1079,6 @@ public final class QueryContextParameters
           .statement(StatementType.INSERT, StatementType.REPLACE)
           .build();
 
-  public static final QueryContextParameter<Boolean> EXTENDED_FILTERED_SUM_REWRITE =
-      booleanParameter("extendedFilteredSumRewrite")
-          .since("32.0.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
-          .defaultValue(true)
-          .description(
-              """
-              Whether the SQL planner rewrites `SUM(CASE WHEN cond THEN col ELSE 0 END)` to `SUM(col) FILTER (WHERE cond)`.
-              The rewrite is faster but may return incorrect results when the condition never matches.
-              Intended for testing until a correct and fast rewrite is available.
-              """
-          )
-          .visibility(Visibility.HIDDEN)
-          .build();
-
   public static final QueryContextParameter<QueryContexts.PlannerStrategy> PLANNER_STRATEGY =
       enumParameter("plannerStrategy", QueryContexts.PlannerStrategy.class)
           .since("27.0.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)

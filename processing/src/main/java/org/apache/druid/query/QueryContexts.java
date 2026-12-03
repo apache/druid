@@ -307,25 +307,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String TOPN_USE_MULTI_PASS_POOLED_QUERY_GRANULARITY = "useTopNMultiPassPooledQueryGranularity";
-  /**
-   * Context parameter to enable/disable the extended filtered sum rewrite logic.
-   *
-   * Controls the rewrite of:
-   * <pre>
-   *    SUM(CASE WHEN COND THEN COL1 ELSE 0 END)
-   * to
-   *    SUM(COL1) FILTER (COND)
-   * </pre>
-   * managed by {@link DruidAggregateCaseToFilterRule}. Defaults to true for performance,
-   * but may produce incorrect results when the condition never matches (expected 0).
-   * This is for testing and can be removed once a correct and high-performance rewrite
-   * is implemented.
-   *
-   * @deprecated Use {@link QueryContextParameters#EXTENDED_FILTERED_SUM_REWRITE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String EXTENDED_FILTERED_SUM_REWRITE_ENABLED = "extendedFilteredSumRewrite";
-
 
   // projection context keys
   /**
@@ -593,11 +574,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#EXTENDED_FILTERED_SUM_REWRITE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_EXTENDED_FILTERED_SUM_REWRITE_ENABLED = true;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#OPTIMIZE_AGGREGATORS} instead.
    */
