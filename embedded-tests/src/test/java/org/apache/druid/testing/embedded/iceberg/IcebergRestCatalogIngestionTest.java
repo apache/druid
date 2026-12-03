@@ -26,6 +26,7 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.http.SqlTaskStatus;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
+import org.apache.druid.testing.embedded.EmbeddedClusterApis;
 import org.apache.druid.testing.embedded.EmbeddedCoordinator;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
 import org.apache.druid.testing.embedded.EmbeddedHistorical;
@@ -54,7 +55,9 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Ingestion test for Iceberg tables via a REST catalog.
@@ -148,15 +151,66 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
   @Test
   public void testIngestFromIcebergRestCatalog()
   {
-    final long traditionalElapsedNanos = ingestFromIcebergRestCatalog(dataSource, false);
-    final long arrowElapsedNanos = ingestFromIcebergRestCatalog(dataSource + "_arrow", true);
-    log.info(
-        "Iceberg REST catalog MSQ diagnostic task timing comparison: traditionalElapsedMs [%.2f], "
-        + "arrowElapsedMs [%.2f], traditionalToArrowRatio [%.2f]; includes task submission and status polling",
-        traditionalElapsedNanos / 1_000_000D,
-        arrowElapsedNanos / 1_000_000D,
-        (double) traditionalElapsedNanos / arrowElapsedNanos
+    ingestFromIcebergRestCatalog(dataSource, false);
+  }
+
+  @Test
+  public void testIngestFromIcebergRestCatalogWithArrowReader()
+  {
+    ingestFromIcebergRestCatalog(dataSource + "_arrow", true);
+  }
+
+  /**
+   * Native batch with the Arrow reader reads column batches through {@code BatchInputSourceReader#readBatches}.
+   */
+  @Test
+  public void testNativeBatchIngestFromIcebergRestCatalogWithArrowReader()
+  {
+    final String targetDataSource = dataSource + "_native_arrow";
+    final String taskId = EmbeddedClusterApis.newTaskId(targetDataSource);
+    final String taskSpec = StringUtils.format(
+        """
+            {
+              "type": "index_parallel",
+              "id": "%s",
+              "spec": {
+                "dataSchema": {
+                  "dataSource": "%s",
+                  "timestampSpec": {"column": "event_time", "format": "iso"},
+                  "dimensionsSpec": {"dimensions": ["name", {"type": "long", "name": "value"}]},
+                  "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false}
+                },
+                "ioConfig": {
+                  "type": "index_parallel",
+                  "inputSource": {
+                    "type": "iceberg",
+                    "tableName": "%s",
+                    "namespace": "%s",
+                    "icebergCatalog": {
+                      "type": "rest",
+                      "catalogUri": "%s",
+                      "catalogProperties": {"io-impl": "org.apache.iceberg.hadoop.HadoopFileIO"}
+                    },
+                    "useArrowReader": true,
+                    "arrowBatchSize": 2
+                  }
+                },
+                "tuningConfig": {"type": "index_parallel"}
+              }
+            }
+            """,
+        taskId,
+        targetDataSource,
+        ICEBERG_TABLE_NAME,
+        ICEBERG_NAMESPACE,
+        icebergCatalog.getCatalogUri()
     );
+
+    final Map<String, Object> task = EmbeddedClusterApis.deserializeJsonToMap(taskSpec);
+    cluster.callApi().onLeaderOverlord(o -> o.runTask(taskId, task));
+    cluster.callApi().waitForTaskToSucceed(taskId, overlord);
+    cluster.callApi().waitForAllSegmentsToBeAvailable(targetDataSource, coordinator, broker);
+    verifyIngestedRows(targetDataSource);
   }
 
   /**
@@ -286,11 +340,10 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
     return writer.toDeleteFile();
   }
 
-  private long ingestFromIcebergRestCatalog(final String targetDataSource, final boolean useArrowReader)
+  private void ingestFromIcebergRestCatalog(final String targetDataSource, final boolean useArrowReader)
   {
-    final long taskElapsedNanos = ingestFromIcebergRestCatalog(targetDataSource, ICEBERG_TABLE_NAME, useArrowReader);
+    ingestFromIcebergRestCatalog(targetDataSource, ICEBERG_TABLE_NAME, useArrowReader);
     verifyIngestedRows(targetDataSource);
-    return taskElapsedNanos;
   }
 
   private void verifyIngestedRows(final String targetDataSource)
@@ -304,12 +357,13 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
     );
   }
 
-  private long ingestFromIcebergRestCatalog(
+  private void ingestFromIcebergRestCatalog(
       final String targetDataSource,
       final String tableName,
       final boolean useArrowReader
   )
   {
+    final long startNanos = System.nanoTime();
     final String catalogUri = icebergCatalog.getCatalogUri();
     final String warehouseSource = useArrowReader ? "" : "\"warehouseSource\":{\"type\":\"local\"}";
     final String arrowReaderOptions = useArrowReader
@@ -345,22 +399,15 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
         arrowReaderOptions
     );
 
-    final long startNanos = System.nanoTime();
     final SqlTaskStatus taskStatus = msqApis.submitTaskSql(sql);
     cluster.callApi().waitForTaskToSucceed(taskStatus.getTaskId(), overlord);
-    final long taskElapsedNanos = System.nanoTime() - startNanos;
-    final long availabilityStartNanos = System.nanoTime();
     cluster.callApi().waitForAllSegmentsToBeAvailable(targetDataSource, coordinator, broker);
-    final long availabilityElapsedNanos = System.nanoTime() - availabilityStartNanos;
 
     log.info(
-        "Iceberg REST catalog MSQ diagnostic timing: useArrowReader [%s], dataSource [%s], "
-        + "taskElapsedMs [%.2f], segmentAvailabilityWaitMs [%.2f]",
+        "Iceberg REST catalog ingestion timing: useArrowReader[%s], dataSource[%s], elapsedMs[%d]",
         useArrowReader,
         targetDataSource,
-        taskElapsedNanos / 1_000_000D,
-        availabilityElapsedNanos / 1_000_000D
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
     );
-    return taskElapsedNanos;
   }
 }
