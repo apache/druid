@@ -498,17 +498,11 @@ public class CalciteRulesManager
                         .build();
   }
 
-  /**
-   * Returns a {@link ProjectMergeRule} that uses the bloat from the query context.
-   */
   private ProjectMergeRule projectMergeRule(PlannerContext plannerContext)
   {
     return ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
   }
 
-  /**
-   * Returns a {@link FilterProjectTransposeRule} that uses the bloat from the query context.
-   */
   private FilterProjectTransposeRule filterProjectTransposeRule(PlannerContext plannerContext)
   {
     return FilterProjectTransposeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
