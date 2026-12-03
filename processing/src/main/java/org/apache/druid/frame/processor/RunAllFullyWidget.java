@@ -403,7 +403,7 @@ public class RunAllFullyWidget<T, ResultType>
     }
 
     /**
-     * Called by {@link #cleanup()} to cleans up the processor from {@link #nextProcessorFuture}, if any, since
+     * Called by {@link #cleanup()} to clean up the processor from {@link #nextProcessorFuture}, if any, since
      * at this point it will never be launched. The future may resolve after this method returns, in which case
      * cleanup happens then.
      */

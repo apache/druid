@@ -143,7 +143,7 @@ public class ChainedProcessorManager<A, B, R> implements ProcessorManager<Object
   {
     //noinspection unchecked, rawtypes
     return FutureUtils.transformAsync(
-        restFuture,
+        Futures.nonCancellationPropagating(restFuture),
         rest -> (ListenableFuture) rest.next()
     );
   }
@@ -179,7 +179,7 @@ public class ChainedProcessorManager<A, B, R> implements ProcessorManager<Object
     // Read restFuture outside the lock: it can no longer be set, since checkFirstProcessorComplete() does nothing
     // once closed.
     final ProcessorManager<B, R> restToClose =
-        restFuture.isDone() ? FutureUtils.getUncheckedImmediately(restFuture) : null;
+        restFuture.isDone() && !restFuture.isCancelled() ? FutureUtils.getUncheckedImmediately(restFuture) : null;
 
     // Cancel in case restFuture was never set, so futures from nextFromRest() do not remain pending forever.
     restFuture.cancel(false);

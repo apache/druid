@@ -36,8 +36,8 @@ import java.util.function.BiFunction;
  * allows for situations where later processors depend on the results of earlier processors. (The result of earlier
  * processors are made available to the manager through {@link ProcessorAndCallback#onComplete(Object)}.)
  *
- * Implementations do not need to be thread-safe with respect to calls of class-level methods. However, futures
- * returned by {@link #next()} may resolve on any thread, including after {@link #close()}, so implementations
+ * Implementations do not need to be thread-safe with respect to calls to the methods of this interface. However,
+ * futures returned by {@link #next()} may resolve on any thread, including after {@link #close()}, so implementations
  * must synchronize any state that is accessed by future callbacks.
  *
  * @param <T> return type of {@link FrameProcessor} created by this manager
@@ -60,7 +60,9 @@ public interface ProcessorManager<T, R> extends Closeable
    * <p>Returns an empty Optional if there are no more processors to run.
    *
    * <p>The caller owns any processor returned through these futures, and must either run it or call
-   * {@link FrameProcessor#cleanup()}.
+   * {@link FrameProcessor#cleanup()}. Processors delivered after {@link #close()} must be cleaned up, not run.
+   *
+   * <p>Callers should not cancel the returned future; to abandon it, call {@link #close()}.
    *
    * @throws java.util.NoSuchElementException if a prior call to this method had returned an empty Optional
    */
@@ -78,9 +80,9 @@ public interface ProcessorManager<T, R> extends Closeable
    * Called when all processors are done, or when one has failed. After calling this method, callers must call no
    * other methods.
    *
-   * <p>This method releases all resources associated with this manager, except for {@link FrameProcessor} associated
-   * with futures previously returned from {@link #next()}. The caller must close those individually either by
-   * running them through {@link FrameProcessorExecutor}, or by calling {@link FrameProcessor#cleanup()}.
+   * <p>This method releases all resources associated with this manager. Processors associated with futures previously
+   * returned from {@link #next()} belong to the caller, which must close them either by running them through
+   * {@link FrameProcessorExecutor}, or by calling {@link FrameProcessor#cleanup()}.
    */
   @Override
   void close();

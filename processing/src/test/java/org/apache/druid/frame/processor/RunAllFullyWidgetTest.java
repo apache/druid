@@ -279,6 +279,7 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
     Assertions.assertEquals(1, notLaunched.getCleanupCount());
+    Assertions.assertFalse(notLaunched.hasRun());
   }
 
   @Test
@@ -306,6 +307,31 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     // synchronously, since the widget's callback uses a direct executor.
     pendingNext.set(Optional.of(new ProcessorAndCallback<>(arrivesLate, null)));
     Assertions.assertEquals(1, arrivesLate.getCleanupCount());
+    Assertions.assertFalse(arrivesLate.hasRun());
+  }
+
+  @Test
+  public void test_runAllFully_cancel_cleansUpProcessorArrivingAfterCancel()
+  {
+    final CleanupCountingFrameProcessor<Long> arrivesLate =
+        new CleanupCountingFrameProcessor<>(new SimpleReturningFrameProcessor<>(1L));
+    final SettableFuture<Optional<ProcessorAndCallback<Long>>> pendingNext = SettableFuture.create();
+
+    final ListenableFuture<Long> future = exec.runAllFully(
+        ensureClose(new ScriptedProcessorManager<>(List.of(pendingNext))),
+        maxOutstandingProcessors,
+        bouncer,
+        null
+    );
+
+    // Cancel while next() is pending. Cleanup happens synchronously, since the widget's cancellation listener uses
+    // a direct executor.
+    future.cancel(true);
+    Assertions.assertEquals(1, closed.get(), "Processor manager closed");
+
+    pendingNext.set(Optional.of(new ProcessorAndCallback<>(arrivesLate, null)));
+    Assertions.assertEquals(1, arrivesLate.getCleanupCount());
+    Assertions.assertFalse(arrivesLate.hasRun());
   }
 
   @Test
@@ -693,12 +719,13 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
   }
 
   /**
-   * Processor wrapper that counts calls to {@link #cleanup()}.
+   * Processor wrapper that counts calls to {@link #cleanup()} and records whether it ever ran.
    */
   private static class CleanupCountingFrameProcessor<T> implements FrameProcessor<T>
   {
     private final FrameProcessor<T> delegate;
     private final AtomicInteger cleanupCount = new AtomicInteger();
+    private final AtomicBoolean ran = new AtomicBoolean();
 
     public CleanupCountingFrameProcessor(final FrameProcessor<T> delegate)
     {
@@ -720,6 +747,7 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     @Override
     public ReturnOrAwait<T> runIncrementally(final IntSet readableInputs) throws InterruptedException, IOException
     {
+      ran.set(true);
       return delegate.runIncrementally(readableInputs);
     }
 
@@ -733,6 +761,11 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     public int getCleanupCount()
     {
       return cleanupCount.get();
+    }
+
+    public boolean hasRun()
+    {
+      return ran.get();
     }
   }
 

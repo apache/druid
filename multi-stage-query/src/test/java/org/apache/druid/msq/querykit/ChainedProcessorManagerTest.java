@@ -295,6 +295,118 @@ public class ChainedProcessorManagerTest extends FrameProcessorExecutorTest.Base
   }
 
   @Test
+  public void test_close_before_first_exhausted_does_not_create_rest()
+  {
+    final SettableFuture<Optional<ProcessorAndCallback<Long>>> firstNext = SettableFuture.create();
+    final AtomicBoolean restFactoryCalled = new AtomicBoolean(false);
+    final ChainedProcessorManager<Long, Long, Long> chainedProcessorManager = new ChainedProcessorManager<>(
+        singleFutureProcessorManager(firstNext),
+        values -> {
+          restFactoryCalled.set(true);
+          return ProcessorManagers.none();
+        }
+    );
+
+    final ListenableFuture<Optional<ProcessorAndCallback<Object>>> next = chainedProcessorManager.next();
+    chainedProcessorManager.close();
+    firstNext.set(Optional.empty());
+
+    Assertions.assertFalse(restFactoryCalled.get());
+    Assertions.assertTrue(next.isCancelled());
+  }
+
+  @Test
+  public void test_close_before_first_next_resolves_still_delivers_processor() throws Exception
+  {
+    final SettableFuture<Optional<ProcessorAndCallback<Long>>> firstNext = SettableFuture.create();
+    final ChainedProcessorManager<Long, Long, Long> chainedProcessorManager = new ChainedProcessorManager<>(
+        singleFutureProcessorManager(firstNext),
+        values -> {
+          throw new AssertionError("restFactory must not be called");
+        }
+    );
+
+    final ListenableFuture<Optional<ProcessorAndCallback<Object>>> next = chainedProcessorManager.next();
+    chainedProcessorManager.close();
+
+    // The caller owns a processor delivered after close(), so it must still arrive.
+    final FrameProcessor<Long> processor = new SimpleReturningFrameProcessor<>(1L);
+    firstNext.set(Optional.of(new ProcessorAndCallback<>(processor, null)));
+    Assertions.assertSame(processor, next.get().orElseThrow().processor());
+
+    processor.cleanup();
+  }
+
+  @Test
+  public void test_cancel_pending_next_from_rest_does_not_leak_rest() throws Exception
+  {
+    final AtomicBoolean firstClosed = new AtomicBoolean(false);
+    final AtomicBoolean restClosed = new AtomicBoolean(false);
+    final ProcessorManager<List<Long>, Long> firstManager =
+        ProcessorManagers.of(() -> new SimpleReturningFrameProcessor<>(ImmutableList.of(1L, 2L, 3L)));
+
+    final ChainedProcessorManager<List<Long>, Object, Long> chainedProcessorManager = new ChainedProcessorManager<>(
+        new ProcessorManager<List<Long>, Long>()
+        {
+          @Override
+          public ListenableFuture<Optional<ProcessorAndCallback<List<Long>>>> next()
+          {
+            return firstManager.next();
+          }
+
+          @Override
+          public Long result()
+          {
+            return firstManager.result();
+          }
+
+          @Override
+          public void close()
+          {
+            firstClosed.set(true);
+            firstManager.close();
+          }
+        },
+        values -> new ProcessorManager<>()
+        {
+          @Override
+          public ListenableFuture<Optional<ProcessorAndCallback<Object>>> next()
+          {
+            return Futures.immediateFuture(Optional.empty());
+          }
+
+          @Override
+          public Long result()
+          {
+            return 0L;
+          }
+
+          @Override
+          public void close()
+          {
+            restClosed.set(true);
+          }
+        }
+    );
+
+    final Optional<ProcessorAndCallback<Object>> firstProcessor = chainedProcessorManager.next().get();
+    Assertions.assertTrue(firstProcessor.isPresent());
+
+    final ListenableFuture<Optional<ProcessorAndCallback<Object>>> nextFromRest = chainedProcessorManager.next();
+    Assertions.assertFalse(nextFromRest.isDone());
+    nextFromRest.cancel(true);
+
+    // Completing the first processor creates the rest manager, which close() must still close.
+    firstProcessor.get().onComplete(ImmutableList.of(1L, 2L, 3L));
+    chainedProcessorManager.close();
+
+    Assertions.assertTrue(firstClosed.get());
+    Assertions.assertTrue(restClosed.get());
+
+    firstProcessor.get().processor().cleanup();
+  }
+
+  @Test
   public void test_failing_processor_manager()
   {
     final ImmutableSet<Long> expectedValues = ImmutableSet.of();
@@ -395,6 +507,35 @@ public class ChainedProcessorManagerTest extends FrameProcessorExecutorTest.Base
       processors.add(new SingleRowWritingFrameProcessor(frameChannel, makeInputRow(ROW_SIGNATURE.getColumnName(1), value)));
     }
     return ProcessorManagers.of(processors);
+  }
+
+  /**
+   * Returns a manager whose {@link ProcessorManager#next()} returns the given future, so tests control when it resolves.
+   */
+  private static <T> ProcessorManager<T, Long> singleFutureProcessorManager(
+      final ListenableFuture<Optional<ProcessorAndCallback<T>>> future
+  )
+  {
+    return new ProcessorManager<>()
+    {
+      @Override
+      public ListenableFuture<Optional<ProcessorAndCallback<T>>> next()
+      {
+        return future;
+      }
+
+      @Override
+      public Long result()
+      {
+        return 0L;
+      }
+
+      @Override
+      public void close()
+      {
+        // Do nothing: tests resolve the future themselves.
+      }
+    };
   }
 
   private static InputRow makeInputRow(Object... kv)
