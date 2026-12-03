@@ -52,6 +52,7 @@ import org.apache.druid.indexing.overlord.TaskRunnerListener;
 import org.apache.druid.indexing.overlord.TaskRunnerWorkItem;
 import org.apache.druid.indexing.overlord.TaskStorage;
 import org.apache.druid.indexing.overlord.supervisor.Supervisor;
+import org.apache.druid.indexing.overlord.supervisor.SupervisorManager;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorSpec;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStateManager;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStateManager.BasicState;
@@ -90,6 +91,7 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.DruidMonitorSchedulerConfig;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.metadata.MetadataSupervisorManager;
 import org.apache.druid.metadata.PendingSegmentRecord;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -4660,6 +4662,43 @@ public class SeekableStreamSupervisorStateTest extends EasyMockSupport
     Assertions.assertEquals(orphan.getServerPriority(), replacement.getServerPriority());
   }
 
+
+  @Test
+  public void testInFlightScaleAfterSuspendSpecInsert()
+  {
+    setupSupervisorForAutoScalingTest(0, 0, 2);
+    final TestSeekableStreamSupervisor supervisor = new StateOverrideTestSeekableStreamSupervisor(BasicState.RUNNING);
+    final MetadataSupervisorManager metadata = EasyMock.createStrictMock(MetadataSupervisorManager.class);
+    final SupervisorSpec suspendedSpec = EasyMock.mock(SupervisorSpec.class);
+    final RuntimeException writeFailure = new RuntimeException("metadata unavailable");
+    EasyMock.expect(suspendedSpec.getId()).andReturn(SUPERVISOR_ID).times(2);
+    metadata.insert(SUPERVISOR_ID, suspendedSpec);
+    EasyMock.expectLastCall().andThrow(writeFailure);
+    metadata.insert(SUPERVISOR_ID, spec);
+    metadata.insert(SUPERVISOR_ID, suspendedSpec);
+    EasyMock.reset(taskMaster);
+    final SupervisorManager manager = new SupervisorManager(OBJECT_MAPPER, metadata);
+    EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.of(manager));
+    EasyMock.replay(taskMaster, metadata, suspendedSpec);
+
+    Assertions.assertSame(
+        writeFailure,
+        Assertions.assertThrows(RuntimeException.class, () -> supervisor.persistSpecBeforeStop(metadata, suspendedSpec))
+    );
+    supervisor.handleDynamicAllocationTasksNotice(() -> 5, () -> {}, false);
+    Assertions.assertEquals(5, supervisor.getIoConfig().getTaskCount());
+
+    supervisor.handleDynamicAllocationTasksNotice(
+        () -> {
+          supervisor.persistSpecBeforeStop(metadata, suspendedSpec);
+          return 7;
+        },
+        () -> Assertions.fail("Old supervisor reported a successful scale after suspend"),
+        false
+    );
+    Assertions.assertEquals(5, supervisor.getIoConfig().getTaskCount());
+    EasyMock.verify(taskMaster, metadata, suspendedSpec);
+  }
 
   @Test
   public void testDynamicAllocationScaleUpAllowedWhenCooldownElapsed()

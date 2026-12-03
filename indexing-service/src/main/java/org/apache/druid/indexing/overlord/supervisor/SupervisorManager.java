@@ -780,7 +780,13 @@ public class SupervisorManager implements SupervisorStatsProvider
     }
 
     final SupervisorSpec nextState = suspend ? pair.rhs.createSuspendedSpec() : pair.rhs.createRunningSpec();
-    metadataSupervisorManager.insert(nextState.getId(), nextState);
+    // seekable stream supervisors persist their full spec when scaling, so an in-flight autoscaler write
+    // could make the old spec the latest entry after this transition
+    if (pair.lhs instanceof SeekableStreamSupervisor<?, ?, ?> streamSupervisor) {
+      streamSupervisor.persistSpecBeforeStop(metadataSupervisorManager, nextState);
+    } else {
+      metadataSupervisorManager.insert(nextState.getId(), nextState);
+    }
     possiblyStopAndRemoveSupervisorInternal(nextState.getId(), false, true);
     return createAndStartSupervisorInternal(nextState, false);
   }
