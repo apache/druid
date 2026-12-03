@@ -25,8 +25,6 @@ import jdk.incubator.vector.VectorMask;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleBivariateDoubleLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (double[], long[]) -> double[]} division. The right long lane is widened to
  * {@link DoubleVector} via {@code castShape} before the hardcoded {@link DoubleVector#div} call.
@@ -66,7 +64,6 @@ public final class SimdDoubleLongDivProcessor extends SimdDoubleLongProcessor
       for (; i < currentSize; i++) {
         outValues[i] = scalarFallback.process(leftInput[i], rightInput[i]);
       }
-      Arrays.fill(outNulls, 0, currentSize, false);
     } else {
       for (; i < upperBound; i += laneCount) {
         final VectorMask<Double> nm;

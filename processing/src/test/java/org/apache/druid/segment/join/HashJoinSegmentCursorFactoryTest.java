@@ -26,6 +26,7 @@ import org.apache.druid.error.ExceptionMatcher;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.filter.ExpressionDimFilter;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.InDimFilter;
@@ -36,9 +37,11 @@ import org.apache.druid.segment.Cursor;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.DeferredCursorFactory;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.TopNOptimizationInspector;
+import org.apache.druid.segment.VirtualColumn;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ValueType;
@@ -52,6 +55,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 public class HashJoinSegmentCursorFactoryTest extends BaseHashJoinSegmentCursorFactoryTest
 {
@@ -221,6 +225,34 @@ public class HashJoinSegmentCursorFactoryTest extends BaseHashJoinSegmentCursorF
   }
 
   @Test
+  public void test_getOrdering_endsAtPostJoinVirtualColumn()
+  {
+    final List<OrderBy> baseOrdering;
+    try (CursorHolder baseHolder = factSegment.as(CursorFactory.class).makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+      baseOrdering = baseHolder.getOrdering();
+    }
+    Assertions.assertEquals("channel", baseOrdering.get(1).getColumnName());
+
+    // This virtual column reads a joined column, so it applies on top of the join, which must end the ordering at the
+    // base column it shadows.
+    final List<JoinableClause> joinableClauses = ImmutableList.of(factToCountryOnIsoCode(JoinType.LEFT));
+    final VirtualColumns virtualColumns = VirtualColumns.create(
+        makeExpressionVirtualColumn(
+            StringUtils.format("concat(\"%scountryName\", '!')", FACT_TO_COUNTRY_ON_ISO_CODE_PREFIX),
+            "channel"
+        )
+    );
+    try (CursorHolder holder = new HashJoinSegmentCursorFactory(
+        factSegment.as(CursorFactory.class),
+        null,
+        joinableClauses,
+        makeDefaultConfigPreAnalysis(null, joinableClauses, virtualColumns)
+    ).makeCursorHolder(CursorBuildSpec.builder().setVirtualColumns(virtualColumns).build())) {
+      Assertions.assertEquals(baseOrdering.subList(0, 1), holder.getOrdering());
+    }
+  }
+
+  @Test
   public void test_makeCursorAsync_factToCountryLeft_awaitsBaseThenJoins()
   {
     final List<JoinableClause> joinableClauses = ImmutableList.of(factToCountryOnIsoCode(JoinType.LEFT));
@@ -258,6 +290,70 @@ public class HashJoinSegmentCursorFactoryTest extends BaseHashJoinSegmentCursorF
     finally {
       asyncHolder.close();
     }
+  }
+
+  @Test
+  public void test_prefetch_factToCountryLeft_delegatesBaseSpec()
+  {
+    // prefetch must warm the left/base side with exactly the base spec the async build computes (join filter
+    // pushdown, base physical columns, no join prefixes), and track the base's handle.
+    final List<JoinableClause> joinableClauses = ImmutableList.of(factToCountryOnIsoCode(JoinType.LEFT));
+    final JoinFilterPreAnalysis joinFilterPreAnalysis =
+        makeDefaultConfigPreAnalysis(null, joinableClauses, VirtualColumns.EMPTY);
+    final DeferredCursorFactory base = new DeferredCursorFactory(factSegment.as(CursorFactory.class));
+    final HashJoinSegmentCursorFactory factory = new HashJoinSegmentCursorFactory(
+        base,
+        null,
+        joinableClauses,
+        joinFilterPreAnalysis
+    );
+    final CursorBuildSpec spec = CursorBuildSpec.builder()
+                                                .setPhysicalColumns(Set.of("countryIsoCode", "c1.countryName"))
+                                                .build();
+
+    factory.makeCursorHolderAsync(spec).close();
+    final CursorPrefetch prefetch = factory.prefetch(spec);
+    try {
+      Assertions.assertEquals(base.getPendingSpec(), base.getPrefetchSpec(), "prefetch spec must match the build spec");
+      Assertions.assertEquals(
+          Set.of("countryIsoCode"),
+          base.getPrefetchSpec().getPhysicalColumns(),
+          "the base is asked only for base-table columns"
+      );
+      Assertions.assertFalse(prefetch.isReady(), "prefetch waits for the base");
+      base.completePrefetch();
+      Assertions.assertTrue(prefetch.isReady());
+    }
+    finally {
+      prefetch.close();
+    }
+  }
+
+  @Test
+  public void test_prefetch_noClauses_delegatesBaseSpec()
+  {
+    final JoinFilterPreAnalysis joinFilterPreAnalysis =
+        makeDefaultConfigPreAnalysis(null, ImmutableList.of(), VirtualColumns.EMPTY);
+    final DeferredCursorFactory base = new DeferredCursorFactory(factSegment.as(CursorFactory.class));
+    final HashJoinSegmentCursorFactory factory = new HashJoinSegmentCursorFactory(
+        base,
+        null,
+        ImmutableList.of(),
+        joinFilterPreAnalysis
+    );
+
+    factory.makeCursorHolderAsync(CursorBuildSpec.FULL_SCAN).close();
+    final CursorPrefetch prefetch = factory.prefetch(CursorBuildSpec.FULL_SCAN);
+    try {
+      Assertions.assertEquals(base.getPendingSpec(), base.getPrefetchSpec());
+      Assertions.assertFalse(prefetch.isReady());
+    }
+    catch (Throwable t) {
+      prefetch.close();
+      throw t;
+    }
+    prefetch.close();
+    Assertions.assertTrue(base.prefetchCanceled.get(), "closing the prefetch before it's ready cancels the base");
   }
 
   @Test
@@ -1449,6 +1545,101 @@ public class HashJoinSegmentCursorFactoryTest extends BaseHashJoinSegmentCursorF
             new Object[]{"Didier Leclair", "CA", "CL", "CL", "Chile"},
             new Object[]{"Les Argonautes", "CA", "CL", "CL", "Chile"},
             new Object[]{"Sarah Michelle Gellar", "CA", "CL", "CL", "Chile"}
+        )
+    );
+  }
+
+  @Test
+  public void test_makeCursor_factToCountryInnerUsingChainedPostJoinVirtualColumns()
+  {
+    // "v1" refers to the join table only through "v0", so it must be computed post-join along with "v0".
+    List<JoinableClause> joinableClauses = ImmutableList.of(factToCountryOnIsoCode(JoinType.INNER));
+
+    VirtualColumns virtualColumns = VirtualColumns.create(
+        makeExpressionVirtualColumn(
+            StringUtils.format("upper(\"%scountryName\")", FACT_TO_COUNTRY_ON_ISO_CODE_PREFIX),
+            "v0"
+        ),
+        makeExpressionVirtualColumn("concat(\"v0\", '!')", "v1")
+    );
+
+    Filter filter = new SelectorDimFilter("v1", "CANADA!", null).toFilter();
+
+    JoinFilterPreAnalysis joinFilterPreAnalysis = makeDefaultConfigPreAnalysis(
+        filter,
+        joinableClauses,
+        virtualColumns
+    );
+    JoinTestHelper.verifyCursor(
+        new HashJoinSegmentCursorFactory(
+            factSegment.as(CursorFactory.class),
+            null,
+            joinableClauses,
+            joinFilterPreAnalysis
+        ).makeCursorHolder(
+            CursorBuildSpec.builder().setFilter(filter).setVirtualColumns(virtualColumns).build()
+        ),
+        ImmutableList.of(
+            "page",
+            "countryIsoCode",
+            "v0",
+            "v1"
+        ),
+        ImmutableList.of(
+            new Object[]{"Didier Leclair", "CA", "CANADA", "CANADA!"},
+            new Object[]{"Les Argonautes", "CA", "CANADA", "CANADA!"},
+            new Object[]{"Sarah Michelle Gellar", "CA", "CANADA", "CANADA!"}
+        )
+    );
+  }
+
+  @Test
+  public void test_makeCursor_factToCountryInnerUsingVirtualColumnsThatDifferFromPreAnalysis()
+  {
+    // The pre-analysis sees "v1" as post-join, through "v0". The cursor build spec redefines "v0" on the base table,
+    // making "v1" pre-join, so the cursor must classify virtual columns using its own spec, not the pre-analysis.
+    List<JoinableClause> joinableClauses = ImmutableList.of(factToCountryOnIsoCode(JoinType.INNER));
+
+    Filter filter = new SelectorDimFilter("countryIsoCode", "CA", null).toFilter();
+
+    VirtualColumn v1 = makeExpressionVirtualColumn("concat(\"v0\", '!')", "v1");
+
+    JoinFilterPreAnalysis joinFilterPreAnalysis = makeDefaultConfigPreAnalysis(
+        filter,
+        joinableClauses,
+        VirtualColumns.create(
+            makeExpressionVirtualColumn(
+                StringUtils.format("upper(\"%scountryName\")", FACT_TO_COUNTRY_ON_ISO_CODE_PREFIX),
+                "v0"
+            ),
+            v1
+        )
+    );
+
+    VirtualColumns virtualColumns = VirtualColumns.create(
+        makeExpressionVirtualColumn("upper(\"countryIsoCode\")", "v0"),
+        v1
+    );
+
+    JoinTestHelper.verifyCursor(
+        new HashJoinSegmentCursorFactory(
+            factSegment.as(CursorFactory.class),
+            null,
+            joinableClauses,
+            joinFilterPreAnalysis
+        ).makeCursorHolder(
+            CursorBuildSpec.builder().setFilter(filter).setVirtualColumns(virtualColumns).build()
+        ),
+        ImmutableList.of(
+            "page",
+            "countryIsoCode",
+            "v0",
+            "v1"
+        ),
+        ImmutableList.of(
+            new Object[]{"Didier Leclair", "CA", "CA", "CA!"},
+            new Object[]{"Les Argonautes", "CA", "CA", "CA!"},
+            new Object[]{"Sarah Michelle Gellar", "CA", "CA", "CA!"}
         )
     );
   }

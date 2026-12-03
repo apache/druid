@@ -152,7 +152,7 @@ public class JankyServersTest
   {
     final Lifecycle lifecycle = new Lifecycle();
     try {
-      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(new Duration(100)).build();
+      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(java.time.Duration.ofMillis(100)).build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
       final ListenableFuture<StatusResponseHolder> future = client
           .go(
@@ -180,7 +180,7 @@ public class JankyServersTest
   {
     final Lifecycle lifecycle = new Lifecycle();
     try {
-      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(new Duration(86400L * 365)).build();
+      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(java.time.Duration.ofMillis(86400L * 365)).build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
       final ListenableFuture<StatusResponseHolder> future = client
           .go(
@@ -211,7 +211,7 @@ public class JankyServersTest
     try {
       final HttpClientConfig config = HttpClientConfig.builder()
                                                       .withSslContext(SSLContext.getDefault())
-                                                      .withSslHandshakeTimeout(new Duration(100))
+                                                      .withSslHandshakeTimeout(java.time.Duration.ofMillis(100))
                                                       .build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
 
@@ -440,7 +440,7 @@ public class JankyServersTest
           .builder()
           .withSslContext(SSLContext.getDefault())
           .withHttpProxyConfig(new HttpClientProxyConfig("localhost", silentServerSocket.getLocalPort(), null, null))
-          .withSslHandshakeTimeout(Duration.millis(500))
+          .withSslHandshakeTimeout(java.time.Duration.ofMillis(500))
           .build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
 

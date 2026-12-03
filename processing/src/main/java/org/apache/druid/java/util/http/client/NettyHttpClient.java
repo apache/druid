@@ -72,19 +72,19 @@ public class NettyHttpClient extends AbstractHttpClient
   private static final String LAST_HANDLER_NAME = "last-handler";
 
   private final ResourcePool<String, ChannelFuture> pool;
-  private final HttpClientConfig.CompressionCodec compressionCodec;
-  private final Duration defaultReadTimeout;
+  private final String acceptEncoding;
+  private final java.time.Duration defaultReadTimeout;
   private long backPressureStartTimeNs;
 
   NettyHttpClient(
       ResourcePool<String, ChannelFuture> pool,
-      Duration defaultReadTimeout,
-      HttpClientConfig.CompressionCodec compressionCodec
+      java.time.Duration defaultReadTimeout,
+      String acceptEncoding
   )
   {
     this.pool = Preconditions.checkNotNull(pool, "pool");
     this.defaultReadTimeout = defaultReadTimeout;
-    this.compressionCodec = Preconditions.checkNotNull(compressionCodec);
+    this.acceptEncoding = Preconditions.checkNotNull(acceptEncoding, "acceptEncoding");
   }
 
   public ResourcePool<String, ChannelFuture> getPool()
@@ -205,9 +205,9 @@ public class NettyHttpClient extends AbstractHttpClient
         httpRequest.headers().add(HttpHeaderNames.HOST, getHost(url));
       }
 
-      // If Accept-Encoding is set in the Request, use that. Otherwise use the default from "compressionCodec".
+      // If Accept-Encoding is set in the Request, use that. Otherwise use the default from "acceptEncoding".
       if (!httpRequest.headers().contains(HttpHeaderNames.ACCEPT_ENCODING)) {
-        httpRequest.headers().set(HttpHeaderNames.ACCEPT_ENCODING, compressionCodec.getEncodingString());
+        httpRequest.headers().set(HttpHeaderNames.ACCEPT_ENCODING, acceptEncoding);
       }
 
       if (request.hasContent()) {
@@ -240,6 +240,7 @@ public class NettyHttpClient extends AbstractHttpClient
           private final Object watermarkLock = new Object();
           private long suspendWatermark = -1;
           private long resumeWatermark = -1;
+          private boolean returnedToPool = false;
 
           @Override
           protected void channelRead0(ChannelHandlerContext ctx, HttpObject msg)
@@ -274,6 +275,9 @@ public class NettyHttpClient extends AbstractHttpClient
                   public long resume(long resumeChunkNum)
                   {
                     synchronized (watermarkLock) {
+                      if (returnedToPool) {
+                        return 0;
+                      }
                       resumeWatermark = Math.max(resumeWatermark, resumeChunkNum);
 
                       if (suspendWatermark >= 0 && resumeWatermark >= suspendWatermark) {
@@ -292,8 +296,12 @@ public class NettyHttpClient extends AbstractHttpClient
                   @Override
                   public void abort()
                   {
-                    log.debug("[%s] Aborted connection at caller's request.", requestDesc);
-                    channel.close();
+                    // On the event loop, so that it is ordered against finishRequest handing the channel back.
+                    if (channel.eventLoop().inEventLoop()) {
+                      closeUnlessReturnedToPool();
+                    } else {
+                      channel.eventLoop().execute(() -> closeUnlessReturnedToPool());
+                    }
                   }
                 };
 
@@ -388,7 +396,20 @@ public class NettyHttpClient extends AbstractHttpClient
             }
             removeHandlers();
             channel.config().setAutoRead(true);
+            synchronized (watermarkLock) {
+              returnedToPool = true;
+            }
             channelResourceContainer.returnResource();
+          }
+
+          private void closeUnlessReturnedToPool()
+          {
+            synchronized (watermarkLock) {
+              if (!returnedToPool) {
+                log.debug("[%s] Aborted connection at caller's request.", requestDesc);
+                channel.close();
+              }
+            }
           }
 
           @Override
@@ -509,7 +530,7 @@ public class NettyHttpClient extends AbstractHttpClient
     if (requestReadTimeout != null) {
       timeout = requestReadTimeout.getMillis();
     } else if (defaultReadTimeout != null) {
-      timeout = defaultReadTimeout.getMillis();
+      timeout = defaultReadTimeout.toMillis();
     } else {
       timeout = 0;
     }
