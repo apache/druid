@@ -62,7 +62,7 @@ github:
             strict_required_status_checks_policy: false
             required_status_checks:
               - context: quality-gate
-              # Fails while the PR has the Do Not Merge label.
+              # Fails while the PR has a merge-blocking label, such as Do Not Merge.
               - context: merge-blocking-labels
 
   # Attempt to make the auto-generated github emails more easily readable in email clients.
