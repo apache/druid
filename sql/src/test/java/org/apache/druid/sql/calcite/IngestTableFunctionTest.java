@@ -48,7 +48,6 @@ import org.apache.druid.metadata.DefaultPasswordProvider;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
-import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.ForbiddenException;
 import org.apache.druid.sql.calcite.external.BaseUserDefinedTableMacro;
@@ -792,7 +791,11 @@ public class IngestTableFunctionTest extends CalciteIngestionDmlTest
             .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
             .run()
     );
-    Assertions.assertEquals(Access.DEFAULT_ERROR_MESSAGE, e.getMessage());
+    Assertions.assertEquals(
+        "Unauthorized: user[allowAll] has no READ permission on resource type[EXTERNAL] name[EXTERNAL] "
+        + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
+        e.getMessage()
+    );
   }
 
   @Test

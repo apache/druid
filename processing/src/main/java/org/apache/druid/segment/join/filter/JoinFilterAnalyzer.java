@@ -338,8 +338,10 @@ public class JoinFilterAnalyzer
       return JoinFilterAnalysis.createNoPushdownFilterAnalysis(filterClause);
     }
 
+    // Equality of join keys only holds for matched rows. A rewritten base-table filter cannot reject
+    // null-extended rows from an outer join, so the original RHS filter must still be applied after the join.
     return new JoinFilterAnalysis(
-        false,
+        true,
         filterClause,
         Filters.maybeAnd(newFilters).orElse(null)
     );
@@ -402,6 +404,7 @@ public class JoinFilterAnalyzer
       } else {
         //noinspection OptionalGetWithoutIsPresent isCanPushDown checks isPresent
         newFilters.add(rewritten.getPushDownFilter().get());
+        retainRhs |= rewritten.isRetainAfterJoin();
       }
     }
 

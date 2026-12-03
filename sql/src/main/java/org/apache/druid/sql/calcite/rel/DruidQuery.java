@@ -1733,6 +1733,16 @@ public class DruidQuery
 
     final ImmutableList<String> scanColumnsList = ImmutableList.copyOf(scanColumns);
 
+    // Type each scan column from the output signature, falling back to the sort's input signature, since we may
+    // ORDER BY a column that is not in the projected output.
+    final RowSignature sortInputSignature =
+        computeOutputRowSignature(sourceRowSignature, selectProjection, null, null, null);
+    final List<ColumnType> scanColumnTypes = new ArrayList<>(scanColumnsList.size());
+    for (final String column : scanColumnsList) {
+      final RowSignature signature = outputRowSignature.contains(column) ? outputRowSignature : sortInputSignature;
+      scanColumnTypes.add(signature.getColumnType(column).orElse(ColumnType.STRING));
+    }
+
     return new ScanQuery(
         newDataSource,
         filtration.getQuerySegmentSpec(),
@@ -1746,7 +1756,7 @@ public class DruidQuery
         filtration.getDimFilter(),
         scanColumnsList,
         plannerContext.queryContext().asMap(),
-        outputRowSignature.buildSafeSignature(scanColumnsList).getColumnTypes()
+        scanColumnTypes
     );
   }
 

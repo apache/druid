@@ -2386,7 +2386,7 @@ name: Plexus XML
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.1.0
+version: 3.1.1
 libraries:
   - org.codehaus.plexus: plexus-xml
 ---
@@ -2409,6 +2409,8 @@ libraries:
   - org.eclipse.jetty: jetty-util
   - org.eclipse.jetty.compression: jetty-compression-common
   - org.eclipse.jetty.compression: jetty-compression-gzip
+  - org.eclipse.jetty.compression: jetty-compression-server
+  - org.eclipse.jetty.compression: jetty-compression-zstandard
   - org.eclipse.jetty.ee8: jetty-ee8-nested
   - org.eclipse.jetty.ee8: jetty-ee8-proxy
   - org.eclipse.jetty.ee8: jetty-ee8-security
@@ -7580,7 +7582,7 @@ name: Apache Arrow
 license_category: binary
 module: extensions-contrib/druid-iceberg-extensions
 license_name: Apache License version 2.0
-version: 19.0.0
+version: 20.0.0
 libraries:
   - org.apache.arrow: arrow-format
   - org.apache.arrow: arrow-memory-core
