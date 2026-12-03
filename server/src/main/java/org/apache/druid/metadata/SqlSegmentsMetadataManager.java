@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -273,7 +274,18 @@ public class SqlSegmentsMetadataManager implements SegmentsMetadataManager
     ReentrantReadWriteLock.WriteLock lock = startStopPollLock.writeLock();
     lock.lock();
     try {
-      exec.shutdownNow();
+      // stop() can be invoked while periodic polling is still active (lifecycle teardown before
+      // the coordinator has called stopPollingDatabasePeriodically()). Delegate first so any
+      // in-flight PeriodicDatabasePoll has its firstPollCompletionFuture finalized before we
+      // shut the executor down; otherwise shutdownNow() drops queued tasks and any thread
+      // parked on firstPollCompletionFuture inside useLatestSnapshotIfWithinDelay() would hang
+      // for the lifetime of the JVM. writeLock is reentrant, so the nested acquire is safe.
+      if (isPollingDatabasePeriodically()) {
+        stopPollingDatabasePeriodically();
+      }
+      if (exec != null) {
+        exec.shutdownNow();
+      }
       exec = null;
     }
     finally {
@@ -493,6 +505,17 @@ public class SqlSegmentsMetadataManager implements SegmentsMetadataManager
       }
 
       periodicPollTaskFuture.cancel(false);
+      // Unblock any thread parked on firstPollCompletionFuture inside useLatestSnapshotIfWithinDelay().
+      // Without this, a caller that invoked a read (e.g. retrieveAllDataSources) while the very first
+      // scheduled poll was still pending would hang forever once polling is stopped, because the
+      // cancelled task will not complete the future. completeExceptionally is idempotent and atomic,
+      // so a race where the first poll just completed between cancel(false) above and this call is safe.
+      final DatabasePoll previous = latestDatabasePoll;
+      if (previous instanceof PeriodicDatabasePoll) {
+        ((PeriodicDatabasePoll) previous).firstPollCompletionFuture.completeExceptionally(
+            new CancellationException(
+                "stopPollingDatabasePeriodically() called before the first poll completed"));
+      }
       latestDatabasePoll = null;
 
       // NOT nulling dataSourcesSnapshot, allowing to query the latest polled data even when this SegmentsMetadataManager
