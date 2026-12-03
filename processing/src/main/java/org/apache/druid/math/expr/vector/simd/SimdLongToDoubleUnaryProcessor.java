@@ -73,6 +73,12 @@ abstract class SimdLongToDoubleUnaryProcessor implements ExprVectorProcessor<dou
     );
   }
 
+  /**
+   * Computes {@link #outValues} for lanes {@code [0, currentSize)}.
+   * When {@code inputNulls} is non-null, implementations must also copy it into {@link #outNulls} for every lane
+   * in {@code [0, currentSize)}, because {@link #evalVector} then builds the result null vector from it.
+   * When {@code inputNulls} is null, {@link #outNulls} is never read and may be left untouched.
+   */
   protected abstract void processVector(long[] input, @Nullable boolean[] inputNulls, int currentSize);
 
   @Override

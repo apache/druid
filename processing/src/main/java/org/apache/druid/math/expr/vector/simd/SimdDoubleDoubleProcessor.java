@@ -81,6 +81,12 @@ abstract class SimdDoubleDoubleProcessor implements ExprVectorProcessor<double[]
     );
   }
 
+  /**
+   * Computes {@link #outValues} for lanes {@code [0, currentSize)}.
+   * When {@code leftNulls} or {@code rightNulls} is non-null, implementations must also write {@link #outNulls}
+   * for every lane in {@code [0, currentSize)}, because {@link #evalVector} then builds the result null vector from it.
+   * When both are null, {@link #outNulls} is never read and may be left untouched.
+   */
   protected abstract void processVector(
       double[] leftInput,
       double[] rightInput,
