@@ -162,7 +162,7 @@ public class DruidCoordinator
    * unavailable even if they are fully replicated. But if a segment is reported
    * as fully replicated, it is guaranteed to be so.
    */
-  volatile SegmentReplicationStatus segmentReplicationStatus = null;
+  private volatile SegmentReplicationStatus segmentReplicationStatus = null;
 
   /**
    * Set of broadcast segments determined in the latest coordinator run of the {@link RunRules} duty.
@@ -724,20 +724,10 @@ public class DruidCoordinator
         || targetHistorical.getType() != ServerType.HISTORICAL) {
       return null;
     }
-    int loadedSegments = 0;
-    int underReplicatedSegments = 0;
-
-    for (DataSegment segment : targetHistorical.iterateAllSegments()) {
-      ++loadedSegments;
-      final SegmentReplicaCount replicaCount = segmentReplicationStatus.getReplicaCountsInCluster(segment.getId());
-
-      // The loaded count includes the replica on the target historical, so exclude it
-      if (replicaCount == null || replicaCount.loadedNotDropping() - 1 < minReplicas) {
-        ++underReplicatedSegments;
-      }
-    }
-
-    return new HistoricalReplicationStatus(underReplicatedSegments == 0, loadedSegments, underReplicatedSegments);
+    return segmentReplicationStatus.computeHistoricalReplicationStatus(
+        targetHistorical.iterateAllSegments(),
+        minReplicas
+    );
   }
 
   /**
