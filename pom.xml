@@ -136,6 +136,7 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <hibernate-validator.version>9.1.6.Final</hibernate-validator.version>
         <httpclient.version>4.5.14</httpclient.version>
+        <httpcore5.version>5.5</httpcore5.version>
         <okhttp.version>5.5.1</okhttp.version>
         <kubernetes.client.version>25.0.0-legacy</kubernetes.client.version>
         <zookeeper.version>3.9.7</zookeeper.version>
@@ -1125,7 +1126,12 @@
             <dependency>
                 <groupId>org.apache.httpcomponents.core5</groupId>
                 <artifactId>httpcore5</artifactId>
-                <version>5.5</version>
+                <version>${httpcore5.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5-h2</artifactId>
+                <version>${httpcore5.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.httpcomponents</groupId>
