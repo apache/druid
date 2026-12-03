@@ -45,3 +45,69 @@ FROM foo;
 (1 row)
 
 !ok
+
+-- Test 3: SQL FILTER clause matches no rows, so SUM aggregates zero rows.
+-- Expect NULL, even with ELSE 0, since rows excluded by FILTER do not take part in the aggregation.
+SELECT
+  SUM(CASE WHEN dim1 = 'abc' THEN cnt ELSE 0 END) FILTER (WHERE dim2 = 'nonexistent') AS d2
+FROM foo;
++----+
+| d2 |
++----+
+|    |
++----+
+(1 row)
+
+!ok
+
+-- Test 4: Rows are present but the condition never matches, with FLOAT m1 and DOUBLE m2.
+-- Expect 0. ELSE 0 becomes a FLOAT or DOUBLE literal here, and the $SUM_FILTER_ELSE rewrite still applies.
+SELECT
+  SUM(CASE WHEN dim1 = 'nonexistent' THEN m1 ELSE 0 END) AS d_float,
+  SUM(CASE WHEN dim1 = 'nonexistent' THEN m2 ELSE 0 END) AS d_double
+FROM foo;
++---------+----------+
+| d_float | d_double |
++---------+----------+
+|     0.0 |      0.0 |
++---------+----------+
+(1 row)
+
+!ok
+
+LogicalAggregate(group=[{}], d_float=[$SUM_FILTER_ELSE($0, $1, $2)], d_double=[$SUM_FILTER_ELSE($3, $1, $4)])
+  LogicalProject(m1=[$5], $f3=[IS TRUE(=($1, 'nonexistent'))], $f4=[0.0E0:FLOAT], m2=[$6], $f7=[0.0E0:DOUBLE])
+    LogicalTableScan(table=[[druid, foo]])
+
+!druidPlan
+
+-- Test 5: Nothing matches the WHERE clause, with FLOAT m1 and DOUBLE m2.
+-- Expect NULL.
+SELECT
+  SUM(CASE WHEN dim1 = 'abc' THEN m1 ELSE 0 END) AS d_float,
+  SUM(CASE WHEN dim1 = 'abc' THEN m2 ELSE 0 END) AS d_double
+FROM foo
+WHERE dim1 = 'nonexistent';
++---------+----------+
+| d_float | d_double |
++---------+----------+
+|         |          |
++---------+----------+
+(1 row)
+
+!ok
+
+-- Test 6: The condition matches one row (m1 = m2 = 6.0), with FLOAT m1 and DOUBLE m2.
+-- Expect 6.0.
+SELECT
+  SUM(CASE WHEN dim1 = 'abc' THEN m1 ELSE 0 END) AS d_float,
+  SUM(CASE WHEN dim1 = 'abc' THEN m2 ELSE 0 END) AS d_double
+FROM foo;
++---------+----------+
+| d_float | d_double |
++---------+----------+
+|     6.0 |      6.0 |
++---------+----------+
+(1 row)
+
+!ok

@@ -60,7 +60,7 @@ import java.util.List;
  *    => COUNT() FILTER (x = 'foo')
  * C:   COUNT(CASE WHEN x = 'foo' THEN 'dummy' END)
  *    => COUNT() FILTER (x = 'foo')
- * D:   SUM(CASE WHEN x = 'foo' THEN expr ELSE 0 END)
+ * D:   SUM(CASE WHEN x = 'foo' THEN expr ELSE 0 END), with no FILTER clause; the zero may be of any numeric type
  *    => $SUM_FILTER_ELSE(expr, x = 'foo', 0)
  * E:   COUNT(DISTINCT CASE WHEN x = 'foo' THEN y END)
  *    => COUNT(DISTINCT y) FILTER (x = 'foo')
@@ -262,7 +262,8 @@ public class DruidAggregateCaseToFilterRule extends RelOptRule implements Substi
           call.getName()
       );
     } else if (kind == SqlKind.SUM
-        && isIntLiteral(arg2, BigDecimal.ZERO)) { // Case D
+        && call.filterArg < 0
+        && isNumericZeroLiteral(arg2)) { // Case D
       newProjects.add(arg1);
       newProjects.add(filter);
       newProjects.add(arg2);
@@ -308,5 +309,16 @@ public class DruidAggregateCaseToFilterRule extends RelOptRule implements Substi
     return rexNode instanceof RexLiteral
         && SqlTypeName.INT_TYPES.contains(rexNode.getType().getSqlTypeName())
         && value.equals(((RexLiteral) rexNode).getValueAs(BigDecimal.class));
+  }
+
+  private static boolean isNumericZeroLiteral(RexNode rexNode)
+  {
+    if (!(rexNode instanceof RexLiteral)
+        || !SqlTypeName.NUMERIC_TYPES.contains(rexNode.getType().getSqlTypeName())) {
+      return false;
+    }
+
+    final BigDecimal value = ((RexLiteral) rexNode).getValueAs(BigDecimal.class);
+    return value != null && value.signum() == 0;
   }
 }

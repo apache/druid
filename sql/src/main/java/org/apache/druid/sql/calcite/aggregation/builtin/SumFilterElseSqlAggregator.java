@@ -29,6 +29,7 @@ import org.apache.calcite.sql.type.OperandTypes;
 import org.apache.calcite.sql.type.ReturnTypes;
 import org.apache.calcite.sql.type.SqlReturnTypeInference;
 import org.apache.calcite.sql.type.SqlTypeFamily;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeTransforms;
 import org.apache.calcite.util.Optionality;
 import org.apache.druid.query.aggregation.AggregatorFactory;
@@ -49,6 +50,7 @@ import org.apache.druid.sql.calcite.rel.VirtualColumnRegistry;
 import org.apache.druid.sql.calcite.rule.DruidAggregateCaseToFilterRule;
 
 import javax.annotation.Nullable;
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -82,6 +84,19 @@ public class SumFilterElseSqlAggregator implements SqlAggregator
     final RexNode condRex = args.get(1);
     final RexNode elseRex = args.get(2);
 
+    if (!(elseRex instanceof RexLiteral)
+        || RexLiteral.isNullLiteral(elseRex)
+        || !SqlTypeName.NUMERIC_TYPES.contains(((RexLiteral) elseRex).getTypeName())) {
+      plannerContext.setPlanningError(
+          "The third argument to %s must be a non-null numeric literal",
+          calciteFunction().getName()
+      );
+      return null;
+    }
+
+    // FilteredAggregatorFactory converts this to the type of the sum.
+    final Number elseValue = ((RexLiteral) elseRex).getValueAs(BigDecimal.class);
+
     final RowSignature rowSignature = inputAccessor.getInputRowSignature();
 
     final DruidExpression exprDruid = Aggregations.toDruidExpressionForNumericAggregator(
@@ -106,10 +121,6 @@ public class SumFilterElseSqlAggregator implements SqlAggregator
     final DimFilter optimizedFilter = Filtration.create(condFilter)
                                                 .optimizeFilterOnly(virtualColumnRegistry.getFullRowSignature())
                                                 .getDimFilter();
-
-    // The producing rule only emits this aggregate when elseValue is an integer literal of value zero,
-    // so Long is a safe target type.
-    final Number elseValue = ((RexLiteral) elseRex).getValueAs(Long.class);
 
     final String fieldName;
     if (exprDruid.isDirectColumnAccess()) {

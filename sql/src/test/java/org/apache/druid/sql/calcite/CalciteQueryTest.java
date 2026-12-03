@@ -5651,6 +5651,45 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testCaseFilteredSumElseZeroFloatAndDouble()
+  {
+    testQuery(
+        "SELECT\n"
+        + "  SUM(CASE WHEN dim1 = 'abc' THEN m1 ELSE 0 END),\n"
+        + "  SUM(CASE WHEN dim1 = 'abc' THEN m2 ELSE 0 END)\n"
+        + "FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .aggregators(
+                      aggregators(
+                          // SUM of a FLOAT column is planned as doubleSum, same as without CASE.
+                          new FilteredAggregatorFactory(
+                              new DoubleSumAggregatorFactory("a0", "m1"),
+                              equality("dim1", "abc", ColumnType.STRING),
+                              "a0",
+                              0d
+                          ),
+                          new FilteredAggregatorFactory(
+                              new DoubleSumAggregatorFactory("a1", "m2"),
+                              equality("dim1", "abc", ColumnType.STRING),
+                              "a1",
+                              0d
+                          )
+                      )
+                  )
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{6.0, 6.0}
+        )
+    );
+  }
+
+  @Test
   public void testCaseFilteredAggregationWithGroupBy()
   {
     testQuery(

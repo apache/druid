@@ -91,7 +91,25 @@ public class FilteredAggregatorFactory extends AggregatorFactory
     this.dimFilter = dimFilter;
     this.filterSupplier = Suppliers.memoize(dimFilter::toFilter);
     this.name = name;
-    this.elseValue = elseValue;
+    this.elseValue = elseValue == null ? null : coerceElseValue(elseValue, delegate.getResultType());
+  }
+
+  private static Number coerceElseValue(final Number elseValue, @Nullable final ColumnType type)
+  {
+    if (type == null) {
+      return elseValue;
+    }
+
+    switch (type.getType()) {
+      case LONG:
+        return elseValue.longValue();
+      case FLOAT:
+        return elseValue.floatValue();
+      case DOUBLE:
+        return elseValue.doubleValue();
+      default:
+        return elseValue;
+    }
   }
 
   @Override
