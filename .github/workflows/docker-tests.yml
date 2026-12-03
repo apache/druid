@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   run-docker-tests:
-    name: Run Docker tests
+    name: docker-tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
