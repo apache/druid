@@ -55,8 +55,13 @@ public final class RegexAnalysis
 
   /**
    * Flags that do not change how literal characters and the {@code ^} and {@code \z} anchors match.
+   * <p>
+   * {@link Pattern#UNICODE_CASE} is implied by {@link Pattern#UNICODE_CHARACTER_CLASS}. It would be unsafe if paired
+   * with {@link Pattern#CASE_INSENSITIVE}, but the analysis rejects that pattern outright, so it is safe to ignore
+   * here.
    */
-  private static final int IGNORABLE_FLAGS = Pattern.DOTALL | Pattern.UNIX_LINES | Pattern.UNICODE_CHARACTER_CLASS;
+  private static final int IGNORABLE_FLAGS =
+      Pattern.DOTALL | Pattern.UNIX_LINES | Pattern.UNICODE_CHARACTER_CLASS | Pattern.UNICODE_CASE;
 
   @Nullable
   private final String exactMatch;

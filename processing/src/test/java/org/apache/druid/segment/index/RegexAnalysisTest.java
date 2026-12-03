@@ -56,7 +56,10 @@ public class RegexAnalysisTest
   {
     assertExact("abc", Pattern.compile("^abc\\z", Pattern.DOTALL));
     assertExact("abc", Pattern.compile("^abc\\z", Pattern.UNIX_LINES));
+    assertExact("abc", Pattern.compile("^abc\\z", Pattern.UNICODE_CHARACTER_CLASS));
+    assertExact("abc", Pattern.compile("^abc\\z", Pattern.UNICODE_CASE));
     assertNotExact(Pattern.compile("^abc\\z", Pattern.CASE_INSENSITIVE));
+    assertNotExact(Pattern.compile("^abc\\z", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE));
     assertNotExact(Pattern.compile("^abc\\z", Pattern.MULTILINE));
     assertNotExact(Pattern.compile("^abc\\z", Pattern.COMMENTS));
     assertNotExact(Pattern.compile("^abc\\z", Pattern.CANON_EQ));
