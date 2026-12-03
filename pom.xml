@@ -107,7 +107,7 @@
         <guice.version>6.0.0</guice.version>
         <hamcrest.version>3.0</hamcrest.version>
         <iceberg.core.version>1.12.0</iceberg.core.version>
-        <arrow.version>19.0.0</arrow.version>
+        <arrow.version>20.0.0</arrow.version>
         <jetty.version>12.1.15</jetty.version>
         <jspecify.version>1.0.1</jspecify.version>
         <jersey.version>1.19.4</jersey.version>
