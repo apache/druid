@@ -25,6 +25,8 @@ import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 public class HttpClientConfigTest
 {
   @Test
@@ -52,5 +54,55 @@ public class HttpClientConfigTest
     // Unsupported CompressionCodec
     Assertions.assertThrows(DruidException.class, () -> CompressionCodec.fromString("lz4"));
     Assertions.assertThrows(DruidException.class, () -> CompressionCodec.fromString(null));
+  }
+
+  @Test
+  public void testDefaultTimeouts()
+  {
+    final HttpClientConfig config = HttpClientConfig.builder().build();
+
+    Assertions.assertNull(config.getReadTimeout());
+    Assertions.assertNull(config.getSslHandshakeTimeout());
+    Assertions.assertEquals(Duration.ofSeconds(10), config.getConnectTimeout());
+    Assertions.assertEquals(Duration.ofMinutes(4), config.getUnusedConnectionTimeoutDuration());
+  }
+
+  @Test
+  public void testCustomTimeouts()
+  {
+    final HttpClientConfig config = HttpClientConfig.builder()
+                                                   .withReadTimeout(Duration.ofSeconds(30))
+                                                   .withConnectTimeout(Duration.ofMillis(500))
+                                                   .withUnusedConnectionTimeoutDuration(Duration.ofMinutes(2))
+                                                   .withSslHandshakeTimeout(Duration.ofSeconds(5))
+                                                   .build();
+
+    Assertions.assertEquals(Duration.ofSeconds(30), config.getReadTimeout());
+    Assertions.assertEquals(Duration.ofMillis(500), config.getConnectTimeout());
+    Assertions.assertEquals(Duration.ofMinutes(2), config.getUnusedConnectionTimeoutDuration());
+    Assertions.assertEquals(Duration.ofSeconds(5), config.getSslHandshakeTimeout());
+  }
+
+  @Test
+  public void testNullConnectTimeoutUsesDefault()
+  {
+    final HttpClientConfig config = HttpClientConfig.builder()
+                                                   .withConnectTimeout(Duration.ofSeconds(5))
+                                                   .withConnectTimeout(null)
+                                                   .build();
+
+    Assertions.assertEquals(Duration.ofSeconds(10), config.getConnectTimeout());
+  }
+
+  @Test
+  public void testZeroTimeouts()
+  {
+    final HttpClientConfig config = HttpClientConfig.builder()
+                                                   .withReadTimeout(Duration.ZERO)
+                                                   .withConnectTimeout(Duration.ZERO)
+                                                   .build();
+
+    Assertions.assertEquals(Duration.ZERO, config.getReadTimeout());
+    Assertions.assertEquals(Duration.ZERO, config.getConnectTimeout());
   }
 }

@@ -73,12 +73,12 @@ public class NettyHttpClient extends AbstractHttpClient
 
   private final ResourcePool<String, ChannelFuture> pool;
   private final String acceptEncoding;
-  private final Duration defaultReadTimeout;
+  private final java.time.Duration defaultReadTimeout;
   private long backPressureStartTimeNs;
 
   NettyHttpClient(
       ResourcePool<String, ChannelFuture> pool,
-      Duration defaultReadTimeout,
+      java.time.Duration defaultReadTimeout,
       String acceptEncoding
   )
   {
@@ -530,7 +530,7 @@ public class NettyHttpClient extends AbstractHttpClient
     if (requestReadTimeout != null) {
       timeout = requestReadTimeout.getMillis();
     } else if (defaultReadTimeout != null) {
-      timeout = defaultReadTimeout.getMillis();
+      timeout = defaultReadTimeout.toMillis();
     } else {
       timeout = 0;
     }

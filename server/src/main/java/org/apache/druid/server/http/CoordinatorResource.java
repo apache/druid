@@ -24,11 +24,15 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
 import com.sun.jersey.spi.container.ResourceFilters;
+import org.apache.druid.error.InvalidInput;
+import org.apache.druid.error.NotFound;
 import org.apache.druid.server.coordinator.DruidCoordinator;
+import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
 import org.apache.druid.server.http.security.StateResourceFilter;
 import org.apache.druid.timeline.DataSegment;
 
 import javax.annotation.Nullable;
+import javax.ws.rs.DefaultValue;
 import javax.ws.rs.GET;
 import javax.ws.rs.Path;
 import javax.ws.rs.Produces;
@@ -157,5 +161,30 @@ public class CoordinatorResource
   public Response getStatusOfDuties()
   {
     return Response.ok(new CoordinatorDutyStatus(coordinator.getStatusOfDuties())).build();
+  }
+
+  @GET
+  @Path("/replication/status")
+  @ResourceFilters(StateResourceFilter.class)
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response getHistoricalReplicationStatus(
+      @QueryParam("historical") String historical,
+      @QueryParam("minReplicas") @DefaultValue("1") int minReplicas
+  )
+  {
+    if (historical == null || historical.isEmpty()) {
+      return ServletResourceUtils.buildErrorResponseFrom(InvalidInput.exception("No historical specified"));
+    }
+    if (minReplicas < 1) {
+      return ServletResourceUtils.buildErrorResponseFrom(
+          InvalidInput.exception("Invalid minReplicas[%d]. Value must be at least 1.", minReplicas)
+      );
+    }
+
+    final HistoricalReplicationStatus status = coordinator.getHistoricalReplicationStatus(historical, minReplicas);
+    if (status == null) {
+      return ServletResourceUtils.buildErrorResponseFrom(NotFound.exception("Unknown historical[%s]", historical));
+    }
+    return Response.ok(status).build();
   }
 }
