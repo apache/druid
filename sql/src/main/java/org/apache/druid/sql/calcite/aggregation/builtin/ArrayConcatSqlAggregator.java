@@ -153,7 +153,7 @@ public class ArrayConcatSqlAggregator implements SqlAggregator
           NAME,
           null,
           SqlKind.OTHER_FUNCTION,
-          ReturnTypes.ARG0,
+          ReturnTypes.ARG0_FORCE_NULLABLE,
           InferTypes.ANY_NULLABLE,
           OperandTypes.or(
               OperandTypes.ARRAY,
