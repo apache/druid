@@ -174,7 +174,7 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
   public void start()
   {
     autoscalerExecutor.scheduleAtFixedRate(
-        supervisor.buildDynamicAllocationTask(this::computeTaskCountForScaleAction, () -> {}),
+        this::refreshMetricsAndSubmitScalingNotice,
         config.getScaleActionPeriodMillis(),
         config.getScaleActionPeriodMillis(),
         TimeUnit.MILLISECONDS
@@ -209,16 +209,56 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
     return computeOptimalTaskCount(lastKnownMetrics);
   }
 
-  public int computeTaskCountForScaleAction()
+  /**
+   * Fetches metrics on the autoscaler thread so that the supervisor notice thread
+   * is not blocked while stats are being fetched from all the tasks. The scaling
+   * notice submitted to the supervisor then uses only the recently fetched metrics.
+   */
+  void refreshMetricsAndSubmitScalingNotice()
+  {
+    try {
+      refreshMetrics();
+      supervisor.submitScalingNotice(this::computeTaskCountForScaleAction, () -> {});
+    }
+    catch (Throwable t) {
+      log.warn(t, "Could not submit scale action for supervisor[%s]", supervisorId);
+    }
+  }
+
+  /**
+   * Collects fresh metrics and stores them as {@link #lastKnownMetrics}.
+   * This method may block while stats are being fetched from the tasks and
+   * must not be called on the supervisor notice thread.
+   */
+  void refreshMetrics()
   {
     lastKnownMetrics = collectMetrics();
+  }
 
-    final int optimalTaskCount = computeOptimalTaskCount(lastKnownMetrics);
-    if (optimalTaskCount <= 0) {
+  /**
+   * Computes the task count for a scale action using the metrics most recently
+   * collected by {@link #refreshMetrics()}. Does not fetch any metrics itself.
+   */
+  public int computeTaskCountForScaleAction()
+  {
+    final CostMetrics metrics = lastKnownMetrics;
+    final int currentTaskCount = supervisor.getIoConfig().getTaskCount();
+
+    // Metrics are collected on the autoscaler thread, so the task count may have
+    // changed (e.g. due to a scale on task rollover) before this scale action ran.
+    if (metrics != null && metrics.getCurrentTaskCount() != currentTaskCount) {
+      log.info(
+          "Skipping scale action for supervisor[%s] as taskCount[%d] in collected metrics"
+          + " does not match current taskCount[%d].",
+          supervisorId, metrics.getCurrentTaskCount(), currentTaskCount
+      );
       return CANNOT_COMPUTE;
     }
 
-    final int currentTaskCount = supervisor.getIoConfig().getTaskCount();
+    final int optimalTaskCount = computeOptimalTaskCount(metrics);
+    if (optimalTaskCount <= 0) {
+      return CANNOT_COMPUTE;
+    }
 
     // Rollover-only scale-down mode: don't proactively scale down here.
     if (config.isScaleDownOnTaskRolloverOnly() && optimalTaskCount < currentTaskCount) {
