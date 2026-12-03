@@ -3972,27 +3972,6 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
 
   @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
   @Test
-  public void testMvToArrayUnnestPreservesNullBetweenInlineRows()
-  {
-    skipVectorize();
-    testBuilder()
-        .sql("""
-            SELECT val
-            FROM UNNEST(ARRAY['a', NULL, 'b']) AS t(mv)
-            CROSS JOIN UNNEST(MV_TO_ARRAY(t.mv)) AS u(val)
-            """)
-        .expectedResults(
-            ImmutableList.of(
-                new Object[]{"a"},
-                new Object[]{null},
-                new Object[]{"b"}
-            )
-        )
-        .run();
-  }
-
-  @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
-  @Test
   public void testUnnestInlineWithCount()
   {
     cannotVectorize();
@@ -7535,6 +7514,29 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
                 new Object[]{"[]", "[]", null, null},
                 new Object[]{"[null]", "[null]", null, null},
                 new Object[]{"null", null, null, null}
+            )
+        )
+        .run();
+  }
+
+  @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
+  @Test
+  public void testMvToArrayUnnestPreservesNullWithoutDictionaryEncoding()
+  {
+    // The first UNNEST creates inline STRING rows without a dictionary. The second UNNEST
+    // uses the value-selector cursor, which previously dropped the middle NULL.
+    skipVectorize();
+    testBuilder()
+        .sql("""
+            SELECT val
+            FROM UNNEST(ARRAY['a', NULL, 'b']) AS t(mv)
+            CROSS JOIN UNNEST(MV_TO_ARRAY(t.mv)) AS u(val)
+            """)
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"a"},
+                new Object[]{null},
+                new Object[]{"b"}
             )
         )
         .run();
