@@ -32,5 +32,5 @@ runs:
         name: build-output
         path: build-output.tar.zst
         compression-level: 0
-        retention-days: 1
+        retention-days: 3
         if-no-files-found: error
