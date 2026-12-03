@@ -779,9 +779,10 @@ public class SupervisorManager implements SupervisorStatsProvider
       return false;
     }
 
-    SupervisorSpec nextState = suspend ? pair.rhs.createSuspendedSpec() : pair.rhs.createRunningSpec();
+    final SupervisorSpec nextState = suspend ? pair.rhs.createSuspendedSpec() : pair.rhs.createRunningSpec();
+    metadataSupervisorManager.insert(nextState.getId(), nextState);
     possiblyStopAndRemoveSupervisorInternal(nextState.getId(), false, true);
-    return createAndStartSupervisorInternal(nextState, true);
+    return createAndStartSupervisorInternal(nextState, false);
   }
 
   /**
