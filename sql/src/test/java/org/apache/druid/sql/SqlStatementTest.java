@@ -96,6 +96,7 @@ import java.util.function.Supplier;
 import static org.apache.druid.sql.calcite.BaseCalciteQueryTest.assertResultsEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -331,6 +332,27 @@ public class SqlStatementTest
     stmt.close();
 
     assertTrue(emittedPlanningTimeMs() >= 100);
+  }
+
+  /**
+   * With the planning timeout enabled, a query that plans within the budget succeeds and still reports its planning
+   * time.
+   */
+  @Test
+  @Timeout(30)
+  public void testPlanningWithinTimeoutBudget()
+  {
+    final SqlQueryPlus sqlReq = SqlQueryPlus
+        .builder("SELECT COUNT(*) AS cnt, 'foo' AS TheFoo FROM druid.foo")
+        .queryContext(QueryContext.of(ImmutableMap.of(QueryContextParameters.MAX_PLANNING_TIME_MS.getName(), 60_000)))
+        .auth(CalciteTests.REGULAR_USER_AUTH_RESULT)
+        .build();
+    final DirectStatement stmt = sqlStatementFactory.directStatement(sqlReq);
+
+    assertNotNull(stmt.plan());
+    stmt.close();
+
+    assertTrue(emittedPlanningTimeMs() < 60_000);
   }
 
   @Test
