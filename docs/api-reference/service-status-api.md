@@ -695,6 +695,107 @@ Host: http://COORDINATOR_IP:COORDINATOR_PORT
 
 </details>
 
+### Get Historical replication status
+
+Retrieves the replication status of the segments that are loaded on a Historical.
+A segment is fully replicated if other Historicals have at least `minReplicas` loaded replicas of the segment.
+The replica on the given Historical does not count. A replica in a drop queue does not count.
+
+Use this endpoint to make sure that you can stop a Historical without loss of segment availability, for example during a rolling upgrade.
+
+The Coordinator computes the replica counts in each Coordinator run. Thus, the result can be slightly stale.
+
+#### URL
+
+`GET` `/druid/coordinator/v1/replication/status`
+
+#### Query parameters
+
+|Parameter|Type|Description|
+|---|---|---|
+|`historical`|String|Required. The name of the Historical, in the format `{hostname}:{port}`. Use the name that [`GET /druid/coordinator/v1/servers`](./legacy-metadata-api.md#server-information) returns. If TLS is enabled, the port is the TLS port.|
+|`minReplicas`|Integer|Optional. The minimum number of loaded replicas of each segment on other Historicals. The value must be at least 1. Defaults to 1.|
+
+#### Responses
+
+<Tabs>
+
+<TabItem value="60" label="200 SUCCESS">
+
+
+<br/>
+
+*Successfully retrieved the replication status*
+
+</TabItem>
+<TabItem value="61" label="400 BAD REQUEST">
+
+
+<br/>
+
+*The `historical` parameter is missing, or the `minReplicas` parameter is less than 1*
+
+</TabItem>
+<TabItem value="62" label="404 NOT FOUND">
+
+
+<br/>
+
+*The server is not a known Historical, or the Coordinator has not computed the replica counts yet*
+
+</TabItem>
+</Tabs>
+
+---
+
+The response contains the following fields:
+
+|Field|Description|
+|-----|-----------|
+|`fullyReplicated`|`true` if each segment on the Historical has at least `minReplicas` loaded replicas on other Historicals.|
+|`loadedSegments`|The number of segments that are loaded on the Historical.|
+|`underReplicatedSegments`|The number of segments on the Historical that have fewer than `minReplicas` loaded replicas on other Historicals.|
+
+#### Sample request
+
+The following example retrieves the replication status of the segments on the Historical `localhost:8083`:
+
+<Tabs>
+
+<TabItem value="63" label="cURL">
+
+
+```shell
+curl "http://COORDINATOR_IP:COORDINATOR_PORT/druid/coordinator/v1/replication/status?historical=localhost:8083&minReplicas=1"
+```
+
+</TabItem>
+<TabItem value="64" label="HTTP">
+
+
+```http
+GET /druid/coordinator/v1/replication/status?historical=localhost:8083&minReplicas=1 HTTP/1.1
+Host: http://COORDINATOR_IP:COORDINATOR_PORT
+```
+
+</TabItem>
+</Tabs>
+
+#### Sample response
+
+<details>
+  <summary>View the response</summary>
+
+```json
+{
+  "fullyReplicated": false,
+  "loadedSegments": 120,
+  "underReplicatedSegments": 3
+}
+```
+
+</details>
+
 ### Get Broker dynamic configuration view
 
 Retrieves the list of Brokers which have an up-to-date view of Coordinator dynamic configuration.
