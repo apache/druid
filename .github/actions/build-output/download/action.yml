@@ -14,7 +14,7 @@
 # limitations under the License.
 
 name: "Build output download"
-description: "Restores the compiler output published by build-output/upload into the checkout"
+description: "Restores the compiler output published by build-output/upload into the checkout and the Druid jars into ~/.m2"
 
 runs:
   using: composite
@@ -26,3 +26,8 @@ runs:
     # -m: checkout made the sources newer than the packed classes, which would trigger a recompile
     - shell: bash
       run: tar -x -m --zstd -f build-output.tar.zst && rm build-output.tar.zst
+
+    - shell: bash
+      run: |
+        mkdir -p ~/.m2/repository
+        cp -a target/generated-jars/. ~/.m2/repository/

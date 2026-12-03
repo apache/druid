@@ -14,11 +14,16 @@
 # limitations under the License.
 
 name: "Build output upload"
-description: "Publishes every module's compiler output for build-output/download"
+description: "Publishes every module's compiler output and the installed Druid jars for build-output/download"
 
 runs:
   using: composite
   steps:
+    - shell: bash
+      run: |
+        mkdir -p target/generated-jars/org/apache
+        cp -a ~/.m2/repository/org/apache/druid target/generated-jars/org/apache/
+
     - shell: bash
       run: ${{ github.action_path }}/pack build-output.tar.zst
 

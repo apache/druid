@@ -56,7 +56,7 @@ jobs:
     if: ${{ needs.changes.outputs.java == 'true' }}
     uses: ./.github/workflows/worker.yml
     with:
-      script: .github/scripts/run_unit-tests -Dtest=NonExistent
+      script: .github/scripts/run_unit-tests -Dtest=NonExistent install
       key: "compile"
       build_output: upload
       save_cache: true
