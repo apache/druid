@@ -1516,7 +1516,7 @@ libraries:
   - io.netty: netty-resolver-dns-native-macos
   - io.netty: netty-transport-native-kqueue
   - io.netty: netty-codec-classes-quic
-  - io.netty: netty-codec-native-quic
+  - io.netty: netty-codec-http3
 notice: |
   ==
                               The Netty Project
@@ -2070,7 +2070,7 @@ name: Apache HttpCore 5
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 5.4.4
+version: 5.5
 libraries:
   - org.apache.httpcomponents.core5: httpcore5
 notices:
@@ -2084,7 +2084,7 @@ name: Apache HttpCore 5 HTTP/2
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 5.4.4
+version: 5.5
 libraries:
   - org.apache.httpcomponents.core5: httpcore5-h2
 notices:
