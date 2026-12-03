@@ -73,7 +73,7 @@ public class CacheKeyBuilder
   {
     int byteSize()
     {
-      return 1 + Integer.BYTES + item.length;
+      return Math.addExact(1 + Integer.BYTES, item.length);
     }
   }
 
@@ -314,7 +314,7 @@ public class CacheKeyBuilder
   {
     final Item item = new Item(typeKey, input);
     items.add(item);
-    size += item.byteSize();
+    size = Math.addExact(size, item.byteSize());
   }
 
   @Nullable
