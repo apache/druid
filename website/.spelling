@@ -574,6 +574,7 @@ rsync
 runtime
 schemas
 schemaless
+schemaRegistryWireFormat
 searchable
 secondaryPartitionPruning
 seekable
@@ -684,6 +685,8 @@ xml
 XOR
 znode
 znodes
+zlib
+zstd
 APPROX_COUNT_DISTINCT
 APPROX_QUANTILE
 ARRAY_AGG
