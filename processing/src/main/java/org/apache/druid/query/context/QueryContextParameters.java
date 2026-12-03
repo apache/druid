@@ -24,6 +24,7 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.frame.FrameType;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.HumanReadableBytes;
+import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
@@ -132,15 +133,18 @@ public final class QueryContextParameters
       )
       .build();
 
-  public static final QueryContextParameter<Long> TIMEOUT = longParameter("timeout")
+  public static final QueryContextParameter<Long> TIMEOUT = durationParameter("timeout")
       .since("0.6.122").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
       .description(
           """
-          Query timeout in millis, beyond which unfinished queries will be cancelled.
+          Query timeout, beyond which unfinished queries are cancelled.
+          Accepts a number of milliseconds or a [human-readable duration](../configuration/human-readable-duration.md),
+          such as `30s` or `PT30S`.
           0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`).
           To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).
           """
       )
+      .constraint(Range.closedRange(0L, Long.MAX_VALUE))
       .defaultValue(DefaultValue.fromProperty("druid.server.http.defaultQueryTimeout"))
       .build();
 
@@ -2648,6 +2652,28 @@ public final class QueryContextParameters
             Long.MAX_VALUE,
             BigDecimal::longValueExact
         )
+    );
+  }
+
+  /** Parse human-readable durations as milliseconds. */
+  static QueryContextParameter.Builder<Long> durationParameter(final String name)
+  {
+    return QueryContextParameter.builder(
+        name,
+        Long.class,
+        value -> {
+          if (value instanceof String
+              || (value instanceof Number
+                  && !(value instanceof Double || value instanceof Float || value instanceof BigDecimal))) {
+            try {
+              return HumanReadableDuration.parse(value.toString()).getDuration().toMillis();
+            }
+            catch (IAE e) {
+              throw invalidValueException(name, "a valid duration within the supported range", value);
+            }
+          }
+          throw invalidValueException(name, "a valid duration", value);
+        }
     );
   }
 
