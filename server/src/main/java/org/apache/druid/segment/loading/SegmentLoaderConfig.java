@@ -22,6 +22,7 @@ package org.apache.druid.segment.loading;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.base.Preconditions;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.segment.file.PartialSegmentFileMapperV10;
 import org.apache.druid.utils.RuntimeInfo;
@@ -85,6 +86,8 @@ public class SegmentLoaderConfig
   private final File infoDir;
   @JsonProperty("statusQueueMaxSize")
   private final int statusQueueMaxSize;
+  @JsonProperty("statusQueueConcurrencyLevel")
+  private final int statusQueueConcurrencyLevel;
   @JsonProperty("virtualStorage")
   private final boolean virtualStorage;
   @JsonProperty("virtualStorageLoadThreads")
@@ -161,6 +164,7 @@ public class SegmentLoaderConfig
       @JsonProperty("numThreadsToLoadSegmentsIntoPageCacheOnBootstrap") @Nullable Integer numThreadsToLoadSegmentsIntoPageCacheOnBootstrap,
       @JsonProperty("infoDir") @Nullable File infoDir,
       @JsonProperty("statusQueueMaxSize") @Nullable Integer statusQueueMaxSize,
+      @JsonProperty("statusQueueConcurrencyLevel") @Nullable Integer statusQueueConcurrencyLevel,
       @JsonProperty("virtualStorage") @Nullable Boolean virtualStorage,
       @JsonProperty("virtualStorageLoadThreads") @Nullable Integer virtualStorageLoadThreads,
       @JsonProperty("virtualStorageUseVirtualThreads") @Nullable Boolean virtualStorageUseVirtualThreads,
@@ -192,6 +196,9 @@ public class SegmentLoaderConfig
     this.numThreadsToLoadSegmentsIntoPageCacheOnBootstrap = numThreadsToLoadSegmentsIntoPageCacheOnBootstrap;
     this.infoDir = infoDir;
     this.statusQueueMaxSize = Configs.valueOrDefault(statusQueueMaxSize, DEFAULT_STATUS_QUEUE_MAX_SIZE);
+    // Guava defaults to 4; use one partition to avoid premature eviction from unevenly filled partitions.
+    this.statusQueueConcurrencyLevel = Configs.valueOrDefault(statusQueueConcurrencyLevel, 1);
+    Preconditions.checkArgument(this.statusQueueConcurrencyLevel > 0, "statusQueueConcurrencyLevel must be positive");
     this.virtualStorage = Configs.valueOrDefault(virtualStorage, DEFAULT_VIRTUAL_STORAGE);
     this.virtualStorageLoadThreads = Configs.valueOrDefault(
         virtualStorageLoadThreads,
@@ -295,6 +302,11 @@ public class SegmentLoaderConfig
   public int getStatusQueueMaxSize()
   {
     return statusQueueMaxSize;
+  }
+
+  public int getStatusQueueConcurrencyLevel()
+  {
+    return statusQueueConcurrencyLevel;
   }
 
   public long getCombinedMaxSize()
@@ -401,6 +413,7 @@ public class SegmentLoaderConfig
         .numThreadsToLoadSegmentsIntoPageCacheOnBootstrap(numThreadsToLoadSegmentsIntoPageCacheOnBootstrap)
         .infoDir(infoDir)
         .statusQueueMaxSize(statusQueueMaxSize)
+        .statusQueueConcurrencyLevel(statusQueueConcurrencyLevel)
         .virtualStorage(virtualStorage)
         .virtualStorageLoadThreads(virtualStorageLoadThreads)
         .virtualStorageUseVirtualThreads(virtualStorageUseVirtualThreads)
@@ -426,6 +439,7 @@ public class SegmentLoaderConfig
            ", numThreadsToLoadSegmentsIntoPageCacheOnBootstrap=" + numThreadsToLoadSegmentsIntoPageCacheOnBootstrap +
            ", infoDir=" + infoDir +
            ", statusQueueMaxSize=" + statusQueueMaxSize +
+           ", statusQueueConcurrencyLevel=" + statusQueueConcurrencyLevel +
            ", virtualStorage=" + virtualStorage +
            ", virtualStorageLoadThreads=" + virtualStorageLoadThreads +
            ", virtualStorageUseVirtualThreads=" + virtualStorageUseVirtualThreads +
@@ -473,6 +487,8 @@ public class SegmentLoaderConfig
     private File infoDir;
     @Nullable
     private Integer statusQueueMaxSize;
+    @Nullable
+    private Integer statusQueueConcurrencyLevel;
     @Nullable
     private Boolean virtualStorage;
     @Nullable
@@ -568,6 +584,12 @@ public class SegmentLoaderConfig
       return this;
     }
 
+    public Builder statusQueueConcurrencyLevel(int statusQueueConcurrencyLevel)
+    {
+      this.statusQueueConcurrencyLevel = statusQueueConcurrencyLevel;
+      return this;
+    }
+
     public Builder virtualStorage(boolean virtualStorage)
     {
       this.virtualStorage = virtualStorage;
@@ -631,6 +653,7 @@ public class SegmentLoaderConfig
           numThreadsToLoadSegmentsIntoPageCacheOnBootstrap,
           infoDir,
           statusQueueMaxSize,
+          statusQueueConcurrencyLevel,
           virtualStorage,
           virtualStorageLoadThreads,
           virtualStorageUseVirtualThreads,

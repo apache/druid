@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
@@ -504,6 +506,38 @@ public class SegmentLoadDropHandlerTest
       Assertions.assertEquals(expectedStatusMap.get(requestAndStatus.getRequest()), requestAndStatus.getStatus());
     }
     Assertions.assertEquals(ImmutableList.of(segment1), segmentAnnouncer.getObservedSegments());
+  }
+
+  @ParameterizedTest
+  @EnumSource(SegmentLoadingMode.class)
+  public void testDefaultStatusCacheRetainsPendingRequests(SegmentLoadingMode mode) throws Exception
+  {
+    final SegmentManager segmentManager = new SegmentManager(new TestSegmentCacheManager());
+    final SegmentLoadDropHandler handler = initSegmentLoadDropHandler(segmentManager);
+    final List<DataSegmentChangeRequest> batch = new ArrayList<>();
+    for (int i = 0; i < 100; i++) {
+      batch.add(new SegmentChangeRequestLoad(makeSegment("batch" + i, "1", Intervals.of("P1d/2011-04-01"))));
+    }
+
+    final ListenableFuture<List<DataSegmentChangeResponse>> first = handler.processBatch(batch, mode);
+    final ListenableFuture<List<DataSegmentChangeResponse>> second = handler.processBatch(batch, mode);
+    // The test executor queues work until run explicitly: polling pending requests must not submit duplicate loads.
+    Assertions.assertEquals(100, scheduledRunnable.size());
+    Assertions.assertFalse(first.isDone());
+    Assertions.assertFalse(second.isDone());
+    for (final Runnable runnable : new ArrayList<>(scheduledRunnable)) {
+      runnable.run();
+    }
+    // Each long poll resolves on the first completion, returning the remaining requests as pending.
+    for (final List<DataSegmentChangeResponse> responses : ImmutableList.of(
+        first.get(1, TimeUnit.SECONDS),
+        second.get(1, TimeUnit.SECONDS)
+    )) {
+      Assertions.assertEquals(100, responses.size());
+      Assertions.assertEquals(1, responses.stream().filter(r -> r.getStatus().getState() == State.SUCCESS).count());
+      Assertions.assertEquals(99, responses.stream().filter(r -> r.getStatus().getState() == State.PENDING).count());
+    }
+    Assertions.assertEquals(100, segmentAnnouncer.getObservedSegments().size());
   }
 
   private SegmentLoadDropHandler initSegmentLoadDropHandler(SegmentManager segmentManager)
