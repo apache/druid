@@ -36,6 +36,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
@@ -199,6 +200,36 @@ public class IcebergArrowInputSourceReaderTest
 
     final DruidException exception = Assertions.assertThrows(DruidException.class, reader::read);
     Assertions.assertTrue(exception.getMessage().contains("precision greater than 18"));
+  }
+
+  @Test
+  public void testIteratorsCanBeClosedTwice() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.1), row(2_000L, "bob", 2.2));
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        INPUT_SCHEMA,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    // Native batch closes the reader iterator twice: once through its wrapper, once directly.
+    final CloseableIterator<InputRow> rows = reader.read(new NoopInputStats());
+    while (rows.hasNext()) {
+      rows.next();
+    }
+    rows.close();
+    Assertions.assertDoesNotThrow(rows::close);
+
+    final CloseableIterator<RowsAndColumns> batches = reader.readBatches(new NoopInputStats());
+    while (batches.hasNext()) {
+      batches.next();
+    }
+    batches.close();
+    Assertions.assertDoesNotThrow(batches::close);
   }
 
   @Test
