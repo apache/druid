@@ -574,6 +574,7 @@ rsync
 runtime
 schemas
 schemaless
+schemaRegistryWireFormat
 searchable
 secondaryPartitionPruning
 seekable
@@ -598,6 +599,7 @@ stdout
 storages
 stringDictionaryEncoding
 stringified
+Struct
 structs
 sub-conditions
 subarray
@@ -683,6 +685,8 @@ xml
 XOR
 znode
 znodes
+zlib
+zstd
 APPROX_COUNT_DISTINCT
 APPROX_QUANTILE
 ARRAY_AGG
@@ -737,6 +741,7 @@ TINYINT
 VARCHAR
 avg_num_rows
 avg_size
+binary_version
 created_time
 current_size
 default_description
@@ -962,6 +967,7 @@ datasource_intervalStart_intervalEnd_version_partitionNum
 partitionNum
 v9
 3.x
+4.x
 8u92
 DskipTests
 Papache-release
@@ -1293,6 +1299,8 @@ protoMessageType
 timeAndDims
 tmp
 SigV4
+SigV4A
+STS
 jvm.config
 kms
 s3
@@ -2651,6 +2659,11 @@ SRE
 reachability
 ownership_mismatch
 giveup
+Lezer
+MD5
+Hjson
+spec
+dialog
 retryable
 
 - ../docs/development/extensions-contrib/spectator-histogram.md
@@ -2711,3 +2724,18 @@ getters
 savepoints
 Scrollable
 updatable
+
+
+- ../docs/release-info/release-notes.md
+dialogs
+
+- ../docs/development/extensions-contrib/tsfile.md
+TsFile
+IoTDB
+INT32
+INT64
+
+- ../docs/configuration/extensions.md
+druid-tsfile-extensions
+TsFile
+

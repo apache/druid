@@ -358,95 +358,109 @@ public class IndexIO
       }
 
       SmooshedFileMapper smooshedFiles = Smoosh.map(inDir);
-      ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
+      try {
+        ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
 
-      indexBuffer.get(); // Skip the version byte
-      final GenericIndexed<String> availableDimensions = GenericIndexed.read(
-          indexBuffer,
-          GenericIndexed.STRING_STRATEGY,
-          smooshedFiles
-      );
-      final GenericIndexed<String> availableMetrics = GenericIndexed.read(
-          indexBuffer,
-          GenericIndexed.STRING_STRATEGY,
-          smooshedFiles
-      );
-      final Interval dataInterval = Intervals.of(SERIALIZER_UTILS.readString(indexBuffer));
-      final BitmapSerdeFactory bitmapSerdeFactory = new BitmapSerde.LegacyBitmapSerdeFactory();
+        indexBuffer.get(); // Skip the version byte
+        final GenericIndexed<String> availableDimensions = GenericIndexed.read(
+            indexBuffer,
+            GenericIndexed.STRING_STRATEGY,
+            smooshedFiles
+        );
+        final GenericIndexed<String> availableMetrics = GenericIndexed.read(
+            indexBuffer,
+            GenericIndexed.STRING_STRATEGY,
+            smooshedFiles
+        );
+        final Interval dataInterval = Intervals.of(SERIALIZER_UTILS.readString(indexBuffer));
+        final BitmapSerdeFactory bitmapSerdeFactory = new BitmapSerde.LegacyBitmapSerdeFactory();
 
-      CompressedColumnarLongsSupplier timestamps = CompressedColumnarLongsSupplier.fromByteBuffer(
-          smooshedFiles.mapFile(makeTimeFile(inDir, BYTE_ORDER).getName()),
-          BYTE_ORDER,
-          smooshedFiles
-      );
+        CompressedColumnarLongsSupplier timestamps = CompressedColumnarLongsSupplier.fromByteBuffer(
+            smooshedFiles.mapFile(makeTimeFile(inDir, BYTE_ORDER).getName()),
+            BYTE_ORDER,
+            smooshedFiles
+        );
 
-      Map<String, MetricHolder> metrics = Maps.newLinkedHashMap();
-      for (String metric : availableMetrics) {
-        final String metricFilename = makeMetricFile(inDir, metric, BYTE_ORDER).getName();
-        final MetricHolder holder = MetricHolder.fromByteBuffer(smooshedFiles.mapFile(metricFilename));
+        Map<String, MetricHolder> metrics = Maps.newLinkedHashMap();
+        for (String metric : availableMetrics) {
+          final String metricFilename = makeMetricFile(inDir, metric, BYTE_ORDER).getName();
+          final MetricHolder holder = MetricHolder.fromByteBuffer(smooshedFiles.mapFile(metricFilename));
 
-        if (!metric.equals(holder.getName())) {
-          throw new ISE("Metric[%s] loaded up metric[%s] from disk.  File names do matter.", metric, holder.getName());
+          if (!metric.equals(holder.getName())) {
+            throw new ISE("Metric[%s] loaded up metric[%s] from disk.  File names do matter.", metric, holder.getName());
+          }
+          metrics.put(metric, holder);
         }
-        metrics.put(metric, holder);
-      }
 
-      Map<String, GenericIndexed<ByteBuffer>> dimValueUtf8Lookups = new HashMap<>();
-      Map<String, VSizeColumnarMultiInts> dimColumns = new HashMap<>();
-      Map<String, GenericIndexed<ImmutableBitmap>> bitmaps = new HashMap<>();
+        Map<String, GenericIndexed<ByteBuffer>> dimValueUtf8Lookups = new HashMap<>();
+        Map<String, VSizeColumnarMultiInts> dimColumns = new HashMap<>();
+        Map<String, GenericIndexed<ImmutableBitmap>> bitmaps = new HashMap<>();
 
-      for (String dimension : IndexedIterable.create(availableDimensions)) {
-        ByteBuffer dimBuffer = smooshedFiles.mapFile(makeDimFile(inDir, dimension).getName());
-        String fileDimensionName = SERIALIZER_UTILS.readString(dimBuffer);
-        Preconditions.checkState(
-            dimension.equals(fileDimensionName),
-            "Dimension file[%s] has dimension[%s] in it!?",
-            makeDimFile(inDir, dimension),
-            fileDimensionName
+        for (String dimension : IndexedIterable.create(availableDimensions)) {
+          ByteBuffer dimBuffer = smooshedFiles.mapFile(makeDimFile(inDir, dimension).getName());
+          String fileDimensionName = SERIALIZER_UTILS.readString(dimBuffer);
+          Preconditions.checkState(
+              dimension.equals(fileDimensionName),
+              "Dimension file[%s] has dimension[%s] in it!?",
+              makeDimFile(inDir, dimension),
+              fileDimensionName
+          );
+
+          dimValueUtf8Lookups.put(
+              dimension,
+              GenericIndexed.read(dimBuffer, GenericIndexed.UTF8_STRATEGY, smooshedFiles)
+          );
+          dimColumns.put(dimension, VSizeColumnarMultiInts.readFromByteBuffer(dimBuffer));
+        }
+
+        ByteBuffer invertedBuffer = smooshedFiles.mapFile("inverted.drd");
+        for (int i = 0; i < availableDimensions.size(); ++i) {
+          bitmaps.put(
+              SERIALIZER_UTILS.readString(invertedBuffer),
+              GenericIndexed.read(invertedBuffer, bitmapSerdeFactory.getObjectStrategy(), smooshedFiles)
+          );
+        }
+
+        Map<String, ImmutableRTree> spatialIndexed = new HashMap<>();
+        ByteBuffer spatialBuffer = smooshedFiles.mapFile("spatial.drd");
+        while (spatialBuffer != null && spatialBuffer.hasRemaining()) {
+          spatialIndexed.put(
+              SERIALIZER_UTILS.readString(spatialBuffer),
+              new ImmutableRTreeObjectStrategy(bitmapSerdeFactory.getBitmapFactory()).fromByteBufferWithSize(
+                  spatialBuffer
+              )
+          );
+        }
+
+        final MMappedIndex retVal = new MMappedIndex(
+            availableDimensions,
+            availableMetrics,
+            dataInterval,
+            timestamps,
+            metrics,
+            dimValueUtf8Lookups,
+            dimColumns,
+            bitmaps,
+            spatialIndexed,
+            smooshedFiles
         );
 
-        dimValueUtf8Lookups.put(
-            dimension,
-            GenericIndexed.read(dimBuffer, GenericIndexed.UTF8_STRATEGY, smooshedFiles)
-        );
-        dimColumns.put(dimension, VSizeColumnarMultiInts.readFromByteBuffer(dimBuffer));
+        log.debug("Mapped v8 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
+
+        return retVal;
       }
-
-      ByteBuffer invertedBuffer = smooshedFiles.mapFile("inverted.drd");
-      for (int i = 0; i < availableDimensions.size(); ++i) {
-        bitmaps.put(
-            SERIALIZER_UTILS.readString(invertedBuffer),
-            GenericIndexed.read(invertedBuffer, bitmapSerdeFactory.getObjectStrategy(), smooshedFiles)
-        );
+      catch (Throwable t) {
+        // The returned MMappedIndex owns smooshedFiles; if we failed before handing it over,
+        // nothing else will unmap the segment buffers. Preserve the primary load exception
+        // and attach any close failure as suppressed.
+        try {
+          smooshedFiles.close();
+        }
+        catch (Throwable closeExc) {
+          t.addSuppressed(closeExc);
+        }
+        throw t;
       }
-
-      Map<String, ImmutableRTree> spatialIndexed = new HashMap<>();
-      ByteBuffer spatialBuffer = smooshedFiles.mapFile("spatial.drd");
-      while (spatialBuffer != null && spatialBuffer.hasRemaining()) {
-        spatialIndexed.put(
-            SERIALIZER_UTILS.readString(spatialBuffer),
-            new ImmutableRTreeObjectStrategy(bitmapSerdeFactory.getBitmapFactory()).fromByteBufferWithSize(
-                spatialBuffer
-            )
-        );
-      }
-
-      final MMappedIndex retVal = new MMappedIndex(
-          availableDimensions,
-          availableMetrics,
-          dataInterval,
-          timestamps,
-          metrics,
-          dimValueUtf8Lookups,
-          dimColumns,
-          bitmaps,
-          spatialIndexed,
-          smooshedFiles
-      );
-
-      log.debug("Mapped v8 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
-
-      return retVal;
     }
   }
 
@@ -579,145 +593,158 @@ public class IndexIO
       }
 
       SmooshedFileMapper smooshedFiles = Smoosh.map(inDir);
-
-      ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
-      /**
-       * Index.drd should consist of the segment version, the columns and dimensions of the segment as generic
-       * indexes, the interval start and end millis as longs (in 16 bytes), and a bitmap index type.
-       */
-      final GenericIndexed<String> nonNullCols = GenericIndexed.read(
-          indexBuffer,
-          GenericIndexed.STRING_STRATEGY,
-          smooshedFiles
-      );
-      final GenericIndexed<String> nonNullDims = GenericIndexed.read(
-          indexBuffer,
-          GenericIndexed.STRING_STRATEGY,
-          smooshedFiles
-      );
-      final Interval dataInterval = Intervals.utc(indexBuffer.getLong(), indexBuffer.getLong());
-      final BitmapSerdeFactory segmentBitmapSerdeFactory;
-
-      // These can be null if the segment is created in an older version than 0.23.0
-      // as they don't store null-only columns in the segment.
-      @Nullable final GenericIndexed<String> allCols;
-      @Nullable final GenericIndexed<String> allDims;
-
-      /**
-       * This is a workaround for the fact that in v8 segments, we have no information about the type of bitmap
-       * index to use. Since we cannot very cleanly build v9 segments directly, we are using a workaround where
-       * this information is appended to the end of index.drd.
-       */
-      if (indexBuffer.hasRemaining()) {
-        segmentBitmapSerdeFactory = mapper.readValue(
-            SERIALIZER_UTILS.readString(indexBuffer),
-            BitmapSerdeFactory.class
+      try {
+        ByteBuffer indexBuffer = smooshedFiles.mapFile("index.drd");
+        /**
+         * Index.drd should consist of the segment version, the columns and dimensions of the segment as generic
+         * indexes, the interval start and end millis as longs (in 16 bytes), and a bitmap index type.
+         */
+        final GenericIndexed<String> nonNullCols = GenericIndexed.read(
+            indexBuffer,
+            GenericIndexed.STRING_STRATEGY,
+            smooshedFiles
         );
+        final GenericIndexed<String> nonNullDims = GenericIndexed.read(
+            indexBuffer,
+            GenericIndexed.STRING_STRATEGY,
+            smooshedFiles
+        );
+        final Interval dataInterval = Intervals.utc(indexBuffer.getLong(), indexBuffer.getLong());
+        final BitmapSerdeFactory segmentBitmapSerdeFactory;
 
+        // These can be null if the segment is created in an older version than 0.23.0
+        // as they don't store null-only columns in the segment.
+        @Nullable final GenericIndexed<String> allCols;
+        @Nullable final GenericIndexed<String> allDims;
+
+        /**
+         * This is a workaround for the fact that in v8 segments, we have no information about the type of bitmap
+         * index to use. Since we cannot very cleanly build v9 segments directly, we are using a workaround where
+         * this information is appended to the end of index.drd.
+         */
         if (indexBuffer.hasRemaining()) {
-          allCols = GenericIndexed.read(
-              indexBuffer,
-              GenericIndexed.STRING_STRATEGY,
-              smooshedFiles
+          segmentBitmapSerdeFactory = mapper.readValue(
+              SERIALIZER_UTILS.readString(indexBuffer),
+              BitmapSerdeFactory.class
           );
-          allDims = GenericIndexed.read(
-              indexBuffer,
-              GenericIndexed.STRING_STRATEGY,
-              smooshedFiles
-          );
+
+          if (indexBuffer.hasRemaining()) {
+            allCols = GenericIndexed.read(
+                indexBuffer,
+                GenericIndexed.STRING_STRATEGY,
+                smooshedFiles
+            );
+            allDims = GenericIndexed.read(
+                indexBuffer,
+                GenericIndexed.STRING_STRATEGY,
+                smooshedFiles
+            );
+          } else {
+            allCols = null;
+            allDims = null;
+          }
         } else {
+          segmentBitmapSerdeFactory = new BitmapSerde.LegacyBitmapSerdeFactory();
           allCols = null;
           allDims = null;
         }
-      } else {
-        segmentBitmapSerdeFactory = new BitmapSerde.LegacyBitmapSerdeFactory();
-        allCols = null;
-        allDims = null;
-      }
 
-      final ColumnHolderTable.Builder columnsBuilder = ColumnHolderTable.builder();
+        final ColumnHolderTable.Builder columnsBuilder = ColumnHolderTable.builder();
 
-      // Register the time column
-      ByteBuffer timeBuffer = smooshedFiles.mapFile("__time");
-      registerColumnHolder(
-          lazy,
-          columnsBuilder,
-          ColumnHolder.TIME_COLUMN_NAME,
-          mapper,
-          timeBuffer,
-          smooshedFiles,
-          null,
-          loadFailed
-      );
+        // Register the time column
+        ByteBuffer timeBuffer = smooshedFiles.mapFile("__time");
+        registerColumnHolder(
+            lazy,
+            columnsBuilder,
+            ColumnHolder.TIME_COLUMN_NAME,
+            mapper,
+            timeBuffer,
+            smooshedFiles,
+            null,
+            loadFailed
+        );
 
-      final Indexed<String> finalCols, finalDims;
-      final Set<String> nullOnlyCols = new HashSet<>();
+        final Indexed<String> finalCols, finalDims;
+        final Set<String> nullOnlyCols = new HashSet<>();
 
-      if (allCols != null) {
-        // To restore original column order, we merge allCols/allDims and nonNullCols/nonNullDims, respectively.
-        finalCols = new ListIndexed<>(restoreColumns(nonNullCols, allCols));
-        finalDims = new ListIndexed<>(restoreColumns(nonNullDims, allDims));
-        // allCols has names only for null-only columns, and nulls elsewhere; see restoreColumns
-        for (String col : allCols) {
-          if (col != null) {
-            nullOnlyCols.add(col);
+        if (allCols != null) {
+          // To restore original column order, we merge allCols/allDims and nonNullCols/nonNullDims, respectively.
+          finalCols = new ListIndexed<>(restoreColumns(nonNullCols, allCols));
+          finalDims = new ListIndexed<>(restoreColumns(nonNullDims, allDims));
+          // allCols has names only for null-only columns, and nulls elsewhere; see restoreColumns
+          for (String col : allCols) {
+            if (col != null) {
+              nullOnlyCols.add(col);
+            }
+          }
+        } else {
+          finalCols = nonNullCols;
+          finalDims = nonNullDims;
+        }
+        registerColumnHolders(
+            inDir,
+            finalCols,
+            nullOnlyCols,
+            lazy,
+            columnsBuilder,
+            mapper,
+            smooshedFiles,
+            loadFailed
+        );
+        final ColumnHolderTable columns = columnsBuilder.build();
+        final Map<String, ColumnHolderTable> projectionsColumns = new LinkedHashMap<>();
+        final Metadata metadata = getMetdata(smooshedFiles, mapper, inDir);
+        if (metadata != null && metadata.getProjections() != null) {
+          for (AggregateProjectionMetadata projectionSpec : metadata.getProjections()) {
+            final ColumnHolderTable projectionColumns = readProjectionColumns(
+                mapper,
+                loadFailed,
+                projectionSpec,
+                smooshedFiles,
+                columns,
+                dataInterval
+            );
+
+            projectionsColumns.put(projectionSpec.getSchema().getName(), projectionColumns);
           }
         }
-      } else {
-        finalCols = nonNullCols;
-        finalDims = nonNullDims;
-      }
-      registerColumnHolders(
-          inDir,
-          finalCols,
-          nullOnlyCols,
-          lazy,
-          columnsBuilder,
-          mapper,
-          smooshedFiles,
-          loadFailed
-      );
-      final ColumnHolderTable columns = columnsBuilder.build();
-      final Map<String, ColumnHolderTable> projectionsColumns = new LinkedHashMap<>();
-      final Metadata metadata = getMetdata(smooshedFiles, mapper, inDir);
-      if (metadata != null && metadata.getProjections() != null) {
-        for (AggregateProjectionMetadata projectionSpec : metadata.getProjections()) {
-          final ColumnHolderTable projectionColumns = readProjectionColumns(
-              mapper,
-              loadFailed,
-              projectionSpec,
-              smooshedFiles,
-              columns,
-              dataInterval
-          );
 
-          projectionsColumns.put(projectionSpec.getSchema().getName(), projectionColumns);
-        }
-      }
-
-      final QueryableIndex index = new SimpleQueryableIndex(
-          dataInterval,
-          finalDims,
-          segmentBitmapSerdeFactory.getBitmapFactory(),
-          columns,
-          smooshedFiles,
-          metadata,
-          projectionsColumns,
-          null,
-          null,
-          null
-      )
-      {
-        @Override
-        public Metadata getMetadata()
+        final QueryableIndex index = new SimpleQueryableIndex(
+            dataInterval,
+            finalDims,
+            segmentBitmapSerdeFactory.getBitmapFactory(),
+            columns,
+            smooshedFiles,
+            metadata,
+            projectionsColumns,
+            null,
+            null,
+            null
+        )
         {
-          return getMetdata(smooshedFiles, mapper, inDir);
+          @Override
+          public Metadata getMetadata()
+          {
+            return getMetdata(smooshedFiles, mapper, inDir);
+          }
+        };
+
+        log.debug("Mapped v9 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
+
+        return index;
+      }
+      catch (Throwable t) {
+        // The returned SimpleQueryableIndex owns smooshedFiles; if we failed before handing
+        // it over, nothing else will unmap the smoosh file buffers. Preserve the primary load
+        // exception and attach any close failure as suppressed.
+        try {
+          smooshedFiles.close();
         }
-      };
-
-      log.debug("Mapped v9 index[%s] in %,d millis", inDir, System.currentTimeMillis() - startTime);
-
-      return index;
+        catch (Throwable closeExc) {
+          t.addSuppressed(closeExc);
+        }
+        throw t;
+      }
     }
 
     private ColumnHolderTable readProjectionColumns(
@@ -970,143 +997,157 @@ public class IndexIO
           segmentFile,
           mapper
       );
+      try {
+        // we need to convert back to v9 metadatas until queryable index is refactored to use v10 metadata...
+        final SegmentFileMetadata metadata = fileMapper.getSegmentFileMetadata();
 
-      // we need to convert back to v9 metadatas until queryable index is refactored to use v10 metadata...
-      final SegmentFileMetadata metadata = fileMapper.getSegmentFileMetadata();
+        // base table projection is always first
+        final ProjectionMetadata baseProjection = metadata.getProjections().get(0);
+        DruidException.conditionalDefensive(
+            Projections.BASE_TABLE_PROJECTION_NAME.equals(baseProjection.getSchema().getName()),
+            "Expected base table projection with name[%s], but got projection with name[%s] instead",
+            Projections.BASE_TABLE_PROJECTION_NAME,
+            baseProjection.getSchema().getName()
+        );
+        final BaseTableProjectionSchema baseSchema = (BaseTableProjectionSchema) baseProjection.getSchema();
+        // woo, no reason to read __time to know how many rows the segment has
+        final int baseNumRows = baseProjection.getNumRows();
+        // projections can omit a __time column, but one still has to exist, so we use the interval start to make a
+        // constant for this case
+        final long intervalStartMillis = Intervals.of(metadata.getInterval()).getStartMillis();
 
-      // base table projection is always first
-      final ProjectionMetadata baseProjection = metadata.getProjections().get(0);
-      DruidException.conditionalDefensive(
-          Projections.BASE_TABLE_PROJECTION_NAME.equals(baseProjection.getSchema().getName()),
-          "Expected base table projection with name[%s], but got projection with name[%s] instead",
-          Projections.BASE_TABLE_PROJECTION_NAME,
-          baseProjection.getSchema().getName()
-      );
-      final BaseTableProjectionSchema baseSchema = (BaseTableProjectionSchema) baseProjection.getSchema();
-      // woo, no reason to read __time to know how many rows the segment has
-      final int baseNumRows = baseProjection.getNumRows();
-      // projections can omit a __time column, but one still has to exist, so we use the interval start to make a
-      // constant for this case
-      final long intervalStartMillis = Intervals.of(metadata.getInterval()).getStartMillis();
-
-      // For clustered base tables the columns are always accessed through cluster groups, skip reading any base
-      // columns so we don't try to map files that don't exist
-      final boolean isClusteredSummary = baseSchema instanceof ClusteredValueGroupsBaseTableSchema;
-      final NullColumnHolders nullColumnHolders = new NullColumnHolders(columnConfig, fileMapper);
-      final ClusteredValueGroupsBaseTableSchema clusteredBaseSummary;
-      final ColumnHolderTable baseColumns;
-      if (isClusteredSummary) {
-        clusteredBaseSummary = (ClusteredValueGroupsBaseTableSchema) baseSchema;
-        if (clusteredBaseSummary.getSharedColumns().isEmpty()) {
-          baseColumns = ColumnHolderTable.builder().build();
+        // For clustered base tables the columns are always accessed through cluster groups, skip reading any base
+        // columns so we don't try to map files that don't exist
+        final boolean isClusteredSummary = baseSchema instanceof ClusteredValueGroupsBaseTableSchema;
+        final NullColumnHolders nullColumnHolders = new NullColumnHolders(columnConfig, fileMapper);
+        final ClusteredValueGroupsBaseTableSchema clusteredBaseSummary;
+        final ColumnHolderTable baseColumns;
+        if (isClusteredSummary) {
+          clusteredBaseSummary = (ClusteredValueGroupsBaseTableSchema) baseSchema;
+          if (clusteredBaseSummary.getSharedColumns().isEmpty()) {
+            baseColumns = ColumnHolderTable.builder().build();
+          } else {
+            throw DruidException.defensive(
+                "Reading clustered segments with non-empty sharedColumns is not yet supported"
+            );
+          }
         } else {
-          throw DruidException.defensive(
-              "Reading clustered segments with non-empty sharedColumns is not yet supported"
-          );
-        }
-      } else {
-        clusteredBaseSummary = null;
-        baseColumns = readProjectionColumns(
-            metadata,
-            baseProjection,
-            fileMapper,
-            null,
-            nullColumnHolders,
-            intervalStartMillis,
-            lazy,
-            loadFailed
-        );
-      }
-
-      final Map<String, ColumnHolderTable> projectionsColumns = new LinkedHashMap<>();
-      final List<AggregateProjectionMetadata> aggProjections = new ArrayList<>(metadata.getProjections().size() - 1);
-      boolean first = true;
-      for (ProjectionMetadata projectionSpec : metadata.getProjections()) {
-        // skip the base table projection
-        if (first) {
-          first = false;
-          continue;
-        }
-        if (!(projectionSpec.getSchema() instanceof AggregateProjectionSchema)) {
-          throw DruidException.defensive(
-              "Unexpected projection[%s] with type[%s]; only aggregate projections are valid as top-level entries",
-              projectionSpec.getSchema().getName(),
-              projectionSpec.getSchema().getClass()
-          );
-        }
-        final ColumnHolderTable projectionColumns = readProjectionColumns(
-            metadata,
-            projectionSpec,
-            fileMapper,
-            baseColumns,
-            nullColumnHolders,
-            intervalStartMillis,
-            lazy,
-            loadFailed
-        );
-
-        projectionsColumns.put(projectionSpec.getSchema().getName(), projectionColumns);
-        aggProjections.add(
-            new AggregateProjectionMetadata(
-                (AggregateProjectionSchema) projectionSpec.getSchema(),
-                projectionSpec.getNumRows()
-            )
-        );
-      }
-
-      final List<ColumnHolderTable> clusterGroupColumnsList;
-      if (isClusteredSummary) {
-        final List<TableClusterGroupSpec> nestedGroups = clusteredBaseSummary.getClusterGroups();
-        clusterGroupColumnsList = new ArrayList<>(nestedGroups.size());
-        for (int i = 0; i < nestedGroups.size(); i++) {
-          clusterGroupColumnsList.add(readClusterGroupColumns(
+          clusteredBaseSummary = null;
+          baseColumns = readProjectionColumns(
               metadata,
-              clusteredBaseSummary,
-              i,
+              baseProjection,
               fileMapper,
+              null,
               nullColumnHolders,
               intervalStartMillis,
               lazy,
               loadFailed
-          ));
+          );
         }
-      } else {
-        clusterGroupColumnsList = List.of();
+
+        final Map<String, ColumnHolderTable> projectionsColumns = new LinkedHashMap<>();
+        final List<AggregateProjectionMetadata> aggProjections = new ArrayList<>(metadata.getProjections().size() - 1);
+        boolean first = true;
+        for (ProjectionMetadata projectionSpec : metadata.getProjections()) {
+          // skip the base table projection
+          if (first) {
+            first = false;
+            continue;
+          }
+          if (!(projectionSpec.getSchema() instanceof AggregateProjectionSchema)) {
+            throw DruidException.defensive(
+                "Unexpected projection[%s] with type[%s]; only aggregate projections are valid as top-level entries",
+                projectionSpec.getSchema().getName(),
+                projectionSpec.getSchema().getClass()
+            );
+          }
+          final ColumnHolderTable projectionColumns = readProjectionColumns(
+              metadata,
+              projectionSpec,
+              fileMapper,
+              baseColumns,
+              nullColumnHolders,
+              intervalStartMillis,
+              lazy,
+              loadFailed
+          );
+
+          projectionsColumns.put(projectionSpec.getSchema().getName(), projectionColumns);
+          aggProjections.add(
+              new AggregateProjectionMetadata(
+                  (AggregateProjectionSchema) projectionSpec.getSchema(),
+                  projectionSpec.getNumRows()
+              )
+          );
+        }
+
+        final List<ColumnHolderTable> clusterGroupColumnsList;
+        if (isClusteredSummary) {
+          final List<TableClusterGroupSpec> nestedGroups = clusteredBaseSummary.getClusterGroups();
+          clusterGroupColumnsList = new ArrayList<>(nestedGroups.size());
+          for (int i = 0; i < nestedGroups.size(); i++) {
+            clusterGroupColumnsList.add(readClusterGroupColumns(
+                metadata,
+                clusteredBaseSummary,
+                i,
+                fileMapper,
+                nullColumnHolders,
+                intervalStartMillis,
+                lazy,
+                loadFailed
+            ));
+          }
+        } else {
+          clusterGroupColumnsList = List.of();
+        }
+
+        final Metadata reconstructedMetadata = baseSchema.asMetadata(List.copyOf(aggProjections));
+
+        // For clustered segments, the top-level index has no per-column data of its own, so pass an empty dimensions
+        // list so the SimpleQueryableIndex precondition passes and dimension-handler init has nothing to materialize
+        final Indexed<String> dimensionsIndex = isClusteredSummary
+                                                ? new ListIndexed<>(List.of())
+                                                : new ListIndexed<>(baseSchema.getDimensionNames());
+
+        final QueryableIndex result = new SimpleQueryableIndex(
+            Intervals.fromString(metadata.getInterval()),
+            dimensionsIndex,
+            metadata.getBitmapEncoding().getBitmapFactory(),
+            baseColumns,
+            fileMapper,
+            reconstructedMetadata,
+            projectionsColumns,
+            clusteredBaseSummary,
+            clusterGroupColumnsList,
+            ClusteredColumnInspector.create(clusteredBaseSummary, metadata.getColumnDescriptors())
+        )
+        {
+          @Override
+          public int getNumRows()
+          {
+            return baseNumRows;
+          }
+
+          @Override
+          public Metadata getMetadata()
+          {
+            return reconstructedMetadata;
+          }
+        };
+        return result;
       }
-
-      final Metadata reconstructedMetadata = baseSchema.asMetadata(List.copyOf(aggProjections));
-
-      // For clustered segments, the top-level index has no per-column data of its own, so pass an empty dimensions
-      // list so the SimpleQueryableIndex precondition passes and dimension-handler init has nothing to materialize
-      final Indexed<String> dimensionsIndex = isClusteredSummary
-                                              ? new ListIndexed<>(List.of())
-                                              : new ListIndexed<>(baseSchema.getDimensionNames());
-
-      return new SimpleQueryableIndex(
-          Intervals.fromString(metadata.getInterval()),
-          dimensionsIndex,
-          metadata.getBitmapEncoding().getBitmapFactory(),
-          baseColumns,
-          fileMapper,
-          reconstructedMetadata,
-          projectionsColumns,
-          clusteredBaseSummary,
-          clusterGroupColumnsList,
-          ClusteredColumnInspector.create(clusteredBaseSummary, metadata.getColumnDescriptors())
-      )
-      {
-        @Override
-        public int getNumRows()
-        {
-          return baseNumRows;
+      catch (Throwable t) {
+        // The returned SimpleQueryableIndex owns fileMapper; if we failed before handing it
+        // over, nothing else will unmap the memory-mapped container buffers. Preserve the
+        // primary load exception and attach any close failure as suppressed.
+        try {
+          fileMapper.close();
         }
-
-        @Override
-        public Metadata getMetadata()
-        {
-          return reconstructedMetadata;
+        catch (Throwable closeExc) {
+          t.addSuppressed(closeExc);
         }
-      };
+        throw t;
+      }
     }
 
     private ColumnHolderTable readProjectionColumns(

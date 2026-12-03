@@ -315,7 +315,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
    */
   private SqlQuery buildSqlQueryWithId(SqlQuery sqlQuery)
   {
-    final QueryContext queryContext = QueryContext.of(sqlQuery.getContext());
+    final QueryContext queryContext = sqlQuery.queryContext();
     final String sqlQueryId = queryContext.getOrDefault(
         QueryContextParameters.SQL_QUERY_ID,
         UUID.randomUUID().toString()
@@ -478,8 +478,8 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       Request proxyRequest
   )
   {
-    proxyRequest.timeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
-    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.timeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
 
     byte[] avaticaQuery = (byte[]) clientRequest.getAttribute(AVATICA_QUERY_ATTRIBUTE);
     if (avaticaQuery != null) {
@@ -590,7 +590,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
   {
     HttpClient client = super.createHttpClient();
     // override timeout set in ProxyServlet.createHttpClient
-    setTimeout(httpClientConfig.getReadTimeout().getMillis());
+    setTimeout(httpClientConfig.getReadTimeout().toMillis());
     return client;
   }
 
@@ -838,7 +838,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       if (isJDBC) {
         sqlQueryId = result.getResponse().getHeaders().get(SqlResource.SQL_QUERY_ID_RESPONSE_HEADER);
       } else if (sqlQuery != null) {
-        final QueryContext sqlQueryContext = QueryContext.of(sqlQuery.getContext());
+        final QueryContext sqlQueryContext = sqlQuery.queryContext();
         sqlQueryId = sqlQueryContext.get(QueryContextParameters.SQL_QUERY_ID);
         queryId = sqlQueryContext.get(QueryContextParameters.QUERY_ID);
       } else if (query != null) {
@@ -928,7 +928,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       if (isJDBC) {
         sqlQueryId = response.getHeaders().get(SqlResource.SQL_QUERY_ID_RESPONSE_HEADER);
       } else if (sqlQuery != null) {
-        final QueryContext sqlQueryContext = QueryContext.of(sqlQuery.getContext());
+        final QueryContext sqlQueryContext = sqlQuery.queryContext();
         sqlQueryId = sqlQueryContext.get(QueryContextParameters.SQL_QUERY_ID);
         queryId = sqlQueryContext.get(QueryContextParameters.QUERY_ID);
       } else if (query != null) {
