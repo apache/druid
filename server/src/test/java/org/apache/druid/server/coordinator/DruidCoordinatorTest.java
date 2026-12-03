@@ -80,6 +80,8 @@ import org.apache.druid.server.coordinator.loading.LoadQueuePeon;
 import org.apache.druid.server.coordinator.loading.LoadQueueTaskMaster;
 import org.apache.druid.server.coordinator.loading.SegmentAction;
 import org.apache.druid.server.coordinator.loading.SegmentLoadQueueManager;
+import org.apache.druid.server.coordinator.loading.SegmentReplicaCount;
+import org.apache.druid.server.coordinator.loading.SegmentReplicationStatus;
 import org.apache.druid.server.coordinator.loading.TestLoadQueuePeon;
 import org.apache.druid.server.coordinator.rules.ForeverBroadcastDistributionRule;
 import org.apache.druid.server.coordinator.rules.ForeverLoadRule;
@@ -100,6 +102,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
+import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
 import java.io.ByteArrayInputStream;
@@ -842,6 +845,151 @@ public class DruidCoordinatorTest
 
     EasyMock.verify(serverInventoryView);
     EasyMock.verify(metadataRuleManager);
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_allSegmentsHaveAnotherReplica_fullyReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2, 3));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2, 2, 2, 3, 2));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_someSegmentsUnderReplicated_countsAllUnderReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2, 3, 4, 5));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2, 2, 2, 3, 2, 4, 1, 5, 1));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 5, 2),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_withMinReplicas_excludesTargetHistorical()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2, 3));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 3, 2, 3, 3, 2));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 3, 1),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 2)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 3, 3),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 3)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_segmentMissingFromReplicationStatus_underReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 2, 1),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_historicalWithNoSegments_fullyReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083"));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of());
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 0, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_noReplicationStatus_returnsNull()
+  {
+    setupInventory(createHistorical("historical1:8083", 1));
+
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("historical1:8083", 1));
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_unknownOrNonHistoricalServer_returnsNull()
+  {
+    setupInventory(
+        createHistorical("historical1:8083", 1),
+        createServer("broker1:8082", ServerType.BROKER, 1)
+    );
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2));
+
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("unknown:8083", 1));
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("broker1:8082", 1));
+  }
+
+  private static DruidServer createHistorical(String hostAndPort, int... segmentDays)
+  {
+    return createServer(hostAndPort, ServerType.HISTORICAL, segmentDays);
+  }
+
+  private static DruidServer createServer(String hostAndPort, ServerType type, int... segmentDays)
+  {
+    final DruidServer server = new DruidServer(hostAndPort, hostAndPort, null, 100L, null, type, "hot", 0);
+    for (int day : segmentDays) {
+      server.addDataSegment(createSegment(day));
+    }
+    return server;
+  }
+
+  private static DataSegment createSegment(int dayOfMonth)
+  {
+    return DataSegment.builder(SegmentId.of("ds", Intervals.of("2010-01-%02d/P1D", dayOfMonth), "v1", 0))
+                      .binaryVersion(0x9)
+                      .size(0)
+                      .build();
+  }
+
+  /**
+   * Creates a replication status. For each day, the segment of that day has the given number of loaded replicas
+   * in the cluster.
+   */
+  private static SegmentReplicationStatus createReplicationStatus(Map<Integer, Integer> dayToLoadedReplicas)
+  {
+    final SegmentReplicationStatus replicationStatus = Mockito.mock(SegmentReplicationStatus.class);
+    dayToLoadedReplicas.forEach((day, loadedReplicas) -> {
+      final SegmentReplicaCount replicaCount = Mockito.mock(SegmentReplicaCount.class);
+      Mockito.when(replicaCount.loadedNotDropping()).thenReturn(loadedReplicas);
+      Mockito.when(replicationStatus.getReplicaCountsInCluster(createSegment(day).getId())).thenReturn(replicaCount);
+    });
+    return replicationStatus;
+  }
+
+  /**
+   * Sets up the server inventory with the given servers.
+   */
+  private void setupInventory(DruidServer... servers)
+  {
+    EasyMock.expect(serverInventoryView.getInventoryValue(EasyMock.anyString())).andAnswer(
+        () -> {
+          final String serverKey = EasyMock.getCurrentArgument(0);
+          for (DruidServer server : servers) {
+            if (server.getName().equals(serverKey)) {
+              return server;
+            }
+          }
+          return null;
+        }
+    ).anyTimes();
+    EasyMock.replay(serverInventoryView);
   }
 
   @Test
