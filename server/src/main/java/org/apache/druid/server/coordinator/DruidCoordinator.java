@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import com.google.inject.Inject;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMaps;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -55,6 +56,7 @@ import org.apache.druid.segment.metadata.CoordinatorSegmentMetadataCache;
 import org.apache.druid.server.compaction.CompactionRunSimulator;
 import org.apache.druid.server.compaction.CompactionSimulateResult;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.balancer.BalancerStrategyFactory;
 import org.apache.druid.server.coordinator.config.CoordinatorKillConfigs;
 import org.apache.druid.server.coordinator.config.DruidCoordinatorConfig;
@@ -98,7 +100,6 @@ import org.apache.druid.server.http.SegmentsToUpdateFilter;
 import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
 import org.joda.time.Duration;
 
 import javax.annotation.Nullable;
@@ -127,7 +128,10 @@ public class DruidCoordinator
   private final ServiceEmitter emitter;
   private final OverlordClient overlordClient;
   private final ScheduledExecutorFactory executorFactory;
+
+  @GuardedBy("lock")
   private final List<DutiesRunnable> dutiesRunnables = new ArrayList<>();
+
   private final LoadQueueTaskMaster taskMaster;
   private final SegmentLoadQueueManager loadQueueManager;
   private final CoordinatorCustomDutyGroups customDutyGroups;
@@ -156,7 +160,7 @@ public class DruidCoordinator
    * unavailable even if they are fully replicated. But if a segment is reported
    * as fully replicated, it is guaranteed to be so.
    */
-  private volatile SegmentReplicationStatus segmentReplicationStatus = null;
+  volatile SegmentReplicationStatus segmentReplicationStatus = null;
 
   /**
    * Set of broadcast segments determined in the latest coordinator run of the {@link RunRules} duty.
@@ -352,7 +356,13 @@ public class DruidCoordinator
 
   public List<DutyGroupStatus> getStatusOfDuties()
   {
-    return dutiesRunnables.stream().map(r -> r.dutyGroup.getStatus()).collect(Collectors.toList());
+    // Only the copy needs the coordinator lock. Each getStatus() call synchronizes on its own duty group,
+    // so keep that work outside the lock to avoid delaying leadership changes or duty runs.
+    final List<DutiesRunnable> runnables;
+    synchronized (lock) {
+      runnables = new ArrayList<>(dutiesRunnables);
+    }
+    return runnables.stream().map(r -> r.dutyGroup.getStatus()).collect(Collectors.toList());
   }
 
   @LifecycleStart
@@ -392,9 +402,15 @@ public class DruidCoordinator
         return;
       }
 
-      coordLeaderSelector.unregisterListener();
-      metadataManager.stopCache();
       started = false;
+    }
+
+    // Unregister without holding the lock. When using K8sDruidLeaderSelector, it will call
+    // stopBeingLeader() from another thread and wait for it, which needs the same lock.
+    coordLeaderSelector.unregisterListener();
+
+    synchronized (lock) {
+      metadataManager.stopCache();
       stopAllDutyGroups();
     }
   }
@@ -655,7 +671,7 @@ public class DruidCoordinator
       final Throwable rootCause = Throwables.getRootCause(e);
       if (rootCause instanceof HttpResponseException) {
         HttpResponseStatus status = ((HttpResponseException) rootCause).getResponse().getStatus();
-        if (status.getCode() == 404) {
+        if (status.code() == 404) {
           log.warn(
               "Could not mark segments as unused since Overlord is on an older version."
               + " Upgrade the Overlord to a newer version to allow updating segments."
@@ -670,11 +686,46 @@ public class DruidCoordinator
   }
 
   /**
+   * Computes the replication status of the segments that are loaded on the given historical.
+   * The replica counts come from the {@link SegmentReplicationStatus} of the last coordinator run.
+   * Thus, the result can be slightly stale.
+   *
+   * @param historical  Host and port of the historical.
+   * @param minReplicas Minimum number of loaded replicas of each segment on historicals other than the given one.
+   * @return null if the server is not a known historical.
+   */
+  @Nullable
+  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historical, int minReplicas)
+  {
+    final DruidServer targetHistorical = serverInventoryView.getInventoryValue(historical);
+    if (segmentReplicationStatus == null
+        || targetHistorical == null
+        || targetHistorical.getType() != ServerType.HISTORICAL) {
+      return null;
+    }
+    int loadedSegments = 0;
+    int underReplicatedSegments = 0;
+
+    for (DataSegment segment : targetHistorical.iterateAllSegments()) {
+      ++loadedSegments;
+      final SegmentReplicaCount replicaCount = segmentReplicationStatus.getReplicaCountsInCluster(segment.getId());
+
+      // The loaded count includes the replica on the target historical, so exclude it
+      if (replicaCount == null || replicaCount.loadedNotDropping() - 1 < minReplicas) {
+        ++underReplicatedSegments;
+      }
+    }
+
+    return new HistoricalReplicationStatus(underReplicatedSegments == 0, loadedSegments, underReplicatedSegments);
+  }
+
+  /**
    * Used by {@link CoordinatorDutyGroup} to check leadership and emit stats.
    */
   public interface DutyGroupHelper
   {
     boolean isLeader();
+
     void emitStat(CoordinatorStat stat, RowKey rowKey, long value);
   }
 

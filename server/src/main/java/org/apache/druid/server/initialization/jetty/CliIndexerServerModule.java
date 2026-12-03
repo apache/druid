@@ -153,16 +153,18 @@ public class CliIndexerServerModule implements Module
         oldConfig.getMaxRequestHeaderSize(),
         oldConfig.getGracefulShutdownTimeout(),
         oldConfig.getUnannouncePropagationDelay(),
-        oldConfig.getInflateBufferSize(),
-        oldConfig.getCompressionLevel(),
+        oldConfig.getHttpServerCompression(),
         oldConfig.isEnableForwardedRequestCustomizer(),
         oldConfig.getAllowedHttpMethods(),
         oldConfig.isShowDetailedJettyErrors(),
         oldConfig.getErrorResponseTransformStrategy(),
         oldConfig.getContentSecurityPolicy(),
         oldConfig.isEnableHSTS(),
+        oldConfig.isEnableResponseIdentityHeaders(),
         oldConfig.getUriCompliance(),
-        oldConfig.isEnforceStrictSNIHostChecking()
+        oldConfig.isEnforceStrictSNIHostChecking(),
+        oldConfig.isEnableQueryRequestsQueuing(),
+        oldConfig.getHeaderCacheSize()
     );
   }
 }

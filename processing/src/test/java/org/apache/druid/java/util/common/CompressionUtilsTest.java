@@ -486,6 +486,71 @@ public class CompressionUtilsTest
   }
 
   @Test
+  public void testLz4DecompressDirectoryClosesInputStreamOnSuccess() throws IOException
+  {
+    final File tmpDir = temporaryFolder.newFolder("testLz4DecompressDirectoryClosesInputStream");
+    final File lz4File = new File(tmpDir, "compressionUtilTest.lz4");
+
+    try (final OutputStream out = new FileOutputStream(lz4File)) {
+      CompressionUtils.Format.LZ4.compressDirectory(testDir, out);
+    }
+
+    final File newDir = new File(tmpDir, "newDir");
+    Assertions.assertTrue(newDir.mkdir());
+
+    final AtomicInteger closeCount = new AtomicInteger(0);
+    try (final InputStream in = new FileInputStream(lz4File)) {
+      final InputStream trackedIn = new FilterInputStream(in)
+      {
+        @Override
+        public void close() throws IOException
+        {
+          closeCount.incrementAndGet();
+          super.close();
+        }
+      };
+
+      final FileUtils.FileCopyResult result = CompressionUtils.Format.LZ4.decompressDirectory(trackedIn, newDir);
+      verifyUnzip(newDir, result, ImmutableMap.of(testFile.getName(), StringUtils.toUtf8(CONTENT)));
+    }
+
+    Assertions.assertEquals(
+        1,
+        closeCount.get(),
+        "lz4DecompressDirectory must close the caller-provided input stream on success"
+    );
+  }
+
+  @Test
+  public void testLz4DecompressDirectoryClosesInputStreamOnFailure() throws IOException
+  {
+    final File tmpDir = temporaryFolder.newFolder("testLz4DecompressDirectoryClosesInputStreamOnFailure");
+    final File newDir = new File(tmpDir, "newDir");
+    Assertions.assertTrue(newDir.mkdir());
+
+    final AtomicInteger closeCount = new AtomicInteger(0);
+    final InputStream trackedIn = new FilterInputStream(new ByteArrayInputStream(new byte[0]))
+    {
+      @Override
+      public void close() throws IOException
+      {
+        closeCount.incrementAndGet();
+        super.close();
+      }
+    };
+
+    Assertions.assertThrows(
+        IOException.class,
+        () -> CompressionUtils.Format.LZ4.decompressDirectory(trackedIn, newDir)
+    );
+    Assertions.assertEquals(
+        1,
+        closeCount.get(),
+        "lz4DecompressDirectory must close the caller-provided input stream on failure"
+    );
+  }
+
+  @Test
   public void testDecompressLz4() throws IOException
   {
     final File tmpDir = temporaryFolder.newFolder("testDecompressLz4");
@@ -644,7 +709,7 @@ public class CompressionUtilsTest
           )
       );
     }
-    Assertions.assertEquals((long) GZ_BYTES.length * 3, testFile.length());
+    Assertions.assertEquals(3L * GZ_BYTES.length, testFile.length());
     try (InputStream inputStream = new ZeroRemainingInputStream(new FileInputStream(testFile))) {
       for (int i = 0; i < 3; ++i) {
         final byte[] bytes = new byte[GZ_BYTES.length];
@@ -678,17 +743,17 @@ public class CompressionUtilsTest
       }
     };
 
-    Assertions.assertEquals((long) (EXPECTED.length * 3), CompressionUtils.gunzip(inputStreamFactory, testFile).size());
+    Assertions.assertEquals(3L * EXPECTED.length, CompressionUtils.gunzip(inputStreamFactory, testFile).size());
 
     try (final InputStream inputStream = new FileInputStream(testFile)) {
       try (final ByteArrayOutputStream outputStream = new ByteArrayOutputStream(EXPECTED.length * 3)) {
         Assertions.assertEquals(
-            EXPECTED.length * 3,
+            3L * EXPECTED.length,
             ByteStreams.copy(inputStream, outputStream),
             "Read terminated too soon"
         );
         final byte[] found = outputStream.toByteArray();
-        Assertions.assertEquals(EXPECTED.length * 3, found.length);
+        Assertions.assertEquals(3L * EXPECTED.length, found.length);
         Assertions.assertArrayEquals(EXPECTED, Arrays.copyOfRange(found, EXPECTED.length * 0, EXPECTED.length * 1));
         Assertions.assertArrayEquals(EXPECTED, Arrays.copyOfRange(found, EXPECTED.length * 1, EXPECTED.length * 2));
         Assertions.assertArrayEquals(EXPECTED, Arrays.copyOfRange(found, EXPECTED.length * 2, EXPECTED.length * 3));
@@ -707,7 +772,7 @@ public class CompressionUtilsTest
 
     try (ByteArrayOutputStream bos = new ByteArrayOutputStream(EXPECTED.length * 3)) {
       Assertions.assertEquals(
-          EXPECTED.length * 3,
+          3L * EXPECTED.length,
           CompressionUtils.gunzip(
               new ZeroRemainingInputStream(
                   new ByteArrayInputStream(tripleGzByteStream.toByteArray())
@@ -715,7 +780,7 @@ public class CompressionUtilsTest
           )
       );
       final byte[] found = bos.toByteArray();
-      Assertions.assertEquals(EXPECTED.length * 3, found.length);
+      Assertions.assertEquals(3L * EXPECTED.length, found.length);
       Assertions.assertArrayEquals(EXPECTED, Arrays.copyOfRange(found, EXPECTED.length * 0, EXPECTED.length * 1));
       Assertions.assertArrayEquals(EXPECTED, Arrays.copyOfRange(found, EXPECTED.length * 1, EXPECTED.length * 2));
       Assertions.assertArrayEquals(EXPECTED, Arrays.copyOfRange(found, EXPECTED.length * 2, EXPECTED.length * 3));
@@ -988,5 +1053,47 @@ public class CompressionUtilsTest
     zipOutputStream.write(output);
     zipOutputStream.closeEntry();
     zipOutputStream.close();
+  }
+
+  @Test
+  public void testFormatFromString()
+  {
+    Assertions.assertEquals(CompressionUtils.Format.NONE, CompressionUtils.Format.fromString("none"));
+    Assertions.assertEquals(CompressionUtils.Format.NONE, CompressionUtils.Format.fromString("NONE"));
+    Assertions.assertEquals(CompressionUtils.Format.ZIP, CompressionUtils.Format.fromString("zip"));
+    Assertions.assertEquals(CompressionUtils.Format.ZIP, CompressionUtils.Format.fromString("ZIP"));
+    Assertions.assertEquals(CompressionUtils.Format.LZ4, CompressionUtils.Format.fromString("lz4"));
+    Assertions.assertEquals(CompressionUtils.Format.LZ4, CompressionUtils.Format.fromString("LZ4"));
+    Assertions.assertNull(CompressionUtils.Format.fromString(null));
+    Assertions.assertNull(CompressionUtils.Format.fromString(""));
+  }
+
+  @Test
+  public void testFormatFromFileName()
+  {
+    Assertions.assertEquals(CompressionUtils.Format.ZIP, CompressionUtils.Format.fromFileName("segment.zip"));
+    Assertions.assertEquals(CompressionUtils.Format.LZ4, CompressionUtils.Format.fromFileName("segment.lz4"));
+    Assertions.assertNull(CompressionUtils.Format.fromFileName("segment.none"));
+    Assertions.assertNull(CompressionUtils.Format.fromFileName("segment"));
+    Assertions.assertNull(CompressionUtils.Format.fromFileName("0_index"));
+    Assertions.assertNull(CompressionUtils.Format.fromFileName(null));
+  }
+
+  @Test
+  public void testFormatNoneProperties()
+  {
+    final CompressionUtils.Format format = CompressionUtils.Format.NONE;
+    Assertions.assertEquals("", format.getSuffix());
+    Assertions.assertEquals("", format.getExtension());
+
+    final File dummyDir = new File("/tmp/dummy");
+    Assertions.assertThrows(
+        UnsupportedOperationException.class,
+        () -> format.compressDirectory(dummyDir, null)
+    );
+    Assertions.assertThrows(
+        UnsupportedOperationException.class,
+        () -> format.decompressDirectory(null, dummyDir)
+    );
   }
 }

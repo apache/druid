@@ -19,13 +19,13 @@
 
 package org.apache.druid.testing.embedded.opa;
 
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.response.StatusResponseHolder;
 import org.apache.druid.server.security.Access;
 import org.apache.druid.testing.embedded.EmbeddedResource;
 import org.apache.druid.testing.embedded.auth.AbstractAuthConfigurationTest;
 import org.apache.druid.testing.embedded.auth.HttpUtil;
-import org.jboss.netty.handler.codec.http.HttpMethod;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Tag;
 
@@ -38,7 +38,9 @@ public class OpaLdapAuthConfigurationDockerTest extends AbstractAuthConfiguratio
   private static final String AUTHORIZER_NAME = "opaauth";
 
   private static final String EXPECTED_AVATICA_AUTH_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
-  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
+  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE
+      + ": user[datasourceOnlyUser] has no WRITE permission on resource type[QUERY_CONTEXT] name[auth_test_ctx]"
+      + " in authorizer[" + AUTHORIZER_NAME + "]. Ask your administrator to grant this permission to you or your roles.";
 
   @Override
   protected void setupDatasourceOnlyUser()

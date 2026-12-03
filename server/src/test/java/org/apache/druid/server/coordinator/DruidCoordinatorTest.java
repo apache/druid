@@ -25,6 +25,10 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import io.netty.handler.codec.http.DefaultHttpResponse;
+import io.netty.handler.codec.http.HttpResponse;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import org.apache.druid.client.DataSourcesSnapshot;
@@ -76,6 +80,8 @@ import org.apache.druid.server.coordinator.loading.LoadQueuePeon;
 import org.apache.druid.server.coordinator.loading.LoadQueueTaskMaster;
 import org.apache.druid.server.coordinator.loading.SegmentAction;
 import org.apache.druid.server.coordinator.loading.SegmentLoadQueueManager;
+import org.apache.druid.server.coordinator.loading.SegmentReplicaCount;
+import org.apache.druid.server.coordinator.loading.SegmentReplicationStatus;
 import org.apache.druid.server.coordinator.loading.TestLoadQueuePeon;
 import org.apache.druid.server.coordinator.rules.ForeverBroadcastDistributionRule;
 import org.apache.druid.server.coordinator.rules.ForeverLoadRule;
@@ -88,18 +94,15 @@ import org.apache.druid.server.http.CoordinatorDynamicConfigSyncer;
 import org.apache.druid.server.http.SegmentLoadingCapabilities;
 import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.easymock.EasyMock;
-import org.jboss.netty.buffer.ChannelBuffers;
-import org.jboss.netty.handler.codec.http.DefaultHttpResponse;
-import org.jboss.netty.handler.codec.http.HttpResponse;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
-import org.jboss.netty.handler.codec.http.HttpVersion;
 import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
+import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
 import java.io.ByteArrayInputStream;
@@ -244,17 +247,10 @@ public class DruidCoordinatorTest
     DruidDataSource[] dataSources = {
         new DruidDataSource(dataSource, Collections.emptyMap())
     };
-    final DataSegment dataSegment = new DataSegment(
-        dataSource,
-        Intervals.of("2010-01-01/P1D"),
-        "v1",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        0
-    );
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2010-01-01/P1D"), "v1", 0))
+                                               .binaryVersion(0x9)
+                                               .size(0)
+                                               .build();
     dataSources[0].addSegment(dataSegment);
 
     setupSegmentsMetadataMock(dataSources[0]);
@@ -346,9 +342,18 @@ public class DruidCoordinatorTest
     final DruidServer coldServer = new DruidServer("cold", "cold", null, 5L, null, ServerType.HISTORICAL, coldTierName, 0);
 
     final Set<DataSegment> dataSegments = Set.of(
-        new DataSegment(dataSource, Intervals.of("2018-01-02/P1D"), "v1", null, null, null, null, 0x9, 0),
-        new DataSegment(dataSource, Intervals.of("2018-01-03/P1D"), "v1", null, null, null, null, 0x9, 0),
-        new DataSegment(dataSource, Intervals.of("2017-01-01/P1D"), "v1", null, null, null, null, 0x9, 0)
+        DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2018-01-02/P1D"), "v1", 0))
+                   .binaryVersion(0x9)
+                   .size(0)
+                   .build(),
+        DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2018-01-03/P1D"), "v1", 0))
+                   .binaryVersion(0x9)
+                   .size(0)
+                   .build(),
+        DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2017-01-01/P1D"), "v1", 0))
+                   .binaryVersion(0x9)
+                   .size(0)
+                   .build()
     );
 
     final LoadQueuePeon loadQueuePeonHot = createImmediateLoadPeonFor(hotServer);
@@ -416,9 +421,18 @@ public class DruidCoordinatorTest
     final DruidServer peonServer = new DruidServer("peon", "peon", null, 5L, null, ServerType.INDEXER_EXECUTOR, tierName2, 0);
 
     final Set<DataSegment> dataSegments = Set.of(
-        new DataSegment(dataSource, Intervals.of("2018-01-02/P1D"), "v1", null, null, null, null, 0x9, 0),
-        new DataSegment(dataSource, Intervals.of("2018-01-03/P1D"), "v1", null, null, null, null, 0x9, 0),
-        new DataSegment(dataSource, Intervals.of("2017-01-01/P1D"), "v1", null, null, null, null, 0x9, 0)
+        DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2018-01-02/P1D"), "v1", 0))
+                   .binaryVersion(0x9)
+                   .size(0)
+                   .build(),
+        DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2018-01-03/P1D"), "v1", 0))
+                   .binaryVersion(0x9)
+                   .size(0)
+                   .build(),
+        DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2017-01-01/P1D"), "v1", 0))
+                   .binaryVersion(0x9)
+                   .size(0)
+                   .build()
     );
 
     final LoadQueuePeon loadQueuePeonHot = createImmediateLoadPeonFor(hotServer);
@@ -493,7 +507,8 @@ public class DruidCoordinatorTest
   {
     EasyMock.expect(segmentsMetadataManager.isPollingDatabasePeriodically())
             .andReturn(true).anyTimes();
-    EasyMock.replay(segmentsMetadataManager, metadataRuleManager);
+    EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
+    EasyMock.replay(segmentsMetadataManager, metadataRuleManager, serverInventoryView);
 
     CoordinatorCustomDutyGroups emptyCustomDutyGroups = new CoordinatorCustomDutyGroups(ImmutableSet.of());
     coordinator = new DruidCoordinator(
@@ -540,7 +555,8 @@ public class DruidCoordinatorTest
   {
     EasyMock.expect(segmentsMetadataManager.isPollingDatabasePeriodically())
             .andReturn(true).anyTimes();
-    EasyMock.replay(segmentsMetadataManager, metadataRuleManager);
+    EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
+    EasyMock.replay(segmentsMetadataManager, metadataRuleManager, serverInventoryView);
     CoordinatorCustomDutyGroup group = new CoordinatorCustomDutyGroup(
         "group1",
         Duration.standardSeconds(1),
@@ -591,7 +607,8 @@ public class DruidCoordinatorTest
   {
     EasyMock.expect(segmentsMetadataManager.isPollingDatabasePeriodically())
             .andReturn(true).anyTimes();
-    EasyMock.replay(segmentsMetadataManager, metadataRuleManager);
+    EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
+    EasyMock.replay(segmentsMetadataManager, metadataRuleManager, serverInventoryView);
     CoordinatorCustomDutyGroup compactSegmentCustomGroup = new CoordinatorCustomDutyGroup(
         "group1",
         Duration.standardSeconds(1),
@@ -662,17 +679,10 @@ public class DruidCoordinatorTest
         )
     ).andReturn(new AtomicReference<>(DruidCompactionConfig.empty())).anyTimes();
     EasyMock.replay(configManager);
-    DataSegment dataSegment = new DataSegment(
-        "dataSource1",
-        Intervals.of("2010-01-01/P1D"),
-        "v1",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        0
-    );
+    DataSegment dataSegment = DataSegment.builder(SegmentId.of("dataSource1", Intervals.of("2010-01-01/P1D"), "v1", 0))
+                                         .binaryVersion(0x9)
+                                         .size(0)
+                                         .build();
     DataSourcesSnapshot dataSourcesSnapshot = DataSourcesSnapshot.fromUsedSegments(
         Collections.singleton(dataSegment)
     );
@@ -763,28 +773,14 @@ public class DruidCoordinatorTest
     DruidDataSource[] dataSources = {
         new DruidDataSource(dataSource, Collections.emptyMap())
     };
-    final DataSegment dataSegment = new DataSegment(
-        dataSource,
-        Intervals.of("2010-01-01/P1D"),
-        "v1",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        0
-    );
-    final DataSegment dataSegmentHot = new DataSegment(
-        dataSource,
-        Intervals.of("2010-02-01/P1D"),
-        "v1",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        0
-    );
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2010-01-01/P1D"), "v1", 0))
+                                               .binaryVersion(0x9)
+                                               .size(0)
+                                               .build();
+    final DataSegment dataSegmentHot = DataSegment.builder(SegmentId.of(dataSource, Intervals.of("2010-02-01/P1D"), "v1", 0))
+                                                  .binaryVersion(0x9)
+                                                  .size(0)
+                                                  .build();
     dataSources[0].addSegment(dataSegment).addSegment(dataSegmentHot);
 
     setupSegmentsMetadataMock(dataSources[0]);
@@ -849,6 +845,151 @@ public class DruidCoordinatorTest
 
     EasyMock.verify(serverInventoryView);
     EasyMock.verify(metadataRuleManager);
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_allSegmentsHaveAnotherReplica_fullyReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2, 3));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2, 2, 2, 3, 2));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_someSegmentsUnderReplicated_countsAllUnderReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2, 3, 4, 5));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2, 2, 2, 3, 2, 4, 1, 5, 1));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 5, 2),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_withMinReplicas_excludesTargetHistorical()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2, 3));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 3, 2, 3, 3, 2));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 3, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 3, 1),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 2)
+    );
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 3, 3),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 3)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_segmentMissingFromReplicationStatus_underReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083", 1, 2));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2));
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 2, 1),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_historicalWithNoSegments_fullyReplicated()
+  {
+    setupInventory(createHistorical("historical1:8083"));
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of());
+
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(true, 0, 0),
+        coordinator.getHistoricalReplicationStatus("historical1:8083", 1)
+    );
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_noReplicationStatus_returnsNull()
+  {
+    setupInventory(createHistorical("historical1:8083", 1));
+
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("historical1:8083", 1));
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_unknownOrNonHistoricalServer_returnsNull()
+  {
+    setupInventory(
+        createHistorical("historical1:8083", 1),
+        createServer("broker1:8082", ServerType.BROKER, 1)
+    );
+    coordinator.segmentReplicationStatus = createReplicationStatus(Map.of(1, 2));
+
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("unknown:8083", 1));
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("broker1:8082", 1));
+  }
+
+  private static DruidServer createHistorical(String hostAndPort, int... segmentDays)
+  {
+    return createServer(hostAndPort, ServerType.HISTORICAL, segmentDays);
+  }
+
+  private static DruidServer createServer(String hostAndPort, ServerType type, int... segmentDays)
+  {
+    final DruidServer server = new DruidServer(hostAndPort, hostAndPort, null, 100L, null, type, "hot", 0);
+    for (int day : segmentDays) {
+      server.addDataSegment(createSegment(day));
+    }
+    return server;
+  }
+
+  private static DataSegment createSegment(int dayOfMonth)
+  {
+    return DataSegment.builder(SegmentId.of("ds", Intervals.of("2010-01-%02d/P1D", dayOfMonth), "v1", 0))
+                      .binaryVersion(0x9)
+                      .size(0)
+                      .build();
+  }
+
+  /**
+   * Creates a replication status. For each day, the segment of that day has the given number of loaded replicas
+   * in the cluster.
+   */
+  private static SegmentReplicationStatus createReplicationStatus(Map<Integer, Integer> dayToLoadedReplicas)
+  {
+    final SegmentReplicationStatus replicationStatus = Mockito.mock(SegmentReplicationStatus.class);
+    dayToLoadedReplicas.forEach((day, loadedReplicas) -> {
+      final SegmentReplicaCount replicaCount = Mockito.mock(SegmentReplicaCount.class);
+      Mockito.when(replicaCount.loadedNotDropping()).thenReturn(loadedReplicas);
+      Mockito.when(replicationStatus.getReplicaCountsInCluster(createSegment(day).getId())).thenReturn(replicaCount);
+    });
+    return replicationStatus;
+  }
+
+  /**
+   * Sets up the server inventory with the given servers.
+   */
+  private void setupInventory(DruidServer... servers)
+  {
+    EasyMock.expect(serverInventoryView.getInventoryValue(EasyMock.anyString())).andAnswer(
+        () -> {
+          final String serverKey = EasyMock.getCurrentArgument(0);
+          for (DruidServer server : servers) {
+            if (server.getName().equals(serverKey)) {
+              return server;
+            }
+          }
+          return null;
+        }
+    ).anyTimes();
+    EasyMock.replay(serverInventoryView);
   }
 
   @Test
@@ -946,7 +1087,10 @@ public class DruidCoordinatorTest
     EasyMock.replay(metadataRuleManager);
 
     final DruidDataSource dataSource = new DruidDataSource("ds", Collections.emptyMap());
-    dataSource.addSegment(new DataSegment("ds", Intervals.of("2010-01-01/P1D"), "v1", null, null, null, null, 0x9, 0));
+    dataSource.addSegment(DataSegment.builder(SegmentId.of("ds", Intervals.of("2010-01-01/P1D"), "v1", 0))
+                                     .binaryVersion(0x9)
+                                     .size(0)
+                                     .build());
     setupSegmentsMetadataMock(dataSource);
 
     // A cluster of healthy historicals plus a single unhealthy one that 503s on the
@@ -1079,7 +1223,6 @@ public class DruidCoordinatorTest
                                         ? HttpResponseStatus.SERVICE_UNAVAILABLE
                                         : HttpResponseStatus.OK;
       final HttpResponse httpResponse = new DefaultHttpResponse(HttpVersion.HTTP_1_1, status);
-      httpResponse.setContent(ChannelBuffers.buffer(0));
       handler.handleResponse(httpResponse, null);
 
       try {
@@ -1126,11 +1269,25 @@ public class DruidCoordinatorTest
       listener.becomeLeader();
     }
 
+    /**
+     * Calls {@link Listener#stopBeingLeader()} from another thread and waits for it, as K8sDruidLeaderSelector
+     * does, so callers that hold a lock needed by stopBeingLeader() fail here instead of deadlocking.
+     */
     @Override
     public void unregisterListener()
     {
       leader = null;
-      listener.stopBeingLeader();
+
+      final Thread thread = new Thread(listener::stopBeingLeader);
+      thread.start();
+      try {
+        thread.join(10_000);
+      }
+      catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new RuntimeException(e);
+      }
+      Assertions.assertFalse(thread.isAlive(), "stopBeingLeader() did not finish");
     }
   }
 

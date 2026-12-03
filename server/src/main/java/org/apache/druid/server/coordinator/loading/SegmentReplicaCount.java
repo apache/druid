@@ -38,6 +38,11 @@ public class SegmentReplicaCount
   private int movingFrom;
 
   /**
+   * Subset of {@link #loading}.
+   */
+  private int replicating;
+
+  /**
    * Increments number of replicas loaded on historical servers.
    */
   void incrementLoaded()
@@ -71,6 +76,7 @@ public class SegmentReplicaCount
   {
     switch (action) {
       case REPLICATE:
+        ++replicating;
       case LOAD:
         ++loading;
         break;
@@ -123,6 +129,15 @@ public class SegmentReplicaCount
     return loading;
   }
 
+  /**
+   * Number of replicas that are currently being loaded in the tier with action
+   * REPLICATE. Always less than or equal to {@link #loading()}.
+   */
+  int replicating()
+  {
+    return replicating;
+  }
+
   int moving()
   {
     return movingTo;
@@ -151,7 +166,7 @@ public class SegmentReplicaCount
    * Number of replicas which are safely loaded on historical servers and are
    * not being dropped.
    */
-  int loadedNotDropping()
+  public int loadedNotDropping()
   {
     return loaded - dropping;
   }
@@ -211,5 +226,6 @@ public class SegmentReplicaCount
     this.dropping += other.dropping;
     this.movingTo += other.movingTo;
     this.movingFrom += other.movingFrom;
+    this.replicating += other.replicating;
   }
 }

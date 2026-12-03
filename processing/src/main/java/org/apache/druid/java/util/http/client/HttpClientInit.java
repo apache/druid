@@ -19,28 +19,30 @@
 
 package org.apache.druid.java.util.http.client;
 
+import com.github.luben.zstd.util.Native;
+import com.google.common.base.Supplier;
+import com.google.common.base.Suppliers;
 import com.google.common.base.Throwables;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBufAllocator;
+import io.netty.channel.ChannelOption;
+import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.util.internal.logging.InternalLoggerFactory;
+import io.netty.util.internal.logging.Slf4JLoggerFactory;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
-import org.apache.druid.java.util.http.client.netty.HttpClientPipelineFactory;
+import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.java.util.http.client.netty.HttpClientChannelInitializer;
 import org.apache.druid.java.util.http.client.pool.ChannelResourceFactory;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.java.util.http.client.pool.ResourcePoolConfig;
-import org.jboss.netty.bootstrap.ClientBootstrap;
-import org.jboss.netty.channel.socket.nio.NioClientBossPool;
-import org.jboss.netty.channel.socket.nio.NioClientSocketChannelFactory;
-import org.jboss.netty.channel.socket.nio.NioWorkerPool;
-import org.jboss.netty.logging.InternalLoggerFactory;
-import org.jboss.netty.logging.Slf4JLoggerFactory;
-import org.jboss.netty.util.HashedWheelTimer;
-import org.jboss.netty.util.ThreadNameDeterminer;
-import org.jboss.netty.util.Timer;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.FileInputStream;
 import java.security.KeyStore;
-import java.util.concurrent.Executors;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -48,60 +50,74 @@ import java.util.concurrent.TimeUnit;
  */
 public class HttpClientInit
 {
+  private static final Logger log = new Logger(HttpClientInit.class);
+
+  /**
+   * {@link #defaultAcceptEncoding}, checking once whether the zstd native library can be loaded.
+   */
+  private static final Supplier<String> DEFAULT_ACCEPT_ENCODING =
+      Suppliers.memoize(() -> defaultAcceptEncoding(isZstdAvailable()));
+
   public static HttpClient createClient(HttpClientConfig config, Lifecycle lifecycle)
   {
-    try {
-      // We need to use the full constructor in order to set a ThreadNameDeterminer. The other parameters are taken
-      // from the defaults in HashedWheelTimer's other constructors.
-      final HashedWheelTimer timer = new HashedWheelTimer(
-          new ThreadFactoryBuilder().setDaemon(true)
-                                    .setNameFormat("HttpClient-Timer-%s")
-                                    .build(),
-          ThreadNameDeterminer.CURRENT,
-          100,
-          TimeUnit.MILLISECONDS,
-          512
-      );
-      lifecycle.addMaybeStartHandler(
-          new Lifecycle.Handler()
-          {
-            @Override
-            public void start()
-            {
-              timer.start();
-            }
+    return createNettyClient(config, lifecycle);
+  }
 
-            @Override
-            public void stop()
-            {
-              timer.stop();
-            }
-          }
-      );
+  public static NettyHttpClient createNettyClient(HttpClientConfig config, Lifecycle lifecycle)
+  {
+    try {
       return lifecycle.addMaybeStartManagedInstance(
           new NettyHttpClient(
               new ResourcePool<>(
                   new ChannelResourceFactory(
-                      createBootstrap(lifecycle, timer, config.getBossPoolSize(), config.getWorkerPoolSize()),
+                      createBootstrap(
+                          lifecycle,
+                          config.getWorkerPoolSize(),
+                          config.getConnectTimeout(),
+                          config.getByteBufAllocator()
+                      ),
                       config.getSslContext(),
                       config.getProxyConfig(),
-                      timer,
-                      config.getSslHandshakeTimeout() == null ? -1 : config.getSslHandshakeTimeout().getMillis()
+                      config.getSslHandshakeTimeout() == null ? -1 : config.getSslHandshakeTimeout().toMillis()
                   ),
                   new ResourcePoolConfig(
                       config.getNumConnections(),
-                      config.getUnusedConnectionTimeoutDuration().getMillis()
+                      config.getUnusedConnectionTimeoutDuration().toMillis(),
+                      config.getPoolImplementation()
                   ),
                   config.isEagerInitialization()
               ),
               config.getReadTimeout(),
-              config.getCompressionCodec(),
-              timer
+              config.getCompressionCodec() == null
+              ? DEFAULT_ACCEPT_ENCODING.get()
+              : config.getCompressionCodec().getEncodingString()
           )
       );
     }
     catch (Exception e) {
       throw new RuntimeException(e);
+    }
+  }
+
+  /**
+   * The {@code Accept-Encoding} header the client sends when {@link HttpClientConfig#getCompressionCodec()} is null.
+   * It prefers zstd, and accepts gzip from servers that do not support zstd or have it disabled.
+   * zstd is left out if it is not available, because Netty cannot decode zstd responses without its native library.
+   */
+  static String defaultAcceptEncoding(final boolean zstdAvailable)
+  {
+    return zstdAvailable ? "zstd, gzip;q=0.5" : "gzip";
+  }
+
+  private static boolean isZstdAvailable()
+  {
+    try {
+      Native.load();
+      return true;
+    }
+    catch (Throwable t) {
+      log.warn(t, "Cannot load the zstd native library. The HTTP client will not ask for zstd responses.");
+      return false;
     }
   }
 
@@ -125,37 +141,30 @@ public class HttpClientInit
     }
   }
 
-  private static ClientBootstrap createBootstrap(Lifecycle lifecycle, Timer timer, int bossPoolSize, int workerPoolSize)
+  private static Bootstrap createBootstrap(
+      Lifecycle lifecycle,
+      int workerPoolSize,
+      Duration connectTimeout,
+      ByteBufAllocator byteBufAllocator
+  )
   {
-    final NioClientBossPool bossPool = new NioClientBossPool(
-        Executors.newCachedThreadPool(
-            new ThreadFactoryBuilder()
-                .setDaemon(true)
-                .setNameFormat("HttpClient-Netty-Boss-%s")
-                .build()
-        ),
-        bossPoolSize,
-        timer,
-        ThreadNameDeterminer.CURRENT
-    );
-
-    final NioWorkerPool workerPool = new NioWorkerPool(
-        Executors.newCachedThreadPool(
-            new ThreadFactoryBuilder()
-                .setDaemon(true)
-                .setNameFormat("HttpClient-Netty-Worker-%s")
-                .build()
-        ),
+    final NioEventLoopGroup eventLoopGroup = new NioEventLoopGroup(
         workerPoolSize,
-        ThreadNameDeterminer.CURRENT
+        new ThreadFactoryBuilder()
+            .setDaemon(true)
+            .setNameFormat("HttpClient-Netty-Worker-%s")
+            .build()
     );
 
-    final ClientBootstrap bootstrap = new ClientBootstrap(new NioClientSocketChannelFactory(bossPool, workerPool));
+    final Bootstrap bootstrap = new Bootstrap();
+    bootstrap.group(eventLoopGroup)
+             .channel(NioSocketChannel.class)
+             .handler(new HttpClientChannelInitializer())
+             .option(ChannelOption.SO_KEEPALIVE, true)
+             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connectTimeout.toMillis()))
+             .option(ChannelOption.ALLOCATOR, byteBufAllocator);
 
-    bootstrap.setOption("keepAlive", true);
-    bootstrap.setPipelineFactory(new HttpClientPipelineFactory());
-
-    InternalLoggerFactory.setDefaultFactory(new Slf4JLoggerFactory());
+    InternalLoggerFactory.setDefaultFactory(Slf4JLoggerFactory.INSTANCE);
 
     try {
       lifecycle.addMaybeStartHandler(
@@ -169,7 +178,7 @@ public class HttpClientInit
             @Override
             public void stop()
             {
-              bootstrap.releaseExternalResources();
+              eventLoopGroup.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
             }
           }
       );
