@@ -87,7 +87,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
           longsFunction
       );
     }
-    if (simdOp != null && isNonNullNumericLiteral(inspector, left)) {
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, left)) {
       return new LongBivariateLongsConstantProcessor(
           right.asVectorProcessor(inspector),
           literalAsLong(inspector, left),
@@ -95,7 +95,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
           simdOp
       );
     }
-    if (simdOp != null && isNonNullNumericLiteral(inspector, right)) {
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, right)) {
       return new LongBivariateLongsConstantProcessor(
           left.asVectorProcessor(inspector),
           literalAsLong(inspector, right),
@@ -169,7 +169,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
           doublesFunction
       );
     }
-    if (simdOp != null && isNonNullNumericLiteral(inspector, left)) {
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, left)) {
       return new DoubleBivariateDoublesConstantProcessor(
           right.asVectorProcessor(inspector),
           literalAsDouble(inspector, left),
@@ -177,7 +177,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
           simdOp
       );
     }
-    if (simdOp != null && isNonNullNumericLiteral(inspector, right)) {
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, right)) {
       return new DoubleBivariateDoublesConstantProcessor(
           left.asVectorProcessor(inspector),
           literalAsDouble(inspector, right),
@@ -190,6 +190,26 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
         right.asVectorProcessor(inspector),
         doublesFunction
     );
+  }
+
+  /**
+   * Whether {@link #simdOp} is one of the operations implemented by {@link LongBivariateLongsConstantProcessor}
+   * and {@link DoubleBivariateDoublesConstantProcessor}.
+   */
+  private boolean supportsConstantArithmetic()
+  {
+    if (simdOp == null) {
+      return false;
+    }
+    switch (simdOp) {
+      case ADD:
+      case SUB:
+      case MUL:
+      case DIV:
+        return true;
+      default:
+        return false;
+    }
   }
 
   private static boolean isNonNullNumericLiteral(Expr.VectorInputBindingInspector inspector, Expr expr)

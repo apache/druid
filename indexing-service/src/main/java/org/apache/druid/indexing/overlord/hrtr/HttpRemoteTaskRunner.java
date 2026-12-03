@@ -326,8 +326,13 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
       long waitMs = config.getTaskAssignmentTimeout().toStandardDuration().getMillis();
       long waitStart = System.currentTimeMillis();
       boolean isTaskAssignmentTimedOut = false;
+      TaskStatus shutdownStatus = null;
       synchronized (statusLock) {
         while (tasks.containsKey(taskId) && tasks.get(taskId).getState().isPending()) {
+          shutdownStatus = workItem.shutdownStatus;
+          if (shutdownStatus != null) {
+            break;
+          }
           long remaining = waitMs - (System.currentTimeMillis() - waitStart);
           if (remaining > 0) {
             statusLock.wait(remaining);
@@ -338,7 +343,28 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
         }
       }
 
-      if (isTaskAssignmentTimedOut) {
+      if (shutdownStatus != null) {
+        // taskComplete(..) must be called outside of statusLock, see comments on method.
+        taskComplete(workItem, null, shutdownStatus);
+
+        // The worker may have accepted the task, so keep it reserved until it reports the task or the timeout passes.
+        // taskAddedOrUpdated() releases the worker on that report and, if the task is running, asks to kill it.
+        synchronized (statusLock) {
+          while (taskId.equals(workersWithUnacknowledgedTask.get(workerHost))) {
+            final long remaining = waitMs - (System.currentTimeMillis() - waitStart);
+            if (remaining <= 0) {
+              log.info(
+                  "Worker[%s] did not report killed task[%s] in timeout[%s].",
+                  workerHost,
+                  taskId,
+                  config.getTaskAssignmentTimeout()
+              );
+              break;
+            }
+            statusLock.wait(remaining);
+          }
+        }
+      } else if (isTaskAssignmentTimedOut) {
         log.makeAlert(
             "Task assignment timed out on worker [%s], never ran task [%s] in timeout[%s]!",
             workerHost,
@@ -1188,8 +1214,18 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
         try {
           // this will send HTTP request to worker for assigning task
           if (!runTaskOnWorker(taskItem, immutableWorker.getWorker().getHost())) {
-            if (taskItem.getState() == HttpRemoteTaskRunnerWorkItem.State.PENDING_WORKER_ASSIGN) {
-              taskItem.revertStateFromPendingWorkerAssignToPending();
+            TaskStatus shutdownStatus = null;
+            synchronized (statusLock) {
+              if (taskItem.getState() == HttpRemoteTaskRunnerWorkItem.State.PENDING_WORKER_ASSIGN) {
+                shutdownStatus = taskItem.shutdownStatus;
+                if (shutdownStatus == null) {
+                  taskItem.revertStateFromPendingWorkerAssignToPending();
+                }
+              }
+            }
+            if (shutdownStatus != null) {
+              // taskComplete(..) must be called outside of statusLock, see comments on method.
+              taskComplete(taskItem, null, shutdownStatus);
             }
           }
         }
@@ -1211,7 +1247,7 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
         }
         finally {
           synchronized (statusLock) {
-            workersWithUnacknowledgedTask.remove(immutableWorker.getWorker().getHost());
+            workersWithUnacknowledgedTask.remove(immutableWorker.getWorker().getHost(), taskId);
             statusLock.notifyAll();
           }
         }
@@ -1246,21 +1282,38 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
     }
 
     WorkerHolder workerHolderRunningTask = null;
+    HttpRemoteTaskRunnerWorkItem pendingWorkItem = null;
     synchronized (statusLock) {
       log.info("Shutdown [%s] because: [%s]", taskId, reason);
       HttpRemoteTaskRunnerWorkItem taskRunnerWorkItem = tasks.get(taskId);
       if (taskRunnerWorkItem != null) {
         if (taskRunnerWorkItem.getState() == HttpRemoteTaskRunnerWorkItem.State.RUNNING) {
+          taskRunnerWorkItem.shutdownStatus = TaskStatus.failure(taskId, reason);
           workerHolderRunningTask = workers.get(taskRunnerWorkItem.getWorker().getHost());
           if (workerHolderRunningTask == null) {
             log.info("Can't shutdown! No worker running task[%s]", taskId);
           }
+        } else if (taskRunnerWorkItem.getState() == HttpRemoteTaskRunnerWorkItem.State.PENDING) {
+          // Removing it here stops the pending task executor from picking it up before it is completed below.
+          pendingTaskIds.remove(taskId);
+          pendingWorkItem = taskRunnerWorkItem;
+        } else if (taskRunnerWorkItem.getState() == HttpRemoteTaskRunnerWorkItem.State.PENDING_WORKER_ASSIGN) {
+          // The assigning thread completes the task if assignment fails, and taskAddedOrUpdated
+          // asks the worker to shut it down if the worker runs it.
+          taskRunnerWorkItem.shutdownStatus = TaskStatus.failure(taskId, reason);
+          pendingTaskIds.remove(taskId);
+          statusLock.notifyAll();
         } else if (taskRunnerWorkItem.getState() == HttpRemoteTaskRunnerWorkItem.State.COMPLETE) {
           tasks.remove(taskId);
         }
       } else {
         log.info("Received shutdown task[%s], but can't find it. Ignored.", taskId);
       }
+    }
+
+    if (pendingWorkItem != null) {
+      // taskComplete(..) must be called outside of statusLock, see comments on method.
+      taskComplete(pendingWorkItem, null, TaskStatus.failure(taskId, reason));
     }
 
     //shutdown is called outside of lock as we don't want to hold the lock while sending http request
@@ -1434,6 +1487,9 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
     boolean isTaskCompleted = false;
 
     synchronized (statusLock) {
+      // The worker has reported the task it was reserved for
+      workersWithUnacknowledgedTask.remove(worker.getHost(), taskId);
+
       taskItem = tasks.get(taskId);
       if (taskItem == null) {
         // Try to find information about it in the TaskStorage
@@ -1517,6 +1573,8 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
 
                 // fall through
               case RUNNING:
+                // A worker can report a task RUNNING before its task runner has it and ignore a shutdown request
+                shouldShutdownTask = taskItem.shutdownStatus != null;
                 if (worker.getHost().equals(taskItem.getWorker().getHost())) {
                   if (!announcement.getTaskLocation().equals(taskItem.getLocation())) {
                     log.info(
@@ -1796,6 +1854,10 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
     private Task task;
     private State state;
 
+    // Guarded by the enclosing runner's statusLock.
+    @Nullable
+    private TaskStatus shutdownStatus;
+
     HttpRemoteTaskRunnerWorkItem(
         String taskId,
         Worker worker,
@@ -1818,6 +1880,7 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
           Objects.equal(getWorker().getHost(), candidateWorker.getHost());
     }
 
+    @Override
     public Task getTask()
     {
       return task;

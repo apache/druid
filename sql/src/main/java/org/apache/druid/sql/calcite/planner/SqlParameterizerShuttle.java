@@ -92,7 +92,7 @@ public class SqlParameterizerShuttle extends SqlShuttle
     }
 
     if (typeName == SqlTypeName.ARRAY) {
-      return createArrayLiteral(paramBinding.value, param.getIndex());
+      return createArrayLiteral(paramBinding.value, param.getIndex(), param.getParserPosition());
     }
     try {
       // This throws ClassCastException for a DATE parameter given as
@@ -118,7 +118,7 @@ public class SqlParameterizerShuttle extends SqlShuttle
    * structure. Supports a limited set of member types. Does not attempt
    * to enforce that all elements have the same type.
    */
-  private SqlNode createArrayLiteral(Object value, int posn)
+  private SqlNode createArrayLiteral(Object value, int posn, SqlParserPos pos)
   {
     List<?> list;
     if (value instanceof List) {
@@ -153,7 +153,7 @@ public class SqlParameterizerShuttle extends SqlShuttle
       args.add(node);
     }
     return SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR.createCall(
-        SqlParserPos.ZERO,
+        pos,
         args
     );
   }

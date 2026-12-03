@@ -20,10 +20,10 @@
 package org.apache.druid.benchmark.query;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import org.apache.druid.math.expr.ExpressionProcessing;
-import org.apache.druid.query.QueryContexts;
-import org.apache.druid.query.groupby.GroupByQueryConfig;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.query.groupby.DeferExpressionDimensions;
 import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Measurement;
@@ -206,7 +206,20 @@ public class SqlExpressionBenchmark extends SqlBaseQueryBenchmark
       "SELECT SUM(COSH(double1)) FROM expressions",
       "SELECT SUM(COSH(long1)) FROM expressions",
       "SELECT SUM(TANH(double1)) FROM expressions",
-      "SELECT SUM(TANH(long1)) FROM expressions"
+      "SELECT SUM(TANH(long1)) FROM expressions",
+      // 97-108: VO_MATHLIB binary ops exposed via SQL and covered by SIMD dispatch.
+      "SELECT SUM(POWER(double1, double2)) FROM expressions",
+      "SELECT SUM(POWER(double1, long1)) FROM expressions",
+      "SELECT SUM(POWER(long1, double1)) FROM expressions",
+      "SELECT SUM(POWER(long1, long2)) FROM expressions",
+      "SELECT SUM(ATAN2(double1, double2)) FROM expressions",
+      "SELECT SUM(ATAN2(double1, long1)) FROM expressions",
+      "SELECT SUM(ATAN2(long1, double1)) FROM expressions",
+      "SELECT SUM(ATAN2(long1, long2)) FROM expressions",
+      "SELECT SUM(HYPOT(double1, double2)) FROM expressions",
+      "SELECT SUM(HYPOT(double1, long1)) FROM expressions",
+      "SELECT SUM(HYPOT(long1, double1)) FROM expressions",
+      "SELECT SUM(HYPOT(long1, long2)) FROM expressions"
   );
 
   @Param({
@@ -319,7 +332,19 @@ public class SqlExpressionBenchmark extends SqlBaseQueryBenchmark
       "93",
       "94",
       "95",
-      "96"
+      "96",
+      "97",
+      "98",
+      "99",
+      "100",
+      "101",
+      "102",
+      "103",
+      "104",
+      "105",
+      "106",
+      "107",
+      "108"
   })
   private String query;
 
@@ -348,11 +373,14 @@ public class SqlExpressionBenchmark extends SqlBaseQueryBenchmark
   @Override
   protected Map<String, Object> getContext()
   {
-    final Map<String, Object> context = ImmutableMap.of(
-        QueryContexts.VECTORIZE_KEY, vectorize,
-        QueryContexts.VECTORIZE_VIRTUAL_COLUMNS_KEY, vectorize,
-        GroupByQueryConfig.CTX_KEY_DEFER_EXPRESSION_DIMENSIONS, deferExpressionDimensions
-    );
+    final Map<String, Object> context = QueryContext.builder()
+        .put(QueryContextParameters.VECTORIZE, vectorizeContext)
+        .put(QueryContextParameters.VECTORIZE_VIRTUAL_COLUMNS, vectorizeContext)
+        .put(
+            QueryContextParameters.DEFER_EXPRESSION_DIMENSIONS,
+            DeferExpressionDimensions.fromString(deferExpressionDimensions)
+        )
+        .toMap();
     return context;
   }
 }

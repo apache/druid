@@ -61,6 +61,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 
 /**
  * A {@link SegmentFileMapper} that fetches internal files from deep storage via a {@link SegmentRangeReader},
@@ -413,6 +414,27 @@ public class PartialSegmentFileMapperV10 implements SegmentFileMapper
   }
 
   /**
+   * The bundle that physically holds {@code requestedBundleName}, across this mapper and its externals. Normally the
+   * name itself, but when no container carries that name and {@link SegmentFileBuilder#ROOT_BUNDLE_NAME} is the
+   * segment's only bundle, the root bundle: legacy V10 segments written before bundle names were recorded keep
+   * everything there. Any other unknown name is returned unchanged, so callers fail loudly rather than silently reading
+   * the wrong data.
+   */
+  public String resolveBundleName(String requestedBundleName)
+  {
+    final Set<String> present = new HashSet<>(getBundleNames());
+    for (PartialSegmentFileMapperV10 external : externalMappers.values()) {
+      present.addAll(external.getBundleNames());
+    }
+    if (!present.contains(requestedBundleName)
+        && present.size() == 1
+        && present.contains(SegmentFileBuilder.ROOT_BUNDLE_NAME)) {
+      return SegmentFileBuilder.ROOT_BUNDLE_NAME;
+    }
+    return requestedBundleName;
+  }
+
+  /**
    * Indices, into this mapper's {@link SegmentFileMetadata#getContainers()} list, of the containers belonging to
    * {@code bundleName}; empty if this mapper has no containers in that bundle.
    */
@@ -527,10 +549,17 @@ public class PartialSegmentFileMapperV10 implements SegmentFileMapper
    * {@code acquireSegment} path on partial-eligible segments to force the segment fully resident before returning.
    * Each container downloads via {@link #fetchFiles}, so a not-yet-downloaded container fetches in a single range
    * read (its files tile back-to-back), and a partially-downloaded container skips its already-resident spans.
+   *
+   * @param continueDownloading consulted before each container fetch (including each attached external mapper's), so a
+   *                            download whose consumer has given up can stop between fetches rather than finish
+   * @return {@code true} when every file is downloaded, {@code false} when the supplier stopped the download early;
+   * containers fetched before the stop stay resident and a later call picks up where this one left off.
    */
-  public void ensureAllDownloaded() throws IOException
+  public boolean ensureAllDownloaded(BooleanSupplier continueDownloading) throws IOException
   {
-    fetchAllContainers();
+    if (!fetchAllContainers(continueDownloading)) {
+      return false;
+    }
     if (!isFullyDownloaded()) {
       throw DruidException.defensive(
           "Failed to download every file of [%s]; residency was cleared mid-download, which means a container was "
@@ -538,16 +567,23 @@ public class PartialSegmentFileMapperV10 implements SegmentFileMapper
           targetFilename
       );
     }
+    return true;
   }
 
-  private void fetchAllContainers() throws IOException
+  private boolean fetchAllContainers(BooleanSupplier continueDownloading) throws IOException
   {
     for (int containerIndex = 0; containerIndex < containers.length; containerIndex++) {
+      if (!continueDownloading.getAsBoolean()) {
+        return false;
+      }
       fetchFiles(containerFileNames.get(containerIndex));
     }
     for (PartialSegmentFileMapperV10 external : externalMappers.values()) {
-      external.fetchAllContainers();
+      if (!external.fetchAllContainers(continueDownloading)) {
+        return false;
+      }
     }
+    return true;
   }
 
   /**
@@ -663,9 +699,15 @@ public class PartialSegmentFileMapperV10 implements SegmentFileMapper
   /**
    * Plan the parallel-capped range reads for every not-yet-resident file in {@code bundleName}'s containers, across
    * this mapper AND every attached external mapper so runs come back paired with their owning mapper, unlike the
-   * self-scoped {@link #planParallelFetch}. Empty for an unknown bundle.
+   * self-scoped {@link #planParallelFetch}. The name is first resolved by {@link #resolveBundleName}, so on a legacy
+   * root-only segment any bundle name plans the root bundle. Empty for an unknown bundle.
    */
   public List<PlannedFetch> planParallelFetchBundle(String bundleName)
+  {
+    return planParallelFetchResolvedBundle(resolveBundleName(bundleName));
+  }
+
+  private List<PlannedFetch> planParallelFetchResolvedBundle(String bundleName)
   {
     checkClosed();
     final List<PlannedFetch> fetches = new ArrayList<>();
@@ -690,7 +732,8 @@ public class PartialSegmentFileMapperV10 implements SegmentFileMapper
       }
     }
     for (PartialSegmentFileMapperV10 external : externalMappers.values()) {
-      fetches.addAll(external.planParallelFetchBundle(bundleName));
+      // already resolved against the whole segment, so don't re-resolve against the external's bundles alone
+      fetches.addAll(external.planParallelFetchResolvedBundle(bundleName));
     }
     return fetches;
   }

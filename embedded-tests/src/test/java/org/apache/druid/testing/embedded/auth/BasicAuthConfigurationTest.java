@@ -45,7 +45,9 @@ public class BasicAuthConfigurationTest extends AbstractAuthConfigurationTest
   // the query, and checks of resources used by a query during execution.
   // The two errors are raised in different points in the code, but should
   // look identical to users (and tests).
-  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
+  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE
+      + ": user[datasourceOnlyUser] has no WRITE permission on resource type[QUERY_CONTEXT] name[auth_test_ctx]"
+      + " in authorizer[" + BASIC_AUTHORIZER + "]. Ask your administrator to grant this permission to you or your roles.";
 
   private HttpClient druid99;
 

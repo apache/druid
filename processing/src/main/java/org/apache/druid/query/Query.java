@@ -22,13 +22,13 @@ package org.apache.druid.query;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.google.common.base.Preconditions;
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Ordering;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.ExtensionPoint;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.query.context.QueryContextParameter;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.datasourcemetadata.DataSourceMetadataQuery;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.groupby.GroupByQuery;
@@ -135,8 +135,7 @@ public interface Query<T>
    * {@link QueryContext#getInt(String)} <br/>
    * {@link QueryContext#getLong(String)} <br/>
    * {@link QueryContext#getFloat(String, float)} <br/>
-   * {@link QueryContext#getEnum(String, Class, Enum)} <br/>
-   * {@link QueryContext#getHumanReadableBytes(String, HumanReadableBytes)}
+   * {@link QueryContext#getEnum(String, Class, Enum)}
    *
    * @deprecated use {@code queryContext().get<Type>()} instead
    */
@@ -165,12 +164,13 @@ public interface Query<T>
    * @param key          The context key value being looked up
    * @param defaultValue The default to return if the key value doesn't exist or the context is null.
    * @return {@link HumanReadableBytes}
-   * @deprecated use {@code queryContext().getContextHumanReadableBytes()} instead.
+   * @deprecated use {@code context().get(parameter)} with a {@link org.apache.druid.query.context.QueryContextParameter}
+   * instead.
    */
   @Deprecated
   default HumanReadableBytes getContextHumanReadableBytes(String key, HumanReadableBytes defaultValue)
   {
-    return context().getHumanReadableBytes(key, defaultValue);
+    return QueryContexts.getAsHumanReadableBytes(key, context().get(key), defaultValue);
   }
 
   /**
@@ -189,9 +189,7 @@ public interface Query<T>
   Query<T> withOverriddenContext(Map<String, Object> contextOverride);
 
   /**
-   * Returns a new query with the given typed context parameter overridden. Because {@link #withOverriddenContext(Map)}
-   * can only add or replace keys, a {@code null} value is stored as an explicit {@code null}, which
-   * {@link QueryContext} treats the same as an unset parameter.
+   * Returns a new query with the given typed context parameter overridden. A {@code null} value removes the parameter.
    *
    * @throws BadQueryContextException if the value is invalid
    */
@@ -244,7 +242,7 @@ public interface Query<T>
   @Nullable
   default String getSqlQueryId()
   {
-    return context().getString(BaseQuery.SQL_QUERY_ID);
+    return context().get(QueryContextParameters.SQL_QUERY_ID);
   }
 
   /**
@@ -267,12 +265,12 @@ public interface Query<T>
 
   default Query<T> withPriority(int priority)
   {
-    return withOverriddenContext(ImmutableMap.of(QueryContexts.PRIORITY_KEY, priority));
+    return withOverriddenContext(QueryContextParameters.PRIORITY, priority);
   }
 
   default Query<T> withLane(String lane)
   {
-    return withOverriddenContext(ImmutableMap.of(QueryContexts.LANE_KEY, lane));
+    return withOverriddenContext(QueryContextParameters.LANE, lane);
   }
 
   default VirtualColumns getVirtualColumns()
