@@ -101,14 +101,14 @@ jobs:
       artifact_prefix: "unit-test-reports-jdk25"
 
   failed-tests:
-    needs: [unit-tests, quidem-tests]
+    needs: [unit-tests, quidem-tests, docker-tests]
     if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-slim
     steps:
       - name: 📦 fetch test reports
         uses: actions/download-artifact@v8
         with:
-          pattern: unit-test-reports-jdk25*
+          pattern: '*test-reports*'
 
       # The report action writes a summary card even when no test failed.
       - name: 🔍 failed tests
