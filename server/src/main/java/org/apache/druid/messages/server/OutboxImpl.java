@@ -39,7 +39,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Production implementation of {@link Outbox}. Each outbox is represented by an {@link OutboxQueue}.
@@ -62,18 +61,10 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
   {
     stopped = true;
 
-    // Drain in a loop. A sendMessage/getMessages caller that observed stopped == false before the
-    // volatile write above may still be about to enter computeIfAbsentLocked below, holding its
-    // bin lock. Any such caller that acquires its bin lock after the write sees stopped == true
-    // and refuses to install, so this loop converges. The post-install re-check in each caller
-    // closes the narrower window where the install happened but ConcurrentHashMap's internal
-    // count update had not yet been observed by queues.isEmpty().
-    while (!queues.isEmpty()) {
-      final Iterator<OutboxQueue<MessageType>> it = queues.values().iterator();
-      while (it.hasNext()) {
-        it.next().stop();
-        it.remove();
-      }
+    final Iterator<OutboxQueue<MessageType>> it = queues.values().iterator();
+    while (it.hasNext()) {
+      it.next().stop();
+      it.remove();
     }
   }
 
@@ -84,17 +75,14 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       return Futures.immediateCancelledFuture();
     }
 
-    final OutboxQueue<MessageType> queue = computeIfAbsentIfLive(clientHost);
-    if (queue == null) {
-      return Futures.immediateCancelledFuture();
-    }
+    final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>());
 
     final ListenableFuture<?> sendFuture = queue.sendMessage(message);
 
-    // Post-install re-check. ConcurrentHashMap's internal count update happens after the bin
-    // lock is released, so stop()'s queues.isEmpty() check can transiently return true while a
-    // straggler caller has already published its Node but has not yet bumped the count. Clean
-    // up any such straggler here. queue.stop() cancels sendFuture through FutureBox.
+    // Close the race where this thread read stopped == false before stop() wrote true and then
+    // sat unscheduled long enough for stop()'s single iteration to pass. On resumption, the
+    // volatile re-read of stopped sees the write, and we tear down our own queue — queue.stop()
+    // cancels sendFuture through FutureBox.
     if (stopped && queues.remove(clientHost, queue)) {
       queue.stop();
     }
@@ -108,10 +96,7 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       return Futures.immediateCancelledFuture();
     }
 
-    final OutboxQueue<MessageType> queue = computeIfAbsentIfLive(clientHost);
-    if (queue == null) {
-      return Futures.immediateCancelledFuture();
-    }
+    final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>());
 
     final ListenableFuture<MessageBatch<MessageType>> getFuture;
     if (epoch == MessageRelay.INIT) {
@@ -128,32 +113,6 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       queue.stop();
     }
     return getFuture;
-  }
-
-  /**
-   * Returns the existing queue for {@code clientHost}, or installs a new one, atomically with a
-   * {@code stopped} re-check under the per-bin lock. Returns {@code null} when {@code stop()} has
-   * been published before the install decision, in which case the caller must not create any new
-   * work for this host.
-   */
-  private OutboxQueue<MessageType> computeIfAbsentIfLive(String clientHost)
-  {
-    final AtomicReference<OutboxQueue<MessageType>> holder = new AtomicReference<>();
-    queues.compute(clientHost, (id, existing) -> {
-      if (stopped) {
-        // stop() has been published. Do not install. If a queue already exists, it is stop()'s
-        // to tear down — return it unchanged so compute() does not remove it.
-        return existing;
-      }
-      if (existing != null) {
-        holder.set(existing);
-        return existing;
-      }
-      final OutboxQueue<MessageType> created = new OutboxQueue<>();
-      holder.set(created);
-      return created;
-    });
-    return holder.get();
   }
 
   @Override
