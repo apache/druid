@@ -24,6 +24,7 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.DoubleDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.rowsandcols.EmptyRowsAndColumns;
 import org.apache.druid.query.rowsandcols.MapOfColumnsRowsAndColumns;
@@ -83,6 +84,45 @@ public class BatchToInputRowIteratorTest
     }
 
     Assertions.assertTrue(closed.get());
+  }
+
+  @Test
+  public void testOldRowFailsAfterMovingToNextBatch() throws IOException
+  {
+    final CloseableIterator<RowsAndColumns> batches = batches(
+        new AtomicBoolean(),
+        batch(new long[]{1_000L, 2_000L}, new Object[]{"alice", "bob"}, new double[]{1.5, 2.5}),
+        batch(new long[]{3_000L}, new Object[]{"carol"}, new double[]{3.5})
+    );
+
+    try (BatchToInputRowIterator rows = new BatchToInputRowIterator(batches, INPUT_ROW_SCHEMA)) {
+      final InputRow row = rows.next();
+      // Still inside the first batch, so the row stays readable.
+      Assertions.assertTrue(rows.hasNext());
+      Assertions.assertEquals("alice", row.getRaw("name"));
+
+      rows.next();
+      // This hasNext() moves to the second batch.
+      Assertions.assertTrue(rows.hasNext());
+      Assertions.assertThrows(DruidException.class, () -> row.getRaw("name"));
+      Assertions.assertThrows(DruidException.class, row::getTimestamp);
+      Assertions.assertEquals("BatchBackedInputRow{detached}", row.toString());
+
+      Assertions.assertSame(row, rows.next());
+      Assertions.assertEquals("carol", row.getRaw("name"));
+    }
+  }
+
+  @Test
+  public void testRowFailsAfterClose() throws IOException
+  {
+    final BatchToInputRowIterator rows = new BatchToInputRowIterator(
+        batches(new AtomicBoolean(), batch(new long[]{1_000L}, new Object[]{"alice"}, new double[]{1.5})),
+        INPUT_ROW_SCHEMA
+    );
+    final InputRow row = rows.next();
+    rows.close();
+    Assertions.assertThrows(DruidException.class, () -> row.getRaw("name"));
   }
 
   private static RowsAndColumns batch(

@@ -29,5 +29,9 @@ import java.io.IOException;
 @UnstableApi
 public interface BatchInputSourceReader extends InputSourceReader
 {
+  /**
+   * Returns the input as column batches. Each batch is valid only until the next {@code hasNext()} or
+   * {@code next()} call on the returned iterator, since readers may reuse or free its memory.
+   */
   CloseableIterator<RowsAndColumns> readBatches(@Nullable InputStats inputStats) throws IOException;
 }
