@@ -118,7 +118,7 @@ public class Bitmap32ExactCountMergeAggregatorTest
 
     EasyMock.verify(mockSelector);
   }
-  
+
   @Test
   public void testAggregateMultipleCountersIncludingNull()
   {
@@ -127,7 +127,7 @@ public class Bitmap32ExactCountMergeAggregatorTest
     inputCounter1.add(20);
 
     RoaringBitmap32Counter inputCounter3 = new RoaringBitmap32Counter();
-    inputCounter3.add(20); 
+    inputCounter3.add(20);
     inputCounter3.add(30);
 
     EasyMock.expect(mockSelector.getObject()).andReturn(inputCounter1).once();

@@ -127,7 +127,7 @@ public class Bitmap32ExactCountSqlAggregator implements SqlAggregator
 
   /**
    * Rejects SQL queries pertaining to using non-numeric columns that can be implicitly cast to numeric values (e.g. String).
-   * There is a second layer of protection at {@link Bitmap32ExactCountBuildAggregatorFactory#validateLongColumn},
+   * There is a second layer of protection at {@link Bitmap32ExactCountBuildAggregatorFactory#validateNumericColumn},
    * which checks the column types when given a query in Druid Native.
    *
    * <p>
