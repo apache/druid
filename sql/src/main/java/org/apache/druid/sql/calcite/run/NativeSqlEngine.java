@@ -46,6 +46,7 @@ import org.apache.druid.sql.destination.IngestDestination;
 import org.apache.druid.sql.http.GetQueriesResponse;
 import org.apache.druid.sql.http.GetQueryReportResponse;
 import org.apache.druid.sql.http.NativeQueryInfo;
+import org.apache.druid.sql.http.QueryInfo;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -53,7 +54,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.stream.Collectors;
 
 @LazySingleton
 public class NativeSqlEngine implements SqlEngine
@@ -134,24 +134,24 @@ public class NativeSqlEngine implements SqlEngine
       final AuthorizationResult stateReadAuthorization
   )
   {
-    final List<NativeQueryInfo> queries = new ArrayList<>();
+    final boolean canViewAllQueries = stateReadAuthorization.allowAccessWithNoRestriction();
+    final List<QueryInfo> queries = new ArrayList<>();
 
     for (final RunningQueryRegistry.Entry entry : runningQueryRegistry.getAll()) {
-      queries.add(NativeQueryInfo.fromEntry(entry));
+      // Compute the ownership check and the redacted view for every query, so that the visibility decision never
+      // depends on which queries the caller happens to own.
+      final boolean ownQuery = isOwnQuery(authenticationResult, entry);
+      final NativeQueryInfo queryInfo = NativeQueryInfo.fromEntry(entry);
+      final NativeQueryInfo queryInfoWithoutAuthenticationResult = queryInfo.withoutAuthenticationResult();
+
+      if (canViewAllQueries || ownQuery) {
+        // Users with READ permission on the STATE resource see all queries, including authentication details. Other
+        // users see only their own queries, without authentication details.
+        queries.add(canViewAllQueries ? queryInfo : queryInfoWithoutAuthenticationResult);
+      }
     }
 
-    if (stateReadAuthorization.allowAccessWithNoRestriction()) {
-      // User can READ STATE, so they can see all running queries, as well as authentication details.
-      return new GetQueriesResponse(List.copyOf(queries));
-    } else {
-      // User cannot READ STATE, so they can see only their own queries, without authentication details.
-      return new GetQueriesResponse(
-          queries.stream()
-                 .filter(queryInfo -> isOwnQuery(authenticationResult, queryInfo))
-                 .map(NativeQueryInfo::withoutAuthenticationResult)
-                 .collect(Collectors.toList())
-      );
-    }
+    return new GetQueriesResponse(queries);
   }
 
   /**
@@ -171,18 +171,27 @@ public class NativeSqlEngine implements SqlEngine
     final boolean canViewAllQueries = stateReadAuthorization.allowAccessWithNoRestriction();
 
     for (final RunningQueryRegistry.Entry entry : runningQueryRegistry.getAll()) {
+      // Compute the ownership check for every query, so that the visibility decision never depends on which queries
+      // the caller happens to own.
+      final boolean ownQuery = isOwnQuery(authenticationResult, entry);
+
       final boolean idMatches =
           sqlQueryId.equals(entry.getSqlQueryId()) || sqlQueryId.equals(entry.getQueryId());
 
-      if (!idMatches || (!canViewAllQueries && !isOwnQuery(authenticationResult, entry))) {
+      if (!idMatches) {
+        continue;
+      }
+
+      if (!canViewAllQueries && !ownQuery) {
         continue;
       }
 
       final NativeQueryInfo queryInfo =
           NativeQueryInfo.fromEntryWithText(entry, serializeQuery(entry.getNativeQuery()));
+      final NativeQueryInfo queryInfoWithoutAuthenticationResult = queryInfo.withoutAuthenticationResult();
 
       return new GetQueryReportResponse(
-          canViewAllQueries ? queryInfo : queryInfo.withoutAuthenticationResult(),
+          canViewAllQueries ? queryInfo : queryInfoWithoutAuthenticationResult,
           new TaskReport.ReportMap()
       );
     }
@@ -214,14 +223,6 @@ public class NativeSqlEngine implements SqlEngine
    * Returns whether the given query belongs to the authenticated user, following the same rules as
    * {@code DartSqlEngine#isOwnQuery}.
    */
-  private static boolean isOwnQuery(
-      final AuthenticationResult authenticationResult,
-      final NativeQueryInfo queryInfo
-  )
-  {
-    return isOwnQuery(authenticationResult, queryInfo.getAuthenticator(), queryInfo.getIdentity());
-  }
-
   private static boolean isOwnQuery(
       final AuthenticationResult authenticationResult,
       final RunningQueryRegistry.Entry entry
