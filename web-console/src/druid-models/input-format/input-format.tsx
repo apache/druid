@@ -48,6 +48,7 @@ export interface InputFormat {
   // type: kafka
   readonly timestampColumnName?: string;
   readonly topicColumnName?: string;
+  readonly schemaIdColumnName?: string;
   readonly headerFormat?: { type: 'string'; encoding?: string };
   readonly headerColumnPrefix?: string;
   readonly keyFormat?: InputFormat;
@@ -323,6 +324,20 @@ export const KAFKA_METADATA_INPUT_FORMAT_FIELDS: Field<InputFormat>[] = [
     defaultValue: 'kafka.topic',
     defined: typeIsKnown(KNOWN_TYPES, 'kafka'),
     info: `Name of the column for the topic from which the Kafka record came.`,
+  },
+  {
+    name: 'schemaIdColumnName',
+    label: 'Kafka schema ID column name',
+    type: 'string',
+    placeholder: '(none)',
+    defined: typeIsKnown(KNOWN_TYPES, 'kafka'),
+    info: (
+      <>
+        Name of the column for the Confluent Schema Registry schema ID of the Kafka record value.
+        Only values that begin with the Schema Registry wire format header have a schema ID. If not
+        set, the schema ID is not ingested.
+      </>
+    ),
   },
 
   // -----------------------------------------------------
