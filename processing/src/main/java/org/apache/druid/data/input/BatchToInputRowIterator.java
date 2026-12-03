@@ -21,6 +21,7 @@ package org.apache.druid.data.input;
 
 import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.data.input.impl.TimestampSpec;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.UnstableApi;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
@@ -38,7 +39,9 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 
 /**
- * Adapts batches to a reusable row cursor. A returned row is valid only until this iterator advances.
+ * Adapts batches to a reusable row cursor: {@link #next()} returns the same object, moved to the next row.
+ * A returned row is valid only until the next {@link #hasNext()} or {@link #next()} call. Once the iterator moves
+ * to another batch, reading an old row throws instead of returning data from the new batch.
  */
 @UnstableApi
 public class BatchToInputRowIterator implements CloseableIterator<InputRow>
@@ -65,6 +68,8 @@ public class BatchToInputRowIterator implements CloseableIterator<InputRow>
   public boolean hasNext()
   {
     while (currentBatch == null || nextRowNumber >= currentBatch.numRows()) {
+      // batches.hasNext() may already free the previous batch.
+      rowCursor.detach();
       if (!batches.hasNext()) {
         return false;
       }
@@ -87,6 +92,7 @@ public class BatchToInputRowIterator implements CloseableIterator<InputRow>
   @Override
   public void close() throws IOException
   {
+    rowCursor.detach();
     batches.close();
   }
 
@@ -159,21 +165,37 @@ public class BatchToInputRowIterator implements CloseableIterator<InputRow>
       );
     }
 
+    void detach()
+    {
+      batch = null;
+    }
+
+    private void checkAttached()
+    {
+      if (batch == null) {
+        throw DruidException.defensive(
+            "Row was read after its batch was released. Read each row before calling hasNext() or next() again."
+        );
+      }
+    }
+
     @Override
     public List<String> getDimensions()
     {
+      checkAttached();
       return batch.dimensions;
     }
 
     @Override
     public long getTimestampFromEpoch()
     {
-      return timestamp.getMillis();
+      return getTimestamp().getMillis();
     }
 
     @Override
     public DateTime getTimestamp()
     {
+      checkAttached();
       return timestamp;
     }
 
@@ -187,6 +209,7 @@ public class BatchToInputRowIterator implements CloseableIterator<InputRow>
     @Override
     public Object getRaw(final String columnName)
     {
+      checkAttached();
       return batch.getRaw(columnName, rowNumber);
     }
 
@@ -200,13 +223,13 @@ public class BatchToInputRowIterator implements CloseableIterator<InputRow>
     @Override
     public int compareTo(final Row other)
     {
-      return timestamp.compareTo(other.getTimestamp());
+      return getTimestamp().compareTo(other.getTimestamp());
     }
 
     @Override
     public String toString()
     {
-      return batch.asMap(rowNumber).toString();
+      return batch == null ? "BatchBackedInputRow{detached}" : batch.asMap(rowNumber).toString();
     }
   }
 }
