@@ -166,7 +166,7 @@ public class SegmentReplicaCount
    * Number of replicas which are safely loaded on historical servers and are
    * not being dropped.
    */
-  int loadedNotDropping()
+  public int loadedNotDropping()
   {
     return loaded - dropping;
   }

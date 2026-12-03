@@ -3102,6 +3102,30 @@ Returns the following:
 
 [Learn more](sql-scalar.md#numeric-functions)
 
+## HYPOT
+
+Calculates `sqrt(x*x + y*y)` without intermediate overflow or underflow.
+
+* **Syntax:** `HYPOT(x, y)`
+* **Function type:** Scalar, numeric
+
+<details>
+<summary>Example</summary>
+
+The following example computes the length of the hypotenuse of a right triangle with legs `3` and `4`.
+
+```sql
+SELECT HYPOT(3, 4) AS "hypotenuse"
+```
+Returns the following:
+
+| `hypotenuse` |
+| -- |
+| `5` |
+</details>
+
+[Learn more](sql-scalar.md#numeric-functions)
+
 ## ICONTAINS_STRING
 
 Returns true if `str` is a substring of `expr`, case-insensitive. Otherwise, returns false.
@@ -3451,6 +3475,7 @@ Extracts a primitive value from an expression at a specified path.
 If you include `RETURNING` and specify a SQL type (such as `VARCHAR`, `BIGINT`, `DOUBLE`) the function plans the query using the suggested type.
 If `RETURNING` isn't included, the function attempts to infer the type based on the context.
 If the function can't infer the type, it defaults to `VARCHAR`.  Primitive arrays can also be returned, but only if `RETURNING` is specified as an `ARRAY` type, e.g. `RETURNING VARCHAR ARRAY`.
+You can also write `expr:path` as shorthand for `JSON_VALUE(expr, '$.path')`, such as `geo_ip:city`.
 
 * **Syntax:** `JSON_VALUE(expr, path [RETURNING sqlType])`
 * **Function type:** JSON

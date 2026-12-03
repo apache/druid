@@ -23,10 +23,9 @@ import io.netty.buffer.AdaptiveByteBufAllocator;
 import io.netty.buffer.ByteBufAllocator;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.utils.JvmUtils;
-import org.joda.time.Duration;
-import org.joda.time.Period;
 
 import javax.net.ssl.SSLContext;
+import java.time.Duration;
 
 /**
  */
@@ -73,11 +72,11 @@ public class HttpClientConfig
   // Default from SelectorUtil.DEFAULT_IO_THREADS, which is private:
   private static final int DEFAULT_WORKER_COUNT = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 2;
 
-  private static final Duration DEFAULT_UNUSED_CONNECTION_TIMEOUT_DURATION = new Period("PT4M").toStandardDuration();
+  private static final Duration DEFAULT_UNUSED_CONNECTION_TIMEOUT_DURATION = Duration.ofMinutes(4);
 
   // Netty 4 defaults CONNECT_TIMEOUT_MILLIS to 30s; Netty 3 defaulted to 10s. Preserve the older, more
   // aggressive default so a slow or dead peer surfaces sooner. Callers can override via the builder.
-  private static final Duration DEFAULT_CONNECT_TIMEOUT_DURATION = new Period("PT10S").toStandardDuration();
+  private static final Duration DEFAULT_CONNECT_TIMEOUT_DURATION = Duration.ofSeconds(10);
 
   // Set an explicit allocator so callers know exactly what they're getting rather than depending on whatever
   // ByteBufAllocator.DEFAULT happens to resolve to.
