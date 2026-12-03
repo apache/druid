@@ -347,6 +347,17 @@ public class RegexAnalysisTest
     );
   }
 
+  @Test
+  public void testQuantifierAfterEmptyQuote()
+  {
+    // Java removes \Q\E before parsing, so the quantifier applies to the already-quantified a{1}
+    Assertions.assertNull(RegexAnalysis.Parser.parse("ba{1}\\Q\\E?"));
+    assertNotContains("b{1}\\Q\\E?");
+    assertNotContains("ba{1}\\Q\\E?");
+    assertNotContains("ba{1}\\Q\\E{0}");
+    assertNoPrefix("^ba{1}\\Q\\E?");
+  }
+
   private static void assertExact(String expected, String regex)
   {
     assertExact(expected, Pattern.compile(regex));

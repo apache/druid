@@ -50,9 +50,9 @@ public class RegexAnalysisExhaustiveTest
 
   private static final List<String> FAST_TOKENS = List.of(
       "a", "b", ".", "\\.", "\\n", "^", "$", "\\z",
-      "*", "+", "?", "{1,2}",
+      "*", "+", "?", "{1}", "{1,2}",
       "(", "(?:", "(?>", ")", "|",
-      "[ab]", "[^a]", "\\Qa.\\E"
+      "[ab]", "[^a]", "\\Qa.\\E", "\\Q\\E"
   );
 
   /**

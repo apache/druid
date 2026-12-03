@@ -474,11 +474,14 @@ public final class RegexAnalysis
 
     /**
      * Parses {@code \Q...\E} (or {@code \Q...} to the end) into literal atoms. A quantifier directly after the quoted
-     * section applies only to its last character, matching {@link Pattern} behavior.
+     * section applies only to its last character, matching {@link Pattern} behavior. A quantifier after an empty quoted
+     * section is not supported, because it applies to the preceding atom, which may already be quantified, such as
+     * {@code a{1}\Q\E?}.
      */
     private boolean parseQuoted(List<Atom> atoms)
     {
       pos += 2;
+      final int sizeBefore = atoms.size();
       final int end = regex.indexOf("\\E", pos);
       final int quotedEnd = end < 0 ? regex.length() : end;
       while (pos < quotedEnd) {
@@ -490,7 +493,10 @@ public final class RegexAnalysis
         pos += Character.charCount(c);
       }
       pos = end < 0 ? regex.length() : end + 2;
-      if (!atoms.isEmpty() && pos < regex.length() && isQuantifierStart(regex.charAt(pos))) {
+      if (pos < regex.length() && isQuantifierStart(regex.charAt(pos))) {
+        if (atoms.size() == sizeBefore) {
+          return false;
+        }
         final Atom last = atoms.removeLast();
         final Atom quantified = parseQuantifier(last);
         if (quantified == null) {
