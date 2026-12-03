@@ -7582,7 +7582,7 @@ name: Apache Arrow
 license_category: binary
 module: extensions-contrib/druid-iceberg-extensions
 license_name: Apache License version 2.0
-version: 19.0.0
+version: 20.0.0
 libraries:
   - org.apache.arrow: arrow-format
   - org.apache.arrow: arrow-memory-core
