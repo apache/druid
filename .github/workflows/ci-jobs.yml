@@ -100,6 +100,35 @@ jobs:
       key: ${{ matrix.name }}
       artifact_prefix: "unit-test-reports-jdk25"
 
+  failed-tests:
+    needs: [unit-tests, quidem-tests]
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-slim
+    steps:
+      - name: 📦 fetch test reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-test-reports-jdk25*
+
+      # The report action writes a summary card even when no test failed.
+      - name: 🔍 failed tests
+        id: failed-tests
+        run: |
+          if grep -rqE --include='TEST-*.xml' '<(failure|error)[ />]' .; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 🧾 test report
+        if: ${{ steps.failed-tests.outputs.found == 'true' }}
+        uses: mikepenz/action-junit-report@v6
+        with:
+          annotate_only: true
+          check_retries: true
+          detailed_summary: true
+          flaky_summary: true
+          report_paths: '**/TEST-*.xml'
+          skip_annotations: true
+
   static-checks-maven:
     needs: changes
     if: ${{ needs.changes.outputs.java == 'true' }}

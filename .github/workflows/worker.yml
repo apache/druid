@@ -108,11 +108,9 @@ jobs:
           annotate_only: true
           check_name: "Test Report - ${{ inputs.key }}"
           check_retries: true
-          detailed_summary: true
           fail_on_failure: true
-          flaky_summary: true
+          job_summary: false
           report_paths: '**/TEST-*.xml'
-          skip_success_summary: true
           truncate_stack_traces: false
 
       - name: 📊 .m2 diff ← build
