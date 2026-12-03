@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -474,6 +475,63 @@ public class SqlSegmentsMetadataManagerTest extends SqlSegmentsMetadataManagerTe
     // CompletableFuture.get() unwraps a CancellationException completion cause and rethrows it
     // directly rather than wrapping in ExecutionException — see
     // CompletableFuture.reportGet(Object).
+    Assertions.assertTrue(periodicPoll.firstPollCompletionFuture.isCompletedExceptionally());
+    Assertions.assertThrows(
+        CancellationException.class,
+        () -> periodicPoll.firstPollCompletionFuture.get(1, TimeUnit.SECONDS)
+    );
+
+    releaseBlocker.countDown();
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testStopFinalizesFirstPollFutureAfterOnDemandReplacedLatestDatabasePoll() throws Exception
+  {
+    // forceOrWaitOngoingDatabasePoll() can observe a PeriodicDatabasePoll whose
+    // lastPollStartTimestampInNanos is still null, fall through, and replace latestDatabasePoll
+    // with a fresh OnDemandDatabasePoll. If stop() then only consulted latestDatabasePoll, it would
+    // see an OnDemandDatabasePoll and miss the periodic future that a caller already parked on
+    // inside useLatestSnapshotIfWithinDelay() is still waiting on. Here we simulate that race by
+    // swapping latestDatabasePoll with a fresh OnDemandDatabasePoll via reflection while the
+    // periodic task is queued but blocked, then verify stopPolling still finalizes the original
+    // PeriodicDatabasePoll's firstPollCompletionFuture through activePeriodicDatabasePoll.
+    final Field execField = SqlSegmentsMetadataManager.class.getDeclaredField("exec");
+    execField.setAccessible(true);
+    final ScheduledExecutorService exec =
+        (ScheduledExecutorService) execField.get(sqlSegmentsMetadataManager);
+    final CountDownLatch blockerEntered = new CountDownLatch(1);
+    final CountDownLatch releaseBlocker = new CountDownLatch(1);
+    exec.submit(() -> {
+      blockerEntered.countDown();
+      try {
+        releaseBlocker.await();
+      }
+      catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    Assertions.assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+    sqlSegmentsMetadataManager.startPollingDatabasePeriodically();
+    final SqlSegmentsMetadataManager.PeriodicDatabasePoll periodicPoll =
+        (SqlSegmentsMetadataManager.PeriodicDatabasePoll) sqlSegmentsMetadataManager.getLatestDatabasePoll();
+    Assertions.assertNotNull(periodicPoll);
+    Assertions.assertFalse(periodicPoll.firstPollCompletionFuture.isDone());
+
+    // Replace latestDatabasePoll with a brand new OnDemandDatabasePoll — mirroring the
+    // forceOrWaitOngoingDatabasePoll() shortfall where the periodic poll's
+    // lastPollStartTimestampInNanos is still null so the early-return guard does not fire.
+    final Field latestField = SqlSegmentsMetadataManager.class.getDeclaredField("latestDatabasePoll");
+    latestField.setAccessible(true);
+    final Constructor<SqlSegmentsMetadataManager.OnDemandDatabasePoll> onDemandCtor =
+        SqlSegmentsMetadataManager.OnDemandDatabasePoll.class.getDeclaredConstructor();
+    onDemandCtor.setAccessible(true);
+    final SqlSegmentsMetadataManager.OnDemandDatabasePoll onDemandPoll = onDemandCtor.newInstance();
+    latestField.set(sqlSegmentsMetadataManager, onDemandPoll);
+
+    sqlSegmentsMetadataManager.stopPollingDatabasePeriodically();
+
     Assertions.assertTrue(periodicPoll.firstPollCompletionFuture.isCompletedExceptionally());
     Assertions.assertThrows(
         CancellationException.class,
