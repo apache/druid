@@ -2386,7 +2386,7 @@ name: Plexus XML
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.1.0
+version: 3.1.1
 libraries:
   - org.codehaus.plexus: plexus-xml
 ---
