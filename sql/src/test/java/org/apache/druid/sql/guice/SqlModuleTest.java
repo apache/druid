@@ -24,14 +24,18 @@ import com.google.inject.Binder;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.inject.Key;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.apache.druid.client.BrokerViewOfCoordinatorConfig;
 import org.apache.druid.client.FilteredServerInventoryView;
 import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.coordinator.NoopCoordinatorClient;
+import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.guice.CatalogCoreModule;
 import org.apache.druid.guice.DruidGuiceExtensions;
+import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
@@ -50,6 +54,7 @@ import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.QuerySegmentWalker;
 import org.apache.druid.query.QueryToolChestWarehouse;
+import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.query.lookup.LookupExtractorFactoryContainerProvider;
 import org.apache.druid.rpc.indexing.NoopOverlordClient;
 import org.apache.druid.rpc.indexing.OverlordClient;
@@ -61,11 +66,14 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QuerySchedulerProvider;
 import org.apache.druid.server.ResponseContextConfig;
 import org.apache.druid.server.initialization.AuthenticatorMapperModule;
+import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.NoopRequestLogger;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.Escalator;
 import org.apache.druid.server.security.NoopEscalator;
+import org.apache.druid.sql.SqlLifecycleManager;
+import org.apache.druid.sql.SqlToolbox;
 import org.apache.druid.sql.calcite.planner.CatalogResolver;
 import org.apache.druid.sql.calcite.planner.PlannerFactory;
 import org.apache.druid.sql.calcite.util.CalciteTests;
@@ -74,19 +82,17 @@ import org.apache.druid.sql.calcite.view.NoopViewManager;
 import org.apache.druid.sql.calcite.view.ViewManager;
 import org.apache.druid.sql.http.SqlResourceTest;
 import org.easymock.EasyMock;
-import org.easymock.EasyMockRunner;
+import org.easymock.EasyMockExtension;
 import org.easymock.Mock;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
-import javax.validation.Validation;
-import javax.validation.Validator;
 import java.util.Map;
 import java.util.Properties;
 
-@RunWith(EasyMockRunner.class)
+@ExtendWith(EasyMockExtension.class)
 public class SqlModuleTest
 {
   @Mock
@@ -130,7 +136,7 @@ public class SqlModuleTest
 
   private Injector injector;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     EasyMock.replay(
@@ -150,6 +156,34 @@ public class SqlModuleTest
   }
 
   @Test
+  public void testSqlToolboxUsesConfiguredErrorResponseTransformStrategy()
+  {
+    // Forbidden SQL errors are sanitized only through this wiring, so a non-default strategy must reach the toolbox.
+    final Properties props = new Properties();
+    props.setProperty("druid.server.http.errorResponseTransform.strategy", "allowedRegex");
+    props.setProperty("druid.server.http.errorResponseTransform.allowedRegex", "[\"Unauthorized\"]");
+    injector = makeInjectorWithProperties(props);
+
+    // Call the provider directly: building SqlToolbox through the injector would build the whole planner stack.
+    final SqlToolbox toolbox = new SqlModule.SqlStatementFactoryModule().makeSqlToolbox(
+        null,
+        serviceEmitter,
+        NoopRequestLogger.instance(),
+        null,
+        new SqlLifecycleManager(),
+        injector.getInstance(ServerConfig.class)
+    );
+    Assertions.assertEquals(
+        new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of("Unauthorized")),
+        toolbox.getErrorResponseTransformStrategy()
+    );
+    Assertions.assertEquals(
+        toolbox.getErrorResponseTransformStrategy(),
+        toolbox.withEngine(null).getErrorResponseTransformStrategy()
+    );
+  }
+
+  @Test
   public void testDefaultViewManagerBind()
   {
     final Properties props = new Properties();
@@ -160,8 +194,8 @@ public class SqlModuleTest
     injector = makeInjectorWithProperties(props);
 
     ViewManager viewManager = injector.getInstance(Key.get(ViewManager.class));
-    Assert.assertNotNull(viewManager);
-    Assert.assertTrue(viewManager instanceof NoopViewManager);
+    Assertions.assertNotNull(viewManager);
+    Assertions.assertTrue(viewManager instanceof NoopViewManager);
   }
 
   @Test
@@ -176,8 +210,8 @@ public class SqlModuleTest
     injector = makeInjectorWithProperties(props);
 
     ViewManager viewManager = injector.getInstance(Key.get(ViewManager.class));
-    Assert.assertNotNull(viewManager);
-    Assert.assertTrue(viewManager instanceof BindTestViewManager);
+    Assertions.assertNotNull(viewManager);
+    Assertions.assertTrue(viewManager instanceof BindTestViewManager);
   }
 
   private Injector makeInjectorWithProperties(final Properties props)
@@ -198,12 +232,14 @@ public class SqlModuleTest
               binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
               binder.bind(JsonConfigurator.class).in(LazySingleton.class);
               binder.bind(Properties.class).toInstance(props);
+              JsonConfigProvider.bind(binder, "druid.server.http", ServerConfig.class);
               binder.bind(ExprMacroTable.class).toInstance(ExprMacroTable.nil());
               binder.bind(AuthorizerMapper.class).toInstance(CalciteTests.TEST_AUTHORIZER_MAPPER);
               binder.bind(Escalator.class).toInstance(new NoopEscalator());
               binder.bind(ServiceEmitter.class).toInstance(serviceEmitter);
               binder.bind(RequestLogger.class).toInstance(NoopRequestLogger.instance());
               binder.bind(QueryConfigProvider.class).to(DefaultQueryConfig.class);
+              binder.bind(QueryContextConfig.class).toInstance(QueryContextConfig.DEFAULT);
               binder.bind(FilteredServerInventoryView.class).toInstance(inventoryView);
               binder.bind(TimelineServerView.class).toInstance(timelineServerView);
               binder.bind(DruidNodeDiscoveryProvider.class).toInstance(druidNodeDiscoveryProvider);

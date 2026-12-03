@@ -25,9 +25,11 @@ import com.google.common.base.Supplier;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import jakarta.validation.constraints.NotNull;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.dbcp2.BasicDataSource;
 import org.apache.commons.dbcp2.BasicDataSourceFactory;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.RetryUtils;
 import org.apache.druid.java.util.common.StringUtils;
@@ -49,7 +51,6 @@ import org.skife.jdbi.v2.util.ByteArrayMapper;
 import org.skife.jdbi.v2.util.IntegerMapper;
 
 import javax.annotation.Nullable;
-import javax.validation.constraints.NotNull;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
@@ -73,8 +74,8 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
   private static final String PAYLOAD_TYPE = "BLOB";
   private static final String COLLATION = "";
 
-  static final int QUIET_RETRIES = 2;
-  static final int DEFAULT_MAX_TRIES = 3;
+  public static final int QUIET_RETRIES = 2;
+  public static final int DEFAULT_MAX_TRIES = 3;
 
   private final Supplier<MetadataStorageConnectorConfig> config;
   private final Supplier<MetadataStorageTablesConfig> tablesConfigSupplier;
@@ -170,7 +171,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
       );
     }
     catch (Exception e) {
-      Throwables.propagateIfPossible(e);
+      throwIfUnchecked(e);
       throw new RuntimeException(e);
     }
   }
@@ -193,7 +194,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
       );
     }
     catch (Exception e) {
-      Throwables.propagateIfPossible(e);
+      throwIfUnchecked(e);
       throw new RuntimeException(e);
     }
   }
@@ -238,13 +239,17 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
   /**
    * Creates the given table and indexes if the table doesn't already exist.
+   *
+   * @return true if the table was created by this call, false if it already
+   * existed or could not be created.
    */
-  public void createTable(final String tableName, final Iterable<String> sql)
+  public boolean createTable(final String tableName, final Iterable<String> sql)
   {
     try {
-      retryWithHandle(handle -> {
+      return retryWithHandle(handle -> {
         if (tableExists(handle, tableName)) {
           log.info("Table[%s] already exists", tableName);
+          return false;
         } else {
           log.info("Creating table[%s]", tableName);
           final Batch batch = handle.createBatch();
@@ -252,12 +257,13 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
             batch.add(s);
           }
           batch.execute();
+          return true;
         }
-        return null;
       });
     }
     catch (Exception e) {
       log.warn(e, "Exception creating table");
+      return false;
     }
   }
 
@@ -379,7 +385,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
     createStatementBuilder.append("PRIMARY KEY (id)\n)");
 
-    createTable(
+    final boolean isNewTable = createTable(
         tableName,
         ImmutableList.of(
             StringUtils.format(
@@ -405,11 +411,15 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     // engines like InnoDB that append the primary key to secondary indexes).
     // Its leading 'used' column also serves plain 'WHERE used = ?' lookups, so a
     // separate IDX_%S_USED index is not created.
-    createIndex(
-        tableName,
-        "IDX_%S_USED_USLU_DATASOURCE",
-        List.of("used", "used_status_last_updated", "dataSource", "id")
-    );
+    // On an existing table, this index is created only by alterSegmentTable()
+    // if migrateSegmentsUsedIndex is enabled.
+    if (isNewTable) {
+      createIndex(
+          tableName,
+          "IDX_%S_USED_USLU_DATASOURCE",
+          List.of("used", "used_status_last_updated", "dataSource", "id")
+      );
+    }
   }
 
   private void createUpgradeSegmentsTable(final String tableName)
@@ -669,16 +679,30 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
         "IDX_%S_DATASOURCE_UPGRADED_FROM_SEGMENT_ID",
         List.of("dataSource", "upgraded_from_segment_id")
     );
-    // Migration for existing tables: covering index backing the used-segment ID
-    // scan on every cache sync (see createSegmentTable).
-    createIndex(
-        tableName,
-        "IDX_%S_USED_USLU_DATASOURCE",
-        List.of("used", "used_status_last_updated", "dataSource", "id")
-    );
-    // The covering index above leads with 'used', so it supersedes the single-column
-    // IDX_%S_USED. Drop the now-redundant index on existing tables.
-    dropIndex(tableName, "IDX_%S_USED", List.of("used"));
+
+    if (tablesConfigSupplier.get().isMigrateSegmentsUsedIndex()) {
+      log.info(
+          "Migrating used segments index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateSegmentsUsedIndex] is enabled.",
+          tableName
+      );
+      // Migration for existing tables: covering index backing the used-segment ID
+      // scan on every cache sync (see createSegmentTable).
+      createIndex(
+          tableName,
+          "IDX_%S_USED_USLU_DATASOURCE",
+          List.of("used", "used_status_last_updated", "dataSource", "id")
+      );
+      // The covering index above leads with 'used', so it supersedes the single-column
+      // IDX_%S_USED. Drop the now-redundant index on existing tables.
+      dropIndex(tableName, "IDX_%S_USED", List.of("used"));
+    } else {
+      log.info(
+          "Skipping migration of used segments index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateSegmentsUsedIndex] is disabled.",
+          tableName
+      );
+    }
   }
 
   @Override
@@ -974,7 +998,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
       );
     }
     catch (Exception e) {
-      Throwables.throwIfUnchecked(e);
+      throwIfUnchecked(e);
       throw new RuntimeException(e);
     }
   }
@@ -1052,6 +1076,51 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     if (config.get().isCreateTables()) {
       createAuditTable(tablesConfigSupplier.get().getAuditTable());
     }
+  }
+
+  /**
+   * Returns the columns of the given table, in the order reported by the database, or an empty list if the table
+   * does not exist. Throws if the database metadata cannot be read, so that a caller which acts on a table being
+   * absent does not mistake a failed lookup for an absent table.
+   *
+   * The lookup is scoped to the schema returned by {@link #getMetadataTableSchema(Connection)}, which is the schema
+   * an unqualified table name resolves to. Rather than passing the table name as a search pattern, in which '_' is a
+   * wildcard and which is case-sensitive while the database folds unquoted identifiers, the returned table names are
+   * compared to the given one ignoring case. The schema is a search pattern too, so the returned schema is compared
+   * to it as well, in case the configured schema contains a '_' or '%' which would otherwise match other schemas.
+   */
+  public List<String> getTableColumns(final String tableName)
+  {
+    return getDBI().withHandle(handle -> {
+      final List<String> columns = new ArrayList<>();
+      if (tableExists(handle, tableName)) {
+        final Connection conn = handle.getConnection();
+        final String schema = getMetadataTableSchema(conn);
+        try (ResultSet rs = conn.getMetaData().getColumns(null, schema, null, null)) {
+          while (rs.next()) {
+            if (tableName.equalsIgnoreCase(rs.getString("TABLE_NAME"))
+                && (schema == null || schema.equals(rs.getString("TABLE_SCHEM")))) {
+              columns.add(rs.getString("COLUMN_NAME"));
+            }
+          }
+        }
+      }
+      return columns;
+    });
+  }
+
+  /**
+   * Returns the schema that the Druid metadata tables live in, i.e. the schema that an unqualified
+   * table name in a Druid SQL statement resolves to, or null if the schema is unknown and lookups
+   * should not be scoped to a schema.
+   *
+   * Connectors that scope {@link #tableExists} to a configured schema must override this so that
+   * both lookups agree.
+   */
+  @Nullable
+  public String getMetadataTableSchema(final Connection connection) throws SQLException
+  {
+    return connection.getSchema();
   }
 
   @Override
@@ -1387,6 +1456,15 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     } else {
       // do nothing
     }
+  }
+
+  private static void throwIfUnchecked(Throwable t)
+  {
+    final Throwable rootCause = Throwables.getRootCause(t);
+    if (rootCause instanceof DruidException druidException) {
+      throw druidException;
+    }
+    Throwables.throwIfUnchecked(t);
   }
 
   public static boolean isStatementException(Throwable e)

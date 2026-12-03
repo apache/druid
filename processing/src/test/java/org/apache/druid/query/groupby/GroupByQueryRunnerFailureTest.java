@@ -23,16 +23,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import org.apache.druid.collections.CloseableDefaultBlockingPool;
 import org.apache.druid.collections.CloseableStupidPool;
 import org.apache.druid.collections.ReferenceCountingResourceHolder;
+import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.ForwardingQueryProcessingPool;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryProcessingPool;
@@ -40,31 +42,37 @@ import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.ResourceLimitExceededException;
+import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.BufferAggregator;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
+import org.apache.druid.query.aggregation.CountBufferAggregator;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.groupby.epinephelinae.SpillingGrouper;
+import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.TestHelper;
-import org.junit.After;
-import org.junit.AfterClass;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
-import org.junit.runners.Parameterized.Parameters;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass
+
+@MethodSource("constructorFeeder")
 public class GroupByQueryRunnerFailureTest
 {
   private QueryProcessingPool processingPool;
@@ -95,9 +103,6 @@ public class GroupByQueryRunnerFailureTest
       return 2;
     }
   };
-
-  @Rule
-  public ExpectedException expectedException = ExpectedException.none();
 
   private static GroupByQueryRunnerFactory makeQueryRunnerFactory(
       final ObjectMapper mapper,
@@ -140,13 +145,13 @@ public class GroupByQueryRunnerFailureTest
 
   private QueryRunner<ResultRow> runner;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
-    Assert.assertEquals(
-        "MERGE_BUFFER_POOL size, pre-test",
+    Assertions.assertEquals(
         MERGE_BUFFER_POOL.maxSize(),
-        MERGE_BUFFER_POOL.getPoolSize()
+        MERGE_BUFFER_POOL.getPoolSize(),
+        "MERGE_BUFFER_POOL size, pre-test"
     );
     processingPool = new ForwardingQueryProcessingPool(
         Execs.multiThreaded(2, "GroupByQueryRunnerFailureTestExecutor-%d"),
@@ -154,25 +159,23 @@ public class GroupByQueryRunnerFailureTest
     );
   }
 
-  @After
+  @AfterEach
   public void tearDown()
   {
-    Assert.assertEquals(
-        "MERGE_BUFFER_POOL size, post-test",
+    Assertions.assertEquals(
         MERGE_BUFFER_POOL.maxSize(),
-        MERGE_BUFFER_POOL.getPoolSize()
+        MERGE_BUFFER_POOL.getPoolSize(),
+        "MERGE_BUFFER_POOL size, post-test"
     );
     processingPool.shutdown();
   }
 
-  @AfterClass
+  @AfterAll
   public static void teardownClass()
   {
     BUFFER_POOL.close();
     MERGE_BUFFER_POOL.close();
   }
-
-  @Parameters(name = "{0}")
   public static Collection<Object[]> constructorFeeder()
   {
     final List<Object[]> args = new ArrayList<>();
@@ -187,12 +190,146 @@ public class GroupByQueryRunnerFailureTest
     this.runner = FACTORY.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
   }
 
-  @Test(timeout = 60_000L)
+  @Test
+  public void testWorkerReferencesReleasedOnSuccess() throws Exception
+  {
+    assertWorkerReferencesReleased(WorkerFailure.NONE);
+  }
+
+  @Test
+  public void testWorkerReferencesReleasedOnInputFailure() throws Exception
+  {
+    assertWorkerReferencesReleased(WorkerFailure.INPUT);
+  }
+
+  @Test
+  public void testWorkerReferencesReleasedOnAggregationFailure() throws Exception
+  {
+    assertWorkerReferencesReleased(WorkerFailure.AGGREGATION);
+  }
+
+  @Test
+  public void testWorkerReferencesReleasedOnTimeout() throws Exception
+  {
+    assertWorkerReferencesReleased(WorkerFailure.TIMEOUT);
+  }
+
+  private enum WorkerFailure
+  {
+    NONE, INPUT, AGGREGATION, TIMEOUT
+  }
+
+  private void assertWorkerReferencesReleased(final WorkerFailure failure) throws Exception
+  {
+    final QueryProcessingPool workerPool = new ForwardingQueryProcessingPool(
+        Execs.singleThreaded("GroupByQueryRunnerFailureTest-retention-%d")
+    );
+    try {
+      final AggregatorFactory aggregator;
+      if (failure == WorkerFailure.AGGREGATION) {
+        aggregator = new CountAggregatorFactory("rows")
+        {
+          @Override
+          public AggregatorFactory getCombiningFactory()
+          {
+            return this;
+          }
+
+          @Override
+          public BufferAggregator factorizeBuffered(final ColumnSelectorFactory metricFactory)
+          {
+            return new CountBufferAggregator()
+            {
+              @Override
+              public void aggregate(final ByteBuffer buf, final int position)
+              {
+                throw new ISE("Simulated aggregation failure");
+              }
+            };
+          }
+        };
+      } else {
+        aggregator = new LongSumAggregatorFactory("rows", "rows");
+      }
+      final GroupByQuery query = GroupByQuery.builder()
+          .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+          .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
+          .setGranularity(Granularities.ALL)
+          .setAggregatorSpecs(aggregator)
+          .setContext(QueryContext.ofMap(
+              QueryContextParameters.TIMEOUT,
+              failure == WorkerFailure.TIMEOUT ? 500L : 10_000L
+          ))
+          .build();
+      final CountDownLatch inputConsumed = new CountDownLatch(1);
+      final QueryRunner<ResultRow> input = (queryPlus, responseContext) -> Sequences.concat(
+          Sequences.simple(ImmutableList.of(ResultRow.of(1L))),
+          Sequences.simple(() -> {
+            inputConsumed.countDown();
+            if (failure == WorkerFailure.TIMEOUT) {
+              try {
+                Assertions.assertTrue(new CountDownLatch(1).await(10, TimeUnit.SECONDS), "Expected cancellation");
+              }
+              catch (InterruptedException e) {
+                throw new QueryInterruptedException(e);
+              }
+            }
+            if (failure == WorkerFailure.INPUT) {
+              throw new ISE("Simulated input failure after aggregation");
+            }
+            return Collections.<ResultRow>emptyIterator();
+          })
+      );
+      final QueryRunner<ResultRow> mergedRunner = FACTORY.mergeRunners(workerPool, ImmutableList.of(input));
+      if (failure == WorkerFailure.INPUT || failure == WorkerFailure.AGGREGATION) {
+        final RuntimeException exception = Assertions.assertThrows(
+            RuntimeException.class,
+            () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, mergedRunner, query)
+        );
+        Assertions.assertInstanceOf(ISE.class, exception.getCause().getCause());
+      } else if (failure == WorkerFailure.TIMEOUT) {
+        Assertions.assertThrows(
+            QueryTimeoutException.class,
+            () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, mergedRunner, query)
+        );
+        Assertions.assertEquals(0, inputConsumed.getCount(), "Worker must aggregate before cancellation");
+      } else {
+        Assertions.assertEquals(
+            ImmutableList.of(ResultRow.of(1L)),
+            GroupByQueryRunnerTestHelper.runQuery(FACTORY, mergedRunner, query)
+        );
+      }
+      workerPool.submit(() -> {
+        // Inspect the idle worker directly, without depending on garbage collection or ThreadLocal key expunging.
+        final Field threadLocalsField = Thread.class.getDeclaredField("threadLocals");
+        threadLocalsField.setAccessible(true);
+        final Object threadLocals = threadLocalsField.get(Thread.currentThread());
+        if (threadLocals != null) {
+          final Field tableField = threadLocals.getClass().getDeclaredField("table");
+          tableField.setAccessible(true);
+          for (final Object entry : (Object[]) tableField.get(threadLocals)) {
+            if (entry != null) {
+              final Field valueField = entry.getClass().getDeclaredField("value");
+              valueField.setAccessible(true);
+              final Object value = valueField.get(entry);
+              Assertions.assertFalse(value instanceof SpillingGrouper, "Worker retained a query grouper");
+              Assertions.assertFalse(value instanceof ResultRow, "Worker retained an input row");
+            }
+          }
+        }
+        return null;
+      }).get(10, TimeUnit.SECONDS);
+    }
+    finally {
+      workerPool.shutdownNow();
+      Assertions.assertTrue(workerPool.awaitTermination(10, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 60_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void testNotEnoughMergeBuffersOnQueryable()
   {
-    expectedException.expect(ResourceLimitExceededException.class);
-    expectedException.expectMessage("Query needs 2 merge buffers, but only 1 merge buffers were configured");
-
     final GroupByQuery query = GroupByQuery
         .builder()
         .setDataSource(
@@ -209,17 +346,22 @@ public class GroupByQueryRunnerFailureTest
         .setGranularity(Granularities.ALL)
         .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
-        .setContext(ImmutableMap.of(QueryContexts.TIMEOUT_KEY, 500))
+        .setContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 500L))
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query);
+    final ResourceLimitExceededException exception = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+    );
+    Assertions.assertTrue(
+        exception.getMessage().contains("Query needs 2 merge buffers, but only 1 merge buffers were configured")
+    );
   }
 
-  @Test(timeout = 60_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 60_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void testResourceLimitExceededOnBroker()
   {
-    expectedException.expect(ResourceLimitExceededException.class);
-
     final GroupByQuery query = GroupByQuery
         .builder()
         .setDataSource(
@@ -247,13 +389,17 @@ public class GroupByQueryRunnerFailureTest
         .setGranularity(Granularities.ALL)
         .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
-        .setContext(ImmutableMap.of(QueryContexts.TIMEOUT_KEY, 500))
+        .setContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 500L))
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query);
+    Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+    );
   }
 
-  @Test(timeout = 60_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 60_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void testInsufficientResourcesOnBroker()
   {
     final GroupByQuery query = GroupByQuery
@@ -272,15 +418,19 @@ public class GroupByQueryRunnerFailureTest
         .setGranularity(Granularities.ALL)
         .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
-        .setContext(ImmutableMap.of(QueryContexts.TIMEOUT_KEY, 500))
+        .setContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 500L))
         .build();
 
     List<ReferenceCountingResourceHolder<ByteBuffer>> holder = null;
     try {
       holder = MERGE_BUFFER_POOL.takeBatch(1, 10);
-      expectedException.expect(ResourceLimitExceededException.class);
-      expectedException.expectMessage("Query needs 2 merge buffers, but only 1 merge buffers were configured");
-      GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query);
+      final ResourceLimitExceededException exception = Assertions.assertThrows(
+          ResourceLimitExceededException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+      );
+      Assertions.assertTrue(
+          exception.getMessage().contains("Query needs 2 merge buffers, but only 1 merge buffers were configured")
+      );
     }
     finally {
       if (holder != null) {
@@ -289,7 +439,8 @@ public class GroupByQueryRunnerFailureTest
     }
   }
 
-  @Test(timeout = 60_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 60_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void testTimeoutExceptionOnQueryable_singleThreaded()
   {
     final GroupByQuery query = GroupByQuery
@@ -299,7 +450,7 @@ public class GroupByQueryRunnerFailureTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
         .setGranularity(Granularities.ALL)
-        .overrideContext(ImmutableMap.of(QueryContexts.TIMEOUT_KEY, 1))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 1L))
         .queryId("test")
         .build();
 
@@ -327,15 +478,63 @@ public class GroupByQueryRunnerFailureTest
 
     QueryRunner<ResultRow> mergeRunners = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner, mockRunner));
 
-    QueryTimeoutException ex = Assert.assertThrows(
+    QueryTimeoutException ex = Assertions.assertThrows(
         QueryTimeoutException.class,
         () -> GroupByQueryRunnerTestHelper.runQuery(factory, mergeRunners, query)
     );
     // Assert overall timeout is triggered
-    Assert.assertEquals("Query [test] timed out", ex.getMessage());
+    Assertions.assertEquals("Query [test] timed out", ex.getMessage());
   }
 
-  @Test(timeout = 60_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 60_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
+  public void testInvalidInputExceptionOnQueryable_multiThreaded()
+  {
+    final GroupByQuery query = GroupByQuery
+        .builder()
+        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+        .setDimensions(new DefaultDimensionSpec("quality", "alias"))
+        .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
+        .setGranularity(Granularities.ALL)
+        .queryId("test-invalid-input")
+        .build();
+
+    GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
+        GroupByQueryRunnerTest.DEFAULT_MAPPER,
+        new GroupByQueryConfig()
+        {
+          @Override
+          public boolean isSingleThreaded()
+          {
+            return false;
+          }
+        }
+    );
+
+    DruidException expected = InvalidInput.exception(
+        "Projection[p] specified, but does not satisfy query"
+    );
+
+    QueryRunner<ResultRow> failingRunner = (queryPlus, responseContext) -> {
+      throw expected;
+    };
+
+    QueryRunner<ResultRow> mergeRunners = factory.mergeRunners(
+        processingPool,
+        List.of(runner, failingRunner)
+    );
+
+    DruidException actual = Assertions.assertThrows(
+        DruidException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, mergeRunners, query)
+    );
+
+    Assertions.assertSame(expected, actual);
+  }
+
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 60_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void testTimeoutExceptionOnQueryable_multiThreaded()
   {
     final GroupByQuery query = GroupByQuery
@@ -345,7 +544,7 @@ public class GroupByQueryRunnerFailureTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
         .setGranularity(Granularities.ALL)
-        .overrideContext(Map.of(QueryContexts.TIMEOUT_KEY, 1))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 1L))
         .queryId("test")
         .build();
 
@@ -376,15 +575,16 @@ public class GroupByQueryRunnerFailureTest
         List.of(runner, mockRunner)
     );
 
-    QueryTimeoutException ex = Assert.assertThrows(
+    QueryTimeoutException ex = Assertions.assertThrows(
         QueryTimeoutException.class,
         () -> GroupByQueryRunnerTestHelper.runQuery(factory, mergeRunners, query)
     );
     // Assert overall timeout is triggered
-    Assert.assertEquals("Query [test] timed out", ex.getMessage());
+    Assertions.assertEquals("Query [test] timed out", ex.getMessage());
   }
 
-  @Test(timeout = 20_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 20_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void test_multiThreaded_perSegmentTimeout_causes_queryTimeout()
   {
     final GroupByQuery query = GroupByQuery
@@ -394,11 +594,11 @@ public class GroupByQueryRunnerFailureTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
         .setGranularity(Granularities.ALL)
-        .overrideContext(Map.of(
-            QueryContexts.TIMEOUT_KEY,
-            300_000,
-            QueryContexts.PER_SEGMENT_TIMEOUT_KEY,
-            100
+        .overrideContext(QueryContext.ofMap(
+            QueryContextParameters.TIMEOUT,
+            300_000L,
+            QueryContextParameters.PER_SEGMENT_TIMEOUT,
+            100L
         ))
         .queryId("test")
         .build();
@@ -430,15 +630,16 @@ public class GroupByQueryRunnerFailureTest
         List.of(runner, mockRunner)
     );
 
-    QueryTimeoutException ex = Assert.assertThrows(
+    QueryTimeoutException ex = Assertions.assertThrows(
         QueryTimeoutException.class,
         () -> GroupByQueryRunnerTestHelper.runQuery(factory, mergeRunners, query)
     );
     // Assert per-segment timeout is triggered
-    Assert.assertEquals("Query timeout, cancelling pending results for query [test]. Per-segment timeout exceeded.", ex.getMessage());
+    Assertions.assertEquals("Query timeout, cancelling pending results for query [test]. Per-segment timeout exceeded.", ex.getMessage());
   }
 
-  @Test(timeout = 20_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 20_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void test_singleThreaded_perSegmentTimeout_causes_queryTimeout()
   {
     final GroupByQuery query = GroupByQuery
@@ -448,11 +649,11 @@ public class GroupByQueryRunnerFailureTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
         .setGranularity(Granularities.ALL)
-        .overrideContext(Map.of(
-            QueryContexts.TIMEOUT_KEY,
-            300_000,
-            QueryContexts.PER_SEGMENT_TIMEOUT_KEY,
-            100
+        .overrideContext(QueryContext.ofMap(
+            QueryContextParameters.TIMEOUT,
+            300_000L,
+            QueryContextParameters.PER_SEGMENT_TIMEOUT,
+            100L
         ))
         .queryId("test")
         .build();
@@ -484,15 +685,16 @@ public class GroupByQueryRunnerFailureTest
         List.of(runner, mockRunner)
     );
 
-    QueryTimeoutException ex = Assert.assertThrows(
+    QueryTimeoutException ex = Assertions.assertThrows(
         QueryTimeoutException.class,
         () -> GroupByQueryRunnerTestHelper.runQuery(factory, mergeRunners, query)
     );
     // Assert per-segment timeout is triggered
-    Assert.assertEquals("Query timeout, cancelling pending results for query [test]. Per-segment timeout exceeded.", ex.getMessage());
+    Assertions.assertEquals("Query timeout, cancelling pending results for query [test]. Per-segment timeout exceeded.", ex.getMessage());
   }
 
-  @Test(timeout = 5_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 5_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   public void test_perSegmentTimeout_crossQuery() throws Exception
   {
     GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(
@@ -514,9 +716,11 @@ public class GroupByQueryRunnerFailureTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
         .setGranularity(Granularities.ALL)
-        .overrideContext(Map.of(
-            QueryContexts.TIMEOUT_KEY, 300_000,
-            QueryContexts.PER_SEGMENT_TIMEOUT_KEY, 1_000
+        .overrideContext(QueryContext.ofMap(
+            QueryContextParameters.TIMEOUT,
+            300_000L,
+            QueryContextParameters.PER_SEGMENT_TIMEOUT,
+            1_000L
         ))
         .queryId("slow")
         .build();
@@ -528,9 +732,11 @@ public class GroupByQueryRunnerFailureTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
         .setGranularity(Granularities.ALL)
-        .overrideContext(Map.of(
-            QueryContexts.TIMEOUT_KEY, 5_000,
-            QueryContexts.PER_SEGMENT_TIMEOUT_KEY, 100
+        .overrideContext(QueryContext.ofMap(
+            QueryContextParameters.TIMEOUT,
+            5_000L,
+            QueryContextParameters.PER_SEGMENT_TIMEOUT,
+            100L
         ))
         .queryId("fast")
         .build();
@@ -568,7 +774,7 @@ public class GroupByQueryRunnerFailureTest
         thrown.set(e);
         return;
       }
-      Assert.fail("Expected QueryTimeoutException for slow query");
+      Assertions.fail("Expected QueryTimeoutException for slow query");
     });
 
     slowQueryThread.start();
@@ -585,20 +791,20 @@ public class GroupByQueryRunnerFailureTest
         );
       }
       catch (Exception e) {
-        Assert.fail("Expected fast query to succeed");
+        Assertions.fail("Expected fast query to succeed");
       }
     });
 
     fastQueryThread.start();
     boolean fastStartedEarly = fastStart.await(500, TimeUnit.MILLISECONDS);
-    Assert.assertFalse(
-        "Fast query should be blocked and not started while slow queries are running",
-        fastStartedEarly
+    Assertions.assertFalse(
+        fastStartedEarly,
+        "Fast query should be blocked and not started while slow queries are running"
     );
 
     fastQueryThread.join();
     slowQueryThread.join();
 
-    Assert.assertEquals("Query timeout, cancelling pending results for query [slow]. Per-segment timeout exceeded.", thrown.get().getMessage());
+    Assertions.assertEquals("Query timeout, cancelling pending results for query [slow]. Per-segment timeout exceeded.", thrown.get().getMessage());
   }
 }

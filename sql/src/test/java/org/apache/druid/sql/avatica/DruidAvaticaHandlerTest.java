@@ -31,7 +31,6 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.google.inject.Injector;
 import com.google.inject.TypeLiteral;
-import com.google.inject.multibindings.Multibinder;
 import com.google.inject.name.Names;
 import org.apache.calcite.avatica.AvaticaClientRuntimeException;
 import org.apache.calcite.avatica.AvaticaSqlException;
@@ -40,6 +39,8 @@ import org.apache.calcite.avatica.Meta;
 import org.apache.calcite.avatica.MissingResultsException;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.avatica.SqlType;
+import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
+import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.StartupInjectorBuilder;
@@ -54,10 +55,11 @@ import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.math.expr.ExprMacroTable;
-import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
+import org.apache.druid.query.context.QueryContextConfig;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.http.ClientSqlParameter;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.segment.join.JoinableFactoryWrapper;
@@ -72,9 +74,11 @@ import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.log.TestRequestLogger;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
-import org.apache.druid.server.security.Access;
+import org.apache.druid.server.security.AllowAllAuthenticator;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthTestUtils;
+import org.apache.druid.server.security.AuthenticationResult;
+import org.apache.druid.server.security.Authenticator;
 import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.Escalator;
@@ -84,12 +88,12 @@ import org.apache.druid.sql.avatica.DruidJdbcResultSet.ResultFetcherFactory;
 import org.apache.druid.sql.calcite.planner.CalciteRulesManager;
 import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.CatalogResolver;
+import org.apache.druid.sql.calcite.planner.CatalogTableWriter;
 import org.apache.druid.sql.calcite.planner.DruidOperatorTable;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.planner.PlannerFactory;
-import org.apache.druid.sql.calcite.schema.DruidSchemaCatalog;
+import org.apache.druid.sql.calcite.schema.DruidSchemaCatalogProvider;
 import org.apache.druid.sql.calcite.schema.DruidSchemaName;
-import org.apache.druid.sql.calcite.schema.NamedSchema;
 import org.apache.druid.sql.calcite.util.CalciteTestBase;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.apache.druid.sql.calcite.util.QueryFrameworkUtils;
@@ -97,14 +101,17 @@ import org.apache.druid.sql.calcite.util.datasets.TestDataSet;
 import org.apache.druid.sql.guice.SqlModule;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.eclipse.jetty.server.Server;
+import org.hamcrest.CoreMatchers;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
-import org.junit.Assert;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.skife.jdbi.v2.DBI;
@@ -139,6 +146,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+
 /**
  * Tests the Avatica-based JDBC implementation using JSON serialization. See
  * {@link DruidAvaticaProtobufHandlerTest} for a subclass which runs
@@ -164,6 +173,15 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   }
 
   private static final String DUMMY_SQL_QUERY_ID = "dummy";
+
+  /**
+   * Tag of tests that run against a Broker that accepts unknown query context parameters.
+   */
+  private static final String ACCEPT_UNKNOWN_CONTEXT_PARAMETERS = "acceptUnknownContextParameters";
+  /**
+   * Tag for tests that run with {@code allowedRegex=[]}, which hides error detail from clients.
+   */
+  private static final String EMPTY_ERROR_ALLOWLIST = "emptyErrorAllowlist";
 
   private static QueryRunnerFactoryConglomerate conglomerate;
   private static SpecificSegmentsQuerySegmentWalker walker;
@@ -196,9 +214,9 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   private Injector injector;
   private TestRequestLogger testRequestLogger;
 
-  private DruidSchemaCatalog makeRootSchema()
+  private DruidSchemaCatalogProvider makeRootSchemaProvider()
   {
-    return CalciteTests.createMockRootSchema(
+    return CalciteTests.createMockRootSchemaProvider(
         conglomerate,
         walker,
         plannerConfig,
@@ -272,9 +290,12 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   }
 
   @BeforeEach
-  public void setUp() throws Exception
+  public void setUp(final TestInfo testInfo) throws Exception
   {
-    final DruidSchemaCatalog rootSchema = makeRootSchema();
+    final QueryContextConfig queryContextConfig = testInfo.getTags().contains(ACCEPT_UNKNOWN_CONTEXT_PARAMETERS)
+                                                  ? new QueryContextConfig(false)
+                                                  : QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG;
+    final DruidSchemaCatalogProvider rootSchemaProvider = makeRootSchemaProvider();
     testRequestLogger = new TestRequestLogger();
 
     injector = new CoreInjectorBuilder(new StartupInjectorBuilder().build())
@@ -293,11 +314,9 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
               binder.bind(DefaultQueryConfig.class)
                     .toInstance(new DefaultQueryConfig(ImmutableMap.of("forbidden-key", "system-default-value")));
               binder.bind(QueryConfigProvider.class).to(DefaultQueryConfig.class);
+              binder.bind(QueryContextConfig.class).toInstance(queryContextConfig);
               binder.bind(RequestLogger.class).toInstance(testRequestLogger);
-              binder.bind(DruidSchemaCatalog.class).toInstance(rootSchema);
-              for (NamedSchema schema : rootSchema.getNamedSchemas().values()) {
-                Multibinder.newSetBinder(binder, NamedSchema.class).addBinding().toInstance(schema);
-              }
+              binder.bind(DruidSchemaCatalogProvider.class).toInstance(rootSchemaProvider);
               binder.bind(QueryLifecycleFactory.class)
                     .toInstance(CalciteTests.createMockQueryLifecycleFactory(walker, conglomerate));
               binder.bind(DruidOperatorTable.class).toInstance(operatorTable);
@@ -319,6 +338,19 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
               binder.bind(CalciteRulesManager.class).toInstance(new CalciteRulesManager(ImmutableSet.of()));
               binder.bind(JoinableFactoryWrapper.class).toInstance(CalciteTests.createJoinableFactoryWrapper());
               binder.bind(CatalogResolver.class).toInstance(CatalogResolver.NULL_RESOLVER);
+              binder.bind(CatalogTableWriter.class).toInstance(CatalogTableWriter.NOT_AVAILABLE);
+              if (testInfo.getTags().contains(EMPTY_ERROR_ALLOWLIST)) {
+                binder.bind(ServerConfig.class).toInstance(
+                    new ServerConfig()
+                    {
+                      @Override
+                      public ErrorResponseTransformStrategy getErrorResponseTransformStrategy()
+                      {
+                        return new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of());
+                      }
+                    }
+                );
+              }
             }
         )
         .build();
@@ -334,9 +366,9 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
 
     final Properties propertiesLosAngeles = new Properties();
-    propertiesLosAngeles.setProperty("sqlTimeZone", "America/Los_Angeles");
+    propertiesLosAngeles.setProperty(QueryContextParameters.SQL_TIME_ZONE.getName(), "America/Los_Angeles");
     propertiesLosAngeles.setProperty("user", "regularUserLA");
-    propertiesLosAngeles.setProperty(BaseQuery.SQL_QUERY_ID, DUMMY_SQL_QUERY_ID);
+    propertiesLosAngeles.setProperty(QueryContextParameters.SQL_QUERY_ID.getName(), DUMMY_SQL_QUERY_ID);
     clientLosAngeles = DriverManager.getConnection(server.url, propertiesLosAngeles);
   }
 
@@ -361,7 +393,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     try (Statement stmt = client.createStatement()) {
       final ResultSet resultSet = stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo;");
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 6L)
           ),
@@ -371,16 +403,83 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   }
 
   @Test
+  public void testUnknownContextKey()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("user", "regularUserLA");
+    properties.setProperty("useCahce", "false");
+    // The connection properties are the context of every statement, so they're validated when the connection opens.
+    final Exception e = Assertions.assertThrows(
+        Exception.class,
+        () -> DriverManager.getConnection(server.url, properties)
+    );
+    Assertions.assertTrue(
+        e.getMessage().contains("Unknown query context parameter [useCahce]. Did you mean [useCache]?"),
+        e.getMessage()
+    );
+  }
+
+  @Test
+  @Tag(ACCEPT_UNKNOWN_CONTEXT_PARAMETERS)
+  public void testInvalidContextValue()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("user", "regularUserLA");
+    properties.setProperty("maxRowsQueuedForOrdering", "0");
+    final Exception e = Assertions.assertThrows(
+        Exception.class,
+        () -> DriverManager.getConnection(server.url, properties)
+    );
+    Assertions.assertTrue(
+        e.getMessage().contains(
+            "Query context parameter [maxRowsQueuedForOrdering] must be within the range [1, 2147483647], but was [0]"
+        ),
+        e.getMessage()
+    );
+  }
+
+  /**
+   * The authorizer only denies context keys with "forbidden" in their name, which are not query context parameters.
+   */
+  @Test
+  @Tag(ACCEPT_UNKNOWN_CONTEXT_PARAMETERS)
   public void testForbiddenContextKey() throws SQLException
   {
     final Properties propertiesSetForbiddenKey = new Properties();
     propertiesSetForbiddenKey.setProperty("user", "regularUserLA");
     propertiesSetForbiddenKey.setProperty("forbidden-key", "val");
     try (Statement stmt = DriverManager.getConnection(server.url, propertiesSetForbiddenKey).createStatement()) {
-      AvaticaSqlException e = Assert.assertThrows(AvaticaSqlException.class, () -> {
+      AvaticaSqlException e = Assertions.assertThrows(AvaticaSqlException.class, () -> {
         stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
       });
-      Assert.assertTrue(e.getMessage().contains("Remote driver error: Unauthorized"));
+      Assertions.assertTrue(
+          e.getMessage().contains(
+              "Remote driver error: Unauthorized: user[regularUserLA] has no WRITE permission on resource"
+              + " type[QUERY_CONTEXT] name[forbidden-key] in authorizer[allowAll]."
+              + " Ask your administrator to grant this permission to you or your roles."
+          ),
+          e.getMessage()
+      );
+    }
+  }
+
+  /**
+   * Avatica maps a {@link org.apache.druid.server.security.ForbiddenException} with its raw message.
+   * So the statement must already have hidden the detail.
+   */
+  @Test
+  @Tag(ACCEPT_UNKNOWN_CONTEXT_PARAMETERS)
+  @Tag(EMPTY_ERROR_ALLOWLIST)
+  public void testForbiddenContextKey_emptyAllowlistHidesDetail() throws SQLException
+  {
+    final Properties propertiesSetForbiddenKey = new Properties();
+    propertiesSetForbiddenKey.setProperty("user", "regularUserLA");
+    propertiesSetForbiddenKey.setProperty("forbidden-key", "val");
+    try (Statement stmt = DriverManager.getConnection(server.url, propertiesSetForbiddenKey).createStatement()) {
+      AvaticaSqlException e = Assertions.assertThrows(AvaticaSqlException.class, () -> {
+        stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
+      });
+      Assertions.assertTrue(e.getMessage().endsWith("Remote driver error: Unauthorized"), e.getMessage());
     }
   }
 
@@ -390,7 +489,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     try (Statement stmt = clientNoTrailingSlash.createStatement()) {
       final ResultSet resultSet = stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 6L)
           ),
@@ -405,7 +504,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     try (PreparedStatement stmt = client.prepareStatement("SELECT COUNT(*) AS cnt FROM druid.foo")) {
       final ResultSet resultSet = stmt.executeQuery();
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 6L)
           ),
@@ -422,7 +521,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
           "SELECT __time, CAST(__time AS DATE) AS t2 FROM druid.foo LIMIT 1"
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of(
                   "__time", new Timestamp(DateTimes.of("2000-01-01T00:00:00.000Z").getMillis()),
@@ -447,7 +546,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
 
       final List<Map<String, Object>> resultRows = getRows(resultSet);
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of(
                   "__time", new Timestamp(Calcites.jodaToCalciteTimestamp(localDateTime, timeZone)),
@@ -467,7 +566,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
           "SELECT dim2 AS \"x\", dim2 AS \"y\" FROM druid.foo LIMIT 1"
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("x", "a", "y", "a")
           ),
@@ -484,7 +583,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
           "SELECT dim2, dim2 IS NULL AS isnull FROM druid.foo LIMIT 1"
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("dim2", "a", "isnull", false)
           ),
@@ -501,7 +600,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
           "EXPLAIN PLAN FOR SELECT COUNT(*) AS cnt FROM druid.foo"
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of(
                   "PLAN",
@@ -524,7 +623,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataCatalogs() throws SQLException
   {
     final DatabaseMetaData metaData = client.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(Pair.of("TABLE_CAT", "druid"))
         ),
@@ -536,7 +635,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataSchemas() throws SQLException
   {
     final DatabaseMetaData metaData = client.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(Pair.of("TABLE_CATALOG", "druid"), Pair.of("TABLE_SCHEM", "druid"))
         ),
@@ -548,7 +647,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataTables() throws SQLException
   {
     final DatabaseMetaData metaData = client.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_CAT", "druid"),
@@ -596,6 +695,12 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
             row(
                 Pair.of("TABLE_CAT", "druid"),
                 Pair.of("TABLE_NAME", CalciteTests.DATASOURCE3),
+                Pair.of("TABLE_SCHEM", "druid"),
+                Pair.of("TABLE_TYPE", "TABLE")
+            ),
+            row(
+                Pair.of("TABLE_CAT", "druid"),
+                Pair.of("TABLE_NAME", CalciteTests.READ_ONLY_DATASOURCE),
                 Pair.of("TABLE_SCHEM", "druid"),
                 Pair.of("TABLE_TYPE", "TABLE")
             ),
@@ -653,7 +758,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataTablesAsSuperuser() throws SQLException
   {
     final DatabaseMetaData metaData = superuserClient.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_CAT", "druid"),
@@ -711,6 +816,12 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
             ),
             row(
                 Pair.of("TABLE_CAT", "druid"),
+                Pair.of("TABLE_NAME", CalciteTests.READ_ONLY_DATASOURCE),
+                Pair.of("TABLE_SCHEM", "druid"),
+                Pair.of("TABLE_TYPE", "TABLE")
+            ),
+            row(
+                Pair.of("TABLE_CAT", "druid"),
                 Pair.of("TABLE_NAME", CalciteTests.RESTRICTED_BROADCAST_DATASOURCE),
                 Pair.of("TABLE_SCHEM", "druid"),
                 Pair.of("TABLE_TYPE", "TABLE")
@@ -763,7 +874,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataColumns() throws SQLException
   {
     final DatabaseMetaData metaData = client.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -841,7 +952,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataColumnsOnForbiddenDatasource() throws SQLException
   {
     final DatabaseMetaData metaData = client.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(),
         getRows(
             metaData.getColumns(null, "dr_id", CalciteTests.FORBIDDEN_DATASOURCE, null),
@@ -854,7 +965,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testDatabaseMetaDataColumnsWithSuperuser() throws SQLException
   {
     final DatabaseMetaData metaData = superuserClient.getMetaData();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -956,7 +1067,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       throw new RE(e);
     }
     for (int i = 0; i < 2000; i++) {
-      Assert.assertEquals(i + 6, (int) integers.get(i));
+      Assertions.assertEquals(i + 6, (int) integers.get(i));
     }
     exec.shutdown();
   }
@@ -970,11 +1081,11 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       client.createStatement();
     }
 
-    AvaticaClientRuntimeException ex = Assert.assertThrows(
+    AvaticaClientRuntimeException ex = Assertions.assertThrows(
         AvaticaClientRuntimeException.class,
         () -> client.createStatement()
     );
-    Assert.assertTrue(ex.getMessage().contains("Too many open statements, limit is 4"));
+    Assertions.assertTrue(ex.getMessage().contains("Too many open statements, limit is 4"));
   }
 
   @Test
@@ -1000,7 +1111,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         final ResultSet resultSet = statement.executeQuery(
             "SELECT COUNT(*) AS cnt FROM druid.foo"
         );
-        Assert.assertEquals(
+        Assertions.assertEquals(
             ImmutableList.of(
                 ImmutableMap.of("cnt", 6L)
             ),
@@ -1020,14 +1131,14 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     try (Statement statement = client.createStatement()) {
       try {
         statement.executeQuery("SELECT SUM(nonexistent) FROM druid.foo");
-        Assert.fail();
+        Assertions.fail();
       }
       catch (Exception e) {
         // Expected
       }
 
       final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(ImmutableMap.of("cnt", 6L)),
           getRows(resultSet)
       );
@@ -1044,7 +1155,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     for (int i = 0; i < 50; i++) {
       try (final Statement statement = client.createStatement()) {
         statement.executeQuery("SELECT SUM(nonexistent) FROM druid.foo");
-        Assert.fail();
+        Assertions.fail();
       }
       catch (Exception e) {
         // Expected
@@ -1058,7 +1169,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     for (int i = 0; i < 50; i++) {
       try (final Statement statement = client.createStatement()) {
         final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
-        Assert.assertEquals(
+        Assertions.assertEquals(
             ImmutableList.of(ImmutableMap.of("cnt", 6L)),
             getRows(resultSet)
         );
@@ -1080,11 +1191,11 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     // codeql[java/database-resource-leak]
     clientNoTrailingSlash.createStatement();
 
-    AvaticaClientRuntimeException ex = Assert.assertThrows(
+    AvaticaClientRuntimeException ex = Assertions.assertThrows(
         AvaticaClientRuntimeException.class,
         () -> server.getUserConnection()
     );
-    Assert.assertTrue(ex.getMessage().contains("Too many connections"));
+    Assertions.assertTrue(ex.getMessage().contains("Too many connections"));
   }
 
   @Test
@@ -1093,6 +1204,84 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     for (int i = 0; i < CONNECTION_LIMIT * 2; i++) {
       try (Connection connection = server.getUserConnection()) {
       }
+    }
+  }
+
+  @Test
+  public void testStatementExecutionFailsAuthenticationAndFreesConnectionSlot() throws Exception
+  {
+    final AvaticaServerConfig config = new AvaticaServerConfig();
+    config.maxConnections = 1;
+    config.maxStatementsPerConnection = STATEMENT_LIMIT;
+
+    final ScheduledExecutorService exec = Execs.scheduledSingleThreaded("testCreateStatementAuthFailure");
+    final List<Authenticator> authenticators = ImmutableList.of(
+        new AllowAllAuthenticator()
+        {
+          @Override
+          public AuthenticationResult authenticateJDBCContext(Map<String, Object> context)
+          {
+            if (!"druid".equals(context.get("password"))) {
+              return null;
+            }
+            return new AuthenticationResult((String) context.get("user"), AuthConfig.ALLOW_ALL_NAME, null, null);
+          }
+        }
+    );
+
+    final DruidMeta druidMeta = new DruidMeta(
+        makeStatementFactory(),
+        DefaultQueryConfig.NIL,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG,
+        config,
+        new ErrorHandler(new ServerConfig()),
+        exec,
+        authenticators,
+        new ResultFetcherFactory(config.fetchTimeoutMs)
+    );
+
+    try (final ServerWrapper authServer = new ServerWrapper(druidMeta)) {
+      try (final Connection badConnection = authServer.getConnection("regularUser", "wrong-password")) {
+        // openConnection() and createStatement() succeed even with bad credentials;
+        // authentication is deferred until the statement is actually executed.
+        final Statement badStatement = badConnection.createStatement();
+        final AvaticaSqlException ex = Assertions.assertThrows(
+            AvaticaSqlException.class,
+            () -> badStatement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")
+        );
+        Assertions.assertTrue(ex.getMessage().contains("Unauthorized"));
+      }
+
+      // The failed connection must not have consumed the only available slot: a correctly
+      // authenticated connection should succeed immediately afterward, with no need to wait
+      // for the idle timeout or for another connection attempt to trigger closeIfEmpty() eviction.
+      try (final Connection goodConnection = authServer.getConnection("regularUser", "druid")) {
+        // Statement/ResultSet are kept open (then closed in the finally block below) because
+        // closing them immediately would let closeIfEmpty() reclaim the connection's slot before
+        // the sanity check below runs.
+        final Statement statement = goodConnection.createStatement();
+        final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
+        try {
+          Assertions.assertTrue(resultSet.next());
+
+          // Sanity check the other direction: once the single slot is legitimately occupied by a
+          // connection with a real statement on it, a new connection attempt must still be blocked.
+          // The fix only frees slots on authentication failure; it must not otherwise weaken
+          // maxConnections enforcement.
+          final AvaticaClientRuntimeException blockedEx = Assertions.assertThrows(
+              AvaticaClientRuntimeException.class,
+              () -> authServer.getConnection("regularUser", "druid")
+          );
+          Assertions.assertTrue(blockedEx.getMessage().contains("Too many connections"));
+        }
+        finally {
+          resultSet.close();
+          statement.close();
+        }
+      }
+    }
+    finally {
+      exec.shutdown();
     }
   }
 
@@ -1111,7 +1300,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         final ResultSet resultSet = statement.executeQuery(
             "SELECT COUNT(*) AS cnt FROM druid.foo"
         );
-        Assert.assertTrue(resultSet.next());
+        Assertions.assertTrue(resultSet.next());
       }
     }
   }
@@ -1121,7 +1310,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     return QueryFrameworkUtils.createSqlStatementFactory(
         CalciteTests.createMockSqlEngine(walker, conglomerate),
         new PlannerFactory(
-            makeRootSchema(),
+            makeRootSchemaProvider(),
             operatorTable,
             macroTable,
             plannerConfig,
@@ -1152,6 +1341,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     DruidMeta smallFrameDruidMeta = new DruidMeta(
         makeStatementFactory(),
         DefaultQueryConfig.NIL,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG,
         config,
         new ErrorHandler(new ServerConfig()),
         exec,
@@ -1178,8 +1368,8 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
          final Statement statement = smallFrameClient.createStatement();
          final ResultSet resultSet = statement.executeQuery("SELECT dim1 FROM druid.foo")) {
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(2, frames.size());
-      Assert.assertEquals(
+      Assertions.assertEquals(2, frames.size());
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("dim1", ""),
               ImmutableMap.of("dim1", "10.1"),
@@ -1210,6 +1400,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     DruidMeta smallFrameDruidMeta = new DruidMeta(
         makeStatementFactory(),
         DefaultQueryConfig.NIL,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG,
         config,
         new ErrorHandler(new ServerConfig()),
         exec,
@@ -1225,7 +1416,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       ) throws NoSuchStatementException, MissingResultsException
       {
         // overriding fetch allows us to track how many frames are processed after the first frame, and also fetch size
-        Assert.assertEquals(config.minRowsPerFrame, fetchMaxRowCount);
+        Assertions.assertEquals(config.minRowsPerFrame, fetchMaxRowCount);
         Frame frame = super.fetch(statement, offset, fetchMaxRowCount);
         frames.add(frame);
         return frame;
@@ -1241,8 +1432,8 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       try (final ResultSet resultSet = statement.executeQuery()) {
         final List<Map<String, Object>> rows = getRows(resultSet);
         // expect minimum threshold to be used, which should be enough to do this all in first fetch
-        Assert.assertEquals(0, frames.size());
-        Assert.assertEquals(
+        Assertions.assertEquals(0, frames.size());
+        Assertions.assertEquals(
             ImmutableList.of(
                 ImmutableMap.of("dim1", ""),
                 ImmutableMap.of("dim1", "10.1"),
@@ -1270,48 +1461,48 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
       }
     }
-    Assert.assertEquals(3, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(3, testRequestLogger.getSqlQueryLogs().size());
     for (RequestLogLine logLine : testRequestLogger.getSqlQueryLogs()) {
       final Map<String, Object> stats = logLine.getQueryStats().getStats();
-      Assert.assertEquals(true, stats.get("success"));
-      Assert.assertEquals("regularUser", stats.get("identity"));
-      Assert.assertTrue(stats.containsKey("sqlQuery/time"));
-      Assert.assertTrue(stats.containsKey("sqlQuery/planningTimeMs"));
-      Assert.assertTrue(stats.containsKey("sqlQuery/bytes"));
+      Assertions.assertEquals(true, stats.get("success"));
+      Assertions.assertEquals("regularUser", stats.get("identity"));
+      Assertions.assertTrue(stats.containsKey("sqlQuery/time"));
+      Assertions.assertTrue(stats.containsKey("sqlQuery/planningTimeMs"));
+      Assertions.assertTrue(stats.containsKey("sqlQuery/bytes"));
     }
 
     // invalid sql
     testRequestLogger.clear();
     try (Statement stmt = client.createStatement()) {
       stmt.executeQuery("SELECT notexist FROM druid.foo");
-      Assert.fail("invalid SQL should throw SQLException");
+      Assertions.fail("invalid SQL should throw SQLException");
     }
     catch (SQLException e) {
       // Expected
     }
-    Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
     {
       final Map<String, Object> stats = testRequestLogger.getSqlQueryLogs().get(0).getQueryStats().getStats();
-      Assert.assertEquals(false, stats.get("success"));
-      Assert.assertEquals("regularUser", stats.get("identity"));
-      Assert.assertTrue(stats.containsKey("exception"));
+      Assertions.assertEquals(false, stats.get("success"));
+      Assertions.assertEquals("regularUser", stats.get("identity"));
+      Assertions.assertTrue(stats.containsKey("exception"));
     }
 
     // unauthorized sql
     testRequestLogger.clear();
     try (Statement stmt = client.createStatement()) {
       stmt.executeQuery("SELECT count(*) FROM druid.forbiddenDatasource");
-      Assert.fail("unauthorzed SQL should throw SQLException");
+      Assertions.fail("unauthorzed SQL should throw SQLException");
     }
     catch (SQLException e) {
       // Expected
     }
-    Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
     {
       final Map<String, Object> stats = testRequestLogger.getSqlQueryLogs().get(0).getQueryStats().getStats();
-      Assert.assertEquals(false, stats.get("success"));
-      Assert.assertEquals("regularUser", stats.get("identity"));
-      Assert.assertTrue(stats.containsKey("exception"));
+      Assertions.assertEquals(false, stats.get("success"));
+      Assertions.assertEquals("regularUser", stats.get("identity"));
+      Assertions.assertTrue(stats.containsKey("exception"));
     }
   }
 
@@ -1325,46 +1516,46 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         stmt.execute();
       }
     }
-    Assert.assertEquals(6, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(6, testRequestLogger.getSqlQueryLogs().size());
     for (RequestLogLine logLine : testRequestLogger.getSqlQueryLogs()) {
       final Map<String, Object> stats = logLine.getQueryStats().getStats();
-      Assert.assertEquals(true, stats.get("success"));
-      Assert.assertEquals("regularUser", stats.get("identity"));
-      Assert.assertTrue(stats.containsKey("sqlQuery/time"));
-      Assert.assertTrue(stats.containsKey("sqlQuery/planningTimeMs"));
-      Assert.assertTrue(stats.containsKey("sqlQuery/bytes"));
+      Assertions.assertEquals(true, stats.get("success"));
+      Assertions.assertEquals("regularUser", stats.get("identity"));
+      Assertions.assertTrue(stats.containsKey("sqlQuery/time"));
+      Assertions.assertTrue(stats.containsKey("sqlQuery/planningTimeMs"));
+      Assertions.assertTrue(stats.containsKey("sqlQuery/bytes"));
     }
 
     // invalid sql
     testRequestLogger.clear();
     try (PreparedStatement stmt = client.prepareStatement("SELECT notexist FROM druid.foo")) {
-      Assert.fail("invalid SQL should throw SQLException");
+      Assertions.fail("invalid SQL should throw SQLException");
     }
     catch (SQLException e) {
       // Expected
     }
-    Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
     {
       final Map<String, Object> stats = testRequestLogger.getSqlQueryLogs().get(0).getQueryStats().getStats();
-      Assert.assertEquals(false, stats.get("success"));
-      Assert.assertEquals("regularUser", stats.get("identity"));
-      Assert.assertTrue(stats.containsKey("exception"));
+      Assertions.assertEquals(false, stats.get("success"));
+      Assertions.assertEquals("regularUser", stats.get("identity"));
+      Assertions.assertTrue(stats.containsKey("exception"));
     }
 
     // unauthorized sql
     testRequestLogger.clear();
     try (PreparedStatement stmt = client.prepareStatement("SELECT count(*) FROM druid.forbiddenDatasource")) {
-      Assert.fail("unauthorzed SQL should throw SQLException");
+      Assertions.fail("unauthorzed SQL should throw SQLException");
     }
     catch (SQLException e) {
       // Expected
     }
-    Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
     {
       final Map<String, Object> stats = testRequestLogger.getSqlQueryLogs().get(0).getQueryStats().getStats();
-      Assert.assertEquals(false, stats.get("success"));
-      Assert.assertEquals("regularUser", stats.get("identity"));
-      Assert.assertTrue(stats.containsKey("exception"));
+      Assertions.assertEquals(false, stats.get("success"));
+      Assertions.assertEquals("regularUser", stats.get("identity"));
+      Assertions.assertTrue(stats.containsKey("exception"));
     }
   }
 
@@ -1378,18 +1569,39 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       statement.setString(2, "def");
       final ResultSet resultSet = statement.executeQuery();
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 2L)
           ),
           rows
       );
-      Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
-      Assert.assertEquals(
+      Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+      Assertions.assertEquals(
           List.of(
               new ClientSqlParameter(SqlType.VARCHAR.toString(), "abc"),
               new ClientSqlParameter(SqlType.VARCHAR.toString(), "def")
           ),
+          testRequestLogger.getSqlQueryLogs().get(0).getSqlParameters()
+      );
+    }
+  }
+
+  @Test
+  public void testFloatParameterBinding() throws SQLException
+  {
+    testRequestLogger.clear();
+    try (PreparedStatement statement = client.prepareStatement(
+        "SELECT CAST(? AS VARCHAR) AS c FROM druid.foo LIMIT 1")) {
+      statement.setFloat(1, 0.1f);
+      final ResultSet resultSet = statement.executeQuery();
+      Assertions.assertEquals(
+          ImmutableList.of(
+              ImmutableMap.of("c", "0.1")
+          ),
+          getRows(resultSet)
+      );
+      Assertions.assertEquals(
+          List.of(new ClientSqlParameter(SqlType.FLOAT.toString(), 0.1f)),
           testRequestLogger.getSqlQueryLogs().get(0).getSqlParameters()
       );
     }
@@ -1402,10 +1614,10 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
              client.prepareStatement("SELECT COUNT(*) AS cnt FROM sys.servers WHERE servers.host = ?")) {
       statement.setString(1, "dummy");
 
-      Assert.assertThrows(
-          "Insufficient permission to view servers",
+      Assertions.assertThrows(
           AvaticaSqlException.class,
-          statement::executeQuery
+          statement::executeQuery,
+          "Insufficient permission to view servers"
       );
     }
   }
@@ -1416,7 +1628,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     try (PreparedStatement statement =
              superuserClient.prepareStatement("SELECT COUNT(*) AS cnt FROM sys.servers WHERE servers.host = ?")) {
       statement.setString(1, "dummy");
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 1L)
           ),
@@ -1431,19 +1643,19 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     try (PreparedStatement statement =
              superuserClient.prepareStatement("SELECT COUNT(*) AS cnt FROM sys.servers WHERE servers.host = ?")) {
       statement.setString(1, "dummy");
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 1L)
           ),
           getRows(statement.executeQuery())
       );
       statement.setString(1, "foo");
-      Assert.assertEquals(
+      Assertions.assertEquals(
           Collections.emptyList(),
           getRows(statement.executeQuery())
       );
       statement.setString(1, "dummy");
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 1L)
           ),
@@ -1460,7 +1672,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
           "SELECT COUNT(*) AS cnt FROM druid.lotsocolumns WHERE dimMultivalEnumerated = 'ㅑ ㅓ ㅕ ㅗ ㅛ ㅜ ㅠ ㅡ ㅣ'"
       );
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 1L)
           ),
@@ -1473,7 +1685,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       statement.setString(1, "ㅑ ㅓ ㅕ ㅗ ㅛ ㅜ ㅠ ㅡ ㅣ");
       final ResultSet resultSet2 = statement.executeQuery();
       final List<Map<String, Object>> rows = getRows(resultSet2);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableMap.of("cnt", 1L)
           ),
@@ -1531,7 +1743,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
     // If the escape clause wasn't correctly set, rows for potentially none or more than
     // one datasource (some_datasource and somexdatasource) would have been returned
-    Assert.assertEquals(
+    Assertions.assertEquals(
         someDatasourceColumns,
         getRows(
             metaData.getColumns(null, "dr_id", CalciteTests.SOME_DATSOURCE_ESCAPED, null),
@@ -1566,7 +1778,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
             Pair.of("COLUMN_NAME", "unique_dim1_x")
         )
     );
-    Assert.assertEquals(
+    Assertions.assertEquals(
         someXDatasourceColumns,
         getRows(
             metaData.getColumns(null, "dr_id", "somexdatasource", null),
@@ -1577,7 +1789,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     List<Map<String, Object>> columnsOfBothTables = new ArrayList<>(someDatasourceColumns);
     columnsOfBothTables.addAll(someXDatasourceColumns);
     // Assert that the pattern matching still works when no escape string is provided
-    Assert.assertEquals(
+    Assertions.assertEquals(
         columnsOfBothTables,
         getRows(
             metaData.getColumns(null, "dr_id", "some_datasource", null),
@@ -1586,7 +1798,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
 
     // Assert column name pattern works correctly when _ is in the column names
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -1606,7 +1818,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
 
     // Assert column name pattern with % works correctly for column names starting with m
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -1641,7 +1853,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   {
     final DatabaseMetaData metaData = client.getMetaData();
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -1654,7 +1866,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         )
     );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -1668,7 +1880,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
 
     // Assert that some_datasource is treated as a pattern that matches some_datasource and somexdatasource
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableList.of(
             row(
                 Pair.of("TABLE_SCHEM", "druid"),
@@ -1693,61 +1905,37 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         "SELECT ARRAY_AGG(dim2) AS arr1, ARRAY_AGG(l1) AS arr2, ARRAY_AGG(dbl1)  AS arr3, ARRAY_AGG(f1) AS arr4 FROM druid.numfoo")) {
       final ResultSet resultSet = statement.executeQuery();
       final List<Map<String, Object>> rows = getRows(resultSet);
-      Assert.assertEquals(1, rows.size());
-      Assert.assertTrue(rows.get(0).containsKey("arr1"));
-      Assert.assertTrue(rows.get(0).containsKey("arr2"));
-      Assert.assertTrue(rows.get(0).containsKey("arr3"));
-      Assert.assertTrue(rows.get(0).containsKey("arr4"));
-      Assert.assertArrayEquals(new Object[]{"a", null, "", "a", "abc", null}, (Object[]) rows.get(0).get("arr1"));
-      Assert.assertArrayEquals(new Object[]{7L, 325323L, 0L, null, null, null}, (Object[]) rows.get(0).get("arr2"));
-      Assert.assertArrayEquals(new Object[]{1.0, 1.7, 0.0, null, null, null}, (Object[]) rows.get(0).get("arr3"));
-      Assert.assertArrayEquals(new Object[]{1.0, 0.10000000149011612, 0.0, null, null, null}, (Object[]) rows.get(0).get("arr4"));
+      Assertions.assertEquals(1, rows.size());
+      Assertions.assertTrue(rows.get(0).containsKey("arr1"));
+      Assertions.assertTrue(rows.get(0).containsKey("arr2"));
+      Assertions.assertTrue(rows.get(0).containsKey("arr3"));
+      Assertions.assertTrue(rows.get(0).containsKey("arr4"));
+      Assertions.assertArrayEquals(new Object[]{"a", null, "", "a", "abc", null}, (Object[]) rows.get(0).get("arr1"));
+      Assertions.assertArrayEquals(new Object[]{7L, 325323L, 0L, null, null, null}, (Object[]) rows.get(0).get("arr2"));
+      Assertions.assertArrayEquals(new Object[]{1.0, 1.7, 0.0, null, null, null}, (Object[]) rows.get(0).get("arr3"));
+      Assertions.assertArrayEquals(new Object[]{1.0, 0.10000000149011612, 0.0, null, null, null}, (Object[]) rows.get(0).get("arr4"));
     }
   }
 
   /**
-   * Verify that a security exception is mapped to the correct Avatica SQL error codes.
+   * Verify that a table the user cannot read is not visible at all.
    */
   @Test
   public void testUnauthorizedTable()
   {
     final String query = "SELECT * FROM " + CalciteTests.FORBIDDEN_DATASOURCE;
-    final String expectedError = "Error 2 (00002) : Error while executing SQL \"" +
-                                 query + "\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
-    try (Statement statement = client.createStatement()) {
-      statement.executeQuery(query);
-    }
-    catch (SQLException e) {
-      Assert.assertEquals(
-          e.getMessage(),
-          expectedError
-      );
-      return;
-    }
-    Assert.fail("Test failed, did not get SQLException");
-  }
-
-  private static class TestResultFetcher extends ResultFetcher
-  {
-    public TestResultFetcher(int limit, Yielder<Object[]> yielder)
-    {
-      super(limit, yielder);
-    }
-
-    @Override
-    public Meta.Frame call()
-    {
-      try {
-        if (offset() == 0) {
-          System.out.println("Taking a nap now...");
-          Thread.sleep(3000);
+    final SQLException e = Assertions.assertThrows(
+        SQLException.class,
+        () -> {
+          try (Statement statement = client.createStatement()) {
+            statement.executeQuery(query);
+          }
         }
-      }
-      catch (InterruptedException e) {
-        throw new RuntimeException(e);
-      }
-      return super.call();
-    }
+    );
+    assertThat(
+        e.getMessage(),
+        CoreMatchers.containsString("Object '" + CalciteTests.FORBIDDEN_DATASOURCE + "' not found")
+    );
   }
 
   /**
@@ -1773,6 +1961,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     DruidMeta druidMeta = new DruidMeta(
         makeStatementFactory(),
         DefaultQueryConfig.NIL,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG,
         config,
         new ErrorHandler(new ServerConfig()),
         exec,
@@ -1849,15 +2038,15 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
         try (final Statement statement = conn.createStatement();
              final ResultSet resultSet = statement.executeQuery("SELECT dim1 FROM druid.foo")) {
           final List<Map<String, Object>> rows = getRows(resultSet);
-          Assert.assertEquals(6, rows.size());
-          Assert.assertEquals(6, frames.size()); // 3 empty frames and then 3 frames of 2 rows each
+          Assertions.assertEquals(6, rows.size());
+          Assertions.assertEquals(6, frames.size()); // 3 empty frames and then 3 frames of 2 rows each
 
-          Assert.assertFalse(frames.get(0).rows.iterator().hasNext());
-          Assert.assertFalse(frames.get(1).rows.iterator().hasNext());
-          Assert.assertFalse(frames.get(2).rows.iterator().hasNext());
-          Assert.assertTrue(frames.get(3).rows.iterator().hasNext());
-          Assert.assertTrue(frames.get(4).rows.iterator().hasNext());
-          Assert.assertTrue(frames.get(5).rows.iterator().hasNext());
+          Assertions.assertFalse(frames.get(0).rows.iterator().hasNext());
+          Assertions.assertFalse(frames.get(1).rows.iterator().hasNext());
+          Assertions.assertFalse(frames.get(2).rows.iterator().hasNext());
+          Assertions.assertTrue(frames.get(3).rows.iterator().hasNext());
+          Assertions.assertTrue(frames.get(4).rows.iterator().hasNext());
+          Assertions.assertTrue(frames.get(5).rows.iterator().hasNext());
         }
       }
 
@@ -1872,12 +2061,12 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   public void testMultiStatementFails() throws SQLException
   {
     try (Statement stmt = client.createStatement()) {
-      Throwable t = Assert.assertThrows(
+      Throwable t = Assertions.assertThrows(
           AvaticaSqlException.class,
           () -> stmt.executeQuery("SET useApproxCountDistinct = true; SELECT COUNT(DISTINCT dim1) AS cnt FROM druid.foo")
       );
       // ugly error message for statement
-      Assert.assertEquals(
+      Assertions.assertEquals(
           "Error -1 (00000) : Error while executing SQL \"SET useApproxCountDistinct = true; SELECT COUNT(DISTINCT dim1) AS cnt FROM druid.foo\": Remote driver error: QueryInterruptedException: SQL query string must contain only a single statement -> DruidException: SQL query string must contain only a single statement",
           t.getMessage()
       );
@@ -1887,12 +2076,12 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   @Test
   public void testMultiPreparedStatementFails() throws SQLException
   {
-    Throwable t = Assert.assertThrows(
+    Throwable t = Assertions.assertThrows(
         AvaticaSqlException.class,
         () -> client.prepareStatement("SET vectorize = 'force'; SELECT COUNT(*) AS cnt FROM druid.foo")
     );
     // sad error message for prepared statement
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "Error -1 (00000) : while preparing SQL: SET vectorize = 'force'; SELECT COUNT(*) AS cnt FROM druid.foo",
         t.getMessage()
     );
@@ -1903,9 +2092,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
   // in reality, but handled at the JDBC level below DBI.)
   private void testWithJDBI(String baseUrl)
   {
-    String url = baseUrl + "?user=regularUser&password=druid" + getJdbcUrlTail();
-    System.out.println(url);
-    DBI dbi = new DBI(url);
+    DBI dbi = new DBI(baseUrl, "regularUser", "druid");
     Handle handle = dbi.open();
     try {
       ResultIterator<Pair<Long, String>> iter = handle
@@ -1915,11 +2102,11 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       int count = 0;
       while (iter.hasNext()) {
         Pair<Long, String> row = iter.next();
-        Assert.assertNotNull(row.lhs);
-        Assert.assertNotNull(row.rhs);
+        Assertions.assertNotNull(row.lhs);
+        Assertions.assertNotNull(row.rhs);
         count++;
       }
-      Assert.assertEquals(6, count);
+      Assertions.assertEquals(6, count);
     }
     finally {
       handle.close();
@@ -1982,16 +2169,16 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
     }
 
-    Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
     RequestLogLine logLine = testRequestLogger.getSqlQueryLogs().get(0);
 
     String remoteAddress = logLine.getRemoteAddr();
-    Assert.assertNotNull("Remote address should not be null", remoteAddress);
+    Assertions.assertNotNull(remoteAddress, "Remote address should not be null");
 
-    Assert.assertTrue(
-        "Remote address should be a valid IP address, got: " + remoteAddress,
+    Assertions.assertTrue(
         IPV4_PATTERN.matcher(remoteAddress).matches() ||
-        IPV6_PATTERN.matcher(remoteAddress).matches()
+        IPV6_PATTERN.matcher(remoteAddress).matches(),
+        "Remote address should be a valid IP address, got: " + remoteAddress
     );
   }
 
@@ -2005,18 +2192,18 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
 
     try (Statement stmt = client.createStatement()) {
       stmt.executeQuery("SELECT nonexistent FROM druid.foo");
-      Assert.fail("Query should have failed");
+      Assertions.fail("Query should have failed");
     }
     catch (SQLException e) {
       // Expected exception
     }
 
-    Assert.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
     RequestLogLine logLine = testRequestLogger.getSqlQueryLogs().get(0);
 
     String remoteAddress = logLine.getRemoteAddr();
-    Assert.assertNotNull("Remote address should not be null even in failed query", remoteAddress);
-    Assert.assertFalse("Remote address should not be empty even in failed query", remoteAddress.length() == 0);
+    Assertions.assertNotNull(remoteAddress, "Remote address should not be null even in failed query");
+    Assertions.assertFalse(remoteAddress.length() == 0, "Remote address should not be empty even in failed query");
   }
 
   /**
@@ -2035,20 +2222,20 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       stmt.executeQuery();
     }
 
-    Assert.assertFalse(
-        "Should have at least one log entry",
-        testRequestLogger.getSqlQueryLogs().isEmpty()
+    Assertions.assertFalse(
+        testRequestLogger.getSqlQueryLogs().isEmpty(),
+        "Should have at least one log entry"
     );
 
     for (RequestLogLine logLine : testRequestLogger.getSqlQueryLogs()) {
       String remoteAddress = logLine.getRemoteAddr();
-      Assert.assertNotNull(
-          "Every prepared-statement log entry must carry a remote address",
-          remoteAddress
+      Assertions.assertNotNull(
+          remoteAddress,
+          "Every prepared-statement log entry must carry a remote address"
       );
-      Assert.assertFalse(
-          "Every prepared-statement log entry must carry a non-empty remote address",
-          remoteAddress.isEmpty()
+      Assertions.assertFalse(
+          remoteAddress.isEmpty(),
+          "Every prepared-statement log entry must carry a non-empty remote address"
       );
     }
   }

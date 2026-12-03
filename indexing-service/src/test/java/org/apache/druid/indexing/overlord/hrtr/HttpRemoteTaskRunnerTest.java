@@ -22,12 +22,16 @@ package org.apache.druid.indexing.overlord.hrtr;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Optional;
 import com.google.common.base.Predicates;
+import com.google.common.collect.ForwardingMap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.io.ByteStreams;
 import com.google.common.util.concurrent.Futures;
+import io.netty.handler.codec.http.DefaultHttpResponse;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
 import org.apache.druid.common.guava.DSuppliers;
 import org.apache.druid.concurrent.LifecycleLock;
 import org.apache.druid.discovery.DiscoveryDruidNode;
@@ -53,29 +57,34 @@ import org.apache.druid.indexing.overlord.setup.DefaultWorkerBehaviorConfig;
 import org.apache.druid.indexing.overlord.setup.EqualDistributionWorkerSelectStrategy;
 import org.apache.druid.indexing.worker.TaskAnnouncement;
 import org.apache.druid.indexing.worker.Worker;
+import org.apache.druid.indexing.worker.WorkerHistoryItem;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.emitter.EmittingLogger;
+import org.apache.druid.java.util.emitter.service.AlertEvent;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHolder;
+import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.coordination.ChangeRequestHttpSyncer;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.easymock.Capture;
 import org.easymock.EasyMock;
-import org.jboss.netty.handler.codec.http.DefaultHttpResponse;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
-import org.jboss.netty.handler.codec.http.HttpVersion;
 import org.joda.time.Period;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -87,8 +96,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -100,17 +111,21 @@ import static org.easymock.EasyMock.isA;
  */
 public class HttpRemoteTaskRunnerTest
 {
-  @Before
+  private StubServiceEmitter emitter;
+
+  @BeforeEach
   public void setup()
   {
-    EmittingLogger.registerEmitter(new NoopServiceEmitter());
+    emitter = new StubServiceEmitter();
+    EmittingLogger.registerEmitter(emitter);
   }
 
   /*
   Simulates startup of Overlord and Workers being discovered with no previously known tasks. Fresh tasks are given
   and expected to be completed.
    */
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testFreshStart() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -150,18 +165,19 @@ public class HttpRemoteTaskRunnerTest
     }
 
     for (Future<TaskStatus> future : futures) {
-      Assert.assertTrue(future.get().isSuccess());
+      Assertions.assertTrue(future.get().isSuccess());
     }
 
-    Assert.assertEquals(numTasks, taskRunner.getKnownTasks().size());
-    Assert.assertEquals(numTasks, taskRunner.getCompletedTasks().size());
-    Assert.assertEquals(4, taskRunner.getTotalCapacity());
-    Assert.assertTrue(taskRunner.getBlacklistedTaskSlotCount().isEmpty());
-    Assert.assertEquals(-1, taskRunner.getMaximumCapacityWithAutoscale());
-    Assert.assertEquals(0, taskRunner.getUsedCapacity());
+    Assertions.assertEquals(numTasks, taskRunner.getKnownTasks().size());
+    Assertions.assertEquals(numTasks, taskRunner.getCompletedTasks().size());
+    Assertions.assertEquals(4, taskRunner.getTotalCapacity());
+    Assertions.assertTrue(taskRunner.getBlacklistedTaskSlotCount().isEmpty());
+    Assertions.assertEquals(-1, taskRunner.getMaximumCapacityWithAutoscale());
+    Assertions.assertEquals(0, taskRunner.getUsedCapacity());
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testFreshStart_nodeDiscoveryTimedOut() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery(true);
@@ -201,19 +217,20 @@ public class HttpRemoteTaskRunnerTest
     }
 
     for (Future<TaskStatus> future : futures) {
-      Assert.assertTrue(future.get().isSuccess());
+      Assertions.assertTrue(future.get().isSuccess());
     }
 
-    Assert.assertEquals(numTasks, taskRunner.getKnownTasks().size());
-    Assert.assertEquals(numTasks, taskRunner.getCompletedTasks().size());
-    Assert.assertEquals(4, taskRunner.getTotalCapacity());
-    Assert.assertEquals(0, taskRunner.getUsedCapacity());
+    Assertions.assertEquals(numTasks, taskRunner.getKnownTasks().size());
+    Assertions.assertEquals(numTasks, taskRunner.getCompletedTasks().size());
+    Assertions.assertEquals(4, taskRunner.getTotalCapacity());
+    Assertions.assertEquals(0, taskRunner.getUsedCapacity());
   }
 
   /*
   Simulates startup of Overlord. Overlord is then stopped and is expected to close down certain things.
    */
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testFreshStartAndStop()
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -251,13 +268,13 @@ public class HttpRemoteTaskRunnerTest
     taskRunner.start();
     druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode1, druidNode2));
     ConcurrentMap<String, WorkerHolder> workers = taskRunner.getWorkersForTestingReadOnly();
-    Assert.assertEquals(2, workers.size());
-    Assert.assertTrue(workers.values().stream().noneMatch(w -> w.getUnderlyingSyncer().isExecutorShutdown()));
+    Assertions.assertEquals(2, workers.size());
+    Assertions.assertTrue(workers.values().stream().noneMatch(w -> w.getUnderlyingSyncer().isExecutorShutdown()));
     workers.values().iterator().next().stop();
     taskRunner.stop();
-    Assert.assertTrue(druidNodeDiscovery.getListeners().isEmpty());
-    Assert.assertEquals(2, workers.size());
-    Assert.assertTrue(workers.values().stream().allMatch(w -> w.getUnderlyingSyncer().isExecutorShutdown()));
+    Assertions.assertTrue(druidNodeDiscovery.getListeners().isEmpty());
+    Assertions.assertEquals(2, workers.size());
+    Assertions.assertTrue(workers.values().stream().allMatch(w -> w.getUnderlyingSyncer().isExecutorShutdown()));
     EasyMock.verify(druidNodeDiscoveryProvider, provisioningStrategy, provisioningService);
   }
 
@@ -265,7 +282,8 @@ public class HttpRemoteTaskRunnerTest
   Simulates startup of Overlord with no provisoner. Overlord is then stopped and is expected to close down certain
   things.
    */
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testFreshStartAndStopNoProvisioner()
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -333,7 +351,8 @@ public class HttpRemoteTaskRunnerTest
   Simulates one task not getting acknowledged to be running after assigning it to a worker. But, other tasks are
   successfully assigned to other worker and get completed.
    */
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testOneStuckTaskAssignmentDoesntBlockOthers() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -415,16 +434,17 @@ public class HttpRemoteTaskRunnerTest
     Future<TaskStatus> future2 = taskRunner.run(task2);
     Future<TaskStatus> future3 = taskRunner.run(task3);
 
-    Assert.assertTrue(future2.get().isSuccess());
-    Assert.assertTrue(future3.get().isSuccess());
+    Assertions.assertTrue(future2.get().isSuccess());
+    Assertions.assertTrue(future3.get().isSuccess());
 
-    Assert.assertEquals(task1.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
+    Assertions.assertEquals(task1.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
   }
 
   /*
   Simulates restart of the Overlord where taskRunner, on start, discovers workers with prexisting tasks.
    */
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testTaskRunnerRestart() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -444,9 +464,15 @@ public class HttpRemoteTaskRunnerTest
     TaskStorage taskStorageMock = EasyMock.createStrictMock(TaskStorage.class);
     EasyMock.expect(taskStorageMock.getStatus(task1.getId())).andReturn(Optional.absent());
     EasyMock.expect(taskStorageMock.getStatus(task2.getId())).andReturn(Optional.absent()).times(2);
+
     EasyMock.expect(taskStorageMock.getStatus(task3.getId())).andReturn(Optional.of(TaskStatus.running(task3.getId())));
+    EasyMock.expect(taskStorageMock.getTask(task3.getId())).andReturn(Optional.of(task3));
+
     EasyMock.expect(taskStorageMock.getStatus(task4.getId())).andReturn(Optional.of(TaskStatus.running(task4.getId())));
+    EasyMock.expect(taskStorageMock.getTask(task4.getId())).andReturn(Optional.of(task4));
+
     EasyMock.expect(taskStorageMock.getStatus(task5.getId())).andReturn(Optional.of(TaskStatus.success(task5.getId())));
+
     EasyMock.replay(taskStorageMock);
 
     HttpRemoteTaskRunner taskRunner = new HttpRemoteTaskRunner(
@@ -567,19 +593,20 @@ public class HttpRemoteTaskRunnerTest
 
     EasyMock.verify(taskStorageMock);
 
-    Assert.assertEquals(ImmutableSet.of(task2.getId(), task5.getId()), taskShutdowns);
-    Assert.assertTrue(taskRunner.getPendingTasks().isEmpty());
+    Assertions.assertEquals(ImmutableSet.of(task2.getId(), task5.getId()), taskShutdowns);
+    Assertions.assertTrue(taskRunner.getPendingTasks().isEmpty());
 
     TaskRunnerWorkItem item = Iterables.getOnlyElement(taskRunner.getRunningTasks());
-    Assert.assertEquals(task4.getId(), item.getTaskId());
+    Assertions.assertEquals(task4.getId(), item.getTaskId());
 
-    Assert.assertTrue(taskRunner.run(task3).get().isSuccess());
+    Assertions.assertTrue(taskRunner.run(task3).get().isSuccess());
 
-    Assert.assertEquals(2, taskRunner.getKnownTasks().size());
+    Assertions.assertEquals(2, taskRunner.getKnownTasks().size());
 
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testWorkerDisapperAndReappearBeforeItsCleanup() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -749,11 +776,12 @@ public class HttpRemoteTaskRunnerTest
         )
     );
 
-    Assert.assertTrue(future1.get().isSuccess());
-    Assert.assertTrue(future2.get().isSuccess());
+    Assertions.assertTrue(future1.get().isSuccess());
+    Assertions.assertTrue(future2.get().isSuccess());
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testWorkerDisapperAndReappearAfterItsCleanup() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -884,16 +912,16 @@ public class HttpRemoteTaskRunnerTest
         )
     );
 
-    Assert.assertTrue(future1.get().isFailure());
-    Assert.assertTrue(future2.get().isFailure());
-    Assert.assertNotNull(future1.get().getErrorMsg());
-    Assert.assertNotNull(future2.get().getErrorMsg());
-    Assert.assertTrue(
+    Assertions.assertTrue(future1.get().isFailure());
+    Assertions.assertTrue(future2.get().isFailure());
+    Assertions.assertNotNull(future1.get().getErrorMsg());
+    Assertions.assertNotNull(future2.get().getErrorMsg());
+    Assertions.assertTrue(
         future1.get().getErrorMsg().startsWith(
             "The worker that this task was assigned disappeared and did not report cleanup within timeout"
         )
     );
-    Assert.assertTrue(
+    Assertions.assertTrue(
         future2.get().getErrorMsg().startsWith(
             "The worker that this task was assigned disappeared and did not report cleanup within timeout"
         )
@@ -940,12 +968,13 @@ public class HttpRemoteTaskRunnerTest
       Thread.sleep(100);
     }
 
-    Assert.assertEquals(ImmutableSet.of(task2.getId()), actualShutdowns);
-    Assert.assertTrue(taskRunner.run(task1).get().isFailure());
-    Assert.assertTrue(taskRunner.run(task2).get().isFailure());
+    Assertions.assertEquals(ImmutableSet.of(task2.getId()), actualShutdowns);
+    Assertions.assertTrue(taskRunner.run(task1).get().isFailure());
+    Assertions.assertTrue(taskRunner.run(task2).get().isFailure());
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testMarkWorkersLazy() throws Exception
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -1007,9 +1036,9 @@ public class HttpRemoteTaskRunnerTest
 
     taskRunner.start();
 
-    Assert.assertTrue(taskRunner.getTotalTaskSlotCount().isEmpty());
-    Assert.assertTrue(taskRunner.getIdleTaskSlotCount().isEmpty());
-    Assert.assertTrue(taskRunner.getUsedTaskSlotCount().isEmpty());
+    Assertions.assertTrue(taskRunner.getTotalTaskSlotCount().isEmpty());
+    Assertions.assertTrue(taskRunner.getIdleTaskSlotCount().isEmpty());
+    Assertions.assertTrue(taskRunner.getUsedTaskSlotCount().isEmpty());
 
     AtomicInteger ticks = new AtomicInteger();
 
@@ -1053,9 +1082,9 @@ public class HttpRemoteTaskRunnerTest
 
     druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode1));
 
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
 
     taskRunner.run(task1);
 
@@ -1063,9 +1092,9 @@ public class HttpRemoteTaskRunnerTest
       Thread.sleep(100);
     }
 
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
 
     DiscoveryDruidNode druidNode2 = new DiscoveryDruidNode(
         new DruidNode("service", "host2", false, 8080, null, true, false),
@@ -1095,12 +1124,12 @@ public class HttpRemoteTaskRunnerTest
 
     druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode2));
 
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getIdleTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getIdleTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
 
     taskRunner.run(task2);
 
@@ -1108,12 +1137,12 @@ public class HttpRemoteTaskRunnerTest
       Thread.sleep(100);
     }
 
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertFalse(taskRunner.getIdleTaskSlotCount().containsKey(additionalWorkerCategory));
-    Assert.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertFalse(taskRunner.getIdleTaskSlotCount().containsKey(additionalWorkerCategory));
+    Assertions.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
 
     DiscoveryDruidNode druidNode3 = new DiscoveryDruidNode(
         new DruidNode("service", "host3", false, 8080, null, true, false),
@@ -1143,55 +1172,84 @@ public class HttpRemoteTaskRunnerTest
 
     druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode3));
 
-    Assert.assertEquals(2, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertEquals(1, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertFalse(taskRunner.getIdleTaskSlotCount().containsKey(additionalWorkerCategory));
-    Assert.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertFalse(taskRunner.getLazyTaskSlotCount().containsKey(WorkerConfig.DEFAULT_CATEGORY));
-    Assert.assertFalse(taskRunner.getLazyTaskSlotCount().containsKey(additionalWorkerCategory));
+    Assertions.assertEquals(2, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(1, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertFalse(taskRunner.getIdleTaskSlotCount().containsKey(additionalWorkerCategory));
+    Assertions.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertFalse(taskRunner.getLazyTaskSlotCount().containsKey(WorkerConfig.DEFAULT_CATEGORY));
+    Assertions.assertFalse(taskRunner.getLazyTaskSlotCount().containsKey(additionalWorkerCategory));
 
-    Assert.assertEquals(task1.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
-    Assert.assertEquals(task2.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
+    Assertions.assertEquals(task1.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+    Assertions.assertEquals(task2.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         Collections.emptyList(),
         taskRunner.markWorkersLazy(Predicates.alwaysTrue(), 0)
     );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "host3:8080",
         Iterables.getOnlyElement(taskRunner.markWorkersLazy(Predicates.alwaysTrue(), 1))
                  .getHost()
     );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "host3:8080",
         Iterables.getOnlyElement(taskRunner.markWorkersLazy(Predicates.alwaysTrue(), Integer.MAX_VALUE))
                  .getHost()
     );
 
-    Assert.assertEquals(2, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertFalse(taskRunner.getIdleTaskSlotCount().containsKey(additionalWorkerCategory));
-    Assert.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
-    Assert.assertEquals(1, taskRunner.getLazyTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
-    Assert.assertFalse(taskRunner.getLazyTaskSlotCount().containsKey(additionalWorkerCategory));
+    Assertions.assertEquals(2, taskRunner.getTotalTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(1, taskRunner.getTotalTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(0, taskRunner.getIdleTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertFalse(taskRunner.getIdleTaskSlotCount().containsKey(additionalWorkerCategory));
+    Assertions.assertEquals(1, taskRunner.getUsedTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertEquals(0, taskRunner.getUsedTaskSlotCount().get(additionalWorkerCategory).longValue());
+    Assertions.assertEquals(1, taskRunner.getLazyTaskSlotCount().get(WorkerConfig.DEFAULT_CATEGORY).longValue());
+    Assertions.assertFalse(taskRunner.getLazyTaskSlotCount().containsKey(additionalWorkerCategory));
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testStreamTaskReportsFromWorker() throws Exception
   {
     assertStreamTaskReportsFromWorker(HttpResponseStatus.OK, Optional.of("my report!"));
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
   public void testStreamTaskReportsUnavailableFromWorker() throws Exception
   {
     assertStreamTaskReportsFromWorker(HttpResponseStatus.SERVICE_UNAVAILABLE, Optional.absent());
+  }
+
+  @Test
+  public void testShutdownSentAgainWhenKilledTaskIsReportedRunning()
+  {
+    final Task task = NoopTask.create();
+    final HttpRemoteTaskRunner taskRunner = createTaskRunnerForTestTaskAddedOrUpdated(
+        EasyMock.createStrictMock(TaskStorage.class),
+        new ArrayList<>()
+    );
+
+    final WorkerHolder workerHolder = EasyMock.createMock(WorkerHolder.class);
+    EasyMock.expect(workerHolder.getWorker())
+            .andReturn(new Worker("http", "worker", "127.0.0.1", 1, "v1", WorkerConfig.DEFAULT_CATEGORY))
+            .anyTimes();
+    workerHolder.shutdownTask(task.getId());
+    EasyMock.replay(workerHolder);
+
+    taskRunner.run(task);
+    final TaskAnnouncement running =
+        TaskAnnouncement.create(task, TaskStatus.running(task.getId()), TaskLocation.unknown());
+    taskRunner.taskAddedOrUpdated(running, workerHolder);
+    taskRunner.shutdown(task.getId(), "Killed");
+
+    // The worker may have ignored the first request, so it is asked again when it reports the task RUNNING
+    taskRunner.taskAddedOrUpdated(running, workerHolder);
+    EasyMock.verify(workerHolder);
   }
 
   /*
@@ -1215,7 +1273,7 @@ public class HttpRemoteTaskRunnerTest
     EasyMock.replay(workerHolder);
 
     Future<TaskStatus> future = taskRunner.run(task);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
 
     // RUNNING notification from worker
     taskRunner.taskAddedOrUpdated(TaskAnnouncement.create(
@@ -1223,7 +1281,7 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.running(task.getId()),
         TaskLocation.create("worker", 1000, 1001)
     ), workerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
 
     // Another RUNNING notification from worker, notifying change in location
     taskRunner.taskAddedOrUpdated(TaskAnnouncement.create(
@@ -1231,7 +1289,7 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.running(task.getId()),
         TaskLocation.create("worker", 1, 2)
     ), workerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
 
     // Redundant RUNNING notification from worker, ignored
     taskRunner.taskAddedOrUpdated(TaskAnnouncement.create(
@@ -1239,7 +1297,7 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.running(task.getId()),
         TaskLocation.create("worker", 1, 2)
     ), workerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
 
     // Another "rogue-worker" reports running it, and gets asked to shutdown the task
     WorkerHolder rogueWorkerHolder = EasyMock.createMock(WorkerHolder.class);
@@ -1253,7 +1311,7 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.running(task.getId()),
         TaskLocation.create("rogue-worker", 1, 2)
     ), rogueWorkerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
     EasyMock.verify(rogueWorkerHolder);
 
     // "rogue-worker" reports FAILURE for the task, ignored
@@ -1267,7 +1325,7 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.failure(task.getId(), "Dummy task status failure err message"),
         TaskLocation.create("rogue-worker", 1, 2)
     ), rogueWorkerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
     EasyMock.verify(rogueWorkerHolder);
 
     // workers sends SUCCESS notification, task is marked SUCCESS now.
@@ -1276,8 +1334,8 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.success(task.getId()),
         TaskLocation.create("worker", 1, 2)
     ), workerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
-    Assert.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
+    Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
 
     // "rogue-worker" reports running it, and gets asked to shutdown the task
     rogueWorkerHolder = EasyMock.createMock(WorkerHolder.class);
@@ -1291,7 +1349,7 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.running(task.getId()),
         TaskLocation.create("rogue-worker", 1, 2)
     ), rogueWorkerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
     EasyMock.verify(rogueWorkerHolder);
 
     // "rogue-worker" reports FAILURE for the tasks, ignored
@@ -1305,14 +1363,14 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.failure(task.getId(), "Dummy task status failure for testing"),
         TaskLocation.create("rogue-worker", 1, 2)
     ), rogueWorkerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
     EasyMock.verify(rogueWorkerHolder);
 
-    Assert.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
+    Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
 
     EasyMock.verify(workerHolder);
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         listenerNotificationsAccumulator,
         ImmutableList.of(
             ImmutableList.of(task.getId(), TaskLocation.create("worker", 1000, 1001)),
@@ -1346,20 +1404,20 @@ public class HttpRemoteTaskRunnerTest
     EasyMock.replay(workerHolder);
 
     Future<TaskStatus> future = taskRunner.run(task);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getPendingTasks()).getTaskId());
 
     taskRunner.taskAddedOrUpdated(TaskAnnouncement.create(
         task,
         TaskStatus.success(task.getId()),
         TaskLocation.create("worker", 1, 2)
     ), workerHolder);
-    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
+    Assertions.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
 
-    Assert.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
+    Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
 
     EasyMock.verify(workerHolder);
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         listenerNotificationsAccumulator,
         ImmutableList.of(
             ImmutableList.of(task.getId(), TaskLocation.create("worker", 1, 2)),
@@ -1384,7 +1442,9 @@ public class HttpRemoteTaskRunnerTest
 
     TaskStorage taskStorage = EasyMock.createMock(TaskStorage.class);
     EasyMock.expect(taskStorage.getStatus(task1.getId())).andReturn(Optional.of(TaskStatus.running(task1.getId())));
+    EasyMock.expect(taskStorage.getTask(task1.getId())).andReturn(Optional.of(task1));
     EasyMock.expect(taskStorage.getStatus(task2.getId())).andReturn(Optional.of(TaskStatus.running(task2.getId())));
+    EasyMock.expect(taskStorage.getTask(task2.getId())).andReturn(Optional.of(task2));
     EasyMock.expect(taskStorage.getStatus(task3.getId())).andReturn(Optional.of(TaskStatus.success(task3.getId())));
     EasyMock.expect(taskStorage.getStatus(task4.getId())).andReturn(Optional.of(TaskStatus.success(task4.getId())));
     EasyMock.expect(taskStorage.getStatus(task5.getId())).andReturn(Optional.absent());
@@ -1406,7 +1466,7 @@ public class HttpRemoteTaskRunnerTest
     workerHolder.shutdownTask(task5.getId());
     EasyMock.replay(workerHolder);
 
-    Assert.assertEquals(0, taskRunner.getKnownTasks().size());
+    Assertions.assertEquals(0, taskRunner.getKnownTasks().size());
 
     taskRunner.taskAddedOrUpdated(TaskAnnouncement.create(
         task1,
@@ -1446,7 +1506,7 @@ public class HttpRemoteTaskRunnerTest
 
     EasyMock.verify(workerHolder, taskStorage);
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         listenerNotificationsAccumulator,
         ImmutableList.of(
             ImmutableList.of(task1.getId(), TaskLocation.create("worker", 1, 2)),
@@ -1454,6 +1514,54 @@ public class HttpRemoteTaskRunnerTest
             ImmutableList.of(task2.getId(), TaskStatus.success(task2.getId()))
         )
     );
+  }
+
+  @Test
+  public void test_taskAddedOrUpdated_taskNotFoundInStorage_raisesAlert_andShutsDownTask()
+  {
+    final Task task = NoopTask.create();
+
+    // Setup storage to return a task status but not the task payload
+    final TaskStatus statusInStorage = TaskStatus.running(task.getId());
+
+    final TaskStorage taskStorage = EasyMock.createMock(TaskStorage.class);
+    EasyMock.expect(taskStorage.getStatus(task.getId())).andReturn(Optional.of(statusInStorage));
+    EasyMock.expect(taskStorage.getTask(task.getId())).andReturn(Optional.absent());
+    EasyMock.replay(taskStorage);
+
+    final HttpRemoteTaskRunner taskRunner =
+        createTaskRunnerForTestTaskAddedOrUpdated(taskStorage, new ArrayList<>());
+
+    // Expect worker to get shutdown notification
+    final Worker worker = new Worker("http", "localhost", "127.0.0.1", 1, "v1", WorkerConfig.DEFAULT_CATEGORY);
+    final WorkerHolder workerHolder = EasyMock.createMock(WorkerHolder.class);
+    EasyMock.expect(workerHolder.getWorker()).andReturn(worker).anyTimes();
+    workerHolder.shutdownTask(task.getId());
+    EasyMock.replay(workerHolder);
+
+    Assertions.assertEquals(0, taskRunner.getKnownTasks().size());
+
+    // Send the announcement to the TaskRunner
+    final TaskAnnouncement announcement = TaskAnnouncement.create(
+        task,
+        TaskStatus.running(task.getId()),
+        TaskLocation.create("worker", 1, 2)
+    );
+    taskRunner.taskAddedOrUpdated(announcement, workerHolder);
+
+    // Verify that alert has been raised
+    final List<AlertEvent> alerts = emitter.getAlerts();
+    Assertions.assertEquals(1, alerts.size());
+    Assertions.assertEquals(
+        StringUtils.format(
+            "Could not fetch payload of task[%s] with status[%s]."
+            + " Ignoring notification[%s] from worker[%s].",
+            task.getId(), statusInStorage, announcement, worker.getHost()
+        ),
+        alerts.getFirst().getDescription()
+    );
+
+    EasyMock.verify(workerHolder, taskStorage);
   }
 
   @Test
@@ -1560,11 +1668,142 @@ public class HttpRemoteTaskRunnerTest
     druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode1));
 
     Future<TaskStatus> future = taskRunner.run(NoopTask.create());
-    Assert.assertTrue(future.get().isFailure());
-    Assert.assertNotNull(future.get().getErrorMsg());
-    Assert.assertTrue(
+    Assertions.assertTrue(future.get().isFailure());
+    Assertions.assertNotNull(future.get().getErrorMsg());
+    Assertions.assertTrue(
         future.get().getErrorMsg().startsWith("The worker that this task is assigned did not start it in timeout")
     );
+  }
+
+  @Timeout(60)
+  @ParameterizedTest
+  @NullSource
+  @EnumSource(value = TaskState.class, names = {"RUNNING", "FAILED"})
+  public void testShutdownTaskWhileWaitingForWorkerToReportIt(final TaskState firstReportedState) throws Exception
+  {
+    final TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
+    final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
+    EasyMock.expect(druidNodeDiscoveryProvider.getForService(WorkerNodeService.DISCOVERY_SERVICE_KEY))
+            .andReturn(druidNodeDiscovery)
+            .times(2);
+    EasyMock.replay(druidNodeDiscoveryProvider);
+
+    final long assignmentTimeoutMillis = 3_000;
+    final Task killedTask = NoopTask.create();
+    final Task otherTask = NoopTask.create();
+    final CountDownLatch killedTaskAssigned = new CountDownLatch(1);
+    final Map<String, Long> assignTimes = new ConcurrentHashMap<>();
+    // The test worker looks each task up here while assigning it, so this records when each assignment happened
+    final Map<Task, List<TaskAnnouncement>> toBeAssignedTasks = new ForwardingMap<Task, List<TaskAnnouncement>>()
+    {
+      @Override
+      protected Map<Task, List<TaskAnnouncement>> delegate()
+      {
+        // The worker accepts the killed task without reporting it
+        return ImmutableMap.of(killedTask, ImmutableList.of());
+      }
+
+      @Override
+      public boolean containsKey(Object key)
+      {
+        final String taskId = ((Task) key).getId();
+        assignTimes.put(taskId, System.currentTimeMillis());
+        if (taskId.equals(killedTask.getId())) {
+          killedTaskAssigned.countDown();
+        }
+        return super.containsKey(key);
+      }
+    };
+
+    final Set<String> actualShutdowns = ConcurrentHashMap.newKeySet();
+    final HttpRemoteTaskRunner taskRunner = newHttpTaskRunnerInstance(
+        druidNodeDiscoveryProvider,
+        new NoopProvisioningStrategy<>(),
+        EasyMock.createNiceMock(HttpClient.class),
+        toBeAssignedTasks,
+        Period.millis((int) assignmentTimeoutMillis),
+        actualShutdowns
+    );
+
+    taskRunner.start();
+    try {
+      druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(
+          new DiscoveryDruidNode(
+              new DruidNode("service", "host1", false, 8080, null, true, false),
+              NodeRole.MIDDLE_MANAGER,
+              ImmutableMap.of(
+                  WorkerNodeService.DISCOVERY_SERVICE_KEY,
+                  new WorkerNodeService("ip1", 1, "0", WorkerConfig.DEFAULT_CATEGORY)
+              )
+          )
+      ));
+
+      final Future<TaskStatus> killedTaskFuture = taskRunner.run(killedTask);
+      killedTaskAssigned.await();
+      // Gives the assigning thread time to start waiting for the worker to report the task
+      Thread.sleep(300);
+      taskRunner.shutdown(killedTask.getId(), "Killed while being assigned");
+
+      final TaskStatus killedTaskStatus = killedTaskFuture.get(1, TimeUnit.SECONDS);
+      Assertions.assertEquals(TaskState.FAILED, killedTaskStatus.getStatusCode());
+      Assertions.assertEquals("Killed while being assigned", killedTaskStatus.getErrorMsg());
+      Assertions.assertTrue(taskRunner.getPendingTasks().isEmpty());
+      Assertions.assertTrue(taskRunner.getPendingTaskPayloads().isEmpty());
+      // The worker stays reserved because it may have accepted the killed task
+      Assertions.assertEquals(
+          ImmutableMap.of("host1:8080", killedTask.getId()),
+          taskRunner.getWorkersWithUnacknowledgedTasks()
+      );
+
+      if (firstReportedState != null) {
+        final WorkerHolder workerHolder = taskRunner.getWorkersForTestingReadOnly().get("host1:8080");
+        if (firstReportedState == TaskState.RUNNING) {
+          final TaskAnnouncement running =
+              TaskAnnouncement.create(killedTask, TaskStatus.running(killedTask.getId()), TaskLocation.unknown());
+          workerHolder.addOrUpdateAnnouncement(running);
+          taskRunner.taskAddedOrUpdated(running, workerHolder);
+          Assertions.assertTrue(
+              TestUtils.conditionValid(() -> taskRunner.getWorkersWithUnacknowledgedTasks().isEmpty(), 5_000)
+          );
+        }
+        // The worker reports the task FAILED and removes it in the same sync, so its snapshot never shows it FAILED
+        final TaskAnnouncement failed = TaskAnnouncement.create(
+            killedTask,
+            TaskStatus.failure(killedTask.getId(), "killed"),
+            TaskLocation.unknown()
+        );
+        workerHolder.createSyncListener().deltaSync(ImmutableList.of(
+            new WorkerHistoryItem.TaskUpdate(failed),
+            new WorkerHistoryItem.TaskRemoval(killedTask.getId())
+        ));
+        Assertions.assertTrue(
+            TestUtils.conditionValid(() -> taskRunner.getWorkersWithUnacknowledgedTasks().isEmpty(), 5_000)
+        );
+      }
+
+      Assertions.assertTrue(taskRunner.run(otherTask).get().isSuccess());
+      final long otherTaskAssignDelay = assignTimes.get(otherTask.getId()) - assignTimes.get(killedTask.getId());
+      final String delayMessage = "Other task assigned after " + otherTaskAssignDelay + "ms";
+      if (firstReportedState == null) {
+        // The worker gets no other task until the timeout passes
+        Assertions.assertTrue(otherTaskAssignDelay >= assignmentTimeoutMillis, delayMessage);
+      } else {
+        Assertions.assertTrue(otherTaskAssignDelay < assignmentTimeoutMillis, delayMessage);
+      }
+      // The worker is asked to shut the task down only if it reports it RUNNING
+      Assertions.assertEquals(
+          firstReportedState == TaskState.RUNNING ? ImmutableSet.of(killedTask.getId()) : ImmutableSet.of(),
+          actualShutdowns
+      );
+      Assertions.assertTrue(
+          emitter.getAlerts()
+                 .stream()
+                 .noneMatch(alert -> alert.getDescription().startsWith("Task assignment timed out"))
+      );
+    }
+    finally {
+      taskRunner.stop();
+    }
   }
 
   @Test
@@ -1670,11 +1909,11 @@ public class HttpRemoteTaskRunnerTest
     druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode1));
 
     Future<TaskStatus> future = taskRunner.run(NoopTask.create());
-    Assert.assertTrue(future.get().isFailure());
-    Assert.assertNotNull(future.get().getErrorMsg());
-    Assert.assertTrue(
-        StringUtils.format("Actual message is: %s", future.get().getErrorMsg()),
-        future.get().getErrorMsg().startsWith("Failed to assign this task")
+    Assertions.assertTrue(future.get().isFailure());
+    Assertions.assertNotNull(future.get().getErrorMsg());
+    Assertions.assertTrue(
+        future.get().getErrorMsg().startsWith("Failed to assign this task"),
+        StringUtils.format("Actual message is: %s", future.get().getErrorMsg())
     );
   }
 
@@ -1706,12 +1945,13 @@ public class HttpRemoteTaskRunnerTest
     taskRunner.run(pendingTask);
     // Pending task is not cleaned up immediately
     taskRunner.shutdown(pendingTask.getId(), "Forced shutdown");
-    Assert.assertTrue(taskRunner.getKnownTasks()
+    Assertions.assertTrue(taskRunner.getKnownTasks()
                                 .stream()
                                 .map(TaskRunnerWorkItem::getTaskId)
                                 .collect(Collectors.toSet())
                                 .contains(pendingTask.getId())
     );
+    Assertions.assertTrue(taskRunner.getPendingTasks().isEmpty());
 
     Task completedTask = NoopTask.create();
     taskRunner.run(completedTask);
@@ -1720,7 +1960,13 @@ public class HttpRemoteTaskRunnerTest
         TaskStatus.success(completedTask.getId()),
         TaskLocation.create("worker", 1, 2)
     ), workerHolder);
-    Assert.assertEquals(completedTask.getId(), Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getTaskId());
+    Assertions.assertEquals(
+        ImmutableSet.of(pendingTask.getId(), completedTask.getId()),
+        taskRunner.getCompletedTasks()
+                  .stream()
+                  .map(TaskRunnerWorkItem::getTaskId)
+                  .collect(Collectors.toSet())
+    );
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
     DruidNodeDiscoveryProvider druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
     EasyMock.expect(druidNodeDiscoveryProvider.getForService(WorkerNodeService.DISCOVERY_SERVICE_KEY))
@@ -1730,7 +1976,7 @@ public class HttpRemoteTaskRunnerTest
 
     // Completed tasks are cleaned up when shutdown is invokded on them (by TaskQueue)
     taskRunner.shutdown(completedTask.getId(), "Cleanup");
-    Assert.assertFalse(taskRunner.getKnownTasks()
+    Assertions.assertFalse(taskRunner.getKnownTasks()
                                 .stream()
                                 .map(TaskRunnerWorkItem::getTaskId)
                                 .collect(Collectors.toSet())
@@ -1739,7 +1985,155 @@ public class HttpRemoteTaskRunnerTest
 
   }
 
-  @Test(timeout = 60_000L)
+  @Timeout(60)
+  @Test
+  public void testShutdownPendingTaskIsNotAssignedToWorker() throws Exception
+  {
+    final TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
+    final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
+    EasyMock.expect(druidNodeDiscoveryProvider.getForService(WorkerNodeService.DISCOVERY_SERVICE_KEY))
+            .andReturn(druidNodeDiscovery)
+            .times(2);
+    EasyMock.replay(druidNodeDiscoveryProvider);
+
+    final HttpRemoteTaskRunner taskRunner = newHttpTaskRunnerInstance(
+        druidNodeDiscoveryProvider,
+        new NoopProvisioningStrategy<>()
+    );
+    taskRunner.start();
+    try {
+      // No workers yet, so the task stays pending
+      final Task killedTask = NoopTask.create();
+      final Future<TaskStatus> killedTaskFuture = taskRunner.run(killedTask);
+      taskRunner.shutdown(killedTask.getId(), "Killed while pending");
+
+      final Task otherTask = NoopTask.create();
+      final Future<TaskStatus> otherTaskFuture = taskRunner.run(otherTask);
+
+      druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(
+          new DiscoveryDruidNode(
+              new DruidNode("service", "host1", false, 8080, null, true, false),
+              NodeRole.MIDDLE_MANAGER,
+              ImmutableMap.of(
+                  WorkerNodeService.DISCOVERY_SERVICE_KEY,
+                  new WorkerNodeService("ip1", 1, "0", WorkerConfig.DEFAULT_CATEGORY)
+              )
+          )
+      ));
+
+      Assertions.assertTrue(otherTaskFuture.get().isSuccess());
+      final TaskStatus killedTaskStatus = killedTaskFuture.get();
+      Assertions.assertEquals(TaskState.FAILED, killedTaskStatus.getStatusCode());
+      Assertions.assertEquals("Killed while pending", killedTaskStatus.getErrorMsg());
+    }
+    finally {
+      taskRunner.stop();
+    }
+  }
+
+  @Timeout(60)
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  public void testShutdownTaskBeingAssigned(final boolean assignmentAccepted) throws Exception
+  {
+    final TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
+    final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
+    EasyMock.expect(druidNodeDiscoveryProvider.getForService(WorkerNodeService.DISCOVERY_SERVICE_KEY))
+            .andReturn(druidNodeDiscovery)
+            .times(2);
+    EasyMock.replay(druidNodeDiscoveryProvider);
+
+    final Task task = NoopTask.create();
+    final CountDownLatch assignmentStarted = new CountDownLatch(1);
+    final CountDownLatch assignmentAllowed = new CountDownLatch(1);
+    final Set<String> actualShutdowns = ConcurrentHashMap.newKeySet();
+    // The test worker looks the task up here while assigning it, so this holds the task in PENDING_WORKER_ASSIGN
+    final Map<Task, List<TaskAnnouncement>> toBeAssignedTasks = new ForwardingMap<Task, List<TaskAnnouncement>>()
+    {
+      @Override
+      protected Map<Task, List<TaskAnnouncement>> delegate()
+      {
+        return Collections.singletonMap(
+            task,
+            assignmentAccepted
+            ? ImmutableList.of(TaskAnnouncement.create(task, TaskStatus.running(task.getId()), TaskLocation.unknown()))
+            : null
+        );
+      }
+
+      @Override
+      public boolean containsKey(Object key)
+      {
+        assignmentStarted.countDown();
+        try {
+          assignmentAllowed.await();
+        }
+        catch (InterruptedException e) {
+          throw new RuntimeException(e);
+        }
+        return super.containsKey(key);
+      }
+    };
+
+    final HttpRemoteTaskRunner taskRunner = newHttpTaskRunnerInstance(
+        druidNodeDiscoveryProvider,
+        new NoopProvisioningStrategy<>(),
+        EasyMock.createNiceMock(HttpClient.class),
+        toBeAssignedTasks,
+        actualShutdowns
+    );
+    taskRunner.start();
+    try {
+      druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(
+          new DiscoveryDruidNode(
+              new DruidNode("service", "host1", false, 8080, null, true, false),
+              NodeRole.MIDDLE_MANAGER,
+              ImmutableMap.of(
+                  WorkerNodeService.DISCOVERY_SERVICE_KEY,
+                  new WorkerNodeService("ip1", 1, "0", WorkerConfig.DEFAULT_CATEGORY)
+              )
+          )
+      ));
+
+      final Future<TaskStatus> future = taskRunner.run(task);
+      assignmentStarted.await();
+      taskRunner.shutdown(task.getId(), "Killed while being assigned");
+
+      Assertions.assertFalse(future.isDone());
+      Assertions.assertFalse(taskRunner.getPendingTasksList().contains(task.getId()));
+
+      assignmentAllowed.countDown();
+      if (assignmentAccepted) {
+        // The worker is asked to shut the task down once it reports it RUNNING
+        while (!actualShutdowns.contains(task.getId())) {
+          Thread.sleep(10);
+        }
+
+        // The worker may have ignored that request, so it is sent again when the worker reports the task RUNNING
+        actualShutdowns.clear();
+        taskRunner.taskAddedOrUpdated(
+            TaskAnnouncement.create(task, TaskStatus.running(task.getId()), TaskLocation.unknown()),
+            taskRunner.getWorkersForTestingReadOnly().get("host1:8080")
+        );
+        Assertions.assertEquals(Collections.singleton(task.getId()), actualShutdowns);
+      } else {
+        // Another task can use the worker once the rejected assignment releases its reservation
+        Assertions.assertTrue(taskRunner.run(NoopTask.create()).get().isSuccess());
+        Assertions.assertTrue(future.isDone(), "A cancelled task must complete after its assignment is rejected");
+        Assertions.assertEquals(TaskState.FAILED, future.get().getStatusCode());
+        Assertions.assertEquals("Killed while being assigned", future.get().getErrorMsg());
+        Assertions.assertTrue(taskRunner.getPendingTasks().isEmpty());
+        Assertions.assertTrue(taskRunner.getPendingTaskPayloads().isEmpty());
+      }
+    }
+    finally {
+      assignmentAllowed.countDown();
+      taskRunner.stop();
+    }
+  }
+
+  @Timeout(60)
+  @Test
   public void testSyncMonitoring_finiteIteration()
   {
     TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
@@ -1778,9 +2172,9 @@ public class HttpRemoteTaskRunnerTest
     taskRunner.addWorker(createWorker("abc"));
     taskRunner.addWorker(createWorker("xyz"));
     taskRunner.addWorker(createWorker("lol"));
-    Assert.assertEquals(3, taskRunner.getWorkerSyncerDebugInfo().size());
+    Assertions.assertEquals(3, taskRunner.getWorkerSyncerDebugInfo().size());
     taskRunner.syncMonitoring();
-    Assert.assertEquals(3, taskRunner.getWorkerSyncerDebugInfo().size());
+    Assertions.assertEquals(3, taskRunner.getWorkerSyncerDebugInfo().size());
   }
 
   @Test
@@ -1802,7 +2196,7 @@ public class HttpRemoteTaskRunnerTest
         EasyMock.createMock(TaskStorage.class),
         new NoopServiceEmitter()
     );
-    Assert.assertEquals(-1, taskRunner.getMaximumCapacityWithAutoscale());
+    Assertions.assertEquals(-1, taskRunner.getMaximumCapacityWithAutoscale());
   }
 
   @Test
@@ -1824,7 +2218,7 @@ public class HttpRemoteTaskRunnerTest
         EasyMock.createMock(TaskStorage.class),
         new NoopServiceEmitter()
     );
-    Assert.assertEquals(-1, taskRunner.getMaximumCapacityWithAutoscale());
+    Assertions.assertEquals(-1, taskRunner.getMaximumCapacityWithAutoscale());
   }
 
   @Test
@@ -1847,7 +2241,7 @@ public class HttpRemoteTaskRunnerTest
         new NoopServiceEmitter()
     );
     // Default autoscaler has max workers of 0
-    Assert.assertEquals(0, taskRunner.getMaximumCapacityWithAutoscale());
+    Assertions.assertEquals(0, taskRunner.getMaximumCapacityWithAutoscale());
   }
 
   public static HttpRemoteTaskRunner createTaskRunnerForTestTaskAddedOrUpdated(
@@ -1892,15 +2286,15 @@ public class HttpRemoteTaskRunnerTest
             }
 
             @Override
-            public void locationChanged(String taskId, TaskLocation newLocation)
+            public void locationChanged(Task task, TaskLocation newLocation)
             {
-              listenerNotificationsAccumulator.add(ImmutableList.of(taskId, newLocation));
+              listenerNotificationsAccumulator.add(ImmutableList.of(task.getId(), newLocation));
             }
 
             @Override
-            public void statusChanged(String taskId, TaskStatus status)
+            public void statusChanged(Task task, TaskStatus status)
             {
-              listenerNotificationsAccumulator.add(ImmutableList.of(taskId, status));
+              listenerNotificationsAccumulator.add(ImmutableList.of(task.getId(), status));
             }
           },
           Execs.directExecutor()
@@ -1973,7 +2367,8 @@ public class HttpRemoteTaskRunnerTest
                     TaskLocation.create("host", 1234, -1)
                 )
             )
-        )
+        ),
+        ImmutableSet.of()
     );
 
     try {
@@ -1992,7 +2387,7 @@ public class HttpRemoteTaskRunnerTest
       );
       taskRunner.run(task);
 
-      Assert.assertTrue(
+      Assertions.assertTrue(
           TestUtils.conditionValid(
               () ->
                   !taskRunner.getRunningTasks().isEmpty()
@@ -2004,13 +2399,13 @@ public class HttpRemoteTaskRunnerTest
 
       final Optional<InputStream> stream = taskRunner.streamTaskReports(task.getId());
       if (expectedReport.isPresent()) {
-        Assert.assertTrue(stream.isPresent());
-        Assert.assertEquals(expectedReport.get(), StringUtils.fromUtf8(ByteStreams.toByteArray(stream.get())));
+        Assertions.assertTrue(stream.isPresent());
+        Assertions.assertEquals(expectedReport.get(), StringUtils.fromUtf8(ByteStreams.toByteArray(stream.get())));
       } else {
-        Assert.assertEquals(Optional.absent(), stream);
+        Assertions.assertEquals(Optional.absent(), stream);
       }
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           "http://host:1234/druid/worker/v1/chat/task%20id%20with%20spaces/liveReports",
           capturedRequest.getValue().getUrl().toString()
       );
@@ -2090,7 +2485,7 @@ public class HttpRemoteTaskRunnerTest
               workersSyncExec.execute(
                   () -> {
                     for (TaskAnnouncement announcement : preExistingTaskAnnouncements) {
-                      tasksSnapshotRef.get().put(announcement.getTaskId(), announcement);
+                      addOrUpdateAnnouncement(announcement);
                       listener.taskAddedOrUpdated(announcement, this);
                     }
                     ticks.incrementAndGet();
@@ -2150,6 +2545,10 @@ public class HttpRemoteTaskRunnerTest
         final List<TaskAnnouncement> announcements;
         if (toBeAssignedTasks.containsKey(task)) {
           announcements = toBeAssignedTasks.get(task);
+          if (announcements == null) {
+            // A null announcement list simulates a worker rejecting the assignment
+            return false;
+          }
         } else {
           // no behavior specified for the task, so do default behavior of completing the task
           announcements = new ArrayList<>();
@@ -2186,7 +2585,7 @@ public class HttpRemoteTaskRunnerTest
                   throw new RuntimeException(ex);
                 }
 
-                tasksSnapshotRef.get().put(announcement.getTaskId(), announcement);
+                addOrUpdateAnnouncement(announcement);
                 listener.taskAddedOrUpdated(announcement, this);
               }
 
@@ -2272,7 +2671,8 @@ public class HttpRemoteTaskRunnerTest
         druidNodeDiscoveryProvider,
         provisioningStrategy,
         EasyMock.createNiceMock(HttpClient.class),
-        ImmutableMap.of()
+        ImmutableMap.of(),
+        ImmutableSet.of()
     );
   }
 
@@ -2280,7 +2680,27 @@ public class HttpRemoteTaskRunnerTest
       DruidNodeDiscoveryProvider druidNodeDiscoveryProvider,
       ProvisioningStrategy provisioningStrategy,
       HttpClient httpClient,
-      Map<Task, List<TaskAnnouncement>> toBeAssignedTasks)
+      Map<Task, List<TaskAnnouncement>> toBeAssignedTasks,
+      Set<String> actualShutdowns)
+  {
+    return newHttpTaskRunnerInstance(
+        druidNodeDiscoveryProvider,
+        provisioningStrategy,
+        httpClient,
+        toBeAssignedTasks,
+        new HttpRemoteTaskRunnerConfig().getTaskAssignmentTimeout(),
+        actualShutdowns
+    );
+  }
+
+  private static HttpRemoteTaskRunner newHttpTaskRunnerInstance(
+      DruidNodeDiscoveryProvider druidNodeDiscoveryProvider,
+      ProvisioningStrategy provisioningStrategy,
+      HttpClient httpClient,
+      Map<Task, List<TaskAnnouncement>> toBeAssignedTasks,
+      Period taskAssignmentTimeout,
+      Set<String> actualShutdowns
+  )
   {
     return new HttpRemoteTaskRunner(
         TestHelper.makeJsonMapper(),
@@ -2290,6 +2710,12 @@ public class HttpRemoteTaskRunnerTest
           public int getPendingTasksRunnerNumThreads()
           {
             return 3;
+          }
+
+          @Override
+          public Period getTaskAssignmentTimeout()
+          {
+            return taskAssignmentTimeout;
           }
         },
         httpClient,
@@ -2322,7 +2748,7 @@ public class HttpRemoteTaskRunnerTest
             ImmutableList.of(),
             toBeAssignedTasks,
             new AtomicInteger(),
-            ImmutableSet.of()
+            actualShutdowns
         );
       }
     };

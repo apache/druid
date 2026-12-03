@@ -44,7 +44,7 @@ to compute approximate histograms, with the following modifications:
 - the sketch maintains the exact original data as long as the number of
   distinct data points is fewer than the resolutions (number of centroids),
   increasing accuracy when there are few data points, or when dealing with
-  discrete data points. You can find some of the details in [this post](https://metamarkets.com/2013/histograms/).
+  discrete data points. You can find some of the details in [this post](https://web.archive.org/web/20160304062800/https://metamarkets.com/2013/histograms/).
 
 Here are a few things to note before using approximate histograms:
 
@@ -120,8 +120,8 @@ For general histogram and quantile use cases, the [DataSketches Quantiles Sketch
 |`fieldName`|Column name of the input to the aggregator.|No default, must be specified|
 |`lowerLimit`|Lower limit of the histogram. |No default, must be specified|
 |`upperLimit`|Upper limit of the histogram. |No default, must be specified|
-|`numBuckets`|Number of buckets for the histogram. The range [lowerLimit, upperLimit] will be divided into `numBuckets` intervals of equal size.|10|
-|`outlierHandlingMode`|Specifies how values outside of [lowerLimit, upperLimit] will be handled. Supported modes are "ignore", "overflow", and "clip". See [outlier handling modes](#outlier-handling-modes) for more details.|No default, must be specified|
+|`numBuckets`|Number of buckets for the histogram. The range [lowerLimit, upperLimit) will be divided into `numBuckets` intervals of equal size.|10|
+|`outlierHandlingMode`|Specifies how values outside of [lowerLimit, upperLimit) will be handled. Supported modes are "ignore", "overflow", and "clip". See [outlier handling modes](#outlier-handling-modes) for more details.|No default, must be specified|
 |`finalizeAsBase64Binary`|If true, the finalized aggregator value will be a Base64-encoded byte array containing the [serialized form](#serialization-formats) of the histogram. If false, the finalized aggregator value will be a JSON representation of the histogram.|false|
 
 An example aggregator spec is shown below:

@@ -22,15 +22,16 @@ package org.apache.druid.server.http;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.server.coordinator.DruidCoordinator;
+import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
 import org.apache.druid.server.coordinator.duty.DutyGroupStatus;
 import org.apache.druid.server.coordinator.loading.TestLoadQueuePeon;
 import org.easymock.EasyMock;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import javax.ws.rs.core.Response;
 import java.util.Collections;
@@ -40,13 +41,13 @@ public class CoordinatorResourceTest
 {
   private DruidCoordinator mock;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     mock = EasyMock.createStrictMock(DruidCoordinator.class);
   }
 
-  @After
+  @AfterEach
   public void tearDown()
   {
     EasyMock.verify(mock);
@@ -59,8 +60,69 @@ public class CoordinatorResourceTest
     EasyMock.replay(mock);
 
     final Response response = new CoordinatorResource(mock).getLeader();
-    Assert.assertEquals("boz", response.getEntity());
-    Assert.assertEquals(200, response.getStatus());
+    Assertions.assertEquals("boz", response.getEntity());
+    Assertions.assertEquals(200, response.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus()
+  {
+    final HistoricalReplicationStatus replicated = new HistoricalReplicationStatus(true, 100, 0);
+    final HistoricalReplicationStatus underReplicated = new HistoricalReplicationStatus(false, 100, 1);
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", 1)).andReturn(replicated).once();
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical2:8083", 1)).andReturn(underReplicated).once();
+    EasyMock.replay(mock);
+
+    final CoordinatorResource resource = new CoordinatorResource(mock);
+    final Response response1 = resource.getHistoricalReplicationStatus("historical1:8083", 1);
+    Assertions.assertEquals(replicated, response1.getEntity());
+    Assertions.assertEquals(200, response1.getStatus());
+
+    final Response response2 = resource.getHistoricalReplicationStatus("historical2:8083", 1);
+    Assertions.assertEquals(underReplicated, response2.getEntity());
+    Assertions.assertEquals(200, response2.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_withMinReplicas()
+  {
+    final HistoricalReplicationStatus status = new HistoricalReplicationStatus(false, 100, 5);
+    EasyMock.expect(mock.getHistoricalReplicationStatus("historical1:8083", 3)).andReturn(status).once();
+    EasyMock.replay(mock);
+
+    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("historical1:8083", 3);
+    Assertions.assertEquals(status, response.getEntity());
+    Assertions.assertEquals(200, response.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_unknownHistorical_returns404()
+  {
+    EasyMock.expect(mock.getHistoricalReplicationStatus("unknown:8083", 1)).andReturn(null).once();
+    EasyMock.replay(mock);
+
+    final Response response = new CoordinatorResource(mock).getHistoricalReplicationStatus("unknown:8083", 1);
+    Assertions.assertEquals(404, response.getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_noHistorical_returns400()
+  {
+    EasyMock.replay(mock);
+
+    final CoordinatorResource resource = new CoordinatorResource(mock);
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus(null, 1).getStatus());
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("", 2).getStatus());
+  }
+
+  @Test
+  public void testGetHistoricalReplicationStatus_invalidMinReplicas_returns400()
+  {
+    EasyMock.replay(mock);
+
+    final CoordinatorResource resource = new CoordinatorResource(mock);
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("historical1:8083", 0).getStatus());
+    Assertions.assertEquals(400, resource.getHistoricalReplicationStatus("historical1:8083", -1).getStatus());
   }
 
   @Test
@@ -72,13 +134,13 @@ public class CoordinatorResourceTest
 
     // true
     final Response response1 = new CoordinatorResource(mock).isLeader();
-    Assert.assertEquals(ImmutableMap.of("leader", true), response1.getEntity());
-    Assert.assertEquals(200, response1.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("leader", true), response1.getEntity());
+    Assertions.assertEquals(200, response1.getStatus());
 
     // false
     final Response response2 = new CoordinatorResource(mock).isLeader();
-    Assert.assertEquals(ImmutableMap.of("leader", false), response2.getEntity());
-    Assert.assertEquals(404, response2.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("leader", false), response2.getEntity());
+    Assertions.assertEquals(404, response2.getStatus());
   }
 
   @Test
@@ -90,7 +152,7 @@ public class CoordinatorResourceTest
     EasyMock.replay(mock);
 
     final Response response = new CoordinatorResource(mock).getLoadQueue("true", null);
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableMap.of(
             "hist1",
             ImmutableMap.of(
@@ -103,7 +165,7 @@ public class CoordinatorResourceTest
         ),
         response.getEntity()
     );
-    Assert.assertEquals(200, response.getStatus());
+    Assertions.assertEquals(200, response.getStatus());
   }
 
   @Test
@@ -126,24 +188,24 @@ public class CoordinatorResourceTest
     EasyMock.replay(mock);
 
     final Response response = new CoordinatorResource(mock).getStatusOfDuties();
-    Assert.assertEquals(200, response.getStatus());
+    Assertions.assertEquals(200, response.getStatus());
 
     final Object payload = response.getEntity();
-    Assert.assertTrue(payload instanceof CoordinatorDutyStatus);
+    Assertions.assertTrue(payload instanceof CoordinatorDutyStatus);
 
     final List<DutyGroupStatus> observedDutyGroups = ((CoordinatorDutyStatus) payload).getDutyGroups();
-    Assert.assertEquals(1, observedDutyGroups.size());
+    Assertions.assertEquals(1, observedDutyGroups.size());
 
     final DutyGroupStatus observedStatus = observedDutyGroups.get(0);
-    Assert.assertEquals("HistoricalManagementDuties", observedStatus.getName());
-    Assert.assertEquals(Duration.standardMinutes(1), observedStatus.getPeriod());
-    Assert.assertEquals(
+    Assertions.assertEquals("HistoricalManagementDuties", observedStatus.getName());
+    Assertions.assertEquals(Duration.standardMinutes(1), observedStatus.getPeriod());
+    Assertions.assertEquals(
         Collections.singletonList("org.apache.druid.duty.RunRules"),
         observedStatus.getDutyNames()
     );
-    Assert.assertEquals(now.minusMinutes(5), observedStatus.getLastRunStart());
-    Assert.assertEquals(now, observedStatus.getLastRunEnd());
-    Assert.assertEquals(100L, observedStatus.getAvgRuntimeMillis());
-    Assert.assertEquals(500L, observedStatus.getAvgRunGapMillis());
+    Assertions.assertEquals(now.minusMinutes(5), observedStatus.getLastRunStart());
+    Assertions.assertEquals(now, observedStatus.getLastRunEnd());
+    Assertions.assertEquals(100L, observedStatus.getAvgRuntimeMillis());
+    Assertions.assertEquals(500L, observedStatus.getAvgRunGapMillis());
   }
 }

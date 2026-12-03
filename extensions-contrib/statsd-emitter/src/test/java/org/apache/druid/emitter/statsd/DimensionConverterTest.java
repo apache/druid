@@ -22,8 +22,14 @@ package org.apache.druid.emitter.statsd;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
 
 public class DimensionConverterTest
 {
@@ -52,10 +58,184 @@ public class DimensionConverterTest
         event.getUserDims(),
         actual
     );
-    Assert.assertEquals("correct StatsDMetric.Type", StatsDMetric.Type.timer, statsDMetric.type);
+    Assertions.assertEquals(StatsDMetric.Type.timer, statsDMetric.type, "correct StatsDMetric.Type");
     ImmutableMap.Builder<String, String> expected = new ImmutableMap.Builder<>();
     expected.put("dataSource", "data-source");
     expected.put("type", "groupBy");
-    Assert.assertEquals("correct Dimensions", expected.build(), actual.build());
+    Assertions.assertEquals(expected.build(), actual.build(), "correct Dimensions");
+  }
+
+  @Test
+  public void testConvertTaskCountMetrics()
+  {
+    DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+    for (String metric : new String[]{
+        "task/status/persistFailed/count",
+        "task/success/count",
+        "task/failed/count",
+        "task/running/count",
+        "task/pending/count",
+        "task/waiting/count"
+    }) {
+      ServiceMetricEvent event = new ServiceMetricEvent.Builder()
+          .setDimension("dataSource", "data-source")
+          .setDimension("taskType", "index_kafka")
+          .setDimension("supervisorId", "supervisor-1")
+          .setMetric(metric, 1)
+          .build("overlord", "overlordHost1");
+
+      ImmutableMap.Builder<String, String> actual = new ImmutableMap.Builder<>();
+      StatsDMetric statsDMetric = dimensionConverter.addFilteredUserDims(
+          event.getService(),
+          event.getMetric(),
+          event.getUserDims(),
+          actual
+      );
+      Assertions.assertNotNull(statsDMetric, metric + " is mapped");
+      final ImmutableMap<String, String> dims = actual.build();
+      Assertions.assertEquals(
+          ImmutableMap.of("dataSource", "data-source", "taskType", "index_kafka"),
+          dims,
+          "correct Dimensions for " + metric
+      );
+      // Dimensions are iterated in sorted order, and for non-dogstatsd output their values are
+      // appended to the dotted metric name in that order, so the emitted order is user-visible.
+      Assertions.assertEquals(
+          List.of("dataSource", "taskType"),
+          List.copyOf(dims.keySet()),
+          "correct Dimension order for " + metric
+      );
+    }
+  }
+
+  @Test
+  public void testConvertTaskRunTime()
+  {
+    DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+    ServiceMetricEvent event = new ServiceMetricEvent.Builder()
+        .setDimension("dataSource", "data-source")
+        .setDimension("taskType", "index_kafka")
+        .setDimension("taskStatus", "FAILED")
+        .setDimension("taskId", "index_kafka_data-source_abc_1")
+        .setDimension("groupId", "index_kafka_data-source_abc")
+        .setDimension("description", "some very long error message")
+        .setMetric("task/run/time", 10)
+        .build("overlord", "overlordHost1");
+
+    ImmutableMap.Builder<String, String> actual = new ImmutableMap.Builder<>();
+    StatsDMetric statsDMetric = dimensionConverter.addFilteredUserDims(
+        event.getService(),
+        event.getMetric(),
+        event.getUserDims(),
+        actual
+    );
+    Assertions.assertEquals(StatsDMetric.Type.timer, statsDMetric.type, "correct StatsDMetric.Type");
+    final ImmutableMap<String, String> dims = actual.build();
+    // taskId, groupId and description stay filtered out; they are unbounded.
+    Assertions.assertEquals(
+        ImmutableMap.of("dataSource", "data-source", "taskStatus", "FAILED", "taskType", "index_kafka"),
+        dims,
+        "correct Dimensions"
+    );
+    // Dimensions are iterated in sorted order, and for non-dogstatsd output their values are
+    // appended to the dotted metric name in that order, so the emitted order is user-visible.
+    Assertions.assertEquals(
+        List.of("dataSource", "taskStatus", "taskType"),
+        List.copyOf(dims.keySet()),
+        "correct Dimension order"
+    );
+  }
+
+  @Test
+  public void testServiceMetricFallsBackToParentService()
+  {
+    final DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+    final ImmutableMap.Builder<String, String> actual = new ImmutableMap.Builder<>();
+
+    final StatsDMetric statsDMetric = dimensionConverter.addFilteredUserDims(
+        "druid/historical/glacier",
+        "segment/count",
+        ImmutableMap.of("dataSource", "wiki", "tier", "glacier", "priority", "0"),
+        actual
+    );
+
+    Assertions.assertNotNull(statsDMetric);
+    Assertions.assertEquals(StatsDMetric.Type.gauge, statsDMetric.type);
+    Assertions.assertEquals(
+        ImmutableMap.of("dataSource", "wiki", "tier", "glacier", "priority", "0"),
+        actual.build()
+    );
+  }
+
+  @Test
+  public void testServiceMetricMatchesServiceNameExtendedWithoutSlash()
+  {
+    final DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+    final ImmutableMap.Builder<String, String> actual = new ImmutableMap.Builder<>();
+
+    dimensionConverter.addFilteredUserDims(
+        "druid/historical-hot",
+        "segment/count",
+        ImmutableMap.of("dataSource", "wiki", "tier", "hot", "priority", "0"),
+        actual
+    );
+
+    Assertions.assertEquals(ImmutableMap.of("dataSource", "wiki", "tier", "hot", "priority", "0"), actual.build());
+  }
+
+  @Test
+  public void testServiceMetricPrefersLongestMatchingServicePrefix(@TempDir File tempDir) throws IOException
+  {
+    final File mapFile = new File(tempDir, "metrics.json");
+    new ObjectMapper().writeValue(
+        mapFile,
+        ImmutableMap.of(
+            "druid/historical-segment/count",
+            ImmutableMap.of("dimensions", List.of("tier"), "type", "gauge"),
+            "druid/historical/glacier-segment/count",
+            ImmutableMap.of("dimensions", List.of("dataSource"), "type", "gauge")
+        )
+    );
+    final DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), mapFile.getAbsolutePath());
+    final Map<String, Object> userDims = ImmutableMap.of("dataSource", "wiki", "tier", "glacier");
+
+    final ImmutableMap.Builder<String, String> glacier = new ImmutableMap.Builder<>();
+    dimensionConverter.addFilteredUserDims("druid/historical/glacier/node1", "segment/count", userDims, glacier);
+    Assertions.assertEquals(ImmutableMap.of("dataSource", "wiki"), glacier.build());
+
+    final ImmutableMap.Builder<String, String> other = new ImmutableMap.Builder<>();
+    dimensionConverter.addFilteredUserDims("druid/historical/hot", "segment/count", userDims, other);
+    Assertions.assertEquals(ImmutableMap.of("tier", "glacier"), other.build());
+  }
+
+  @Test
+  public void testServiceMetricPrefersExactServiceMapping()
+  {
+    final DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+    final ImmutableMap.Builder<String, String> actual = new ImmutableMap.Builder<>();
+
+    dimensionConverter.addFilteredUserDims(
+        "druid/coordinator",
+        "segment/count",
+        ImmutableMap.of("dataSource", "wiki", "tier", "_default_tier"),
+        actual
+    );
+
+    Assertions.assertEquals(ImmutableMap.of("dataSource", "wiki"), actual.build());
+  }
+
+  @Test
+  public void testServiceMetricWithoutMappingForAnyParentServiceIsUnmapped()
+  {
+    final DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+
+    Assertions.assertNull(
+        dimensionConverter.addFilteredUserDims(
+            "druid/broker/glacier",
+            "segment/count",
+            ImmutableMap.of("dataSource", "wiki"),
+            new ImmutableMap.Builder<>()
+        )
+    );
   }
 }

@@ -29,7 +29,7 @@
   <parent>
     <groupId>org.apache.druid</groupId>
     <artifactId>druid</artifactId>
-    <version>39.0.0-SNAPSHOT</version>
+    <version>${revision}</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
@@ -99,7 +99,7 @@
     </dependency>
     <dependency>
       <groupId>it.unimi.dsi</groupId>
-      <artifactId>fastutil-core</artifactId>
+      <artifactId>fastutil</artifactId>
       <scope>provided</scope>
     </dependency>
 
@@ -145,17 +145,6 @@
     </dependency>
 
     <!-- Test Dependencies -->
-    <!--
-      AggregationTestHelper comes from processing's test-jar and currently exposes
-      org.junit.rules.TemporaryFolder in its public test-helper API. Keep the JUnit 4
-      API dependency (but not the Vintage engine) until that shared helper is migrated
-      to a JUnit 5-compatible temp-directory API.
-    -->
-    <dependency>
-      <groupId>junit</groupId>
-      <artifactId>junit</artifactId>
-      <scope>test</scope>
-    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter-api</artifactId>

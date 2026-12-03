@@ -27,6 +27,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import org.apache.druid.common.utils.UUIDUtils;
 import org.apache.druid.guice.Hdfs;
+import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.IOE;
 import org.apache.druid.java.util.common.RetryUtils;
 import org.apache.druid.java.util.common.StringUtils;
@@ -35,7 +36,9 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.segment.SegmentUtils;
 import org.apache.druid.segment.loading.DataSegmentPusher;
+import org.apache.druid.segment.loading.DeepStorageSegmentConfig;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FSDataOutputStream;
 import org.apache.hadoop.fs.FileSystem;
@@ -56,10 +59,13 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
 {
   private static final Logger log = new Logger(HdfsDataSegmentPusher.class);
 
+  private static final CompressionUtils.Format DEFAULT_COMPRESSION_FORMAT = CompressionUtils.Format.ZIP;
+
   private final HdfsDataSegmentPusherConfig config;
   private final Configuration hadoopConfig;
   @Nullable
   private final ServiceEmitter emitter;
+  private final CompressionUtils.Format compressionFormat;
 
   // We lazily initialize fullQualifiedStorageDirectory to avoid potential issues with Hadoop namenode HA.
   // Please see https://github.com/apache/druid/pull/5684
@@ -70,27 +76,47 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       @Hdfs Configuration hadoopConfig
   )
   {
-    this(config, hadoopConfig, null);
+    this(config, hadoopConfig, null, new DeepStorageSegmentConfig());
+  }
+
+  public HdfsDataSegmentPusher(
+      HdfsDataSegmentPusherConfig config,
+      @Hdfs Configuration hadoopConfig,
+      @Nullable ServiceEmitter emitter
+  )
+  {
+    this(config, hadoopConfig, emitter, new DeepStorageSegmentConfig());
   }
 
   @Inject
   public HdfsDataSegmentPusher(
       HdfsDataSegmentPusherConfig config,
       @Hdfs Configuration hadoopConfig,
-      ServiceEmitter emitter
+      @Nullable ServiceEmitter emitter,
+      DeepStorageSegmentConfig deepStorageConfig
   )
   {
     this.config = config;
     this.hadoopConfig = hadoopConfig;
     this.emitter = emitter;
+    this.compressionFormat = deepStorageConfig.getEffectiveCompressionFormat(
+        DEFAULT_COMPRESSION_FORMAT,
+        CompressionUtils.Format.ZIP,
+        CompressionUtils.Format.LZ4,
+        CompressionUtils.Format.NONE
+    );
     Path storageDir = new Path(config.getStorageDirectory());
     this.fullyQualifiedStorageDirectory = Suppliers.memoize(
         () -> {
-          try {
-            return FileSystem.newInstance(storageDir.toUri(), hadoopConfig)
-                             .makeQualified(storageDir)
-                             .toUri()
-                             .toString();
+          // FileSystem#newInstance always creates a fresh client; go through the handle instead,
+          // so the shared FileSystem.CACHE instance is used (and never closed) in the default
+          // configuration, and a fresh instance is closed right after use when caching is
+          // disabled for the path's scheme.
+          try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(storageDir, hadoopConfig)) {
+            return handle.get()
+                         .makeQualified(storageDir)
+                         .toUri()
+                         .toString();
           }
           catch (Exception e) {
             throw new RuntimeException(e);
@@ -113,7 +139,7 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         storageDir,
         segment.getShardSpec().getPartitionNum(),
         uniquePrefix,
-        config.getCompressionFormat().getSuffix()
+        compressionFormat.getSuffix()
     );
 
     return pushToFilePathWithRetry(inDir, segment, outIndexFilePath);
@@ -123,15 +149,18 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
   public DataSegment pushToPath(File inDir, DataSegment segment, String storageDirSuffix) throws IOException
   {
     final String outIndexFilePath;
+
     if (storageDirSuffix.endsWith("index.zip") || storageDirSuffix.endsWith("index.lz4")) {
       outIndexFilePath = StringUtils.format("%s/%s", fullyQualifiedStorageDirectory.get(), storageDirSuffix);
     } else {
+      final String suffix = compressionFormat.getSuffix();
+
       outIndexFilePath = StringUtils.format(
-          "%s/%s/%d_index%s",
-          fullyQualifiedStorageDirectory.get(),
-          storageDirSuffix.replace(':', '_'),
-          segment.getShardSpec().getPartitionNum(),
-          config.getCompressionFormat().getSuffix()
+        "%s/%s/%d_index%s",
+        fullyQualifiedStorageDirectory.get(),
+        storageDirSuffix.replace(':', '_'),
+        segment.getShardSpec().getPartitionNum(),
+        suffix
       );
     }
 
@@ -169,7 +198,7 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     }
 
     final ServiceMetricEvent.Builder metricBuilder = ServiceMetricEvent.builder();
-    metricBuilder.setDimension("format", config.getCompressionFormat());
+    metricBuilder.setDimension("format", compressionFormat);
     emitter.emit(metricBuilder.setMetric("hdfs/push/size", size));
     emitter.emit(metricBuilder.setMetric("hdfs/push/duration", duration));
   }
@@ -181,50 +210,60 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         segment.getId(),
         outIndexFilePath
     );
-    Path tmpIndexFile = new Path(StringUtils.format(
+    // For NONE, tmpPath is a directory; for ZIP/LZ4, tmpPath is a compressed file.
+    final Path tmpPath = new Path(StringUtils.format(
         "%s/%s/%s/%s_index%s",
         fullyQualifiedStorageDirectory.get(),
         segment.getDataSource(),
         UUIDUtils.generateUuid(),
         segment.getShardSpec().getPartitionNum(),
-        config.getCompressionFormat().getSuffix()
+        compressionFormat.getSuffix()
     ));
-    FileSystem fs = tmpIndexFile.getFileSystem(hadoopConfig);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(tmpPath, hadoopConfig)) {
+      final FileSystem fs = handle.get();
 
-    fs.mkdirs(tmpIndexFile.getParent());
-    log.debug("Compressing files from[%s] to [%s]", inDir, tmpIndexFile);
-
-    final long size;
-    final DataSegment dataSegment;
-    try {
-      try (FSDataOutputStream out = fs.create(tmpIndexFile)) {
-        size = config.getCompressionFormat().compressDirectory(inDir, out);
-      }
-      final Path outIndexFile = new Path(outIndexFilePath);
-      dataSegment = segment.withLoadSpec(makeLoadSpec(outIndexFile.toUri()))
-                           .withSize(size)
-                           .withBinaryVersion(SegmentUtils.getVersionFromDir(inDir));
-
-      // Create parent if it does not exist, recreation is not an error
-      fs.mkdirs(outIndexFile.getParent());
-      copyFilesWithChecks(fs, tmpIndexFile, outIndexFile);
-    }
-    catch (IOException e) {
-      log.error(e, "Failed to push segment[%s] to HDFS at location[%s]", segment.getId(), outIndexFilePath);
-      throw e;
-    }
-    finally {
+      final long size;
+      final DataSegment dataSegment;
       try {
-        if (fs.exists(tmpIndexFile.getParent()) && !fs.delete(tmpIndexFile.getParent(), true)) {
-          log.error("Failed to delete temp directory[%s]", tmpIndexFile.getParent());
+        fs.mkdirs(tmpPath.getParent());
+
+        log.debug("Copying files from[%s] to [%s]", inDir, tmpPath);
+
+        if (compressionFormat == CompressionUtils.Format.NONE) {
+          fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), tmpPath);
+          size = FileUtils.getFileSize(inDir);
+        } else {
+          try (FSDataOutputStream out = fs.create(tmpPath)) {
+            size = compressionFormat.compressDirectory(inDir, out);
+          }
+        }
+
+        final Path outIndexPath = new Path(outIndexFilePath);
+        dataSegment = segment.withLoadSpec(makeLoadSpec(outIndexPath.toUri()))
+                             .withSize(size)
+                             .withBinaryVersion(SegmentUtils.getVersionFromDir(inDir));
+
+        // Create parent if it does not exist, recreation is not an error.
+        fs.mkdirs(outIndexPath.getParent());
+        copyFilesWithChecks(fs, tmpPath, outIndexPath);
+      }
+      catch (IOException e) {
+        log.error(e, "Failed to push segment[%s] to HDFS at location[%s]", segment.getId(), outIndexFilePath);
+        throw e;
+      }
+      finally {
+        try {
+          if (fs.exists(tmpPath.getParent()) && !fs.delete(tmpPath.getParent(), true)) {
+            log.error("Failed to delete temp directory[%s]", tmpPath.getParent());
+          }
+        }
+        catch (IOException ex) {
+          log.error(ex, "Failed to delete temp directory[%s]", tmpPath.getParent());
         }
       }
-      catch (IOException ex) {
-        log.error(ex, "Failed to delete temp directory[%s]", tmpIndexFile.getParent());
-      }
-    }
 
-    return dataSegment;
+      return dataSegment;
+    }
   }
 
   private void copyFilesWithChecks(final FileSystem fs, final Path from, final Path to) throws IOException

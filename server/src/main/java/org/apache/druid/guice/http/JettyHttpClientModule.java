@@ -24,6 +24,7 @@ import com.google.inject.Binder;
 import com.google.inject.Binding;
 import com.google.inject.Inject;
 import com.google.inject.Module;
+import io.netty.handler.codec.http.HttpHeaders;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.annotations.Global;
@@ -37,10 +38,8 @@ import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.io.ClientConnector;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
-import org.jboss.netty.handler.codec.http.HttpHeaders;
 
 import javax.net.ssl.SSLContext;
-
 import java.lang.annotation.Annotation;
 
 /**
@@ -100,7 +99,7 @@ public class JettyHttpClientModule implements Module
         httpClient = new HttpClient();
       }
 
-      httpClient.setIdleTimeout(config.getReadTimeout().getMillis());
+      httpClient.setIdleTimeout(config.getReadTimeout().toMillis());
       httpClient.setMaxConnectionsPerDestination(config.getNumConnections());
       httpClient.setMaxRequestsQueuedPerDestination(config.getNumRequestsQueued());
       httpClient.setConnectTimeout(config.getClientConnectTimeout());

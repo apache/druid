@@ -19,6 +19,7 @@
 
 package org.apache.druid.indexing.overlord.autoscaling;
 
+import com.google.common.base.Predicate;
 import com.google.common.base.Supplier;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -47,9 +48,9 @@ import org.easymock.Capture;
 import org.easymock.EasyMock;
 import org.joda.time.DateTime;
 import org.joda.time.Period;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -74,7 +75,7 @@ public class PendingTaskBasedProvisioningStrategyTest
   private static final String MIN_VERSION = "2014-01-00T00:01:00Z";
   private static final String INVALID_VERSION = "0";
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     autoScaler = EasyMock.createMock(AutoScaler.class);
@@ -135,7 +136,7 @@ public class PendingTaskBasedProvisioningStrategyTest
         }
     );
     int expectedWorkerCapacity = strategy.getExpectedWorkerCapacity(ImmutableList.of());
-    Assert.assertEquals(capacityHint, expectedWorkerCapacity);
+    Assertions.assertEquals(capacityHint, expectedWorkerCapacity);
   }
 
   @Test
@@ -163,7 +164,7 @@ public class PendingTaskBasedProvisioningStrategyTest
         }
     );
     int expectedWorkerCapacity = strategy.getExpectedWorkerCapacity(ImmutableList.of());
-    Assert.assertEquals(1, expectedWorkerCapacity);
+    Assertions.assertEquals(1, expectedWorkerCapacity);
   }
 
   @Test
@@ -179,7 +180,7 @@ public class PendingTaskBasedProvisioningStrategyTest
         )
     );
     int expectedWorkerCapacity = strategy.getExpectedWorkerCapacity(workerInfoCollection);
-    Assert.assertEquals(workerCapacity, expectedWorkerCapacity);
+    Assertions.assertEquals(workerCapacity, expectedWorkerCapacity);
   }
 
   @Test
@@ -203,7 +204,7 @@ public class PendingTaskBasedProvisioningStrategyTest
     );
     int expectedWorkerCapacity = strategy.getExpectedWorkerCapacity(workerInfoCollection);
     // Use capacity of the first worker in the list
-    Assert.assertEquals(workerOneCapacity, expectedWorkerCapacity);
+    Assertions.assertEquals(workerOneCapacity, expectedWorkerCapacity);
   }
 
   @Test
@@ -227,8 +228,8 @@ public class PendingTaskBasedProvisioningStrategyTest
         "test",
         mockLogger
     );
-    Assert.assertNull(defaultWorkerBehaviorConfig);
-    Assert.assertEquals(PendingTaskBasedWorkerProvisioningStrategy.ERROR_MESSAGE_MIN_WORKER_ZERO_HINT_UNSET, capturedArgument.getValue());
+    Assertions.assertNull(defaultWorkerBehaviorConfig);
+    Assertions.assertEquals(PendingTaskBasedWorkerProvisioningStrategy.ERROR_MESSAGE_MIN_WORKER_ZERO_HINT_UNSET, capturedArgument.getValue());
   }
 
   @Test
@@ -253,10 +254,10 @@ public class PendingTaskBasedProvisioningStrategyTest
     EasyMock.replay(runner, autoScaler);
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 3);
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 3);
     for (ScalingStats.ScalingEvent event : provisioner.getStats().toList()) {
-      Assert.assertTrue(
+      Assertions.assertTrue(
           event.getEvent() == ScalingStats.EVENT.PROVISION
       );
     }
@@ -304,10 +305,10 @@ public class PendingTaskBasedProvisioningStrategyTest
     EasyMock.replay(runner, autoScaler);
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 3);
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 3);
     for (ScalingStats.ScalingEvent event : provisioner.getStats().toList()) {
-      Assert.assertTrue(
+      Assertions.assertTrue(
           event.getEvent() == ScalingStats.EVENT.PROVISION
       );
     }
@@ -353,8 +354,8 @@ public class PendingTaskBasedProvisioningStrategyTest
     EasyMock.replay(runner, autoScaler);
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
-    Assert.assertFalse(provisionedSomething);
-    Assert.assertEquals(0, provisioner.getStats().toList().size());
+    Assertions.assertFalse(provisionedSomething);
+    Assertions.assertEquals(0, provisioner.getStats().toList().size());
   }
 
   @Test
@@ -382,10 +383,10 @@ public class PendingTaskBasedProvisioningStrategyTest
     EasyMock.replay(runner, autoScaler);
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 2);
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 2);
     for (ScalingStats.ScalingEvent event : provisioner.getStats().toList()) {
-      Assert.assertTrue(
+      Assertions.assertTrue(
           event.getEvent() == ScalingStats.EVENT.PROVISION
       );
     }
@@ -417,10 +418,10 @@ public class PendingTaskBasedProvisioningStrategyTest
     EasyMock.replay(runner, autoScaler);
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 2);
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 2);
     for (ScalingStats.ScalingEvent event : provisioner.getStats().toList()) {
-      Assert.assertTrue(
+      Assertions.assertTrue(
           event.getEvent() == ScalingStats.EVENT.PROVISION
       );
     }
@@ -455,21 +456,21 @@ public class PendingTaskBasedProvisioningStrategyTest
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
 
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 1);
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 1);
     DateTime createdTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertTrue(
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.PROVISION
     );
 
     provisionedSomething = provisioner.doProvision();
 
-    Assert.assertFalse(provisionedSomething);
-    Assert.assertTrue(
+    Assertions.assertFalse(provisionedSomething);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.PROVISION
     );
     DateTime anotherCreatedTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertTrue(
+    Assertions.assertTrue(
         createdTime.equals(anotherCreatedTime)
     );
 
@@ -531,20 +532,20 @@ public class PendingTaskBasedProvisioningStrategyTest
 
     // Expect to use capacity from current worker (which is 1)
     // and since there are two pending tasks, we will need two more workers
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertEquals(2, provisioner.getStats().toList().size());
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertEquals(2, provisioner.getStats().toList().size());
     DateTime createdTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(0).getEvent());
-    Assert.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(1).getEvent());
+    Assertions.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(0).getEvent());
+    Assertions.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(1).getEvent());
 
     provisionedSomething = provisioner.doProvision();
 
-    Assert.assertFalse(provisionedSomething);
-    Assert.assertTrue(
+    Assertions.assertFalse(provisionedSomething);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.PROVISION
     );
     DateTime anotherCreatedTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertTrue(
+    Assertions.assertTrue(
         createdTime.equals(anotherCreatedTime)
     );
 
@@ -604,19 +605,19 @@ public class PendingTaskBasedProvisioningStrategyTest
 
     // Expect to use capacity from workerCapacityHint config (which is 30)
     // and since there are two pending tasks, we will need one more worker
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertEquals(1, provisioner.getStats().toList().size());
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertEquals(1, provisioner.getStats().toList().size());
     DateTime createdTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(0).getEvent());
+    Assertions.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(0).getEvent());
 
     provisionedSomething = provisioner.doProvision();
 
-    Assert.assertFalse(provisionedSomething);
-    Assert.assertTrue(
+    Assertions.assertFalse(provisionedSomething);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.PROVISION
     );
     DateTime anotherCreatedTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertTrue(
+    Assertions.assertTrue(
         createdTime.equals(anotherCreatedTime)
     );
 
@@ -662,10 +663,10 @@ public class PendingTaskBasedProvisioningStrategyTest
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean provisionedSomething = provisioner.doProvision();
 
-    Assert.assertTrue(provisionedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 1);
+    Assertions.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 1);
     DateTime createdTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertTrue(
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.PROVISION
     );
 
@@ -673,12 +674,12 @@ public class PendingTaskBasedProvisioningStrategyTest
 
     provisionedSomething = provisioner.doProvision();
 
-    Assert.assertFalse(provisionedSomething);
-    Assert.assertTrue(
+    Assertions.assertFalse(provisionedSomething);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.PROVISION
     );
     DateTime anotherCreatedTime = provisioner.getStats().toList().get(0).getTimestamp();
-    Assert.assertTrue(
+    Assertions.assertTrue(
         createdTime.equals(anotherCreatedTime)
     );
 
@@ -723,13 +724,137 @@ public class PendingTaskBasedProvisioningStrategyTest
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean terminatedSomething = provisioner.doTerminate();
 
-    Assert.assertTrue(terminatedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 1);
-    Assert.assertTrue(
+    Assertions.assertTrue(terminatedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 1);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.TERMINATE
     );
 
     EasyMock.verify(autoScaler);
+  }
+
+  @Test
+  public void testProvisioningWithoutWorkerVersion()
+  {
+    config.setWorkerVersion(null);
+    EasyMock.expect(autoScaler.getMinNumWorkers()).andReturn(2).anyTimes();
+    EasyMock.expect(autoScaler.getMaxNumWorkers()).andReturn(2).anyTimes();
+    EasyMock.expect(autoScaler.ipToIdLookup(EasyMock.anyObject())).andReturn(new ArrayList<>()).anyTimes();
+    EasyMock.expect(autoScaler.provision()).andReturn(new AutoScalingData(Collections.singletonList("fake")));
+    final HttpRemoteTaskRunner runner = EasyMock.createMock(HttpRemoteTaskRunner.class);
+    EasyMock.expect(runner.getPendingTaskPayloads()).andReturn(Collections.singletonList(NoopTask.create()));
+    EasyMock.expect(runner.getWorkers()).andReturn(
+        Collections.singletonList(workerWithTask(testTask, "http", "h1", "n1", INVALID_VERSION))
+    );
+    EasyMock.expect(runner.getConfig()).andReturn(new HttpRemoteTaskRunnerConfig()).anyTimes();
+    EasyMock.replay(runner, autoScaler);
+
+    final Provisioner provisioner = strategy.makeProvisioner(runner);
+
+    Assertions.assertTrue(provisioner.doProvision());
+    Assertions.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(0).getEvent());
+    EasyMock.verify(autoScaler, runner);
+  }
+
+  @Test
+  public void testTerminatingWithoutWorkerVersion()
+  {
+    config.setWorkerVersion(null);
+    EasyMock.expect(autoScaler.getMinNumWorkers()).andReturn(1).anyTimes();
+    EasyMock.expect(autoScaler.ipToIdLookup(EasyMock.anyObject())).andReturn(new ArrayList<>()).anyTimes();
+    EasyMock.expect(autoScaler.terminate(EasyMock.anyObject())).andReturn(new AutoScalingData(new ArrayList<>()));
+    final HttpRemoteTaskRunner runner = EasyMock.createMock(HttpRemoteTaskRunner.class);
+    EasyMock.expect(runner.getWorkers()).andReturn(
+        ImmutableList.of(
+            workerWithTask(testTask, "http", "h1", "n1", INVALID_VERSION),
+            workerWithTask(testTask, "http", "h2", "n2", INVALID_VERSION)
+        )
+    ).anyTimes();
+    EasyMock.expect(runner.getConfig()).andReturn(new HttpRemoteTaskRunnerConfig()).anyTimes();
+    EasyMock.expect(runner.markWorkersLazy(EasyMock.anyObject(), EasyMock.eq(1)))
+            .andReturn(Collections.singletonList(workerWithTask(testTask).getWorker()));
+    EasyMock.expect(runner.getLazyWorkers()).andReturn(new ArrayList<>());
+    EasyMock.replay(runner, autoScaler);
+
+    final Provisioner provisioner = strategy.makeProvisioner(runner);
+
+    Assertions.assertTrue(provisioner.doTerminate());
+    Assertions.assertEquals(ScalingStats.EVENT.TERMINATE, provisioner.getStats().toList().get(0).getEvent());
+    EasyMock.verify(autoScaler, runner);
+  }
+
+  @Test
+  public void testProvisioningWithoutWorkerVersionUsesRunnerMinWorkerVersion()
+  {
+    // A rolling update: the runner no longer assigns tasks to the old worker, so it must not fill the only slot.
+    config.setWorkerVersion(null);
+    EasyMock.expect(autoScaler.getMinNumWorkers()).andReturn(1).anyTimes();
+    EasyMock.expect(autoScaler.getMaxNumWorkers()).andReturn(1).anyTimes();
+    EasyMock.expect(autoScaler.ipToIdLookup(EasyMock.anyObject())).andReturn(new ArrayList<>()).anyTimes();
+    EasyMock.expect(autoScaler.provision()).andReturn(new AutoScalingData(Collections.singletonList("fake")));
+    final HttpRemoteTaskRunner runner = EasyMock.createMock(HttpRemoteTaskRunner.class);
+    EasyMock.expect(runner.getPendingTaskPayloads()).andReturn(Collections.singletonList(NoopTask.create()));
+    EasyMock.expect(runner.getWorkers()).andReturn(
+        Collections.singletonList(workerWithTask(testTask, "http", "h1", "n1", INVALID_VERSION))
+    );
+    EasyMock.expect(runner.getConfig()).andReturn(runnerConfigWithMinWorkerVersion(MIN_VERSION)).anyTimes();
+    EasyMock.replay(runner, autoScaler);
+
+    final Provisioner provisioner = strategy.makeProvisioner(runner);
+
+    Assertions.assertTrue(provisioner.doProvision());
+    Assertions.assertEquals(ScalingStats.EVENT.PROVISION, provisioner.getStats().toList().get(0).getEvent());
+    EasyMock.verify(autoScaler, runner);
+  }
+
+  @Test
+  public void testTerminatingWithoutWorkerVersionUsesRunnerMinWorkerVersion()
+  {
+    config.setWorkerVersion(null);
+    EasyMock.expect(autoScaler.getMinNumWorkers()).andReturn(1).anyTimes();
+    EasyMock.expect(autoScaler.ipToIdLookup(EasyMock.anyObject())).andReturn(new ArrayList<>()).anyTimes();
+    EasyMock.expect(autoScaler.terminate(EasyMock.anyObject())).andReturn(new AutoScalingData(new ArrayList<>()));
+    final HttpRemoteTaskRunner runner = EasyMock.createMock(HttpRemoteTaskRunner.class);
+    EasyMock.expect(runner.getWorkers()).andReturn(
+        Collections.singletonList(workerWithTask(testTask, "http", "h1", "n1", INVALID_VERSION))
+    ).anyTimes();
+    EasyMock.expect(runner.getConfig()).andReturn(runnerConfigWithMinWorkerVersion(MIN_VERSION)).anyTimes();
+    // the old worker is invalid, so it can be terminated even though it is the only worker
+    EasyMock.expect(runner.markWorkersLazy(EasyMock.anyObject(), EasyMock.eq(1)))
+            .andReturn(Collections.singletonList(workerWithTask(testTask).getWorker()));
+    EasyMock.expect(runner.getLazyWorkers()).andReturn(new ArrayList<>());
+    EasyMock.replay(runner, autoScaler);
+
+    final Provisioner provisioner = strategy.makeProvisioner(runner);
+
+    Assertions.assertTrue(provisioner.doTerminate());
+    Assertions.assertEquals(ScalingStats.EVENT.TERMINATE, provisioner.getStats().toList().get(0).getEvent());
+    EasyMock.verify(autoScaler, runner);
+  }
+
+  @Test
+  public void testValidWorkerPredicateWithoutWorkerVersion()
+  {
+    config.setWorkerVersion(null);
+    final HttpRemoteTaskRunner runner = EasyMock.createMock(HttpRemoteTaskRunner.class);
+    EasyMock.expect(runner.getConfig()).andReturn(new HttpRemoteTaskRunnerConfig()).times(2);
+    EasyMock.expect(runner.getConfig()).andReturn(runnerConfigWithMinWorkerVersion(MIN_VERSION)).times(2);
+    EasyMock.replay(runner);
+    final Predicate<ImmutableWorkerInfo> isValid = ProvisioningUtil.createValidWorkerPredicate(config, runner);
+    final ImmutableWorkerInfo disabledWorker = ImmutableWorkerInfo.fromWorkerAnnouncements(
+        new Worker("http", "h1", "n1", 1, "v1", WorkerConfig.DEFAULT_CATEGORY, true),
+        ImmutableMap.of(),
+        DateTimes.EPOCH,
+        null
+    );
+
+    // the runner's default minWorkerVersion is "0"
+    Assertions.assertTrue(isValid.apply(workerWithTask(testTask, "http", "h1", "n1", INVALID_VERSION)));
+    Assertions.assertFalse(isValid.apply(disabledWorker));
+
+    Assertions.assertFalse(isValid.apply(workerWithTask(testTask, "http", "h1", "n1", INVALID_VERSION)));
+    Assertions.assertTrue(isValid.apply(workerWithTask(testTask, "http", "h1", "n1", MIN_VERSION, 1)));
+    EasyMock.verify(runner);
   }
 
   @Test
@@ -759,17 +884,17 @@ public class PendingTaskBasedProvisioningStrategyTest
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean terminatedSomething = provisioner.doTerminate();
 
-    Assert.assertTrue(terminatedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 1);
-    Assert.assertTrue(
+    Assertions.assertTrue(terminatedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 1);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.TERMINATE
     );
 
     terminatedSomething = provisioner.doTerminate();
 
-    Assert.assertFalse(terminatedSomething);
-    Assert.assertTrue(provisioner.getStats().toList().size() == 1);
-    Assert.assertTrue(
+    Assertions.assertFalse(terminatedSomething);
+    Assertions.assertTrue(provisioner.getStats().toList().size() == 1);
+    Assertions.assertTrue(
         provisioner.getStats().toList().get(0).getEvent() == ScalingStats.EVENT.TERMINATE
     );
 
@@ -808,7 +933,7 @@ public class PendingTaskBasedProvisioningStrategyTest
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean terminatedSomething = provisioner.doTerminate();
 
-    Assert.assertFalse(terminatedSomething);
+    Assertions.assertFalse(terminatedSomething);
     EasyMock.verify(autoScaler);
 
     EasyMock.reset(autoScaler);
@@ -820,7 +945,7 @@ public class PendingTaskBasedProvisioningStrategyTest
 
     boolean provisionedSomething = provisioner.doProvision();
 
-    Assert.assertFalse(provisionedSomething);
+    Assertions.assertFalse(provisionedSomething);
     EasyMock.verify(autoScaler);
     EasyMock.verify(runner);
   }
@@ -852,7 +977,7 @@ public class PendingTaskBasedProvisioningStrategyTest
 
     Provisioner provisioner = strategy.makeProvisioner(runner);
     boolean terminatedSomething = provisioner.doTerminate();
-    Assert.assertFalse(terminatedSomething);
+    Assertions.assertFalse(terminatedSomething);
     EasyMock.verify(autoScaler);
 
     // Don't provision anything
@@ -863,7 +988,7 @@ public class PendingTaskBasedProvisioningStrategyTest
             .andReturn(Collections.singletonList("ip"));
     EasyMock.replay(autoScaler);
     boolean provisionedSomething = provisioner.doProvision();
-    Assert.assertFalse(provisionedSomething);
+    Assertions.assertFalse(provisionedSomething);
     EasyMock.verify(autoScaler);
 
     EasyMock.reset(autoScaler);
@@ -881,7 +1006,7 @@ public class PendingTaskBasedProvisioningStrategyTest
     );
     EasyMock.replay(autoScaler);
     provisionedSomething = provisioner.doProvision();
-    Assert.assertTrue(provisionedSomething);
+    Assertions.assertTrue(provisionedSomething);
     EasyMock.verify(autoScaler);
     EasyMock.verify(runner);
   }
@@ -910,11 +1035,23 @@ public class PendingTaskBasedProvisioningStrategyTest
 
     boolean provisionedSomething = provisioner.doProvision();
 
-    Assert.assertFalse(terminatedSomething);
-    Assert.assertFalse(provisionedSomething);
+    Assertions.assertFalse(terminatedSomething);
+    Assertions.assertFalse(provisionedSomething);
 
     EasyMock.verify(autoScaler);
     EasyMock.verify(runner);
+  }
+
+  private static HttpRemoteTaskRunnerConfig runnerConfigWithMinWorkerVersion(String minWorkerVersion)
+  {
+    return new HttpRemoteTaskRunnerConfig()
+    {
+      @Override
+      public String getMinWorkerVersion()
+      {
+        return minWorkerVersion;
+      }
+    };
   }
 
   private static ImmutableWorkerInfo workerWithTask(Task task)

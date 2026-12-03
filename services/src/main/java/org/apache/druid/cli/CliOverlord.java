@@ -77,7 +77,9 @@ import org.apache.druid.indexing.overlord.ForkingTaskRunnerFactory;
 import org.apache.druid.indexing.overlord.GlobalTaskLockbox;
 import org.apache.druid.indexing.overlord.HeapMemoryTaskStorage;
 import org.apache.druid.indexing.overlord.IndexerMetadataStorageAdapter;
+import org.apache.druid.indexing.overlord.LeaderOverlordService;
 import org.apache.druid.indexing.overlord.MetadataTaskStorage;
+import org.apache.druid.indexing.overlord.OverlordMode;
 import org.apache.druid.indexing.overlord.TaskMaster;
 import org.apache.druid.indexing.overlord.TaskQueryTool;
 import org.apache.druid.indexing.overlord.TaskRunnerFactory;
@@ -124,7 +126,6 @@ import org.apache.druid.segment.realtime.ChatHandlerProvider;
 import org.apache.druid.segment.realtime.appenderator.AppenderatorsManager;
 import org.apache.druid.segment.realtime.appenderator.DummyForInjectionAppenderatorsManager;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
-import org.apache.druid.server.coordinator.CoordinatorOverlordServiceConfig;
 import org.apache.druid.server.coordinator.DruidCompactionConfig;
 import org.apache.druid.server.http.RedirectFilter;
 import org.apache.druid.server.http.RedirectInfo;
@@ -222,7 +223,8 @@ public class CliOverlord extends ServerRunnable
               binder.bind(CompactionStatusTracker.class).in(LazySingleton.class);
             }
 
-            JsonConfigProvider.bind(binder, "druid.coordinator.asOverlord", CoordinatorOverlordServiceConfig.class);
+            binder.bind(OverlordMode.class)
+                  .toInstance(standalone ? OverlordMode.STANDALONE : OverlordMode.EMBEDDED_IN_COORDINATOR);
             JsonConfigProvider.bind(binder, "druid.indexer.queue", TaskQueueConfig.class);
             JsonConfigProvider.bind(binder, "druid.indexer.tasklock", TaskLockConfig.class);
             JsonConfigProvider.bind(binder, "druid.indexer.task", TaskConfig.class);
@@ -260,6 +262,12 @@ public class CliOverlord extends ServerRunnable
             binder.bind(ParallelIndexSupervisorTaskClientProvider.class).toProvider(Providers.of(null));
             binder.bind(ShuffleClient.class).toProvider(Providers.of(null));
             binder.bind(ChatHandlerProvider.class).in(LazySingleton.class);
+
+            // Bind the schedulers as impls of LeaderOverlordService
+            final Multibinder<LeaderOverlordService> leaderServiceBinder =
+                Multibinder.newSetBinder(binder, LeaderOverlordService.class);
+            leaderServiceBinder.addBinding().to(CompactionScheduler.class);
+            leaderServiceBinder.addBinding().to(ScheduledBatchTaskManager.class);
 
             CliPeon.bindDataSegmentKiller(binder);
 
@@ -580,10 +588,10 @@ public class CliOverlord extends ServerRunnable
 
       Handler.Sequence handlerList = new Handler.Sequence(
           rewriteHandler,
-          JettyServerInitUtils.wrapWithDefaultGzipHandler(
+          JettyServerInitUtils.wrapWithCompressionHandler(
               root,
-              serverConfig.getInflateBufferSize(),
-              serverConfig.getCompressionLevel()
+              serverConfig.getHttpServerCompression(),
+              serverConfig.getAllowedHttpMethods()
           )
       );
 

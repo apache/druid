@@ -36,6 +36,7 @@ import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.initialization.Initialization;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.server.initialization.BaseJettyTest;
+import org.apache.druid.server.initialization.HttpServerCompression;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.initialization.jetty.JettyServerInitUtils;
 import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
@@ -49,10 +50,10 @@ import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee8.servlet.ServletHolder;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Server;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServlet;
@@ -63,8 +64,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
-import java.util.zip.Deflater;
 
 public class AsyncManagementForwardingServletTest extends BaseJettyTest
 {
@@ -99,7 +100,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   }
 
   @Override
-  @Before
+  @BeforeEach
   public void setup() throws Exception
   {
     super.setup();
@@ -115,15 +116,20 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     isValidLeader = true;
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception
   {
-    coordinator.stop();
-    overlord.stop();
+    try {
+      coordinator.stop();
+      overlord.stop();
 
-    COORDINATOR_EXPECTED_REQUEST.reset();
-    OVERLORD_EXPECTED_REQUEST.reset();
-    isValidLeader = true;
+      COORDINATOR_EXPECTED_REQUEST.reset();
+      OVERLORD_EXPECTED_REQUEST.reset();
+      isValidLeader = true;
+    }
+    finally {
+      super.teardown();
+    }
   }
 
   @Override
@@ -154,9 +160,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
 
     COORDINATOR_EXPECTED_REQUEST.headers.forEach(connection::setRequestProperty);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertTrue("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertTrue(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -175,9 +181,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
 
     COORDINATOR_EXPECTED_REQUEST.headers.forEach(connection::setRequestProperty);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertTrue("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertTrue(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -191,9 +197,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertTrue("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertTrue(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -207,9 +213,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertTrue("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertTrue(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -226,9 +232,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
 
     COORDINATOR_EXPECTED_REQUEST.headers.forEach(connection::setRequestProperty);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertTrue("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertTrue(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -251,9 +257,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     os.write(COORDINATOR_EXPECTED_REQUEST.body.getBytes(StandardCharsets.UTF_8));
     os.close();
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertTrue("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertTrue(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -279,9 +285,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     os.write(OVERLORD_EXPECTED_REQUEST.body.getBytes(StandardCharsets.UTF_8));
     os.close();
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertTrue("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertTrue(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -298,9 +304,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
 
     OVERLORD_EXPECTED_REQUEST.headers.forEach(connection::setRequestProperty);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertTrue("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertTrue(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -317,9 +323,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
 
     OVERLORD_EXPECTED_REQUEST.headers.forEach(connection::setRequestProperty);
 
-    Assert.assertEquals(200, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertTrue("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(200, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertTrue(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -329,12 +335,12 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/proxy/enabled", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(200, connection.getResponseCode());
+    Assertions.assertEquals(200, connection.getResponseCode());
     byte[] bytes = new byte[connection.getContentLength()];
-    Assert.assertEquals(connection.getInputStream().read(bytes), connection.getContentLength());
-    Assert.assertEquals(ImmutableMap.of("enabled", true), new ObjectMapper().readValue(bytes, Map.class));
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(connection.getInputStream().read(bytes), connection.getContentLength());
+    Assertions.assertEquals(ImmutableMap.of("enabled", true), new ObjectMapper().readValue(bytes, Map.class));
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -344,9 +350,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/proxy/other/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(400, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(400, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -356,9 +362,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/proxy/coordinator", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(403, connection.getResponseCode()); // proxy with no path is not allowed
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(403, connection.getResponseCode()); // proxy with no path is not allowed
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -368,9 +374,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/proxy/overlord", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(403, connection.getResponseCode()); // proxy with no path is not allowed
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(403, connection.getResponseCode()); // proxy with no path is not allowed
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -381,9 +387,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/druid/coordinator/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(503, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(503, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -394,9 +400,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/druid/indexer/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(503, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(503, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
     isValidLeader = true;
   }
 
@@ -407,9 +413,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/proxy/other/status2", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(400, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(400, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   @Test
@@ -419,9 +425,9 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
         new URL(StringUtils.format("http://localhost:%d/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
-    Assert.assertEquals(404, connection.getResponseCode());
-    Assert.assertFalse("coordinator called", COORDINATOR_EXPECTED_REQUEST.called);
-    Assert.assertFalse("overlord called", OVERLORD_EXPECTED_REQUEST.called);
+    Assertions.assertEquals(404, connection.getResponseCode());
+    Assertions.assertFalse(COORDINATOR_EXPECTED_REQUEST.called, "coordinator called");
+    Assertions.assertFalse(OVERLORD_EXPECTED_REQUEST.called, "overlord called");
   }
 
   private static Server makeTestServer(int port, ExpectedRequest expectedRequest)
@@ -518,7 +524,8 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
               injector.getInstance(DruidHttpClientConfig.class),
               coordinatorLeaderSelector,
               overlordLeaderSelector,
-              new AuthorizerMapper(ImmutableMap.of("allowAll", new AllowAllAuthorizer(null)))
+              new AuthorizerMapper(ImmutableMap.of("allowAll", new AllowAllAuthorizer(null))),
+              injector.getInstance(ServerConfig.class)
           )
       );
 
@@ -533,10 +540,10 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
       JettyServerInitUtils.addExtensionFilters(root, injector);
 
       final Handler.Sequence handlerList = new Handler.Sequence(
-          JettyServerInitUtils.wrapWithDefaultGzipHandler(
+          JettyServerInitUtils.wrapWithCompressionHandler(
               root,
-              ServerConfig.DEFAULT_GZIP_INFLATE_BUFFER_SIZE,
-              Deflater.DEFAULT_COMPRESSION
+              HttpServerCompression.DEFAULT,
+              List.of()
           )
       );
       server.setHandler(handlerList);

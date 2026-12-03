@@ -19,6 +19,8 @@
 
 package org.apache.druid.testing.embedded.auth;
 
+import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.http.client.CredentialedHttpClient;
 import org.apache.druid.java.util.http.client.HttpClient;
@@ -27,8 +29,6 @@ import org.apache.druid.security.basic.authentication.entity.BasicAuthenticatorC
 import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.testing.embedded.EmbeddedResource;
-import org.jboss.netty.handler.codec.http.HttpMethod;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -45,7 +45,9 @@ public class BasicAuthConfigurationTest extends AbstractAuthConfigurationTest
   // the query, and checks of resources used by a query during execution.
   // The two errors are raised in different points in the code, but should
   // look identical to users (and tests).
-  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
+  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE
+      + ": user[datasourceOnlyUser] has no WRITE permission on resource type[QUERY_CONTEXT] name[auth_test_ctx]"
+      + " in authorizer[" + BASIC_AUTHORIZER + "]. Ask your administrator to grant this permission to you or your roles.";
 
   private HttpClient druid99;
 

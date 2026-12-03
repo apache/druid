@@ -25,6 +25,8 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.DruidExceptionMatcher;
+import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielders;
@@ -39,17 +41,18 @@ import org.apache.druid.msq.sql.entity.ResultSetInformation;
 import org.apache.druid.msq.sql.entity.SqlStatementResult;
 import org.apache.druid.msq.test.MSQTestBase;
 import org.apache.druid.msq.test.MSQTestOverlordServiceClient;
-import org.apache.druid.msq.util.MultiStageQueryContext;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.ExecutionMode;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.sql.calcite.util.CalciteTests;
+import org.apache.druid.sql.calcite.util.QueryFrameworkUtils;
 import org.apache.druid.sql.http.ResultFormat;
 import org.apache.druid.sql.http.SqlQuery;
 import org.apache.druid.storage.NilStorageConnector;
-import org.junit.Assert;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -66,6 +69,16 @@ import java.util.Map;
 
 public class SqlMSQStatementResourcePostTest extends MSQTestBase
 {
+  /**
+   * The test authorizer allows reading this datasource but denies writing it.
+   */
+  private static final String READ_ONLY_DATASOURCE = "readOnlyDatasource";
+  private static final String FORBIDDEN_INSERT_MESSAGE = StringUtils.format(
+      "Unauthorized: user[allowAll] has no WRITE permission on resource type[DATASOURCE] name[%s] "
+      + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
+      READ_ONLY_DATASOURCE
+  );
+
   private SqlStatementResource resource;
 
 
@@ -80,7 +93,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         authorizerMapper,
         new DefaultQueryConfig(Map.of("debug", "false")),
         new ServerConfig(),
-        null
+        null,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
   }
 
@@ -110,7 +124,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
     ), SqlStatementResourceTest.makeOkRequest());
 
 
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
     String taskId = ((SqlStatementResult) response.getEntity()).getQueryId();
 
@@ -141,7 +155,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
                                null
         );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         objectMapper.writeValueAsString(expected),
         objectMapper.writeValueAsString(response.getEntity())
     );
@@ -173,12 +187,41 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
             false,
             false,
             false,
-            ImmutableMap.of(QueryContexts.CTX_EXECUTION_MODE, ExecutionMode.SYNC.name()),
+            QueryContext.ofMap(QueryContextParameters.EXECUTION_MODE, ExecutionMode.SYNC),
             null
         ), SqlStatementResourceTest.makeOkRequest()),
         "The sql statement api currently does not support the provided execution mode [SYNC]. "
         + "Please set [executionMode] to [ASYNC] in the query context",
         Response.Status.BAD_REQUEST
+    );
+  }
+
+  @Test
+  public void testInvalidContextReturnsBadRequest()
+  {
+    SqlStatementResourceTest.assertExceptionMessage(
+        resource.doPost(asyncQuery("SET debug = 2; select * from foo"), SqlStatementResourceTest.makeOkRequest()),
+        "Context parameter [debug] is boolean, which allows only 0/1, '0'/'1', true/false, or 'true'/'false' (in any case), but was given [2]",
+        Response.Status.BAD_REQUEST
+    );
+    // The resource rejects unknown parameters as configured
+    SqlStatementResourceTest.assertExceptionMessage(
+        resource.doPost(asyncQuery("SET useCahce = false; select * from foo"), SqlStatementResourceTest.makeOkRequest()),
+        "Unknown query context parameter [useCahce]. Did you mean [useCache]?",
+        Response.Status.BAD_REQUEST
+    );
+  }
+
+  private static SqlQuery asyncQuery(final String sql)
+  {
+    return new SqlQuery(
+        sql,
+        null,
+        false,
+        false,
+        false,
+        QueryContext.ofMap(QueryContextParameters.EXECUTION_MODE, ExecutionMode.ASYNC),
+        null
     );
   }
 
@@ -191,12 +234,12 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.<String, Object>builder()
+        QueryContext.builder()
                     .putAll(defaultAsyncContext())
-                    .build(),
+                    .toMap(),
         null
     ), SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
     SqlStatementResult actual = (SqlStatementResult) response.getEntity();
 
@@ -221,12 +264,12 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.<String, Object>builder()
+        QueryContext.builder()
                     .putAll(defaultAsyncContext())
-                    .build(),
+                    .toMap(),
         null
     ), SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
     SqlStatementResult actual = (SqlStatementResult) response.getEntity();
 
@@ -251,13 +294,13 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.<String, Object>builder()
+        QueryContext.builder()
                     .putAll(defaultAsyncContext())
-                    .put(MultiStageQueryContext.CTX_FAIL_ON_EMPTY_INSERT, true)
-                    .build(),
+                    .put(QueryContextParameters.FAIL_ON_EMPTY_INSERT, true)
+                    .toMap(),
         null
     ), SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
     SqlStatementResult actual = (SqlStatementResult) response.getEntity();
 
@@ -292,7 +335,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   public void testExplain() throws IOException
   {
     Map<String, Object> context = defaultAsyncContext();
-    context.put("sqlQueryId", "queryId");
+    QueryContextParameters.SQL_QUERY_ID.set(context, "queryId");
     Response response = resource.doPost(new SqlQuery(
         "explain plan for select * from foo",
         null,
@@ -303,7 +346,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         null
     ), SqlStatementResourceTest.makeOkRequest());
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "{PLAN=[{\"query\":{\"queryType\":\"scan\",\"dataSource\":{\"type\":\"table\",\"name\":\"foo\"},\"intervals\":{\"type\":\"intervals\",\"intervals\":[\"-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z\"]},\"resultFormat\":\"compactedList\",\"columns\":[\"__time\",\"dim1\",\"dim2\",\"dim3\",\"cnt\",\"m1\",\"m2\",\"unique_dim1\"],\"context\":{\"__resultFormat\":\"object\",\"debug\":\"false\",\"executionMode\":\"ASYNC\",\"sqlQueryId\":\"queryId\"},\"columnTypes\":[\"LONG\",\"STRING\",\"STRING\",\"STRING\",\"LONG\",\"FLOAT\",\"DOUBLE\",\"COMPLEX<hyperUnique>\"],\"granularity\":{\"type\":\"all\"},\"legacy\":false},\"signature\":[{\"name\":\"__time\",\"type\":\"LONG\"},{\"name\":\"dim1\",\"type\":\"STRING\"},{\"name\":\"dim2\",\"type\":\"STRING\"},{\"name\":\"dim3\",\"type\":\"STRING\"},{\"name\":\"cnt\",\"type\":\"LONG\"},{\"name\":\"m1\",\"type\":\"FLOAT\"},{\"name\":\"m2\",\"type\":\"DOUBLE\"},{\"name\":\"unique_dim1\",\"type\":\"COMPLEX<hyperUnique>\"}],\"columnMappings\":[{\"queryColumn\":\"__time\",\"outputColumn\":\"__time\"},{\"queryColumn\":\"dim1\",\"outputColumn\":\"dim1\"},{\"queryColumn\":\"dim2\",\"outputColumn\":\"dim2\"},{\"queryColumn\":\"dim3\",\"outputColumn\":\"dim3\"},{\"queryColumn\":\"cnt\",\"outputColumn\":\"cnt\"},{\"queryColumn\":\"m1\",\"outputColumn\":\"m1\"},{\"queryColumn\":\"m2\",\"outputColumn\":\"m2\"},{\"queryColumn\":\"unique_dim1\",\"outputColumn\":\"unique_dim1\"}]}], RESOURCES=[{\"name\":\"foo\",\"type\":\"DATASOURCE\"}], ATTRIBUTES={\"statementType\":\"SELECT\"}}",
         String.valueOf(SqlStatementResourceTest.getResultRowsFromResponse(response).get(0))
     );
@@ -312,7 +355,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   @Test
   public void forbiddenTest()
   {
-    Assert.assertEquals(Response.Status.FORBIDDEN.getStatusCode(), resource.doPost(
+    // The datasource is not visible to this user, so it cannot be resolved.
+    final Response response = resource.doPost(
         new SqlQuery(
             StringUtils.format("select * from %s", CalciteTests.FORBIDDEN_DATASOURCE),
             null,
@@ -323,7 +367,47 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
             null
         ),
         SqlStatementResourceTest.makeOkRequest()
-    ).getStatus());
+    );
+
+    Assertions.assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+
+    final DruidException e = ((ErrorResponse) response.getEntity()).getUnderlyingException();
+    DruidExceptionMatcher.assertThat(
+        e,
+        DruidExceptionMatcher.invalidInput().expectMessageContains(
+            StringUtils.format("Object '%s' not found", CalciteTests.FORBIDDEN_DATASOURCE)
+        )
+    );
+  }
+
+  @Test
+  public void forbiddenTest_namesDeniedResource()
+  {
+    // The target is visible (READ is allowed) but not writable, so the denial reaches the caller as a 403.
+    SqlStatementResourceTest.assertExceptionMessage(
+        postForbiddenInsert(),
+        FORBIDDEN_INSERT_MESSAGE,
+        Response.Status.FORBIDDEN
+    );
+  }
+
+  /**
+   * Posts an INSERT into {@link #READ_ONLY_DATASOURCE}, which the test authorizer lets the caller read but not write.
+   */
+  private Response postForbiddenInsert()
+  {
+    return resource.doPost(
+        new SqlQuery(
+            StringUtils.format("INSERT INTO %s SELECT * FROM foo PARTITIONED BY ALL", READ_ONLY_DATASOURCE),
+            null,
+            false,
+            false,
+            false,
+            defaultAsyncContext(),
+            null
+        ),
+        SqlStatementResourceTest.makeOkRequest()
+    );
   }
 
   @Test
@@ -337,7 +421,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         authorizerMapper,
         DefaultQueryConfig.NIL,
         new ServerConfig(),
-        null
+        null,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
 
     String errorMessage = "The sql statement api cannot read from the select destination [durableStorage] provided in "
@@ -345,7 +430,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
                           + "configure durable storage as it allows the user to fetch large result sets. "
                           + "Please contact your cluster admin to configure durable storage.";
     Map<String, Object> context = defaultAsyncContext();
-    context.put(MultiStageQueryContext.CTX_SELECT_DESTINATION, MSQSelectDestination.DURABLESTORAGE.getName());
+    QueryContextParameters.SELECT_DESTINATION.set(context, MSQSelectDestination.DURABLESTORAGE.getName());
 
     SqlStatementResourceTest.assertExceptionMessage(resourceWithDurableStorage.doPost(
                                                         new SqlQuery(
@@ -367,8 +452,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   public void testWithDurableStorage() throws IOException
   {
     Map<String, Object> context = defaultAsyncContext();
-    context.put(MultiStageQueryContext.CTX_SELECT_DESTINATION, MSQSelectDestination.DURABLESTORAGE.getName());
-    context.put(MultiStageQueryContext.CTX_ROWS_PER_PAGE, 2);
+    QueryContextParameters.SELECT_DESTINATION.set(context, MSQSelectDestination.DURABLESTORAGE.getName());
+    QueryContextParameters.ROWS_PER_PAGE.set(context, 2);
 
     SqlStatementResult sqlStatementResult = (SqlStatementResult) resource.doPost(
         new SqlQuery(
@@ -383,7 +468,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     ).getEntity();
 
-    Assert.assertEquals(ImmutableList.of(
+    Assertions.assertEquals(ImmutableList.of(
         new PageInformation(0, 2L, 120L, 0, 0),
         new PageInformation(1, 2L, 118L, 0, 1),
         new PageInformation(2, 2L, 122L, 0, 2)
@@ -441,9 +526,9 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   public void testMultipleWorkersWithPageSizeLimiting() throws IOException
   {
     Map<String, Object> context = defaultAsyncContext();
-    context.put(MultiStageQueryContext.CTX_SELECT_DESTINATION, MSQSelectDestination.DURABLESTORAGE.getName());
-    context.put(MultiStageQueryContext.CTX_ROWS_PER_PAGE, 2);
-    context.put(MultiStageQueryContext.CTX_MAX_NUM_TASKS, 3);
+    QueryContextParameters.SELECT_DESTINATION.set(context, MSQSelectDestination.DURABLESTORAGE.getName());
+    QueryContextParameters.ROWS_PER_PAGE.set(context, 2);
+    QueryContextParameters.MAX_NUM_TASKS.set(context, 3);
 
     final File toRead = getResourceAsTemporaryFile("/wikipedia-sampled.json");
     final String toReadAsJson = queryFramework().queryJsonMapper().writeValueAsString(toRead.getAbsolutePath());
@@ -471,7 +556,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     ).getEntity();
 
-    Assert.assertEquals(ImmutableList.of(
+    Assertions.assertEquals(ImmutableList.of(
         new PageInformation(0, 2L, 128L, 0, 0),
         new PageInformation(1, 2L, 132L, 1, 1),
         new PageInformation(2, 2L, 128L, 0, 2),
@@ -492,7 +577,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
     rows.add(ImmutableList.of(1466985600000L, "GiftBot"));
     rows.add(ImmutableList.of(1466985600000L, "GiftBot"));
 
-    Assert.assertEquals(rows, SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows, SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         null,
         ResultFormat.ARRAY.name(),
@@ -500,7 +585,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     )));
 
-    Assert.assertEquals(rows.subList(0, 2), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows.subList(0, 2), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         0L,
         ResultFormat.ARRAY.name(),
@@ -508,7 +593,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     )));
 
-    Assert.assertEquals(rows.subList(2, 4), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows.subList(2, 4), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         1L,
         ResultFormat.ARRAY.name(),
@@ -516,7 +601,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     )));
 
-    Assert.assertEquals(rows.subList(4, 6), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows.subList(4, 6), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         2L,
         ResultFormat.ARRAY.name(),
@@ -524,7 +609,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     )));
 
-    Assert.assertEquals(rows.subList(6, 8), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows.subList(6, 8), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         3L,
         ResultFormat.ARRAY.name(),
@@ -532,7 +617,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     )));
 
-    Assert.assertEquals(rows.subList(8, 10), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows.subList(8, 10), SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         4L,
         ResultFormat.ARRAY.name(),
@@ -545,7 +630,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   public void testResultFormat() throws Exception
   {
     Map<String, Object> context = defaultAsyncContext();
-    context.put(MultiStageQueryContext.CTX_SELECT_DESTINATION, MSQSelectDestination.DURABLESTORAGE.name());
+    QueryContextParameters.SELECT_DESTINATION.set(context, MSQSelectDestination.DURABLESTORAGE.name());
 
     SqlStatementResult sqlStatementResult = (SqlStatementResult) resource.doPost(
         new SqlQuery(
@@ -575,7 +660,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
     );
 
     for (ResultFormat resultFormat : ResultFormat.values()) {
-      Assert.assertArrayEquals(
+      Assertions.assertArrayEquals(
           createExpectedResultsInFormat(resultFormat, expectedRows, columnNameAndTypes, objectMapper),
           responseToByteArray(
               resource.doGetResults(
@@ -588,7 +673,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
           )
       );
 
-      Assert.assertArrayEquals(
+      Assertions.assertArrayEquals(
           createExpectedResultsInFormat(resultFormat, expectedRows, columnNameAndTypes, objectMapper),
           responseToByteArray(
               resource.doGetResults(
@@ -607,7 +692,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   public void testResultFormatWithParamInSelect() throws IOException
   {
     Map<String, Object> context = defaultAsyncContext();
-    context.put(MultiStageQueryContext.CTX_SELECT_DESTINATION, MSQSelectDestination.DURABLESTORAGE.name());
+    QueryContextParameters.SELECT_DESTINATION.set(context, MSQSelectDestination.DURABLESTORAGE.name());
 
     SqlStatementResult sqlStatementResult = (SqlStatementResult) resource.doPost(
         new SqlQuery(
@@ -631,7 +716,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
     rows.add(ImmutableList.of(1, "def"));
     rows.add(ImmutableList.of(1, "abc"));
 
-    Assert.assertEquals(rows, SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows, SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         null,
         ResultFormat.ARRAY.name(),
@@ -639,7 +724,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         SqlStatementResourceTest.makeOkRequest()
     )));
 
-    Assert.assertEquals(rows, SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
+    Assertions.assertEquals(rows, SqlStatementResourceTest.getResultRowsFromResponse(resource.doGetResults(
         sqlStatementResult.getQueryId(),
         0L,
         ResultFormat.ARRAY.name(),
@@ -666,7 +751,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
       throws IOException
   {
     byte[] bytes = responseToByteArray(resultsResponse, objectMapper);
-    Assert.assertEquals(expectedResult, new String(bytes, StandardCharsets.UTF_8));
+    Assertions.assertEquals(expectedResult, new String(bytes, StandardCharsets.UTF_8));
   }
 
   public static byte[] responseToByteArray(Response resp, ObjectMapper objectMapper) throws IOException
@@ -692,7 +777,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         defaultAsyncContext(),
         null
     ), SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
     SqlStatementResult actual = (SqlStatementResult) response.getEntity();
 
@@ -709,7 +794,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
     assertSqlStatementResult(expected, actual);
 
     Response getResponse = resource.doGetStatus(actual.getQueryId(), false, SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), getResponse.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), getResponse.getStatus());
     assertSqlStatementResult(expected, (SqlStatementResult) getResponse.getEntity());
 
     Response resultsResponse = resource.doGetResults(
@@ -719,8 +804,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         null,
         SqlStatementResourceTest.makeOkRequest()
     );
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), resultsResponse.getStatus());
-    Assert.assertNull(resultsResponse.getEntity());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), resultsResponse.getStatus());
+    Assertions.assertNull(resultsResponse.getEntity());
   }
 
 
@@ -736,7 +821,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         defaultAsyncContext(),
         null
     ), SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
     SqlStatementResult actual = (SqlStatementResult) response.getEntity();
 
@@ -753,7 +838,7 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
     assertSqlStatementResult(expected, actual);
 
     Response getResponse = resource.doGetStatus(actual.getQueryId(), false, SqlStatementResourceTest.makeOkRequest());
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), getResponse.getStatus());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), getResponse.getStatus());
     assertSqlStatementResult(expected, (SqlStatementResult) getResponse.getEntity());
 
     Response resultsResponse = resource.doGetResults(
@@ -763,39 +848,39 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         null,
         SqlStatementResourceTest.makeOkRequest()
     );
-    Assert.assertEquals(Response.Status.OK.getStatusCode(), resultsResponse.getStatus());
-    Assert.assertNull(resultsResponse.getEntity());
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), resultsResponse.getStatus());
+    Assertions.assertNull(resultsResponse.getEntity());
   }
 
 
   private static Map<String, Object> defaultAsyncContext()
   {
     Map<String, Object> context = new HashMap<>();
-    context.put(QueryContexts.CTX_EXECUTION_MODE, ExecutionMode.ASYNC.name());
+    context.put(QueryContextParameters.EXECUTION_MODE.getName(), ExecutionMode.ASYNC.name());
     return context;
   }
 
   private void assertSqlStatementResult(SqlStatementResult expected, SqlStatementResult actual)
   {
-    Assert.assertEquals(expected.getQueryId(), actual.getQueryId());
-    Assert.assertEquals(expected.getCreatedAt(), actual.getCreatedAt());
-    Assert.assertEquals(expected.getSqlRowSignature(), actual.getSqlRowSignature());
-    Assert.assertEquals(expected.getDurationMs(), actual.getDurationMs());
-    Assert.assertEquals(expected.getStages(), actual.getStages());
-    Assert.assertEquals(expected.getState(), actual.getState());
-    Assert.assertEquals(expected.getWarnings(), actual.getWarnings());
-    Assert.assertEquals(expected.getResultSetInformation(), actual.getResultSetInformation());
+    Assertions.assertEquals(expected.getQueryId(), actual.getQueryId());
+    Assertions.assertEquals(expected.getCreatedAt(), actual.getCreatedAt());
+    Assertions.assertEquals(expected.getSqlRowSignature(), actual.getSqlRowSignature());
+    Assertions.assertEquals(expected.getDurationMs(), actual.getDurationMs());
+    Assertions.assertEquals(expected.getStages(), actual.getStages());
+    Assertions.assertEquals(expected.getState(), actual.getState());
+    Assertions.assertEquals(expected.getWarnings(), actual.getWarnings());
+    Assertions.assertEquals(expected.getResultSetInformation(), actual.getResultSetInformation());
 
     if (actual.getCounters() == null || expected.getCounters() == null) {
-      Assert.assertEquals(expected.getCounters(), actual.getCounters());
+      Assertions.assertEquals(expected.getCounters(), actual.getCounters());
     } else {
-      Assert.assertEquals(expected.getCounters().toString(), actual.getCounters().toString());
+      Assertions.assertEquals(expected.getCounters().toString(), actual.getCounters().toString());
     }
 
     if (actual.getErrorResponse() == null || expected.getErrorResponse() == null) {
-      Assert.assertEquals(expected.getErrorResponse(), actual.getErrorResponse());
+      Assertions.assertEquals(expected.getErrorResponse(), actual.getErrorResponse());
     } else {
-      Assert.assertEquals(expected.getErrorResponse().getAsMap(), actual.getErrorResponse().getAsMap());
+      Assertions.assertEquals(expected.getErrorResponse().getAsMap(), actual.getErrorResponse().getAsMap());
     }
   }
 }

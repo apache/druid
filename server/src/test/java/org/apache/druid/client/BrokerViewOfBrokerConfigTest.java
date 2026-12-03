@@ -24,14 +24,17 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.Futures;
 import org.apache.druid.client.coordinator.CoordinatorClient;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.DefaultQueryConfig;
+import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.server.DefaultQueryBlocklistRule;
 import org.apache.druid.server.broker.BrokerDynamicConfig;
 import org.apache.druid.server.broker.QueryConfigSnapshot;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.Map;
@@ -45,14 +48,14 @@ public class BrokerViewOfBrokerConfigTest
   private DefaultQueryConfig defaultQueryConfig;
 
 
-  @Before
+  @BeforeEach
   public void setUp() throws Exception
   {
     config = BrokerDynamicConfig.builder().build();
     defaultQueryConfig = new DefaultQueryConfig(ImmutableMap.of("timeout", 30000, "useCache", true));
     coordinatorClient = Mockito.mock(CoordinatorClient.class);
     Mockito.when(coordinatorClient.getBrokerDynamicConfig()).thenReturn(Futures.immediateFuture(config));
-    target = new BrokerViewOfBrokerConfig(coordinatorClient, defaultQueryConfig);
+    target = new BrokerViewOfBrokerConfig(coordinatorClient, defaultQueryConfig, QueryContextConfig.DEFAULT);
   }
 
   @Test
@@ -60,7 +63,7 @@ public class BrokerViewOfBrokerConfigTest
   {
     target.start();
     Mockito.verify(coordinatorClient, Mockito.times(1)).getBrokerDynamicConfig();
-    Assert.assertEquals(config, target.getDynamicConfig());
+    Assertions.assertEquals(config, target.getDynamicConfig());
   }
 
   @Test
@@ -74,25 +77,42 @@ public class BrokerViewOfBrokerConfigTest
                                                                  .build();
     target.setDynamicConfig(dynamicConfig);
 
-    final Map<String, Object> resolved = target.getContext();
-    Assert.assertEquals(30000, resolved.get("timeout"));
-    Assert.assertEquals(false, resolved.get("useCache"));
-    Assert.assertEquals(5, resolved.get("priority"));
+    final QueryContext resolved = target.getContext();
+    Assertions.assertEquals(30000, resolved.get("timeout"));
+    Assertions.assertEquals(false, resolved.get("useCache"));
+    Assertions.assertEquals(5, resolved.get("priority"));
   }
 
   @Test
   public void testResolvedContextEqualsStaticDefaultsWhenDynamicContextIsEmpty()
   {
     target.setDynamicConfig(BrokerDynamicConfig.builder().build());
-    Assert.assertEquals(defaultQueryConfig.getContext(), target.getContext());
+    Assertions.assertEquals(defaultQueryConfig.getContext(), target.getContext());
+  }
+
+  @Test
+  public void testContextWithOverridesHoldsOnlyTheDynamicOverrides()
+  {
+    final QueryConfigProvider.ContextWithOverrides beforeSync = target.getContextWithOverrides();
+    Assertions.assertEquals(target.getContext(), beforeSync.context());
+    Assertions.assertEquals(QueryContext.empty(), beforeSync.dynamicOverrides());
+
+    target.setDynamicConfig(
+        BrokerDynamicConfig.builder()
+                           .withQueryContext(QueryContext.of(ImmutableMap.of("useCache", false)))
+                           .build()
+    );
+    final QueryConfigProvider.ContextWithOverrides afterSync = target.getContextWithOverrides();
+    Assertions.assertEquals(target.getContext(), afterSync.context());
+    Assertions.assertEquals(QueryContext.of(Map.of("useCache", false)), afterSync.dynamicOverrides());
   }
 
   @Test
   public void testSnapshotBeforeFirstSyncHasStaticDefaultsAndNoDynamicConfig()
   {
     final QueryConfigSnapshot snapshot = target.snapshotForQuery();
-    Assert.assertEquals(defaultQueryConfig.getContext(), snapshot.getResolvedDefaultQueryContext());
-    Assert.assertTrue(snapshot.getQueryBlocklist().isEmpty());
+    Assertions.assertEquals(defaultQueryConfig.getContext(), snapshot.getResolvedDefaultQueryContext());
+    Assertions.assertTrue(snapshot.getQueryBlocklist().isEmpty());
   }
 
   @Test
@@ -108,10 +128,10 @@ public class BrokerViewOfBrokerConfigTest
     target.setDynamicConfig(dynamicConfig);
 
     final QueryConfigSnapshot snapshot = target.snapshotForQuery();
-    Assert.assertSame(target.getContext(), snapshot.getResolvedDefaultQueryContext());
-    Assert.assertEquals(dynamicConfig.getQueryBlocklist(), snapshot.getQueryBlocklist());
-    Assert.assertEquals(5, snapshot.getResolvedDefaultQueryContext().get("priority"));
-    Assert.assertSame(snapshot.getDynamicConfig(), target.getDynamicConfig());
+    Assertions.assertSame(target.getContext(), snapshot.getResolvedDefaultQueryContext());
+    Assertions.assertEquals(dynamicConfig.getQueryBlocklist(), snapshot.getQueryBlocklist());
+    Assertions.assertEquals(5, snapshot.getResolvedDefaultQueryContext().get("priority"));
+    Assertions.assertSame(snapshot.getDynamicConfig(), target.getDynamicConfig());
   }
 
   @Test
@@ -131,7 +151,45 @@ public class BrokerViewOfBrokerConfigTest
                            .build()
     );
 
-    Assert.assertEquals(5, snapshot.getResolvedDefaultQueryContext().get("priority"));
-    Assert.assertEquals(9, target.getContext().get("priority"));
+    Assertions.assertEquals(5, snapshot.getResolvedDefaultQueryContext().get("priority"));
+    Assertions.assertEquals(9, target.getContext().get("priority"));
+  }
+
+  @Test
+  public void testUnknownStaticDefaultParameterIsRejectedIfConfigured()
+  {
+    final DefaultQueryConfig unknownDefault = new DefaultQueryConfig(ImmutableMap.of("useCahce", false));
+
+    // Ignored by default.
+    new BrokerViewOfBrokerConfig(coordinatorClient, unknownDefault, QueryContextConfig.DEFAULT).start();
+
+    final BrokerViewOfBrokerConfig strict =
+        new BrokerViewOfBrokerConfig(coordinatorClient, unknownDefault, new QueryContextConfig(true));
+    final IAE e = Assertions.assertThrows(IAE.class, strict::start);
+    Assertions.assertEquals(
+        "Invalid default query context [druid.query.default.context]: "
+        + "Unknown query context parameter [useCahce]. Did you mean [useCache]?",
+        e.getMessage()
+    );
+  }
+
+  @Test
+  public void testInvalidStaticDefaultValueIsRejected()
+  {
+    // Data servers construct this class without starting it, and don't validate the default query context.
+    final BrokerViewOfBrokerConfig view = new BrokerViewOfBrokerConfig(
+        coordinatorClient,
+        new DefaultQueryConfig(ImmutableMap.of("maxRowsQueuedForOrdering", 0)),
+        QueryContextConfig.DEFAULT
+    );
+
+    final IAE e = Assertions.assertThrows(IAE.class, view::start);
+    Assertions.assertEquals(
+        "Invalid default query context [druid.query.default.context]: "
+        + "Query context parameter [maxRowsQueuedForOrdering] must be within the range [1, 2147483647], but was [0]",
+        e.getMessage()
+    );
+    // The Broker fails to start before it fetches the dynamic config.
+    Mockito.verify(coordinatorClient, Mockito.never()).getBrokerDynamicConfig();
   }
 }

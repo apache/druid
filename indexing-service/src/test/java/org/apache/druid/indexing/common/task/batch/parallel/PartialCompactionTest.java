@@ -24,6 +24,7 @@ import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.indexer.TaskState;
+import org.apache.druid.indexer.partitions.DimensionRangePartitionsSpec;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.indexer.partitions.HashedPartitionsSpec;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
@@ -38,10 +39,12 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.segment.DataSegmentsWithSchemas;
 import org.apache.druid.segment.SegmentUtils;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.partition.DimensionRangeShardSpec;
+import org.apache.druid.timeline.partition.HashBasedNumberedShardSpec;
 import org.joda.time.Interval;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.io.IOException;
@@ -80,7 +83,19 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
     super(LockGranularity.TIME_CHUNK, DEFAULT_TRANSIENT_TASK_FAILURE_RATE, DEFAULT_TRANSIENT_API_FAILURE_RATE);
   }
 
-  @Before
+  /**
+   * This test drives several rounds of parallel indexing/compaction (each with its own
+   * determine-partitions/generate/merge phases) back-to-back, always with concurrent sub-tasks, so the
+   * base implementation would poll task status at the 1-second production default and pay up to a full
+   * period per phase transition. None of the assertions here depend on the poll cadence, so poll quickly.
+   */
+  @Override
+  protected Long getTaskStatusCheckPeriodMs(int ignoredMaxNumConcurrentSubTasks)
+  {
+    return SHORT_TASK_STATUS_CHECK_PERIOD_MS;
+  }
+
+  @BeforeEach
   public void setup() throws IOException
   {
     inputDir = temporaryFolder.newFolder("data");
@@ -158,7 +173,7 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
     for (List<DataSegment> segmentsInInterval : compactedSegments.values()) {
       final int expectedAtomicUpdateGroupSize = segmentsInInterval.size();
       for (DataSegment segment : segmentsInInterval) {
-        Assert.assertEquals(expectedAtomicUpdateGroupSize, segment.getShardSpec().getAtomicUpdateGroupSize());
+        Assertions.assertEquals(expectedAtomicUpdateGroupSize, segment.getShardSpec().getAtomicUpdateGroupSize());
       }
     }
   }
@@ -224,7 +239,7 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
     for (List<DataSegment> segmentsInInterval : compactedSegments.values()) {
       final int expectedAtomicUpdateGroupSize = segmentsInInterval.size();
       for (DataSegment segment : segmentsInInterval) {
-        Assert.assertEquals(expectedAtomicUpdateGroupSize, segment.getShardSpec().getAtomicUpdateGroupSize());
+        Assertions.assertEquals(expectedAtomicUpdateGroupSize, segment.getShardSpec().getAtomicUpdateGroupSize());
       }
     }
   }
@@ -259,7 +274,7 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
                         .map(segment -> segment.getId().toString())
                         .filter(segmentId -> !compactedSegmentIds.contains(segmentId))
                         .collect(Collectors.toSet());
-    Assert.assertFalse(nonCompactedSegmentIds.isEmpty());
+    Assertions.assertFalse(nonCompactedSegmentIds.isEmpty());
     final Set<String> originalSegmentIds = new HashSet<>(compactedSegmentIds);
     originalSegmentIds.addAll(nonCompactedSegmentIds);
 
@@ -273,12 +288,18 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
         .tuningConfig(newTuningConfig(new DynamicPartitionsSpec(20, null), 2, false))
         .context(Map.of(Tasks.USE_CONCURRENT_LOCKS, true))
         .build();
+    final long numSubtasksBeforeCompaction = countSubtasks();
     dataSegmentsWithSchemas = runTask(compactionTask, TaskState.SUCCESS);
     verifySchema(dataSegmentsWithSchemas);
 
+    // The minor compaction input is a single split, so the task runs sequentially even with maxNumConcurrentSubTasks = 2
+    Assertions.assertEquals(numSubtasksBeforeCompaction, countSubtasks());
+
     // Check published segment set after compaction
     final Set<DataSegment> publishedAfterCompaction = dataSegmentsWithSchemas.getSegments();
-    Assert.assertFalse(SegmentUtils.groupSegmentsByInterval(publishedAfterCompaction).isEmpty());
+    Assertions.assertFalse(SegmentUtils.groupSegmentsByInterval(publishedAfterCompaction).isEmpty());
+
+    assertSameVersionAndUniquePartitionNumbers(publishedAfterCompaction);
 
     final Set<String> finalSegmentIds = publishedAfterCompaction.stream()
                                                                 .map(segment -> segment.getId().toString())
@@ -286,18 +307,18 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
 
     final Map<String, String> upgradedFromSegmentIdMap =
         getStorageCoordinator().retrieveUpgradedFromSegmentIds(DATASOURCE, finalSegmentIds);
-    Assert.assertFalse(upgradedFromSegmentIdMap.isEmpty());
-    Assert.assertTrue(upgradedFromSegmentIdMap.values().stream().noneMatch(compactedSegmentIds::contains));
-    Assert.assertTrue(originalSegmentIds.containsAll(upgradedFromSegmentIdMap.values()));
+    Assertions.assertFalse(upgradedFromSegmentIdMap.isEmpty());
+    Assertions.assertTrue(upgradedFromSegmentIdMap.values().stream().noneMatch(compactedSegmentIds::contains));
+    Assertions.assertTrue(originalSegmentIds.containsAll(upgradedFromSegmentIdMap.values()));
     for (final String successorSegmentId : upgradedFromSegmentIdMap.keySet()) {
-      Assert.assertTrue(finalSegmentIds.contains(successorSegmentId));
+      Assertions.assertTrue(finalSegmentIds.contains(successorSegmentId));
     }
 
     // Validate new segment ids (replacements and/or upgraded replicas)
     final Set<String> newPublishedSegmentIds = new HashSet<>(finalSegmentIds);
     newPublishedSegmentIds.removeAll(originalSegmentIds);
-    Assert.assertFalse(newPublishedSegmentIds.isEmpty());
-    Assert.assertTrue(
+    Assertions.assertFalse(newPublishedSegmentIds.isEmpty());
+    Assertions.assertTrue(
         newPublishedSegmentIds.stream().anyMatch(id -> !upgradedFromSegmentIdMap.containsKey(id))
     );
 
@@ -323,19 +344,19 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
                                                                        .map(Map.Entry::getKey)
                                                                        .toList();
       if (finalSegmentIds.contains(parentSegmentId)) {
-        Assert.assertTrue(successorSegmentIds.isEmpty());
+        Assertions.assertTrue(successorSegmentIds.isEmpty());
       } else if (!successorSegmentIds.isEmpty()) {
-        Assert.assertEquals(1, successorSegmentIds.size());
-        Assert.assertTrue(finalSegmentIds.contains(successorSegmentIds.get(0)));
+        Assertions.assertEquals(1, successorSegmentIds.size());
+        Assertions.assertTrue(finalSegmentIds.contains(successorSegmentIds.get(0)));
       }
     }
 
     // Verify compacted segments have new published ID
     for (final DataSegment compactedSource : segmentsToCompact) {
       final String compactedSourceId = compactedSource.getId().toString();
-      Assert.assertFalse(finalSegmentIds.contains(compactedSourceId));
+      Assertions.assertFalse(finalSegmentIds.contains(compactedSourceId));
       final Set<String> newIdsInSameInterval = newSegmentIdsByInterval.getOrDefault(compactedSource.getInterval(), Set.of());
-      Assert.assertFalse(newIdsInSameInterval.isEmpty());
+      Assertions.assertFalse(newIdsInSameInterval.isEmpty());
     }
 
     // non-compacted parents removed from published set match retrieveUpgradedToSegmentIds
@@ -356,9 +377,120 @@ public class PartialCompactionTest extends AbstractMultiPhaseParallelIndexingTes
         final Set<String> coordinatorSuccessorIds =
             new HashSet<>(upgradedToSegmentIdsByParent.getOrDefault(parentSegmentId, Set.of()));
         coordinatorSuccessorIds.remove(parentSegmentId);
-        Assert.assertTrue(coordinatorSuccessorIds.containsAll(expectedSuccessorIds));
+        Assertions.assertTrue(coordinatorSuccessorIds.containsAll(expectedSuccessorIds));
       }
     }
+  }
+
+  @Test
+  public void testMinorCompactionWithRangePartitionsRunsInParallel()
+  {
+    final DataSegmentsWithSchemas dataSegmentsWithSchemas = runTestTask(
+        new DynamicPartitionsSpec(10, null),
+        TaskState.SUCCESS,
+        true
+    );
+    final List<DataSegment> segmentsToCompact = new ArrayList<>();
+    for (final List<DataSegment> segmentsInInterval :
+        SegmentUtils.groupSegmentsByInterval(dataSegmentsWithSchemas.getSegments()).values()) {
+      segmentsInInterval.sort(Comparator.comparing(segment -> segment.getShardSpec().getPartitionNum()));
+      segmentsToCompact.addAll(segmentsInInterval.subList(0, Math.max(1, segmentsInInterval.size() / 2)));
+    }
+
+    final CompactionTask compactionTask = newCompactionTaskBuilder()
+        .inputSpec(
+            new MinorCompactionInputSpec(
+                INTERVAL_TO_INDEX,
+                segmentsToCompact.stream().map(DataSegment::toDescriptor).collect(Collectors.toList())
+            ), true
+        )
+        .tuningConfig(
+            newTuningConfig(new DimensionRangePartitionsSpec(10, null, List.of("dim1"), false), 2, true)
+        )
+        .context(Map.of(Tasks.USE_CONCURRENT_LOCKS, true))
+        .build();
+    final long numSubtasksBeforeCompaction = countSubtasks();
+    final Set<DataSegment> publishedAfterCompaction = runTask(compactionTask, TaskState.SUCCESS).getSegments();
+
+    // runSequential() does not support range partitioning, so the task still runs in parallel mode
+    Assertions.assertTrue(countSubtasks() > numSubtasksBeforeCompaction);
+
+    // Range-partitioned replacements and upgraded segments are published together
+    Assertions.assertTrue(
+        publishedAfterCompaction.stream().anyMatch(segment -> segment.getShardSpec() instanceof DimensionRangeShardSpec)
+    );
+    assertSameVersionAndUniquePartitionNumbers(publishedAfterCompaction);
+    assertSomeSegmentsUpgraded(publishedAfterCompaction);
+  }
+
+  @Test
+  public void testMinorCompactionWithHashPartitionsRunsSequentially()
+  {
+    final DataSegmentsWithSchemas dataSegmentsWithSchemas = runTestTask(
+        new HashedPartitionsSpec(null, 4, null),
+        TaskState.SUCCESS,
+        false
+    );
+    final List<DataSegment> segmentsToCompact = new ArrayList<>();
+    for (final List<DataSegment> segmentsInInterval :
+        SegmentUtils.groupSegmentsByInterval(dataSegmentsWithSchemas.getSegments()).values()) {
+      segmentsInInterval.sort(Comparator.comparing(segment -> segment.getShardSpec().getPartitionNum()));
+      segmentsToCompact.addAll(segmentsInInterval.subList(0, Math.max(1, segmentsInInterval.size() / 2)));
+    }
+
+    final CompactionTask compactionTask = newCompactionTaskBuilder()
+        .inputSpec(
+            new MinorCompactionInputSpec(
+                INTERVAL_TO_INDEX,
+                segmentsToCompact.stream().map(DataSegment::toDescriptor).collect(Collectors.toList())
+            ), true
+        )
+        .tuningConfig(newTuningConfig(new HashedPartitionsSpec(null, 2, null), 2, true))
+        .context(Map.of(Tasks.USE_CONCURRENT_LOCKS, true))
+        .build();
+    final long numSubtasksBeforeCompaction = countSubtasks();
+    final Set<DataSegment> publishedAfterCompaction = runTask(compactionTask, TaskState.SUCCESS).getSegments();
+
+    // The minor compaction input is a single split, so the task runs sequentially even with maxNumConcurrentSubTasks = 2
+    Assertions.assertEquals(numSubtasksBeforeCompaction, countSubtasks());
+    Assertions.assertTrue(
+        publishedAfterCompaction.stream().anyMatch(segment -> segment.getShardSpec() instanceof HashBasedNumberedShardSpec)
+    );
+    assertSameVersionAndUniquePartitionNumbers(publishedAfterCompaction);
+    assertSomeSegmentsUpgraded(publishedAfterCompaction);
+  }
+
+  /**
+   * Compacted and upgraded segments are published at the same new version without partition number clashes.
+   */
+  private static void assertSameVersionAndUniquePartitionNumbers(Set<DataSegment> segments)
+  {
+    for (final List<DataSegment> segmentsInInterval : SegmentUtils.groupSegmentsByInterval(segments).values()) {
+      Assertions.assertEquals(1, segmentsInInterval.stream().map(DataSegment::getVersion).distinct().count());
+      Assertions.assertEquals(
+          segmentsInInterval.size(),
+          segmentsInInterval.stream().map(segment -> segment.getShardSpec().getPartitionNum()).distinct().count()
+      );
+    }
+  }
+
+  private void assertSomeSegmentsUpgraded(Set<DataSegment> segments)
+  {
+    final Set<String> segmentIds = segments.stream()
+                                           .map(segment -> segment.getId().toString())
+                                           .collect(Collectors.toSet());
+    Assertions.assertFalse(getStorageCoordinator().retrieveUpgradedFromSegmentIds(DATASOURCE, segmentIds).isEmpty());
+  }
+
+  /**
+   * Subtasks that finish successfully stay in the test task storage as active tasks.
+   */
+  private long countSubtasks()
+  {
+    return getTaskStorage().getActiveTasksByDatasource(DATASOURCE)
+                           .stream()
+                           .filter(task -> task instanceof AbstractBatchSubtask)
+                           .count();
   }
 
   private DataSegmentsWithSchemas runTestTask(

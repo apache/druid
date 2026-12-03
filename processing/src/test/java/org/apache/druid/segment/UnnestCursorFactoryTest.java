@@ -28,6 +28,7 @@ import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.NestedDataTestUtils;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
@@ -53,18 +54,18 @@ import org.apache.druid.segment.join.PostJoinCursor;
 import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.LinearShardSpec;
 import org.apache.druid.utils.CloseableUtils;
 import org.hamcrest.CoreMatchers;
 import org.hamcrest.MatcherAssert;
-import org.junit.AfterClass;
-import org.junit.Assert;
-import org.junit.BeforeClass;
-import org.junit.ClassRule;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
-import org.junit.rules.TemporaryFolder;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -81,8 +82,8 @@ import static org.apache.druid.segment.filter.Filters.or;
 
 public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
 {
-  @ClassRule
-  public static TemporaryFolder tmp = new TemporaryFolder();
+  @RegisterExtension
+  public static final TemporaryFolderExtension SHARED_TEMPORARY_FOLDER = TemporaryFolderExtension.classScoped();
   private static Closer CLOSER;
   private static IncrementalIndex INCREMENTAL_INDEX;
   private static IncrementalIndexCursorFactory INCREMENTAL_INDEX_CURSOR_FACTORY;
@@ -96,16 +97,13 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
   private static String OUTPUT_COLUMN_NAME1 = "unnested-multi-string1-again";
 
 
-  @BeforeClass
+  @BeforeAll
   public static void setup() throws IOException
   {
     CLOSER = Closer.create();
     final GeneratorSchemaInfo schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get("expression-testbench");
 
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource("foo")
-                                               .interval(schemaInfo.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of("foo", schemaInfo.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();
@@ -133,7 +131,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
         NestedDataTestUtils.ALL_TYPES_TEST_DATA_FILE
     );
     IndexBuilder bob = IndexBuilder.create()
-                                   .tmpDir(tmp.newFolder())
+                                   .tmpDir(SHARED_TEMPORARY_FOLDER.newFolder("index"))
                                    .schema(
                                        IncrementalIndexSchema.builder()
                                                              .withTimestampSpec(TimestampSpec.DEFAULT)
@@ -147,7 +145,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
                                    .inputSource(inputSource)
                                    .inputFormat(TestIndex.DEFAULT_JSON_INPUT_FORMAT)
                                    .transform(TransformSpec.NONE)
-                                   .inputTmpDir(tmp.newFolder());
+                                   .inputTmpDir(SHARED_TEMPORARY_FOLDER.newFolder("input"));
     QUERYABLE_INDEX = CLOSER.register(bob.buildMMappedIndex());
     UNNEST_ARRAYS = new UnnestCursorFactory(
         new QueryableIndexCursorFactory(QUERYABLE_INDEX),
@@ -161,7 +159,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     );
   }
 
-  @AfterClass
+  @AfterAll
   public static void teardown()
   {
     CloseableUtils.closeAndSuppressExceptions(CLOSER, throwable -> {
@@ -174,7 +172,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     String colName = "multi-string1";
     for (UnnestCursorFactory cursorFactory : CURSOR_FACTORIES) {
       cursorFactory.getColumnCapabilities(colName);
-      Assert.assertEquals(
+      Assertions.assertEquals(
           cursorFactory.getColumnCapabilities(colName).toColumnType(),
           INCREMENTAL_INDEX_CURSOR_FACTORY.getColumnCapabilities(colName).toColumnType()
       );
@@ -207,14 +205,14 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
 
     for (int i = 0; i < columnsInTable.size(); i++) {
       ColumnCapabilities capabilities = cursorFactory.getColumnCapabilities(columnsInTable.get(i));
-      Assert.assertEquals(capabilities.getType(), valueTypes.get(i));
+      Assertions.assertEquals(capabilities.getType(), valueTypes.get(i));
     }
     assertColumnReadsIdentifier(cursorFactory.getUnnestColumn(), colName);
-    Assert.assertEquals(
+    Assertions.assertEquals(
         cursorFactory.getColumnCapabilities(OUTPUT_COLUMN_NAME).isDictionaryEncoded(),
         ColumnCapabilities.Capable.TRUE // passed through from dict-encoded input
     );
-    Assert.assertEquals(
+    Assertions.assertEquals(
         cursorFactory.getColumnCapabilities(OUTPUT_COLUMN_NAME).hasMultipleValues(),
         ColumnCapabilities.Capable.FALSE
     );
@@ -248,11 +246,33 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       each row has 8 entries.
       unnest 2 rows -> 16 rows after unnest
        */
-      Assert.assertEquals(count, 16);
-      Assert.assertEquals(
+      Assertions.assertEquals(count, 16);
+      Assertions.assertEquals(
           Arrays.asList("0", "1", "2", "3", "4", "5", "6", "7", "10", "11", "12", "13", "14", "15", "8", "9"),
           rows
       );
+    }
+  }
+
+  @Test
+  public void test_unnest_factory_ordering_ends_at_query_virtual_column() throws IOException
+  {
+    // The query's virtual columns apply on top of the unnest, where the base cannot see them, so the unnest must end
+    // the ordering at any that shadows a base column.
+    try (final QueryableIndex index = SmallSegmentTestHelper.makeIndex(SHARED_TEMPORARY_FOLDER.newFolder("ordering"))) {
+      final UnnestCursorFactory factory = new UnnestCursorFactory(
+          new QueryableIndexCursorFactory(index),
+          new ExpressionVirtualColumn("u", "\"mv\"", null, ExprMacroTable.nil()),
+          null
+      );
+      final List<OrderBy> baseOrdering = index.getOrdering();
+      Assertions.assertEquals("dim2", baseOrdering.get(2).getColumnName());
+
+      final VirtualColumn dim2 = new ExpressionVirtualColumn("dim2", "'q'", null, ExprMacroTable.nil());
+      final CursorBuildSpec spec = CursorBuildSpec.builder().setVirtualColumns(VirtualColumns.create(dim2)).build();
+      try (final CursorHolder holder = factory.makeCursorHolder(spec)) {
+        Assertions.assertEquals(baseOrdering.subList(0, 2), holder.getOrdering());
+      }
     }
   }
 
@@ -270,10 +290,10 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
 
     final AsyncCursorHolder asyncHolder = unnest.makeCursorHolderAsync(CursorBuildSpec.FULL_SCAN);
     try {
-      Assert.assertFalse("unnest holder must wait for the base to complete", asyncHolder.isReady());
+      Assertions.assertFalse(asyncHolder.isReady(), "unnest holder must wait for the base to complete");
 
       base.complete();
-      Assert.assertTrue("unnest holder becomes ready once the base completes", asyncHolder.isReady());
+      Assertions.assertTrue(asyncHolder.isReady(), "unnest holder becomes ready once the base completes");
 
       try (final CursorHolder cursorHolder = asyncHolder.release()) {
         final Cursor cursor = cursorHolder.asCursor();
@@ -284,7 +304,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
           rows.add(dimSelector.getObject());
           cursor.advance();
         }
-        Assert.assertEquals(
+        Assertions.assertEquals(
             Arrays.asList("0", "1", "2", "3", "4", "5", "6", "7", "10", "11", "12", "13", "14", "15", "8", "9"),
             rows
         );
@@ -294,6 +314,50 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       // no-op after release(); cancels the base load if an assertion above bailed before release()
       asyncHolder.close();
     }
+  }
+
+  @Test
+  public void test_unnest_factory_prefetch_delegates_base_spec()
+  {
+    // prefetch must warm the base with exactly the spec the async build hands it (rewritten for the unnest input
+    // column), and the handle tracks the base's handle.
+    final DeferredCursorFactory base = new DeferredCursorFactory(INCREMENTAL_INDEX_CURSOR_FACTORY);
+    final UnnestCursorFactory unnest = new UnnestCursorFactory(
+        base,
+        new ExpressionVirtualColumn(OUTPUT_COLUMN_NAME, "\"" + INPUT_COLUMN_NAME + "\"", null, ExprMacroTable.nil()),
+        null
+    );
+    final CursorBuildSpec spec = CursorBuildSpec.builder().setPhysicalColumns(Set.of(OUTPUT_COLUMN_NAME)).build();
+
+    unnest.makeCursorHolderAsync(spec).close();
+    final CursorPrefetch prefetch = unnest.prefetch(spec);
+    try {
+      Assertions.assertEquals(base.getPendingSpec(), base.getPrefetchSpec(), "prefetch spec must match the build spec");
+      Assertions.assertNotEquals(spec, base.getPrefetchSpec(), "the base sees the rewritten spec, not the caller's");
+      Assertions.assertFalse(prefetch.isReady(), "prefetch waits for the base");
+      base.completePrefetch();
+      Assertions.assertTrue(prefetch.isReady());
+    }
+    finally {
+      prefetch.close();
+    }
+    Assertions.assertFalse(base.prefetchCanceled.get());
+  }
+
+  @Test
+  public void test_unnest_factory_prefetch_close_before_ready_cancels_base()
+  {
+    final DeferredCursorFactory base = new DeferredCursorFactory(INCREMENTAL_INDEX_CURSOR_FACTORY);
+    final UnnestCursorFactory unnest = new UnnestCursorFactory(
+        base,
+        new ExpressionVirtualColumn(OUTPUT_COLUMN_NAME, "\"" + INPUT_COLUMN_NAME + "\"", null, ExprMacroTable.nil()),
+        null
+    );
+
+    final CursorPrefetch prefetch = unnest.prefetch(CursorBuildSpec.FULL_SCAN);
+    Assertions.assertFalse(prefetch.isReady());
+    prefetch.close();
+    Assertions.assertTrue(base.prefetchCanceled.get(), "closing the prefetch before it's ready cancels the base");
   }
 
   @Test
@@ -307,9 +371,9 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     );
 
     final AsyncCursorHolder asyncHolder = unnest.makeCursorHolderAsync(CursorBuildSpec.FULL_SCAN);
-    Assert.assertFalse(asyncHolder.isReady());
+    Assertions.assertFalse(asyncHolder.isReady());
     asyncHolder.close();
-    Assert.assertTrue("closing the unnest holder before it's ready cancels the base load", base.canceled.get());
+    Assertions.assertTrue(base.canceled.get(), "closing the unnest holder before it's ready cancels the base load");
   }
 
   @Test
@@ -336,8 +400,8 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
         cursor.advance();
         count++;
       }
-      Assert.assertEquals(count, 12);
-      Assert.assertEquals(
+      Assertions.assertEquals(count, 12);
+      Assertions.assertEquals(
           Arrays.asList(2L, 3L, 1L, null, 3L, 1L, null, 2L, 9L, 1L, 2L, 3L),
           rows
       );
@@ -401,8 +465,8 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
         cursor.advance();
         count++;
       }
-      Assert.assertEquals(count, 11);
-      Assert.assertEquals(
+      Assertions.assertEquals(count, 11);
+      Assertions.assertEquals(
           Arrays.asList(1L, 2L, 3L, 4L, 5L, 6L, null, 7L, 8L, 9L, 10L),
           rows
       );
@@ -424,9 +488,9 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
         Object dimSelectorVal = dimSelector.getObject();
         Object valueSelectorVal = valueSelector.getObject();
         if (dimSelectorVal == null) {
-          Assert.assertNull(dimSelectorVal);
+          Assertions.assertNull(dimSelectorVal);
         } else if (valueSelectorVal == null) {
-          Assert.assertNull(valueSelectorVal);
+          Assertions.assertNull(valueSelectorVal);
         }
         cursor.advance();
         count++;
@@ -437,8 +501,8 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
                        fabricated so cardinality is 17
       unnest of unnest -> 16*8 = 128 rows
        */
-      Assert.assertEquals(count, 128);
-      Assert.assertEquals(dimSelector.getValueCardinality(), 17);
+      Assertions.assertEquals(count, 128);
+      Assertions.assertEquals(dimSelector.getValueCardinality(), 17);
     }
   }
 
@@ -473,11 +537,11 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       Cursor cursor = cursorHolder.asCursor();
       final Filter pushDownFilter = testCursorFactory.getPushDownFilter();
 
-      Assert.assertEquals(expectedPushDownFilter, pushDownFilter);
-      Assert.assertEquals(cursor.getClass(), PostJoinCursor.class);
+      Assertions.assertEquals(expectedPushDownFilter, pushDownFilter);
+      Assertions.assertEquals(cursor.getClass(), PostJoinCursor.class);
       final Filter postFilter = ((PostJoinCursor) cursor).getPostJoinFilter();
       // OR-case so base filter should match the postJoinFilter
-      Assert.assertEquals(baseFilter, postFilter);
+      Assertions.assertEquals(baseFilter, postFilter);
     }
   }
 
@@ -518,11 +582,11 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       Cursor cursor = cursorHolder.asCursor();
       final Filter pushDownFilter = testCursorFactory.getPushDownFilter();
 
-      Assert.assertEquals(expectedPushDownFilter, pushDownFilter);
-      Assert.assertEquals(cursor.getClass(), PostJoinCursor.class);
+      Assertions.assertEquals(expectedPushDownFilter, pushDownFilter);
+      Assertions.assertEquals(cursor.getClass(), PostJoinCursor.class);
       final Filter postFilter = ((PostJoinCursor) cursor).getPostJoinFilter();
       // OR-case so base filter should match the postJoinFilter
-      Assert.assertEquals(baseFilter, postFilter);
+      Assertions.assertEquals(baseFilter, postFilter);
     }
   }
 
@@ -794,17 +858,17 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       Cursor cursor = cursorHolder.asCursor();
       final Filter pushDownFilter = testCursorFactory.getPushDownFilter();
 
-      Assert.assertEquals(expectedPushDownFilter, pushDownFilter);
-      Assert.assertEquals(cursor.getClass(), PostJoinCursor.class);
+      Assertions.assertEquals(expectedPushDownFilter, pushDownFilter);
+      Assertions.assertEquals(cursor.getClass(), PostJoinCursor.class);
       final Filter postFilter = ((PostJoinCursor) cursor).getPostJoinFilter();
-      Assert.assertEquals(filter.toFilter(), postFilter);
+      Assertions.assertEquals(filter.toFilter(), postFilter);
 
       int count = 0;
       while (!cursor.isDone()) {
         cursor.advance();
         count++;
       }
-      Assert.assertEquals(1, count);
+      Assertions.assertEquals(1, count);
     }
   }
 
@@ -835,17 +899,17 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       Cursor cursor = cursorHolder.asCursor();
       final Filter pushDownFilter = testCursorFactory.getPushDownFilter();
 
-      Assert.assertEquals(expectedPushDownFilter, pushDownFilter);
-      Assert.assertEquals(cursor.getClass(), PostJoinCursor.class);
+      Assertions.assertEquals(expectedPushDownFilter, pushDownFilter);
+      Assertions.assertEquals(cursor.getClass(), PostJoinCursor.class);
       final Filter postFilter = ((PostJoinCursor) cursor).getPostJoinFilter();
-      Assert.assertEquals(queryFilter, postFilter);
+      Assertions.assertEquals(queryFilter, postFilter);
 
       int count = 0;
       while (!cursor.isDone()) {
         cursor.advance();
         count++;
       }
-      Assert.assertEquals(1, count);
+      Assertions.assertEquals(1, count);
     }
   }
 
@@ -855,10 +919,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     final String inputColumn = "multi-string5";
     final GeneratorSchemaInfo schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get("expression-testbench");
 
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource("foo")
-                                               .interval(schemaInfo.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of("foo", schemaInfo.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();
@@ -885,14 +946,14 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       while (!cursor.isDone()) {
         Object dimSelectorVal = dimSelector.getObject();
         if (dimSelectorVal == null) {
-          Assert.assertNull(dimSelectorVal);
-          Assert.assertTrue(matcher.matches(true));
+          Assertions.assertNull(dimSelectorVal);
+          Assertions.assertTrue(matcher.matches(true));
         }
-        Assert.assertFalse(matcher.matches(false));
+        Assertions.assertFalse(matcher.matches(false));
         cursor.advance();
         count++;
       }
-      Assert.assertEquals(count, 569);
+      Assertions.assertEquals(count, 569);
     }
   }
 
@@ -1102,7 +1163,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
   )
   {
     final String inputColumn = cursorFactory.getUnnestInputIfDirectAccess(cursorFactory.getUnnestColumn());
-    Assert.assertNotNull(inputColumn);
+    Assertions.assertNotNull(inputColumn);
     final VirtualColumn vc = cursorFactory.getUnnestColumn();
     UnnestCursorFactory.UnnestFilterSplit filterSplit = UnnestCursorFactory.computeBaseAndPostUnnestFilters(
         testQueryFilter,
@@ -1114,22 +1175,22 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     );
     Filter actualPushDownFilter = filterSplit.getBaseTableFilter();
     Filter actualPostUnnestFilter = filterSplit.getPostUnnestFilter();
-    Assert.assertEquals(
-        "Expects only top level child of And Filter to push down to base",
+    Assertions.assertEquals(
         expectedBasePushDown,
-        actualPushDownFilter == null ? "" : actualPushDownFilter.toString()
+        actualPushDownFilter == null ? "" : actualPushDownFilter.toString(),
+        "Expects only top level child of And Filter to push down to base"
     );
-    Assert.assertEquals(
-        "Should have post unnest filter",
+    Assertions.assertEquals(
         expectedPostUnnest,
-        actualPostUnnestFilter == null ? "" : actualPostUnnestFilter.toString()
+        actualPostUnnestFilter == null ? "" : actualPostUnnestFilter.toString(),
+        "Should have post unnest filter"
     );
   }
 
   private static void assertColumnReadsIdentifier(final VirtualColumn column, final String identifier)
   {
     MatcherAssert.assertThat(column, CoreMatchers.instanceOf(ExpressionVirtualColumn.class));
-    Assert.assertEquals("\"" + identifier + "\"", ((ExpressionVirtualColumn) column).getExpression());
+    Assertions.assertEquals("\"" + identifier + "\"", ((ExpressionVirtualColumn) column).getExpression());
   }
 }
 

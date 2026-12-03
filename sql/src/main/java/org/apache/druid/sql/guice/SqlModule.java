@@ -32,6 +32,7 @@ import org.apache.druid.guice.PolyBind;
 import org.apache.druid.guice.annotations.NativeQuery;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.server.QueryScheduler;
+import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.sql.SqlLifecycleManager;
 import org.apache.druid.sql.SqlStatementFactory;
@@ -41,6 +42,7 @@ import org.apache.druid.sql.calcite.aggregation.SqlAggregationModule;
 import org.apache.druid.sql.calcite.expression.builtin.QueryLookupOperatorConversion;
 import org.apache.druid.sql.calcite.planner.CalcitePlannerModule;
 import org.apache.druid.sql.calcite.planner.CatalogResolver;
+import org.apache.druid.sql.calcite.planner.CatalogTableWriter;
 import org.apache.druid.sql.calcite.planner.PlannerFactory;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
@@ -125,6 +127,9 @@ public class SqlModule implements Module
     // Default do-nothing catalog resolver
     binder.bind(CatalogResolver.class).toInstance(CatalogResolver.NULL_RESOLVER);
 
+    // Default catalog writer, which reports that catalog DDL needs the druid-catalog extension
+    binder.bind(CatalogTableWriter.class).toInstance(CatalogTableWriter.NOT_AVAILABLE);
+
     // Bind the engine
     Multibinder.newSetBinder(binder, SqlEngine.class)
                .addBinding()
@@ -170,7 +175,8 @@ public class SqlModule implements Module
         final ServiceEmitter emitter,
         final RequestLogger requestLogger,
         final QueryScheduler queryScheduler,
-        final SqlLifecycleManager sqlLifecycleManager
+        final SqlLifecycleManager sqlLifecycleManager,
+        final ServerConfig serverConfig
     )
     {
       return new SqlToolbox(
@@ -179,7 +185,8 @@ public class SqlModule implements Module
           emitter,
           requestLogger,
           queryScheduler,
-          sqlLifecycleManager
+          sqlLifecycleManager,
+          serverConfig.getErrorResponseTransformStrategy()
       );
     }
 

@@ -23,11 +23,15 @@ import com.google.common.collect.ImmutableMap;
 import org.apache.druid.grpc.server.GrpcEndpointInitializer;
 import org.apache.druid.grpc.server.GrpcQueryConfig;
 import org.apache.druid.query.DefaultQueryConfig;
-import org.apache.druid.server.QueryStackTests;
+import org.apache.druid.server.QueryScheduler;
+import org.apache.druid.server.initialization.ServerConfig;
+import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
+import org.apache.druid.server.scheduling.NoQueryLaningStrategy;
 import org.apache.druid.server.security.AllowAllAuthenticator;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.sql.calcite.BaseCalciteQueryTest;
+import org.apache.druid.sql.calcite.util.QueryFrameworkUtils;
 import org.apache.druid.sql.calcite.util.SqlTestFramework;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -37,6 +41,13 @@ import org.junit.jupiter.api.Test;
  */
 public class TestServer extends BaseCalciteQueryTest
 {
+  static final QueryScheduler NOOP_SCHEDULER = new QueryScheduler(
+      0,
+      ManualQueryPrioritizationStrategy.INSTANCE,
+      NoQueryLaningStrategy.INSTANCE,
+      new ServerConfig()
+  );
+
   private GrpcEndpointInitializer serverInit;
 
   @Test
@@ -62,7 +73,8 @@ public class TestServer extends BaseCalciteQueryTest
         null,
         DefaultQueryConfig.NIL,
         authMapper,
-        QueryStackTests.DEFAULT_NOOP_SCHEDULER
+        NOOP_SCHEDULER,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
     serverInit.start();
     Runtime.getRuntime().addShutdownHook(new Thread()

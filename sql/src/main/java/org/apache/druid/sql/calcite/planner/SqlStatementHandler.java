@@ -27,7 +27,6 @@ import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.sql.calcite.run.SqlEngine;
 import org.joda.time.DateTimeZone;
 
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -52,11 +51,15 @@ public interface SqlStatementHandler
     SqlEngine engine();
     CalcitePlanner planner();
     QueryContext queryContext();
-    Map<String, Object> queryContextMap();
     SchemaPlus defaultSchema();
     ObjectMapper jsonMapper();
     DateTimeZone timeZone();
     PlannerHook hook();
+
+    /**
+     * The factory that created the enclosing planner, for statements that need to plan a nested query of their own.
+     */
+    PlannerFactory plannerFactory();
   }
 
   abstract class BaseStatementHandler implements SqlStatementHandler

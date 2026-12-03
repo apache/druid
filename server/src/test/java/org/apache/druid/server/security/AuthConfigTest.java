@@ -21,14 +21,11 @@ package org.apache.druid.server.security;
 
 import com.google.common.collect.ImmutableSet;
 import nl.jqno.equalsverifier.EqualsVerifier;
-import org.apache.druid.query.QueryContexts;
-import org.junit.Test;
+import org.apache.druid.query.context.QueryContextParameters;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.Set;
-
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
 
 public class AuthConfigTest
 {
@@ -41,14 +38,14 @@ public class AuthConfigTest
   @Test
   public void testEmitAuthMetricsDefaultsFalse()
   {
-    assertFalse(new AuthConfig().isEmitAuthMetrics());
-    assertFalse(AuthConfig.newBuilder().build().isEmitAuthMetrics());
+    Assertions.assertFalse(new AuthConfig().isEmitAuthMetrics());
+    Assertions.assertFalse(AuthConfig.newBuilder().build().isEmitAuthMetrics());
   }
 
   @Test
   public void testEmitAuthMetricsCanBeEnabled()
   {
-    assertTrue(AuthConfig.newBuilder().setEmitAuthMetrics(true).build().isEmitAuthMetrics());
+    Assertions.assertTrue(AuthConfig.newBuilder().setEmitAuthMetrics(true).build().isEmitAuthMetrics());
   }
 
   @Test
@@ -57,8 +54,8 @@ public class AuthConfigTest
     // No security
     {
       AuthConfig config = new AuthConfig();
-      Set<String> keys = ImmutableSet.of("a", "b", QueryContexts.CTX_SQL_QUERY_ID);
-      assertTrue(config.contextKeysToAuthorize(keys).isEmpty());
+      Set<String> keys = ImmutableSet.of("a", "b", QueryContextParameters.SQL_QUERY_ID.getName());
+      Assertions.assertTrue(config.contextKeysToAuthorize(keys).isEmpty());
     }
 
     // Default security
@@ -66,8 +63,8 @@ public class AuthConfigTest
       AuthConfig config = AuthConfig.newBuilder()
           .setAuthorizeQueryContextParams(true)
           .build();
-      Set<String> keys = ImmutableSet.of("a", "b", QueryContexts.CTX_SQL_QUERY_ID);
-      assertEquals(ImmutableSet.of("a", "b"), config.contextKeysToAuthorize(keys));
+      Set<String> keys = ImmutableSet.of("a", "b", QueryContextParameters.SQL_QUERY_ID.getName());
+      Assertions.assertEquals(ImmutableSet.of("a", "b"), config.contextKeysToAuthorize(keys));
     }
 
     // Specify unsecured keys (white-list)
@@ -76,8 +73,8 @@ public class AuthConfigTest
           .setAuthorizeQueryContextParams(true)
           .setUnsecuredContextKeys(ImmutableSet.of("a"))
           .build();
-      Set<String> keys = ImmutableSet.of("a", "b", QueryContexts.CTX_SQL_QUERY_ID);
-      assertEquals(ImmutableSet.of("b"), config.contextKeysToAuthorize(keys));
+      Set<String> keys = ImmutableSet.of("a", "b", QueryContextParameters.SQL_QUERY_ID.getName());
+      Assertions.assertEquals(ImmutableSet.of("b"), config.contextKeysToAuthorize(keys));
     }
 
     // Specify secured keys (black-list)
@@ -86,8 +83,8 @@ public class AuthConfigTest
           .setAuthorizeQueryContextParams(true)
           .setSecuredContextKeys(ImmutableSet.of("a"))
           .build();
-      Set<String> keys = ImmutableSet.of("a", "b", QueryContexts.CTX_SQL_QUERY_ID);
-      assertEquals(ImmutableSet.of("a"), config.contextKeysToAuthorize(keys));
+      Set<String> keys = ImmutableSet.of("a", "b", QueryContextParameters.SQL_QUERY_ID.getName());
+      Assertions.assertEquals(ImmutableSet.of("a"), config.contextKeysToAuthorize(keys));
     }
 
     // Specify both
@@ -97,8 +94,8 @@ public class AuthConfigTest
           .setUnsecuredContextKeys(ImmutableSet.of("a", "b"))
           .setSecuredContextKeys(ImmutableSet.of("b", "c"))
           .build();
-      Set<String> keys = ImmutableSet.of("a", "b", "c", "d", QueryContexts.CTX_SQL_QUERY_ID);
-      assertEquals(ImmutableSet.of("c"), config.contextKeysToAuthorize(keys));
+      Set<String> keys = ImmutableSet.of("a", "b", "c", "d", QueryContextParameters.SQL_QUERY_ID.getName());
+      Assertions.assertEquals(ImmutableSet.of("c"), config.contextKeysToAuthorize(keys));
     }
   }
 }

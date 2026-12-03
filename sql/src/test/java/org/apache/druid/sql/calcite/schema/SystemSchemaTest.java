@@ -28,10 +28,14 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
-import junitparams.converters.Nullable;
+import io.netty.handler.codec.http.DefaultHttpResponse;
+import io.netty.handler.codec.http.HttpResponse;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.adapter.java.JavaTypeFactory;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.QueryProvider;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -39,7 +43,7 @@ import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.SchemaPlus;
-import org.apache.calcite.schema.Table;
+import org.apache.calcite.schema.lookup.LikePattern;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.client.DruidServer;
@@ -59,6 +63,7 @@ import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscovery;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.discovery.NodeRole;
+import org.apache.druid.error.NotYetImplemented;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexer.granularity.GranularitySpec;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
@@ -76,6 +81,7 @@ import org.apache.druid.java.util.http.client.response.HttpResponseHandler;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHolder;
 import org.apache.druid.java.util.http.client.response.StringFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.StringFullResponseHolder;
+import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
@@ -101,12 +107,12 @@ import org.apache.druid.server.coordinator.BytesAccumulatingResponseHandler;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.Action;
+import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.NoopEscalator;
 import org.apache.druid.server.security.ResourceType;
-import org.apache.druid.sql.calcite.planner.CatalogResolver;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.run.SqlEngine;
 import org.apache.druid.sql.calcite.schema.SystemSchema.QueriesTable;
@@ -127,17 +133,15 @@ import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.timeline.partition.ShardSpec;
 import org.apache.druid.utils.JvmUtils;
 import org.easymock.EasyMock;
-import org.jboss.netty.handler.codec.http.DefaultHttpResponse;
-import org.jboss.netty.handler.codec.http.HttpResponse;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
-import org.jboss.netty.handler.codec.http.HttpVersion;
 import org.joda.time.DateTime;
-import org.junit.Assert;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import javax.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -147,10 +151,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SystemSchemaTest extends CalciteTestBase
 {
@@ -192,7 +199,6 @@ public class SystemSchemaTest extends CalciteTestBase
       .withRollup(false)
       .build();
 
-  private SystemSchema schema;
   private SpecificSegmentsQuerySegmentWalker walker;
   private CoordinatorClient coordinatorClient;
   private OverlordClient overlordClient;
@@ -200,7 +206,7 @@ public class SystemSchemaTest extends CalciteTestBase
   private StringFullResponseHolder responseHolder;
   private BytesAccumulatingResponseHandler responseHandler;
   private Request request;
-  private DruidSchema druidSchema;
+  private BrokerSegmentMetadataCache segmentMetadataCache;
   private AuthorizerMapper authMapper;
   private static QueryRunnerFactoryConglomerate conglomerate;
   private static Closer resourceCloser;
@@ -266,7 +272,7 @@ public class SystemSchemaTest extends CalciteTestBase
                                                .add(segment2, index2)
                                                .add(segment3, index3);
 
-    BrokerSegmentMetadataCache cache = new BrokerSegmentMetadataCache(
+    segmentMetadataCache = new BrokerSegmentMetadataCache(
         CalciteTests.createMockQueryLifecycleFactory(walker, conglomerate),
         new TestTimelineServerView(walker.getSegments(), realtimeSegments),
         SEGMENT_CACHE_CONFIG_DEFAULT,
@@ -280,27 +286,12 @@ public class SystemSchemaTest extends CalciteTestBase
         new NoopCoordinatorClient(),
         CentralizedDatasourceSchemaConfig.create()
     );
-    cache.start();
-    cache.awaitInitialization();
-    druidSchema = new DruidSchema(cache, null, CatalogResolver.NULL_RESOLVER);
+    segmentMetadataCache.start();
+    segmentMetadataCache.awaitInitialization();
     metadataView = EasyMock.createMock(MetadataSegmentView.class);
     druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
     serverInventoryView = EasyMock.createMock(FilteredServerInventoryView.class);
     httpClient = EasyMock.createMock(HttpClient.class);
-    schema = new SystemSchema(
-        druidSchema,
-        metadataView,
-        serverView,
-        serverInventoryView,
-        EasyMock.createStrictMock(AuthorizerMapper.class),
-        coordinatorClient,
-        overlordClient,
-        druidNodeDiscoveryProvider,
-        MAPPER,
-        httpClient,
-        () -> new SqlEngineRegistry(Collections.emptySet()),
-        new PlannerConfig()
-    );
   }
 
   private final CompactionState expectedCompactionState =
@@ -334,7 +325,7 @@ public class SystemSchemaTest extends CalciteTestBase
                  .dimensions(ImmutableList.of("dim1", "dim2"))
                  .metrics(ImmutableList.of("met1", "met2"))
                  .projections(ImmutableList.of())
-                 .binaryVersion(1)
+                 .binaryVersion(10)
                  .size(47000L)
                  .build();
 
@@ -343,7 +334,7 @@ public class SystemSchemaTest extends CalciteTestBase
                  .dimensions(ImmutableList.of("dim1", "dim2"))
                  .metrics(ImmutableList.of("met1", "met2"))
                  .projections(ImmutableList.of("proj1", "proj2"))
-                 .binaryVersion(1)
+                 .binaryVersion(9)
                  .size(100L)
                  .totalRows(100)
                  .build();
@@ -367,14 +358,14 @@ public class SystemSchemaTest extends CalciteTestBase
       DataSegment.builder(SegmentId.of("test4", Intervals.of("2014/2015"), "version4", null))
                  .dimensions(ImmutableList.of("dim1", "dim2"))
                  .metrics(ImmutableList.of("met1", "met2"))
-                 .binaryVersion(1)
+                 .binaryVersion(0)
                  .size(100L)
                  .build();
   private final DataSegment segment5 =
       DataSegment.builder(SegmentId.of("test5", Intervals.of("2015/2016"), "version5", null))
                  .dimensions(ImmutableList.of("dim1", "dim2"))
                  .metrics(ImmutableList.of("met1", "met2"))
-                 .binaryVersion(1)
+                 .binaryVersion(0)
                  .size(100L)
                  .build();
 
@@ -568,78 +559,114 @@ public class SystemSchemaTest extends CalciteTestBase
   private final List<ImmutableDruidServer> immutableDruidServers = ImmutableList.of(druidServer1, druidServer2);
 
   @Test
-  public void testGetTableMap()
+  public void testGetTables()
   {
-    Assert.assertEquals(
-        ImmutableSet.of("segments", "servers", "server_segments", "tasks", "supervisors", "server_properties"),
+    final PlannerConfig plannerConfig = new PlannerConfig();
+    final SystemSchema schema = new SystemSchema(
+        segmentMetadataCache,
+        metadataView,
+        serverView,
+        serverInventoryView,
+        AuthTestUtils.TEST_AUTHORIZER_MAPPER,
+        coordinatorClient,
+        overlordClient,
+        druidNodeDiscoveryProvider,
+        MAPPER,
+        httpClient,
+        () -> new SqlEngineRegistry(Collections.emptySet()),
+        plannerConfig,
+        new DefaultQueryConfig(null),
+        new Properties(),
+        createAuthResult(Users.SUPER),
+        SystemSchemaProvider.computeAllTableNames(plannerConfig)
+    );
+
+    Assertions.assertEquals(
+        ImmutableSet.of(
+            "segments",
+            "servers",
+            "server_segments",
+            "tasks",
+            "supervisors",
+            "server_properties",
+            "query_context_parameters"
+        ),
         schema.getTableNames()
     );
 
-    final Map<String, Table> tableMap = schema.getTableMap();
-    Assert.assertEquals(
-        ImmutableSet.of("segments", "servers", "server_segments", "tasks", "supervisors", "server_properties"),
-        tableMap.keySet()
+    Assertions.assertEquals(
+        ImmutableSet.of(
+            "segments",
+            "servers",
+            "server_segments",
+            "tasks",
+            "supervisors",
+            "server_properties",
+            "query_context_parameters"
+        ),
+        schema.tables().getNames(LikePattern.any())
     );
-    final SystemSchema.SegmentsTable segmentsTable = (SystemSchema.SegmentsTable) schema.getTableMap().get("segments");
+
+    final SystemSchema.SegmentsTable segmentsTable = (SystemSchema.SegmentsTable) schema.tables().get("segments");
     final RelDataType rowType = segmentsTable.getRowType(new JavaTypeFactoryImpl());
     final List<RelDataTypeField> fields = rowType.getFieldList();
 
-    Assert.assertEquals(20, fields.size());
+    Assertions.assertEquals(21, fields.size());
 
-    final SystemSchema.TasksTable tasksTable = (SystemSchema.TasksTable) schema.getTableMap().get("tasks");
+    final SystemSchema.TasksTable tasksTable = (SystemSchema.TasksTable) schema.tables().get("tasks");
     final RelDataType sysRowType = tasksTable.getRowType(new JavaTypeFactoryImpl());
     final List<RelDataTypeField> sysFields = sysRowType.getFieldList();
-    Assert.assertEquals(14, sysFields.size());
+    Assertions.assertEquals(14, sysFields.size());
 
-    Assert.assertEquals("task_id", sysFields.get(0).getName());
-    Assert.assertEquals(SqlTypeName.VARCHAR, sysFields.get(0).getType().getSqlTypeName());
+    Assertions.assertEquals("task_id", sysFields.get(0).getName());
+    Assertions.assertEquals(SqlTypeName.VARCHAR, sysFields.get(0).getType().getSqlTypeName());
 
-    final SystemSchema.ServersTable serversTable = (SystemSchema.ServersTable) schema.getTableMap().get("servers");
+    final SystemSchema.ServersTable serversTable = (SystemSchema.ServersTable) schema.tables().get("servers");
     final RelDataType serverRowType = serversTable.getRowType(new JavaTypeFactoryImpl());
     final List<RelDataTypeField> serverFields = serverRowType.getFieldList();
-    Assert.assertEquals(16, serverFields.size());
-    Assert.assertEquals("server", serverFields.get(0).getName());
-    Assert.assertEquals(SqlTypeName.VARCHAR, serverFields.get(0).getType().getSqlTypeName());
+    Assertions.assertEquals(16, serverFields.size());
+    Assertions.assertEquals("server", serverFields.get(0).getName());
+    Assertions.assertEquals(SqlTypeName.VARCHAR, serverFields.get(0).getType().getSqlTypeName());
 
-    final SystemServerPropertiesTable propertiesTable = (SystemServerPropertiesTable) schema.getTableMap()
+    final SystemServerPropertiesTable propertiesTable = (SystemServerPropertiesTable) schema.tables()
                                                                                             .get("server_properties");
     final RelDataType propertiesRowType = propertiesTable.getRowType(new JavaTypeFactoryImpl());
     final List<RelDataTypeField> propertiesFields = propertiesRowType.getFieldList();
-    Assert.assertEquals(6, propertiesFields.size());
+    Assertions.assertEquals(6, propertiesFields.size());
   }
 
   @Test
   public void testSegmentsTableGetDataSourceFilter()
   {
     final RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
-    final RexLiteral foo = (RexLiteral) rexBuilder.makeLiteral("foo");
-    final RexLiteral bar = (RexLiteral) rexBuilder.makeLiteral("bar");
-    final RexLiteral baz = (RexLiteral) rexBuilder.makeLiteral("baz");
+    final RexLiteral foo = rexBuilder.makeLiteral("foo");
+    final RexLiteral bar = rexBuilder.makeLiteral("bar");
+    final RexLiteral baz = rexBuilder.makeLiteral("baz");
     // Match the input-ref type to the literal type so Calcite does not wrap the literal in a CAST.
     // "datasource" is column index 1, "size" is column index 4 in SEGMENTS_SIGNATURE.
     final RexNode dsRef = rexBuilder.makeInputRef(foo.getType(), 1);
     final RexNode sizeRef = rexBuilder.makeInputRef(foo.getType(), 4);
 
     // datasource = 'foo'
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("foo"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, dsRef, foo)))
     );
     // 'foo' = datasource (reversed operands)
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("foo"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, foo, dsRef)))
     );
     // datasource IN ('foo', 'bar')
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("foo", "bar"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeIn(dsRef, ImmutableList.of(foo, bar))))
     );
     // datasource = 'foo' OR datasource = 'bar'
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("foo", "bar"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeCall(
@@ -648,24 +675,24 @@ public class SystemSchemaTest extends CalciteTestBase
                 rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, dsRef, bar))))
     );
     // ANDed conjuncts intersect: IN ('foo','bar') AND IN ('bar','baz') => {'bar'}
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("bar"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeIn(dsRef, ImmutableList.of(foo, bar)),
             rexBuilder.makeIn(dsRef, ImmutableList.of(bar, baz))))
     );
     // No filters => null (full scan retained)
-    Assert.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of()));
+    Assertions.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of()));
     // Range predicate on datasource cannot bound the scan => null
-    Assert.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of(
+    Assertions.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of(
         rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, dsRef, foo))));
     // Equality on a non-datasource column => null
-    Assert.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of(
+    Assertions.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of(
         rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, sizeRef, foo))));
 
     // Compound predicate passed as a single AND(...) RexCall (as Calcite's filter-scan rule may do):
     // datasource = 'foo' AND <non-datasource predicate> => {foo} (the non-datasource conjunct is ignored)
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("foo"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeCall(
@@ -674,7 +701,7 @@ public class SystemSchemaTest extends CalciteTestBase
                 rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, sizeRef, foo))))
     );
     // AND of two datasource constraints intersects: IN ('foo','bar') AND IN ('bar','baz') => {'bar'}
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ImmutableSet.of("bar"),
         SegmentsTable.getDataSourceFilter(ImmutableList.of(
             rexBuilder.makeCall(
@@ -683,7 +710,7 @@ public class SystemSchemaTest extends CalciteTestBase
                 rexBuilder.makeIn(dsRef, ImmutableList.of(bar, baz)))))
     );
     // AND with no datasource conjunct => null (full scan retained)
-    Assert.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of(
+    Assertions.assertNull(SegmentsTable.getDataSourceFilter(ImmutableList.of(
         rexBuilder.makeCall(
             SqlStdOperatorTable.AND,
             rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, sizeRef, foo),
@@ -693,24 +720,27 @@ public class SystemSchemaTest extends CalciteTestBase
   @Test
   public void testSegmentsTable() throws Exception
   {
-    final SegmentsTable segmentsTable = new SegmentsTable(druidSchema, metadataView, MAPPER, authMapper);
+    final SegmentsTable segmentsTable =
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
     final Set<SegmentStatusInCluster> publishedSegments = new HashSet<>(Arrays.asList(
-        new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false),
-        new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false),
-        new SegmentStatusInCluster(publishedUncompactedSegment3, false, 2, null, false),
-        new SegmentStatusInCluster(segment1, true, 2, null, false),
-        new SegmentStatusInCluster(segment2, false, 0, null, false)
+        new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false, true),
+        new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false, true),
+        new SegmentStatusInCluster(publishedUncompactedSegment3, false, 2, null, false, true),
+        new SegmentStatusInCluster(segment1, true, 2, null, false, true),
+        new SegmentStatusInCluster(segment2, false, 0, null, false, true)
     ));
 
-    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject())).andReturn(publishedSegments.iterator()).once();
+    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject()))
+            .andReturn(CloseableIterators.withEmptyBaggage(publishedSegments.iterator()))
+            .once();
 
     EasyMock.replay(request, responseHolder, responseHandler, metadataView);
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = segmentsTable.scan(dataContext, Collections.emptyList(), null).toList();
     rows.sort((Object[] row1, Object[] row2) -> ((Comparable) row1[0]).compareTo(row2[0]));
 
     // total segments = 8
-    Assert.assertEquals(8, rows.size());
+    Assertions.assertEquals(8, rows.size());
     // Verify value types.
     verifyTypes(rows, SystemSchema.SEGMENTS_SIGNATURE);
 
@@ -722,10 +752,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2010-01-01T00:00:00.000Z", "2011-01-01T00:00:00.000Z", 100L, "version1", 0L, 1L, 100L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         0L, 1L, 1L, 0L, 1L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", "[\"proj1\",\"proj2\"]", null, 2L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", "[\"proj1\",\"proj2\"]", null, 2L, 9L
     };
-    Assert.assertArrayEquals(segment1Expected, rows.get(0));
+    Assertions.assertArrayEquals(segment1Expected, rows.get(0));
     Object[] segment2Expected = new Object[]{
         // segment_id, datasource
         "test2_2011-01-01T00:00:00.000Z_2012-01-01T00:00:00.000Z_version2", "test2",
@@ -733,10 +763,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2011-01-01T00:00:00.000Z", "2012-01-01T00:00:00.000Z", 100L, "version2", 0L, 2L, 200L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         1L, 1L, 1L, 0L, 0L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, 0L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, 0L, 1L
     };
-    Assert.assertArrayEquals(segment2Expected, rows.get(1));
+    Assertions.assertArrayEquals(segment2Expected, rows.get(1));
     //segment test3 is unpublished and has a NumberedShardSpec with partitionNum = 2, is served by historical but unpublished or unused
     Object[] segment3Expected = new Object[]{
         // segment_id, datasource
@@ -745,10 +775,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2012-01-01T00:00:00.000Z", "2013-01-01T00:00:00.000Z", 100L, "version3", 2L, 1L, 2L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         0L, 0L, 1L, 0L, 0L, MAPPER.writeValueAsString(new NumberedShardSpec(2, 3)),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, -1L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, -1L, 1L
     };
-    Assert.assertArrayEquals(segment3Expected, rows.get(2));
+    Assertions.assertArrayEquals(segment3Expected, rows.get(2));
     // segments test4, test5 are not published but available (realtime segments)
     Object[] segment4Expected = new Object[]{
         // segment_id, datasource
@@ -757,10 +787,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2014-01-01T00:00:00.000Z", "2015-01-01T00:00:00.000Z", 100L, "version4", 0L, 1L, 0L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         1L, 0L, 1L, 1L, 0L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, -1L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, -1L, null
     };
-    Assert.assertArrayEquals(segment4Expected, rows.get(3));
+    Assertions.assertArrayEquals(segment4Expected, rows.get(3));
     Object[] segment5Expected = new Object[]{
         // segment_id, datasource
         "test5_2015-01-01T00:00:00.000Z_2016-01-01T00:00:00.000Z_version5", "test5",
@@ -768,10 +798,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2015-01-01T00:00:00.000Z", "2016-01-01T00:00:00.000Z", 100L, "version5", 0L, 1L, 0L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         1L, 0L, 1L, 1L, 0L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, -1L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, null, -1L, null
     };
-    Assert.assertArrayEquals(segment5Expected, rows.get(4));
+    Assertions.assertArrayEquals(segment5Expected, rows.get(4));
 
     // wikipedia segment 1 and segment 2 are published and unavailable and compacted, num_replicas is 0
     Object[] wikiSegment1Expected = new Object[]{
@@ -781,10 +811,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2007-01-01T00:00:00.000Z", "2008-01-01T00:00:00.000Z", 53_000L, "version1", 0L, 0L, 0L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         0L, 1L, 0L, 0L, 1L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, MAPPER.writeValueAsString(expectedCompactionState), 2L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, MAPPER.writeValueAsString(expectedCompactionState), 2L, 1L
     };
-    Assert.assertArrayEquals(wikiSegment1Expected, rows.get(5));
+    Assertions.assertArrayEquals(wikiSegment1Expected, rows.get(5));
     Object[] wikiSegment2Expected = new Object[]{
         // segment_id, datasource
         "wikipedia2_2008-01-01T00:00:00.000Z_2009-01-01T00:00:00.000Z_version2", "wikipedia2",
@@ -792,10 +822,10 @@ public class SystemSchemaTest extends CalciteTestBase
         "2008-01-01T00:00:00.000Z", "2009-01-01T00:00:00.000Z", 83_000L, "version2", 0L, 0L, 0L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         1L, 1L, 0L, 0L, 0L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, MAPPER.writeValueAsString(expectedCompactionState), 0L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", null, MAPPER.writeValueAsString(expectedCompactionState), 0L, 1L
     };
-    Assert.assertArrayEquals(wikiSegment2Expected, rows.get(6));
+    Assertions.assertArrayEquals(wikiSegment2Expected, rows.get(6));
     // wikipedia segment 3 are not compacted, and is projection aware.
     Object[] wikiSegment3Expected = new Object[]{
         // segment_id, datasource
@@ -804,34 +834,135 @@ public class SystemSchemaTest extends CalciteTestBase
         "2009-01-01T00:00:00.000Z", "2010-01-01T00:00:00.000Z", 47_000L, "version3", 0L, 0L, 0L,
         //  is_active, is_published, is_available, is_realtime, is_overshadowed, shard_spec
         1L, 1L, 0L, 0L, 0L, MAPPER.writeValueAsString(SHARD_SPEC),
-        // dimensions, metrics, projections, last_compaction_state, replication_factor
-        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", "[]", null, 2L
+        // dimensions, metrics, projections, last_compaction_state, replication_factor, binary_version
+        "[\"dim1\",\"dim2\"]", "[\"met1\",\"met2\"]", "[]", null, 2L, 10L
     };
-    Assert.assertArrayEquals(wikiSegment3Expected, rows.get(7));
+    Assertions.assertArrayEquals(wikiSegment3Expected, rows.get(7));
+  }
+
+  @Test
+  public void testSegmentsTableIsRealtimeForPublishedSegments()
+  {
+    final SegmentsTable segmentsTable =
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+    // The Coordinator reports every published segment as not realtime.
+    final List<SegmentStatusInCluster> publishedSegments = List.of(
+        // Served by a Historical only.
+        new SegmentStatusInCluster(segment1, false, 2, null, false, true),
+        // Served by a Historical and a realtime server.
+        new SegmentStatusInCluster(segment2, false, 2, null, false, true),
+        // Served by a realtime server only: published, but not handed off yet.
+        new SegmentStatusInCluster(segment4, false, 2, null, false, true),
+        // Served by a realtime server only, and overshadowed.
+        new SegmentStatusInCluster(segment5, true, 0, null, false, true),
+        // Served by no one.
+        new SegmentStatusInCluster(publishedCompactedSegment1, false, 2, null, false, true),
+        // Served by no one, and overshadowed.
+        new SegmentStatusInCluster(publishedCompactedSegment2, true, 0, null, false, true)
+    );
+
+    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject()))
+            .andReturn(CloseableIterators.withEmptyBaggage(publishedSegments.iterator()))
+            .once();
+
+    EasyMock.replay(request, responseHolder, responseHandler, metadataView);
+    final List<Object[]> rows = segmentsTable.scan(
+        createDataContext(),
+        Collections.emptyList(),
+        new int[]{
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("datasource"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_published"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_available"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_realtime"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_overshadowed"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_active")
+        }
+    ).toList();
+
+    final Map<Object, Object[]> rowByDataSource = new HashMap<>();
+    for (Object[] row : rows) {
+      rowByDataSource.put(row[0], row);
+    }
+
+    // is_active is (is_published = 1 AND is_overshadowed = 0) OR is_realtime = 1
+    // datasource, is_published, is_available, is_realtime, is_overshadowed, is_active
+    Assertions.assertArrayEquals(new Object[]{"test1", 1L, 1L, 0L, 0L, 1L}, rowByDataSource.get("test1"));
+    Assertions.assertArrayEquals(new Object[]{"test2", 1L, 1L, 0L, 0L, 1L}, rowByDataSource.get("test2"));
+    Assertions.assertArrayEquals(new Object[]{"test4", 1L, 1L, 1L, 0L, 1L}, rowByDataSource.get("test4"));
+    Assertions.assertArrayEquals(new Object[]{"test5", 1L, 1L, 1L, 1L, 1L}, rowByDataSource.get("test5"));
+    Assertions.assertArrayEquals(new Object[]{"wikipedia1", 1L, 0L, 0L, 0L, 1L}, rowByDataSource.get("wikipedia1"));
+    Assertions.assertArrayEquals(new Object[]{"wikipedia2", 1L, 0L, 0L, 1L, 0L}, rowByDataSource.get("wikipedia2"));
+  }
+
+  @Test
+  public void testSegmentsTableWithUnpublishedSegmentsFromCoordinator()
+  {
+    final SegmentsTable segmentsTable =
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+    // With centralized datasource schema, the Coordinator also returns the segments that are served but not published.
+    final List<SegmentStatusInCluster> segmentsFromCoordinator = List.of(
+        // Published, served by a Historical.
+        new SegmentStatusInCluster(segment1, false, 2, null, false, true),
+        // Not published, served by a Historical: no longer used, and not dropped yet.
+        new SegmentStatusInCluster(segment3, false, null, 2L, false, false),
+        // Not published, served by a realtime server.
+        new SegmentStatusInCluster(segment4, false, null, null, true, false)
+    );
+
+    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject()))
+            .andReturn(CloseableIterators.withEmptyBaggage(segmentsFromCoordinator.iterator()))
+            .once();
+
+    EasyMock.replay(request, responseHolder, responseHandler, metadataView);
+    final List<Object[]> rows = segmentsTable.scan(
+        createDataContext(),
+        Collections.emptyList(),
+        new int[]{
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("datasource"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_published"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_available"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_realtime"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("is_active")
+        }
+    ).toList();
+
+    final Map<Object, Object[]> rowByDataSource = new HashMap<>();
+    for (Object[] row : rows) {
+      rowByDataSource.put(row[0], row);
+    }
+
+    // datasource, is_published, is_available, is_realtime, is_active
+    Assertions.assertArrayEquals(new Object[]{"test1", 1L, 1L, 0L, 1L}, rowByDataSource.get("test1"));
+    Assertions.assertArrayEquals(new Object[]{"test3", 0L, 1L, 0L, 0L}, rowByDataSource.get("test3"));
+    Assertions.assertArrayEquals(new Object[]{"test4", 0L, 1L, 1L, 1L}, rowByDataSource.get("test4"));
   }
 
   @Test
   public void testSegmentsTableWithProjection() throws JsonProcessingException
   {
-    final SegmentsTable segmentsTable = new SegmentsTable(druidSchema, metadataView, MAPPER, authMapper);
+    final SegmentsTable segmentsTable =
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
     final Set<SegmentStatusInCluster> publishedSegments = new HashSet<>(Arrays.asList(
-        new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false),
-        new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false),
-        new SegmentStatusInCluster(publishedUncompactedSegment3, false, 2, null, false),
-        new SegmentStatusInCluster(segment1, true, 2, null, false),
-        new SegmentStatusInCluster(segment2, false, 0, null, false)
+        new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false, true),
+        new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false, true),
+        new SegmentStatusInCluster(publishedUncompactedSegment3, false, 2, null, false, true),
+        new SegmentStatusInCluster(segment1, true, 2, null, false, true),
+        new SegmentStatusInCluster(segment2, false, 0, null, false, true)
     ));
 
-    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject())).andReturn(publishedSegments.iterator()).once();
+    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject()))
+            .andReturn(CloseableIterators.withEmptyBaggage(publishedSegments.iterator()))
+            .once();
 
     EasyMock.replay(request, responseHolder, responseHandler, metadataView);
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = segmentsTable.scan(
         dataContext,
         Collections.emptyList(),
         new int[]{
             SystemSchema.SEGMENTS_SIGNATURE.indexOf("last_compaction_state"),
-            SystemSchema.SEGMENTS_SIGNATURE.indexOf("segment_id")
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("segment_id"),
+            SystemSchema.SEGMENTS_SIGNATURE.indexOf("binary_version")
         }
     ).toList();
     rows.sort((Object[] row1, Object[] row2) -> ((Comparable) row1[1]).compareTo(row2[1]));
@@ -842,31 +973,35 @@ public class SystemSchemaTest extends CalciteTestBase
     // segments test4, test5 are not published but available (realtime segments)
     // segment test2 is both published and served by a realtime server.
 
-    Assert.assertEquals(8, rows.size());
+    Assertions.assertEquals(8, rows.size());
 
-    Assert.assertNull(null, rows.get(0)[0]);
-    Assert.assertEquals("test1_2010-01-01T00:00:00.000Z_2011-01-01T00:00:00.000Z_version1", rows.get(0)[1]);
+    Assertions.assertNull(rows.get(0)[0]);
+    Assertions.assertEquals("test1_2010-01-01T00:00:00.000Z_2011-01-01T00:00:00.000Z_version1", rows.get(0)[1]);
+    Assertions.assertEquals(9L, rows.get(0)[2]);
 
-    Assert.assertNull(null, rows.get(1)[0]);
-    Assert.assertEquals("test2_2011-01-01T00:00:00.000Z_2012-01-01T00:00:00.000Z_version2", rows.get(1)[1]);
+    Assertions.assertNull(rows.get(1)[0]);
+    Assertions.assertEquals("test2_2011-01-01T00:00:00.000Z_2012-01-01T00:00:00.000Z_version2", rows.get(1)[1]);
 
-    Assert.assertNull(null, rows.get(2)[0]);
-    Assert.assertEquals("test3_2012-01-01T00:00:00.000Z_2013-01-01T00:00:00.000Z_version3_2", rows.get(2)[1]);
+    Assertions.assertNull(rows.get(2)[0]);
+    Assertions.assertEquals("test3_2012-01-01T00:00:00.000Z_2013-01-01T00:00:00.000Z_version3_2", rows.get(2)[1]);
+    Assertions.assertEquals(1L, rows.get(2)[2]);
 
-    Assert.assertNull(null, rows.get(3)[0]);
-    Assert.assertEquals("test4_2014-01-01T00:00:00.000Z_2015-01-01T00:00:00.000Z_version4", rows.get(3)[1]);
+    Assertions.assertNull(rows.get(3)[0]);
+    Assertions.assertEquals("test4_2014-01-01T00:00:00.000Z_2015-01-01T00:00:00.000Z_version4", rows.get(3)[1]);
+    Assertions.assertNull(rows.get(3)[2]);
 
-    Assert.assertNull(null, rows.get(4)[0]);
-    Assert.assertEquals("test5_2015-01-01T00:00:00.000Z_2016-01-01T00:00:00.000Z_version5", rows.get(4)[1]);
+    Assertions.assertNull(rows.get(4)[0]);
+    Assertions.assertEquals("test5_2015-01-01T00:00:00.000Z_2016-01-01T00:00:00.000Z_version5", rows.get(4)[1]);
 
-    Assert.assertEquals(MAPPER.writeValueAsString(expectedCompactionState), rows.get(5)[0]);
-    Assert.assertEquals("wikipedia1_2007-01-01T00:00:00.000Z_2008-01-01T00:00:00.000Z_version1", rows.get(5)[1]);
+    Assertions.assertEquals(MAPPER.writeValueAsString(expectedCompactionState), rows.get(5)[0]);
+    Assertions.assertEquals("wikipedia1_2007-01-01T00:00:00.000Z_2008-01-01T00:00:00.000Z_version1", rows.get(5)[1]);
 
-    Assert.assertEquals(MAPPER.writeValueAsString(expectedCompactionState), rows.get(6)[0]);
-    Assert.assertEquals("wikipedia2_2008-01-01T00:00:00.000Z_2009-01-01T00:00:00.000Z_version2", rows.get(6)[1]);
+    Assertions.assertEquals(MAPPER.writeValueAsString(expectedCompactionState), rows.get(6)[0]);
+    Assertions.assertEquals("wikipedia2_2008-01-01T00:00:00.000Z_2009-01-01T00:00:00.000Z_version2", rows.get(6)[1]);
 
-    Assert.assertNull(null, rows.get(7)[0]);
-    Assert.assertEquals("wikipedia3_2009-01-01T00:00:00.000Z_2010-01-01T00:00:00.000Z_version3", rows.get(7)[1]);
+    Assertions.assertNull(rows.get(7)[0]);
+    Assertions.assertEquals("wikipedia3_2009-01-01T00:00:00.000Z_2010-01-01T00:00:00.000Z_version3", rows.get(7)[1]);
+    Assertions.assertEquals(10L, rows.get(7)[2]);
 
     // Verify value types.
     verifyTypes(
@@ -874,8 +1009,45 @@ public class SystemSchemaTest extends CalciteTestBase
         RowSignature.builder()
                     .add("last_compaction_state", ColumnType.STRING)
                     .add("segment_id", ColumnType.STRING)
+                    .add("binary_version", ColumnType.LONG)
                     .build()
     );
+  }
+
+  @Test
+  public void testSegmentsTableReleasesTheCoordinatorResponseWhenClosedEarly()
+  {
+    final SegmentsTable segmentsTable =
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+    final List<SegmentStatusInCluster> publishedSegments = List.of(
+        new SegmentStatusInCluster(segment1, true, 2, null, false, true),
+        new SegmentStatusInCluster(segment2, false, 0, null, false, true)
+    );
+    final AtomicBoolean closed = new AtomicBoolean(false);
+
+    EasyMock.expect(metadataView.getSegments(EasyMock.anyObject()))
+            .andReturn(CloseableIterators.wrap(publishedSegments.iterator(), () -> closed.set(true)))
+            .once();
+
+    EasyMock.replay(request, responseHolder, responseHandler, metadataView);
+    final Enumerator<Object[]> rows =
+        segmentsTable.scan(createDataContext(), Collections.emptyList(), null).enumerator();
+    Assertions.assertTrue(rows.moveNext());
+    rows.close();
+
+    Assertions.assertTrue(closed.get());
+  }
+
+  @Test
+  public void testSegmentsTableDefersTheCoordinatorFetchUntilRowsAreRead()
+  {
+    final SegmentsTable segmentsTable =
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+
+    EasyMock.replay(request, responseHolder, responseHandler, metadataView);
+    segmentsTable.scan(createDataContext(), Collections.emptyList(), null).enumerator().close();
+
+    EasyMock.verify(metadataView);
   }
 
   @Test
@@ -889,7 +1061,8 @@ public class SystemSchemaTest extends CalciteTestBase
                                                          authMapper,
                                                          overlordClient,
                                                          coordinatorClient,
-                                                         MAPPER
+                                                         MAPPER,
+                                                         createAuthResult(Users.SUPER)
                                                      )
                                                      .createMock();
     EasyMock.replay(serversTable);
@@ -967,7 +1140,7 @@ public class SystemSchemaTest extends CalciteTestBase
         indexerNodeDiscovery
     );
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = serversTable.scan(dataContext).toList();
     rows.sort((Object[] row1, Object[] row2) -> ((Comparable) row1[0]).compareTo(row2[0]));
 
@@ -1270,9 +1443,9 @@ public class SystemSchemaTest extends CalciteTestBase
         availableProcessors,
         totalMemory
     ));
-    Assert.assertEquals(expectedRows.size(), rows.size());
+    Assertions.assertEquals(expectedRows.size(), rows.size());
     for (int i = 0; i < rows.size(); i++) {
-      Assert.assertArrayEquals(expectedRows.get(i), rows.get(i));
+      Assertions.assertArrayEquals(expectedRows.get(i), rows.get(i));
     }
 
     // Verify value types.
@@ -1341,14 +1514,14 @@ public class SystemSchemaTest extends CalciteTestBase
   {
     SystemSchema.ServerSegmentsTable serverSegmentsTable = EasyMock
         .createMockBuilder(SystemSchema.ServerSegmentsTable.class)
-        .withConstructor(serverView, authMapper)
+        .withConstructor(serverView, authMapper, createAuthResult(Users.SUPER))
         .createMock();
     EasyMock.replay(serverSegmentsTable);
     EasyMock.expect(serverView.getDruidServers())
             .andReturn(immutableDruidServers)
             .once();
     EasyMock.replay(serverView);
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
 
     //server_segments table is the join of servers and segments table
     // it will have 5 rows as follows
@@ -1359,27 +1532,27 @@ public class SystemSchemaTest extends CalciteTestBase
     // server2:1234   |  test5_2017-01-01T00:00:00.000Z_2018-01-01T00:00:00.000Z_version5(segment5)
 
     final List<Object[]> rows = serverSegmentsTable.scan(dataContext).toList();
-    Assert.assertEquals(5, rows.size());
+    Assertions.assertEquals(5, rows.size());
 
     Object[] row0 = rows.get(0);
-    Assert.assertEquals("localhost:0000", row0[0]);
-    Assert.assertEquals("test1_2010-01-01T00:00:00.000Z_2011-01-01T00:00:00.000Z_version1", row0[1].toString());
+    Assertions.assertEquals("localhost:0000", row0[0]);
+    Assertions.assertEquals("test1_2010-01-01T00:00:00.000Z_2011-01-01T00:00:00.000Z_version1", row0[1].toString());
 
     Object[] row1 = rows.get(1);
-    Assert.assertEquals("localhost:0000", row1[0]);
-    Assert.assertEquals("test2_2011-01-01T00:00:00.000Z_2012-01-01T00:00:00.000Z_version2", row1[1].toString());
+    Assertions.assertEquals("localhost:0000", row1[0]);
+    Assertions.assertEquals("test2_2011-01-01T00:00:00.000Z_2012-01-01T00:00:00.000Z_version2", row1[1].toString());
 
     Object[] row2 = rows.get(2);
-    Assert.assertEquals("server2:1234", row2[0]);
-    Assert.assertEquals("test3_2012-01-01T00:00:00.000Z_2013-01-01T00:00:00.000Z_version3_2", row2[1].toString());
+    Assertions.assertEquals("server2:1234", row2[0]);
+    Assertions.assertEquals("test3_2012-01-01T00:00:00.000Z_2013-01-01T00:00:00.000Z_version3_2", row2[1].toString());
 
     Object[] row3 = rows.get(3);
-    Assert.assertEquals("server2:1234", row3[0]);
-    Assert.assertEquals("test4_2014-01-01T00:00:00.000Z_2015-01-01T00:00:00.000Z_version4", row3[1].toString());
+    Assertions.assertEquals("server2:1234", row3[0]);
+    Assertions.assertEquals("test4_2014-01-01T00:00:00.000Z_2015-01-01T00:00:00.000Z_version4", row3[1].toString());
 
     Object[] row4 = rows.get(4);
-    Assert.assertEquals("server2:1234", row4[0]);
-    Assert.assertEquals("test5_2015-01-01T00:00:00.000Z_2016-01-01T00:00:00.000Z_version5", row4[1].toString());
+    Assertions.assertEquals("server2:1234", row4[0]);
+    Assertions.assertEquals("test5_2015-01-01T00:00:00.000Z_2016-01-01T00:00:00.000Z_version5", row4[1].toString());
 
     // Verify value types.
     verifyTypes(rows, SystemSchema.SERVER_SEGMENTS_SIGNATURE);
@@ -1389,9 +1562,10 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testTasksTable() throws Exception
   {
 
-    SystemSchema.TasksTable tasksTable = EasyMock.createMockBuilder(SystemSchema.TasksTable.class)
-                                                 .withConstructor(overlordClient, authMapper)
-                                                 .createMock();
+    SystemSchema.TasksTable tasksTable =
+        EasyMock.createMockBuilder(SystemSchema.TasksTable.class)
+                .withConstructor(overlordClient, authMapper, createAuthResult(Users.SUPER))
+                .createMock();
 
     EasyMock.replay(tasksTable);
 
@@ -1438,40 +1612,40 @@ public class SystemSchemaTest extends CalciteTestBase
     );
 
     EasyMock.replay(overlordClient, request, responseHandler);
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = tasksTable.scan(dataContext).toList();
 
     Object[] row0 = rows.get(0);
-    Assert.assertEquals("index_wikipedia_2018-09-20T22:33:44.911Z", row0[0].toString());
-    Assert.assertEquals("group_index_wikipedia_2018-09-20T22:33:44.911Z", row0[1].toString());
-    Assert.assertEquals("index", row0[2].toString());
-    Assert.assertEquals("wikipedia", row0[3].toString());
-    Assert.assertEquals("2018-09-20T22:33:44.922Z", row0[4].toString());
-    Assert.assertEquals("1970-01-01T00:00:00.000Z", row0[5].toString());
-    Assert.assertEquals("FAILED", row0[6].toString());
-    Assert.assertEquals("NONE", row0[7].toString());
-    Assert.assertEquals(-1L, row0[8]);
-    Assert.assertEquals("testHost:1234", row0[9]);
-    Assert.assertEquals("testHost", row0[10]);
-    Assert.assertEquals(1234L, row0[11]);
-    Assert.assertEquals(-1L, row0[12]);
-    Assert.assertEquals(null, row0[13]);
+    Assertions.assertEquals("index_wikipedia_2018-09-20T22:33:44.911Z", row0[0].toString());
+    Assertions.assertEquals("group_index_wikipedia_2018-09-20T22:33:44.911Z", row0[1].toString());
+    Assertions.assertEquals("index", row0[2].toString());
+    Assertions.assertEquals("wikipedia", row0[3].toString());
+    Assertions.assertEquals("2018-09-20T22:33:44.922Z", row0[4].toString());
+    Assertions.assertEquals("1970-01-01T00:00:00.000Z", row0[5].toString());
+    Assertions.assertEquals("FAILED", row0[6].toString());
+    Assertions.assertEquals("NONE", row0[7].toString());
+    Assertions.assertEquals(-1L, row0[8]);
+    Assertions.assertEquals("testHost:1234", row0[9]);
+    Assertions.assertEquals("testHost", row0[10]);
+    Assertions.assertEquals(1234L, row0[11]);
+    Assertions.assertEquals(-1L, row0[12]);
+    Assertions.assertEquals(null, row0[13]);
 
     Object[] row1 = rows.get(1);
-    Assert.assertEquals("index_wikipedia_2018-09-21T18:38:47.773Z", row1[0].toString());
-    Assert.assertEquals("group_index_wikipedia_2018-09-21T18:38:47.773Z", row1[1].toString());
-    Assert.assertEquals("index", row1[2].toString());
-    Assert.assertEquals("wikipedia", row1[3].toString());
-    Assert.assertEquals("2018-09-21T18:38:47.873Z", row1[4].toString());
-    Assert.assertEquals("2018-09-21T18:38:47.910Z", row1[5].toString());
-    Assert.assertEquals("RUNNING", row1[6].toString());
-    Assert.assertEquals("RUNNING", row1[7].toString());
-    Assert.assertEquals(0L, row1[8]);
-    Assert.assertEquals("192.168.1.6:8100", row1[9]);
-    Assert.assertEquals("192.168.1.6", row1[10]);
-    Assert.assertEquals(8100L, row1[11]);
-    Assert.assertEquals(-1L, row1[12]);
-    Assert.assertEquals(null, row1[13]);
+    Assertions.assertEquals("index_wikipedia_2018-09-21T18:38:47.773Z", row1[0].toString());
+    Assertions.assertEquals("group_index_wikipedia_2018-09-21T18:38:47.773Z", row1[1].toString());
+    Assertions.assertEquals("index", row1[2].toString());
+    Assertions.assertEquals("wikipedia", row1[3].toString());
+    Assertions.assertEquals("2018-09-21T18:38:47.873Z", row1[4].toString());
+    Assertions.assertEquals("2018-09-21T18:38:47.910Z", row1[5].toString());
+    Assertions.assertEquals("RUNNING", row1[6].toString());
+    Assertions.assertEquals("RUNNING", row1[7].toString());
+    Assertions.assertEquals(0L, row1[8]);
+    Assertions.assertEquals("192.168.1.6:8100", row1[9]);
+    Assertions.assertEquals("192.168.1.6", row1[10]);
+    Assertions.assertEquals(8100L, row1[11]);
+    Assertions.assertEquals(-1L, row1[12]);
+    Assertions.assertEquals(null, row1[13]);
 
     // Verify value types.
     verifyTypes(rows, SystemSchema.TASKS_SIGNATURE);
@@ -1480,8 +1654,6 @@ public class SystemSchemaTest extends CalciteTestBase
   @Test
   public void testTasksTableAuth()
   {
-    SystemSchema.TasksTable tasksTable = new SystemSchema.TasksTable(overlordClient, authMapper);
-
     String json = "[{\n"
                   + "\t\"id\": \"index_wikipedia_2018-09-20T22:33:44.911Z\",\n"
                   + "\t\"groupId\": \"group_index_wikipedia_2018-09-20T22:33:44.911Z\",\n"
@@ -1527,22 +1699,25 @@ public class SystemSchemaTest extends CalciteTestBase
     EasyMock.replay(overlordClient);
 
     // Verify that no row is returned for Datasource Write user
-    List<Object[]> rows = tasksTable
-        .scan(createDataContext(Users.DATASOURCE_WRITE))
-        .toList();
-    Assert.assertTrue(rows.isEmpty());
+    List<Object[]> rows =
+        new SystemSchema.TasksTable(overlordClient, authMapper, createAuthResult(Users.DATASOURCE_WRITE))
+            .scan(createDataContext())
+            .toList();
+    Assertions.assertTrue(rows.isEmpty());
 
     // Verify that 2 rows are returned for Datasource Read user
-    rows = tasksTable
-        .scan(createDataContext(Users.DATASOURCE_READ))
-        .toList();
-    Assert.assertEquals(2, rows.size());
+    rows =
+        new SystemSchema.TasksTable(overlordClient, authMapper, createAuthResult(Users.DATASOURCE_READ))
+            .scan(createDataContext())
+            .toList();
+    Assertions.assertEquals(2, rows.size());
 
     // Verify that 2 rows are returned for Super user
-    rows = tasksTable
-        .scan(createDataContext(Users.SUPER))
-        .toList();
-    Assert.assertEquals(2, rows.size());
+    rows =
+        new SystemSchema.TasksTable(overlordClient, authMapper, createAuthResult(Users.SUPER))
+            .scan(createDataContext())
+            .toList();
+    Assertions.assertEquals(2, rows.size());
   }
 
   @Test
@@ -1550,7 +1725,7 @@ public class SystemSchemaTest extends CalciteTestBase
   {
     SystemSchema.SupervisorsTable supervisorTable =
         EasyMock.createMockBuilder(SystemSchema.SupervisorsTable.class)
-                .withConstructor(overlordClient, authMapper)
+                .withConstructor(overlordClient, authMapper, createAuthResult(Users.SUPER))
                 .createMock();
     EasyMock.replay(supervisorTable);
 
@@ -1576,19 +1751,19 @@ public class SystemSchemaTest extends CalciteTestBase
     );
 
     EasyMock.replay(overlordClient);
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = supervisorTable.scan(dataContext).toList();
 
     Object[] row0 = rows.get(0);
-    Assert.assertEquals("wikipedia_supervisor", row0[0].toString());
-    Assert.assertEquals("wikipedia", row0[1].toString());
-    Assert.assertEquals("UNHEALTHY_SUPERVISOR", row0[2].toString());
-    Assert.assertEquals("UNABLE_TO_CONNECT_TO_STREAM", row0[3].toString());
-    Assert.assertEquals(0L, row0[4]);
-    Assert.assertEquals("kafka", row0[5].toString());
-    Assert.assertEquals("wikipedia", row0[6].toString());
-    Assert.assertEquals(0L, row0[7]);
-    Assert.assertEquals(
+    Assertions.assertEquals("wikipedia_supervisor", row0[0].toString());
+    Assertions.assertEquals("wikipedia", row0[1].toString());
+    Assertions.assertEquals("UNHEALTHY_SUPERVISOR", row0[2].toString());
+    Assertions.assertEquals("UNABLE_TO_CONNECT_TO_STREAM", row0[3].toString());
+    Assertions.assertEquals(0L, row0[4]);
+    Assertions.assertEquals("kafka", row0[5].toString());
+    Assertions.assertEquals("wikipedia", row0[6].toString());
+    Assertions.assertEquals(0L, row0[7]);
+    Assertions.assertEquals(
         "{\"type\":\"kafka\",\"dataSchema\":{\"dataSource\":\"wikipedia\"},\"context\":null,\"suspended\":false}",
         row0[8].toString()
     );
@@ -1600,9 +1775,6 @@ public class SystemSchemaTest extends CalciteTestBase
   @Test
   public void testSupervisorTableAuth()
   {
-    SystemSchema.SupervisorsTable supervisorTable =
-        new SystemSchema.SupervisorsTable(overlordClient, createAuthMapper());
-
     String json = "[{\n"
                   + "\t\"id\": \"wikipedia_supervisor\",\n"
                   + "\t\"dataSource\": \"wikipedia\",\n"
@@ -1627,22 +1799,25 @@ public class SystemSchemaTest extends CalciteTestBase
     EasyMock.replay(overlordClient);
 
     // Verify that no row is returned for Datasource Write user
-    List<Object[]> rows = supervisorTable
-        .scan(createDataContext(Users.DATASOURCE_WRITE))
-        .toList();
-    Assert.assertTrue(rows.isEmpty());
+    List<Object[]> rows =
+        new SystemSchema.SupervisorsTable(overlordClient, authMapper, createAuthResult(Users.DATASOURCE_WRITE))
+            .scan(createDataContext())
+            .toList();
+    Assertions.assertTrue(rows.isEmpty());
 
-    // Verify that 1 row is returned for Datasource Write user
-    rows = supervisorTable
-        .scan(createDataContext(Users.DATASOURCE_READ))
-        .toList();
-    Assert.assertEquals(1, rows.size());
+    // Verify that 1 row is returned for Datasource Read user
+    rows =
+        new SystemSchema.SupervisorsTable(overlordClient, authMapper, createAuthResult(Users.DATASOURCE_READ))
+            .scan(createDataContext())
+            .toList();
+    Assertions.assertEquals(1, rows.size());
 
     // Verify that 1 row is returned for Super user
-    rows = supervisorTable
-        .scan(createDataContext(Users.SUPER))
-        .toList();
-    Assert.assertEquals(1, rows.size());
+    rows =
+        new SystemSchema.SupervisorsTable(overlordClient, authMapper, createAuthResult(Users.SUPER))
+            .scan(createDataContext())
+            .toList();
+    Assertions.assertEquals(1, rows.size());
 
     // TODO: If needed, verify the first row here
 
@@ -1653,9 +1828,16 @@ public class SystemSchemaTest extends CalciteTestBase
   @Test
   public void testPropertiesTable()
   {
-    SystemServerPropertiesTable propertiesTable = EasyMock.createMockBuilder(SystemServerPropertiesTable.class)
-                                                          .withConstructor(druidNodeDiscoveryProvider, authMapper, httpClient, MAPPER)
-                                                          .createMock();
+    SystemServerPropertiesTable propertiesTable =
+        EasyMock.createMockBuilder(SystemServerPropertiesTable.class)
+                .withConstructor(
+                    druidNodeDiscoveryProvider,
+                    authMapper,
+                    httpClient,
+                    MAPPER,
+                    createAuthResult(Users.SUPER)
+                )
+                .createMock();
 
     EasyMock.replay(propertiesTable);
 
@@ -1747,13 +1929,13 @@ public class SystemSchemaTest extends CalciteTestBase
 
     EasyMock.replay(druidNodeDiscoveryProvider, responseHandler, httpClient);
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = propertiesTable.scan(dataContext, Collections.emptyList(), null).toList();
     expectedRows.sort((Object[] row1, Object[] row2) -> ((Comparable) row1[0]).compareTo(row2[0]));
     rows.sort((Object[] row1, Object[] row2) -> ((Comparable) row1[0]).compareTo(row2[0]));
-    Assert.assertEquals(expectedRows.size(), rows.size());
+    Assertions.assertEquals(expectedRows.size(), rows.size());
     for (int i = 0; i < expectedRows.size(); i++) {
-      Assert.assertArrayEquals(expectedRows.get(i), rows.get(i));
+      Assertions.assertArrayEquals(expectedRows.get(i), rows.get(i));
     }
 
   }
@@ -1765,7 +1947,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator);
@@ -1780,24 +1963,24 @@ public class SystemSchemaTest extends CalciteTestBase
 
     EasyMock.replay(druidNodeDiscoveryProvider, httpClient);
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = propertiesTable.scan(dataContext, Collections.emptyList(), null).toList();
 
     // Should return 1 row even though properties fetch failed
-    Assert.assertEquals(1, rows.size());
+    Assertions.assertEquals(1, rows.size());
 
     // Verify server info is present
-    Assert.assertEquals(coordinator.getDruidNode().getHostAndPortToUse(), rows.get(0)[0]);
-    Assert.assertEquals(coordinator.getDruidNode().getServiceName(), rows.get(0)[1]);
+    Assertions.assertEquals(coordinator.getDruidNode().getHostAndPortToUse(), rows.get(0)[0]);
+    Assertions.assertEquals(coordinator.getDruidNode().getServiceName(), rows.get(0)[1]);
 
     // Property and value should be null
-    Assert.assertNull(rows.get(0)[3]);
-    Assert.assertNull(rows.get(0)[4]);
+    Assertions.assertNull(rows.get(0)[3]);
+    Assertions.assertNull(rows.get(0)[4]);
 
     // Error column (index 5) should contain error message
-    Assert.assertNotNull(rows.get(0)[5]);
+    Assertions.assertNotNull(rows.get(0)[5]);
     String error = (String) rows.get(0)[5];
-    Assert.assertTrue("Error should mention connection refused", error.contains("Connection refused"));
+    Assertions.assertTrue(error.contains("Connection refused"), "Error should mention connection refused");
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -1809,7 +1992,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator);
@@ -1828,15 +2012,15 @@ public class SystemSchemaTest extends CalciteTestBase
 
     EasyMock.replay(druidNodeDiscoveryProvider, httpClient);
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = propertiesTable.scan(dataContext, Collections.emptyList(), null).toList();
 
-    Assert.assertEquals(1, rows.size());
+    Assertions.assertEquals(1, rows.size());
 
     // Error column should contain HTTP status
-    Assert.assertNotNull(rows.get(0)[5]);
+    Assertions.assertNotNull(rows.get(0)[5]);
     String error = (String) rows.get(0)[5];
-    Assert.assertTrue("Error should mention HTTP 503", error.contains("503"));
+    Assertions.assertTrue(error.contains("503"), "Error should mention HTTP 503");
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -1848,7 +2032,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator, coordinator2);
@@ -1874,13 +2059,13 @@ public class SystemSchemaTest extends CalciteTestBase
         rexBuilder.makeLiteral("localhost:8081")
     );
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = propertiesTable.scan(dataContext, ImmutableList.of(serverEquality), null).toList();
 
-    Assert.assertEquals(1, rows.size());
-    Assert.assertEquals("localhost:8081", rows.get(0)[0]);
-    Assert.assertEquals("druid.key", rows.get(0)[3]);
-    Assert.assertEquals("val", rows.get(0)[4]);
+    Assertions.assertEquals(1, rows.size());
+    Assertions.assertEquals("localhost:8081", rows.get(0)[0]);
+    Assertions.assertEquals("druid.key", rows.get(0)[3]);
+    Assertions.assertEquals("val", rows.get(0)[4]);
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -1892,7 +2077,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator, coordinator2);
@@ -1917,10 +2103,10 @@ public class SystemSchemaTest extends CalciteTestBase
     );
 
     final List<Object[]> rows =
-        propertiesTable.scan(createDataContext(Users.SUPER), ImmutableList.of(serverIn), null).toList();
+        propertiesTable.scan(createDataContext(), ImmutableList.of(serverIn), null).toList();
 
-    Assert.assertEquals(1, rows.size());
-    Assert.assertEquals("localhost:8081", rows.get(0)[0]);
+    Assertions.assertEquals(1, rows.size());
+    Assertions.assertEquals("localhost:8081", rows.get(0)[0]);
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -1932,7 +2118,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator, coordinator2);
@@ -1970,9 +2157,9 @@ public class SystemSchemaTest extends CalciteTestBase
         rexBuilder.makeLiteral("s1")
     );
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     List<Object[]> rows = propertiesTable.scan(dataContext, ImmutableList.of(serviceNameEquality), null).toList();
-    Assert.assertEquals(2, rows.size());
+    Assertions.assertEquals(2, rows.size());
 
     // Non-matching server filter returns 0 rows with no HTTP calls
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
@@ -1986,9 +2173,9 @@ public class SystemSchemaTest extends CalciteTestBase
         rexBuilder.makeLiteral("nonexistent:9999")
     );
 
-    dataContext = createDataContext(Users.SUPER);
+    dataContext = createDataContext();
     rows = propertiesTable.scan(dataContext, ImmutableList.of(nonMatchingFilter), null).toList();
-    Assert.assertEquals(0, rows.size());
+    Assertions.assertEquals(0, rows.size());
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -2000,7 +2187,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     final RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
@@ -2020,7 +2208,7 @@ public class SystemSchemaTest extends CalciteTestBase
         rexBuilder.makeInputRef(rowType.getFieldList().get(SERVER_INDEX).getType(), SERVER_INDEX),
         rexBuilder.makeLiteral("some-server:1234")
     );
-    Assert.assertEquals(2, propertiesTable.scan(createDataContext(Users.SUPER), ImmutableList.of(notEquals), null).toList().size());
+    Assertions.assertEquals(2, propertiesTable.scan(createDataContext(), ImmutableList.of(notEquals), null).toList().size());
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
 
     // 2) Non-RexCall filter (bare RexInputRef) is ignored
@@ -2034,7 +2222,7 @@ public class SystemSchemaTest extends CalciteTestBase
     EasyMock.replay(druidNodeDiscoveryProvider, httpClient);
 
     final RexNode inputRef = rexBuilder.makeInputRef(rowType.getFieldList().get(SERVER_INDEX).getType(), SERVER_INDEX);
-    Assert.assertEquals(2, propertiesTable.scan(createDataContext(Users.SUPER), ImmutableList.of(inputRef), null).toList().size());
+    Assertions.assertEquals(2, propertiesTable.scan(createDataContext(), ImmutableList.of(inputRef), null).toList().size());
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
 
     // 3) Equality on non-pushed column (property) is ignored
@@ -2052,7 +2240,7 @@ public class SystemSchemaTest extends CalciteTestBase
         rexBuilder.makeInputRef(rowType.getFieldList().get(PROPERTY_INDEX).getType(), PROPERTY_INDEX),
         rexBuilder.makeLiteral("druid.key")
     );
-    Assert.assertEquals(2, propertiesTable.scan(createDataContext(Users.SUPER), ImmutableList.of(propertyEquality), null).toList().size());
+    Assertions.assertEquals(2, propertiesTable.scan(createDataContext(), ImmutableList.of(propertyEquality), null).toList().size());
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
 
     // 4) Reversed equality ('localhost:8081' = server) is correctly extracted
@@ -2070,9 +2258,9 @@ public class SystemSchemaTest extends CalciteTestBase
         rexBuilder.makeLiteral("localhost:8081"),
         rexBuilder.makeInputRef(rowType.getFieldList().get(SERVER_INDEX).getType(), SERVER_INDEX)
     );
-    List<Object[]> rows = propertiesTable.scan(createDataContext(Users.SUPER), ImmutableList.of(reversedEquality), null).toList();
-    Assert.assertEquals(2, rows.size());
-    Assert.assertEquals("localhost:8081", rows.get(0)[0]);
+    List<Object[]> rows = propertiesTable.scan(createDataContext(), ImmutableList.of(reversedEquality), null).toList();
+    Assertions.assertEquals(2, rows.size());
+    Assertions.assertEquals("localhost:8081", rows.get(0)[0]);
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
 
@@ -2083,7 +2271,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     // Same host:port under two roles
@@ -2119,14 +2308,14 @@ public class SystemSchemaTest extends CalciteTestBase
 
     EasyMock.replay(druidNodeDiscoveryProvider, httpClient);
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
 
     // Multi-role: only 1 HTTP call, node_roles contains both
     final List<Object[]> fullRows = propertiesTable.scan(dataContext, Collections.emptyList(), null).toList();
-    Assert.assertEquals(1, fullRows.size());
+    Assertions.assertEquals(1, fullRows.size());
     String nodeRoles = (String) fullRows.get(0)[2];
-    Assert.assertTrue(nodeRoles.contains("coordinator"));
-    Assert.assertTrue(nodeRoles.contains("overlord"));
+    Assertions.assertTrue(nodeRoles.contains("coordinator"));
+    Assertions.assertTrue(nodeRoles.contains("overlord"));
 
     // Projection: project only server (0) and property (3)
     EasyMock.reset(druidNodeDiscoveryProvider, httpClient);
@@ -2142,10 +2331,10 @@ public class SystemSchemaTest extends CalciteTestBase
 
     final int[] projects = new int[]{0, 3};
     final List<Object[]> projectedRows = propertiesTable.scan(dataContext, Collections.emptyList(), projects).toList();
-    Assert.assertEquals(1, projectedRows.size());
-    Assert.assertEquals(2, projectedRows.get(0).length);
-    Assert.assertEquals("localhost:8081", projectedRows.get(0)[0]);
-    Assert.assertEquals("druid.port", projectedRows.get(0)[1]);
+    Assertions.assertEquals(1, projectedRows.size());
+    Assertions.assertEquals(2, projectedRows.get(0).length);
+    Assertions.assertEquals("localhost:8081", projectedRows.get(0)[0]);
+    Assertions.assertEquals("druid.port", projectedRows.get(0)[1]);
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -2157,7 +2346,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator);
@@ -2170,14 +2360,14 @@ public class SystemSchemaTest extends CalciteTestBase
 
     EasyMock.replay(druidNodeDiscoveryProvider, httpClient);
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     Thread.currentThread().interrupt();
-    RuntimeException ex = Assert.assertThrows(
+    RuntimeException ex = Assertions.assertThrows(
         RuntimeException.class,
         () -> propertiesTable.scan(dataContext, Collections.emptyList(), null).toList()
     );
-    Assert.assertTrue(ex.getMessage().contains("Interrupted"));
-    Assert.assertTrue(Thread.currentThread().isInterrupted());
+    Assertions.assertTrue(ex.getMessage().contains("Interrupted"));
+    Assertions.assertTrue(Thread.currentThread().isInterrupted());
     Thread.interrupted();
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
@@ -2190,7 +2380,8 @@ public class SystemSchemaTest extends CalciteTestBase
         druidNodeDiscoveryProvider,
         authMapper,
         httpClient,
-        MAPPER
+        MAPPER,
+        createAuthResult(Users.SUPER)
     );
 
     mockAllNodeRolesWithCoordinator(coordinator);
@@ -2202,11 +2393,11 @@ public class SystemSchemaTest extends CalciteTestBase
 
     EasyMock.replay(druidNodeDiscoveryProvider, httpClient);
 
-    DataContext dataContext = createDataContext(Users.SUPER);
+    DataContext dataContext = createDataContext();
     final List<Object[]> rows = propertiesTable.scan(dataContext, Collections.emptyList(), null).toList();
 
-    Assert.assertEquals(1, rows.size());
-    Assert.assertEquals("RuntimeException", rows.get(0)[5]);
+    Assertions.assertEquals(1, rows.size());
+    Assertions.assertEquals("RuntimeException", rows.get(0)[5]);
 
     EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
   }
@@ -2229,24 +2420,24 @@ public class SystemSchemaTest extends CalciteTestBase
     EasyMock.replay(mockEngine);
 
     final SqlEngineRegistry registry = new SqlEngineRegistry(ImmutableSet.of(mockEngine));
-    final QueriesTable queriesTable = new QueriesTable(() -> registry, MAPPER, authMapper);
+    final QueriesTable queriesTable =
+        new QueriesTable(() -> registry, MAPPER, authMapper, createAuthResult(Users.SUPER));
 
-    final DataContext dataContext = createDataContext(Users.SUPER);
-    final List<Object[]> rows = queriesTable.scan(dataContext, Collections.emptyList(), null).toList();
+    final List<Object[]> rows = queriesTable.scan(createDataContext(), Collections.emptyList(), null).toList();
 
-    Assert.assertEquals(2, rows.size());
+    Assertions.assertEquals(2, rows.size());
 
     // Verify first row
-    Assert.assertEquals("query-1", rows.get(0)[0]);
-    Assert.assertEquals("native", rows.get(0)[1]);
-    Assert.assertEquals("RUNNING", rows.get(0)[2]);
-    Assert.assertNotNull(rows.get(0)[3]); // info should be serialized JSON
+    Assertions.assertEquals("query-1", rows.get(0)[0]);
+    Assertions.assertEquals("native", rows.get(0)[1]);
+    Assertions.assertEquals("RUNNING", rows.get(0)[2]);
+    Assertions.assertNotNull(rows.get(0)[3]); // info should be serialized JSON
 
     // Verify second row
-    Assert.assertEquals("query-2", rows.get(1)[0]);
-    Assert.assertEquals("native", rows.get(1)[1]);
-    Assert.assertEquals("COMPLETED", rows.get(1)[2]);
-    Assert.assertNotNull(rows.get(1)[3]); // info should be serialized JSON
+    Assertions.assertEquals("query-2", rows.get(1)[0]);
+    Assertions.assertEquals("native", rows.get(1)[1]);
+    Assertions.assertEquals("COMPLETED", rows.get(1)[2]);
+    Assertions.assertNotNull(rows.get(1)[3]); // info should be serialized JSON
 
     // Verify value types
     verifyTypes(rows, SystemSchema.QUERIES_SIGNATURE);
@@ -2255,10 +2446,13 @@ public class SystemSchemaTest extends CalciteTestBase
   }
 
   @Test
-  public void testSupervisorTableAuthOnDataSourceName() throws JsonProcessingException
+  public void testSupervisorTableAuthOnDataSourceName()
   {
-    SystemSchema.SupervisorsTable supervisorTable =
-        new SystemSchema.SupervisorsTable(overlordClient, createAuthMapper());
+    SystemSchema.SupervisorsTable supervisorTable = new SystemSchema.SupervisorsTable(
+        overlordClient,
+        createAuthMapper(),
+        createAuthResult(Users.ONLY_DATASOURCE_ALL_ACCESS)
+    );
 
     // Verify that 1 row is returned for datasource name DATASOURCE_ALL_ACCESS
     String datasourceAllAccessSupervisor =
@@ -2283,9 +2477,9 @@ public class SystemSchemaTest extends CalciteTestBase
     ).times(1);
     EasyMock.replay(overlordClient);
     List<Object[]> rows = supervisorTable
-        .scan(createDataContext(Users.ONLY_DATASOURCE_ALL_ACCESS))
+        .scan(createDataContext())
         .toList();
-    Assert.assertEquals(1, rows.size());
+    Assertions.assertEquals(1, rows.size());
     EasyMock.verify(overlordClient);
     EasyMock.reset(overlordClient);
 
@@ -2312,9 +2506,9 @@ public class SystemSchemaTest extends CalciteTestBase
     ).times(1);
     EasyMock.replay(overlordClient);
     rows = supervisorTable
-        .scan(createDataContext(Users.ONLY_DATASOURCE_ALL_ACCESS))
+        .scan(createDataContext())
         .toList();
-    Assert.assertTrue(rows.isEmpty());
+    Assertions.assertTrue(rows.isEmpty());
     EasyMock.verify(overlordClient);
     EasyMock.reset(overlordClient);
 
@@ -2341,9 +2535,9 @@ public class SystemSchemaTest extends CalciteTestBase
     ).times(1);
     EasyMock.replay(overlordClient);
     rows = supervisorTable
-        .scan(createDataContext(Users.ONLY_DATASOURCE_ALL_ACCESS))
+        .scan(createDataContext())
         .toList();
-    Assert.assertTrue(rows.isEmpty());
+    Assertions.assertTrue(rows.isEmpty());
     EasyMock.verify(overlordClient);
     EasyMock.reset(overlordClient);
   }
@@ -2400,7 +2594,7 @@ public class SystemSchemaTest extends CalciteTestBase
   /**
    * Creates a DataContext for the given username.
    */
-  private DataContext createDataContext(String username)
+  private DataContext createDataContext()
   {
     return new DataContext()
     {
@@ -2423,11 +2617,9 @@ public class SystemSchemaTest extends CalciteTestBase
       }
 
       @Override
-      public Object get(String authorizerName)
+      public Object get(String name)
       {
-        return CalciteTests.TEST_SUPERUSER_NAME.equals(username)
-               ? CalciteTests.SUPER_USER_AUTH_RESULT
-               : new AuthenticationResult(username, authorizerName, null, null);
+        throw NotYetImplemented.ex(null, "Not expected to be called");
       }
     };
   }
@@ -2460,12 +2652,19 @@ public class SystemSchemaTest extends CalciteTestBase
     };
   }
 
+  private AuthenticationResult createAuthResult(final String username)
+  {
+    return CalciteTests.TEST_SUPERUSER_NAME.equals(username)
+           ? CalciteTests.SUPER_USER_AUTH_RESULT
+           : new AuthenticationResult(username, "testAuthorizer", null, null);
+  }
+
   private static void verifyTypes(final List<Object[]> rows, final RowSignature signature)
   {
     final RelDataType rowType = RowSignatures.toRelDataType(signature, new JavaTypeFactoryImpl());
 
     for (Object[] row : rows) {
-      Assert.assertEquals(row.length, signature.size());
+      Assertions.assertEquals(row.length, signature.size());
 
       for (int i = 0; i < row.length; i++) {
         final Class<?> expectedClass;
@@ -2494,24 +2693,24 @@ public class SystemSchemaTest extends CalciteTestBase
         }
 
         if (nullable) {
-          Assert.assertTrue(
+          Assertions.assertTrue(
+              row[i] == null || expectedClass.isAssignableFrom(row[i].getClass()),
               StringUtils.format(
                   "Column[%s] is a [%s] or null (was %s)",
                   signature.getColumnName(i),
                   expectedClass.getName(),
                   row[i] == null ? null : row[i].getClass().getName()
-              ),
-              row[i] == null || expectedClass.isAssignableFrom(row[i].getClass())
+              )
           );
         } else {
-          Assert.assertTrue(
+          Assertions.assertTrue(
+              row[i] != null && expectedClass.isAssignableFrom(row[i].getClass()),
               StringUtils.format(
                   "Column[%s] is a [%s] (was %s)",
                   signature.getColumnName(i),
                   expectedClass.getName(),
                   row[i] == null ? null : row[i].getClass().getName()
-              ),
-              row[i] != null && expectedClass.isAssignableFrom(row[i].getClass())
+              )
           );
         }
       }

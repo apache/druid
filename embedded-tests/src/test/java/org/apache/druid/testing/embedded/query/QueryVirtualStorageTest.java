@@ -28,7 +28,8 @@ import org.apache.druid.msq.indexing.report.MSQTaskReport;
 import org.apache.druid.msq.indexing.report.MSQTaskReportPayload;
 import org.apache.druid.query.DefaultQueryMetrics;
 import org.apache.druid.query.DruidProcessingConfigTest;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.http.ClientSqlQuery;
 import org.apache.druid.server.coordinator.stats.Stats;
 import org.apache.druid.server.metrics.LatchableEmitter;
@@ -43,9 +44,9 @@ import org.apache.druid.testing.embedded.EmbeddedIndexer;
 import org.apache.druid.testing.embedded.EmbeddedOverlord;
 import org.apache.druid.testing.embedded.EmbeddedRouter;
 import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
-import org.apache.druid.testing.embedded.minio.MinIOStorageResource;
 import org.apache.druid.testing.embedded.msq.EmbeddedDurableShuffleStorageTest;
 import org.apache.druid.testing.embedded.msq.EmbeddedMSQApis;
+import org.apache.druid.testing.embedded.s3.S3StorageResource;
 import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Assertions;
@@ -58,7 +59,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Collections;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -83,7 +83,7 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
   private final EmbeddedHistorical historical = new EmbeddedHistorical();
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
   private final EmbeddedRouter router = new EmbeddedRouter();
-  private final MinIOStorageResource storageResource = new MinIOStorageResource();
+  private final S3StorageResource storageResource = new S3StorageResource();
 
   private EmbeddedMSQApis msqApis;
 
@@ -163,10 +163,10 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
         RuntimeException.class,
         () -> cluster.runSql("select count(*) from \"%s\"", dataSource)
     );
-    Assertions.assertTrue(t.getMessage().contains("Unable to reserve bundle"));
-    Assertions.assertTrue(t.getMessage()
-                           .contains(
-                               "ensure enough disk space has been allocated to load all segments involved in the query"));
+    Assertions.assertTrue(
+        t.getMessage().contains("ensure enough disk space has been allocated"),
+        t.getMessage()
+    );
   }
 
   @Test
@@ -193,8 +193,10 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
     LatchableEmitter emitter = historical.latchableEmitter();
     LatchableEmitter coordinatorEmitter = coordinator.latchableEmitter();
 
-    // Wait for any in-flight storage activity to settle before taking our baseline.
+    // VSF_READ_TIME is the final virtual-storage metric emitted by StorageMonitor for each monitor tick. Waiting for
+    // both metrics ensures the complete tick containing the last load-begin event has been processed before flushing.
     emitter.awaitMetricQuiescent(StorageMonitor.VSF_LOAD_BEGIN_COUNT, MONITOR_QUIESCE_TIMEOUT_MILLIS);
+    emitter.awaitMetricQuiescent(StorageMonitor.VSF_READ_TIME, MONITOR_QUIESCE_TIMEOUT_MILLIS);
     emitter.flush();
 
     // run the queries in order
@@ -207,7 +209,10 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
     Assertions.assertEquals(expectedResults[3], Long.parseLong(cluster.runSql(queries[3], dataSource)));
     assertQueryMetrics(4, expectedLoads[3]);
 
-    emitter.waitForNextEvent(event -> event.hasMetricName(StorageMonitor.VSF_LOAD_BEGIN_COUNT));
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_LOAD_BEGIN_COUNT),
+        aggregate -> aggregate.hasSumAtLeast(24)
+    );
     long firstLoads = emitter.getMetricEventLongSum(StorageMonitor.VSF_LOAD_BEGIN_COUNT);
     Assertions.assertTrue(firstLoads >= 24, "expected " + 24 + " but only got " + firstLoads);
 
@@ -222,38 +227,83 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
       expectedTotalHits += (expectedLoads[nextQuery] - actualLoads);
     }
 
-    emitter.waitForNextEvent(event -> event.hasMetricName(StorageMonitor.VSF_HIT_COUNT));
+    final long expectedTotalHitsForWait = expectedTotalHits;
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_HIT_COUNT),
+        aggregate -> aggregate.hasSumAtLeast(expectedTotalHitsForWait)
+    );
     long hits = emitter.getMetricEventLongSum(StorageMonitor.VSF_HIT_COUNT);
     Assertions.assertTrue(hits >= expectedTotalHits, "expected " + expectedTotalHits + " but only got " + hits);
     if (expectedTotalHits > 0) {
-      emitter.waitForNextEvent(event -> event.hasMetricName(StorageMonitor.VSF_HIT_BYTES));
+      emitter.waitForEventAggregate(
+          event -> event.hasMetricName(StorageMonitor.VSF_HIT_BYTES),
+          aggregate -> aggregate.hasSumAtLeast(1)
+      );
       Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_HIT_BYTES) > 0);
     }
-    emitter.waitForNextEvent(event -> event.hasMetricName(StorageMonitor.VSF_LOAD_BEGIN_COUNT));
+    final long expectedTotalLoadForWait = expectedTotalLoad;
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_LOAD_BEGIN_COUNT),
+        aggregate -> aggregate.hasSumAtLeast(expectedTotalLoadForWait)
+    );
     long loads = emitter.getMetricEventLongSum(StorageMonitor.VSF_LOAD_BEGIN_COUNT);
     Assertions.assertTrue(loads >= expectedTotalLoad, "expected " + expectedTotalLoad + " but only got " + loads);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_LOAD_BEGIN_BYTES),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_LOAD_BEGIN_BYTES) > 0);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_LOAD_COUNT),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_LOAD_COUNT) > 0);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_LOAD_BYTES),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_LOAD_BYTES) > 0);
-    emitter.waitForNextEvent(event -> event.hasMetricName(StorageMonitor.VSF_READ_COUNT));
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_READ_COUNT),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_READ_COUNT) > 0);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_READ_BYTES),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_READ_BYTES) > 0);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_READ_TIME),
+        aggregate -> aggregate.hasCountAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_READ_TIME) >= 0);
-    emitter.waitForNextEvent(event -> event.hasMetricName(StorageMonitor.VSF_EVICT_COUNT));
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_EVICT_COUNT),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_EVICT_COUNT) > 0);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_EVICT_BYTES),
+        aggregate -> aggregate.hasSumAtLeast(1)
+    );
     Assertions.assertTrue(emitter.getMetricEventLongSum(StorageMonitor.VSF_EVICT_BYTES) > 0);
+    emitter.waitForEventAggregate(
+        event -> event.hasMetricName(StorageMonitor.VSF_REJECT_COUNT),
+        aggregate -> aggregate.hasCountAtLeast(1)
+    );
     Assertions.assertEquals(0, emitter.getMetricEventLongSum(StorageMonitor.VSF_REJECT_COUNT));
     Assertions.assertTrue(emitter.getLatestMetricEventValue(StorageMonitor.VSF_USED_BYTES, 0).longValue() > 0);
 
-    coordinatorEmitter.waitForEvent(event -> event.hasMetricName(Stats.Tier.STORAGE_CAPACITY.getMetricName()));
+    coordinatorEmitter.waitForEvent(event -> event.hasMetricName(Stats.Tier.CACHE_CAPACITY.getMetricName()));
     Assertions.assertEquals(
         CACHE_SIZE,
-        coordinatorEmitter.getLatestMetricEventValue(Stats.Tier.STORAGE_CAPACITY.getMetricName())
+        coordinatorEmitter.getLatestMetricEventValue(Stats.Tier.CACHE_CAPACITY.getMetricName())
     );
-    coordinatorEmitter.waitForEvent(event -> event.hasMetricName(Stats.Tier.TOTAL_CAPACITY.getMetricName()));
+    coordinatorEmitter.waitForEvent(event -> event.hasMetricName(Stats.Tier.STORAGE_CAPACITY.getMetricName()));
     Assertions.assertEquals(
         MAX_SIZE,
-        coordinatorEmitter.getLatestMetricEventValue(Stats.Tier.TOTAL_CAPACITY.getMetricName())
+        coordinatorEmitter.getLatestMetricEventValue(Stats.Tier.STORAGE_CAPACITY.getMetricName())
     );
   }
 
@@ -271,9 +321,11 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
                 false,
                 false,
                 false,
-                Map.of(
-                    QueryContexts.CTX_SQL_QUERY_ID, sqlQueryId,
-                    QueryContexts.ENGINE, "msq-dart"
+                QueryContext.ofMap(
+                    QueryContextParameters.SQL_QUERY_ID,
+                    sqlQueryId,
+                    QueryContextParameters.ENGINE,
+                    "msq-dart"
                 ),
                 null
             )

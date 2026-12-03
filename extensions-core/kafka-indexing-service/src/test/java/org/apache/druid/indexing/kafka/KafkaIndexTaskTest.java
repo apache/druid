@@ -35,10 +35,13 @@ import com.google.common.util.concurrent.AsyncFunction;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
+import com.google.inject.Guice;
 import com.google.inject.Injector;
+import com.google.inject.Scopes;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.apache.commons.io.FileUtils;
 import org.apache.druid.cli.CliPeon;
-import org.apache.druid.cli.CliPeonTest;
 import org.apache.druid.cli.PeonLoadSpecHolder;
 import org.apache.druid.cli.PeonTaskHolder;
 import org.apache.druid.data.input.InputEntity;
@@ -59,6 +62,8 @@ import org.apache.druid.data.input.kafkainput.KafkaInputFormat;
 import org.apache.druid.data.input.kafkainput.KafkaStringHeaderFormat;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.guice.GuiceInjectors;
+import org.apache.druid.guice.LazySingleton;
+import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.indexer.IngestionState;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -81,6 +86,7 @@ import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskTestBase;
 import org.apache.druid.indexing.seekablestream.SeekableStreamStartSequenceNumbers;
 import org.apache.druid.indexing.seekablestream.SettableByteEntity;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisor;
+import org.apache.druid.jackson.JacksonModule;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
@@ -93,6 +99,7 @@ import org.apache.druid.java.util.emitter.core.Event;
 import org.apache.druid.java.util.emitter.core.EventMap;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.java.util.metrics.StubServiceEmitterModule;
 import org.apache.druid.java.util.metrics.TaskHolder;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
@@ -132,8 +139,12 @@ import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.admin.RecordsToDelete;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Header;
 import org.joda.time.Duration;
 import org.joda.time.Period;
@@ -144,13 +155,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -173,9 +184,6 @@ import java.util.stream.Stream;
 @MethodSource("constructorFeeder")
 public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
 {
-  @TempDir
-  public File temporaryFolder;
-
   private static final long POLL_RETRY_MS = 100;
   private static final Iterable<Header> SAMPLE_HEADERS = ImmutableList.of(new Header()
   {
@@ -195,7 +203,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
       new KafkaStringHeaderFormat(null),
       INPUT_FORMAT,
       INPUT_FORMAT,
-      "kafka.testheader.", "kafka.key", "kafka.timestamp", "kafka.topic", "kafka.partition", "kafka.offset"
+      "kafka.testheader.", "kafka.key", "kafka.timestamp", "kafka.topic", "kafka.partition", "kafka.offset",
+      null
   );
 
   private static EmbeddedKafkaBroker kafkaServer;
@@ -301,9 +310,6 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   @BeforeEach
   public void setupTest() throws IOException
   {
-    super.tempFolder.create();
-    derby.before();
-    setupBase();
     handoffConditionTimeout = 0;
     reportParseExceptions = false;
     logParseExceptions = true;
@@ -312,7 +318,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     doHandoff = true;
     topic = getTopicName();
     records = generateRecords(topic);
-    reportsFile = File.createTempFile("KafkaIndexTaskTestReports-" + System.currentTimeMillis(), "json");
+    reportsFile = temporaryFolder.newFile("KafkaIndexTaskTestReports.json");
     makeToolboxFactory();
   }
 
@@ -328,9 +334,6 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     }
     reportsFile.delete();
     destroyToolboxFactory();
-    tearDownBase();
-    derby.after();
-    super.tempFolder.delete();
   }
 
   @AfterAll
@@ -364,7 +367,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -426,7 +430,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -482,7 +487,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     task.addToContext(Tasks.STORE_EMPTY_COLUMNS_KEY, false);
@@ -515,7 +521,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -568,7 +575,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -647,7 +655,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -759,7 +768,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -887,7 +897,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -967,7 +978,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -1032,7 +1044,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final KafkaIndexTask staleReplica = createTask(
@@ -1049,7 +1062,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1117,7 +1131,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1167,7 +1182,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             DateTimes.of("2010"),
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1226,7 +1242,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1299,7 +1316,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             new TestKafkaInputFormat(INPUT_FORMAT),
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1372,7 +1390,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             KAFKA_INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1424,7 +1443,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1461,7 +1481,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1509,7 +1530,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1562,7 +1584,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1602,7 +1625,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1645,7 +1669,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             RowIngestionMeters.PROCESSED_WITH_ERROR, 3,
             RowIngestionMeters.UNPARSEABLE, 3,
             RowIngestionMeters.THROWN_AWAY, 1,
-            RowIngestionMeters.THROWN_AWAY_BY_REASON, expectedThrownAwayByReason
+            RowIngestionMeters.THROWN_AWAY_BY_REASON, expectedThrownAwayByReason,
+            RowIngestionMeters.FILTERED, 0
         )
     );
     Assertions.assertEquals(expectedMetrics, reportData.getRowStats());
@@ -1707,7 +1732,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1742,7 +1768,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             RowIngestionMeters.PROCESSED_WITH_ERROR, 0,
             RowIngestionMeters.UNPARSEABLE, 3,
             RowIngestionMeters.THROWN_AWAY, 0,
-            RowIngestionMeters.THROWN_AWAY_BY_REASON, expectedThrownAwayByReason
+            RowIngestionMeters.THROWN_AWAY_BY_REASON, expectedThrownAwayByReason,
+            RowIngestionMeters.FILTERED, 0
         )
     );
     Assertions.assertEquals(expectedMetrics, reportData.getRowStats());
@@ -1786,7 +1813,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final KafkaIndexTask task2 = createTask(
@@ -1803,7 +1831,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1853,7 +1882,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final KafkaIndexTask task2 = createTask(
@@ -1870,7 +1900,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1922,7 +1953,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final KafkaIndexTask task2 = createTask(
@@ -1939,7 +1971,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -1989,7 +2022,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2037,7 +2071,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final KafkaIndexTask task2 = createTask(
@@ -2054,7 +2089,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2106,7 +2142,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2141,7 +2178,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2193,7 +2231,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2237,7 +2276,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2290,7 +2330,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2367,7 +2408,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2406,7 +2448,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2421,6 +2464,109 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
       // Offset should not be reset
       Assertions.assertEquals(200L, (long) task.getRunner().getCurrentOffsets().get(new KafkaTopicPartition(false, topic, 0)));
     }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
+  public void testRunWithOffsetOutOfRangeExceptionBelowEarliestOffsetFailsTask() throws Exception
+  {
+    insertData();
+    // Remove the records the task is going to read, as the retention of the topic would do
+    deleteRecords(0, 5L);
+
+    final KafkaIndexTask task = createTask(
+        null,
+        new KafkaIndexTaskIOConfig(
+            0,
+            "sequence0",
+            new SeekableStreamStartSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 2L), ImmutableSet.of()),
+            new SeekableStreamEndSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 10L)),
+            kafkaServer.consumerProperties(),
+            KafkaSupervisorIOConfig.DEFAULT_POLL_TIMEOUT_MILLIS,
+            true,
+            null,
+            null,
+            INPUT_FORMAT,
+            null,
+            Duration.standardHours(2).getStandardMinutes(),
+            null
+        )
+    );
+
+    final TaskStatus status = runTask(task).get();
+
+    Assertions.assertEquals(TaskState.FAILED, status.getStatusCode());
+    Assertions.assertTrue(
+        status.getErrorMsg().contains("are no longer available in the stream"),
+        status.getErrorMsg()
+    );
+    Assertions.assertEquals(ImmutableList.of(), publishedDescriptors());
+    Assertions.assertNull(newDataSchemaMetadata());
+
+    final IngestionStatsAndErrors reportData = getTaskReportData();
+    Assertions.assertEquals(IngestionState.COMPLETED, reportData.getIngestionState());
+    Assertions.assertEquals(status.getErrorMsg(), reportData.getErrorMsg());
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
+  public void testRunWithOffsetOutOfRangeExceptionBelowEarliestOffsetPublishesReadData() throws Exception
+  {
+    insertData();
+
+    final KafkaIndexTask task = createTask(
+        null,
+        new KafkaIndexTaskIOConfig(
+            0,
+            "sequence0",
+            new SeekableStreamStartSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 2L), ImmutableSet.of()),
+            new SeekableStreamEndSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 100L)),
+            kafkaServer.consumerProperties(),
+            KafkaSupervisorIOConfig.DEFAULT_POLL_TIMEOUT_MILLIS,
+            true,
+            null,
+            null,
+            INPUT_FORMAT,
+            null,
+            Duration.standardHours(2).getStandardMinutes(),
+            null
+        )
+    );
+
+    final ListenableFuture<TaskStatus> future = runTask(task);
+
+    final KafkaTopicPartition partition = new KafkaTopicPartition(false, topic, 0);
+    while (!Long.valueOf(13L).equals(task.getRunner().getCurrentOffsets().get(partition))) {
+      Thread.sleep(25);
+    }
+
+    // While the task is paused, write more records and remove all of them, so that the next offset the task reads
+    // is below the earliest available offset when it resumes.
+    task.getRunner().pause();
+    Assertions.assertEquals(Status.PAUSED, task.getRunner().getStatus());
+    // Let the fetch the consumer may have sent before pausing complete, so it does not pick up the records below
+    Thread.sleep(1000);
+    insertData();
+    deleteRecords(0, getLatestOffset(0));
+    task.getRunner().resume();
+
+    final TaskStatus status = future.get();
+
+    Assertions.assertEquals(TaskState.FAILED, status.getStatusCode());
+    Assertions.assertTrue(
+        status.getErrorMsg().contains("are no longer available in the stream"),
+        status.getErrorMsg()
+    );
+
+    // The records read before the offsets became unavailable are published
+    assertEqualsExceptVersion(
+        ImmutableList.of(sdd("2010/P1D", 0), sdd("2011/P1D", 0), sdd("2013/P1D", 0), sdd("2049/P1D", 0)),
+        publishedDescriptors()
+    );
+    Assertions.assertEquals(
+        new KafkaDataSourceMetadata(new SeekableStreamEndSequenceNumbers<>(topic, ImmutableMap.of(partition, 13L))),
+        newDataSchemaMetadata()
+    );
   }
 
   @Test
@@ -2455,7 +2601,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         ),
         context
     );
@@ -2501,7 +2648,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2542,7 +2690,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2607,7 +2756,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
 
   @Test
   @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
-  public void testRunUnTransactionMode() throws Exception
+  public void testRunInTransactionMode() throws Exception
   {
     Map<String, Object> configs = kafkaServer.consumerProperties();
     configs.put("isolation.level", "read_uncommitted");
@@ -2625,7 +2774,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
                     null,
                     INPUT_FORMAT,
                     null,
-                    Duration.standardHours(2).getStandardMinutes()
+                    Duration.standardHours(2).getStandardMinutes(),
+                    null
             )
     );
 
@@ -2647,6 +2797,11 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     }
 
     Assertions.assertEquals(2, countEvents(task));
+
+    task.getRunner().stopGracefully();
+
+    // Wait for task to exit
+    Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
   }
 
   @Test
@@ -2687,7 +2842,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
@@ -2712,7 +2868,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2759,7 +2916,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2792,7 +2950,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -2858,6 +3017,26 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     return records.subList(startIndexInclusive, endIndexExclusive).stream()
                   .mapToLong(this::getRecordSize)
                   .sum();
+  }
+
+  private void deleteRecords(int partition, long beforeOffset) throws ExecutionException, InterruptedException
+  {
+    try (Admin admin = kafkaServer.newAdminClient()) {
+      admin.deleteRecords(
+          Map.of(new TopicPartition(topic, partition), RecordsToDelete.beforeOffset(beforeOffset))
+      ).all().get();
+    }
+  }
+
+  private long getLatestOffset(int partition) throws ExecutionException, InterruptedException
+  {
+    final TopicPartition topicPartition = new TopicPartition(topic, partition);
+    try (Admin admin = kafkaServer.newAdminClient()) {
+      return admin.listOffsets(Map.of(topicPartition, OffsetSpec.latest()))
+                  .partitionResult(topicPartition)
+                  .get()
+                  .offset();
+    }
   }
 
   private void insertData() throws ExecutionException, InterruptedException
@@ -3003,7 +3182,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
 
   private void makeToolboxFactory() throws IOException
   {
-    directory = newFolder(temporaryFolder, "junit");
+    directory = temporaryFolder.newFolder();
     final TestUtils testUtils = new TestUtils();
     final ObjectMapper objectMapper = testUtils.getTestObjectMapper();
 
@@ -3058,7 +3237,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -3121,7 +3301,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             new TestKafkaFormatWithMalformedDataDetection(INPUT_FORMAT),
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -3194,7 +3375,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             new TestKafkaFormatWithMalformedDataDetection(INPUT_FORMAT),
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -3269,7 +3451,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             new TestKafkaFormatWithMalformedDataDetection(INPUT_FORMAT),
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -3322,7 +3505,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -3378,7 +3562,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
             null,
             INPUT_FORMAT,
             null,
-            Duration.standardHours(2).getStandardMinutes()
+            Duration.standardHours(2).getStandardMinutes(),
+            null
         )
     );
 
@@ -3430,7 +3615,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
         )
     );
 
-    final File file = new File(temporaryFolder, "task.json");
+    final File file = new File(temporaryFolder.getRoot(), "task.json");
 
     FileUtils.write(file, OBJECT_MAPPER.writeValueAsString(task), StandardCharsets.UTF_8);
 
@@ -3505,7 +3690,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
         )
     );
 
-    final Injector peonInjector = CliPeonTest.makePeonInjectorWithStubEmitter(task, super.tempFolder, OBJECT_MAPPER);
+    final Injector peonInjector = makePeonInjectorWithStubEmitter(task);
     Emitter peonEmitter = peonInjector.getInstance(Emitter.class);
     Assertions.assertTrue(peonEmitter instanceof StubServiceEmitter);
     emitter = (StubServiceEmitter) peonEmitter;
@@ -3675,11 +3860,39 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
 
   }
 
-  private static File newFolder(File root, String... subDirs)
+  private Injector makePeonInjectorWithStubEmitter(Task task) throws IOException
   {
-    return org.apache.druid.java.util.common.FileUtils.createTempDirInLocation(
-        root.toPath(),
-        String.join("-", subDirs)
+    final File taskFile = new File(temporaryFolder.getRoot(), "task.json");
+    FileUtils.write(taskFile, OBJECT_MAPPER.writeValueAsString(task), StandardCharsets.UTF_8);
+
+    final Properties properties = new Properties();
+    properties.setProperty("druid.emitter", "stub");
+
+    final Injector baseInjector = Guice.createInjector(
+        new JacksonModule(),
+        new LifecycleModule(),
+        binder -> {
+          binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
+          binder.bindScope(LazySingleton.class, Scopes.SINGLETON);
+          binder.bind(Properties.class).toInstance(properties);
+        }
     );
+
+    final CliPeon peon = new CliPeon()
+    {
+      @Override
+      protected List<? extends com.google.inject.Module> getModules()
+      {
+        final List<com.google.inject.Module> modules = new ArrayList<>(super.getModules());
+        modules.add(new StubServiceEmitterModule());
+        return modules;
+      }
+    };
+
+    peon.taskAndStatusFile = ImmutableList.of(taskFile.getParent(), "1");
+    peon.configure(properties);
+    peon.configure(properties, baseInjector);
+    return peon.makeInjector(Set.of(NodeRole.PEON));
   }
+
 }

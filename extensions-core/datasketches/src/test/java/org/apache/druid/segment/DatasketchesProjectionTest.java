@@ -19,7 +19,7 @@
 
 package org.apache.druid.segment;
 
-import com.google.common.collect.ImmutableMap;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.datasketches.common.Family;
 import org.apache.datasketches.hll.HllSketch;
 import org.apache.datasketches.kll.KllDoublesSketch;
@@ -47,7 +47,7 @@ import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DruidProcessingConfig;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.aggregation.datasketches.hll.HllSketchBuildAggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.hll.HllSketchHolder;
 import org.apache.druid.query.aggregation.datasketches.hll.HllSketchModule;
@@ -60,6 +60,7 @@ import org.apache.druid.query.aggregation.datasketches.theta.SketchMergeAggregat
 import org.apache.druid.query.aggregation.datasketches.theta.SketchModule;
 import org.apache.druid.query.aggregation.datasketches.tuple.ArrayOfDoublesSketchAggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.tuple.ArrayOfDoublesSketchModule;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
 import org.apache.druid.query.groupby.GroupByResourcesReservationPool;
@@ -96,6 +97,10 @@ public class DatasketchesProjectionTest extends InitializedNullHandlingTest
 {
   private static final Closer CLOSER = Closer.create();
   private static final Logger LOG = new Logger(DatasketchesProjectionTest.class);
+
+  // Not TestHelper.JSON_MAPPER: Jackson caches the AggregatorFactory subtype resolver when it first builds a
+  // deserializer, so the sketch modules must be registered before anything else uses this mapper.
+  private static final ObjectMapper JSON_MAPPER = TestHelper.makeJsonMapper();
 
   private static final List<AggregateProjectionSpec> PROJECTIONS = Collections.singletonList(
       AggregateProjectionSpec.builder("a_projection")
@@ -139,15 +144,15 @@ public class DatasketchesProjectionTest extends InitializedNullHandlingTest
   public static Collection<?> constructorFeeder()
   {
     HllSketchModule.registerSerde();
-    TestHelper.JSON_MAPPER.registerModules(new HllSketchModule().getJacksonModules());
+    JSON_MAPPER.registerModules(new HllSketchModule().getJacksonModules());
     SketchModule.registerSerde();
-    TestHelper.JSON_MAPPER.registerModules(new SketchModule().getJacksonModules());
+    JSON_MAPPER.registerModules(new SketchModule().getJacksonModules());
     KllSketchModule.registerSerde();
-    TestHelper.JSON_MAPPER.registerModules(new KllSketchModule().getJacksonModules());
+    JSON_MAPPER.registerModules(new KllSketchModule().getJacksonModules());
     DoublesSketchModule.registerSerde();
-    TestHelper.JSON_MAPPER.registerModules(new DoublesSketchModule().getJacksonModules());
+    JSON_MAPPER.registerModules(new DoublesSketchModule().getJacksonModules());
     ArrayOfDoublesSketchModule.registerSerde();
-    TestHelper.JSON_MAPPER.registerModules(new ArrayOfDoublesSketchModule().getJacksonModules());
+    JSON_MAPPER.registerModules(new ArrayOfDoublesSketchModule().getJacksonModules());
 
     final List<Object[]> constructors = new ArrayList<>();
     final DimensionsSpec.Builder dimensionsBuilder =
@@ -221,7 +226,7 @@ public class DatasketchesProjectionTest extends InitializedNullHandlingTest
   {
     File tmp = FileUtils.createTempDir();
     CLOSER.register(tmp::delete);
-    return IndexBuilder.create()
+    return IndexBuilder.create(JSON_MAPPER)
                        .tmpDir(tmp)
                        .schema(
                            IncrementalIndexSchema.builder()
@@ -373,7 +378,7 @@ public class DatasketchesProjectionTest extends InitializedNullHandlingTest
                         new ArrayOfDoublesSketchAggregatorFactory("b_doubles", "b", null, Arrays.asList("c", "d"), null),
                         new KllDoublesSketchAggregatorFactory("d", "d", null, null)
                     )
-                    .setContext(ImmutableMap.of(QueryContexts.NO_PROJECTIONS, true))
+                    .setContext(QueryContext.ofMap(QueryContextParameters.NO_PROJECTIONS, true))
                     .build();
     final CursorBuildSpec buildSpec = GroupingEngine.makeCursorBuildSpec(query, null);
     try (final CursorHolder cursorHolder = projectionsCursorFactory.makeCursorHolder(buildSpec)) {

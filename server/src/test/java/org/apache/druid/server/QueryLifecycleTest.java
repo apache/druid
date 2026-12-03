@@ -40,6 +40,7 @@ import org.apache.druid.query.Druids;
 import org.apache.druid.query.GenericQueryMetricsFactory;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryConfigProvider;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContextTest;
 import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.QueryRunner;
@@ -49,6 +50,7 @@ import org.apache.druid.query.QueryToolChest;
 import org.apache.druid.query.RestrictedDataSource;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.NullFilter;
 import org.apache.druid.query.metadata.metadata.SegmentMetadataQuery;
@@ -73,15 +75,15 @@ import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceType;
 import org.easymock.EasyMock;
 import org.easymock.IArgumentMatcher;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletRequest;
+
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -138,10 +140,7 @@ public class QueryLifecycleTest
 
   Injector injector;
 
-  @Rule
-  public ExpectedException expectedException = ExpectedException.none();
-
-  @Before
+  @BeforeEach
   public void setup()
   {
     conglomerate = EasyMock.createMock(QueryRunnerFactoryConglomerate.class);
@@ -173,7 +172,7 @@ public class QueryLifecycleTest
     return queryLifecycleFactory.factorize();
   }
 
-  @After
+  @AfterEach
   public void teardown()
   {
     EasyMock.verify(
@@ -194,7 +193,7 @@ public class QueryLifecycleTest
   @Test
   public void testRunSimple_preauthorizedAsSuperuser()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
             .andReturn(toolChest)
@@ -213,19 +212,65 @@ public class QueryLifecycleTest
   @Test
   public void testRunSimpleUnauthorized()
   {
-    expectedException.expect(DruidException.class);
-    expectedException.expectMessage("Unexpected state [UNAUTHORIZED], expecting [AUTHORIZED]");
+    Throwable exception = Assertions.assertThrows(DruidException.class, () -> {
 
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
-    EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
-    EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
-            .andReturn(toolChest)
-            .once();
-    EasyMock.expect(toolChest.makeMetrics(EasyMock.anyObject())).andReturn(metrics).anyTimes();
+      EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
+      EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
+      EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
+          .andReturn(toolChest)
+          .once();
+      EasyMock.expect(toolChest.makeMetrics(EasyMock.anyObject())).andReturn(metrics).anyTimes();
+      replayAll();
+
+      QueryLifecycle lifecycle = createLifecycle();
+      lifecycle.runSimple(query, authenticationResult, AuthorizationResult.DENY);
+    });
+    Assertions.assertTrue(exception.getMessage().contains("Unexpected state [UNAUTHORIZED], expecting [AUTHORIZED]"));
+  }
+
+  @Test
+  public void testIsUserError()
+  {
     replayAll();
 
-    QueryLifecycle lifecycle = createLifecycle();
-    lifecycle.runSimple(query, authenticationResult, AuthorizationResult.DENY);
+    final EnumSet<DruidException.Category> userErrorCategories = EnumSet.of(
+        DruidException.Category.INVALID_INPUT,
+        DruidException.Category.NOT_FOUND,
+        DruidException.Category.UNSUPPORTED
+    );
+    for (DruidException.Category category : DruidException.Category.values()) {
+      Assertions.assertEquals(
+          userErrorCategories.contains(category),
+          QueryLifecycle.isUserError(
+              DruidException.forPersona(DruidException.Persona.USER).ofCategory(category).build("Some error")
+          ),
+          category.name()
+      );
+    }
+
+    // Segment reference acquisition timeouts in ServerManager target the USER persona, but may need operator attention
+    Assertions.assertFalse(
+        QueryLifecycle.isUserError(
+            DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.TIMEOUT)
+                          .build("Timed out acquiring segment references")
+        )
+    );
+    Assertions.assertFalse(
+        QueryLifecycle.isUserError(
+            DruidException.forPersona(DruidException.Persona.OPERATOR)
+                          .ofCategory(DruidException.Category.RUNTIME_FAILURE)
+                          .build("Something broke")
+        )
+    );
+    Assertions.assertFalse(
+        QueryLifecycle.isUserError(
+            DruidException.forPersona(DruidException.Persona.ADMIN)
+                          .ofCategory(DruidException.Category.FORBIDDEN)
+                          .build("Not allowed")
+        )
+    );
+    Assertions.assertFalse(QueryLifecycle.isUserError(new ISE("Not a DruidException")));
   }
 
   @Test
@@ -244,7 +289,7 @@ public class QueryLifecycleTest
                                         .intervals(ImmutableList.of(Intervals.ETERNITY))
                                         .aggregators(new CountAggregatorFactory("chocula"))
                                         .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
@@ -278,7 +323,7 @@ public class QueryLifecycleTest
                                              .dataSource(DATASOURCE)
                                              .intervals(ImmutableList.of(Intervals.ETERNITY))
                                              .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
@@ -307,7 +352,7 @@ public class QueryLifecycleTest
                                              .dataSource(DATASOURCE)
                                              .intervals(ImmutableList.of(Intervals.ETERNITY))
                                              .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject())).andReturn(toolChest).once();
@@ -315,13 +360,13 @@ public class QueryLifecycleTest
     replayAll();
 
     QueryLifecycle lifecycle = createLifecycle();
-    DruidException e = Assert.assertThrows(
+    DruidException e = Assertions.assertThrows(
         DruidException.class,
         () -> lifecycle.runSimple(query, authenticationResult, authorizationResult)
     );
-    Assert.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
-    Assert.assertEquals(DruidException.Category.FORBIDDEN, e.getCategory());
-    Assert.assertEquals(
+    Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
+    Assertions.assertEquals(DruidException.Category.FORBIDDEN, e.getCategory());
+    Assertions.assertEquals(
         "You do not have permission to run a segmentMetadata query on table[some_datasource].",
         e.getMessage()
     );
@@ -331,7 +376,7 @@ public class QueryLifecycleTest
   public void testRunSimple_withoutPolicy()
   {
     AuthorizationResult authorizationResult = AuthorizationResult.ALLOW_NO_RESTRICTION;
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
             .andReturn(toolChest)
@@ -350,41 +395,39 @@ public class QueryLifecycleTest
   @Test
   public void testRunSimple_foundDifferentPolicyRestrictions()
   {
-    // Multiple policy restrictions indicates most likely the system is trying to double-authorizing the request
-    // This is not allowed in any case.
-    expectedException.expect(ISE.class);
-    expectedException.expectMessage(
-        "Different restrictions on table [some_datasource]: previous policy [RowFilterPolicy{rowFilter=some-column IS NULL}] and new policy [RowFilterPolicy{rowFilter=some-column2 IS NULL}]");
+    Throwable exception = Assertions.assertThrows(ISE.class, () -> {
 
-    DimFilter originalFilterOnRDS = new NullFilter("some-column", null);
-    Policy originalFilterPolicy = RowFilterPolicy.from(originalFilterOnRDS);
+      DimFilter originalFilterOnRDS = new NullFilter("some-column", null);
+      Policy originalFilterPolicy = RowFilterPolicy.from(originalFilterOnRDS);
 
-    Policy newFilterPolicy = RowFilterPolicy.from(new NullFilter("some-column2", null));
-    AuthorizationResult authorizationResult = AuthorizationResult.allowWithRestriction(ImmutableMap.of(
-        DATASOURCE,
-        Optional.of(newFilterPolicy)
-    ));
+      Policy newFilterPolicy = RowFilterPolicy.from(new NullFilter("some-column2", null));
+      AuthorizationResult authorizationResult = AuthorizationResult.allowWithRestriction(ImmutableMap.of(
+          DATASOURCE,
+          Optional.of(newFilterPolicy)
+      ));
 
-    final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
-                                        .dataSource(RestrictedDataSource.create(
-                                            TableDataSource.create(DATASOURCE),
-                                            originalFilterPolicy
-                                        ))
-                                        .intervals(ImmutableList.of(Intervals.ETERNITY))
-                                        .aggregators(new CountAggregatorFactory("chocula"))
-                                        .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
-    EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
-    EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
-    EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject())).andReturn(toolChest).anyTimes();
-    EasyMock.expect(toolChest.makeMetrics(EasyMock.anyObject())).andReturn(metrics).anyTimes();
-    EasyMock.expect(texasRanger.getQueryRunnerForIntervals(EasyMock.anyObject(), EasyMock.anyObject()))
-            .andReturn(runner).anyTimes();
-    EasyMock.expect(runner.run(EasyMock.anyObject(), EasyMock.anyObject())).andReturn(Sequences.empty()).anyTimes();
-    replayAll();
+      final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+          .dataSource(RestrictedDataSource.create(
+              TableDataSource.create(DATASOURCE),
+              originalFilterPolicy
+          ))
+          .intervals(ImmutableList.of(Intervals.ETERNITY))
+          .aggregators(new CountAggregatorFactory("chocula"))
+          .build();
+      EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
+      EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
+      EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
+      EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject())).andReturn(toolChest).anyTimes();
+      EasyMock.expect(toolChest.makeMetrics(EasyMock.anyObject())).andReturn(metrics).anyTimes();
+      EasyMock.expect(texasRanger.getQueryRunnerForIntervals(EasyMock.anyObject(), EasyMock.anyObject()))
+          .andReturn(runner).anyTimes();
+      EasyMock.expect(runner.run(EasyMock.anyObject(), EasyMock.anyObject())).andReturn(Sequences.empty()).anyTimes();
+      replayAll();
 
-    QueryLifecycle lifecycle = createLifecycle();
-    lifecycle.runSimple(query, authenticationResult, authorizationResult);
+      QueryLifecycle lifecycle = createLifecycle();
+      lifecycle.runSimple(query, authenticationResult, authorizationResult);
+    });
+    Assertions.assertTrue(exception.getMessage().contains("Different restrictions on table [some_datasource]: previous policy [RowFilterPolicy{rowFilter=some-column IS NULL}] and new policy [RowFilterPolicy{rowFilter=some-column2 IS NULL}]"));
   }
 
   @Test
@@ -401,7 +444,7 @@ public class QueryLifecycleTest
                                         .intervals(ImmutableList.of(Intervals.ETERNITY))
                                         .aggregators(new CountAggregatorFactory("chocula"))
                                         .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(authenticationResult, RESOURCE, Action.READ))
@@ -424,7 +467,7 @@ public class QueryLifecycleTest
     ));
     QueryLifecycle lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertTrue(lifecycle.authorize(authenticationResult).allowBasicAccess());
+    Assertions.assertTrue(lifecycle.authorize(authenticationResult).allowBasicAccess());
     // Success, query has a RowFilterPolicy, and is allowed by PolicyEnforcer.
     lifecycle.execute();
   }
@@ -441,7 +484,7 @@ public class QueryLifecycleTest
                                         .intervals(ImmutableList.of(Intervals.ETERNITY))
                                         .aggregators(new CountAggregatorFactory("chocula"))
                                         .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(authenticationResult, RESOURCE, Action.READ))
@@ -454,10 +497,10 @@ public class QueryLifecycleTest
     QueryLifecycle lifecycle = createLifecycle();
     lifecycle.initialize(query);
     // Fail, only NoRestrictionPolicy is allowed.
-    DruidException e = Assert.assertThrows(DruidException.class, () -> lifecycle.authorize(authenticationResult));
-    Assert.assertEquals(DruidException.Category.FORBIDDEN, e.getCategory());
-    Assert.assertEquals(DruidException.Persona.OPERATOR, e.getTargetPersona());
-    Assert.assertEquals("Failed security validation with dataSource [some_datasource]", e.getMessage());
+    DruidException e = Assertions.assertThrows(DruidException.class, () -> lifecycle.authorize(authenticationResult));
+    Assertions.assertEquals(DruidException.Category.FORBIDDEN, e.getCategory());
+    Assertions.assertEquals(DruidException.Persona.OPERATOR, e.getTargetPersona());
+    Assertions.assertEquals("Failed security validation with dataSource [some_datasource]", e.getMessage());
   }
 
   @Test
@@ -475,7 +518,7 @@ public class QueryLifecycleTest
                                         .intervals(ImmutableList.of(Intervals.ETERNITY))
                                         .aggregators(new CountAggregatorFactory("chocula"))
                                         .build();
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(authenticationResult, RESOURCE, Action.READ))
@@ -494,14 +537,14 @@ public class QueryLifecycleTest
     authConfig = AuthConfig.newBuilder().setAuthorizeQueryContextParams(true).build();
     QueryLifecycle lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertTrue(lifecycle.authorize(authenticationResult).allowBasicAccess());
+    Assertions.assertTrue(lifecycle.authorize(authenticationResult).allowBasicAccess());
     lifecycle.execute();
   }
 
   @Test
   public void testAuthorizeQueryContext_authorized()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(
@@ -542,24 +585,24 @@ public class QueryLifecycleTest
     lifecycle.initialize(query);
 
     final Map<String, Object> revisedContext = new HashMap<>(lifecycle.getQuery().getContext());
-    Assert.assertTrue(lifecycle.getQuery().getContext().containsKey("queryId"));
-    revisedContext.remove("queryId");
-    Assert.assertEquals(
+    Assertions.assertTrue(lifecycle.getQuery().context().has(QueryContextParameters.QUERY_ID));
+    revisedContext.remove(QueryContextParameters.QUERY_ID.getName());
+    Assertions.assertEquals(
         userContext,
         revisedContext
     );
 
-    Assert.assertTrue(lifecycle.authorize(mockRequest()).allowAccessWithNoRestriction());
+    Assertions.assertTrue(lifecycle.authorize(mockRequest()).allowAccessWithNoRestriction());
 
     lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertTrue(lifecycle.authorize(authenticationResult).allowAccessWithNoRestriction());
+    Assertions.assertTrue(lifecycle.authorize(authenticationResult).allowAccessWithNoRestriction());
   }
 
   @Test
   public void testAuthorizeQueryContext_notAuthorized()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(
@@ -593,17 +636,17 @@ public class QueryLifecycleTest
     authConfig = AuthConfig.newBuilder().setAuthorizeQueryContextParams(true).build();
     QueryLifecycle lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertFalse(lifecycle.authorize(mockRequest()).allowBasicAccess());
+    Assertions.assertFalse(lifecycle.authorize(mockRequest()).allowBasicAccess());
 
     lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertFalse(lifecycle.authorize(authenticationResult).allowBasicAccess());
+    Assertions.assertFalse(lifecycle.authorize(authenticationResult).allowBasicAccess());
   }
 
   @Test
   public void testAuthorizeQueryContext_unsecuredKeys()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(authenticationResult, RESOURCE, Action.READ))
@@ -632,24 +675,24 @@ public class QueryLifecycleTest
     lifecycle.initialize(query);
 
     final Map<String, Object> revisedContext = new HashMap<>(lifecycle.getQuery().getContext());
-    Assert.assertTrue(lifecycle.getQuery().getContext().containsKey("queryId"));
-    revisedContext.remove("queryId");
-    Assert.assertEquals(
+    Assertions.assertTrue(lifecycle.getQuery().context().has(QueryContextParameters.QUERY_ID));
+    revisedContext.remove(QueryContextParameters.QUERY_ID.getName());
+    Assertions.assertEquals(
         userContext,
         revisedContext
     );
 
-    Assert.assertTrue(lifecycle.authorize(mockRequest()).allowAccessWithNoRestriction());
+    Assertions.assertTrue(lifecycle.authorize(mockRequest()).allowAccessWithNoRestriction());
 
     lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertTrue(lifecycle.authorize(authenticationResult).allowAccessWithNoRestriction());
+    Assertions.assertTrue(lifecycle.authorize(authenticationResult).allowAccessWithNoRestriction());
   }
 
   @Test
   public void testAuthorizeQueryContext_securedKeys()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(
@@ -683,24 +726,24 @@ public class QueryLifecycleTest
     lifecycle.initialize(query);
 
     final Map<String, Object> revisedContext = new HashMap<>(lifecycle.getQuery().getContext());
-    Assert.assertTrue(lifecycle.getQuery().getContext().containsKey("queryId"));
-    revisedContext.remove("queryId");
-    Assert.assertEquals(
+    Assertions.assertTrue(lifecycle.getQuery().context().has(QueryContextParameters.QUERY_ID));
+    revisedContext.remove(QueryContextParameters.QUERY_ID.getName());
+    Assertions.assertEquals(
         userContext,
         revisedContext
     );
 
-    Assert.assertTrue(lifecycle.authorize(mockRequest()).allowBasicAccess());
+    Assertions.assertTrue(lifecycle.authorize(mockRequest()).allowBasicAccess());
 
     lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertTrue(lifecycle.authorize(authenticationResult).allowBasicAccess());
+    Assertions.assertTrue(lifecycle.authorize(authenticationResult).allowBasicAccess());
   }
 
   @Test
   public void testAuthorizeQueryContext_securedKeysNotAuthorized()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(
@@ -739,17 +782,17 @@ public class QueryLifecycleTest
                            .build();
     QueryLifecycle lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertFalse(lifecycle.authorize(mockRequest()).allowBasicAccess());
+    Assertions.assertFalse(lifecycle.authorize(mockRequest()).allowBasicAccess());
 
     lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertFalse(lifecycle.authorize(authenticationResult).allowBasicAccess());
+    Assertions.assertFalse(lifecycle.authorize(authenticationResult).allowBasicAccess());
   }
 
   @Test
   public void testAuthorizeLegacyQueryContext_authorized()
   {
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(authenticationResult.getAuthorizerName()).andReturn(AUTHORIZER).anyTimes();
     EasyMock.expect(authorizer.authorize(
@@ -794,16 +837,16 @@ public class QueryLifecycleTest
     lifecycle.initialize(query);
 
     final Map<String, Object> revisedContext = lifecycle.getQuery().getContext();
-    Assert.assertNotNull(revisedContext);
-    Assert.assertTrue(revisedContext.containsKey("foo"));
-    Assert.assertTrue(revisedContext.containsKey("baz"));
-    Assert.assertTrue(revisedContext.containsKey("queryId"));
+    Assertions.assertNotNull(revisedContext);
+    Assertions.assertTrue(revisedContext.containsKey("foo"));
+    Assertions.assertTrue(revisedContext.containsKey("baz"));
+    Assertions.assertTrue(lifecycle.getQuery().context().has(QueryContextParameters.QUERY_ID));
 
-    Assert.assertTrue(lifecycle.authorize(mockRequest()).allowBasicAccess());
+    Assertions.assertTrue(lifecycle.authorize(mockRequest()).allowBasicAccess());
 
     lifecycle = createLifecycle();
     lifecycle.initialize(query);
-    Assert.assertTrue(lifecycle.authorize(mockRequest()).allowBasicAccess());
+    Assertions.assertTrue(lifecycle.authorize(mockRequest()).allowBasicAccess());
   }
 
   public static Query<?> queryMatchDataSource(DataSource dataSource)
@@ -837,7 +880,7 @@ public class QueryLifecycleTest
         null
     );
 
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
             .andReturn(toolChest)
@@ -858,7 +901,7 @@ public class QueryLifecycleTest
         authConfig,
         policyEnforcer,
         new QueryConfigSnapshot(
-            ImmutableMap.of(),
+            QueryContext.empty(),
             BrokerDynamicConfig.builder().withQueryBlocklist(ImmutableList.of(rule)).build()
         ),
         System.currentTimeMillis(),
@@ -866,14 +909,14 @@ public class QueryLifecycleTest
     );
 
     // This should throw because query matches blocklist rule
-    DruidException e = Assert.assertThrows(
+    DruidException e = Assertions.assertThrows(
         DruidException.class,
         () -> lifecycle.runSimple(query, authenticationResult, AuthorizationResult.ALLOW_NO_RESTRICTION)
     );
-    Assert.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
-    Assert.assertEquals(DruidException.Category.FORBIDDEN, e.getCategory());
-    Assert.assertTrue(e.getMessage().contains("blocked by rule"));
-    Assert.assertTrue(e.getMessage().contains("test-rule"));
+    Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
+    Assertions.assertEquals(DruidException.Category.FORBIDDEN, e.getCategory());
+    Assertions.assertTrue(e.getMessage().contains("blocked by rule"));
+    Assertions.assertTrue(e.getMessage().contains("test-rule"));
   }
 
   @Test
@@ -887,7 +930,7 @@ public class QueryLifecycleTest
         null
     );
 
-    EasyMock.expect(queryConfig.getContext()).andReturn(ImmutableMap.of()).anyTimes();
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
     EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
     EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
             .andReturn(toolChest)
@@ -910,7 +953,7 @@ public class QueryLifecycleTest
         authConfig,
         policyEnforcer,
         new QueryConfigSnapshot(
-            ImmutableMap.of(),
+            QueryContext.empty(),
             BrokerDynamicConfig.builder().withQueryBlocklist(ImmutableList.of(rule)).build()
         ),
         System.currentTimeMillis(),

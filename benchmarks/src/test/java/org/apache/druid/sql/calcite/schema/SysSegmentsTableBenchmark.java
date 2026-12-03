@@ -35,11 +35,12 @@ import org.apache.druid.client.BrokerSegmentWatcherConfig;
 import org.apache.druid.client.InternalQueryConfig;
 import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.client.coordinator.NoopCoordinatorClient;
+import org.apache.druid.collections.ResourceHolder;
+import org.apache.druid.collections.StupidResourceHolder;
+import org.apache.druid.error.NotYetImplemented;
 import org.apache.druid.jackson.DefaultObjectMapper;
-import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.segment.join.JoinableFactory;
 import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.apache.druid.server.QueryLifecycleFactory;
@@ -50,8 +51,6 @@ import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.Escalator;
-import org.apache.druid.sql.calcite.planner.CatalogResolver;
-import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.SegmentStatusInCluster;
@@ -74,6 +73,7 @@ import org.openjdk.jmh.infra.Blackhole;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -171,7 +171,7 @@ public class SysSegmentsTableBenchmark
           new LinearShardSpec(0)
       );
       final DataSegment segment = DataSegment.builder(segmentId).size(1000L).build();
-      segments.add(new SegmentStatusInCluster(segment, false, 1, 100L, false));
+      segments.add(new SegmentStatusInCluster(segment, false, 1, 100L, false, true));
     }
     // sys.segments serves published segments sorted by SegmentId (datasource-prefixed).
     segments.sort(Comparator.naturalOrder());
@@ -181,12 +181,12 @@ public class SysSegmentsTableBenchmark
     final NoopCoordinatorClient coordinatorClient = new NoopCoordinatorClient()
     {
       @Override
-      public ListenableFuture<CloseableIterator<SegmentStatusInCluster>> fetchAllUsedSegmentsWithOvershadowedStatus(
+      public ListenableFuture<ResourceHolder<Iterator<SegmentStatusInCluster>>> fetchAllUsedSegmentsWithOvershadowedStatus(
           Set<String> watchedDataSources,
           boolean includeRealtimeSegments
       )
       {
-        return Futures.immediateFuture(CloseableIterators.withEmptyBaggage(publishedSegments.iterator()));
+        return Futures.immediateFuture(StupidResourceHolder.create(publishedSegments.iterator()));
       }
     };
 
@@ -202,9 +202,6 @@ public class SysSegmentsTableBenchmark
         new NoopServiceEmitter()
     );
 
-    final DruidSchema druidSchema =
-        new DruidSchema(new EmptyBrokerSegmentMetadataCache(), null, CatalogResolver.NULL_RESOLVER);
-
     final AuthorizerMapper authorizerMapper = new AuthorizerMapper(null)
     {
       @Override
@@ -214,11 +211,16 @@ public class SysSegmentsTableBenchmark
       }
     };
 
-    segmentsTable = new SystemSchema.SegmentsTable(druidSchema, metadataView, new DefaultObjectMapper(), authorizerMapper);
+    segmentsTable = new SystemSchema.SegmentsTable(
+        new EmptyBrokerSegmentMetadataCache(),
+        metadataView,
+        new DefaultObjectMapper(),
+        authorizerMapper,
+        new AuthenticationResult("benchmark", "benchmark", null, null)
+    );
 
     filtersByQuery = buildFilters();
 
-    final AuthenticationResult authenticationResult = new AuthenticationResult("benchmark", "benchmark", null, null);
     dataContext = new DataContext()
     {
       @Override
@@ -242,7 +244,7 @@ public class SysSegmentsTableBenchmark
       @Override
       public Object get(String name)
       {
-        return PlannerContext.DATA_CTX_AUTHENTICATION_RESULT.equals(name) ? authenticationResult : null;
+        throw NotYetImplemented.ex(null, "Not expected to be called");
       }
     };
   }

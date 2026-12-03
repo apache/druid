@@ -23,7 +23,6 @@ import com.google.common.collect.ImmutableMap;
 import nl.jqno.equalsverifier.EqualsVerifier;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
-import org.hamcrest.MatcherAssert;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -54,7 +53,7 @@ public class PartialLoadProfileTest
   @Test
   public void testForRequestRejectsNullWrappedLoadSpec()
   {
-    MatcherAssert.assertThat(
+    DruidExceptionMatcher.assertThat(
         Assertions.assertThrows(
             DruidException.class,
             () -> PartialLoadProfile.forRequest(null, FINGERPRINT)
@@ -66,7 +65,7 @@ public class PartialLoadProfileTest
   @Test
   public void testForRequestRejectsEmptyWrappedLoadSpec()
   {
-    MatcherAssert.assertThat(
+    DruidExceptionMatcher.assertThat(
         Assertions.assertThrows(
             DruidException.class,
             () -> PartialLoadProfile.forRequest(Map.of(), FINGERPRINT)
@@ -87,7 +86,7 @@ public class PartialLoadProfileTest
   @Test
   public void testForLoadedRejectsEmptyWrappedLoadSpec()
   {
-    MatcherAssert.assertThat(
+    DruidExceptionMatcher.assertThat(
         Assertions.assertThrows(
             DruidException.class,
             () -> PartialLoadProfile.forLoaded(Map.of(), FINGERPRINT, 100L)
@@ -164,5 +163,20 @@ public class PartialLoadProfileTest
     // Different fingerprint ⇒ different profile, no sharing.
     PartialLoadProfile pd = PartialLoadProfile.forLoaded(WRAPPED, "v1:differentfingerprint", 12345L);
     Assertions.assertNotSame(pa, pd);
+  }
+
+  @Test
+  public void testFingerprintIsInterned()
+  {
+    // equal but distinct fingerprint instances, as when each announcement deserializes its own copy; the profiles
+    // themselves differ (different loadedBytes), so only the fingerprint interning can make the strings the same
+    final String fingerprintA = new StringBuilder("v1:").append("fedcba9876543210").toString();
+    final String fingerprintB = new StringBuilder("v1:").append("fedcba9876543210").toString();
+    Assertions.assertNotSame(fingerprintA, fingerprintB);
+
+    final PartialLoadProfile pa = PartialLoadProfile.forLoaded(WRAPPED, fingerprintA, 1L);
+    final PartialLoadProfile pb = PartialLoadProfile.forLoaded(WRAPPED, fingerprintB, 2L);
+    Assertions.assertNotSame(pa, pb);
+    Assertions.assertSame(pa.fingerprint(), pb.fingerprint());
   }
 }

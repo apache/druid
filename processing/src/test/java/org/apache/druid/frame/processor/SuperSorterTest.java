@@ -61,18 +61,20 @@ import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.testing.InitializedNullHandlingTest;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
-import org.junit.After;
-import org.junit.AfterClass;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.Mockito;
 
 import java.io.File;
 import java.io.IOException;
@@ -84,8 +86,11 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.LongStream;
 
 public class SuperSorterTest
 {
@@ -99,12 +104,27 @@ public class SuperSorterTest
     private static final int NUM_THREADS = 1;
     private static final int FRAME_SIZE = 1_000_000;
 
-    @Rule
-    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+    /**
+     * Frame size for the sorter's in-memory merges in the row limit tests, small enough that a retained run holding
+     * more rows than the limit outgrows its cap.
+     */
+    private static final int SMALL_FRAME_SIZE = 1_000;
+
+    /**
+     * maxChannelsPerMerger for the row limit tests: a buffer of 4 frames per processor, so the retained run is capped
+     * at one frame per processor.
+     */
+    private static final int MAX_CHANNELS_PER_MERGER = 4;
+
+    private static final String COLUMN = "v";
+    private static final List<KeyColumn> SORT_KEY = ImmutableList.of(new KeyColumn(COLUMN, KeyOrder.ASCENDING));
+
+    @RegisterExtension
+    public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
 
     private FrameProcessorExecutor exec;
 
-    @Before
+    @BeforeEach
     public void setUp()
     {
       exec = new FrameProcessorExecutor(
@@ -112,10 +132,36 @@ public class SuperSorterTest
       );
     }
 
-    @After
+    @AfterEach
     public void tearDown()
     {
       exec.getExecutorService().shutdownNow();
+    }
+
+    private static class ListenerDelayingFrameProcessorExecutor extends FrameProcessorExecutor
+    {
+      private int asExecutorCalls;
+      private Runnable pendingListener;
+
+      private ListenerDelayingFrameProcessorExecutor()
+      {
+        super(MoreExecutors.listeningDecorator(Execs.multiThreaded(NUM_THREADS, "super-sorter-test-%d")));
+      }
+
+      @Override
+      public Executor asExecutor(final String cancellationId)
+      {
+        // The worker callback is registered first; delay the output-partitions listener registered by run().
+        if (++asExecutorCalls == 2) {
+          return command -> pendingListener = command;
+        }
+        return super.asExecutor(cancellationId);
+      }
+
+      private void runListener()
+      {
+        pendingListener.run();
+      }
     }
 
     @Test
@@ -140,6 +186,7 @@ public class SuperSorterTest
           FrameType.latestRowBased(),
           2,
           2,
+          FRAME_SIZE,
           SuperSorter.UNLIMITED,
           null,
           superSorterProgressTracker,
@@ -149,21 +196,27 @@ public class SuperSorterTest
 
       superSorter.setNoWorkRunnable(() -> outputPartitionsFuture.set(ClusterByPartitions.oneUniversalPartition()));
       final OutputChannels channels = superSorter.run().get();
-      Assert.assertEquals(1, channels.getAllChannels().size());
+      Assertions.assertEquals(1, channels.getAllChannels().size());
 
       final ReadableFrameChannel channel = Iterables.getOnlyElement(channels.getAllChannels()).getReadableChannel();
-      Assert.assertTrue(channel.isFinished());
-      Assert.assertEquals(1.0, superSorterProgressTracker.snapshot().getProgressDigest(), 0.0f);
+      Assertions.assertTrue(channel.isFinished());
+      Assertions.assertEquals(1.0, superSorterProgressTracker.snapshot().getProgressDigest(), 0.0f);
       channel.close();
     }
 
     @Test
     public void testSingleEmptyInputChannel_immediately_fileStorage() throws Exception
     {
+      exec.getExecutorService().shutdownNow();
+      final ListenerDelayingFrameProcessorExecutor listenerDelayingExec =
+          new ListenerDelayingFrameProcessorExecutor();
+      exec = listenerDelayingExec;
+
       final BlockingQueueFrameChannel inputChannel = BlockingQueueFrameChannel.minimal();
       inputChannel.writable().close();
 
-      final SuperSorterProgressTracker superSorterProgressTracker = new SuperSorterProgressTracker();
+      final SuperSorterProgressTracker superSorterProgressTracker =
+          Mockito.spy(new SuperSorterProgressTracker());
 
       final File tempFolder = temporaryFolder.newFolder();
       final SuperSorter superSorter = new SuperSorter(
@@ -178,6 +231,7 @@ public class SuperSorterTest
           FrameType.latestRowBased(),
           2,
           2,
+          FRAME_SIZE,
           -1,
           null,
           superSorterProgressTracker,
@@ -186,11 +240,14 @@ public class SuperSorterTest
       );
 
       final OutputChannels channels = superSorter.run().get();
-      Assert.assertEquals(1, channels.getAllChannels().size());
+      Assertions.assertEquals(1, channels.getAllChannels().size());
+      Mockito.verify(superSorterProgressTracker).setTotalMergersForUltimateLevel(1L);
+      Assertions.assertEquals(1.0, superSorterProgressTracker.snapshot().getProgressDigest(), 0.0f);
+
+      listenerDelayingExec.runListener();
 
       final ReadableFrameChannel channel = Iterables.getOnlyElement(channels.getAllChannels()).getReadableChannel();
-      Assert.assertTrue(channel.isFinished());
-      Assert.assertEquals(1.0, superSorterProgressTracker.snapshot().getProgressDigest(), 0.0f);
+      Assertions.assertTrue(channel.isFinished());
       channel.close();
     }
 
@@ -215,6 +272,7 @@ public class SuperSorterTest
           FrameType.latestRowBased(),
           2,
           2,
+          FRAME_SIZE,
           3,
           null,
           superSorterProgressTracker,
@@ -223,12 +281,333 @@ public class SuperSorterTest
       );
 
       final OutputChannels channels = superSorter.run().get();
-      Assert.assertEquals(1, channels.getAllChannels().size());
+      Assertions.assertEquals(1, channels.getAllChannels().size());
 
       final ReadableFrameChannel channel = Iterables.getOnlyElement(channels.getAllChannels()).getReadableChannel();
-      Assert.assertTrue(channel.isFinished());
-      Assert.assertEquals(1.0, superSorterProgressTracker.snapshot().getProgressDigest(), 0.0f);
+      Assertions.assertTrue(channel.isFinished());
+      Assertions.assertEquals(1.0, superSorterProgressTracker.snapshot().getProgressDigest(), 0.0f);
       channel.close();
+    }
+
+    @Test
+    public void testLimitHint_inputExceedsBuffer_sortsInMemory() throws Exception
+    {
+      // The 10 input frames exceed the 4-frame buffer. The 3-row limit fits in one small frame, so truncating merges
+      // keep the sort in memory. Without truncation, the retained run would outgrow its one-frame cap and spill.
+      final SortResult result = sort(makeInput(ColumnType.LONG, shuffledLongs(100), 10, 1), 3);
+
+      Assertions.assertEquals(List.of(List.of(0L, 1L, 2L)), result.partitions());
+      Assertions.assertEquals(1, result.mergingLevels(), "low-limit sort must not spill to disk");
+      MatcherAssert.assertThat(result.truncatingMerges(), Matchers.greaterThan(1));
+      assertAllTruncatingMergesTracked(result);
+    }
+
+    @Test
+    public void testLimitHint_limitTooLargeForMemory_spills() throws Exception
+    {
+      // The 95-row limit needs more than its cap of one small frame, so the sorter skips truncating merges up front
+      // and spills.
+      final SortResult result = sort(makeInput(ColumnType.LONG, shuffledLongs(100), 10, 1), 95);
+
+      Assertions.assertEquals(List.of(longRange(0, 95)), result.partitions());
+      MatcherAssert.assertThat(result.mergingLevels(), Matchers.greaterThan(1));
+      Assertions.assertEquals(0, result.truncatingMerges(), "estimate must skip truncating merges up front");
+      Assertions.assertEquals(0, result.progress().getTruncatingMerges());
+      Assertions.assertEquals(0, result.progress().getFramesDroppedByTruncatingMerges());
+    }
+
+    @Test
+    public void testLimitHint_truncatingMergeOverflows_spills() throws Exception
+    {
+      // 20 frames of 10 rows, read in order. Short rows come first, so the estimate passes and truncating merges keep
+      // a retained run holding "a00" and "a01". Frame 6 brings 3 long rows that also sort into the top 5. They need two
+      // small frames, so that truncating merge overflows. The retained run and the merge's input go back into the
+      // buffer, and enough input remains that the sorter finishes in external mode, accounting for the frames dropped
+      // by earlier truncating merges.
+      final String padding = "x".repeat(400);
+      final List<String> values = new ArrayList<>();
+      values.add("a00");
+      values.add("a01");
+      for (int i = 0; values.size() < 50; i++) {
+        values.add(StringUtils.format("b%02d", i));
+      }
+      for (int i = 1; i <= 3; i++) {
+        values.add("a" + i + padding);
+      }
+      for (int i = 50; values.size() < 200; i++) {
+        values.add(StringUtils.format("b%02d", i));
+      }
+
+      final SortResult result = sort(makeInput(ColumnType.STRING, values, 10, 1), 5);
+
+      Assertions.assertEquals(
+          List.of(List.of("a00", "a01", "a1" + padding, "a2" + padding, "a3" + padding)),
+          result.partitions()
+      );
+      MatcherAssert.assertThat(result.mergingLevels(), Matchers.greaterThan(1));
+      MatcherAssert.assertThat(
+          "at least one truncating merge succeeds before the one that overflows",
+          result.truncatingMerges(),
+          Matchers.greaterThanOrEqualTo(2)
+      );
+      Assertions.assertEquals(
+          result.truncatingMerges() - 1,
+          result.progress().getTruncatingMerges(),
+          "the overflowed truncating merge is not tracked"
+      );
+      MatcherAssert.assertThat(result.progress().getFramesDroppedByTruncatingMerges(), Matchers.greaterThan(0L));
+    }
+
+    @Test
+    public void testLimitHint_tiesAtLimit_sortsInMemory() throws Exception
+    {
+      final List<Long> values = new ArrayList<>();
+      for (final long value : shuffledLongs(100)) {
+        values.add(value % 10);
+      }
+
+      final SortResult result = sort(makeInput(ColumnType.LONG, values, 10, 1), 15);
+
+      final List<Long> expected = new ArrayList<>(Collections.nCopies(10, 0L));
+      expected.addAll(Collections.nCopies(5, 1L));
+      Assertions.assertEquals(List.of(expected), result.partitions());
+      Assertions.assertEquals(1, result.mergingLevels());
+      MatcherAssert.assertThat(result.truncatingMerges(), Matchers.greaterThan(1));
+      assertAllTruncatingMergesTracked(result);
+    }
+
+    @Test
+    public void testLimitHint_twoPartitions_limitAppliesAcrossPartitions() throws Exception
+    {
+      // Partitions are [null, 2) and [2, null), so the 3-row limit takes two rows from the first, one from the second.
+      final RowKey boundary = KeyTestUtils.createKey(
+          KeyTestUtils.createKeySignature(SORT_KEY, sortableSignature(ColumnType.LONG)),
+          FrameType.latestRowBased(),
+          2L
+      );
+      final ClusterByPartitions partitions = new ClusterByPartitions(
+          ImmutableList.of(new ClusterByPartition(null, boundary), new ClusterByPartition(boundary, null))
+      );
+
+      final SortResult result =
+          sort(makeInput(ColumnType.LONG, shuffledLongs(100), 10, 1), partitions, false, exec, 1, 3);
+
+      Assertions.assertEquals(List.of(List.of(0L, 1L), List.of(2L)), result.partitions());
+      Assertions.assertEquals(1, result.mergingLevels());
+      MatcherAssert.assertThat(result.truncatingMerges(), Matchers.greaterThan(1));
+      assertAllTruncatingMergesTracked(result);
+    }
+
+    @Test
+    public void testLimitHint_partitionsDeferred_sortsInMemory() throws Exception
+    {
+      final SortResult result = sort(
+          makeInput(ColumnType.LONG, shuffledLongs(100), 10, 1),
+          ClusterByPartitions.oneUniversalPartition(),
+          true,
+          exec,
+          1,
+          3
+      );
+
+      Assertions.assertEquals(List.of(List.of(0L, 1L, 2L)), result.partitions());
+      Assertions.assertEquals(1, result.mergingLevels());
+      MatcherAssert.assertThat(result.truncatingMerges(), Matchers.greaterThan(1));
+      assertAllTruncatingMergesTracked(result);
+    }
+
+    @Test
+    public void testLimitHint_concurrentProcessors_sortsInMemory() throws Exception
+    {
+      final FrameProcessorExecutor multiThreadedExec = new FrameProcessorExecutor(
+          MoreExecutors.listeningDecorator(Execs.multiThreaded(4, "super-sorter-test-concurrent-%d"))
+      );
+
+      try {
+        for (int i = 0; i < 20; i++) {
+          // 2 processors, 8-frame buffer, 4 input channels on a multithreaded executor, so batcher and truncating merge
+          // callbacks complete on different threads. Repeated to catch races in the handoff between them.
+          final SortResult result = sort(
+              makeInput(ColumnType.LONG, shuffledLongs(1000), 10, 4),
+              ClusterByPartitions.oneUniversalPartition(),
+              false,
+              multiThreadedExec,
+              2,
+              7
+          );
+
+          Assertions.assertEquals(List.of(longRange(0, 7)), result.partitions());
+          Assertions.assertEquals(1, result.mergingLevels());
+          MatcherAssert.assertThat(result.truncatingMerges(), Matchers.greaterThan(1));
+          assertAllTruncatingMergesTracked(result);
+        }
+      }
+      finally {
+        multiThreadedExec.getExecutorService().shutdownNow();
+      }
+    }
+
+    /**
+     * Asserts that every truncating merge the sort launched completed without overflowing, and that they dropped frames.
+     */
+    private static void assertAllTruncatingMergesTracked(final SortResult result)
+    {
+      Assertions.assertEquals(result.truncatingMerges(), result.progress().getTruncatingMerges());
+      MatcherAssert.assertThat(result.progress().getFramesDroppedByTruncatingMerges(), Matchers.greaterThan(0L));
+    }
+
+    /**
+     * Single-column input of the given type, as channels of frames that are each sorted within themselves.
+     */
+    private record SortInput(ColumnType type, List<ReadableFrameChannel> channels)
+    {
+    }
+
+    /**
+     * Output values of a sort, one list per partition, its number of merging levels (more than one means it spilled
+     * to disk), the number of truncating merges it launched, including any that overflowed, and its final progress.
+     */
+    private record SortResult(
+        List<List<Object>> partitions,
+        int mergingLevels,
+        int truncatingMerges,
+        SuperSorterProgressSnapshot progress
+    )
+    {
+    }
+
+    /**
+     * Sorts {@code input} into one partition, with one processor.
+     */
+    private SortResult sort(final SortInput input, final long rowLimit) throws Exception
+    {
+      return sort(input, ClusterByPartitions.oneUniversalPartition(), false, exec, 1, rowLimit);
+    }
+
+    /**
+     * Sorts {@code input} with frames of {@link #SMALL_FRAME_SIZE} for in-memory merges. If {@code deferPartitions},
+     * the sorter learns {@code partitions} only once it has no other work.
+     */
+    private SortResult sort(
+        final SortInput input,
+        final ClusterByPartitions partitions,
+        final boolean deferPartitions,
+        final FrameProcessorExecutor executor,
+        final int maxActiveProcessors,
+        final long rowLimit
+    ) throws Exception
+    {
+      final SettableFuture<ClusterByPartitions> partitionsFuture = SettableFuture.create();
+      if (!deferPartitions) {
+        partitionsFuture.set(partitions);
+      }
+
+      // Truncating merges are the only workers that write to a ListWritableFrameChannel.
+      final AtomicInteger truncatingMerges = new AtomicInteger();
+      final FrameProcessorDecorator truncatingMergeCounter = new FrameProcessorDecorator()
+      {
+        @Override
+        public <T> FrameProcessor<T> decorate(final FrameProcessor<T> processor)
+        {
+          if (processor.outputChannels().stream().anyMatch(channel -> channel instanceof ListWritableFrameChannel)) {
+            truncatingMerges.incrementAndGet();
+          }
+          return processor;
+        }
+      };
+
+      final FrameReader frameReader = FrameReader.create(sortableSignature(input.type()));
+      final SuperSorterProgressTracker progressTracker = new SuperSorterProgressTracker();
+      final SuperSorter superSorter = new SuperSorter(
+          input.channels(),
+          frameReader,
+          SORT_KEY,
+          partitionsFuture,
+          executor,
+          truncatingMergeCounter,
+          new FileOutputChannelFactory(temporaryFolder.newFolder(), FRAME_SIZE, null, FrameTestUtil.WT_CONTEXT_LEGACY),
+          new FileOutputChannelFactory(temporaryFolder.newFolder(), FRAME_SIZE, null, FrameTestUtil.WT_CONTEXT_LEGACY),
+          FrameType.latestRowBased(),
+          maxActiveProcessors,
+          MAX_CHANNELS_PER_MERGER,
+          SMALL_FRAME_SIZE,
+          rowLimit,
+          null,
+          progressTracker,
+          false,
+          null
+      );
+
+      if (deferPartitions) {
+        superSorter.setNoWorkRunnable(() -> partitionsFuture.set(partitions));
+      }
+
+      final List<List<Object>> outputRows = new ArrayList<>();
+      for (final OutputChannel channel : superSorter.run().get(1, TimeUnit.MINUTES).getAllChannels()) {
+        final List<Object> rows = new ArrayList<>();
+        FrameTestUtil.readRowsFromFrameChannel(channel.getReadableChannel(), frameReader)
+                     .forEach(row -> rows.add(row.get(0)));
+        outputRows.add(rows);
+      }
+
+      final SuperSorterProgressSnapshot progress = progressTracker.snapshot();
+      return new SortResult(outputRows, progress.getTotalMergingLevels(), truncatingMerges.get(), progress);
+    }
+
+    /**
+     * Writes {@code values} as single-column frames of {@code rowsPerFrame} rows each, each frame sorted within itself,
+     * distributed round-robin across {@code numChannels} channels.
+     */
+    private static SortInput makeInput(
+        final ColumnType type,
+        final List<?> values,
+        final int rowsPerFrame,
+        final int numChannels
+    ) throws IOException
+    {
+      final List<Row> rows = new ArrayList<>();
+      for (final Object value : values) {
+        rows.add(new MapBasedRow(0L, Map.of(COLUMN, value)));
+      }
+
+      final RowBasedCursorFactory<Row> cursorFactory = new RowBasedCursorFactory<>(
+          Sequences.simple(rows),
+          RowAdapters.standardRow(),
+          RowSignature.builder().add(COLUMN, type).build()
+      );
+
+      final List<ReadableFrameChannel> channels = makeRoundRobinChannels(
+          FrameSequenceBuilder.fromCursorFactory(cursorFactory)
+                              .maxRowsPerFrame(rowsPerFrame)
+                              .sortBy(SORT_KEY)
+                              .allocator(ArenaMemoryAllocator.create(ByteBuffer.allocate(FRAME_SIZE)))
+                              .frameType(FrameType.latestRowBased())
+                              .frames(),
+          numChannels
+      );
+      return new SortInput(type, channels);
+    }
+
+    private static RowSignature sortableSignature(final ColumnType type)
+    {
+      return FrameWriters.sortableSignature(RowSignature.builder().add(COLUMN, type).build(), SORT_KEY);
+    }
+
+    /**
+     * Returns the values {@code [0, n)} in a fixed shuffled order. Requires {@code n} coprime with 37.
+     */
+    private static List<Long> shuffledLongs(final int n)
+    {
+      final List<Long> values = new ArrayList<>(n);
+      for (int i = 0; i < n; i++) {
+        values.add((long) i * 37 % n);
+      }
+      return values;
+    }
+
+    private static List<Long> longRange(final long start, final long end)
+    {
+      return LongStream.range(start, end).boxed().toList();
     }
   }
 
@@ -236,7 +615,6 @@ public class SuperSorterTest
    * Parameterized test cases that use {@link TestIndex#getNoRollupIncrementalTestIndex} with various frame sizes,
    * numbers of channels, and worker configurations.
    */
-  @RunWith(Parameterized.class)
   public static class ParameterizedCasesTest extends InitializedNullHandlingTest
   {
     private static CursorFactory CURSOR_FACTORY;
@@ -248,26 +626,19 @@ public class SuperSorterTest
      */
     private static final Map<ClusterBy, List<List<Object>>> SORTED_TEST_ROWS = new HashMap<>();
 
-    @Rule
-    public TemporaryFolder temporaryFolder = new TemporaryFolder();
-
-    private final FrameType outputFrameType;
-    private final int maxRowsPerFrame;
-    private final int maxBytesPerFrame;
-    private final int numChannels;
-    private final int maxActiveProcessors;
-    private final int maxChannelsPerProcessor;
-    private final int numThreads;
-    private final boolean isComposedStorage;
-    private final boolean partitionsDeferred;
-    private final long limitHint;
+    @RegisterExtension
+    public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
 
     private RowSignature signature;
     private FrameProcessorExecutor exec;
     private List<ReadableFrameChannel> inputChannels;
     private FrameReader frameReader;
 
-    public ParameterizedCasesTest(
+    /**
+     * One case of the {@link #constructorFeeder()} matrix. Supplied as a single test-method parameter rather than
+     * as ten positional ones, so the test signatures stay readable.
+     */
+    record SortCase(
         FrameType outputFrameType,
         int maxRowsPerFrame,
         int maxBytesPerFrame,
@@ -280,33 +651,15 @@ public class SuperSorterTest
         long limitHint
     )
     {
-      this.outputFrameType = outputFrameType;
-      this.maxRowsPerFrame = maxRowsPerFrame;
-      this.maxBytesPerFrame = maxBytesPerFrame;
-      this.numChannels = numChannels;
-      this.maxActiveProcessors = maxActiveProcessors;
-      this.maxChannelsPerProcessor = maxChannelsPerProcessor;
-      this.numThreads = numThreads;
-      this.isComposedStorage = isComposedStorage;
-      this.partitionsDeferred = partitionsDeferred;
-      this.limitHint = limitHint;
     }
 
-    @Parameterized.Parameters(
-        name = "outputFrameType = {0}, "
-               + "maxRowsPerFrame = {1}, "
-               + "maxBytesPerFrame = {2}, "
-               + "numChannels = {3}, "
-               + "maxActiveProcessors = {4}, "
-               + "maxChannelsPerProcessor= {5}, "
-               + "numThreads = {6}, "
-               + "isComposedStorage = {7}, "
-               + "partitionsDeferred = {8}, "
-               + "limitHint = {9}"
-    )
-    public static Iterable<Object[]> constructorFeeder()
+    /**
+     * Cases for the tests below. These are {@link ParameterizedTest} rather than a parameterized class
+     * for performance reasons: <a href="https://github.com/apache/maven-surefire/issues/3439">maven-surefire#3439</a>.
+     */
+    public static Iterable<SortCase> constructorFeeder()
     {
-      final List<Object[]> constructors = new ArrayList<>();
+      final List<SortCase> constructors = new ArrayList<>();
 
       final FrameType[] rowBasedFrameTypes =
           Arrays.stream(FrameType.values()).filter(FrameType::isRowBased).toArray(FrameType[]::new);
@@ -323,7 +676,7 @@ public class SuperSorterTest
                       for (boolean partitionsDeferred : new boolean[]{true, false}) {
                         for (long limitHint : new long[]{SuperSorter.UNLIMITED, 3, 1_000}) {
                           constructors.add(
-                              new Object[]{
+                              new SortCase(
                                   outputFrameType,
                                   maxRowsPerFrame,
                                   maxBytesPerFrame,
@@ -334,7 +687,7 @@ public class SuperSorterTest
                                   isComposedStorage,
                                   partitionsDeferred,
                                   limitHint
-                              }
+                              )
                           );
                         }
                       }
@@ -352,7 +705,7 @@ public class SuperSorterTest
       for (boolean isComposedStorage : new boolean[]{true, false}) {
         for (long limitHint : new long[]{SuperSorter.UNLIMITED, 3, 1_000}) {
           constructors.add(
-              new Object[]{
+              new SortCase(
                   FrameType.latestRowBased(),
                   1 /* maxRowsPerFrame */,
                   20_000 /* maxBytesPerFrame */,
@@ -363,7 +716,7 @@ public class SuperSorterTest
                   isComposedStorage,
                   false /* partitionsDeferred */,
                   limitHint
-              }
+              )
           );
         }
       }
@@ -371,7 +724,7 @@ public class SuperSorterTest
       return constructors;
     }
 
-    @BeforeClass
+    @BeforeAll
     public static void setUpClass()
     {
       CURSOR_FACTORY = new QueryableIndexCursorFactory(TestIndex.getNoRollupMMappedTestIndex());
@@ -379,7 +732,7 @@ public class SuperSorterTest
           FrameSequenceBuilder.signatureWithRowNumber(CURSOR_FACTORY.getRowSignature());
     }
 
-    @AfterClass
+    @AfterAll
     public static void tearDownClass()
     {
       CURSOR_FACTORY = null;
@@ -387,15 +740,7 @@ public class SuperSorterTest
       SORTED_TEST_ROWS.clear();
     }
 
-    @Before
-    public void setUp()
-    {
-      exec = new FrameProcessorExecutor(
-          MoreExecutors.listeningDecorator(Execs.multiThreaded(numThreads, getClass().getSimpleName() + "[%d]"))
-      );
-    }
-
-    @After
+    @AfterEach
     public void tearDown() throws Exception
     {
       if (exec != null) {
@@ -411,44 +756,53 @@ public class SuperSorterTest
      *
      * Sets {@link #inputChannels}, {@link #signature}, and {@link #frameReader}.
      */
-    private void setUpInputChannels(final ClusterBy clusterBy) throws Exception
+    private void setUpInputChannels(final SortCase sortCase, final ClusterBy clusterBy) throws Exception
     {
       if (signature != null || inputChannels != null) {
         throw new ISE("Channels already created for this case");
       }
 
+      exec = new FrameProcessorExecutor(
+          MoreExecutors.listeningDecorator(
+              Execs.multiThreaded(sortCase.numThreads(), getClass().getSimpleName() + "[%d]")
+          )
+      );
+
       final FrameSequenceBuilder frameSequenceBuilder =
           FrameSequenceBuilder.fromCursorFactory(CURSOR_FACTORY)
-                              .maxRowsPerFrame(maxRowsPerFrame)
+                              .maxRowsPerFrame(sortCase.maxRowsPerFrame())
                               .sortBy(clusterBy.getColumns())
-                              .allocator(ArenaMemoryAllocator.create(ByteBuffer.allocate(maxBytesPerFrame)))
+                              .allocator(
+                                  ArenaMemoryAllocator.create(ByteBuffer.allocate(sortCase.maxBytesPerFrame()))
+                              )
                               .frameType(FrameType.latestRowBased())
                               .populateRowNumber();
 
-      inputChannels = makeRoundRobinChannels(frameSequenceBuilder.frames(), numChannels);
+      inputChannels = makeRoundRobinChannels(frameSequenceBuilder.frames(), sortCase.numChannels());
       signature = FrameWriters.sortableSignature(CURSOR_FACTORY_SIGNATURE_WITH_ROW_NUMBER, clusterBy.getColumns());
       frameReader = FrameReader.create(signature);
     }
 
     private void verifySuperSorter(
+        final SortCase sortCase,
         final ClusterBy clusterBy,
         final ClusterByPartitions clusterByPartitions
     ) throws Exception
     {
       final File tempFolder = temporaryFolder.newFolder();
-      final OutputChannelFactory outputChannelFactory = isComposedStorage ? new ComposingOutputChannelFactory(
+      final OutputChannelFactory outputChannelFactory = sortCase.isComposedStorage() ? new ComposingOutputChannelFactory(
           ImmutableList.of(
-              new FileOutputChannelFactory(new File(tempFolder, "1"), maxBytesPerFrame, null, FrameTestUtil.WT_CONTEXT_LEGACY),
-              new FileOutputChannelFactory(new File(tempFolder, "2"), maxBytesPerFrame, null, FrameTestUtil.WT_CONTEXT_LEGACY)
+              new FileOutputChannelFactory(new File(tempFolder, "1"), sortCase.maxBytesPerFrame(), null, FrameTestUtil.WT_CONTEXT_LEGACY),
+              new FileOutputChannelFactory(new File(tempFolder, "2"), sortCase.maxBytesPerFrame(), null, FrameTestUtil.WT_CONTEXT_LEGACY)
           ),
-          maxBytesPerFrame
-      ) : new FileOutputChannelFactory(tempFolder, maxBytesPerFrame, null, FrameTestUtil.WT_CONTEXT_LEGACY);
-      final RowKeyReader keyReader = clusterBy.keyReader(signature, outputFrameType);
+          sortCase.maxBytesPerFrame()
+      ) : new FileOutputChannelFactory(tempFolder, sortCase.maxBytesPerFrame(), null, FrameTestUtil.WT_CONTEXT_LEGACY);
+      final RowKeyReader keyReader = clusterBy.keyReader(signature, sortCase.outputFrameType());
       final Comparator<RowKey> keyComparator = clusterBy.keyComparator(signature);
       final SettableFuture<ClusterByPartitions> clusterByPartitionsFuture = SettableFuture.create();
       final SuperSorterProgressTracker superSorterProgressTracker = new SuperSorterProgressTracker();
 
-      if (!partitionsDeferred) {
+      if (!sortCase.partitionsDeferred()) {
         clusterByPartitionsFuture.set(clusterByPartitions);
       }
 
@@ -459,25 +813,26 @@ public class SuperSorterTest
           clusterByPartitionsFuture,
           exec,
           FrameProcessorDecorator.NONE,
-          makeOutputChannelFactory(new FileOutputChannelFactory(tempFolder, maxBytesPerFrame, null, FrameTestUtil.WT_CONTEXT_LEGACY)),
+          makeOutputChannelFactory(new FileOutputChannelFactory(tempFolder, sortCase.maxBytesPerFrame(), null, FrameTestUtil.WT_CONTEXT_LEGACY)),
           makeOutputChannelFactory(outputChannelFactory),
-          outputFrameType,
-          maxActiveProcessors,
-          maxChannelsPerProcessor,
-          limitHint,
+          sortCase.outputFrameType(),
+          sortCase.maxActiveProcessors(),
+          sortCase.maxChannelsPerProcessor(),
+          sortCase.maxBytesPerFrame(),
+          sortCase.limitHint(),
           null,
           superSorterProgressTracker,
           false,
           null
       );
 
-      if (partitionsDeferred) {
+      if (sortCase.partitionsDeferred()) {
         superSorter.setNoWorkRunnable(() -> clusterByPartitionsFuture.set(clusterByPartitions));
       }
 
       final OutputChannels outputChannels = superSorter.run().get();
-      Assert.assertEquals(clusterByPartitions.size(), outputChannels.getAllChannels().size());
-      Assert.assertEquals(Double.valueOf(1.0), superSorterProgressTracker.snapshot().getProgressDigest());
+      Assertions.assertEquals(clusterByPartitions.size(), outputChannels.getAllChannels().size());
+      Assertions.assertEquals(Double.valueOf(1.0), superSorterProgressTracker.snapshot().getProgressDigest());
 
       final int[] clusterByColumns = clusterBy.getColumns().stream().mapToInt(
           part -> signature.indexOf(part.columnName())
@@ -501,11 +856,11 @@ public class SuperSorterTest
                 array[i] = row.get(clusterByColumns[i]);
               }
 
-              final RowKey key = createKey(clusterBy, array);
+              final RowKey key = createKey(sortCase, clusterBy, array);
 
               if (!(partition.getStart() == null || keyComparator.compare(key, partition.getStart()) >= 0)) {
                 // Defer formatting of error message until it's actually needed
-                Assert.fail(
+                Assertions.fail(
                     StringUtils.format(
                         "Key %s >= partition %,d start %s",
                         keyReader.read(key),
@@ -516,7 +871,7 @@ public class SuperSorterTest
               }
 
               if (!(partition.getEnd() == null || keyComparator.compare(key, partition.getEnd()) < 0)) {
-                Assert.fail(
+                Assertions.fail(
                     StringUtils.format(
                         "Key %s < partition %,d end %s",
                         keyReader.read(key),
@@ -531,19 +886,20 @@ public class SuperSorterTest
         );
       }
 
-      if (limitHint != SuperSorter.UNLIMITED) {
-        MatcherAssert.assertThat(readRows.size(), Matchers.greaterThanOrEqualTo(Ints.checkedCast(limitHint)));
+      if (sortCase.limitHint() != SuperSorter.UNLIMITED) {
+        MatcherAssert.assertThat(readRows.size(), Matchers.greaterThanOrEqualTo(Ints.checkedCast(sortCase.limitHint())));
       }
 
       final Sequence<List<Object>> expectedRows =
           Sequences.simple(getOrComputeSortedTestRows(clusterBy))
-                   .limit(limitHint == SuperSorter.UNLIMITED ? Long.MAX_VALUE : readRows.size());
+                   .limit(sortCase.limitHint() == SuperSorter.UNLIMITED ? Long.MAX_VALUE : readRows.size());
 
       FrameTestUtil.assertRowsEqual(expectedRows, Sequences.simple(readRows));
     }
 
-    @Test
-    public void test_clusterByQualityLongAscRowNumberAsc_onePartition() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByQualityLongAscRowNumberAsc_onePartition(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -553,12 +909,13 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
-      verifySuperSorter(clusterBy, ClusterByPartitions.oneUniversalPartition());
+      setUpInputChannels(sortCase, clusterBy);
+      verifySuperSorter(sortCase, clusterBy, ClusterByPartitions.oneUniversalPartition());
     }
 
-    @Test
-    public void test_clusterByQualityLongAscRowNumberAsc_twoPartitionsOneEmpty() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByQualityLongAscRowNumberAsc_twoPartitionsOneEmpty(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -568,10 +925,11 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
+      setUpInputChannels(sortCase, clusterBy);
 
-      final RowKey zeroZero = createKey(clusterBy, 0L, 0L);
+      final RowKey zeroZero = createKey(sortCase, clusterBy, 0L, 0L);
       verifySuperSorter(
+          sortCase,
           clusterBy,
           new ClusterByPartitions(
               ImmutableList.of(
@@ -582,8 +940,9 @@ public class SuperSorterTest
       );
     }
 
-    @Test
-    public void test_clusterByQualityDescRowNumberAsc_fourPartitions() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByQualityDescRowNumberAsc_fourPartitions(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -593,36 +952,37 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
+      setUpInputChannels(sortCase, clusterBy);
 
       final ClusterByPartitions partitions = new ClusterByPartitions(
           ImmutableList.of(
               new ClusterByPartition(
-                  createKey(clusterBy, "travel", 8L),
-                  createKey(clusterBy, "premium", 506L)
+                  createKey(sortCase, clusterBy, "travel", 8L),
+                  createKey(sortCase, clusterBy, "premium", 506L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, "premium", 506L),
-                  createKey(clusterBy, "mezzanine", 204L)
+                  createKey(sortCase, clusterBy, "premium", 506L),
+                  createKey(sortCase, clusterBy, "mezzanine", 204L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, "mezzanine", 204L),
-                  createKey(clusterBy, "health", 900L)
+                  createKey(sortCase, clusterBy, "mezzanine", 204L),
+                  createKey(sortCase, clusterBy, "health", 900L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, "health", 900L),
+                  createKey(sortCase, clusterBy, "health", 900L),
                   null
               )
           )
       );
 
-      Assert.assertEquals(4, partitions.size());
+      Assertions.assertEquals(4, partitions.size());
 
-      verifySuperSorter(clusterBy, partitions);
+      verifySuperSorter(sortCase, clusterBy, partitions);
     }
 
-    @Test
-    public void test_clusterByTimeAscMarketAscRowNumberAsc_fourPartitions() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByTimeAscMarketAscRowNumberAsc_fourPartitions(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -633,36 +993,37 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
+      setUpInputChannels(sortCase, clusterBy);
 
       final ClusterByPartitions partitions = new ClusterByPartitions(
           ImmutableList.of(
               new ClusterByPartition(
-                  createKey(clusterBy, 1294790400000L, "spot", 0L),
-                  createKey(clusterBy, 1296864000000L, "spot", 302L)
+                  createKey(sortCase, clusterBy, 1294790400000L, "spot", 0L),
+                  createKey(sortCase, clusterBy, 1296864000000L, "spot", 302L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1296864000000L, "spot", 302L),
-                  createKey(clusterBy, 1298851200000L, "spot", 604L)
+                  createKey(sortCase, clusterBy, 1296864000000L, "spot", 302L),
+                  createKey(sortCase, clusterBy, 1298851200000L, "spot", 604L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1298851200000L, "spot", 604L),
-                  createKey(clusterBy, 1300838400000L, "total_market", 906L)
+                  createKey(sortCase, clusterBy, 1298851200000L, "spot", 604L),
+                  createKey(sortCase, clusterBy, 1300838400000L, "total_market", 906L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1300838400000L, "total_market", 906L),
+                  createKey(sortCase, clusterBy, 1300838400000L, "total_market", 906L),
                   null
               )
           )
       );
 
-      Assert.assertEquals(4, partitions.size());
+      Assertions.assertEquals(4, partitions.size());
 
-      verifySuperSorter(clusterBy, partitions);
+      verifySuperSorter(sortCase, clusterBy, partitions);
     }
 
-    @Test
-    public void test_clusterByPlacementishDescRowNumberAsc_fourPartitions() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByPlacementishDescRowNumberAsc_fourPartitions(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -672,36 +1033,37 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
+      setUpInputChannels(sortCase, clusterBy);
 
       final ClusterByPartitions partitions = new ClusterByPartitions(
           ImmutableList.of(
               new ClusterByPartition(
-                  createKey(clusterBy, ImmutableList.of("preferred", "t"), 7L),
-                  createKey(clusterBy, ImmutableList.of("p", "preferred"), 506L)
+                  createKey(sortCase, clusterBy, ImmutableList.of("preferred", "t"), 7L),
+                  createKey(sortCase, clusterBy, ImmutableList.of("p", "preferred"), 506L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, ImmutableList.of("p", "preferred"), 506L),
-                  createKey(clusterBy, ImmutableList.of("m", "preferred"), 204L)
+                  createKey(sortCase, clusterBy, ImmutableList.of("p", "preferred"), 506L),
+                  createKey(sortCase, clusterBy, ImmutableList.of("m", "preferred"), 204L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, ImmutableList.of("m", "preferred"), 204L),
-                  createKey(clusterBy, ImmutableList.of("h", "preferred"), 900L)
+                  createKey(sortCase, clusterBy, ImmutableList.of("m", "preferred"), 204L),
+                  createKey(sortCase, clusterBy, ImmutableList.of("h", "preferred"), 900L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, ImmutableList.of("h", "preferred"), 900L),
+                  createKey(sortCase, clusterBy, ImmutableList.of("h", "preferred"), 900L),
                   null
               )
           )
       );
 
-      Assert.assertEquals(4, partitions.size());
+      Assertions.assertEquals(4, partitions.size());
 
-      verifySuperSorter(clusterBy, partitions);
+      verifySuperSorter(sortCase, clusterBy, partitions);
     }
 
-    @Test
-    public void test_clusterByQualityLongDescRowNumberAsc_fourPartitions() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByQualityLongDescRowNumberAsc_fourPartitions(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -711,36 +1073,37 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
+      setUpInputChannels(sortCase, clusterBy);
 
       final ClusterByPartitions partitions = new ClusterByPartitions(
           ImmutableList.of(
               new ClusterByPartition(
-                  createKey(clusterBy, 1800L, 8L),
-                  createKey(clusterBy, 1600L, 506L)
+                  createKey(sortCase, clusterBy, 1800L, 8L),
+                  createKey(sortCase, clusterBy, 1600L, 506L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1600L, 506L),
-                  createKey(clusterBy, 1400L, 204L)
+                  createKey(sortCase, clusterBy, 1600L, 506L),
+                  createKey(sortCase, clusterBy, 1400L, 204L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1400L, 204L),
-                  createKey(clusterBy, 1300L, 900L)
+                  createKey(sortCase, clusterBy, 1400L, 204L),
+                  createKey(sortCase, clusterBy, 1300L, 900L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1300L, 900L),
+                  createKey(sortCase, clusterBy, 1300L, 900L),
                   null
               )
           )
       );
 
-      Assert.assertEquals(4, partitions.size());
+      Assertions.assertEquals(4, partitions.size());
 
-      verifySuperSorter(clusterBy, partitions);
+      verifySuperSorter(sortCase, clusterBy, partitions);
     }
 
-    @Test
-    public void test_clusterByQualityLongDescRowNumberAsc_fourPartitions_durableStorage() throws Exception
+    @ParameterizedTest
+    @MethodSource("constructorFeeder")
+    public void test_clusterByQualityLongDescRowNumberAsc_fourPartitions_durableStorage(final SortCase sortCase) throws Exception
     {
       final ClusterBy clusterBy = new ClusterBy(
           ImmutableList.of(
@@ -750,38 +1113,38 @@ public class SuperSorterTest
           0
       );
 
-      setUpInputChannels(clusterBy);
+      setUpInputChannels(sortCase, clusterBy);
 
       final ClusterByPartitions partitions = new ClusterByPartitions(
           ImmutableList.of(
               new ClusterByPartition(
-                  createKey(clusterBy, 1800L, 8L),
-                  createKey(clusterBy, 1600L, 506L)
+                  createKey(sortCase, clusterBy, 1800L, 8L),
+                  createKey(sortCase, clusterBy, 1600L, 506L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1600L, 506L),
-                  createKey(clusterBy, 1400L, 204L)
+                  createKey(sortCase, clusterBy, 1600L, 506L),
+                  createKey(sortCase, clusterBy, 1400L, 204L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1400L, 204L),
-                  createKey(clusterBy, 1300L, 900L)
+                  createKey(sortCase, clusterBy, 1400L, 204L),
+                  createKey(sortCase, clusterBy, 1300L, 900L)
               ),
               new ClusterByPartition(
-                  createKey(clusterBy, 1300L, 900L),
+                  createKey(sortCase, clusterBy, 1300L, 900L),
                   null
               )
           )
       );
 
-      Assert.assertEquals(4, partitions.size());
+      Assertions.assertEquals(4, partitions.size());
 
-      verifySuperSorter(clusterBy, partitions);
+      verifySuperSorter(sortCase, clusterBy, partitions);
     }
 
-    private RowKey createKey(final ClusterBy clusterBy, final Object... objects)
+    private RowKey createKey(final SortCase sortCase, final ClusterBy clusterBy, final Object... objects)
     {
       final RowSignature keySignature = KeyTestUtils.createKeySignature(clusterBy.getColumns(), signature);
-      return KeyTestUtils.createKey(keySignature, outputFrameType, objects);
+      return KeyTestUtils.createKey(keySignature, sortCase.outputFrameType(), objects);
     }
 
     /**
@@ -831,7 +1194,8 @@ public class SuperSorterTest
   /**
    * Parameterized test cases for the combiner functionality.
    */
-  @RunWith(Parameterized.class)
+  @ParameterizedClass
+  @MethodSource("constructorFeeder")
   public static class CombinerTest extends InitializedNullHandlingTest
   {
     private static final int FRAME_SIZE = 1_000_000;
@@ -849,7 +1213,6 @@ public class SuperSorterTest
     private static final RowSignature SORTABLE_SIGNATURE =
         FrameWriters.sortableSignature(SIGNATURE, CLUSTER_BY.getColumns());
 
-    @Parameterized.Parameters(name = "maxRowsPerFrame = {0}, maxChannelsPerMerger = {1}")
     public static Iterable<Object[]> constructorFeeder()
     {
       final List<Object[]> constructors = new ArrayList<>();
@@ -861,8 +1224,8 @@ public class SuperSorterTest
       return constructors;
     }
 
-    @Rule
-    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+    @RegisterExtension
+    public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
 
     private final int maxRowsPerFrame;
     private final int maxChannelsPerMerger;
@@ -874,7 +1237,7 @@ public class SuperSorterTest
       this.maxChannelsPerMerger = maxChannelsPerMerger;
     }
 
-    @Before
+    @BeforeEach
     public void setUp()
     {
       exec = new FrameProcessorExecutor(
@@ -882,7 +1245,7 @@ public class SuperSorterTest
       );
     }
 
-    @After
+    @AfterEach
     public void tearDown()
     {
       exec.getExecutorService().shutdownNow();
@@ -910,7 +1273,7 @@ public class SuperSorterTest
           SuperSorter.UNLIMITED
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableList.of("a", 11L),
               ImmutableList.of("b", 22L),
@@ -941,7 +1304,7 @@ public class SuperSorterTest
           SuperSorter.UNLIMITED
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableList.of("a", 10L),
               ImmutableList.of("b", 10L)
@@ -985,7 +1348,7 @@ public class SuperSorterTest
           SuperSorter.UNLIMITED
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableList.of("a", 11L),
               ImmutableList.of("b", 22L),
@@ -1018,7 +1381,7 @@ public class SuperSorterTest
       );
 
       // 5 channels * (1 + 2 + 3) = 30
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(ImmutableList.of("x", 30L)),
           rows
       );
@@ -1046,19 +1409,46 @@ public class SuperSorterTest
             limit
         );
 
-        Assert.assertEquals(
-            StringUtils.format("limit[%d]: expected exactly %d row(s), got %d", limit, limit, rows.size()),
+        Assertions.assertEquals(
             limit,
-            rows.size()
+            rows.size(),
+            StringUtils.format("limit[%d]: expected exactly %d row(s), got %d", limit, limit, rows.size())
         );
-        Assert.assertEquals(ImmutableList.of("a", 11L), rows.get(0));
+        Assertions.assertEquals(ImmutableList.of("a", 11L), rows.get(0));
         if (limit >= 2) {
-          Assert.assertEquals(ImmutableList.of("b", 22L), rows.get(1));
+          Assertions.assertEquals(ImmutableList.of("b", 22L), rows.get(1));
         }
         if (limit >= 3) {
-          Assert.assertEquals(ImmutableList.of("c", 33L), rows.get(2));
+          Assertions.assertEquals(ImmutableList.of("c", 33L), rows.get(2));
         }
       }
+    }
+
+    @Test
+    public void testCombineWithRowLimit_inputExceedsBuffer() throws Exception
+    {
+      final List<Object[][]> channelData = new ArrayList<>();
+      for (int i = 0; i < 10; i++) {
+        channelData.add(new Object[][]{{"a", 1L}, {"b", 1L}, {"c", 1L}});
+      }
+
+      final List<List<Object>> rows = runCombiningSuperSorter(
+          SIGNATURE,
+          CLUSTER_BY,
+          SORTABLE_SIGNATURE,
+          channelData,
+          ClusterByPartitions.oneUniversalPartition(),
+          2,
+          2
+      );
+
+      Assertions.assertEquals(
+          ImmutableList.of(
+              ImmutableList.of("a", 10L),
+              ImmutableList.of("b", 10L)
+          ),
+          rows
+      );
     }
 
     /**
@@ -1084,7 +1474,7 @@ public class SuperSorterTest
       );
 
       // All rows combine to one; rowLimit = 1 is satisfied.
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(ImmutableList.of("x", 6L)),
           rows
       );
@@ -1110,7 +1500,7 @@ public class SuperSorterTest
           SuperSorter.UNLIMITED
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableList.of("a", 3L),
               ImmutableList.of("b", 7L)
@@ -1137,7 +1527,7 @@ public class SuperSorterTest
           SuperSorter.UNLIMITED
       );
 
-      Assert.assertEquals(ImmutableList.of(), rows);
+      Assertions.assertEquals(ImmutableList.of(), rows);
     }
 
     /**
@@ -1175,7 +1565,7 @@ public class SuperSorterTest
           SuperSorter.UNLIMITED
       );
 
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ImmutableList.of(
               ImmutableList.of(1L, 110L),
               ImmutableList.of(2L, 220L),
@@ -1220,6 +1610,7 @@ public class SuperSorterTest
           FrameType.latestRowBased(),
           maxActiveProcessors,
           maxChannelsPerMerger,
+          FRAME_SIZE,
           rowLimit,
           null,
           new SuperSorterProgressTracker(),

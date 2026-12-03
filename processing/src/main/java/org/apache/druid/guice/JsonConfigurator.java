@@ -33,16 +33,16 @@ import com.google.common.collect.Iterables;
 import com.google.inject.Inject;
 import com.google.inject.ProvisionException;
 import com.google.inject.spi.Message;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ElementKind;
+import jakarta.validation.Path;
+import jakarta.validation.Validator;
 import org.apache.commons.text.StringSubstitutor;
 import org.apache.commons.text.lookup.StringLookupFactory;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 
 import javax.annotation.Nullable;
-import javax.validation.ConstraintViolation;
-import javax.validation.ElementKind;
-import javax.validation.Path;
-import javax.validation.Validator;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -187,11 +187,12 @@ public class JsonConfigurator
               } else {
                 path.append(".").append(pathPart);
               }
+              beanClazz = theField.getType();
             }
           }
         }
         catch (NoSuchFieldException e) {
-          throw new RuntimeException(e);
+          path = new StringBuilder(violation.getPropertyPath().toString());
         }
 
         messages.add(StringUtils.format("%s - %s", path.toString(), violation.getMessage()));

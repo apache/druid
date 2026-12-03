@@ -20,6 +20,7 @@
 package org.apache.druid.data.input.impl;
 
 import com.google.common.base.Predicates;
+import com.google.common.base.Throwables;
 import com.google.common.collect.Lists;
 import org.apache.druid.data.input.InputEntity;
 import org.apache.druid.data.input.InputFilePointer;
@@ -28,9 +29,10 @@ import org.apache.druid.data.input.MaxSizeSplitHintSpec;
 import org.apache.druid.data.input.impl.systemfield.SystemField;
 import org.apache.druid.data.input.impl.systemfield.SystemFields;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
@@ -53,6 +55,9 @@ import java.util.stream.Stream;
 
 public class CloudObjectInputSourceTest
 {
+  @RegisterExtension
+  public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
+
   private static final String SCHEME = "s3";
 
   private static final List<URI> URIS = Collections.singletonList(
@@ -90,6 +95,22 @@ public class CloudObjectInputSourceTest
         URIS,
         inputSource.getUris()
     );
+  }
+
+  @Test
+  public void testDefaultValidatorRejectsColonInBucket()
+  {
+    final List<CloudObjectLocation> objects = Collections.singletonList(
+        new CloudObjectLocation("arn:aws:s3:us-east-1:123456789012:accesspoint:my-ap", "file.csv")
+    );
+    final Exception e = Assertions.assertThrows(
+        Exception.class,
+        () -> Mockito.mock(CloudObjectInputSource.class, Mockito.withSettings()
+            .useConstructor(SCHEME, null, null, objects, null, SystemFields.none())
+            .defaultAnswer(Mockito.CALLS_REAL_METHODS)
+        )
+    );
+    Assertions.assertInstanceOf(IllegalArgumentException.class, Throwables.getRootCause(e));
   }
 
   @Test
@@ -317,7 +338,7 @@ public class CloudObjectInputSourceTest
   }
 
   @Test
-  public void test_asFilePointers_populatorFetchesContent(@TempDir File tempDir) throws IOException
+  public void test_asFilePointers_populatorFetchesContent() throws IOException
   {
     final byte[] content = "hello,world\n1,2\n".getBytes(StandardCharsets.UTF_8);
 
@@ -335,7 +356,7 @@ public class CloudObjectInputSourceTest
     final List<InputFilePointer> pointers = inputSource.asFilePointers();
     Assertions.assertEquals(1, pointers.size());
 
-    final File dstFile = new File(tempDir, "fetched.csv");
+    final File dstFile = new File(temporaryFolder.getRoot(), "fetched.csv");
     pointers.get(0).populator().populate(dstFile);
 
     Assertions.assertArrayEquals(content, Files.readAllBytes(dstFile.toPath()));
