@@ -478,8 +478,8 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       Request proxyRequest
   )
   {
-    proxyRequest.timeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
-    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.timeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
 
     byte[] avaticaQuery = (byte[]) clientRequest.getAttribute(AVATICA_QUERY_ATTRIBUTE);
     if (avaticaQuery != null) {
@@ -590,7 +590,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
   {
     HttpClient client = super.createHttpClient();
     // override timeout set in ProxyServlet.createHttpClient
-    setTimeout(httpClientConfig.getReadTimeout().getMillis());
+    setTimeout(httpClientConfig.getReadTimeout().toMillis());
     return client;
   }
 

@@ -152,6 +152,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14266,7 +14267,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         QUERY_CONTEXT_DEFAULT,
         "SELECT exp(count(*)) + 10, sin(pi / 6), cos(pi / 6), tan(pi / 6), cot(pi / 6)," +
         "asin(exp(count(*)) / 2), acos(exp(count(*)) / 2), atan(exp(count(*)) / 2), atan2(exp(count(*)), 1)," +
-        "sinh(exp(count(*)) / 2), cosh(exp(count(*)) / 2), tanh(exp(count(*)) / 2), cbrt(exp(count(*))) " +
+        "sinh(exp(count(*)) / 2), cosh(exp(count(*)) / 2), tanh(exp(count(*)) / 2), cbrt(exp(count(*)))," +
+        "hypot(exp(count(*)), 3) " +
         "FROM druid.foo WHERE  dim2 = 0",
         CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(Druids.newTimeseriesQueryBuilder()
@@ -14292,7 +14294,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                    expressionPostAgg("p9", "sinh((exp(\"a0\") / 2))", ColumnType.DOUBLE),
                                    expressionPostAgg("p10", "cosh((exp(\"a0\") / 2))", ColumnType.DOUBLE),
                                    expressionPostAgg("p11", "tanh((exp(\"a0\") / 2))", ColumnType.DOUBLE),
-                                   expressionPostAgg("p12", "cbrt(exp(\"a0\"))", ColumnType.DOUBLE)
+                                   expressionPostAgg("p12", "cbrt(exp(\"a0\"))", ColumnType.DOUBLE),
+                                   expressionPostAgg("p13", "hypot(exp(\"a0\"),3)", ColumnType.DOUBLE)
                                )
                                .context(QUERY_CONTEXT_DEFAULT)
                                .build()),
@@ -14310,7 +14313,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 Math.sinh(0.5),
                 Math.cosh(0.5),
                 Math.tanh(0.5),
-                Math.cbrt(1.0)
+                Math.cbrt(1.0),
+                Math.hypot(1.0, 3.0)
             }
         )
     );
@@ -17646,6 +17650,25 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         )
                         .build()
         )
+    ).expectedResults(
+        ImmutableList.of(
+            new Object[]{3L}
+        )
+    ).run();
+  }
+
+  @Test
+  public void testFilterWithManyReferencesToProjectedExpression()
+  {
+    // 30 references to a five-node expression bloat the filter by more than Calcite's default limit of 100 when it
+    // is pushed below the projection.
+    final String condition = IntStream.range(0, 30)
+                                      .mapToObj(i -> StringUtils.format("p LIKE '%%%d%%'", i))
+                                      .collect(Collectors.joining(" OR "));
+    testBuilder().sql(
+        "SELECT COUNT(*)\n"
+        + "FROM (SELECT LOWER(LOWER(LOWER(LOWER(dim1)))) AS p FROM druid.foo)\n"
+        + "WHERE " + condition
     ).expectedResults(
         ImmutableList.of(
             new Object[]{3L}

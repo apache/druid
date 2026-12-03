@@ -87,7 +87,7 @@ public class OverlordProxyServlet extends ProxyServlet
   {
     HttpClient client = super.createHttpClient();
     // override timeout set in ProxyServlet.createHttpClient
-    setTimeout(httpClientConfig.getReadTimeout().getMillis());
+    setTimeout(httpClientConfig.getReadTimeout().toMillis());
     return client;
   }
 

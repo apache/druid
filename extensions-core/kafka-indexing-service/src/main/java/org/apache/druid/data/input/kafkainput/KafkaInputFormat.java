@@ -19,6 +19,7 @@
 
 package org.apache.druid.data.input.kafkainput;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.Preconditions;
 import org.apache.druid.common.config.Configs;
@@ -63,6 +64,8 @@ public class KafkaInputFormat implements InputFormat
   private final String topicColumnName;
   private final String partitionColumnName;
   private final String offsetColumnName;
+  @Nullable
+  private final String schemaIdColumnName;
 
   public KafkaInputFormat(
       @JsonProperty("headerFormat") @Nullable KafkaHeaderFormat headerFormat,
@@ -73,7 +76,8 @@ public class KafkaInputFormat implements InputFormat
       @JsonProperty("timestampColumnName") @Nullable String timestampColumnName,
       @JsonProperty("topicColumnName") @Nullable String topicColumnName,
       @JsonProperty("partitionColumnName") @Nullable String partitionColumnName,
-      @JsonProperty("offsetColumnName") @Nullable String offsetColumnName
+      @JsonProperty("offsetColumnName") @Nullable String offsetColumnName,
+      @JsonProperty("schemaIdColumnName") @Nullable String schemaIdColumnName
   )
   {
     this.headerFormat = headerFormat;
@@ -85,6 +89,7 @@ public class KafkaInputFormat implements InputFormat
     this.topicColumnName = topicColumnName != null ? topicColumnName : DEFAULT_TOPIC_COLUMN_NAME;
     this.partitionColumnName = Configs.valueOrDefault(partitionColumnName, DEFAULT_PARTITION_COLUMN_NAME);
     this.offsetColumnName = Configs.valueOrDefault(offsetColumnName, DEFAULT_OFFSET_COLUMN_NAME);
+    this.schemaIdColumnName = schemaIdColumnName;
   }
 
   @Override
@@ -139,7 +144,8 @@ public class KafkaInputFormat implements InputFormat
         timestampColumnName,
         topicColumnName,
         partitionColumnName,
-        offsetColumnName
+        offsetColumnName,
+        schemaIdColumnName
     );
   }
 
@@ -205,6 +211,18 @@ public class KafkaInputFormat implements InputFormat
     return offsetColumnName;
   }
 
+  /**
+   * Name of the column for the Confluent Schema Registry schema ID of the Kafka record value, or null if the schema ID
+   * is not ingested.
+   */
+  @Nullable
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public String getSchemaIdColumnName()
+  {
+    return schemaIdColumnName;
+  }
+
   @Override
   public boolean equals(Object o)
   {
@@ -223,7 +241,8 @@ public class KafkaInputFormat implements InputFormat
            && Objects.equals(timestampColumnName, that.timestampColumnName)
            && Objects.equals(topicColumnName, that.topicColumnName)
            && Objects.equals(partitionColumnName, that.partitionColumnName)
-           && Objects.equals(offsetColumnName, that.offsetColumnName);
+           && Objects.equals(offsetColumnName, that.offsetColumnName)
+           && Objects.equals(schemaIdColumnName, that.schemaIdColumnName);
   }
 
   @Override
@@ -238,7 +257,8 @@ public class KafkaInputFormat implements InputFormat
         timestampColumnName,
         topicColumnName,
         partitionColumnName,
-        offsetColumnName
+        offsetColumnName,
+        schemaIdColumnName
     );
   }
 }

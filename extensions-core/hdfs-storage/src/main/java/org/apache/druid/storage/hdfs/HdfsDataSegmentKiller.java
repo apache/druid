@@ -83,7 +83,8 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
     final Path segmentPath = getPath(segment);
     log.info("Killing segment[%s] mapped to path[%s]", segment.getId(), segmentPath);
 
-    try (final FileSystem fs = segmentPath.getFileSystem(config)) {
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(segmentPath, config)) {
+      final FileSystem fs = handle.get();
       final String filename = segmentPath.getName();
       final CompressionUtils.Format compressionFormat = CompressionUtils.Format.fromFileName(filename);
 
@@ -171,8 +172,9 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
     }
 
     log.info("Deleting all segment files from hdfs dir [%s].", storageDirectory.toUri().toString());
-    final FileSystem fs = storageDirectory.getFileSystem(config);
-    fs.delete(storageDirectory, true);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(storageDirectory, config)) {
+      handle.get().delete(storageDirectory, true);
+    }
   }
 
   private void removeEmptyParentDirectories(final FileSystem fs, final Path segmentPath, final int depth)
@@ -199,13 +201,15 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
       return;
     }
 
-    final FileSystem fs = dirToDelete.getFileSystem(config);
-    if (!fs.exists(dirToDelete)) {
-      return;
-    }
-    log.info("Deleting deep storage directory[%s]", dirToDelete);
-    if (!fs.delete(dirToDelete, true)) {
-      throw new IOException("Failed to delete deep storage directory[" + dirToDelete + "].");
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(dirToDelete, config)) {
+      final FileSystem fs = handle.get();
+      if (!fs.exists(dirToDelete)) {
+        return;
+      }
+      log.info("Deleting deep storage directory[%s]", dirToDelete);
+      if (!fs.delete(dirToDelete, true)) {
+        throw new IOException("Failed to delete deep storage directory[" + dirToDelete + "].");
+      }
     }
   }
 

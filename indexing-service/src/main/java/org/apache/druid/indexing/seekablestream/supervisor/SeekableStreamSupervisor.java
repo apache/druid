@@ -1696,12 +1696,16 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
-  public Runnable buildDynamicAllocationTask(
+  /**
+   * Submits a {@link DynamicAllocationTasksNotice} to the notice queue of this supervisor.
+   * The {@code scaleAction} is invoked later on the notice thread and must not block.
+   */
+  public void submitScalingNotice(
       Callable<Integer> scaleAction,
       Runnable onSuccessfulScale
   )
   {
-    return () -> addNotice(new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, false));
+    addNotice(new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, false));
   }
 
   @VisibleForTesting
