@@ -258,17 +258,22 @@ public class DruidCoordinatorTest
 
     // Setup ServerInventoryView
     final DruidServer druidServer = new DruidServer("server1", "localhost", null, 5L, null, ServerType.HISTORICAL, tier, 0);
+    final DruidServer brokerServer = new DruidServer("broker1", "localhost", null, 5L, null, ServerType.BROKER, tier, 0);
     final LoadQueuePeon loadQueuePeon = createImmediateLoadPeonFor(druidServer);
     setupPeons(Collections.singletonMap("server1", loadQueuePeon));
     EasyMock.expect(serverInventoryView.getInventory()).andReturn(
         ImmutableList.of(druidServer)
     ).atLeastOnce();
+    EasyMock.expect(serverInventoryView.getInventoryValue("server1")).andReturn(druidServer).anyTimes();
+    EasyMock.expect(serverInventoryView.getInventoryValue("broker1")).andReturn(brokerServer).anyTimes();
+    EasyMock.expect(serverInventoryView.getInventoryValue("unknown")).andReturn(null).anyTimes();
     EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
     EasyMock.replay(serverInventoryView, loadQueueTaskMaster);
 
     coordinator.start();
 
     Assertions.assertNull(coordinator.getReplicationFactor(dataSegment.getId()));
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("server1", 1));
     Assertions.assertNull(coordinator.getBroadcastSegments());
 
     // Wait for this coordinator to become leader
@@ -318,6 +323,14 @@ public class DruidCoordinatorTest
     // under-replicated.
     Assertions.assertEquals(0L, underRepliicationCountsPerDataSourceUsingClusterView.getLong(dataSource));
     Assertions.assertEquals(Integer.valueOf(2), coordinator.getReplicationFactor(dataSegment.getId()));
+
+    // The only replica of the segment is on server1, so the segment has no replica on another historical
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 1, 1),
+        coordinator.getHistoricalReplicationStatus("server1", 1)
+    );
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("broker1", 1));
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("unknown", 1));
 
     coordinator.stop();
 

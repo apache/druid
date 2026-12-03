@@ -25,8 +25,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateDoubleFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (double[]) -> double[]} natural logarithm. {@code lanewise(VectorOperators.LOG)}
  * is emitted with the operator literally inline; the JDK routes this to a vectorized math library (Intel SVML on
@@ -53,9 +51,7 @@ public final class SimdDoubleLogProcessor extends SimdDoubleUnaryProcessor
       final VectorMask<Double> mask = SPECIES.indexInRange(i, currentSize);
       DoubleVector.fromArray(SPECIES, input, i, mask).lanewise(VectorOperators.LOG).intoArray(outValues, i, mask);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

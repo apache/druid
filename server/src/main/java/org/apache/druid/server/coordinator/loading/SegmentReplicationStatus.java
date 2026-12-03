@@ -23,6 +23,7 @@ import com.google.common.collect.Maps;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 
@@ -66,6 +67,33 @@ public class SegmentReplicationStatus
   public SegmentReplicaCount getReplicaCountsInCluster(SegmentId segmentId)
   {
     return totalReplicaCounts.get(segmentId);
+  }
+
+  /**
+   * Computes the replication status of the given segments, which are loaded on a single historical.
+   *
+   * @param segmentsOnHistorical Segments that are loaded on the historical.
+   * @param minReplicas          Minimum number of loaded replicas of each segment on other historicals.
+   */
+  public HistoricalReplicationStatus computeHistoricalReplicationStatus(
+      Iterable<DataSegment> segmentsOnHistorical,
+      int minReplicas
+  )
+  {
+    int loadedSegments = 0;
+    int underReplicatedSegments = 0;
+
+    for (DataSegment segment : segmentsOnHistorical) {
+      ++loadedSegments;
+      final SegmentReplicaCount replicaCount = totalReplicaCounts.get(segment.getId());
+
+      // The loaded count includes the replica on the historical itself, so exclude it
+      if (replicaCount == null || replicaCount.loadedNotDropping() - 1 < minReplicas) {
+        ++underReplicatedSegments;
+      }
+    }
+
+    return new HistoricalReplicationStatus(underReplicatedSegments == 0, loadedSegments, underReplicatedSegments);
   }
 
   /**

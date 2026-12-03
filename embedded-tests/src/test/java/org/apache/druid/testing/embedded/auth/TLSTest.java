@@ -46,7 +46,6 @@ import org.apache.druid.testing.embedded.EmbeddedHistorical;
 import org.apache.druid.testing.embedded.EmbeddedOverlord;
 import org.apache.druid.testing.embedded.EmbeddedRouter;
 import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
-import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -56,6 +55,7 @@ import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.channels.ClosedChannelException;
+import java.time.Duration;
 
 /**
  * Embedded test to verify communication with Druid services over TLS with
@@ -64,7 +64,7 @@ import java.nio.channels.ClosedChannelException;
 public class TLSTest extends EmbeddedClusterTestBase
 {
   private static final int MAX_BROKEN_PIPE_RETRIES = 30;
-  private static final Duration SSL_HANDSHAKE_TIMEOUT = new Duration(30 * 1000);
+  private static final Duration SSL_HANDSHAKE_TIMEOUT = Duration.ofSeconds(30);
 
   private static final String ERROR_CERTIFICATE_UNKNOWN = "Received fatal alert: certificate_unknown";
 
@@ -326,12 +326,10 @@ public class TLSTest extends EmbeddedClusterTestBase
         .withNumConnections(httpClientConfig.getNumConnections())
         .withReadTimeout(httpClientConfig.getReadTimeout())
         .withWorkerCount(httpClientConfig.getNumMaxThreads())
-        .withCompressionCodec(
-            HttpClientConfig.CompressionCodec.valueOf(StringUtils.toUpperCase(httpClientConfig.getCompressionCodec()))
-        )
         .withUnusedConnectionTimeoutDuration(httpClientConfig.getUnusedConnectionTimeout())
         .withSslHandshakeTimeout(SSL_HANDSHAKE_TIMEOUT)
-        .withSslContext(sslContext);
+        .withSslContext(sslContext)
+        .withCompressionCodec(httpClientConfig.getCompressionCodec());
   }
 
   private HttpClient makeCustomHttpClient(String keystorePath, String certAlias)
