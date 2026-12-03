@@ -3972,6 +3972,27 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
 
   @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
   @Test
+  public void testMvToArrayUnnestPreservesNullBetweenInlineRows()
+  {
+    skipVectorize();
+    testBuilder()
+        .sql("""
+            SELECT val
+            FROM UNNEST(ARRAY['a', NULL, 'b']) AS t(mv)
+            CROSS JOIN UNNEST(MV_TO_ARRAY(t.mv)) AS u(val)
+            """)
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"a"},
+                new Object[]{null},
+                new Object[]{"b"}
+            )
+        )
+        .run();
+  }
+
+  @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
+  @Test
   public void testUnnestInlineWithCount()
   {
     cannotVectorize();
