@@ -33,12 +33,12 @@ import org.apache.druid.java.util.http.client.netty.HttpClientChannelInitializer
 import org.apache.druid.java.util.http.client.pool.ChannelResourceFactory;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.java.util.http.client.pool.ResourcePoolConfig;
-import org.joda.time.Duration;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.FileInputStream;
 import java.security.KeyStore;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -66,11 +66,11 @@ public class HttpClientInit
                       ),
                       config.getSslContext(),
                       config.getProxyConfig(),
-                      config.getSslHandshakeTimeout() == null ? -1 : config.getSslHandshakeTimeout().getMillis()
+                      config.getSslHandshakeTimeout() == null ? -1 : config.getSslHandshakeTimeout().toMillis()
                   ),
                   new ResourcePoolConfig(
                       config.getNumConnections(),
-                      config.getUnusedConnectionTimeoutDuration().getMillis(),
+                      config.getUnusedConnectionTimeoutDuration().toMillis(),
                       config.getPoolImplementation()
                   ),
                   config.isEagerInitialization()
@@ -125,7 +125,7 @@ public class HttpClientInit
              .channel(NioSocketChannel.class)
              .handler(new HttpClientChannelInitializer())
              .option(ChannelOption.SO_KEEPALIVE, true)
-             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connectTimeout.getMillis()))
+             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connectTimeout.toMillis()))
              .option(ChannelOption.ALLOCATOR, byteBufAllocator);
 
     InternalLoggerFactory.setDefaultFactory(Slf4JLoggerFactory.INSTANCE);

@@ -80,6 +80,7 @@ org.apache.datasketches.memory.Memory#wrap(byte[], int, int, java.nio.ByteOrder)
 org.apache.druid.testing.simulate.EmbeddedMiddleManager#<init>() @ Middle Managers should be used for local embedded tests only and not pushed as they are slower and launch tasks as child processes. Use EmbeddedIndexer instead.
 org.apache.hadoop.fs.FileSystem#isDirectory(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isDirectory() instead.
 org.apache.hadoop.fs.FileSystem#isFile(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isPath instead.
+org.apache.hadoop.fs.Path#getFileSystem(org.apache.hadoop.conf.Configuration) @ Use org.apache.druid.storage.hdfs.HdfsFileSystemHandle#open(path, conf) instead, so that a fresh, uncached FileSystem (fs.<scheme>.impl.disable.cache=true) is closed when it is owned by the caller, while the shared FileSystem.CACHE instance stays open.
 java.util.concurrent.Executors#newFixedThreadPool(int) @ Executor is non-daemon and can prevent JVM shutdown, use org.apache.druid.java.util.common.concurrent.Execs#multiThreaded(int, java.lang.String) instead.
 
 @defaultMessage Use Locale.ENGLISH
