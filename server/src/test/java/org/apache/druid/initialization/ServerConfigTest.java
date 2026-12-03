@@ -20,9 +20,12 @@
 package org.apache.druid.initialization;
 
 import com.google.common.collect.ImmutableList;
+import com.google.inject.ProvisionException;
+import jakarta.validation.Validation;
 import nl.jqno.equalsverifier.EqualsVerifier;
 import nl.jqno.equalsverifier.Warning;
 import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
+import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.eclipse.jetty.http.UriCompliance;
@@ -30,6 +33,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import javax.ws.rs.HttpMethod;
+import java.util.Properties;
 
 public class ServerConfigTest
 {
@@ -93,6 +97,96 @@ public class ServerConfigTest
     Assertions.assertEquals(UriCompliance.RFC3986, modifiedConfig2.getUriCompliance());
     Assertions.assertFalse(modifiedConfig2.isEnforceStrictSNIHostChecking());
     Assertions.assertEquals(512, modifiedConfig2.getHeaderCacheSize());
+  }
+
+  @Test
+  public void testHumanReadableQueryTimeoutProperties()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.server.http.defaultQueryTimeout", "5m");
+    properties.setProperty("druid.server.http.maxQueryTimeout", "PT10M");
+
+    final ServerConfig config = fromProperties(properties);
+    Assertions.assertEquals(300_000L, config.getDefaultQueryTimeout());
+    Assertions.assertEquals(600_000L, config.getMaxQueryTimeout());
+  }
+
+  @Test
+  public void testLegacyQueryTimeoutPropertiesKeepFullLongRange()
+  {
+    final ServerConfig defaults = fromProperties(new Properties());
+    Assertions.assertEquals(300_000L, defaults.getDefaultQueryTimeout());
+    Assertions.assertEquals(Long.MAX_VALUE, defaults.getMaxQueryTimeout());
+
+    final Properties properties = new Properties();
+    properties.setProperty("druid.server.http.defaultQueryTimeout", "300000");
+    properties.setProperty("druid.server.http.maxQueryTimeout", String.valueOf(Long.MAX_VALUE));
+
+    final ServerConfig config = fromProperties(properties);
+    Assertions.assertEquals(300_000L, config.getDefaultQueryTimeout());
+    Assertions.assertEquals(Long.MAX_VALUE, config.getMaxQueryTimeout());
+  }
+
+  @Test
+  public void testMinimumQueryTimeoutValues()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.server.http.defaultQueryTimeout", "0");
+    properties.setProperty("druid.server.http.maxQueryTimeout", "1ms");
+
+    final ServerConfig config = fromProperties(properties);
+    Assertions.assertEquals(0L, config.getDefaultQueryTimeout());
+    Assertions.assertEquals(1L, config.getMaxQueryTimeout());
+
+    properties.setProperty("druid.server.http.maxQueryTimeout", "0");
+    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
+  }
+
+  @Test
+  public void testQueryTimeoutJsonKeepsNumericMillisecondSerialization() throws Exception
+  {
+    final ServerConfig config = OBJECT_MAPPER.readValue(
+        "{\"defaultQueryTimeout\":\"30s\",\"maxQueryTimeout\":\"PT1M\"}",
+        ServerConfig.class
+    );
+    Assertions.assertEquals(30_000L, config.getDefaultQueryTimeout());
+    Assertions.assertEquals(60_000L, config.getMaxQueryTimeout());
+    final String json = OBJECT_MAPPER.writeValueAsString(config);
+    Assertions.assertTrue(OBJECT_MAPPER.readTree(json).get("defaultQueryTimeout").isIntegralNumber());
+    Assertions.assertTrue(OBJECT_MAPPER.readTree(json).get("maxQueryTimeout").isIntegralNumber());
+  }
+
+  @Test
+  public void testNullDefaultQueryTimeoutIsRejectedByValidation() throws Exception
+  {
+    final ServerConfig config = OBJECT_MAPPER.readValue(
+        "{\"defaultQueryTimeout\":null}",
+        ServerConfig.class
+    );
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final var violations = factory.getValidator().validate(config);
+      Assertions.assertEquals(1, violations.size());
+      Assertions.assertEquals("defaultQueryTimeout", violations.iterator().next().getPropertyPath().toString());
+    }
+  }
+
+  @Test
+  public void testEmptyDefaultQueryTimeoutIsRejected()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.server.http.defaultQueryTimeout", "");
+    Assertions.assertThrows(ProvisionException.class, () -> fromProperties(properties));
+  }
+
+  private static ServerConfig fromProperties(Properties properties)
+  {
+    try (var factory = Validation.buildDefaultValidatorFactory()) {
+      final JsonConfigurator configurator = new JsonConfigurator(
+          OBJECT_MAPPER,
+          factory.getValidator()
+      );
+      return configurator.configurate(properties, "druid.server.http", ServerConfig.class);
+    }
   }
 
   @Test
