@@ -17,8 +17,11 @@
  * under the License.
  */
 
+
 package org.apache.druid.java.util.http.client;
 
+import org.apache.druid.error.DruidException;
+import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +29,33 @@ import java.time.Duration;
 
 public class HttpClientConfigTest
 {
+  @Test
+  public void testDefaultCompressionCodec()
+  {
+    Assertions.assertNull(HttpClientConfig.builder().build().getCompressionCodec());
+    Assertions.assertNull(HttpClientConfig.builder().withCompressionCodec(null).build().getCompressionCodec());
+  }
+
+  @Test
+  public void testWithCompressionCodec()
+  {
+    Assertions.assertEquals(
+        CompressionCodec.ZSTD,
+        HttpClientConfig.builder().withCompressionCodec(CompressionCodec.ZSTD).build().getCompressionCodec()
+    );
+  }
+
+  @Test
+  public void testCompressionCodecFromString()
+  {
+    Assertions.assertEquals(CompressionCodec.GZIP, CompressionCodec.fromString(" GZIP "));
+    Assertions.assertEquals(CompressionCodec.ZSTD, CompressionCodec.fromString("zstd"));
+
+    // Unsupported CompressionCodec
+    Assertions.assertThrows(DruidException.class, () -> CompressionCodec.fromString("lz4"));
+    Assertions.assertThrows(DruidException.class, () -> CompressionCodec.fromString(null));
+  }
+
   @Test
   public void testDefaultTimeouts()
   {

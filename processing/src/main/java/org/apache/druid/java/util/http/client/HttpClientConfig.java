@@ -19,13 +19,17 @@
 
 package org.apache.druid.java.util.http.client;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import io.netty.buffer.AdaptiveByteBufAllocator;
 import io.netty.buffer.ByteBufAllocator;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.utils.JvmUtils;
 
+import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
 import java.time.Duration;
+import java.util.Arrays;
 
 /**
  */
@@ -47,12 +51,11 @@ public class HttpClientConfig
         return "gzip";
       }
     },
-    @SuppressWarnings("unused") //TODO test this CompressionCodec (it counts as usage)
-    DEFLATE {
+    ZSTD {
       @Override
       public String getEncodingString()
       {
-        return "deflate";
+        return "zstd";
       }
     };
 
@@ -65,9 +68,28 @@ public class HttpClientConfig
      * @return encoding name
      */
     public abstract String getEncodingString();
-  }
 
-  public static final CompressionCodec DEFAULT_COMPRESSION_CODEC = CompressionCodec.GZIP;
+    /**
+     * Parses an encoding name such as "gzip", ignoring case and surrounding whitespace.
+     *
+     * @throws org.apache.druid.error.DruidException if the name is not a known encoding
+     */
+    @JsonCreator
+    public static CompressionCodec fromString(@Nullable final String name)
+    {
+      final String trimmed = name == null ? null : name.trim();
+      for (final CompressionCodec codec : values()) {
+        if (codec.getEncodingString().equalsIgnoreCase(trimmed)) {
+          return codec;
+        }
+      }
+      throw InvalidInput.exception(
+          "Invalid compression codec[%s]. Supported codecs are: %s.",
+          name,
+          Arrays.stream(values()).map(CompressionCodec::getEncodingString).toList()
+      );
+    }
+  }
 
   // Default from SelectorUtil.DEFAULT_IO_THREADS, which is private:
   private static final int DEFAULT_WORKER_COUNT = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 2;
@@ -96,6 +118,7 @@ public class HttpClientConfig
   private final Duration sslHandshakeTimeout;
   private final Duration connectTimeout;
   private final int workerPoolSize;
+  @Nullable
   private final CompressionCodec compressionCodec;
   private final Duration unusedConnectionTimeoutDuration;
   private final ByteBufAllocator byteBufAllocator;
@@ -110,7 +133,7 @@ public class HttpClientConfig
       Duration sslHandshakeTimeout,
       Duration connectTimeout,
       int workerPoolSize,
-      CompressionCodec compressionCodec,
+      @Nullable CompressionCodec compressionCodec,
       Duration unusedConnectionTimeoutDuration,
       ByteBufAllocator byteBufAllocator
   )
@@ -174,6 +197,11 @@ public class HttpClientConfig
     return workerPoolSize;
   }
 
+  /**
+   * The only response encoding the client accepts, or null if not set, in which case the client accepts
+   * {@link HttpClientInit#defaultAcceptEncoding}.
+   */
+  @Nullable
   public CompressionCodec getCompressionCodec()
   {
     return compressionCodec;
@@ -200,7 +228,8 @@ public class HttpClientConfig
     private Duration sslHandshakeTimeout = null;
     private Duration connectTimeout = DEFAULT_CONNECT_TIMEOUT_DURATION;
     private int workerCount = DEFAULT_WORKER_COUNT;
-    private CompressionCodec compressionCodec = DEFAULT_COMPRESSION_CODEC;
+    @Nullable
+    private CompressionCodec compressionCodec = null;
     private Duration unusedConnectionTimeoutDuration = DEFAULT_UNUSED_CONNECTION_TIMEOUT_DURATION;
     private ByteBufAllocator byteBufAllocator = DEFAULT_BYTE_BUF_ALLOCATOR;
 
@@ -267,7 +296,10 @@ public class HttpClientConfig
       return this;
     }
 
-    public Builder withCompressionCodec(CompressionCodec compressionCodec)
+    /**
+     * Sets the only response encoding the client accepts. Null uses {@link HttpClientInit#defaultAcceptEncoding}.
+     */
+    public Builder withCompressionCodec(@Nullable CompressionCodec compressionCodec)
     {
       this.compressionCodec = compressionCodec;
       return this;
