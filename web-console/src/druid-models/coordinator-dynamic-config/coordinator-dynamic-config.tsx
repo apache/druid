@@ -253,14 +253,17 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
     info: (
       <>
         <p>
-          List of Historical servers to place in turbo loading mode. These servers use a larger
-          thread-pool to load segments faster but at the cost of query performance. For servers
+          List of Historical servers to place in turbo loading mode. These servers use the bootstrap
+          thread pool to load segments, potentially at the cost of query performance. Turbo loading
+          increases load concurrency only when <Code>druid.segmentCache.numBootstrapThreads</Code>{' '}
+          is set higher than <Code>druid.segmentCache.numLoadingThreads</Code>. For servers
           specified in <Code>turboLoadingNodes</Code>,{' '}
           <Code>druid.coordinator.loadqueuepeon.http.batchSize</Code> is ignored and the coordinator
-          uses the value of the respective <Code>numBootstrapThreads</Code> as the batch size,
-          matching the server&apos;s turbo loading thread count. If <Code>numBootstrapThreads</Code>{' '}
-          is unset, both the turbo loading thread count and the coordinator’s batch size use
-          <Code>numLoadingThreads</Code>.
+          uses the value of the respective <Code>druid.segmentCache.numBootstrapThreads</Code> as
+          the batch size, matching the server&apos;s turbo loading thread count. If{' '}
+          <Code>druid.segmentCache.numBootstrapThreads</Code> is unset, both the turbo loading
+          thread count and the coordinator&apos;s batch size use{' '}
+          <Code>druid.segmentCache.numLoadingThreads</Code>.
         </p>
         <p>
           Please use this config with caution. All servers should eventually be removed from this
