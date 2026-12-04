@@ -81,6 +81,22 @@ public class SegmentGenerationMetricsTest
   }
 
   @Test
+  public void testPersistCpuTimeAccumulatesAcrossPersists()
+  {
+    final SegmentGenerationMetrics metrics = new SegmentGenerationMetrics();
+
+    metrics.incrementPersistCpuTime(5L);
+    metrics.incrementPersistCpuTime(7L);
+    final SegmentGenerationMetrics firstSnapshot = metrics.snapshot();
+    Assertions.assertEquals(12L, firstSnapshot.persistCpuTime());
+
+    metrics.incrementPersistCpuTime(3L);
+    final SegmentGenerationMetrics secondSnapshot = metrics.snapshot();
+    Assertions.assertEquals(15L, secondSnapshot.persistCpuTime());
+    Assertions.assertEquals(3L, secondSnapshot.persistCpuTime() - firstSnapshot.persistCpuTime());
+  }
+
+  @Test
   public void testReleaseBackPressureCountsPeriodInProgress() throws InterruptedException
   {
     final SegmentGenerationMetrics metrics = new SegmentGenerationMetrics();

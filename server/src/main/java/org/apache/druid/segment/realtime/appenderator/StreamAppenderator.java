@@ -763,7 +763,7 @@ public class StreamAppenderator implements Appenderator
               throw e;
             }
             finally {
-              metrics.setPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
+              metrics.incrementPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
               metrics.incrementPersistTimeNanos(persistStopwatch.nanosElapsed());
               metrics.incrementNumPersists();
               persistStopwatch.stop();

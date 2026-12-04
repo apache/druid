@@ -234,9 +234,9 @@ public class SegmentGenerationMetrics
     mergeCpuTime.set(elapsedCpuTimeNanos);
   }
 
-  public void setPersistCpuTime(long elpasedCpuTimeNanos)
+  public void incrementPersistCpuTime(long elapsedCpuTimeNanos)
   {
-    persistCpuTime.set(elpasedCpuTimeNanos);
+    persistCpuTime.addAndGet(elapsedCpuTimeNanos);
   }
 
   public void markProcessingDone()
