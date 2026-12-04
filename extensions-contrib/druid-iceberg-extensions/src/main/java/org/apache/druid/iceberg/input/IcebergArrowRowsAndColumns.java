@@ -75,7 +75,8 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
   public Column findColumn(final String name)
   {
     final Integer position = layout.columnPositions.get(name);
-    return position == null ? null : columns[position];
+    // Positions come from the scan schema while columns come from the batch, so check the bounds.
+    return position == null || position < 0 || position >= columns.length ? null : columns[position];
   }
 
   @Nullable
