@@ -83,15 +83,15 @@ public class RunningQueryRegistryTest
   @Test
   public void testUnregister()
   {
-    registry.register(createQuery("query-1", "timeseries", null, "foo"), null, AUTHENTICATION_RESULT);
+    final RunningQueryRegistry.Entry entry =
+        registry.register(createQuery("query-1", "timeseries", null, "foo"), null, AUTHENTICATION_RESULT);
     Assertions.assertEquals(1, registry.getAll().size());
 
-    registry.unregister("query-1");
+    registry.unregister(entry);
     Assertions.assertTrue(registry.getAll().isEmpty());
 
-    // Unregistering an unknown query is a no-op.
-    registry.unregister("query-1");
-    registry.unregister("nonexistent");
+    // Unregistering an entry that was already removed is a no-op.
+    registry.unregister(entry);
     Assertions.assertTrue(registry.getAll().isEmpty());
   }
 
@@ -107,13 +107,18 @@ public class RunningQueryRegistryTest
   }
 
   @Test
-  public void testRegisterReplacesExistingEntry()
+  public void testRegisterKeepsEntriesWithDuplicateQueryIds()
   {
     final Query<?> query = createQuery("query-1", "timeseries", null, "foo");
-    registry.register(query, null, null);
-    registry.register(query, null, null);
+    final RunningQueryRegistry.Entry first = registry.register(query, null, null);
+    final RunningQueryRegistry.Entry second = registry.register(query, null, null);
 
+    Assertions.assertEquals(2, registry.getAll().size());
+
+    // Unregistering the first query must not remove the second one, which is still running.
+    registry.unregister(first);
     Assertions.assertEquals(1, registry.getAll().size());
+    Assertions.assertSame(second, registry.getAll().get(0));
   }
 
   @Test
@@ -127,12 +132,16 @@ public class RunningQueryRegistryTest
   }
 
   @Test
-  public void testUnregisterNullOrUnknownQueryIdIsNoOp()
+  public void testUnregisterNullOrUnknownEntryIsNoOp()
   {
     registry.register(createQuery("query-1", "timeseries", null, "foo"), null, AUTHENTICATION_RESULT);
 
     registry.unregister(null);
-    registry.unregister("unknown");
+    registry.unregister(new RunningQueryRegistry().register(
+        createQuery("query-2", "timeseries", null, "bar"),
+        null,
+        AUTHENTICATION_RESULT
+    ));
 
     Assertions.assertEquals(1, registry.getAll().size());
   }

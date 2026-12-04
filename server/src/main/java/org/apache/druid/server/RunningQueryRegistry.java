@@ -32,7 +32,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -50,7 +50,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class RunningQueryRegistry
 {
   private final ServerConfig serverConfig;
-  private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+  private final Set<Entry> entries = ConcurrentHashMap.newKeySet();
 
   @Inject
   public RunningQueryRegistry(final ServerConfig serverConfig)
@@ -65,13 +65,16 @@ public class RunningQueryRegistry
   }
 
   /**
-   * Registers a query that is about to start executing.
+   * Registers a query that is about to start executing. Returns the registered entry, which must be passed to
+   * {@link #unregister} when the query finishes. Query IDs are not unique: several running queries may use the same
+   * ID, so the registry keeps one entry per registration instead of one entry per ID.
    *
    * @param query                query that is starting
    * @param sqlText              SQL text of the query, when the query came in through the SQL layer
    * @param authenticationResult authentication result for the user that submitted the query
    */
-  public void register(
+  @Nullable
+  public Entry register(
       final Query<?> query,
       @Nullable final String sqlText,
       @Nullable final AuthenticationResult authenticationResult
@@ -79,7 +82,7 @@ public class RunningQueryRegistry
   {
     final String queryId = query.getId();
     if (queryId == null) {
-      return;
+      return null;
     }
 
     String capturedSqlText = null;
@@ -90,29 +93,29 @@ public class RunningQueryRegistry
       capturedNativeQuery = query;
     }
 
-    entries.put(
+    final Entry entry = new Entry(
         queryId,
-        new Entry(
-            queryId,
-            query.getSqlQueryId(),
-            query.getType(),
-            List.copyOf(query.getDataSource().getTableNames()),
-            authenticationResult == null ? null : authenticationResult.getIdentity(),
-            authenticationResult == null ? null : authenticationResult.getAuthenticatedBy(),
-            capturedSqlText,
-            capturedNativeQuery,
-            DateTimes.nowUtc()
-        )
+        query.getSqlQueryId(),
+        query.getType(),
+        List.copyOf(query.getDataSource().getTableNames()),
+        authenticationResult == null ? null : authenticationResult.getIdentity(),
+        authenticationResult == null ? null : authenticationResult.getAuthenticatedBy(),
+        capturedSqlText,
+        capturedNativeQuery,
+        DateTimes.nowUtc()
     );
+    entries.add(entry);
+    return entry;
   }
 
   /**
-   * Removes a query that has finished executing. Does nothing if the query was never registered.
+   * Removes a query that has finished executing. Does nothing if the entry was never registered. Passing the entry
+   * that {@link #register} returned ensures that a query with a duplicated ID does not remove another query.
    */
-  public void unregister(final String queryId)
+  public void unregister(@Nullable final Entry entry)
   {
-    if (queryId != null) {
-      entries.remove(queryId);
+    if (entry != null) {
+      entries.remove(entry);
     }
   }
 
@@ -121,7 +124,7 @@ public class RunningQueryRegistry
    */
   public List<Entry> getAll()
   {
-    final List<Entry> retVal = new ArrayList<>(entries.values());
+    final List<Entry> retVal = new ArrayList<>(entries);
     retVal.sort(Comparator.comparing(Entry::getStartTime).thenComparing(Entry::getQueryId));
     return retVal;
   }

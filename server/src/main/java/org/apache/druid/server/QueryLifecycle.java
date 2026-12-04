@@ -117,6 +117,12 @@ public class QueryLifecycle
   private String sqlText;
 
   /**
+   * Entry that this query registered in the running query registry, or null if it was not registered.
+   */
+  @Nullable
+  private RunningQueryRegistry.Entry runningQueryEntry;
+
+  /**
    * Context keys as received, i.e. the candidate set for {@link AuthConfig#contextKeysToAuthorize}.
    */
   @MonotonicNonNull
@@ -443,7 +449,7 @@ public class QueryLifecycle
   {
     transition(State.AUTHORIZED, State.EXECUTING);
 
-    runningQueryRegistry.register(baseQuery, sqlText, authenticationResult);
+    runningQueryEntry = runningQueryRegistry.register(baseQuery, sqlText, authenticationResult);
 
     final ResponseContext responseContext = DirectDruidClient.makeResponseContextForQuery();
 
@@ -478,7 +484,8 @@ public class QueryLifecycle
       return;
     }
 
-    runningQueryRegistry.unregister(baseQuery.getId());
+    runningQueryRegistry.unregister(runningQueryEntry);
+    runningQueryEntry = null;
 
     if (state == State.DONE) {
       log.warn("Tried to emit logs and metrics twice for query[%s]!", baseQuery.getId());

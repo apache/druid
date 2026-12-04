@@ -315,7 +315,7 @@ public class NativeSqlEngineTest
   public void testGetQueriesReturnsEmptyAfterUnregister()
   {
     registry.register(createQuery("query-1", "timeseries", null, "foo"), null, USER);
-    registry.unregister("query-1");
+    registry.unregister(registry.getAll().get(0));
 
     final GetQueriesResponse response =
         engine.getQueries(false, false, USER, AuthorizationResult.ALLOW_NO_RESTRICTION);
