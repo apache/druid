@@ -103,6 +103,7 @@ import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.java.util.metrics.StubServiceEmitterModule;
 import org.apache.druid.java.util.metrics.TaskHolder;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
 import org.apache.druid.query.Druids;
@@ -301,6 +302,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   @BeforeAll
   public static void setupClass()
   {
+    ExpressionProcessing.initializeForTests();
     kafkaServer = new EmbeddedKafkaBroker(ImmutableMap.of("KAFKA_NUM_PARTITIONS", "2"));
     kafkaServer.start();
 
