@@ -203,7 +203,8 @@ public class SqlResource
    * API to get query reports, for all engines that support such reports.
    *
    * @param sqlQueryId SQL query ID, or native query ID for engines that support native queries
-   * @param engine     comma-separated names of the engines to check. If absent, check all engines.
+   * @param engine     comma-separated names of the engines to check. If absent, check the Dart engine only, because
+   *                   query IDs are not unique across engines.
    * @param selfOnly   if true, check reports from this server only. If false, check reports on all servers.
    * @param request    http request.
    */
@@ -224,7 +225,10 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine, selfOnly != null);
+    // Query IDs are not unique across engines, so a report is only returned for the Dart engine unless the caller
+    // names the engine. This also keeps the behavior of the endpoint for existing callers, which predate the
+    // "engine" parameter.
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine, true);
 
     // Get task report from the first engine that recognizes the SQL query ID.
     GetQueryReportResponse retVal = null;

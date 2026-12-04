@@ -430,8 +430,9 @@ contains the following fields:
 |`startTime`|Time at which the query started executing on this Broker.|
 
 The `info` column does not include query text. To get the text of a running native query, use its `queryId` or
-`sqlQueryId` with the [get running query details](../api-reference/sql-api.md#get-running-query-details) API. Query
-text is only captured when `druid.server.http.enableRunningQueryText` is enabled.
+`sqlQueryId` with the [get running query details](../api-reference/sql-api.md#get-running-query-details) API and pass
+`engine=native`, because query IDs are not unique across engines. Query text is only captured when
+`druid.server.http.enableRunningQueryText` is enabled.
 
 The native engine runs a single native query per SQL statement, so a SQL query that uses the native engine appears as a
 single row. Native queries that were submitted directly to `/druid/v2/`, and queries that the server runs internally,

@@ -302,7 +302,8 @@ is served by the Broker and covers every query that the Broker is executing, inc
 `/druid/v2`. Native queries have `"engine": "native"` and a `queryId`, but no `sqlQueryId`.
 
 If the Broker is configured with `druid.server.http.enableRunningQueryText`, you can retrieve the text of a running
-query by its `queryId` from `GET /druid/v2/sql/queries/{queryId}/reports`. Query text is not captured by default
+query by its `queryId` from `GET /druid/v2/sql/queries/{queryId}/reports?engine=native`. The `engine` parameter is
+required for native queries, because query IDs are not unique across engines. Query text is not captured by default
 because it can include sensitive information.
 
 For the full API description, see [List running queries](sql-api.md#list-running-queries) and

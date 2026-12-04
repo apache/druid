@@ -2566,7 +2566,8 @@ public class SqlResourceTest extends CalciteTestBase
     Assertions.assertNull(((NativeQueryInfo) listResult.getQueries().get(0)).getSql());
 
     // The report API returns the query text for a known query ID.
-    final Response reportResponse = nativeResource.doGetQueryReport("sql-1", null, null, makeSuperUserReq());
+    final Response reportResponse =
+        nativeResource.doGetQueryReport("sql-1", NativeSqlEngine.NAME, null, makeSuperUserReq());
     Assertions.assertEquals(200, reportResponse.getStatus());
     final GetQueryReportResponse report = (GetQueryReportResponse) reportResponse.getEntity();
     final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
@@ -2574,7 +2575,14 @@ public class SqlResourceTest extends CalciteTestBase
     Assertions.assertEquals("{\"queryType\":\"timeseries\"}", reportQuery.getNativeQuery());
 
     // Unknown query IDs return 404.
-    Assertions.assertEquals(404, nativeResource.doGetQueryReport("unknown", null, null, makeSuperUserReq()).getStatus());
+    Assertions.assertEquals(
+        404,
+        nativeResource.doGetQueryReport("unknown", NativeSqlEngine.NAME, null, makeSuperUserReq()).getStatus()
+    );
+
+    // Without an engine name, reports are only looked up in the Dart engine, because query IDs are not unique across
+    // engines. Callers that want a native report must name the engine.
+    Assertions.assertEquals(404, nativeResource.doGetQueryReport("sql-1", null, null, makeSuperUserReq()).getStatus());
 
     // Requests from Brokers that predate the engine parameter (selfOnly without engine) only check the Dart engine.
     Assertions.assertEquals(

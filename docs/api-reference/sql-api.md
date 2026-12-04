@@ -508,6 +508,11 @@ For the native engine, the query can be looked up by its `sqlQueryId` or by its 
 `druid.server.http.enableRunningQueryText` is enabled on the server. Queries that are no longer running cannot be
 looked up with this API.
 
+Query IDs are not unique across engines, so this API only looks in the Dart engine when the request does not name an
+engine. To get the report of a native query, pass `engine=native`, as in the sample request below. This keeps the
+behavior for callers that predate the `engine` parameter, and prevents a query with a duplicated ID from being answered
+by the wrong engine.
+
 Users with READ permission on the `STATE` resource see any query. Other users can only look up their own queries, and
 get `404` for other users' queries.
 
@@ -517,16 +522,16 @@ get `404` for other users' queries.
 
 #### Query parameters
 
-* `engine`: Comma-separated names of the engines to check, such as `native` or `msq-dart`. If absent, checks all
-engines. Brokers use this parameter when they ask other Brokers for a query report, so that a Broker running an older
-version only receives entries for the engine it knows about.
+* `engine`: Comma-separated names of the engines to check, such as `native` or `msq-dart`. If absent, checks the Dart
+engine only. Brokers use this parameter when they ask other Brokers for a query report, so that a Broker running an
+older version only receives entries for the engine it knows about.
 * `selfOnly`: If present, checks this server only. When `selfOnly` is set without `engine`, only the Dart engine is
 checked, so that Brokers running an older version can still read the report.
 
 #### Sample request
 
 ```shell
-curl "http://ROUTER_IP:ROUTER_PORT/druid/v2/sql/queries/b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54/reports"
+curl "http://ROUTER_IP:ROUTER_PORT/druid/v2/sql/queries/b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54/reports?engine=native"
 ```
 
 #### Sample response
