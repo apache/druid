@@ -692,7 +692,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
           maybePersistAndPublishSequences(committerSupplier);
 
-          if (!awaitSwappedIndexRelease()) {
+          if (!awaitReadyToRead()) {
             continue;
           }
 
@@ -1601,7 +1601,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
    *
    * @return false if a pause or stop request, or the failure of a background thread, cut the wait short
    */
-  private boolean awaitSwappedIndexRelease() throws InterruptedException
+  private boolean awaitReadyToRead() throws InterruptedException
   {
     final SwappedIndexReleaseConfig releaseConfig = toolbox.getConfig().getSwappedIndexRelease();
     if (!releaseConfig.isEnabled()) {
