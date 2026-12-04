@@ -253,8 +253,8 @@ public class StreamAppenderator implements Appenderator
 
     maxBytesTuningConfig = tuningConfig.getMaxBytesInMemoryOrDefault();
     skipBytesInMemoryOverheadCheck = tuningConfig.isSkipBytesInMemoryOverheadCheck();
-    // The heap budget of maxBytesInMemory * (2 + maxPendingPersists) holds the active index plus this many persists.
-    swappedIndexReleaseGate = new SwappedIndexReleaseGate(1 + tuningConfig.getMaxPendingPersists());
+    final int persistExecutorCapacity = tuningConfig.getNumPersistThreads() + tuningConfig.getMaxPendingPersists();
+    swappedIndexReleaseGate = new SwappedIndexReleaseGate(persistExecutorCapacity);
     this.centralizedDatasourceSchemaConfig = centralizedDatasourceSchemaConfig;
     this.sinkSchemaAnnouncer = new SinkSchemaAnnouncer();
 
