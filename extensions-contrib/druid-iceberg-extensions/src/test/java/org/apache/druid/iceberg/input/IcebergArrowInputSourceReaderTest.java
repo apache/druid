@@ -37,16 +37,21 @@ import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
+import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableScan;
+import org.apache.iceberg.arrow.vectorized.ArrowReader;
+import org.apache.iceberg.arrow.vectorized.ColumnarBatch;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.parquet.Parquet;
@@ -230,6 +235,29 @@ public class IcebergArrowInputSourceReaderTest
     }
     batches.close();
     Assertions.assertDoesNotThrow(batches::close);
+  }
+
+  @Test
+  public void testFindColumnReturnsNullForColumnsNotInBatch() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.1));
+    final TableScan scan = table.newScan().select("ts", "name");
+
+    try (
+        ArrowReader arrowReader = new ArrowReader(scan, IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE, false);
+        CloseableIterable<CombinedScanTask> tasks = scan.planTasks();
+        org.apache.iceberg.io.CloseableIterator<ColumnarBatch> batches = arrowReader.open(tasks)
+    ) {
+      // The layout lists "value", but the batch only has vectors for the projected "ts" and "name".
+      final IcebergArrowRowsAndColumns rowsAndColumns = new IcebergArrowRowsAndColumns(
+          batches.next(),
+          new IcebergArrowRowsAndColumns.Layout(SCHEMA)
+      );
+      Assertions.assertNotNull(rowsAndColumns.findColumn("name"));
+      Assertions.assertNull(rowsAndColumns.findColumn("value"));
+      Assertions.assertNull(rowsAndColumns.findColumn("missing"));
+    }
   }
 
   @Test
