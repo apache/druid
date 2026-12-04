@@ -2398,16 +2398,16 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
   public void testPauseWhileQueryHoldsPersistedIndexes() throws Exception
   {
-    // With maxPendingPersists of 0, the heap budget has room for one swapped index; the query below holds two.
-    maxRowsInMemory = 3;
-    // Each insertData() commits a transaction, whose marker takes an offset: records land at 0, 1, 3, 5 and 6.
+    // With maxPendingPersists of 0, the heap budget has room for one persist whose indexes queries still hold.
+    maxRowsInMemory = 2;
+    // Each insertData() commits a transaction, whose marker takes an offset: the records land at 0, 2, 4, 6 and 8.
     final KafkaIndexTask task = createTask(
         null,
         new KafkaIndexTaskIOConfig(
             0,
             "sequence0",
             new SeekableStreamStartSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 0L), ImmutableSet.of()),
-            new SeekableStreamEndSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 7L)),
+            new SeekableStreamEndSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 9L)),
             kafkaServer.consumerProperties(),
             KafkaSupervisorIOConfig.DEFAULT_POLL_TIMEOUT_MILLIS,
             true,

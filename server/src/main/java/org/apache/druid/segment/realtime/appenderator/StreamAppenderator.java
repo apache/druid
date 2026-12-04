@@ -253,7 +253,7 @@ public class StreamAppenderator implements Appenderator
 
     maxBytesTuningConfig = tuningConfig.getMaxBytesInMemoryOrDefault();
     skipBytesInMemoryOverheadCheck = tuningConfig.isSkipBytesInMemoryOverheadCheck();
-    // The heap budget of maxBytesInMemory * (2 + maxPendingPersists) holds the active index plus this many.
+    // The heap budget of maxBytesInMemory * (2 + maxPendingPersists) holds the active index plus this many persists.
     swappedIndexReleaseGate = new SwappedIndexReleaseGate(1 + tuningConfig.getMaxPendingPersists());
     this.centralizedDatasourceSchemaConfig = centralizedDatasourceSchemaConfig;
     this.sinkSchemaAnnouncer = new SinkSchemaAnnouncer();
@@ -684,9 +684,7 @@ public class StreamAppenderator implements Appenderator
         totalHydrantsPersisted.add(1);
       }
     }
-    for (Pair<FireHydrant, SegmentIdWithShardSpec> pair : indexesToPersist) {
-      swappedIndexReleaseGate.track(pair.lhs);
-    }
+    swappedIndexReleaseGate.trackGroup(Lists.transform(indexesToPersist, pair -> pair.lhs));
     log.debug("Submitting persist runnable for dataSource[%s]", schema.getDataSource());
 
     final Object commitMetadata = committer == null ? null : committer.getMetadata();

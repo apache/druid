@@ -23,13 +23,14 @@ import com.google.common.collect.Sets;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import org.apache.druid.segment.realtime.FireHydrant;
 
+import java.util.Collection;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
- * Limits how many in-memory indexes handed over to persists may stay open, including the ones that queries keep open
- * after the persist swapped them out.
+ * Limits how many groups of in-memory indexes handed over to persists may stay open, including the indexes that
+ * queries keep open after the persist swapped them out. A group holds one slot until every index of it is closed.
  */
 public class SwappedIndexReleaseGate
 {
@@ -42,46 +43,53 @@ public class SwappedIndexReleaseGate
   {
     WITHIN_LIMIT,
     /**
-     * The cancel check turned true while more indexes than the limit allows were open.
+     * The cancel check turned true while more groups than the limit allows were open.
      */
     CANCELLED,
     /**
-     * The timeout elapsed while more indexes than the limit allows were open.
+     * The timeout elapsed while more groups than the limit allows were open.
      */
     TIMED_OUT
   }
 
-  private final int maxOpenIndexes;
+  private final int maxOpenGroups;
   @GuardedBy("this")
-  private final Set<FireHydrant> hydrantsWithOpenIndex = Sets.newIdentityHashSet();
+  private final Set<Group> openGroups = Sets.newIdentityHashSet();
 
-  public SwappedIndexReleaseGate(int maxOpenIndexes)
+  public SwappedIndexReleaseGate(int maxOpenGroups)
   {
-    this.maxOpenIndexes = maxOpenIndexes;
+    this.maxOpenGroups = maxOpenGroups;
   }
 
   /**
-   * Counts the in-memory index of the hydrant against the limit until the index is closed. Hydrants are compared by
-   * identity, so tracking the same hydrant again does not count it twice.
+   * Counts the in-memory indexes of the hydrants as one group against the limit. The group stays open until every one
+   * of its indexes is closed. Hydrants are compared by identity, so listing a hydrant twice has no effect. A group
+   * without hydrants is not counted.
    */
-  public void track(FireHydrant hydrant)
+  public void trackGroup(Collection<FireHydrant> hydrants)
   {
-    synchronized (this) {
-      hydrantsWithOpenIndex.add(hydrant);
+    if (hydrants.isEmpty()) {
+      return;
     }
-    hydrant.addIndexClosedListener(() -> release(hydrant));
+    final Group group = new Group(hydrants);
+    synchronized (this) {
+      openGroups.add(group);
+    }
+    for (FireHydrant hydrant : hydrants) {
+      hydrant.addIndexClosedListener(() -> release(group, hydrant));
+    }
   }
 
   /**
-   * Returns whether no more tracked indexes are open than the limit allows.
+   * Returns whether no more tracked groups are open than the limit allows.
    */
   public synchronized boolean isWithinLimit()
   {
-    return hydrantsWithOpenIndex.size() <= maxOpenIndexes;
+    return openGroups.size() <= maxOpenGroups;
   }
 
   /**
-   * Waits until no more tracked indexes are open than the limit allows, the timeout elapses or {@code cancelled} turns
+   * Waits until no more tracked groups are open than the limit allows, the timeout elapses or {@code cancelled} turns
    * true.
    * <p>
    * {@code cancelled} is evaluated at least every {@code pollNanos}, while the gate is locked: it must not block.
@@ -93,7 +101,7 @@ public class SwappedIndexReleaseGate
   ) throws InterruptedException
   {
     long remainingNanos = timeoutNanos;
-    while (hydrantsWithOpenIndex.size() > maxOpenIndexes) {
+    while (openGroups.size() > maxOpenGroups) {
       if (cancelled.getAsBoolean()) {
         return WaitResult.CANCELLED;
       }
@@ -108,17 +116,31 @@ public class SwappedIndexReleaseGate
   }
 
   /**
-   * Stops counting the indexes tracked so far. They stay on heap until closed, outside the limit.
+   * Stops counting the groups tracked so far. Their indexes stay on heap until closed, outside the limit.
    */
   public synchronized void untrackAll()
   {
-    hydrantsWithOpenIndex.clear();
+    openGroups.clear();
     notifyAll();
   }
 
-  private synchronized void release(FireHydrant hydrant)
+  private synchronized void release(Group group, FireHydrant hydrant)
   {
-    hydrantsWithOpenIndex.remove(hydrant);
-    notifyAll();
+    group.hydrantsWithOpenIndex.remove(hydrant);
+    if (group.hydrantsWithOpenIndex.isEmpty()) {
+      openGroups.remove(group);
+      notifyAll();
+    }
+  }
+
+  private class Group
+  {
+    @GuardedBy("SwappedIndexReleaseGate.this")
+    private final Set<FireHydrant> hydrantsWithOpenIndex = Sets.newIdentityHashSet();
+
+    Group(Collection<FireHydrant> hydrants)
+    {
+      hydrantsWithOpenIndex.addAll(hydrants);
+    }
   }
 }

@@ -19,6 +19,7 @@
 
 package org.apache.druid.segment.realtime.appenderator;
 
+import com.google.common.collect.ImmutableList;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.segment.Segment;
@@ -45,21 +46,21 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   private static final long LONG_NANOS = TimeUnit.HOURS.toNanos(1);
 
   @Test
-  public void testWithinLimitWhileTrackedIndexesFitTheLimit()
+  public void testWithinLimitWhileTrackedGroupsFitTheLimit()
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
-    gate.track(newHydrant());
+    gate.trackGroup(ImmutableList.of(newHydrant()));
     Assertions.assertTrue(gate.isWithinLimit());
   }
 
   @Test
-  public void testWithinLimitAgainOnceQueriesCloseEnoughIndexes() throws IOException
+  public void testWithinLimitAgainOnceQueriesCloseEnoughGroups() throws IOException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
     final FireHydrant first = newHydrant();
     final FireHydrant second = newHydrant();
-    gate.track(first);
-    gate.track(second);
+    gate.trackGroup(ImmutableList.of(first));
+    gate.trackGroup(ImmutableList.of(second));
     final Segment heldByQuery = first.acquireSegment();
     first.swapSegment(null);
     Assertions.assertFalse(gate.isWithinLimit());
@@ -69,31 +70,102 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   }
 
   @Test
-  public void testTrackingHydrantTwiceCountsItOnce()
+  public void testHydrantsOfOneGroupShareOneSlot()
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
-    final FireHydrant hydrant = newHydrant();
-    gate.track(hydrant);
-    gate.track(hydrant);
+    gate.trackGroup(ImmutableList.of(newHydrant(), newHydrant(), newHydrant()));
     Assertions.assertTrue(gate.isWithinLimit());
   }
 
   @Test
-  public void testHydrantsAreCountedByIdentity()
+  public void testGroupStaysOpenUntilEveryIndexOfItIsClosed() throws IOException
   {
-    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
-    gate.track(newHydrantEqualToAll());
-    gate.track(newHydrantEqualToAll());
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    final FireHydrant first = newHydrant();
+    final FireHydrant second = newHydrant();
+    gate.trackGroup(ImmutableList.of(first, second));
+    final Segment heldFirst = first.acquireSegment();
+    final Segment heldSecond = second.acquireSegment();
+    first.swapSegment(null);
+    second.swapSegment(null);
     Assertions.assertFalse(gate.isWithinLimit());
+
+    heldFirst.close();
+    Assertions.assertFalse(gate.isWithinLimit());
+
+    heldSecond.close();
+    Assertions.assertTrue(gate.isWithinLimit());
   }
 
   @Test
-  public void testIndexClosedBeforeTrackingIsNotCounted()
+  public void testHydrantListedTwiceInOneGroupCountsOnce() throws IOException
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    final FireHydrant hydrant = newHydrant();
+    gate.trackGroup(ImmutableList.of(hydrant, hydrant));
+    final Segment heldByQuery = hydrant.acquireSegment();
+    hydrant.swapSegment(null);
+    Assertions.assertFalse(gate.isWithinLimit());
+
+    heldByQuery.close();
+    Assertions.assertTrue(gate.isWithinLimit());
+  }
+
+  @Test
+  public void testHydrantsOfOneGroupAreComparedByIdentity() throws IOException
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    final FireHydrant first = newHydrantEqualToAll();
+    final FireHydrant second = newHydrantEqualToAll();
+    gate.trackGroup(ImmutableList.of(first, second));
+    final Segment heldFirst = first.acquireSegment();
+    final Segment heldSecond = second.acquireSegment();
+    first.swapSegment(null);
+    second.swapSegment(null);
+
+    heldFirst.close();
+    Assertions.assertFalse(gate.isWithinLimit());
+
+    heldSecond.close();
+    Assertions.assertTrue(gate.isWithinLimit());
+  }
+
+  @Test
+  public void testHydrantInTwoGroupsOpensSlotOfEachGroupOnceItsOwnIndexesAreClosed() throws IOException
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
+    final FireHydrant shared = newHydrant();
+    final FireHydrant onlyInSecond = newHydrant();
+    gate.trackGroup(ImmutableList.of(shared));
+    gate.trackGroup(ImmutableList.of(shared, onlyInSecond));
+    final Segment heldShared = shared.acquireSegment();
+    final Segment heldOnlyInSecond = onlyInSecond.acquireSegment();
+    shared.swapSegment(null);
+    onlyInSecond.swapSegment(null);
+    Assertions.assertFalse(gate.isWithinLimit());
+
+    heldShared.close();
+    Assertions.assertTrue(gate.isWithinLimit());
+
+    heldOnlyInSecond.close();
+    Assertions.assertTrue(gate.isWithinLimit());
+  }
+
+  @Test
+  public void testGroupWithoutHydrantsIsNotCounted()
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    gate.trackGroup(ImmutableList.of());
+    Assertions.assertTrue(gate.isWithinLimit());
+  }
+
+  @Test
+  public void testGroupOfIndexesClosedBeforeTrackingIsNotCounted()
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
     final FireHydrant hydrant = newHydrant();
     hydrant.swapSegment(null);
-    gate.track(hydrant);
+    gate.trackGroup(ImmutableList.of(hydrant));
     Assertions.assertTrue(gate.isWithinLimit());
   }
 
@@ -102,7 +174,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
     final FireHydrant hydrant = newHydrant();
-    gate.track(hydrant);
+    gate.trackGroup(ImmutableList.of(hydrant));
     Assertions.assertFalse(gate.isWithinLimit());
 
     gate.untrackAll();
@@ -114,7 +186,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   public void testAwaitReturnsAtOnceWhileWithinLimit() throws InterruptedException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
-    gate.track(newHydrant());
+    gate.trackGroup(ImmutableList.of(newHydrant()));
     Assertions.assertEquals(WaitResult.WITHIN_LIMIT, gate.awaitWithinLimit(0L, SHORT_NANOS, () -> true));
   }
 
@@ -122,7 +194,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   public void testAwaitTimesOutWhileIndexStaysOpen() throws InterruptedException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
-    gate.track(newHydrant());
+    gate.trackGroup(ImmutableList.of(newHydrant()));
     Assertions.assertEquals(
         WaitResult.TIMED_OUT,
         gate.awaitWithinLimit(TimeUnit.MILLISECONDS.toNanos(50), SHORT_NANOS, () -> false)
@@ -133,7 +205,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   public void testAwaitChecksCancelledEveryPollUntilCancelled() throws InterruptedException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
-    gate.track(newHydrant());
+    gate.trackGroup(ImmutableList.of(newHydrant()));
     final AtomicInteger checks = new AtomicInteger();
 
     Assertions.assertEquals(
@@ -149,7 +221,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
     final FireHydrant hydrant = newHydrant();
-    gate.track(hydrant);
+    gate.trackGroup(ImmutableList.of(hydrant));
     final Segment heldByQuery = hydrant.acquireSegment();
     hydrant.swapSegment(null);
 
@@ -176,7 +248,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   public void testAwaitWakesUpOnceIndexesAreUntracked() throws Exception
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
-    gate.track(newHydrant());
+    gate.trackGroup(ImmutableList.of(newHydrant()));
 
     final CountDownLatch waiting = new CountDownLatch(1);
     final ExecutorService executor = Execs.singleThreaded("gate-await");
