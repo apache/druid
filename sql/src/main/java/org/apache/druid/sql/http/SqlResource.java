@@ -441,18 +441,32 @@ public class SqlResource
       final boolean localListingOnly
   )
   {
-    final Set<String> requestedEngines;
+    final Set<String> requestedEngines = engineNames == null
+                                         ? Collections.emptySet()
+                                         : new HashSet<>(
+                                             Splitter.on(',')
+                                                     .trimResults()
+                                                     .omitEmptyStrings()
+                                                     .splitToList(engineNames)
+                                         );
 
-    if (engineNames != null) {
-      requestedEngines = new HashSet<>(Splitter.on(',').trimResults().omitEmptyStrings().splitToList(engineNames));
-    } else if (localListingOnly) {
-      requestedEngines = Collections.singleton(DART_ENGINE_NAME);
-    } else {
+    if (requestedEngines.isEmpty()) {
+      if (localListingOnly) {
+        return filterEnginesByName(engines, Collections.singleton(DART_ENGINE_NAME));
+      }
       return engines;
     }
 
+    return filterEnginesByName(engines, requestedEngines);
+  }
+
+  private static Collection<SqlEngine> filterEnginesByName(
+      final Collection<SqlEngine> engines,
+      final Set<String> engineNames
+  )
+  {
     return engines.stream()
-                  .filter(engine -> requestedEngines.contains(engine.name()))
+                  .filter(engine -> engineNames.contains(engine.name()))
                   .collect(Collectors.toList());
   }
 
