@@ -229,8 +229,8 @@ public interface Appenderator extends QuerySegmentWalker
   }
 
   /**
-   * Returns the gate that tells when ingestion may continue without exceeding the heap budget of in-memory indexes
-   * handed over to {@link #persistAll(Committer)} but still held by queries.
+   * Returns the gate that limits how many persists started by {@link #persistAll(Committer)} may stay open, counting
+   * the ones whose in-memory indexes queries still hold.
    */
   default SwappedIndexReleaseGate getSwappedIndexReleaseGate()
   {

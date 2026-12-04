@@ -32,8 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Controls waiting for in-memory indexes that queries still hold after a persist swapped them out. While enabled, a
- * streaming task stops reading while more of those indexes are held than its heap budget allows, as decided by
- * {@link SwappedIndexReleaseGate}.
+ * streaming task stops reading while more persists are open than the {@link SwappedIndexReleaseGate} allows.
  */
 public class SwappedIndexReleaseConfig
 {
@@ -42,7 +41,7 @@ public class SwappedIndexReleaseConfig
   public enum TimeoutAction
   {
     /**
-     * Emit an alert and resume reading; the held indexes stay on heap outside the budget until released.
+     * Emit an alert and resume reading; the held indexes stay on heap outside the limit until released.
      */
     ALERT,
     /**
