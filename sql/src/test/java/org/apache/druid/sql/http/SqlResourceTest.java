@@ -2515,6 +2515,12 @@ public class SqlResourceTest extends CalciteTestBase
         (GetQueriesResponse) nativeResource.doGetRunningQueries("msq-dart", null, null, makeSuperUserReq())
                                                                   .getEntity();
     Assertions.assertTrue(dartOnlyResult.getQueries().isEmpty());
+
+    // Requests from Brokers that predate the engine parameter (selfOnly without engine) only receive the Dart engine,
+    // because their parsers do not know the native query info.
+    final GetQueriesResponse legacyPeerResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, "true", null, makeSuperUserReq()).getEntity();
+    Assertions.assertTrue(legacyPeerResult.getQueries().isEmpty());
   }
 
   @Test
@@ -2560,7 +2566,7 @@ public class SqlResourceTest extends CalciteTestBase
     Assertions.assertNull(((NativeQueryInfo) listResult.getQueries().get(0)).getSql());
 
     // The report API returns the query text for a known query ID.
-    final Response reportResponse = nativeResource.doGetQueryReport("sql-1", null, "true", makeSuperUserReq());
+    final Response reportResponse = nativeResource.doGetQueryReport("sql-1", null, null, makeSuperUserReq());
     Assertions.assertEquals(200, reportResponse.getStatus());
     final GetQueryReportResponse report = (GetQueryReportResponse) reportResponse.getEntity();
     final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
@@ -2568,7 +2574,13 @@ public class SqlResourceTest extends CalciteTestBase
     Assertions.assertEquals("{\"queryType\":\"timeseries\"}", reportQuery.getNativeQuery());
 
     // Unknown query IDs return 404.
-    Assertions.assertEquals(404, nativeResource.doGetQueryReport("unknown", null, "true", makeSuperUserReq()).getStatus());
+    Assertions.assertEquals(404, nativeResource.doGetQueryReport("unknown", null, null, makeSuperUserReq()).getStatus());
+
+    // Requests from Brokers that predate the engine parameter (selfOnly without engine) only check the Dart engine.
+    Assertions.assertEquals(
+        404,
+        nativeResource.doGetQueryReport("sql-1", null, "true", makeSuperUserReq()).getStatus()
+    );
   }
 
   private MockHttpServletRequest makeSuperUserReq()

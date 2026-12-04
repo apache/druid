@@ -456,7 +456,9 @@ Users with READ permission on the `STATE` resource see all running queries. Othe
 engines. Brokers use this parameter when they ask other Brokers for their running queries, so that a Broker running an
 older version only receives entries for the engine it knows about.
 * `selfOnly`: If present, returns only queries that are running on this server. If absent, each engine may contact other
-servers to build a complete list. The native engine always returns queries that are local to the server.
+servers to build a complete list. The native engine always returns queries that are local to the server. When `selfOnly`
+is set without `engine`, only the Dart engine is queried, so that Brokers running an older version can still read the
+listing.
 * `includeComplete`: If present, includes completed queries in the response. The number of completed queries returned is
 determined by engine-specific retention settings. The native engine does not retain completed queries.
 
@@ -518,7 +520,8 @@ get `404` for other users' queries.
 * `engine`: Comma-separated names of the engines to check, such as `native` or `msq-dart`. If absent, checks all
 engines. Brokers use this parameter when they ask other Brokers for a query report, so that a Broker running an older
 version only receives entries for the engine it knows about.
-* `selfOnly`: If present, checks this server only.
+* `selfOnly`: If present, checks this server only. When `selfOnly` is set without `engine`, only the Dart engine is
+checked, so that Brokers running an older version can still read the report.
 
 #### Sample request
 

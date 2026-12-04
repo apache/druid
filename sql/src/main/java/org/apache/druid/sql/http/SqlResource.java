@@ -77,6 +77,12 @@ import java.util.stream.Collectors;
 @Path(SqlResource.PATH)
 public class SqlResource
 {
+  /**
+   * Name of the Dart engine, which is the only engine that Brokers predating the {@code engine} parameter can
+   * deserialize.
+   */
+  private static final String DART_ENGINE_NAME = "msq-dart";
+
   public static final String PATH = "/druid/v2/sql/";
   public static final String SQL_QUERY_ID_RESPONSE_HEADER = "X-Druid-SQL-Query-Id";
   public static final String SQL_HEADER_RESPONSE_HEADER = "X-Druid-SQL-Header-Included";
@@ -174,7 +180,7 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine);
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine, selfOnly != null);
     final List<QueryInfo> queries = new ArrayList<>();
 
     // Get running queries from all engines that support it.
@@ -218,7 +224,7 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine);
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine, selfOnly != null);
 
     // Get task report from the first engine that recognizes the SQL query ID.
     GetQueryReportResponse retVal = null;
@@ -425,19 +431,25 @@ public class SqlResource
   }
 
   /**
-   * Returns the engines that the request asked for, or all engines if the request did not name any.
+   * Returns the engines that the request asked for. If the request does not name engines, returns all engines, except
+   * for requests that only ask for a local listing: Brokers that predate the {@code engine} parameter make such
+   * requests and cannot deserialize the query info of engines they do not know, so they only receive the Dart engine.
    */
   private static Collection<SqlEngine> filterEngines(
       final Collection<SqlEngine> engines,
-      final String engineNames
+      final String engineNames,
+      final boolean localListingOnly
   )
   {
-    if (engineNames == null) {
+    final Set<String> requestedEngines;
+
+    if (engineNames != null) {
+      requestedEngines = new HashSet<>(Splitter.on(',').trimResults().omitEmptyStrings().splitToList(engineNames));
+    } else if (localListingOnly) {
+      requestedEngines = Collections.singleton(DART_ENGINE_NAME);
+    } else {
       return engines;
     }
-
-    final Set<String> requestedEngines =
-        new HashSet<>(Splitter.on(',').trimResults().omitEmptyStrings().splitToList(engineNames));
 
     return engines.stream()
                   .filter(engine -> requestedEngines.contains(engine.name()))
