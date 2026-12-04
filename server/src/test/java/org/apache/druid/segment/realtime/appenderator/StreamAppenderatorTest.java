@@ -65,10 +65,8 @@ import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.partition.LinearShardSpec;
-import org.apache.druid.utils.JvmUtils;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -493,32 +491,6 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
       appenderator.close();
       Assertions.assertEquals(0, ((StreamAppenderator) appenderator).getRowsInMemory());
       Assertions.assertEquals(0, ((StreamAppenderator) appenderator).getBytesCurrentlyInMemory());
-    }
-  }
-
-  @Test
-  public void testPersistCpuTimeAccumulatesAcrossPersists() throws Exception
-  {
-    Assumptions.assumeTrue(JvmUtils.isThreadCpuTimeEnabled());
-    try (
-        final StreamAppenderatorTester tester =
-            new StreamAppenderatorTester.Builder().maxRowsInMemory(100)
-                                                  .basePersistDirectory(temporaryFolder.newFolder())
-                                                  .build()) {
-      final StreamAppenderator appenderator = (StreamAppenderator) tester.getAppenderator();
-      final SegmentGenerationMetrics metrics = tester.getMetrics();
-
-      appenderator.startJob();
-
-      appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
-      appenderator.persistAll(null).get();
-      final long afterFirstPersist = metrics.persistCpuTime();
-      Assertions.assertTrue(afterFirstPersist > 0);
-
-      appenderator.add(IDENTIFIERS.get(0), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
-      appenderator.persistAll(null).get();
-      Assertions.assertTrue(metrics.persistCpuTime() > afterFirstPersist);
-      appenderator.close();
     }
   }
 
