@@ -173,6 +173,26 @@ public class ShareGroupIndexTaskTest
   }
 
   @Test
+  public void testStringContextPriority()
+  {
+    final ShareGroupIndexTask task = createTask(
+        "task_priority_string",
+        ImmutableMap.of(Tasks.PRIORITY_KEY, "99")
+    );
+    Assertions.assertEquals(99, task.getPriority());
+  }
+
+  @Test
+  public void testDecimalContextPriority()
+  {
+    final ShareGroupIndexTask task = createTask(
+        "task_priority_decimal",
+        ImmutableMap.of(Tasks.PRIORITY_KEY, 99.0)
+    );
+    Assertions.assertEquals(99, task.getPriority());
+  }
+
+  @Test
   public void testRejectsUnsupportedLocks()
   {
     Assertions.assertThrows(
