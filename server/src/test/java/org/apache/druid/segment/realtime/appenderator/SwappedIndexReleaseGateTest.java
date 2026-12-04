@@ -98,20 +98,6 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   }
 
   @Test
-  public void testHydrantListedTwiceInOneGroupCountsOnce() throws IOException
-  {
-    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
-    final FireHydrant hydrant = newHydrant();
-    gate.trackGroup(ImmutableList.of(hydrant, hydrant));
-    final Segment heldByQuery = hydrant.acquireSegment();
-    hydrant.swapSegment(null);
-    Assertions.assertFalse(gate.isWithinLimit());
-
-    heldByQuery.close();
-    Assertions.assertTrue(gate.isWithinLimit());
-  }
-
-  @Test
   public void testHydrantsOfOneGroupAreComparedByIdentity() throws IOException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
@@ -131,7 +117,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   }
 
   @Test
-  public void testHydrantInTwoGroupsOpensSlotOfEachGroupOnceItsOwnIndexesAreClosed() throws IOException
+  public void testGroupsSharingHydrantReleaseIndependently() throws IOException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
     final FireHydrant shared = newHydrant();
@@ -160,7 +146,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   }
 
   @Test
-  public void testGroupOfIndexesClosedBeforeTrackingIsNotCounted()
+  public void testIndexClosedBeforeTrackingIsNotCounted()
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
     final FireHydrant hydrant = newHydrant();

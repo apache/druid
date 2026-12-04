@@ -542,7 +542,7 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
       final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
       appenderator.startJob();
 
-      // With maxPendingPersists of 0, the budget has room for one swapped index besides the active one.
+      // With maxPendingPersists of 0, the budget has room for one persist held by queries besides the active index.
       appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
       final Sequence<Result<TimeseriesResultValue>> holdingFirst =
           QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
@@ -564,7 +564,7 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
 
   @Test
   @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
-  public void testSwappedIndexReleaseGateStaysOpenWhileOnePersistCoversManySinksWithoutQueries() throws Exception
+  public void testGateStaysOpenWhileOnePersistCoversManySinks() throws Exception
   {
     final CountDownLatch persistStarted = new CountDownLatch(1);
     final CountDownLatch persistMayFinish = new CountDownLatch(1);
@@ -603,7 +603,7 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
   }
 
   @Test
-  public void testSwappedIndexReleaseGateStaysOpenWhenQueryHoldsFewBytesOfOnePersistOfManySinks() throws Exception
+  public void testGateStaysOpenWhenQueryHoldsOnePersistOfManySinks() throws Exception
   {
     try (
         final StreamAppenderatorTester tester =

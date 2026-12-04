@@ -1596,8 +1596,8 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   }
 
   /**
-   * Holds back reading while queries keep more in-memory indexes open, after persists swapped them out, than the
-   * {@link SwappedIndexReleaseGate} of the appenderator allows.
+   * Holds back reading while queries keep the in-memory indexes of more persists open, after the persists swapped them
+   * out, than the {@link SwappedIndexReleaseGate} of the appenderator allows.
    *
    * @return false if a pause or stop request, or the failure of a background thread, cut the wait short
    */

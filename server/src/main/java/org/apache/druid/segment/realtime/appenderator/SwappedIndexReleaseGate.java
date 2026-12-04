@@ -62,9 +62,7 @@ public class SwappedIndexReleaseGate
   }
 
   /**
-   * Counts the in-memory indexes of the hydrants as one group against the limit. The group stays open until every one
-   * of its indexes is closed. Hydrants are compared by identity, so listing a hydrant twice has no effect. A group
-   * without hydrants is not counted.
+   * Counts the in-memory indexes of the hydrants as one group against the limit, until all of them are closed.
    */
   public void trackGroup(Collection<FireHydrant> hydrants)
   {
@@ -76,7 +74,7 @@ public class SwappedIndexReleaseGate
       openGroups.add(group);
     }
     for (FireHydrant hydrant : hydrants) {
-      hydrant.addIndexClosedListener(() -> release(group, hydrant));
+      hydrant.addIndexClosedListener(() -> onIndexClosed(group, hydrant));
     }
   }
 
@@ -124,10 +122,10 @@ public class SwappedIndexReleaseGate
     notifyAll();
   }
 
-  private synchronized void release(Group group, FireHydrant hydrant)
+  private synchronized void onIndexClosed(Group group, FireHydrant hydrant)
   {
-    group.hydrantsWithOpenIndex.remove(hydrant);
-    if (group.hydrantsWithOpenIndex.isEmpty()) {
+    group.hydrants.remove(hydrant);
+    if (group.hydrants.isEmpty()) {
       openGroups.remove(group);
       notifyAll();
     }
@@ -136,11 +134,11 @@ public class SwappedIndexReleaseGate
   private class Group
   {
     @GuardedBy("SwappedIndexReleaseGate.this")
-    private final Set<FireHydrant> hydrantsWithOpenIndex = Sets.newIdentityHashSet();
+    private final Set<FireHydrant> hydrants = Sets.newIdentityHashSet();
 
     Group(Collection<FireHydrant> hydrants)
     {
-      hydrantsWithOpenIndex.addAll(hydrants);
+      this.hydrants.addAll(hydrants);
     }
   }
 }

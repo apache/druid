@@ -2421,17 +2421,28 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     );
     final ListenableFuture<TaskStatus> future = runTask(task);
 
-    insertData(Iterables.limit(records, 2));
-    while (countEvents(task) != 2) {
+    insertData(records.subList(0, 1));
+    while (countEvents(task) != 1) {
       Thread.sleep(25);
     }
-    final Sequence<Result<TimeseriesResultValue>> heldByQuery = runRowCountQuery(task);
+    final Sequence<Result<TimeseriesResultValue>> heldByFirstQuery = runRowCountQuery(task);
 
-    insertData(Iterables.limit(Iterables.skip(records, 2), 1));
-    while (task.getRunner().getSegmentGenerationMetrics().unreleasedPersistBytes() == 0) {
+    final SegmentGenerationMetrics metrics = task.getRunner().getSegmentGenerationMetrics();
+    insertData(records.subList(1, 2));
+    while (metrics.numPersists() < 1) {
       Thread.sleep(25);
     }
-    insertData(Iterables.limit(Iterables.skip(records, 3), 2));
+    insertData(records.subList(2, 3));
+    while (countEvents(task) != 3) {
+      Thread.sleep(25);
+    }
+    final Sequence<Result<TimeseriesResultValue>> heldBySecondQuery = runRowCountQuery(task);
+
+    insertData(records.subList(3, 4));
+    while (metrics.numPersists() < 2) {
+      Thread.sleep(25);
+    }
+    insertData(records.subList(4, 5));
 
     final Response pauseResponse = task.getRunner().pause();
     Assertions.assertEquals(Response.Status.OK.getStatusCode(), pauseResponse.getStatus());
@@ -2440,13 +2451,14 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
         pauseResponse.getEntity().toString(),
         new TypeReference<>() {}
     );
-    Assertions.assertEquals(ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 4L), pausedOffsets);
+    Assertions.assertEquals(ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 7L), pausedOffsets);
 
     task.getRunner().resume();
     Assertions.assertThrows(TimeoutException.class, () -> future.get(2, TimeUnit.SECONDS));
-    Assertions.assertEquals(3, task.getRunner().getRowIngestionMeters().getProcessed());
+    Assertions.assertEquals(4, task.getRunner().getRowIngestionMeters().getProcessed());
 
-    Assertions.assertEquals(2, countRows(heldByQuery));
+    Assertions.assertEquals(1, countRows(heldByFirstQuery));
+    Assertions.assertEquals(3, countRows(heldBySecondQuery));
     Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
     verifyTaskMetrics(task, RowMeters.with().bytes(getTotalSizeOfRecords(0, 5)).totalProcessed(5));
   }
