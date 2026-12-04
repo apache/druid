@@ -64,7 +64,7 @@ export const CurrentDartPanel = React.memo(function CurrentViberPanel(
   const [dartQueryEntriesState, queryManager] = useQueryManager<number, DartQueryEntry[]>({
     query: useStore(WORK_STATE_STORE, getMsqDartVersion),
     processQuery: async (_, signal) => {
-      const queries = (await Api.instance.get('/druid/v2/sql/queries?includeComplete', { signal }))
+      const queries = (await Api.instance.get('/druid/v2/sql/queries?engine=msq-dart&includeComplete', { signal }))
         .data.queries as DartQueryEntry[];
       queries.sort(compareForDisplay);
       return queries;
