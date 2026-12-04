@@ -29,7 +29,7 @@ import { ExecutionDetailsPane } from '../execution-details-pane/execution-detail
 
 async function getDartExecution(sqlQueryId: string, signal: AbortSignal): Promise<Execution> {
   const { data } = await Api.instance.get(
-    `/druid/v2/sql/queries/${Api.encodePath(sqlQueryId)}/reports`,
+    `/druid/v2/sql/queries/${Api.encodePath(sqlQueryId)}/reports?engine=msq-dart`,
     { signal },
   );
 
