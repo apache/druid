@@ -463,9 +463,8 @@ listing.
 determined by engine-specific retention settings. The native engine does not retain completed queries.
 
 For the native engine, the response does not include query text. To get the text of a running native query, use its
-`sqlQueryId` or `queryId` with the [get running query details](#get-running-query-details) API. Native query text is
-only captured when `druid.server.http.enableRunningQueryText` is enabled, because it can include sensitive information.
-Entries from the Dart engine include the masked SQL text of the query.
+`sqlQueryId` or `queryId` with the [get running query details](#get-running-query-details) API. Entries from the Dart
+engine include the masked SQL text of the query.
 
 #### Sample request
 
@@ -504,9 +503,8 @@ native engine and the Dart engine support this API.
 
 For the native engine, the query can be looked up by its `sqlQueryId` or by its `queryId`, as returned by the
 [list running queries](#list-running-queries) API. This also works for native queries that were submitted directly to
-`/druid/v2`, which have a `queryId` but no `sqlQueryId`. The query text is only included when
-`druid.server.http.enableRunningQueryText` is enabled on the server. Queries that are no longer running cannot be
-looked up with this API.
+`/druid/v2`, which have a `queryId` but no `sqlQueryId`. The query text is only returned to callers that are allowed to
+see the query. Queries that are no longer running cannot be looked up with this API.
 
 Query IDs are not unique across engines, so this API only looks in the Dart engine when the request does not name an
 engine. To get the report of a native query, pass `engine=native`, as in the sample request below. This keeps the
@@ -536,8 +534,8 @@ curl "http://ROUTER_IP:ROUTER_PORT/druid/v2/sql/queries/b3a4a4a1-4e39-4a01-a4d7-
 
 #### Sample response
 
-For the native engine, the response contains the query details in `query`, including `sql` and `nativeQuery` when
-captured, and an empty `report`.
+For the native engine, the response contains the query details in `query`, including `sql` when the query came in
+through the SQL layer, the JSON-serialized `nativeQuery`, and an empty `report`.
 
 ```json
 {
