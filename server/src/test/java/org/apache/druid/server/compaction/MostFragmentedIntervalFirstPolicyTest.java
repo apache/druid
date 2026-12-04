@@ -41,7 +41,7 @@ public class MostFragmentedIntervalFirstPolicyTest
   public void test_thresholdValues_ofDefaultPolicy()
   {
     final MostFragmentedIntervalFirstPolicy policy =
-        new MostFragmentedIntervalFirstPolicy(null, null, null, null, null, null);
+        new MostFragmentedIntervalFirstPolicy(null, null, null, null, null, null, null);
     Assertions.assertEquals(100, policy.getMinUncompactedCount());
     Assertions.assertEquals(new HumanReadableBytes("10MiB"), policy.getMinUncompactedBytes());
     Assertions.assertEquals(new HumanReadableBytes("2GiB"), policy.getMaxAverageUncompactedBytesPerSegment());
@@ -56,6 +56,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         minUncompactedCount,
         HumanReadableBytes.valueOf(1),
         HumanReadableBytes.valueOf(10_000),
+        null,
         null,
         null,
         null
@@ -83,6 +84,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         null,
         null,
+        null,
         null
     );
 
@@ -106,6 +108,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         1,
         HumanReadableBytes.valueOf(100),
         maxAvgSegmentSize,
+        null,
         null,
         null,
         null
@@ -132,6 +135,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         null,
         null,
+        null,
         null
     );
 
@@ -152,6 +156,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         1,
         HumanReadableBytes.valueOf(1),
         HumanReadableBytes.valueOf(10_000),
+        null,
         null,
         null,
         null
@@ -176,6 +181,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         null,
         null,
+        null,
         null
     );
 
@@ -196,6 +202,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         100,
         HumanReadableBytes.valueOf(1),
         HumanReadableBytes.valueOf(100),
+        null,
         null,
         null,
         null
@@ -229,7 +236,8 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(3),
         50,
         51,
-        "foo"
+        "foo",
+        true
     );
     final DefaultObjectMapper mapper = new DefaultObjectMapper();
     final CompactionCandidateSearchPolicy policy2 =
@@ -241,7 +249,7 @@ public class MostFragmentedIntervalFirstPolicyTest
   public void test_serde_noFieldsSet() throws IOException
   {
     final MostFragmentedIntervalFirstPolicy policy =
-        new MostFragmentedIntervalFirstPolicy(null, null, null, null, null, null);
+        new MostFragmentedIntervalFirstPolicy(null, null, null, null, null, null, null);
     final DefaultObjectMapper mapper = new DefaultObjectMapper();
     final CompactionCandidateSearchPolicy policy2 =
         mapper.readValue(mapper.writeValueAsString(policy), CompactionCandidateSearchPolicy.class);
@@ -258,6 +266,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         50,
         50,
+        null,
         null
     );
 
@@ -283,6 +292,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         50,
         50,
+        null,
         null
     );
 
@@ -310,6 +320,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         50,
         50,
+        null,
         null
     );
 
@@ -337,6 +348,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         50,
         50,
+        null,
         null
     );
 
@@ -363,6 +375,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         1,
         HumanReadableBytes.valueOf(1),
         HumanReadableBytes.valueOf(10_000),
+        null,
         null,
         null,
         null
@@ -393,6 +406,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         100,
         100,
+        null,
         null
     );
 
@@ -420,6 +434,7 @@ public class MostFragmentedIntervalFirstPolicyTest
         HumanReadableBytes.valueOf(10_000),
         100,
         100,
+        null,
         null
     );
 
@@ -440,11 +455,105 @@ public class MostFragmentedIntervalFirstPolicyTest
   {
     Assertions.assertThrows(
         DruidException.class,
-        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, 101, null, null)
+        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, 101, null, null, null)
     );
     Assertions.assertThrows(
         DruidException.class,
-        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, null, 101, null)
+        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, null, 101, null, null)
+    );
+  }
+
+  @Test
+  public void test_serde_forceMinorCompactionDefaultsToFalseWhenAbsent() throws IOException
+  {
+    final DefaultObjectMapper mapper = new DefaultObjectMapper();
+    final MostFragmentedIntervalFirstPolicy policy = (MostFragmentedIntervalFirstPolicy) mapper.readValue(
+        "{\"type\": \"mostFragmentedFirst\", \"minUncompactedBytesPercentForFullCompaction\": 99}",
+        CompactionCandidateSearchPolicy.class
+    );
+    Assertions.assertFalse(policy.isForceMinorCompaction());
+    Assertions.assertEquals(99, policy.minUncompactedBytesPercentForFullCompaction());
+  }
+
+  @Test
+  public void test_compactionMode_returnsMinorCompaction_whenForcedAndIntervalHasCompactedSegments()
+  {
+    // Percent thresholds are left at their default of 0, which would otherwise select full compaction
+    final MostFragmentedIntervalFirstPolicy policy = new MostFragmentedIntervalFirstPolicy(
+        1,
+        HumanReadableBytes.valueOf(1),
+        HumanReadableBytes.valueOf(10_000),
+        null,
+        null,
+        null,
+        true
+    );
+
+    final CompactionStatus status =
+        CompactionStatus.pending(
+            CompactionStatistics.create(1L, 1L, 1, 1),
+            CompactionStatistics.create(100_000L, 100_000L, 100, 1),
+            List.of(),
+            ""
+        );
+    final CompactionCandidate candidate = CompactionCandidate.from(List.of(SEGMENT), null, status);
+    final Eligibility eligibility =
+        policy.checkEligibilityForCompaction(candidate, null);
+
+    Assertions.assertTrue(eligibility.isEligible());
+    Assertions.assertEquals(CompactionMode.UNCOMPACTED_SEGMENTS_ONLY, eligibility.getMode());
+  }
+
+  @Test
+  public void test_compactionMode_returnsFullCompaction_whenForcedAndIntervalHasNoCompactedSegments()
+  {
+    final MostFragmentedIntervalFirstPolicy policy = new MostFragmentedIntervalFirstPolicy(
+        1,
+        HumanReadableBytes.valueOf(1),
+        HumanReadableBytes.valueOf(10_000),
+        null,
+        null,
+        null,
+        true
+    );
+
+    final CompactionStatus status =
+        CompactionStatus.pending(
+            CompactionStatistics.create(0L, 0L, 0, 0),
+            CompactionStatistics.create(1_000L, 1_000L, 10, 1),
+            List.of(),
+            ""
+        );
+    final CompactionCandidate candidate = CompactionCandidate.from(List.of(SEGMENT), null, status);
+
+    Assertions.assertEquals(Eligibility.FULL, policy.checkEligibilityForCompaction(candidate, null));
+  }
+
+  @Test
+  public void test_checkEligibility_appliesUncompactedCountGate_whenForced()
+  {
+    final MostFragmentedIntervalFirstPolicy policy = new MostFragmentedIntervalFirstPolicy(
+        10,
+        HumanReadableBytes.valueOf(1),
+        HumanReadableBytes.valueOf(10_000),
+        null,
+        null,
+        null,
+        true
+    );
+
+    final CompactionStatus status =
+        CompactionStatus.pending(
+            CompactionStatistics.create(1L, 1L, 1, 1),
+            CompactionStatistics.create(1_000L, 1_000L, 5, 1),
+            List.of(),
+            ""
+        );
+    final CompactionCandidate candidate = CompactionCandidate.from(List.of(SEGMENT), null, status);
+
+    Assertions.assertEquals(
+        Eligibility.fail("Uncompacted segments[5] in interval must be at least [10]"),
+        policy.checkEligibilityForCompaction(candidate, null)
     );
   }
 

@@ -31,6 +31,7 @@ export type CompactionPolicy =
       maxAverageUncompactedBytesPerSegment?: number;
       minUncompactedBytesPercentForFullCompaction?: number;
       minUncompactedRowsPercentForFullCompaction?: number;
+      forceMinorCompaction?: boolean;
     };
 
 export interface CompactionDynamicConfig {
@@ -195,6 +196,26 @@ export const COMPACTION_DYNAMIC_CONFIG_FIELDS: Field<CompactionDynamicConfig>[] 
         Threshold percentage of uncompacted rows to total rows. When the ratio of uncompacted rows
         falls below this threshold, minor compaction is used instead of full compaction. Set to 0
         (default) to always use full compaction.
+      </>
+    ),
+  },
+  {
+    name: 'compactionPolicy.forceMinorCompaction',
+    label: 'Force minor compaction',
+    type: 'boolean',
+    defaultValue: false,
+    defined: config => deepGet(config, 'compactionPolicy.type') === 'mostFragmentedFirst',
+    info: (
+      <>
+        <p>
+          When <Code>true</Code>, intervals that already contain compacted segments always use minor
+          compaction, and the uncompacted bytes and rows % thresholds are ignored. Intervals with no
+          compacted segments use full compaction.
+        </p>
+        <p>
+          Older Druid versions ignore this setting and use the % thresholds, so set those too if you
+          want minor compaction to keep running after a rollback.
+        </p>
       </>
     ),
   },

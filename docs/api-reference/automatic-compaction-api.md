@@ -909,8 +909,9 @@ This experimental policy prioritizes compaction of intervals with the largest nu
 |`minUncompactedCount`|Minimum number of uncompacted segments that must be present in an interval to make it eligible for compaction. Must be greater than 0.|100|
 |`minUncompactedBytes`|Minimum total bytes of uncompacted segments that must be present in an interval to make it eligible for compaction. Human-readable byte format (e.g., "10MiB").|10 MiB|
 |`maxAverageUncompactedBytesPerSegment`|Maximum average size of uncompacted segments in an interval eligible for compaction. Human-readable byte format (e.g., "2GiB").|2 GiB|
-|`minUncompactedBytesPercentForFullCompaction`|Threshold percentage (0-100) of uncompacted bytes to total bytes below which minor compaction is eligible instead of full compaction.|0|
-|`minUncompactedRowsPercentForFullCompaction`|Threshold percentage (0-100) of uncompacted rows to total rows below which minor compaction is eligible instead of full compaction.|0|
+|`minUncompactedBytesPercentForFullCompaction`|Threshold percentage (0-99) of uncompacted bytes to total bytes below which minor compaction is eligible instead of full compaction.|0|
+|`minUncompactedRowsPercentForFullCompaction`|Threshold percentage (0-99) of uncompacted rows to total rows below which minor compaction is eligible instead of full compaction.|0|
+|`forceMinorCompaction`|When `true`, intervals that already contain compacted segments always use minor compaction and the two percentage thresholds are ignored. Intervals with no compacted segments use full compaction. Versions that predate this field ignore it and fall back to the thresholds, so set the thresholds as well if minor compaction should continue after a rollback.|`false`|
 
 #### Compaction policy `fixedIntervalOrder`
 

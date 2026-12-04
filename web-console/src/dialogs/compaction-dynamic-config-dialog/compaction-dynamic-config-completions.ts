@@ -119,6 +119,11 @@ export const COMPACTION_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
         documentation:
           'Threshold percentage of uncompacted rows below which minor compaction is used (default: 0)',
       },
+      {
+        value: 'forceMinorCompaction',
+        documentation:
+          'Always use minor compaction for intervals that contain compacted segments, ignoring the percent thresholds (default: false)',
+      },
     ],
   },
   // compactionPolicy.type values

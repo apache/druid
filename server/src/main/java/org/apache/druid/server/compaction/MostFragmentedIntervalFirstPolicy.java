@@ -51,6 +51,7 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
   private final HumanReadableBytes maxAverageUncompactedBytesPerSegment;
   private final int minUncompactedBytesPercentForFullCompaction;
   private final int minUncompactedRowsPercentForFullCompaction;
+  private final boolean forceMinorCompaction;
 
   @JsonCreator
   public MostFragmentedIntervalFirstPolicy(
@@ -62,7 +63,8 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
       Integer minUncompactedBytesPercentForFullCompaction,
       @JsonProperty("minUncompactedRowsPercentForFullCompaction") @Nullable
       Integer minUncompactedRowsPercentForFullCompaction,
-      @JsonProperty("priorityDatasource") @Nullable String priorityDatasource
+      @JsonProperty("priorityDatasource") @Nullable String priorityDatasource,
+      @JsonProperty("forceMinorCompaction") @Nullable Boolean forceMinorCompaction
   )
   {
     super(priorityDatasource);
@@ -100,6 +102,7 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
         Configs.valueOrDefault(minUncompactedBytesPercentForFullCompaction, 0);
     this.minUncompactedRowsPercentForFullCompaction =
         Configs.valueOrDefault(minUncompactedRowsPercentForFullCompaction, 0);
+    this.forceMinorCompaction = Configs.valueOrDefault(forceMinorCompaction, false);
   }
 
   /**
@@ -156,6 +159,22 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
     return minUncompactedRowsPercentForFullCompaction;
   }
 
+  /**
+   * If true, an eligible interval that already contains compacted segments always
+   * gets a minor compaction, and the uncompacted bytes and rows percent thresholds
+   * are ignored. An interval with no compacted segments gets a full compaction,
+   * which reads the same segments.
+   * <p>
+   * Versions that predate this property ignore it and fall back to the percent
+   * thresholds, so setting both keeps minor compaction in effect after a rollback.
+   * Default value is false.
+   */
+  @JsonProperty
+  public boolean isForceMinorCompaction()
+  {
+    return forceMinorCompaction;
+  }
+
   @Override
   protected Comparator<CompactionCandidate> getSegmentComparator()
   {
@@ -176,7 +195,8 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
            && Objects.equals(minUncompactedBytes, policy.minUncompactedBytes)
            && Objects.equals(maxAverageUncompactedBytesPerSegment, policy.maxAverageUncompactedBytesPerSegment)
            && minUncompactedBytesPercentForFullCompaction == policy.minUncompactedBytesPercentForFullCompaction
-           && minUncompactedRowsPercentForFullCompaction == policy.minUncompactedRowsPercentForFullCompaction;
+           && minUncompactedRowsPercentForFullCompaction == policy.minUncompactedRowsPercentForFullCompaction
+           && forceMinorCompaction == policy.forceMinorCompaction;
   }
 
   @Override
@@ -188,7 +208,8 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
         minUncompactedBytes,
         maxAverageUncompactedBytesPerSegment,
         minUncompactedBytesPercentForFullCompaction,
-        minUncompactedRowsPercentForFullCompaction
+        minUncompactedRowsPercentForFullCompaction,
+        forceMinorCompaction
     );
   }
 
@@ -202,6 +223,7 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
         ", maxAverageUncompactedBytesPerSegment=" + maxAverageUncompactedBytesPerSegment +
         ", minUncompactedBytesPercentForFullCompaction=" + minUncompactedBytesPercentForFullCompaction +
         ", minUncompactedRowsPercentForFullCompaction=" + minUncompactedRowsPercentForFullCompaction +
+        ", forceMinorCompaction=" + forceMinorCompaction +
         ", priorityDataSource='" + getPriorityDatasource() + '\'' +
         '}';
   }
@@ -242,6 +264,14 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
           "Average size[%,d] of uncompacted segments in interval must be at most [%,d]",
           avgSegmentSize, maxAverageUncompactedBytesPerSegment.getBytes()
       );
+    }
+
+    if (forceMinorCompaction) {
+      final CompactionStatistics compacted = candidate.getCompactedStats();
+      if (compacted != null && compacted.getNumSegments() > 0) {
+        return Eligibility.minor("Minor compaction is forced by policy");
+      }
+      return Eligibility.FULL;
     }
 
     final double uncompactedBytesRatio = (double) uncompacted.getTotalBytes() /
