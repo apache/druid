@@ -91,6 +91,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -284,9 +285,22 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
   }
 
   @AfterEach
-  void tearDown()
+  void tearDown() throws InterruptedException
   {
     if (manager != null) {
+      // Let on-demand loads still running on the loading pool finish before anything is cleaned up. Closing an
+      // AcquireSegmentAction does not interrupt a load that has already started, so the load can keep writing to the
+      // cache directory (or deleting from it, once abandoned) while TemporaryFolderExtension deletes that directory.
+      // manager.shutdown() does not stop this pool, since the manager does not own it.
+      final StorageLoadingThreadPool loadingPool = manager.getLoadingThreadPool();
+      if (loadingPool.isAvailable()) {
+        final ExecutorService loadingExec = loadingPool.getExecutorService();
+        loadingExec.shutdown();
+        Assertions.assertTrue(
+            loadingExec.awaitTermination(1, TimeUnit.MINUTES),
+            "on-demand loads did not finish before teardown"
+        );
+      }
       // Drop the segment to release rule-holds and unmount mmap'd bundle files before
       // TemporaryFolderExtension cleans up.
       // the cache directory. Without this, on some platforms the temp-dir cleanup fails on still-mapped files.
