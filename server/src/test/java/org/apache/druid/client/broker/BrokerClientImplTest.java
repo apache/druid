@@ -175,7 +175,7 @@ public class BrokerClientImplTest
   public void testGetQueryReport() throws Exception
   {
     serviceClient.expectAndRespond(
-        new RequestBuilder(HttpMethod.GET, "/druid/v2/sql/queries/query-1/reports?selfOnly&engine=native,msq-dart"),
+        new RequestBuilder(HttpMethod.GET, "/druid/v2/sql/queries/query-1/reports?engine=native,msq-dart&selfOnly"),
         HttpResponseStatus.OK,
         ImmutableMap.of(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON),
         jsonMapper.writeValueAsBytes("report")

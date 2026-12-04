@@ -150,12 +150,12 @@ public class BrokerClientImpl implements BrokerClient
   @Override
   public ListenableFuture<String> getQueryReport(String sqlQueryId, boolean selfOnly)
   {
-    // Name the engines explicitly, so that this request is not mistaken for a request from a Broker that predates
-    // the "engine" parameter, which only understands the Dart engine.
+    // Name the engines explicitly: the report API only checks the Dart engine when the caller does not, and this
+    // client can return reports from any engine.
     final String path = StringUtils.format(
-        "/druid/v2/sql/queries/%s/reports%s",
+        "/druid/v2/sql/queries/%s/reports?engine=native,msq-dart%s",
         StringUtils.urlEncode(sqlQueryId),
-        selfOnly ? "?selfOnly&engine=native,msq-dart" : ""
+        selfOnly ? "&selfOnly" : ""
     );
 
     return FutureUtils.transform(
