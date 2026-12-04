@@ -1490,7 +1490,7 @@ name: Netty
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 4.2.19.Final
+version: 4.2.21.Final
 libraries:
   - io.netty: netty-buffer
   - io.netty: netty-codec
@@ -1515,6 +1515,8 @@ libraries:
   - io.netty: netty-transport-classes-kqueue
   - io.netty: netty-resolver-dns-native-macos
   - io.netty: netty-transport-native-kqueue
+  - io.netty: netty-codec-classes-quic
+  - io.netty: netty-codec-http3
 notice: |
   ==
                               The Netty Project
@@ -2068,7 +2070,7 @@ name: Apache HttpCore 5
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 5.4.4
+version: 5.5
 libraries:
   - org.apache.httpcomponents.core5: httpcore5
 notices:
@@ -2082,7 +2084,7 @@ name: Apache HttpCore 5 HTTP/2
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 5.4.4
+version: 5.5
 libraries:
   - org.apache.httpcomponents.core5: httpcore5-h2
 notices:
@@ -2386,7 +2388,7 @@ name: Plexus XML
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.1.0
+version: 3.1.1
 libraries:
   - org.codehaus.plexus: plexus-xml
 ---
