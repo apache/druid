@@ -34,6 +34,13 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class S3ClientMonitor extends AbstractMonitor
 {
+  public static final String ORIGIN_DIMENSION = "origin";
+  public static final String CLIENT_TYPE_DIMENSION = "clientType";
+
+  public static final String LIVE_METRIC = "s3/client/live";
+  public static final String CREATED_METRIC = "s3/client/created";
+  public static final String CLOSED_METRIC = "s3/client/closed";
+
   private final Map<List<String>, Long> previousCreated = new HashMap<>();
   private final Map<List<String>, Long> previousClosed = new HashMap<>();
 
@@ -48,11 +55,11 @@ public class S3ClientMonitor extends AbstractMonitor
       final long created = entry.getValue().get();
 
       final ServiceMetricEvent.Builder builder = ServiceMetricEvent.builder()
-                                                                   .setDimension("origin", key.get(0))
-                                                                   .setDimension("clientType", key.get(1));
-      emitter.emit(builder.setMetric("s3/client/live", created - closed));
-      emitter.emit(builder.setMetric("s3/client/created", created - previousCreated.getOrDefault(key, 0L)));
-      emitter.emit(builder.setMetric("s3/client/closed", closed - previousClosed.getOrDefault(key, 0L)));
+                                                                   .setDimension(ORIGIN_DIMENSION, key.get(0))
+                                                                   .setDimension(CLIENT_TYPE_DIMENSION, key.get(1));
+      emitter.emit(builder.setMetric(LIVE_METRIC, created - closed));
+      emitter.emit(builder.setMetric(CREATED_METRIC, created - previousCreated.getOrDefault(key, 0L)));
+      emitter.emit(builder.setMetric(CLOSED_METRIC, closed - previousClosed.getOrDefault(key, 0L)));
       previousCreated.put(key, created);
       previousClosed.put(key, closed);
     }

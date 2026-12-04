@@ -72,20 +72,23 @@ public class S3ClientMonitorTest
 
   private static long liveCount(StubServiceEmitter emitter, String clientType)
   {
-    final List<Number> values = emitter.getMetricValues("s3/client/live", dimensions(clientType));
+    final List<Number> values = emitter.getMetricValues(S3ClientMonitor.LIVE_METRIC, dimensions(clientType));
     return values.isEmpty() ? 0 : values.get(0).longValue();
   }
 
   private static void assertMetrics(StubServiceEmitter emitter, String clientType, long live, long created, long closed)
   {
     final Map<String, Object> dims = dimensions(clientType);
-    Assertions.assertEquals(List.of(live), emitter.getMetricValues("s3/client/live", dims));
-    Assertions.assertEquals(List.of(created), emitter.getMetricValues("s3/client/created", dims));
-    Assertions.assertEquals(List.of(closed), emitter.getMetricValues("s3/client/closed", dims));
+    Assertions.assertEquals(List.of(live), emitter.getMetricValues(S3ClientMonitor.LIVE_METRIC, dims));
+    Assertions.assertEquals(List.of(created), emitter.getMetricValues(S3ClientMonitor.CREATED_METRIC, dims));
+    Assertions.assertEquals(List.of(closed), emitter.getMetricValues(S3ClientMonitor.CLOSED_METRIC, dims));
   }
 
   private static Map<String, Object> dimensions(String clientType)
   {
-    return Map.of("origin", ServerSideEncryptingAmazonS3.S3ClientOrigin.EXPORT.toString(), "clientType", clientType);
+    return Map.of(
+        S3ClientMonitor.ORIGIN_DIMENSION, ServerSideEncryptingAmazonS3.S3ClientOrigin.EXPORT.toString(),
+        S3ClientMonitor.CLIENT_TYPE_DIMENSION, clientType
+    );
   }
 }
