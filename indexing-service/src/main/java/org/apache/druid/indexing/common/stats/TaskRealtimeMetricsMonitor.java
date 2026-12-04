@@ -135,6 +135,12 @@ public class TaskRealtimeMetricsMonitor extends AbstractMonitor
             metrics.persistBackPressureMillis() - previousSegmentGenerationMetrics.persistBackPressureMillis()
         )
     );
+    emitter.emit(
+        builder.setMetric(
+            "ingest/persists/releaseBackPressure",
+            metrics.releaseBackPressureMillis() - previousSegmentGenerationMetrics.releaseBackPressureMillis()
+        )
+    );
     emitter.emit(builder.setMetric("ingest/persists/failed", metrics.failedPersists() - previousSegmentGenerationMetrics.failedPersists()));
     emitter.emit(builder.setMetric("ingest/handoff/failed", metrics.failedHandoffs() - previousSegmentGenerationMetrics.failedHandoffs()));
     emitter.emit(builder.setMetric("ingest/merge/time", metrics.mergeTimeMillis() - previousSegmentGenerationMetrics.mergeTimeMillis()));

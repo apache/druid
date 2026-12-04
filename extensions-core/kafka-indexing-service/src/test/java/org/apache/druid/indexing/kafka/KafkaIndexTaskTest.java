@@ -2458,6 +2458,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     task.getRunner().resume();
     Assertions.assertThrows(TimeoutException.class, () -> future.get(2, TimeUnit.SECONDS));
     Assertions.assertEquals(4, task.getRunner().getRowIngestionMeters().getProcessed());
+    Assertions.assertTrue(metrics.releaseBackPressureMillis() >= 1000);
 
     Assertions.assertEquals(1, countRows(heldByFirstQuery));
     Assertions.assertEquals(3, countRows(heldBySecondQuery));

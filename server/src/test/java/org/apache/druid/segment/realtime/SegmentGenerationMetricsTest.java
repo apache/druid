@@ -81,6 +81,27 @@ public class SegmentGenerationMetricsTest
   }
 
   @Test
+  public void testReleaseBackPressureCountsPeriodInProgress() throws InterruptedException
+  {
+    final SegmentGenerationMetrics metrics = new SegmentGenerationMetrics();
+    Assertions.assertEquals(0, metrics.releaseBackPressureMillis());
+
+    metrics.startReleaseBackPressure();
+    Thread.sleep(20);
+    final long inProgressMillis = metrics.releaseBackPressureMillis();
+    Assertions.assertTrue(inProgressMillis > 0);
+    Assertions.assertTrue(metrics.snapshot().releaseBackPressureMillis() >= inProgressMillis);
+
+    final long periodMillis = metrics.stopReleaseBackPressure();
+    Assertions.assertTrue(periodMillis >= inProgressMillis);
+    Assertions.assertEquals(periodMillis, metrics.releaseBackPressureMillis());
+
+    metrics.startReleaseBackPressure();
+    metrics.stopReleaseBackPressure();
+    Assertions.assertTrue(metrics.releaseBackPressureMillis() >= periodMillis);
+  }
+
+  @Test
   public void testMessageGapAggregateMetrics()
   {
     final SegmentGenerationMetrics metrics = new SegmentGenerationMetrics();

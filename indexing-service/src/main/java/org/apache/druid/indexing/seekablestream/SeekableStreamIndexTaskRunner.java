@@ -1608,11 +1608,26 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
       return true;
     }
     final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
-    final SwappedIndexReleaseGate.WaitResult waitResult = gate.awaitWithinLimit(
-        releaseConfig.getTimeoutNanos(),
-        releaseConfig.getPollNanos(),
-        () -> pauseRequested || stopRequested.get() || backgroundThreadException != null
+    if (gate.isWithinLimit()) {
+      return true;
+    }
+    log.info(
+        "Holding back reading until queries release persisted in-memory indexes, unreleased bytes[%,d], timeout[%s].",
+        segmentGenerationMetrics.unreleasedPersistBytes(),
+        releaseConfig.getTimeout()
     );
+    final SwappedIndexReleaseGate.WaitResult waitResult;
+    segmentGenerationMetrics.startReleaseBackPressure();
+    try {
+      waitResult = gate.awaitWithinLimit(
+          releaseConfig.getTimeoutNanos(),
+          releaseConfig.getPollNanos(),
+          () -> pauseRequested || stopRequested.get() || backgroundThreadException != null
+      );
+    }
+    finally {
+      log.info("Held back reading for [%,d] millis.", segmentGenerationMetrics.stopReleaseBackPressure());
+    }
     if (waitResult == SwappedIndexReleaseGate.WaitResult.WITHIN_LIMIT) {
       return true;
     }
