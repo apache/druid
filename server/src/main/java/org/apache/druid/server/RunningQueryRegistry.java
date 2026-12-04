@@ -19,12 +19,9 @@
 
 package org.apache.druid.server;
 
-import com.google.common.annotations.VisibleForTesting;
-import com.google.inject.Inject;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.query.Query;
-import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.joda.time.DateTime;
 
@@ -43,26 +40,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * by the "list running queries" APIs, such as {@code GET /druid/v2/sql/queries} and {@code sys.queries}.
  * <p>
  * This class is thread-safe. {@link #register} and {@link #unregister} are called by query execution threads, and
- * {@link #getAll} is called by HTTP threads. All state lives in a {@link ConcurrentHashMap}, so readers and writers do
- * not block each other. {@link #getAll} returns a snapshot, and the returned entries are immutable.
+ * {@link #getAll} is called by HTTP threads. All state lives in a {@link ConcurrentHashMap}-backed set, so readers and
+ * writers do not block each other. {@link #getAll} returns a snapshot, and the returned entries are immutable.
  */
 @LazySingleton
 public class RunningQueryRegistry
 {
-  private final ServerConfig serverConfig;
   private final Set<Entry> entries = ConcurrentHashMap.newKeySet();
-
-  @Inject
-  public RunningQueryRegistry(final ServerConfig serverConfig)
-  {
-    this.serverConfig = serverConfig;
-  }
-
-  @VisibleForTesting
-  public RunningQueryRegistry()
-  {
-    this(new ServerConfig());
-  }
 
   /**
    * Registers a query that is about to start executing. Returns the registered entry, which must be passed to
@@ -85,14 +69,6 @@ public class RunningQueryRegistry
       return null;
     }
 
-    String capturedSqlText = null;
-    Query<?> capturedNativeQuery = null;
-
-    if (serverConfig.isEnableRunningQueryText()) {
-      capturedSqlText = sqlText;
-      capturedNativeQuery = query;
-    }
-
     final Entry entry = new Entry(
         queryId,
         query.getSqlQueryId(),
@@ -100,8 +76,8 @@ public class RunningQueryRegistry
         List.copyOf(query.getDataSource().getTableNames()),
         authenticationResult == null ? null : authenticationResult.getIdentity(),
         authenticationResult == null ? null : authenticationResult.getAuthenticatedBy(),
-        capturedSqlText,
-        capturedNativeQuery,
+        sqlText,
+        query,
         DateTimes.nowUtc()
     );
     entries.add(entry);
@@ -210,8 +186,7 @@ public class RunningQueryRegistry
     }
 
     /**
-     * SQL text of this query, when the query came in through the SQL layer. Null unless
-     * {@link ServerConfig#isEnableRunningQueryText()} is enabled.
+     * SQL text of this query, when the query came in through the SQL layer. Null for native queries.
      */
     @Nullable
     public String getSql()
@@ -220,7 +195,7 @@ public class RunningQueryRegistry
     }
 
     /**
-     * Native query that is running. Null unless {@link ServerConfig#isEnableRunningQueryText()} is enabled.
+     * Native query that is running.
      */
     @Nullable
     public Query<?> getNativeQuery()

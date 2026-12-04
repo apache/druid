@@ -165,8 +165,7 @@ public class CliIndexerServerModule implements Module
         oldConfig.getUriCompliance(),
         oldConfig.isEnforceStrictSNIHostChecking(),
         oldConfig.isEnableQueryRequestsQueuing(),
-        oldConfig.getHeaderCacheSize(),
-        oldConfig.isEnableRunningQueryText()
+        oldConfig.getHeaderCacheSize()
     );
   }
 }

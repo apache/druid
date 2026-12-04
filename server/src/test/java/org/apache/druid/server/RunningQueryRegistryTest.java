@@ -19,10 +19,8 @@
 
 package org.apache.druid.server;
 
-import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.TableDataSource;
-import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -147,23 +145,12 @@ public class RunningQueryRegistryTest
   }
 
   @Test
-  public void testQueryTextIsNotCapturedByDefault() throws Exception
-  {
-    registry.register(createQuery("query-1", "timeseries", null, "foo"), "SELECT * FROM foo", AUTHENTICATION_RESULT);
-
-    final RunningQueryRegistry.Entry entry = registry.getAll().get(0);
-    Assertions.assertNull(entry.getSql());
-    Assertions.assertNull(entry.getNativeQuery());
-  }
-
-  @Test
-  public void testQueryTextIsCapturedWhenEnabled() throws Exception
+  public void testQueryTextIsCaptured()
   {
     final Query<?> query = createQuery("query-1", "timeseries", null, "foo");
-    final RunningQueryRegistry registryWithText = new RunningQueryRegistry(createServerConfig(true));
-    registryWithText.register(query, "SELECT * FROM foo", AUTHENTICATION_RESULT);
+    registry.register(query, "SELECT * FROM foo", AUTHENTICATION_RESULT);
 
-    final RunningQueryRegistry.Entry entry = registryWithText.getAll().get(0);
+    final RunningQueryRegistry.Entry entry = registry.getAll().get(0);
     Assertions.assertEquals("SELECT * FROM foo", entry.getSql());
     Assertions.assertSame(query, entry.getNativeQuery());
   }
@@ -181,13 +168,5 @@ public class RunningQueryRegistryTest
     Mockito.when(query.getSqlQueryId()).thenReturn(sqlQueryId);
     Mockito.when(query.getDataSource()).thenReturn(new TableDataSource(datasource));
     return query;
-  }
-
-  private static ServerConfig createServerConfig(final boolean enableRunningQueryText) throws Exception
-  {
-    return new DefaultObjectMapper().readValue(
-        "{\"enableRunningQueryText\":" + enableRunningQueryText + "}",
-        ServerConfig.class
-    );
   }
 }

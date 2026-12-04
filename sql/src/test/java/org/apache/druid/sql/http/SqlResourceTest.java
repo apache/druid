@@ -2526,9 +2526,7 @@ public class SqlResourceTest extends CalciteTestBase
   @Test
   public void testGetRunningQueryReport() throws Exception
   {
-    final RunningQueryRegistry registry = new RunningQueryRegistry(
-        new DefaultObjectMapper().readValue("{\"enableRunningQueryText\":true}", ServerConfig.class)
-    );
+    final RunningQueryRegistry registry = new RunningQueryRegistry();
 
     final Query<?> ownQuery = Mockito.mock(Query.class);
     Mockito.when(ownQuery.getId()).thenReturn("query-1");

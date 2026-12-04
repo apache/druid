@@ -80,8 +80,7 @@ public class NativeQueryInfo implements QueryInfo
   }
 
   /**
-   * Returns the info for a query, including its text. The text is only included if the server captured it; see
-   * {@code druid.server.http.enableRunningQueryText}.
+   * Returns the info for a query, including its text.
    */
   public static NativeQueryInfo fromEntryWithText(
       final RunningQueryRegistry.Entry entry,
@@ -209,8 +208,7 @@ public class NativeQueryInfo implements QueryInfo
   }
 
   /**
-   * SQL text of the query, when the query came in through the SQL layer. Only included when the server is configured
-   * to capture running query text with {@code druid.server.http.enableRunningQueryText}.
+   * SQL text of the query, when the query came in through the SQL layer.
    */
   @JsonProperty
   @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -221,8 +219,7 @@ public class NativeQueryInfo implements QueryInfo
   }
 
   /**
-   * JSON-serialized native query. Only included when the server is configured to capture running query text with
-   * {@code druid.server.http.enableRunningQueryText}.
+   * JSON-serialized native query.
    */
   @JsonProperty
   @JsonInclude(JsonInclude.Include.NON_NULL)

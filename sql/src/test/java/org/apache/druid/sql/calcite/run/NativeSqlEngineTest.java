@@ -24,7 +24,6 @@ import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.server.RunningQueryRegistry;
-import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
 import org.apache.druid.sql.SqlStatementFactory;
@@ -163,7 +162,7 @@ public class NativeSqlEngineTest
     final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
     Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
 
-    final RunningQueryRegistry registryWithText = new RunningQueryRegistry(createServerConfig(true));
+    final RunningQueryRegistry registryWithText = new RunningQueryRegistry();
     final NativeSqlEngine engineWithText =
         new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registryWithText);
 
@@ -190,7 +189,7 @@ public class NativeSqlEngineTest
     final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
     Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
 
-    final RunningQueryRegistry registryWithText = new RunningQueryRegistry(createServerConfig(true));
+    final RunningQueryRegistry registryWithText = new RunningQueryRegistry();
     final NativeSqlEngine engineWithText =
         new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registryWithText);
 
@@ -259,7 +258,7 @@ public class NativeSqlEngineTest
   @Test
   public void testGetQueryReportSkipsOtherUsersQueriesWithTheSameId() throws Exception
   {
-    final RunningQueryRegistry registryWithText = new RunningQueryRegistry(createServerConfig(true));
+    final RunningQueryRegistry registryWithText = new RunningQueryRegistry();
     final NativeSqlEngine engineWithText = new NativeSqlEngine(
         null,
         new DefaultObjectMapper(),
@@ -284,31 +283,6 @@ public class NativeSqlEngineTest
         engineWithText.getQueryReport("shared-id", true, USER, AuthorizationResult.DENY);
     Assertions.assertNotNull(report);
     Assertions.assertEquals("query-2", report.getQueryInfo().executionId());
-  }
-
-  @Test
-  public void testGetQueryReportHasNoTextWhenCaptureIsDisabled() throws Exception
-  {
-    final RunningQueryRegistry registryWithoutText = new RunningQueryRegistry();
-    final NativeSqlEngine engineWithoutText = new NativeSqlEngine(
-        null,
-        new DefaultObjectMapper(),
-        (SqlStatementFactory) null,
-        registryWithoutText
-    );
-
-    registryWithoutText.register(
-        createQuery("query-1", "timeseries", "sql-1", "foo"),
-        "SELECT * FROM foo",
-        USER
-    );
-
-    final GetQueryReportResponse report =
-        engineWithoutText.getQueryReport("sql-1", true, USER, AuthorizationResult.ALLOW_NO_RESTRICTION);
-    Assertions.assertNotNull(report);
-    final NativeQueryInfo queryInfo = (NativeQueryInfo) report.getQueryInfo();
-    Assertions.assertNull(queryInfo.getSql());
-    Assertions.assertNull(queryInfo.getNativeQuery());
   }
 
   @Test
@@ -355,13 +329,5 @@ public class NativeSqlEngineTest
     Mockito.when(query.getSqlQueryId()).thenReturn(sqlQueryId);
     Mockito.when(query.getDataSource()).thenReturn(new TableDataSource(datasource));
     return query;
-  }
-
-  private static ServerConfig createServerConfig(final boolean enableRunningQueryText) throws Exception
-  {
-    return new DefaultObjectMapper().readValue(
-        "{\"enableRunningQueryText\":" + enableRunningQueryText + "}",
-        ServerConfig.class
-    );
   }
 }
