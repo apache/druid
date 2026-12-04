@@ -28,6 +28,7 @@ import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStart;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
@@ -42,6 +43,7 @@ import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
 
+import javax.annotation.Nullable;
 import javax.inject.Named;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -53,6 +55,8 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -79,6 +83,7 @@ public class BrokerServerView implements TimelineServerView
   private final CountDownLatch initialized = new CountDownLatch(1);
   private final FilteredServerInventoryView baseView;
   private final BrokerViewOfCoordinatorConfig brokerViewOfCoordinatorConfig;
+  private final ScheduledExecutorService removedServerExecutor;
 
   @Inject
   public BrokerServerView(
@@ -88,9 +93,11 @@ public class BrokerServerView implements TimelineServerView
       @Named(REALTIME_SELECTOR) final TierSelectorStrategy realtimeTierSelectorStrategy, // Injected from bindings set up in BrokerRealtimeSelectorModule
       final ServiceEmitter emitter,
       final BrokerSegmentWatcherConfig segmentWatcherConfig,
-      final BrokerViewOfCoordinatorConfig brokerViewOfCoordinatorConfig
+      final BrokerViewOfCoordinatorConfig brokerViewOfCoordinatorConfig,
+      final ScheduledExecutorFactory executorFactory
   )
   {
+    this.removedServerExecutor = executorFactory.create(1, "BrokerServerView-removedServer-%s");
     this.druidClientFactory = directDruidClientFactory;
     this.baseView = baseView;
     this.historicalTierSelectorStrategy = historicalTierSelectorStrategy;
@@ -181,7 +188,7 @@ public class BrokerServerView implements TimelineServerView
           @Override
           public CallbackAction serverRemoved(DruidServer server)
           {
-            removeServer(server);
+            failRequestsOfRemovedServerLater(removeServer(server));
             return CallbackAction.CONTINUE;
           }
         }
@@ -265,6 +272,42 @@ public class BrokerServerView implements TimelineServerView
       serverRemovedSegment(server.getMetadata(), segment);
     }
     return clients.remove(server.getName());
+  }
+
+  private void failRequestsOfRemovedServerLater(@Nullable QueryableDruidServer removed)
+  {
+    final long delayMillis = segmentWatcherConfig.getFailRequestsOfRemovedServerAfter().toStandardDuration().getMillis();
+    if (removed == null || delayMillis <= 0 || !(removed.getQueryRunner() instanceof DirectDruidClient)) {
+      return;
+    }
+    final String serverName = removed.getServer().getName();
+    final DirectDruidClient<?> client = (DirectDruidClient<?>) removed.getQueryRunner();
+    removedServerExecutor.schedule(
+        () -> failRequestsUnlessServerReturned(serverName, client, delayMillis),
+        delayMillis,
+        TimeUnit.MILLISECONDS
+    );
+  }
+
+  private void failRequestsUnlessServerReturned(String serverName, DirectDruidClient<?> client, long delayMillis)
+  {
+    try {
+      if (clients.containsKey(serverName)) {
+        return;
+      }
+      final int failed = client.failOpenRequests("server removed from the broker view");
+      if (failed > 0) {
+        log.warn(
+            "Failed [%,d] open requests to server[%s] that was removed [%,d] ms ago.",
+            failed,
+            serverName,
+            delayMillis
+        );
+      }
+    }
+    catch (Exception e) {
+      log.error(e, "Could not fail the open requests to removed server[%s].", serverName);
+    }
   }
 
   private void serverAddedSegment(final DruidServerMetadata server, final DataSegment segment)
