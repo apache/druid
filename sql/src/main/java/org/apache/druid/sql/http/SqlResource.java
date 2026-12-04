@@ -435,14 +435,18 @@ public class SqlResource
   }
 
   /**
-   * Returns the engines that the request asked for. If the request does not name engines, returns all engines, except
-   * for requests that only ask for a local listing: Brokers that predate the {@code engine} parameter make such
-   * requests and cannot deserialize the query info of engines they do not know, so they only receive the Dart engine.
+   * Returns the engines that a request applies to. If the request names engines, returns those engines. If it does
+   * not, returns all engines, unless {@code dartOnlyByDefault} is set: then returns only the Dart engine.
+   * <p>
+   * The list API sets {@code dartOnlyByDefault} for requests that ask for a local listing without naming an engine,
+   * because Brokers that predate the {@code engine} parameter send such requests and cannot deserialize the query info
+   * of engines they do not know. The report API always sets it, because query IDs are not unique across engines and
+   * the report API predates the {@code engine} parameter, when only the Dart engine had reports.
    */
   private static Collection<SqlEngine> filterEngines(
       final Collection<SqlEngine> engines,
       final String engineNames,
-      final boolean localListingOnly
+      final boolean dartOnlyByDefault
   )
   {
     final Set<String> requestedEngines = engineNames == null
@@ -455,7 +459,7 @@ public class SqlResource
                                          );
 
     if (requestedEngines.isEmpty()) {
-      if (localListingOnly) {
+      if (dartOnlyByDefault) {
         return filterEnginesByName(engines, Collections.singleton(DART_ENGINE_NAME));
       }
       return engines;
