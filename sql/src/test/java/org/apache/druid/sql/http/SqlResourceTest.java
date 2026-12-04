@@ -2496,14 +2496,25 @@ public class SqlResourceTest extends CalciteTestBase
 
     // Users with STATE READ permission see all running queries.
     final GetQueriesResponse superUserResult =
-        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, makeSuperUserReq()).getEntity();
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeSuperUserReq()).getEntity();
     Assertions.assertEquals(2, superUserResult.getQueries().size());
 
     // Other users see only their own running queries.
     final GetQueriesResponse regularUserResult =
-        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, makeExpectedReq(regularUser)).getEntity();
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeExpectedReq(regularUser)).getEntity();
     Assertions.assertEquals(1, regularUserResult.getQueries().size());
     Assertions.assertEquals("query-1", regularUserResult.getQueries().get(0).executionId());
+
+    // The engine parameter limits the response to the engines that the caller asked for.
+    final GetQueriesResponse nativeOnlyResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(NativeSqlEngine.NAME, null, null, makeSuperUserReq())
+                                                                  .getEntity();
+    Assertions.assertEquals(2, nativeOnlyResult.getQueries().size());
+
+    final GetQueriesResponse dartOnlyResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries("msq-dart", null, null, makeSuperUserReq())
+                                                                  .getEntity();
+    Assertions.assertTrue(dartOnlyResult.getQueries().isEmpty());
   }
 
   @Test
@@ -2544,12 +2555,12 @@ public class SqlResourceTest extends CalciteTestBase
 
     // The list API does not include query text.
     final GetQueriesResponse listResult =
-        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, makeSuperUserReq()).getEntity();
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeSuperUserReq()).getEntity();
     Assertions.assertEquals(1, listResult.getQueries().size());
     Assertions.assertNull(((NativeQueryInfo) listResult.getQueries().get(0)).getSql());
 
     // The report API returns the query text for a known query ID.
-    final Response reportResponse = nativeResource.doGetQueryReport("sql-1", "true", makeSuperUserReq());
+    final Response reportResponse = nativeResource.doGetQueryReport("sql-1", null, "true", makeSuperUserReq());
     Assertions.assertEquals(200, reportResponse.getStatus());
     final GetQueryReportResponse report = (GetQueryReportResponse) reportResponse.getEntity();
     final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
@@ -2557,7 +2568,7 @@ public class SqlResourceTest extends CalciteTestBase
     Assertions.assertEquals("{\"queryType\":\"timeseries\"}", reportQuery.getNativeQuery());
 
     // Unknown query IDs return 404.
-    Assertions.assertEquals(404, nativeResource.doGetQueryReport("unknown", "true", makeSuperUserReq()).getStatus());
+    Assertions.assertEquals(404, nativeResource.doGetQueryReport("unknown", null, "true", makeSuperUserReq()).getStatus());
   }
 
   private MockHttpServletRequest makeSuperUserReq()

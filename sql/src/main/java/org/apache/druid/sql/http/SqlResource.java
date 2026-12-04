@@ -21,6 +21,7 @@ package org.apache.druid.sql.http;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.sun.jersey.api.core.HttpContext;
@@ -65,6 +66,7 @@ import javax.ws.rs.core.Response.Status;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -146,6 +148,9 @@ public class SqlResource
    * {@code /druid/v2/sql/}, it is not limited to SQL queries: the native engine also reports the native queries that
    * were submitted directly to {@code /druid/v2/}.
    *
+   * @param engine          comma-separated names of the engines to include. If absent, include all engines. Brokers use
+   *                        this to ask their peers for the queries of one engine, so that peers running an older
+   *                        version do not have to understand the query info of every engine.
    * @param selfOnly        if present, return queries running on this server only. If absent, return queries
    *                        running on all servers.
    * @param includeComplete if present, include completed queries in the response. The number of completed queries
@@ -156,6 +161,7 @@ public class SqlResource
   @Path("/queries")
   @Produces(MediaType.APPLICATION_JSON)
   public Response doGetRunningQueries(
+      @QueryParam("engine") final String engine,
       @QueryParam("selfOnly") final String selfOnly,
       @QueryParam("includeComplete") final String includeComplete,
       @Context final HttpServletRequest request
@@ -168,7 +174,7 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = sqlEngineRegistry.getAllEngines();
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine);
     final List<QueryInfo> queries = new ArrayList<>();
 
     // Get running queries from all engines that support it.
@@ -191,6 +197,7 @@ public class SqlResource
    * API to get query reports, for all engines that support such reports.
    *
    * @param sqlQueryId SQL query ID, or native query ID for engines that support native queries
+   * @param engine     comma-separated names of the engines to check. If absent, check all engines.
    * @param selfOnly   if true, check reports from this server only. If false, check reports on all servers.
    * @param request    http request.
    */
@@ -199,6 +206,7 @@ public class SqlResource
   @Produces(MediaType.APPLICATION_JSON)
   public Response doGetQueryReport(
       @PathParam("sqlQueryId") final String sqlQueryId,
+      @QueryParam("engine") final String engine,
       @QueryParam("selfOnly") final String selfOnly,
       @Context final HttpServletRequest request
   )
@@ -210,7 +218,7 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = sqlEngineRegistry.getAllEngines();
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine);
 
     // Get task report from the first engine that recognizes the SQL query ID.
     GetQueryReportResponse retVal = null;
@@ -415,4 +423,25 @@ public class SqlResource
         headers
     );
   }
+
+  /**
+   * Returns the engines that the request asked for, or all engines if the request did not name any.
+   */
+  private static Collection<SqlEngine> filterEngines(
+      final Collection<SqlEngine> engines,
+      final String engineNames
+  )
+  {
+    if (engineNames == null) {
+      return engines;
+    }
+
+    final Set<String> requestedEngines =
+        new HashSet<>(Splitter.on(',').trimResults().omitEmptyStrings().splitToList(engineNames));
+
+    return engines.stream()
+                  .filter(engine -> requestedEngines.contains(engine.name()))
+                  .collect(Collectors.toList());
+  }
+
 }
