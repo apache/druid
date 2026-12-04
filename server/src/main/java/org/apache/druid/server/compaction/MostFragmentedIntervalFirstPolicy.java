@@ -82,15 +82,15 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
     InvalidInput.conditionalException(
         minUncompactedBytesPercentForFullCompaction == null
         || (minUncompactedBytesPercentForFullCompaction >= 0
-            && minUncompactedBytesPercentForFullCompaction <= 100),
-        "'minUncompactedBytesPercentForFullCompaction'[%s] must be between 0 and 100 (inclusive)",
+            && minUncompactedBytesPercentForFullCompaction < 100),
+        "'minUncompactedBytesPercentForFullCompaction'[%s] must be between 0 and 100",
         minUncompactedBytesPercentForFullCompaction
     );
     InvalidInput.conditionalException(
         minUncompactedRowsPercentForFullCompaction == null
         || (minUncompactedRowsPercentForFullCompaction >= 0
-            && minUncompactedRowsPercentForFullCompaction <= 100),
-        "'minUncompactedRowsPercentForFullCompaction'[%s] must be between 0 and 100 (inclusive)",
+            && minUncompactedRowsPercentForFullCompaction < 100),
+        "'minUncompactedRowsPercentForFullCompaction'[%s] must be between 0 and 100",
         minUncompactedRowsPercentForFullCompaction
     );
 
@@ -137,8 +137,7 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
 
   /**
    * Threshold percentage of uncompacted bytes to total bytes below which
-   * minor compaction is eligible instead of full compaction. A value of 100
-   * selects minor compaction whenever the interval has any compacted bytes.
+   * minor compaction is eligible instead of full compaction.
    * Default value is 0.
    */
   @JsonProperty
@@ -149,8 +148,7 @@ public class MostFragmentedIntervalFirstPolicy extends BaseCandidateSearchPolicy
 
   /**
    * Threshold percentage of uncompacted rows to total rows below which
-   * minor compaction is eligible instead of full compaction. A value of 100
-   * selects minor compaction whenever the interval has any compacted rows.
+   * minor compaction is eligible instead of full compaction.
    * Default value is 0.
    */
   @JsonProperty

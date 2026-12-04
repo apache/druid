@@ -398,68 +398,15 @@ public class MostFragmentedIntervalFirstPolicyTest
   }
 
   @Test
-  public void test_compactionMode_returnsMinorCompaction_whenThresholdIs100AndIntervalHasCompactedData()
-  {
-    final MostFragmentedIntervalFirstPolicy policy = new MostFragmentedIntervalFirstPolicy(
-        1,
-        HumanReadableBytes.valueOf(1),
-        HumanReadableBytes.valueOf(10_000),
-        100,
-        100,
-        null,
-        null
-    );
-
-    final CompactionStatus status =
-        CompactionStatus.pending(
-            CompactionStatistics.create(1L, 1L, 1, 1),
-            CompactionStatistics.create(100_000L, 100_000L, 100, 1),
-            List.of(),
-            ""
-        );
-    final CompactionCandidate candidate = CompactionCandidate.from(List.of(SEGMENT), null, status);
-    final Eligibility eligibility =
-        policy.checkEligibilityForCompaction(candidate, null);
-
-    Assertions.assertTrue(eligibility.isEligible());
-    Assertions.assertEquals(CompactionMode.UNCOMPACTED_SEGMENTS_ONLY, eligibility.getMode());
-  }
-
-  @Test
-  public void test_compactionMode_returnsFullCompaction_whenThresholdIs100AndIntervalHasNoCompactedData()
-  {
-    final MostFragmentedIntervalFirstPolicy policy = new MostFragmentedIntervalFirstPolicy(
-        1,
-        HumanReadableBytes.valueOf(1),
-        HumanReadableBytes.valueOf(10_000),
-        100,
-        100,
-        null,
-        null
-    );
-
-    final CompactionStatus status =
-        CompactionStatus.pending(
-            CompactionStatistics.create(0L, 0L, 0, 0),
-            CompactionStatistics.create(1_000L, 1_000L, 10, 1),
-            List.of(),
-            ""
-        );
-    final CompactionCandidate candidate = CompactionCandidate.from(List.of(SEGMENT), null, status);
-
-    Assertions.assertEquals(Eligibility.FULL, policy.checkEligibilityForCompaction(candidate, null));
-  }
-
-  @Test
-  public void test_constructor_throwsException_whenPercentThresholdAbove100()
+  public void test_constructor_throwsException_whenPercentThresholdIs100()
   {
     Assertions.assertThrows(
         DruidException.class,
-        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, 101, null, null, null)
+        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, 100, null, null, null)
     );
     Assertions.assertThrows(
         DruidException.class,
-        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, null, 101, null, null)
+        () -> new MostFragmentedIntervalFirstPolicy(null, null, null, null, 100, null, null)
     );
   }
 
