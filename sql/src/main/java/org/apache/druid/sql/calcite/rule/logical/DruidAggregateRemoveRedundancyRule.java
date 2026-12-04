@@ -21,9 +21,9 @@ package org.apache.druid.sql.calcite.rule.logical;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.Aggregate.Group;
@@ -56,7 +56,7 @@ import java.util.Set;
  */
 @Value.Enclosing
 public class DruidAggregateRemoveRedundancyRule
-    extends RelOptRule
+    extends RelRule<DruidAggregateRemoveRedundancyRule.Config>
     implements TransformationRule
 {
 
@@ -67,7 +67,12 @@ public class DruidAggregateRemoveRedundancyRule
 
   private DruidAggregateRemoveRedundancyRule()
   {
-    super(operand(Aggregate.class, operand(Project.class, any())));
+    this(Config.DEFAULT);
+  }
+
+  protected DruidAggregateRemoveRedundancyRule(final Config config)
+  {
+    super(config);
   }
 
   public static DruidAggregateRemoveRedundancyRule instance()
@@ -160,5 +165,27 @@ public class DruidAggregateRemoveRedundancyRule
     }
 
     return relBuilder.build();
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    Config DEFAULT = ImmutableDruidAggregateRemoveRedundancyRule.Config.builder().build();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Aggregate.class).oneInput(
+          b1 -> b1.operand(Project.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidAggregateRemoveRedundancyRule toRule()
+    {
+      return new DruidAggregateRemoveRedundancyRule(this);
+    }
   }
 }
