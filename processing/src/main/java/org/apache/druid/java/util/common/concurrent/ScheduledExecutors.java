@@ -84,7 +84,11 @@ public class ScheduledExecutors
               signal = callable.call();
             }
             catch (Throwable e) {
-              log.warn(e, "Uncaught exception. Rescheduling.");
+              if (exec.isShutdown()) {
+                log.noStackTrace().debug(e, "Exception from %s during shutdown, not rescheduling.", callable);
+              } else {
+                log.warn(e, "Uncaught exception. Rescheduling.");
+              }
             }
 
             if (signal == Signal.REPEAT && !exec.isShutdown()) {
@@ -166,7 +170,7 @@ public class ScheduledExecutors
             }
             catch (Throwable e) {
               if (exec.isShutdown()) {
-                log.debug("Exception from %s during shutdown, not rescheduling: %s", callable, e.toString());
+                log.noStackTrace().debug(e, "Exception from %s during shutdown, not rescheduling.", callable);
               } else {
                 log.warn(e, "Uncaught exception. Rescheduling.");
               }

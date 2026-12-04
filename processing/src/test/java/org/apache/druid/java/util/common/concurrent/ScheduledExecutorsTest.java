@@ -231,8 +231,44 @@ public class ScheduledExecutorsTest
   }
 
   @Test
+  public void testScheduleWithFixedDelayLogsQuietlyWhenExecutorAlreadyShutdown() throws Exception
+  {
+    logCaptureExtension.clearLogEvents();
+    final Duration initialDelay = Duration.millis(0);
+    final Duration delay = Duration.millis(1000);
+    final ScheduledExecutorService delegate = Execs.scheduledSingleThreaded("testQuietShutdownDelay-%d");
+    final ScheduledExecutorService alreadyShutdownExec = new ShutdownReportingExecutor(delegate);
+
+    try {
+      final CountDownLatch ran = new CountDownLatch(1);
+      ScheduledExecutors.scheduleWithFixedDelay(
+          alreadyShutdownExec,
+          initialDelay,
+          delay,
+          () -> {
+            ran.countDown();
+            throw new RuntimeException("simulated shutdown-ordering failure");
+          }
+      );
+
+      Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
+      Thread.sleep(200);
+    }
+    finally {
+      delegate.shutdownNow();
+    }
+
+    final List<LogEvent> events = logCaptureExtension.getLogEvents();
+    Assertions.assertFalse(
+        events.stream().anyMatch(e -> e.getLevel().equals(Level.WARN)),
+        "no WARN-level stack trace should be logged when the executor is already shut down"
+    );
+  }
+
+  @Test
   public void testScheduleAtFixedRateNoConcurrentExecutionWithMultipleThreads() throws Exception
   {
+    logCaptureExtension.clearLogEvents();
     final Duration initialDelay = Duration.millis(0);
     final Duration period = Duration.millis(100);
     // Use 4 threads to verify that even with available threads, only one execution runs at a time
