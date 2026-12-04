@@ -49,6 +49,12 @@ java.lang.String#matches(java.lang.String) @ Use startsWith(), endsWith(), conta
 java.lang.String#replace(java.lang.CharSequence,java.lang.CharSequence) @ Use one of the appropriate methods in StringUtils instead
 java.lang.String#replaceAll(java.lang.String,java.lang.String) @ Use one of the appropriate methods in StringUtils instead, or compile and cache a Pattern explicitly
 java.lang.String#replaceFirst(java.lang.String,java.lang.String) @ Use String.indexOf() and substring methods, or compile and cache a Pattern explicitly
+java.net.URL#<init>(java.lang.String) @ Use java.net.URI#toURL() or org.apache.druid.java.util.common.URIs#toURL(java.lang.String) instead
+java.net.URL#<init>(java.lang.String,java.lang.String,java.lang.String) @ Use java.net.URI#toURL() instead
+java.net.URL#<init>(java.lang.String,java.lang.String,int,java.lang.String) @ Use java.net.URI#toURL() instead
+java.net.URL#<init>(java.lang.String,java.lang.String,int,java.lang.String,java.net.URLStreamHandler) @ Use java.net.URL#of(java.net.URI,java.net.URLStreamHandler) instead
+java.net.URL#<init>(java.net.URL,java.lang.String) @ Use java.net.URI#resolve(java.lang.String) and java.net.URI#toURL() instead
+java.net.URL#<init>(java.net.URL,java.lang.String,java.net.URLStreamHandler) @ Use java.net.URI#resolve(java.lang.String) and java.net.URL#of(java.net.URI,java.net.URLStreamHandler) instead
 java.nio.file.Files#createTempDirectory(java.lang.String,java.nio.file.attribute.FileAttribute[]) @ Use org.apache.druid.java.util.common.FileUtils.createTempDir()
 java.nio.file.Files#createTempDirectory(java.nio.file.Path,java.lang.String,java.nio.file.attribute.FileAttribute[]) @ Use org.apache.druid.java.util.common.FileUtils.createTempDirInLocation()
 java.util.HashMap#<init>(int) @ Use com.google.common.collect.Maps#newHashMapWithExpectedSize(int) instead

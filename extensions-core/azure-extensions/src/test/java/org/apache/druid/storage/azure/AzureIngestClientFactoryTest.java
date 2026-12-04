@@ -25,6 +25,7 @@ import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.common.StorageSharedKeyCredential;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.data.input.azure.AzureStorageAccountInputSourceConfig;
+import org.apache.druid.java.util.common.URIs;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockExtension;
 import org.easymock.EasyMockSupport;
@@ -34,7 +35,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.net.MalformedURLException;
-import java.net.URL;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -102,9 +102,9 @@ public class AzureIngestClientFactoryTest extends EasyMockSupport
     // Azure doesn't let us look at the key in the StorageSharedKeyCredential so make sure the authorization header generated is what we expect.
     assertEquals(
         new StorageSharedKeyCredential(ACCOUNT, KEY)
-            .generateAuthorizationHeader(new URL("http://druid.com"), "POST", ImmutableMap.of()),
+            .generateAuthorizationHeader(URIs.toURL("http://druid.com"), "POST", ImmutableMap.of()),
         storageSharedKeyCredential
-            .generateAuthorizationHeader(new URL("http://druid.com"), "POST", ImmutableMap.of())
+            .generateAuthorizationHeader(URIs.toURL("http://druid.com"), "POST", ImmutableMap.of())
     );
   }
 

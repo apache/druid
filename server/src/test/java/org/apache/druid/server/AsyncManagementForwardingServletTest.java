@@ -35,6 +35,7 @@ import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.initialization.Initialization;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.server.initialization.BaseJettyTest;
 import org.apache.druid.server.initialization.HttpServerCompression;
 import org.apache.druid.server.initialization.ServerConfig;
@@ -62,7 +63,6 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -154,7 +154,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     COORDINATOR_EXPECTED_REQUEST.headers = ImmutableMap.of("Authorization", "Basic bXl1c2VyOm15cGFzc3dvcmQ=");
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d%s", port, COORDINATOR_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d%s", port, COORDINATOR_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
@@ -174,7 +174,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     COORDINATOR_EXPECTED_REQUEST.headers = ImmutableMap.of("Authorization", "Basic bXl1c2VyOm15cGFzc3dvcmQ=");
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format(
+        URIs.toURL(StringUtils.format(
             "http://localhost:%d%s?%s", port, COORDINATOR_EXPECTED_REQUEST.path, COORDINATOR_EXPECTED_REQUEST.query
         )).openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
@@ -193,7 +193,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     COORDINATOR_EXPECTED_REQUEST.method = "POST";
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d%s", port, COORDINATOR_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d%s", port, COORDINATOR_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
@@ -209,7 +209,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     COORDINATOR_EXPECTED_REQUEST.method = "DELETE";
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d%s", port, COORDINATOR_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d%s", port, COORDINATOR_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
@@ -226,7 +226,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     COORDINATOR_EXPECTED_REQUEST.headers = ImmutableMap.of("Authorization", "Basic bXl1c2VyOm15cGFzc3dvcmQ=");
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/coordinator%s", port, COORDINATOR_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/coordinator%s", port, COORDINATOR_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
@@ -246,7 +246,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     COORDINATOR_EXPECTED_REQUEST.body = "[\"2012-01-01T00:00:00.000/2012-01-03T00:00:00.000\", \"2012-01-05T00:00:00.000/2012-01-07T00:00:00.000\"]";
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/coordinator%s", port, COORDINATOR_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/coordinator%s", port, COORDINATOR_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(COORDINATOR_EXPECTED_REQUEST.method);
 
@@ -274,7 +274,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     OVERLORD_EXPECTED_REQUEST.body = "{\"type\": \"index\", \"spec\": \"stuffGoesHere\"}";
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d%s", port, OVERLORD_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d%s", port, OVERLORD_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(OVERLORD_EXPECTED_REQUEST.method);
 
@@ -298,7 +298,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     OVERLORD_EXPECTED_REQUEST.headers = ImmutableMap.of("Authorization", "Basic bXl1c2VyOm15cGFzc3dvcmQ=");
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d%s", port, OVERLORD_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d%s", port, OVERLORD_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(OVERLORD_EXPECTED_REQUEST.method);
 
@@ -317,7 +317,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
     OVERLORD_EXPECTED_REQUEST.headers = ImmutableMap.of("Authorization", "Basic bXl1c2VyOm15cGFzc3dvcmQ=");
 
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/overlord%s", port, OVERLORD_EXPECTED_REQUEST.path))
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/overlord%s", port, OVERLORD_EXPECTED_REQUEST.path))
             .openConnection());
     connection.setRequestMethod(OVERLORD_EXPECTED_REQUEST.method);
 
@@ -332,7 +332,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   public void testProxyEnabledCheck() throws Exception
   {
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/enabled", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/enabled", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(200, connection.getResponseCode());
@@ -347,7 +347,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   public void testBadProxyDestination() throws Exception
   {
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/other/status", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/other/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(400, connection.getResponseCode());
@@ -359,7 +359,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   public void testCoordinatorNoPath() throws Exception
   {
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/coordinator", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/coordinator", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(403, connection.getResponseCode()); // proxy with no path is not allowed
@@ -371,7 +371,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   public void testOverlordNoPath() throws Exception
   {
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/overlord", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/overlord", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(403, connection.getResponseCode()); // proxy with no path is not allowed
@@ -384,7 +384,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   {
     isValidLeader = false;
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/druid/coordinator/status", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/druid/coordinator/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(503, connection.getResponseCode());
@@ -397,7 +397,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   {
     isValidLeader = false;
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/druid/indexer/status", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/druid/indexer/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(503, connection.getResponseCode());
@@ -410,7 +410,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   public void testUnsupportedProxyDestination() throws Exception
   {
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/proxy/other/status2", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/proxy/other/status2", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(400, connection.getResponseCode());
@@ -422,7 +422,7 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   public void testLocalRequest() throws Exception
   {
     HttpURLConnection connection = ((HttpURLConnection)
-        new URL(StringUtils.format("http://localhost:%d/status", port)).openConnection());
+        URIs.toURL(StringUtils.format("http://localhost:%d/status", port)).openConnection());
     connection.setRequestMethod("GET");
 
     Assertions.assertEquals(404, connection.getResponseCode());
