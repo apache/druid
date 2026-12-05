@@ -49,7 +49,7 @@ public class FlattenConcatRule extends RelRule<FlattenConcatRule.Config> impleme
 {
   public FlattenConcatRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableFlattenConcatRule.Config.builder().build());
   }
 
   protected FlattenConcatRule(final Config config)
@@ -144,8 +144,6 @@ public class FlattenConcatRule extends RelRule<FlattenConcatRule.Config> impleme
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableFlattenConcatRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

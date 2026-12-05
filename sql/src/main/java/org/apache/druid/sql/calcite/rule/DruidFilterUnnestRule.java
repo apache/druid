@@ -35,7 +35,7 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
 
   private DruidFilterUnnestRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableDruidFilterUnnestRule.Config.builder().build());
   }
 
   private DruidFilterUnnestRule(final Config config)
@@ -80,7 +80,7 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
 
     private DruidProjectOnUnnestRule()
     {
-      this(ProjectOnUnnestConfig.DEFAULT);
+      this(ImmutableDruidFilterUnnestRule.ProjectOnUnnestConfig.builder().build());
     }
 
     private DruidProjectOnUnnestRule(final ProjectOnUnnestConfig config)
@@ -120,8 +120,6 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableDruidFilterUnnestRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()
@@ -142,8 +140,6 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
   @Value.Immutable
   interface ProjectOnUnnestConfig extends RelRule.Config
   {
-    ProjectOnUnnestConfig DEFAULT = ImmutableDruidFilterUnnestRule.ProjectOnUnnestConfig.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

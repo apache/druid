@@ -50,7 +50,7 @@ public class FilterDecomposeCoalesceRule extends RelRule<FilterDecomposeCoalesce
 {
   public FilterDecomposeCoalesceRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableFilterDecomposeCoalesceRule.Config.builder().build());
   }
 
   protected FilterDecomposeCoalesceRule(final Config config)
@@ -196,8 +196,6 @@ public class FilterDecomposeCoalesceRule extends RelRule<FilterDecomposeCoalesce
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableFilterDecomposeCoalesceRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

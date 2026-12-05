@@ -41,7 +41,7 @@ public class CoalesceLookupRule extends RelRule<CoalesceLookupRule.Config> imple
 {
   public CoalesceLookupRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableCoalesceLookupRule.Config.builder().build());
   }
 
   protected CoalesceLookupRule(final Config config)
@@ -104,8 +104,6 @@ public class CoalesceLookupRule extends RelRule<CoalesceLookupRule.Config> imple
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableCoalesceLookupRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

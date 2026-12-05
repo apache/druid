@@ -67,7 +67,7 @@ public class DruidAggregateRemoveRedundancyRule
 
   private DruidAggregateRemoveRedundancyRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableDruidAggregateRemoveRedundancyRule.Config.builder().build());
   }
 
   private DruidAggregateRemoveRedundancyRule(final Config config)
@@ -171,8 +171,6 @@ public class DruidAggregateRemoveRedundancyRule
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableDruidAggregateRemoveRedundancyRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

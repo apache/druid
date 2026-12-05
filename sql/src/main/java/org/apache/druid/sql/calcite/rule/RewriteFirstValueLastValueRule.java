@@ -57,7 +57,7 @@ public class RewriteFirstValueLastValueRule extends RelRule<RewriteFirstValueLas
 {
   public RewriteFirstValueLastValueRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableRewriteFirstValueLastValueRule.Config.builder().build());
   }
 
   protected RewriteFirstValueLastValueRule(final Config config)
@@ -147,8 +147,6 @@ public class RewriteFirstValueLastValueRule extends RelRule<RewriteFirstValueLas
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableRewriteFirstValueLastValueRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

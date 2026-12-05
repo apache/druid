@@ -123,7 +123,7 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
     aggregators = ImmutableSet.of();
     operatorConversions = ImmutableSet.of();
     target = new CalcitePlannerModule();
-    customRule = CustomRuleConfig.DEFAULT.toRule();
+    customRule = ImmutableCalcitePlannerModuleTest.CustomRuleConfig.builder().build().toRule();
     injector = Guice.createInjector(
         new JacksonModule(),
         new PolicyModule(),
@@ -283,8 +283,6 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
   @Value.Immutable
   public interface CustomRuleConfig extends RelRule.Config
   {
-    CustomRuleConfig DEFAULT = ImmutableCalcitePlannerModuleTest.CustomRuleConfig.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

@@ -39,7 +39,7 @@ public class DruidSortUnionRule extends RelRule<DruidSortUnionRule.Config>
 
   private DruidSortUnionRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableDruidSortUnionRule.Config.builder().build());
   }
 
   private DruidSortUnionRule(final Config config)
@@ -92,8 +92,6 @@ public class DruidSortUnionRule extends RelRule<DruidSortUnionRule.Config>
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableDruidSortUnionRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

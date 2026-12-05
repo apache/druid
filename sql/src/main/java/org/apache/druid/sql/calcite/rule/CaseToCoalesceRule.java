@@ -54,7 +54,7 @@ public class CaseToCoalesceRule extends RelRule<CaseToCoalesceRule.Config> imple
 {
   public CaseToCoalesceRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableCaseToCoalesceRule.Config.builder().build());
   }
 
   protected CaseToCoalesceRule(final Config config)
@@ -203,8 +203,6 @@ public class CaseToCoalesceRule extends RelRule<CaseToCoalesceRule.Config> imple
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableCaseToCoalesceRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

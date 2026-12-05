@@ -36,7 +36,7 @@ public class SortCollapseRule extends RelRule<SortCollapseRule.Config>
 
   public SortCollapseRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableSortCollapseRule.Config.builder().build());
   }
 
   protected SortCollapseRule(final Config config)
@@ -75,8 +75,6 @@ public class SortCollapseRule extends RelRule<SortCollapseRule.Config>
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableSortCollapseRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

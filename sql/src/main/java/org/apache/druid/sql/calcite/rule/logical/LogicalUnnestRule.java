@@ -66,7 +66,7 @@ public class LogicalUnnestRule extends RelRule<LogicalUnnestRule.Config> impleme
 {
   public LogicalUnnestRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableLogicalUnnestRule.Config.builder().build());
   }
 
   protected LogicalUnnestRule(final Config config)
@@ -199,8 +199,6 @@ public class LogicalUnnestRule extends RelRule<LogicalUnnestRule.Config> impleme
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableLogicalUnnestRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

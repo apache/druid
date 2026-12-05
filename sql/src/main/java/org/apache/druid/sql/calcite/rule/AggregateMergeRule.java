@@ -299,7 +299,7 @@ public abstract class AggregateMergeRule<C extends RelRule.Config> extends RelRu
   {
     public WithProject()
     {
-      this(WithProjectConfig.DEFAULT);
+      this(ImmutableAggregateMergeRule.WithProjectConfig.builder().build());
     }
 
     protected WithProject(final WithProjectConfig config)
@@ -334,7 +334,7 @@ public abstract class AggregateMergeRule<C extends RelRule.Config> extends RelRu
   {
     public WithoutProject()
     {
-      this(WithoutProjectConfig.DEFAULT);
+      this(ImmutableAggregateMergeRule.WithoutProjectConfig.builder().build());
     }
 
     protected WithoutProject(final WithoutProjectConfig config)
@@ -360,8 +360,6 @@ public abstract class AggregateMergeRule<C extends RelRule.Config> extends RelRu
   @Value.Immutable
   public interface WithProjectConfig extends RelRule.Config
   {
-    WithProjectConfig DEFAULT = ImmutableAggregateMergeRule.WithProjectConfig.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()
@@ -391,8 +389,6 @@ public abstract class AggregateMergeRule<C extends RelRule.Config> extends RelRu
   @Value.Immutable
   public interface WithoutProjectConfig extends RelRule.Config
   {
-    WithoutProjectConfig DEFAULT = ImmutableAggregateMergeRule.WithoutProjectConfig.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

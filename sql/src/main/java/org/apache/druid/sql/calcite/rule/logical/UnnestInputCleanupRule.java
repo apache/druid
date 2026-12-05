@@ -50,7 +50,7 @@ public class UnnestInputCleanupRule extends RelRule<UnnestInputCleanupRule.Confi
 {
   public UnnestInputCleanupRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableUnnestInputCleanupRule.Config.builder().build());
   }
 
   protected UnnestInputCleanupRule(final Config config)
@@ -170,8 +170,6 @@ public class UnnestInputCleanupRule extends RelRule<UnnestInputCleanupRule.Confi
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableUnnestInputCleanupRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

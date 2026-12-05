@@ -44,7 +44,7 @@ public class ProjectAggregatePruneUnusedCallRule extends RelRule<ProjectAggregat
 
   private ProjectAggregatePruneUnusedCallRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableProjectAggregatePruneUnusedCallRule.Config.builder().build());
   }
 
   private ProjectAggregatePruneUnusedCallRule(final Config config)
@@ -129,8 +129,6 @@ public class ProjectAggregatePruneUnusedCallRule extends RelRule<ProjectAggregat
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableProjectAggregatePruneUnusedCallRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()

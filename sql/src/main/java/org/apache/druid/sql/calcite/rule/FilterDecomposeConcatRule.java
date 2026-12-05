@@ -52,7 +52,7 @@ public class FilterDecomposeConcatRule extends RelRule<FilterDecomposeConcatRule
 {
   public FilterDecomposeConcatRule()
   {
-    this(Config.DEFAULT);
+    this(ImmutableFilterDecomposeConcatRule.Config.builder().build());
   }
 
   protected FilterDecomposeConcatRule(final Config config)
@@ -315,8 +315,6 @@ public class FilterDecomposeConcatRule extends RelRule<FilterDecomposeConcatRule
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableFilterDecomposeConcatRule.Config.builder().build();
-
     @Override
     @Value.Default
     default RelRule.OperandTransform operandSupplier()
