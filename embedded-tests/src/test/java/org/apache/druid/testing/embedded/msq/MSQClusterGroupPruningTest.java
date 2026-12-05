@@ -29,7 +29,11 @@ import org.apache.druid.indexing.common.task.TaskBuilder;
 import org.apache.druid.indexing.common.task.batch.parallel.ParallelIndexSupervisorTask;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.msq.indexing.report.MSQTaskReportPayload;
+import org.apache.druid.segment.VirtualColumns;
+import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
 import org.apache.druid.testing.embedded.EmbeddedCoordinator;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
@@ -65,6 +69,7 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
       .addProperty("druid.worker.capacity", "2");
 
   private EmbeddedMSQApis msqApis;
+  private String lowerDataSource;
 
   @Override
   protected EmbeddedDruidCluster createCluster()
@@ -88,9 +93,46 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
     dataSource = "cluster-prune-" + IdUtils.getRandomId();
 
     // Three segments for the same day: two hold only tenant "acme", one holds only tenant "globex".
-    ingest(false, rows("acme", "us", 3));
-    ingest(true, rows("acme", "eu", 2));
-    ingest(true, rows("globex", "us", 4));
+    final ClusteredValueGroupsBaseTableProjectionSpec baseTable =
+        ClusteredValueGroupsBaseTableProjectionSpec.builder()
+            .columns(
+                new StringDimensionSchema("tenant"),
+                new StringDimensionSchema("region"),
+                new LongDimensionSchema("value"),
+                new LongDimensionSchema("__time")
+            )
+            .clusteringColumns("tenant")
+            .build();
+    ingest(dataSource, baseTable, false, rows("acme", "us", 3));
+    ingest(dataSource, baseTable, true, rows("acme", "eu", 2));
+    ingest(dataSource, baseTable, true, rows("globex", "us", 4));
+
+    // Same shape, clustered by lower(tenant), with tenants that differ only in case across segments.
+    lowerDataSource = "cluster-prune-lower-" + IdUtils.getRandomId();
+    final ClusteredValueGroupsBaseTableProjectionSpec lowerBaseTable =
+        ClusteredValueGroupsBaseTableProjectionSpec.builder()
+            .virtualColumns(
+                VirtualColumns.create(
+                    new ExpressionVirtualColumn(
+                        "tenant_lower",
+                        "lower(\"tenant\")",
+                        ColumnType.STRING,
+                        ExprMacroTable.nil()
+                    )
+                )
+            )
+            .columns(
+                new StringDimensionSchema("tenant_lower"),
+                new StringDimensionSchema("tenant"),
+                new StringDimensionSchema("region"),
+                new LongDimensionSchema("value"),
+                new LongDimensionSchema("__time")
+            )
+            .clusteringColumns("tenant_lower")
+            .build();
+    ingest(lowerDataSource, lowerBaseTable, false, rows("Acme", "us", 3));
+    ingest(lowerDataSource, lowerBaseTable, true, rows("ACME", "eu", 2));
+    ingest(lowerDataSource, lowerBaseTable, true, rows("Globex", "us", 4));
   }
 
   @Override
@@ -139,6 +181,36 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
     Assertions.assertEquals(4, input.rows());
   }
 
+  @Test
+  void testFilterOnInputOfClusteringExpressionReadsOnlyMatchingSegments()
+  {
+    final MSQTaskReportPayload report = msqApis.runTaskSqlAndGetReport(
+        "SELECT COUNT(*) FROM \"%s\" WHERE \"tenant\" = 'Globex'",
+        lowerDataSource
+    );
+
+    Assertions.assertEquals(4L, onlyValue(report));
+    final EmbeddedMSQApis.ChannelSums input = msqApis.getInputChannelSums(report, 0);
+    Assertions.assertEquals(1, input.files(), "only the tenant Globex segment should be read");
+    Assertions.assertEquals(4, input.rows());
+  }
+
+  @Test
+  void testFilterOnInputOfClusteringExpressionKeepsSegmentsWithSameExpressionValue()
+  {
+    // lower('ACME') = 'acme' is the clustering value of both the "Acme" and "ACME" segments, so both are read, even
+    // though only one has matching rows.
+    final MSQTaskReportPayload report = msqApis.runTaskSqlAndGetReport(
+        "SELECT COUNT(*) FROM \"%s\" WHERE \"tenant\" IN ('ACME', 'Initech')",
+        lowerDataSource
+    );
+
+    Assertions.assertEquals(2L, onlyValue(report));
+    final EmbeddedMSQApis.ChannelSums input = msqApis.getInputChannelSums(report, 0);
+    Assertions.assertEquals(2, input.files(), "the two tenant acme segments should be read");
+    Assertions.assertEquals(5, input.rows());
+  }
+
   private static Set<String> tenantsOf(DataSegment segment)
   {
     final ClusterGroupTuples groups = segment.getClusterGroups();
@@ -165,21 +237,15 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
     return builder.toString();
   }
 
-  private void ingest(boolean appendToExisting, String inputData) throws IOException
+  private void ingest(
+      String targetDataSource,
+      ClusteredValueGroupsBaseTableProjectionSpec baseTable,
+      boolean appendToExisting,
+      String inputData
+  ) throws IOException
   {
     final File inputFile = new File(cluster.getTestFolder().newFolder(), "input.json");
     Files.write(inputFile.toPath(), inputData.getBytes(StandardCharsets.UTF_8));
-
-    final ClusteredValueGroupsBaseTableProjectionSpec baseTable =
-        ClusteredValueGroupsBaseTableProjectionSpec.builder()
-            .columns(
-                new StringDimensionSchema("tenant"),
-                new StringDimensionSchema("region"),
-                new LongDimensionSchema("value"),
-                new LongDimensionSchema("__time")
-            )
-            .clusteringColumns("tenant")
-            .build();
 
     final String taskId = IdUtils.getRandomId();
     final ParallelIndexSupervisorTask task = TaskBuilder
@@ -188,7 +254,7 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
         .localInputSourceWithFiles(inputFile)
         .dataSchema(
             builder -> builder
-                .withDataSource(dataSource)
+                .withDataSource(targetDataSource)
                 .withTimestamp(new TimestampSpec("time", "iso", null))
                 .withSegmentGranularity(
                     new SegmentGranularitySpec(Granularities.DAY, List.of(Intervals.of("2024-01-01/2024-01-02")))
@@ -201,6 +267,6 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
 
     cluster.callApi().onLeaderOverlord(o -> o.runTask(taskId, task));
     cluster.callApi().waitForTaskToSucceed(taskId, overlord);
-    cluster.callApi().waitForAllSegmentsToBeAvailable(dataSource, coordinator, broker);
+    cluster.callApi().waitForAllSegmentsToBeAvailable(targetDataSource, coordinator, broker);
   }
 }

@@ -19,13 +19,23 @@
 
 package org.apache.druid.query.filter;
 
+import com.google.common.collect.BoundType;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Range;
 import com.google.common.collect.RangeSet;
+import com.google.common.collect.TreeRangeSet;
 import org.apache.druid.error.InvalidInput;
+import org.apache.druid.math.expr.Expr;
+import org.apache.druid.math.expr.ExprEval;
+import org.apache.druid.math.expr.ExprType;
+import org.apache.druid.math.expr.ExpressionType;
+import org.apache.druid.math.expr.InputBindings;
+import org.apache.druid.segment.DimensionHandlerUtils;
 import org.apache.druid.segment.VirtualColumn;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.timeline.ClusterGroupTuples;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentDetail;
@@ -43,10 +53,10 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
-  * Uses a {@link DimFilter} to check the {@link DimFilter#getDimensionRangeSet(String)} against
+ * Uses a {@link DimFilter} to check the {@link DimFilter#getDimensionRangeSet(String)} against
  * {@link ShardSpec#possibleInDomain(Map)} in order to 'prune' a set of segments whose rows would never match a filter
  * and avoid processing those segments in the first place.
-  */
+ */
 public class FilterSegmentPruner implements SegmentPruner
 {
   private final DimFilter filter;
@@ -54,6 +64,7 @@ public class FilterSegmentPruner implements SegmentPruner
   private final VirtualColumns virtualColumns;
   private final Map<String, Optional<RangeSet<String>>> rangeCache;
   private final Map<VirtualColumns.Node, Optional<VirtualColumn>> virtualColumnEquivalenceCache;
+  private final Map<VirtualColumns.Node, Optional<RangeSet<String>>> derivedRangeSetCache;
 
   public FilterSegmentPruner(
       DimFilter filter,
@@ -66,8 +77,8 @@ public class FilterSegmentPruner implements SegmentPruner
     this.virtualColumns = virtualColumns == null ? VirtualColumns.EMPTY : virtualColumns;
     this.rangeCache = new HashMap<>();
     this.virtualColumnEquivalenceCache = new HashMap<>();
+    this.derivedRangeSetCache = new HashMap<>();
   }
-
 
   /**
    * Returns false if the {@link DataSegment} does not fit in {@link DimFilter#getDimensionRangeSet(String)}.
@@ -127,27 +138,6 @@ public class FilterSegmentPruner implements SegmentPruner
     }
 
     return false;
-  }
-
-  private static boolean tupleMatchesDomain(
-      RowSignature clusteringColumns,
-      List<Object> tuple,
-      Map<String, RangeSet<String>> filterDomain
-  )
-  {
-    for (int i = 0; i < clusteringColumns.size(); i++) {
-      final RangeSet<String> domainRangeSet = filterDomain.get(clusteringColumns.getColumnName(i));
-      if (domainRangeSet == null) {
-        continue;
-      }
-      final Object rawValue = tuple.get(i);
-      // Nulls are less than empty String in segments
-      final Range<String> valueRange = rawValue == null ? Range.lessThan("") : Range.singleton((String) rawValue);
-      if (domainRangeSet.subRangeSet(valueRange).isEmpty()) {
-        return false;
-      }
-    }
-    return true;
   }
 
   @Override
@@ -214,10 +204,7 @@ public class FilterSegmentPruner implements SegmentPruner
   }
 
   /**
-   * Adds the filter's {@link RangeSet} for {@code column} to {@code filterDomain}, if the filter constrains it and
-   * {@code column} can be safely matched: as a query virtual column with an equivalent expression, directly by name
-   * when {@code allowDirectAccess} (only valid for domain virtual columns that are themselves directly queryable,
-   * e.g. clustering groups), or as an unshadowed physical column. Otherwise, nothing is added.
+   * Adds the filter's {@link RangeSet} for {@code column} to {@code filterDomain}, if the filter constrains it.
    */
   private void addToFilterDomain(
       String column,
@@ -232,7 +219,13 @@ public class FilterSegmentPruner implements SegmentPruner
       if (queryEquivalent != null) {
         addRangeSetIfPresent(queryEquivalent.getOutputName(), column, filterDomain);
       } else if (allowDirectAccess && virtualColumns.getNode(column) == null) {
+        // The domain virtual column is queryable by its own name (as in cluster groups), and the query doesn't
+        // shadow it.
         addRangeSetIfPresent(column, column, filterDomain);
+      }
+      if (!filterDomain.containsKey(column)) {
+        // The filter doesn't constrain the column itself, but may constrain the input of its expression.
+        getDerivedRangeSet(domainNode).ifPresent(rangeSet -> filterDomain.put(column, rangeSet));
       }
     } else if (virtualColumns.getNode(column) == null) {
       // Query doesn't shadow the materialized column with its own virtual column of the same name.
@@ -242,12 +235,31 @@ public class FilterSegmentPruner implements SegmentPruner
 
   private void addRangeSetIfPresent(String filterField, String domainColumn, Map<String, RangeSet<String>> filterDomain)
   {
-    if (!filterFields.contains(filterField)) {
-      return;
+    final RangeSet<String> rangeSet = getFilterRangeSet(filterField);
+    if (rangeSet != null) {
+      filterDomain.put(domainColumn, rangeSet);
     }
-    final Optional<RangeSet<String>> optFilterRangeSet =
-        rangeCache.computeIfAbsent(filterField, d -> Optional.ofNullable(filter.getDimensionRangeSet(d)));
-    optFilterRangeSet.ifPresent(rangeSet -> filterDomain.put(domainColumn, rangeSet));
+  }
+
+  /**
+   * Returns {@link DimFilter#getDimensionRangeSet} for {@code filterField}, possibly cached.
+   */
+  @Nullable
+  private RangeSet<String> getFilterRangeSet(String filterField)
+  {
+    if (!filterFields.contains(filterField)) {
+      return null;
+    }
+    return rangeCache.computeIfAbsent(filterField, d -> Optional.ofNullable(filter.getDimensionRangeSet(d)))
+                     .orElse(null);
+  }
+
+  private Optional<RangeSet<String>> getDerivedRangeSet(VirtualColumns.Node node)
+  {
+    return derivedRangeSetCache.computeIfAbsent(
+        node,
+        n -> Optional.ofNullable(deriveRangeSetFromExpressionInput(n))
+    );
   }
 
   @Nullable
@@ -258,5 +270,145 @@ public class FilterSegmentPruner implements SegmentPruner
         n -> Optional.ofNullable(virtualColumns.findEquivalent(n))
     );
     return cached.orElse(null);
+  }
+
+  /**
+   * Whether every value in {@code tuple} falls within its column's range set in {@code filterDomain}, if it has one.
+   */
+  private static boolean tupleMatchesDomain(
+      RowSignature clusteringColumns,
+      List<Object> tuple,
+      Map<String, RangeSet<String>> filterDomain
+  )
+  {
+    for (int i = 0; i < clusteringColumns.size(); i++) {
+      final RangeSet<String> domainRangeSet = filterDomain.get(clusteringColumns.getColumnName(i));
+      if (domainRangeSet == null) {
+        continue;
+      }
+      final Object rawValue = tuple.get(i);
+      // Nulls are less than empty String in segments
+      final Range<String> valueRange = rawValue == null ? Range.lessThan("") : Range.singleton((String) rawValue);
+      if (domainRangeSet.subRangeSet(valueRange).isEmpty()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns a range set for the expression virtual column of {@code node}, computed by applying its expression to the
+   * values that the filter allows for the expression's input. For example, if the expression is {@code lower(dim)}
+   * and the filter is {@code dim IN ('A', 'b')}, returns {@code {'a', 'b'}}. Returns null if this isn't possible.
+   */
+  @Nullable
+  private RangeSet<String> deriveRangeSetFromExpressionInput(VirtualColumns.Node node)
+  {
+    if (!(node.getVirtualColumn() instanceof ExpressionVirtualColumn expressionColumn)) {
+      return null;
+    }
+    final Expr expr = expressionColumn.getParsedExpression().get();
+    final Expr.BindingAnalysis analysis = expr.analyzeInputs();
+    // Array use of the input sees all values of a multi-value row at once, while the filter matches any one of them.
+    if (analysis.getRequiredBindings().size() != 1
+        || analysis.hasInputArrays()
+        || !analysis.getArrayBindings().isEmpty()
+        || analysis.isNonDeterministic()) {
+      return null;
+    }
+
+    final String input = Iterables.getOnlyElement(analysis.getRequiredBindings());
+    final String queryInput = resolveQueryInput(node, input);
+    final RangeSet<String> inputRangeSet = queryInput == null ? null : getFilterRangeSet(queryInput);
+    if (inputRangeSet == null) {
+      return null;
+    }
+    // Only points can be mapped through the expression, since it need not be monotonic.
+    final List<String> inputPoints = toPoints(inputRangeSet);
+    if (inputPoints == null) {
+      return null;
+    }
+
+    final RangeSet<String> derived = TreeRangeSet.create();
+    for (final String inputPoint : inputPoints) {
+      final ExprEval<?> eval;
+      try {
+        eval = expr.eval(InputBindings.forInputSupplier(input, ExpressionType.STRING, () -> inputPoint));
+      }
+      catch (RuntimeException e) {
+        // An expression that fails on some input value can't be used to prune.
+        return null;
+      }
+      if (eval.value() == null) {
+        derived.add(Range.lessThan(""));
+      } else if (eval.type().is(ExprType.STRING)) {
+        derived.add(Range.singleton(eval.asString()));
+      } else {
+        return null;
+      }
+    }
+    return derived;
+  }
+
+  /**
+   * Returns the values in {@code rangeSet}, or null if it contains a non-point range or a point that may match
+   * numeric values.
+   */
+  @Nullable
+  private static List<String> toPoints(RangeSet<String> rangeSet)
+  {
+    final Set<Range<String>> ranges = rangeSet.asRanges();
+    final List<String> points = new ArrayList<>(ranges.size());
+    for (final Range<String> range : ranges) {
+      if (!range.hasLowerBound()) {
+        // Only null is less than "", and a set containing both null and "" coalesces into atMost("").
+        if (!range.hasUpperBound() || !range.upperEndpoint().isEmpty()) {
+          return null;
+        }
+        points.add(null);
+        if (range.upperBoundType() == BoundType.CLOSED) {
+          points.add("");
+        }
+      } else if (range.hasUpperBound()
+                 && range.lowerBoundType() == BoundType.CLOSED
+                 && range.upperBoundType() == BoundType.CLOSED
+                 && range.lowerEndpoint().equals(range.upperEndpoint())) {
+        // Don't allow numeric input, because if x is a LONG column, x = '01' should match rows where x is 1, and on
+        // those rows lower(x) is '1', not '01'. Accepting numeric input would lead to over-pruning.
+        if (mayMatchNumber(range.lowerEndpoint())) {
+          return null;
+        }
+        points.add(range.lowerEndpoint());
+      } else {
+        return null;
+      }
+    }
+    return points;
+  }
+
+  private static boolean mayMatchNumber(String value)
+  {
+    return ExprEval.computeNumber(value) != null || DimensionHandlerUtils.convertObjectToLong(value) != null;
+  }
+
+  /**
+   * Returns the name by which the query reads {@code input} of the virtual column of {@code node}, or null if the
+   * query has no way to read the same values.
+   */
+  @Nullable
+  private String resolveQueryInput(VirtualColumns.Node node, String input)
+  {
+    final List<VirtualColumns.Node> dependencies = node.getDependencies();
+    if (dependencies.isEmpty()) {
+      // Physical input: usable by name unless a query virtual column shadows it.
+      return virtualColumns.exists(input) ? null : input;
+    }
+    final VirtualColumns.Node dependency = Iterables.getOnlyElement(dependencies);
+    if (!dependency.getVirtualColumn().getOutputName().equals(input)) {
+      // Dot-notation reference to a subfield of the dependency; we deliberately don't resolve those.
+      return null;
+    }
+    final VirtualColumn queryEquivalent = getQueryEquivalent(dependency);
+    return queryEquivalent == null ? null : queryEquivalent.getOutputName();
   }
 }
