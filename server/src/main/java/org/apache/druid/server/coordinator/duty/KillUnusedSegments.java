@@ -272,27 +272,30 @@ public class KillUnusedSegments implements CoordinatorDuty
       final CoordinatorRunStats stats
   )
   {
-    final DateTime minStartTime = datasourceToLastKillIntervalEnd.get(dataSource);
+    // The end of the last interval killed for this datasource.
+    // Intervals are found in order of end time, so unused segments that were not picked yet end at or after it.
+    // The next search only looks at segments ending after it, so the kill task of the last interval is not duplicated.
+    final DateTime minEndTime = datasourceToLastKillIntervalEnd.get(dataSource);
 
-    // Once the first segment from a datasource is killed, we have a valid minStartTime.
+    // Once the first segment from a datasource is killed, we have a valid minEndTime.
     // Restricting the upper bound to scan segments metadata while running the kill task results in a efficient SQL query.
     final DateTime maxEndTime;
     if (ignoreDurationToRetain) {
       maxEndTime = DateTimes.COMPARE_DATE_AS_STRING_MAX;
-    } else if (minStartTime == null) {
+    } else if (minEndTime == null) {
       maxEndTime = DateTimes.nowUtc().minus(durationToRetain);
     } else {
-      // If we have already killed a segment, limit the kill interval based on the minStartTime
+      // If we have already killed a segment, limit the kill interval based on the minEndTime
       maxEndTime = DateTimes.min(
               DateTimes.nowUtc().minus(durationToRetain),
-              minStartTime.plus(maxIntervalToKill)
+              minEndTime.plus(maxIntervalToKill)
       );
     }
 
     final List<Interval> unusedSegmentIntervals = limitToPeriod(
         storageCoordinator.getUnusedSegmentIntervals(
             dataSource,
-            minStartTime,
+            minEndTime,
             maxEndTime,
             maxSegmentsToKill,
             maxUsedStatusLastUpdatedTime
