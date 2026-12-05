@@ -204,7 +204,8 @@ public class IndexIONullColumnsCompatibilityTest extends InitializedNullHandling
                 }
                 catch (IOException | RuntimeException e) {
                   loadFailed.execute();
-                  throw Throwables.propagate(e);
+                  Throwables.throwIfUnchecked(e);
+                  throw new RuntimeException(e);
                 }
               }
           ));
@@ -225,7 +226,8 @@ public class IndexIONullColumnsCompatibilityTest extends InitializedNullHandling
               }
               catch (IOException | RuntimeException e) {
                 loadFailed.execute();
-                throw Throwables.propagate(e);
+                Throwables.throwIfUnchecked(e);
+                throw new RuntimeException(e);
               }
             }
         ));

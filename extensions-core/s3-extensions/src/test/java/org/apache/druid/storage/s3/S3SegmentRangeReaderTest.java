@@ -111,7 +111,7 @@ public class S3SegmentRangeReaderTest
   public void testReadRangeWrapsNonRetryableS3ExceptionAsIOException()
   {
     // 403 isn't retryable per AWSClientUtil.isClientExceptionRecoverable → RetryingInputStream's open fails once,
-    // S3RETRY says no, the IOException(S3Exception) is propagated as-is by Throwables.propagateIfInstanceOf.
+    // S3RETRY says no, the IOException(S3Exception) is propagated as-is by Throwables.throwIfInstanceOf.
     when(s3Client.getObject(any(GetObjectRequest.Builder.class)))
         .thenThrow((S3Exception) S3Exception.builder().message("denied").statusCode(403).build());
 
