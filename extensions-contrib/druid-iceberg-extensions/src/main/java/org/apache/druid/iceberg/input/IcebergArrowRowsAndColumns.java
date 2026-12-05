@@ -19,6 +19,7 @@
 
 package org.apache.druid.iceberg.input;
 
+import com.google.common.collect.Maps;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.column.Column;
 import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
@@ -35,7 +36,6 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -44,16 +44,20 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
 {
   private final ColumnarBatch batch;
   private final Layout layout;
-  private final Column[] columns;
+  private final Map<String, Column> columns;
 
   IcebergArrowRowsAndColumns(final ColumnarBatch batch, final Layout layout)
   {
     this.batch = batch;
     this.layout = layout;
-    this.columns = new Column[batch.numCols()];
+    this.columns = Maps.newHashMapWithExpectedSize(batch.numCols());
     for (int i = 0; i < batch.numCols(); i++) {
-      columns[i] = new ColumnAccessorBasedColumn(
-          new IcebergArrowColumnAccessor(batch.column(i), layout.fields.get(i).type(), batch.numRows())
+      final Types.NestedField field = layout.fields.get(i);
+      columns.put(
+          field.name(),
+          new ColumnAccessorBasedColumn(
+              new IcebergArrowColumnAccessor(batch.column(i), field.type(), batch.numRows())
+          )
       );
     }
   }
@@ -74,9 +78,7 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
   @Override
   public Column findColumn(final String name)
   {
-    final Integer position = layout.columnPositions.get(name);
-    // Positions come from the scan schema while columns come from the batch, so check the bounds.
-    return position == null || position < 0 || position >= columns.length ? null : columns[position];
+    return columns.get(name);
   }
 
   @Nullable
@@ -90,7 +92,6 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
   {
     private final List<Types.NestedField> fields;
     private final List<String> columnNames;
-    private final Map<String, Integer> columnPositions;
 
     Layout(final Schema schema)
     {
@@ -98,11 +99,6 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
       this.columnNames = Collections.unmodifiableList(
           fields.stream().map(Types.NestedField::name).collect(Collectors.toList())
       );
-      final Map<String, Integer> positions = new LinkedHashMap<>();
-      for (int i = 0; i < fields.size(); i++) {
-        positions.put(fields.get(i).name(), i);
-      }
-      this.columnPositions = Collections.unmodifiableMap(positions);
     }
   }
 
