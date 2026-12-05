@@ -23,12 +23,15 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.UnnestDataSource;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.VirtualColumn;
+import org.joda.time.Interval;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -61,6 +64,16 @@ public class ScanTransformSpec implements BaseTransformSpec
   @JsonCreator
   public ScanTransformSpec(@JsonProperty("query") final ScanQuery query)
   {
+    final List<Interval> intervals = query.getIntervals();
+    if (intervals.size() != 1 || !Intervals.isEternity(intervals.get(0))) {
+      // The cursor does not filter rows by the scan interval, so a bounded interval would be ignored.
+      throw DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.UNSUPPORTED)
+                          .build(
+                              "ScanTransformSpec only supports an eternity interval on the embedded query, got[%s].",
+                              intervals
+                          );
+    }
     if (query.getColumns() != null && !query.getColumns().isEmpty()) {
       // A non-empty "columns" is a hard result projection in native scan queries (ScanQueryEngine
       // emits exactly those columns, nothing else). Honoring that here would mean dropping any raw

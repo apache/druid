@@ -28,6 +28,7 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.OrderBy;
@@ -36,6 +37,7 @@ import org.apache.druid.query.UnnestDataSource;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.query.scan.ScanQuery;
+import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
 import org.apache.druid.segment.ColumnSelector;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
@@ -378,6 +380,20 @@ public class ScanTransformTest extends InitializedNullHandlingTest
         e.getMessage().contains("does not support a non-empty 'columns' projection"),
         "unexpected message: " + e.getMessage()
     );
+  }
+
+  @Test
+  public void testBoundedIntervalIsRejected()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(new TableDataSource("__input__"))
+                                   .intervals(new MultipleIntervalSegmentSpec(List.of(Intervals.of("2024-01-01/2024-01-02"))))
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                                   .build();
+
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> new ScanTransformSpec(query));
+    Assertions.assertTrue(e.getMessage().contains("only supports an eternity interval"), e.getMessage());
   }
 
   @Test
