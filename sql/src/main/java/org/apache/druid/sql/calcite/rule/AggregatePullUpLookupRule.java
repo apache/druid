@@ -19,9 +19,9 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.type.RelDataType;
@@ -34,6 +34,9 @@ import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.druid.query.lookup.LookupExtractor;
 import org.apache.druid.sql.calcite.expression.builtin.QueryLookupOperatorConversion;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
+import org.immutables.value.Value;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -43,14 +46,24 @@ import java.util.Set;
 /**
  * Rule that pulls {@link QueryLookupOperatorConversion#SQL_FUNCTION} up through an {@link Aggregate}.
  */
-public class AggregatePullUpLookupRule extends RelOptRule
+@Value.Enclosing
+public class AggregatePullUpLookupRule extends RelRule<AggregatePullUpLookupRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public AggregatePullUpLookupRule(final PlannerContext plannerContext)
   {
-    super(operand(Aggregate.class, operand(Project.class, any())));
-    this.plannerContext = plannerContext;
+    this(
+        ImmutableAggregatePullUpLookupRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
+    );
+  }
+
+  protected AggregatePullUpLookupRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -120,6 +133,29 @@ public class AggregatePullUpLookupRule extends RelOptRule
                            .project(topProjects)
                            .build());
       call.getPlanner().prune(aggregate);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Aggregate.class).oneInput(
+          b1 -> b1.operand(Project.class).anyInputs()
+      );
+    }
+
+    @Override
+    default AggregatePullUpLookupRule toRule()
+    {
+      return new AggregatePullUpLookupRule(this);
     }
   }
 }
