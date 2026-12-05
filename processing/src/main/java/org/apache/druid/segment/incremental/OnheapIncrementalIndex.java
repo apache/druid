@@ -57,7 +57,6 @@ import org.apache.druid.segment.projections.Projections;
 import org.apache.druid.segment.projections.QueryableProjection;
 import org.apache.druid.segment.virtual.ExprEvalSelectorCache;
 import org.apache.druid.segment.virtual.ExpressionSelectors;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
@@ -818,7 +817,7 @@ public class OnheapIncrementalIndex extends IncrementalIndex
       // We initially estimated this to be 1/3(max jvm memory), but bytesCurrentlyInMemory only
       // tracks active index and not the index being flushed to disk, to account for that
       // we halved default to 1/6(max jvm memory)
-      return JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes() / 6;
+      return Runtime.getRuntime().maxMemory() / 6;
     }
 
     @Override

@@ -865,7 +865,7 @@ public class ForkingTaskRunner
     // This prevents various automatically-sized thread pools from being unreasonably large (we don't want each
     // task to size its pools as if it is the only thing on the entire machine).
 
-    final int availableProcessors = JvmUtils.getRuntimeInfo().getAvailableProcessors();
+    final int availableProcessors = Runtime.getRuntime().availableProcessors();
     numProcessorsPerTask = Math.max(
         1,
         IntMath.divide(availableProcessors, workerConfig.getCapacity(), RoundingMode.CEILING)

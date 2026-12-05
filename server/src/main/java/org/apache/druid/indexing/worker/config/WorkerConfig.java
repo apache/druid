@@ -23,7 +23,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.utils.JvmUtils;
 import org.joda.time.Period;
 
 import java.util.List;
@@ -42,7 +41,7 @@ public class WorkerConfig
 
   @JsonProperty
   @Min(1)
-  private int capacity = Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() - 1);
+  private int capacity = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
 
   @JsonProperty
   private long baseTaskDirSize = Long.MAX_VALUE;

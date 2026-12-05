@@ -27,7 +27,6 @@ import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.annotation.Nullable;
 import java.time.Duration;
@@ -50,7 +49,7 @@ public class DruidHttpClientConfig
 
   @JsonProperty
   @Min(1)
-  private int numMaxThreads = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 3 / 2 + 1;
+  private int numMaxThreads = Runtime.getRuntime().availableProcessors() * 3 / 2 + 1;
 
   @JsonProperty
   @Min(1)
@@ -187,7 +186,7 @@ public class DruidHttpClientConfig
     return HumanReadableBytes.valueOf(
         Math.max(
             25_000_000,
-            (long) (JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes() * DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION)
+            (long) (Runtime.getRuntime().maxMemory() * DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION)
         )
     );
   }
