@@ -130,7 +130,11 @@ public class SegmentLoadDropHandler
     this.turboLoadExec.allowCoreThreadTimeOut(true);
 
     this.segmentDropLatches = new ConcurrentHashMap<>();
-    requestStatuses = CacheBuilder.newBuilder().maximumSize(config.getStatusQueueMaxSize()).initialCapacity(8).build();
+    requestStatuses = CacheBuilder.newBuilder()
+        .concurrencyLevel(config.getStatusQueueConcurrencyLevel())
+        .maximumSize(config.getStatusQueueMaxSize())
+        .initialCapacity(8)
+        .build();
   }
 
   public Map<String, Long> getAverageNumOfRowsPerSegmentForDatasource()
