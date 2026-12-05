@@ -29,7 +29,7 @@ import org.apache.druid.server.lookup.namespace.cache.CacheScheduler;
 import org.apache.druid.server.lookup.namespace.cache.NamespaceExtractionCacheManager;
 import org.apache.druid.server.lookup.namespace.cache.OnHeapNamespaceExtractionCacheManager;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.joda.time.Period;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,7 +75,7 @@ public class JdbcCacheGeneratorTest
   @BeforeEach
   public void setup()
   {
-    target = new JdbcCacheGenerator(JvmUtils.getRuntimeInfo());
+    target = new JdbcCacheGenerator(new RuntimeInfo());
   }
 
   @Test

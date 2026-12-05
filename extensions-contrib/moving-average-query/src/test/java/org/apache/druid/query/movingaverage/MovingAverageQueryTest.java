@@ -79,7 +79,7 @@ import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
 import org.apache.druid.server.scheduling.NoQueryLaningStrategy;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.TimelineLookup;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -396,7 +396,7 @@ public class MovingAverageQueryTest extends InitializedNullHandlingTest
         serverConfig,
         null,
         new CacheConfig(),
-        new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+        new SubqueryGuardrailHelper(null, new RuntimeInfo().getMaxHeapSizeBytes(), 1),
         new SubqueryCountStatsProvider(),
         new DefaultGenericQueryMetricsFactory()
     );

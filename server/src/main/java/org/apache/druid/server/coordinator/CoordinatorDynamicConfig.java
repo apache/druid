@@ -32,7 +32,6 @@ import org.apache.druid.server.coordinator.balancer.SegmentToMoveCalculator;
 import org.apache.druid.server.coordinator.duty.KillUnusedSegments;
 import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.http.SegmentLoadingMode;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.annotation.Nullable;
 import java.util.Collection;
@@ -539,7 +538,7 @@ public class CoordinatorDynamicConfig
   public static int getDefaultBalancerComputeThreads()
   {
     return Math.min(
-        Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() / 2),
+        Math.max(1, Runtime.getRuntime().availableProcessors() / 2),
         SegmentToMoveCalculator.MAX_BALANCER_THREADS
     );
   }

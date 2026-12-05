@@ -26,7 +26,6 @@ import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.context.QueryContextParameters;
-import org.apache.druid.utils.JvmUtils;
 
 /**
  *
@@ -229,7 +228,7 @@ public class GroupByQueryConfig
   public long getActualMaxSelectorDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxSelectorDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        Runtime.getRuntime().maxMemory(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -267,7 +266,7 @@ public class GroupByQueryConfig
   public long getActualMaxMergingDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxMergingDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        Runtime.getRuntime().maxMemory(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()

@@ -27,7 +27,6 @@ import org.apache.druid.segment.incremental.AppendableIndexSpec;
 import org.apache.druid.segment.indexing.TuningConfig;
 import org.apache.druid.segment.realtime.appenderator.AppenderatorConfig;
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
-import org.apache.druid.utils.JvmUtils;
 import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 
@@ -75,7 +74,7 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
       final int maxColumnsToMerge;
       if (tuningConfig.getMaxColumnsToMerge() == SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE) {
         maxColumnsToMerge = calculateDefaultMaxColumnsToMerge(
-            JvmUtils.getRuntimeInfo(),
+            new RuntimeInfo(),
             processingConfig,
             tuningConfig
         );

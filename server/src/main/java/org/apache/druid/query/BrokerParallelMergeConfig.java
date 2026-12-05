@@ -25,7 +25,6 @@ import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.guava.ParallelMergeCombiningSequence;
 import org.apache.druid.java.util.common.logger.Logger;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.annotation.Nullable;
 
@@ -64,7 +63,7 @@ public class BrokerParallelMergeConfig
         parallelism,
         // assume 2 hyper-threads per core, so that this value is probably by default the number
         // of physical cores * 1.5
-        (int) Math.ceil(JvmUtils.getRuntimeInfo().getAvailableProcessors() * 0.75)
+        (int) Math.ceil(Runtime.getRuntime().availableProcessors() * 0.75)
     );
 
     // need at least 3 to do 2 layer merge
@@ -87,7 +86,7 @@ public class BrokerParallelMergeConfig
 
     this.defaultMaxQueryParallelism = Configs.valueOrDefault(
         defaultMaxQueryParallelism,
-        (int) Math.max(JvmUtils.getRuntimeInfo().getAvailableProcessors() * 0.5, 1)
+        (int) Math.max(Runtime.getRuntime().availableProcessors() * 0.5, 1)
     );
 
     this.targetRunTimeMillis = Configs.valueOrDefault(

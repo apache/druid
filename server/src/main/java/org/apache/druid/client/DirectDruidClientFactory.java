@@ -29,7 +29,6 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.QueryWatcher;
-import org.apache.druid.utils.JvmUtils;
 
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -61,7 +60,7 @@ public class DirectDruidClientFactory implements QueryableDruidServer.Maker
     this.smileMapper = smileMapper;
     this.httpClient = httpClient;
 
-    int threadCount = Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() / 2);
+    final int threadCount = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
     this.queryCancellationExecutor = ScheduledExecutors.fixed(threadCount, "query-cancellation-executor");
   }
 

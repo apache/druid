@@ -63,7 +63,7 @@ import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.testing.TemporaryFolderExtension;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -142,7 +142,7 @@ public class SingleTaskBackgroundRunnerTest
         null,
         "1",
         CentralizedDatasourceSchemaConfig.create(),
-        JvmUtils.getRuntimeInfo()
+        new RuntimeInfo()
     );
     runner = new SingleTaskBackgroundRunner(
         toolboxFactory,
