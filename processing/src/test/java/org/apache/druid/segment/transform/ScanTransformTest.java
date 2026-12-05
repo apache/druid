@@ -27,8 +27,10 @@ import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.UnnestDataSource;
 import org.apache.druid.query.expression.TestExprMacroTable;
@@ -232,6 +234,34 @@ public class ScanTransformTest extends InitializedNullHandlingTest
     final List<InputRow> result = transformer.transformToList(input);
     Assertions.assertEquals(1, result.size());
     Assertions.assertEquals("b", result.get(0).getRaw("tag"));
+  }
+
+  @Test
+  public void testNonTimeOrderByIsRejectedBeforePagination()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(UnnestDataSource.create(
+                                       new TableDataSource("__input__"),
+                                       new ExpressionVirtualColumn(
+                                           "tag",
+                                           "\"tags\"",
+                                           ColumnType.STRING,
+                                           ExprMacroTable.nil()
+                                       ),
+                                       null
+                                   ))
+                                   .eternityInterval()
+                                   .orderBy(List.of(OrderBy.ascending("tag")))
+                                   .limit(1)
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                                   .build();
+
+    final ISE e = Assertions.assertThrows(ISE.class, () -> new ScanTransformSpec(query).toTransformer());
+    Assertions.assertTrue(
+        e.getMessage().contains("Cannot execute query with orderBy"),
+        e.getMessage()
+    );
   }
 
   @Test

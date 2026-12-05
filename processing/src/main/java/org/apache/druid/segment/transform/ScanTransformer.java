@@ -95,6 +95,8 @@ public class ScanTransformer implements BaseTransformer
 
   ScanTransformer(final ScanQuery scanQuery, final Set<String> dimensionExclusions)
   {
+    // Offset and limit walk natural cursor order, so a non-time orderBy is rejected.
+    ScanQuery.verifyOrderByForNativeExecution(scanQuery);
     this.query = scanQuery.withOverriddenContext(
         Map.of(QueryContexts.TIMEOUT_KEY, 0)
     );
