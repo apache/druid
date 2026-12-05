@@ -60,6 +60,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.createIngestionSpec;
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.expectSupervisorConfig;
+
 public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTestBase
 {
   private static void assertInvalidInputException(DruidException exception, String message)
@@ -408,9 +411,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     // Use taskCountMax=10 so both the scaler and the supervisor's bounds agree and multiple
     // scale-out iterations have headroom before hitting max (which is what lets us observe the
     // "Scale cooldown not elapsed yet" skip reason emitted by the supervisor on later iterations).
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true, 10)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true, 10), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -462,9 +463,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -513,9 +512,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -561,9 +558,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -607,9 +602,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   {
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(false)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(false), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -667,22 +660,25 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
 
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
     // Use an ioConfig whose autoScalerConfig matches the test's intent (min=15, max=20) so the
     // supervisor's bounds and the scaler's bounds agree.
-    EasyMock.expect(spec.getIoConfig()).andReturn(new SupervisorIOConfigBuilder.DefaultSupervisorIOConfigBuilder()
-        .withStream("stream")
-        .withInputFormat(new JsonInputFormat(new JSONPathSpec(true, List.of()), Map.of(), false, false, false))
-        .withReplicas(1)
-        .withTaskDuration(new Period("PT1H"))
-        .withStartDelay(new Period("P1D"))
-        .withSupervisorRunPeriod(new Period("PT30S"))
-        .withUseEarliestSequenceNumber(false)
-        .withCompletionTimeout(new Period("PT30M"))
-        .withAutoScalerConfig(misconfiguredAutoScalerConfig)
-        .withLagAggregator(LagAggregator.DEFAULT)
-        .build()).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(
+        spec,
+        getDataSchema(),
+        new SupervisorIOConfigBuilder.DefaultSupervisorIOConfigBuilder()
+            .withStream("stream")
+            .withInputFormat(new JsonInputFormat(new JSONPathSpec(true, List.of()), Map.of(), false, false, false))
+            .withReplicas(1)
+            .withTaskDuration(new Period("PT1H"))
+            .withStartDelay(new Period("P1D"))
+            .withSupervisorRunPeriod(new Period("PT30S"))
+            .withUseEarliestSequenceNumber(false)
+            .withCompletionTimeout(new Period("PT30M"))
+            .withAutoScalerConfig(misconfiguredAutoScalerConfig)
+            .withLagAggregator(LagAggregator.DEFAULT)
+            .build(),
+        getTuningConfig()
+    );
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -749,9 +745,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
         .withLagAggregator(LagAggregator.DEFAULT)
         .build();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(customIoConfig).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), customIoConfig, getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -819,9 +813,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(ioConfig).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), ioConfig, getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -927,7 +919,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
       }
     };
 
-    Assertions.assertTrue(Objects.requireNonNull(spec.getIoConfig().getIdleConfig()).isEnabled());
+    Assertions.assertTrue(Objects.requireNonNull(spec.getSpec().getIOConfig().getIdleConfig()).isEnabled());
   }
 
   @Test
@@ -1191,9 +1183,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   {
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -1254,9 +1244,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     // Suspended → DynamicAllocationTasksNotice should return early and not scale
     EasyMock.expect(spec.isSuspended()).andReturn(true).anyTimes();
@@ -1301,9 +1289,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
 
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(getIOConfig(true)).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), getIOConfig(true), getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
@@ -1494,7 +1480,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   )
   {
     newSpec.merge(existingSpec);
-    Assertions.assertEquals(expectedTaskCount, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(expectedTaskCount, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   private TestSeekableStreamSupervisorSpec spec(
@@ -1516,9 +1502,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   )
   {
     final SeekableStreamSupervisorIngestionSpec ingestionSchema =
-        new SeekableStreamSupervisorIngestionSpec(dataSchema, ioConfig, seekableStreamSupervisorTuningConfig)
-        {
-        };
+        createIngestionSpec(dataSchema, ioConfig, seekableStreamSupervisorTuningConfig);
     return buildDefaultSupervisorSpecWithIngestionSchema(id, ingestionSchema);
   }
 
@@ -1650,9 +1634,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
 
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema()).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(boundedIoConfig).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(), boundedIoConfig, getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
     EasyMock.replay(spec);
