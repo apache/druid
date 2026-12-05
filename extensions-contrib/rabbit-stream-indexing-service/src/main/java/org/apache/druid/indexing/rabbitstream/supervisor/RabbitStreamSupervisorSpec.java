@@ -140,7 +140,7 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
     return new RabbitStreamSupervisorSpec(
         getId(),
         getSpec(),
-        getDataSchema(),
+        getSpec().getDataSchema(),
         getTuningConfig(),
         getIoConfig(),
         getContext(),
@@ -209,7 +209,7 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
   public String toString()
   {
     return "RabbitStreamSupervisorSpec{" +
-        "dataSchema=" + getDataSchema() +
+        "dataSchema=" + getSpec().getDataSchema() +
         ", tuningConfig=" + getTuningConfig() +
         ", ioConfig=" + getIoConfig() +
         ", context=" + getContext() +

@@ -20,6 +20,7 @@
 package org.apache.druid.indexing.kafka.supervisor;
 
 import com.fasterxml.jackson.databind.InjectableValues;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
@@ -149,12 +150,15 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
     Assertions.assertEquals("metrics.*", spec.getIoConfig().getTopicPattern());
     Assertions.assertNull(spec.getIoConfig().getTopic());
     Assertions.assertNotNull(spec.getTuningConfig());
     Assertions.assertNull(spec.getContext());
     String serialized = mapper.writeValueAsString(spec);
+    final JsonNode serializedSpec = mapper.readTree(serialized);
+    Assertions.assertTrue(serializedSpec.hasNonNull("dataSchema"));
+    Assertions.assertEquals(serializedSpec.get("spec").get("dataSchema"), serializedSpec.get("dataSchema"));
 
     // expect default values populated in reserialized string
     Assertions.assertTrue(serialized.contains("\"topicPattern\":\"metrics.*\""));
@@ -230,8 +234,8 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals(4, spec.getDataSchema().getAggregators().length);
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
     Assertions.assertNotNull(spec.getIoConfig());
     Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
     Assertions.assertNull(spec.getIoConfig().getTopicPattern());
@@ -319,8 +323,8 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals(4, spec.getDataSchema().getAggregators().length);
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
     Assertions.assertNotNull(spec.getIoConfig());
     Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
     Assertions.assertNull(spec.getIoConfig().getTopicPattern());
@@ -406,8 +410,8 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals(4, spec.getDataSchema().getAggregators().length);
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
     Assertions.assertNotNull(spec.getIoConfig());
     Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
     Assertions.assertNull(spec.getIoConfig().getTopicPattern());

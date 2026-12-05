@@ -41,6 +41,7 @@ import org.apache.druid.indexing.seekablestream.common.StreamPartition;
 import org.apache.druid.indexing.seekablestream.supervisor.IdleConfig;
 import org.apache.druid.indexing.seekablestream.supervisor.LagAggregator;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorIOConfig;
+import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorIngestionSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.SupervisorIOConfigBuilder;
 import org.apache.druid.indexing.seekablestream.supervisor.autoscaler.AutoScalerConfig;
@@ -142,7 +143,11 @@ public class SeekableStreamSamplerSpecTest extends EasyMockSupport
     );
 
     EasyMock.expect(recordSupplier.getPartitionIds(STREAM)).andReturn(ImmutableSet.of(SHARD_ID)).once();
-    EasyMock.expect(supervisorSpec.getDataSchema()).andReturn(dataSchema).once();
+    final SeekableStreamSupervisorIngestionSpec ingestionSpec =
+        new SeekableStreamSupervisorIngestionSpec(dataSchema, supervisorIOConfig, null)
+        {
+        };
+    EasyMock.expect(supervisorSpec.getSpec()).andReturn(ingestionSpec).once();
     EasyMock.expect(supervisorSpec.getIoConfig()).andReturn(supervisorIOConfig).once();
     EasyMock.expect(supervisorSpec.getTuningConfig()).andReturn(null).once();
 

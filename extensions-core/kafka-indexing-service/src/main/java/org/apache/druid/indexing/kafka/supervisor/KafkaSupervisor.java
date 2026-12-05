@@ -250,7 +250,7 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
     Map<KafkaTopicPartition, Long> partitionLag = getRecordLagPerPartitionInLatestSequences(offsetSnapshot);
     return new KafkaSupervisorReportPayload(
         spec.getId(),
-        spec.getDataSchema().getDataSource(),
+        spec.getSpec().getDataSchema().getDataSource(),
         ioConfig.getStream(),
         numPartitions,
         ioConfig.getReplicas(),
@@ -326,7 +326,7 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
           taskId,
           spec.getId(),
           new TaskResource(baseSequenceName, 1),
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           (KafkaIndexTaskTuningConfig) taskTuningConfig,
           (KafkaIndexTaskIOConfig) taskIoConfig,
           context,

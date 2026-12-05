@@ -56,7 +56,7 @@ public abstract class SeekableStreamSamplerSpec<PartitionIdType, SequenceOffsetT
       final InputSourceSampler inputSourceSampler
   )
   {
-    this.dataSchema = Preconditions.checkNotNull(ingestionSpec, "[spec] is required").getDataSchema();
+    this.dataSchema = Preconditions.checkNotNull(ingestionSpec, "[spec] is required").getSpec().getDataSchema();
     this.ioConfig = Preconditions.checkNotNull(ingestionSpec.getIoConfig(), "[spec.ioConfig] is required");
     this.tuningConfig = ingestionSpec.getTuningConfig();
     this.samplerConfig = samplerConfig == null ? SamplerConfig.empty() : samplerConfig;

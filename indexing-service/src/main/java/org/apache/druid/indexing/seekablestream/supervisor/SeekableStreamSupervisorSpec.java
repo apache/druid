@@ -130,6 +130,11 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
     return ingestionSchema;
   }
 
+  /**
+   * Retained for compatibility with the top-level {@code dataSchema} JSON property.
+   *
+   * @deprecated Use {@code getSpec().getDataSchema()} instead.
+   */
   @Deprecated
   @JsonProperty
   public DataSchema getDataSchema()
@@ -205,7 +210,7 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
   @Override
   public List<String> getDataSources()
   {
-    return ImmutableList.of(getDataSchema().getDataSource());
+    return ImmutableList.of(getSpec().getDataSchema().getDataSource());
   }
 
   @Override

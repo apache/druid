@@ -158,7 +158,11 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
   {
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema(DATASOURCE)).anyTimes();
+    final SeekableStreamSupervisorIngestionSpec ingestionSpec =
+        new SeekableStreamSupervisorIngestionSpec(getDataSchema(DATASOURCE), null, null)
+        {
+        };
+    EasyMock.expect(spec.getSpec()).andReturn(ingestionSpec).anyTimes();
     EasyMock.expect(spec.getIoConfig()).andReturn(ioConfig).anyTimes();
     EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();

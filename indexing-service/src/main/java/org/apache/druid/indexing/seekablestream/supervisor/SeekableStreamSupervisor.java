@@ -254,7 +254,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               : unfilteredStartingSequencesForSequenceName,
               minimumMessageTime,
               maximumMessageTime,
-              spec.getDataSchema(),
+              spec.getSpec().getDataSchema(),
               taskTuningConfig,
               exclusiveStartSequenceNumberPartitions
           )
@@ -285,7 +285,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               : unfilteredStartingSequencesForSequenceName,
               minimumMessageTime,
               maximumMessageTime,
-              spec.getDataSchema(),
+              spec.getSpec().getDataSchema(),
               taskTuningConfig,
               exclusiveStartSequenceNumberPartitions
           )
@@ -1196,7 +1196,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     this.emitter = spec.getEmitter();
     this.rowIngestionMetersFactory = rowIngestionMetersFactory;
     this.useExclusiveStartingSequence = useExclusiveStartingSequence;
-    this.dataSource = spec.getDataSchema().getDataSource();
+    this.dataSource = spec.getSpec().getDataSchema().getDataSource();
     this.ioConfig = spec.getIoConfig();
     this.autoScalerConfig = ioConfig.getAutoScalerConfig();
     this.tuningConfig = spec.getTuningConfig();
@@ -3251,7 +3251,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         taskId,
         startingPartitions,
         Collections.emptySet(),
-        generateSequenceName(startingPartitions, null, null, spec.getDataSchema(), taskTuningConfig)
+        generateSequenceName(startingPartitions, null, null, spec.getSpec().getDataSchema(), taskTuningConfig)
     );
   }
 
@@ -3447,7 +3447,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           taskGroup.startingSequences,
           taskGroup.minimumMessageTime,
           taskGroup.maximumMessageTime,
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           taskTuningConfig,
           taskGroup.exclusiveStartSequenceNumberPartitions
       ).equals(taskSequenceName);
@@ -3458,7 +3458,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               .getPartitionSequenceNumberMap(),
           task.getIOConfig().getMinimumMessageTime(),
           task.getIOConfig().getMaximumMessageTime(),
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           taskTuningConfig,
           task.getIOConfig().getStartSequenceNumbers().getExclusivePartitions()
       ).equals(taskSequenceName);

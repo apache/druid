@@ -157,7 +157,7 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
     return new KafkaSupervisorSpec(
         getId(),
         getSpec(),
-        getDataSchema(),
+        getSpec().getDataSchema(),
         getTuningConfig(),
         getIoConfig(),
         getContext(),
@@ -262,7 +262,7 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   public String toString()
   {
     return "KafkaSupervisorSpec{" +
-           "dataSchema=" + getDataSchema() +
+           "dataSchema=" + getSpec().getDataSchema() +
            ", tuningConfig=" + getTuningConfig() +
            ", ioConfig=" + getIoConfig() +
            ", context=" + getContext() +

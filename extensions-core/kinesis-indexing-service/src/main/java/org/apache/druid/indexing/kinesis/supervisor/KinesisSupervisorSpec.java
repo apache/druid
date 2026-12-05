@@ -140,7 +140,7 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   public String toString()
   {
     return "KinesisSupervisorSpec{" +
-           "dataSchema=" + getDataSchema() +
+           "dataSchema=" + getSpec().getDataSchema() +
            ", tuningConfig=" + getTuningConfig() +
            ", ioConfig=" + getIoConfig() +
            ", suspended=" + isSuspended() +
@@ -224,7 +224,7 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
     return new KinesisSupervisorSpec(
         getId(),
         getSpec(),
-        getDataSchema(),
+        getSpec().getDataSchema(),
         getTuningConfig(),
         getIoConfig(),
         getContext(),
