@@ -229,6 +229,15 @@ public interface Appenderator extends QuerySegmentWalker
   }
 
   /**
+   * Returns the gate that limits how many persists started by {@link #persistAll(Committer)} may stay open, counting
+   * the ones whose in-memory indexes queries still hold.
+   */
+  default SwappedIndexReleaseGate getSwappedIndexReleaseGate()
+  {
+    return SwappedIndexReleaseGate.UNLIMITED;
+  }
+
+  /**
    * Result of {@link Appenderator#add} containing following information
    * - {@link SegmentIdWithShardSpec} - identifier of segment to which rows are being added
    * - int - positive number indicating how many summarized rows exist in this segment so far and

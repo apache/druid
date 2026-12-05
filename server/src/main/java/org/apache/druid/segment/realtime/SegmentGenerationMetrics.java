@@ -20,7 +20,10 @@
 package org.apache.druid.segment.realtime;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.errorprone.annotations.concurrent.GuardedBy;
+import org.apache.druid.java.util.common.Stopwatch;
 
+import javax.annotation.Nullable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -50,6 +53,13 @@ public class SegmentGenerationMetrics
   private final AtomicLong persistCpuTime = new AtomicLong(0);
   private final AtomicLong handOffCount = new AtomicLong(0);
   private final AtomicLong sinkCount = new AtomicLong(0);
+  /** Estimated heap bytes of swapped-out in-memory indexes that queries still hold. */
+  private final AtomicLong unreleasedPersistBytes = new AtomicLong(0);
+  /** Milliseconds of finished periods in which reading was held back, see {@link #startReleaseBackPressure()}. */
+  private final AtomicLong releaseBackPressureMillis = new AtomicLong(0);
+  @GuardedBy("this")
+  @Nullable
+  private Stopwatch releaseBackPressureStopwatch;
   private final AtomicLong messageMaxTimestamp = new AtomicLong(0);
   private final AtomicLong messageGap = new AtomicLong(0);
   private final AtomicBoolean processingDone = new AtomicBoolean(false);
@@ -168,6 +178,33 @@ public class SegmentGenerationMetrics
     this.sinkCount.set(sinkCount);
   }
 
+  public void addUnreleasedPersistBytes(long bytes)
+  {
+    unreleasedPersistBytes.addAndGet(bytes);
+  }
+
+  /**
+   * Marks the start of a period in which reading is held back until queries release persisted in-memory indexes.
+   * Each call must be paired with {@link #stopReleaseBackPressure()}.
+   */
+  public synchronized void startReleaseBackPressure()
+  {
+    releaseBackPressureStopwatch = Stopwatch.createStarted();
+  }
+
+  /**
+   * Marks the end of the period started by {@link #startReleaseBackPressure()}.
+   *
+   * @return the length of the period in milliseconds
+   */
+  public synchronized long stopReleaseBackPressure()
+  {
+    final long periodMillis = releaseBackPressureStopwatch.millisElapsed();
+    releaseBackPressureMillis.addAndGet(periodMillis);
+    releaseBackPressureStopwatch = null;
+    return periodMillis;
+  }
+
   public void reportMessageGap(final long messageGap)
   {
     messageGapStats.add(messageGap);
@@ -197,9 +234,9 @@ public class SegmentGenerationMetrics
     mergeCpuTime.set(elapsedCpuTimeNanos);
   }
 
-  public void setPersistCpuTime(long elpasedCpuTimeNanos)
+  public void incrementPersistCpuTime(long elapsedCpuTimeNanos)
   {
-    persistCpuTime.set(elpasedCpuTimeNanos);
+    persistCpuTime.addAndGet(elapsedCpuTimeNanos);
   }
 
   public void markProcessingDone()
@@ -293,6 +330,20 @@ public class SegmentGenerationMetrics
     return sinkCount.get();
   }
 
+  public long unreleasedPersistBytes()
+  {
+    return unreleasedPersistBytes.get();
+  }
+
+  /**
+   * Returns the total milliseconds reading was held back so far, including the period in progress.
+   */
+  public synchronized long releaseBackPressureMillis()
+  {
+    return releaseBackPressureMillis.get()
+           + (releaseBackPressureStopwatch == null ? 0 : releaseBackPressureStopwatch.millisElapsed());
+  }
+
   /**
    * See {@code MessageGapStats} for current gaurantees on thread-safety.
    */
@@ -326,6 +377,8 @@ public class SegmentGenerationMetrics
     retVal.persistCpuTime.set(persistCpuTime.get());
     retVal.handOffCount.set(handOffCount.get());
     retVal.sinkCount.set(sinkCount.get());
+    retVal.unreleasedPersistBytes.set(unreleasedPersistBytes.get());
+    retVal.releaseBackPressureMillis.set(releaseBackPressureMillis());
     retVal.maxSegmentHandoffTime.set(maxSegmentHandoffTime.get());
     retVal.mergedRows.set(mergedRows.get());
     retVal.pushedRows.set(pushedRows.get());

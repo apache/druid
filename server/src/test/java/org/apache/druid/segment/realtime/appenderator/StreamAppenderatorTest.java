@@ -25,6 +25,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.druid.data.input.Committer;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
@@ -33,6 +34,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.metadata.PendingSegmentRecord;
 import org.apache.druid.query.DefaultQueryMetrics;
@@ -80,6 +82,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -489,6 +492,162 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
       Assertions.assertEquals(0, ((StreamAppenderator) appenderator).getRowsInMemory());
       Assertions.assertEquals(0, ((StreamAppenderator) appenderator).getBytesCurrentlyInMemory());
     }
+  }
+
+  @Test
+  public void testUnreleasedPersistBytesStayUntilQueryReleasesIndex() throws Exception
+  {
+    try (
+        final StreamAppenderatorTester tester =
+            new StreamAppenderatorTester.Builder().maxRowsInMemory(100)
+                                                  .basePersistDirectory(temporaryFolder.newFolder())
+                                                  .build()) {
+      final StreamAppenderator appenderator = (StreamAppenderator) tester.getAppenderator();
+      final SegmentGenerationMetrics metrics = tester.getMetrics();
+      final TimeseriesQuery query = countQuery();
+
+      appenderator.startJob();
+
+      // No query holds the index, so it is closed as soon as the persist swaps it out.
+      appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
+      appenderator.persistAll(null).get();
+      Assertions.assertEquals(0, metrics.unreleasedPersistBytes());
+
+      // A query that starts before the persist holds the index, so its bytes stay counted until the query finishes.
+      appenderator.add(IDENTIFIERS.get(0), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
+      final long liveIndexBytes = appenderator.getBytesInMemory(IDENTIFIERS.get(0));
+      Assertions.assertTrue(liveIndexBytes > 0);
+      final Sequence<Result<TimeseriesResultValue>> startedBeforePersist =
+          QueryPlus.wrap(query).run(appenderator, ResponseContext.createEmpty());
+
+      appenderator.persistAll(null).get();
+      Assertions.assertEquals(0, appenderator.getBytesInMemory(IDENTIFIERS.get(0)));
+      Assertions.assertEquals(liveIndexBytes, metrics.unreleasedPersistBytes());
+
+      Assertions.assertEquals(countResult(2L), startedBeforePersist.toList());
+      Assertions.assertEquals(0, metrics.unreleasedPersistBytes());
+      appenderator.close();
+    }
+  }
+
+  @Test
+  public void testSwappedIndexReleaseGateClosesWhileQueriesHoldMoreSwappedIndexesThanBudgeted() throws Exception
+  {
+    try (
+        final StreamAppenderatorTester tester =
+            new StreamAppenderatorTester.Builder().maxRowsInMemory(100)
+                                                  .basePersistDirectory(temporaryFolder.newFolder())
+                                                  .build()) {
+      final StreamAppenderator appenderator = (StreamAppenderator) tester.getAppenderator();
+      final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+      appenderator.startJob();
+
+      // With maxPendingPersists of 0, the budget has room for one persist held by queries besides the active index.
+      appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
+      final Sequence<Result<TimeseriesResultValue>> holdingFirst =
+          QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
+      appenderator.persistAll(null).get();
+      Assertions.assertTrue(gate.isWithinLimit());
+
+      appenderator.add(IDENTIFIERS.get(1), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
+      final Sequence<Result<TimeseriesResultValue>> holdingSecond =
+          QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
+      appenderator.persistAll(null).get();
+      Assertions.assertFalse(gate.isWithinLimit());
+
+      Assertions.assertEquals(countResult(1L), holdingFirst.toList());
+      Assertions.assertTrue(gate.isWithinLimit());
+      Assertions.assertEquals(countResult(2L), holdingSecond.toList());
+      appenderator.close();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
+  public void testGateStaysOpenWhileOnePersistCoversManySinks() throws Exception
+  {
+    final CountDownLatch persistStarted = new CountDownLatch(1);
+    final CountDownLatch persistMayFinish = new CountDownLatch(1);
+    try (
+        final StreamAppenderatorTester tester =
+            new StreamAppenderatorTester.Builder().maxRowsInMemory(100)
+                                                  .basePersistDirectory(temporaryFolder.newFolder())
+                                                  .beforePersist(() -> {
+                                                    persistStarted.countDown();
+                                                    Uninterruptibles.awaitUninterruptibly(persistMayFinish);
+                                                  })
+                                                  .build()) {
+      final StreamAppenderator appenderator = (StreamAppenderator) tester.getAppenderator();
+      final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+      appenderator.startJob();
+
+      appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
+      appenderator.add(IDENTIFIERS.get(1), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
+      appenderator.add(IDENTIFIERS.get(2), ir("2001", "baz", 1), Suppliers.ofInstance(Committers.nil()));
+      final ListenableFuture<?> persist = appenderator.persistAll(null);
+      Assertions.assertTrue(persistStarted.await(30, TimeUnit.SECONDS));
+
+      try {
+        Assertions.assertEquals(0, tester.getMetrics().unreleasedPersistBytes());
+        Assertions.assertTrue(
+            gate.isWithinLimit(),
+            "No query holds an index and nothing is swapped out yet, but the gate is closed"
+        );
+      }
+      finally {
+        persistMayFinish.countDown();
+      }
+      persist.get();
+      appenderator.close();
+    }
+  }
+
+  @Test
+  public void testGateStaysOpenWhenQueryHoldsOnePersistOfManySinks() throws Exception
+  {
+    try (
+        final StreamAppenderatorTester tester =
+            new StreamAppenderatorTester.Builder().maxRowsInMemory(100)
+                                                  .basePersistDirectory(temporaryFolder.newFolder())
+                                                  .build()) {
+      final StreamAppenderator appenderator = (StreamAppenderator) tester.getAppenderator();
+      final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+      appenderator.startJob();
+
+      appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
+      appenderator.add(IDENTIFIERS.get(1), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
+      final Sequence<Result<TimeseriesResultValue>> holdingBoth =
+          QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
+      appenderator.persistAll(null).get();
+
+      final long heldBytes = tester.getMetrics().unreleasedPersistBytes();
+      Assertions.assertTrue(heldBytes > 0);
+      Assertions.assertTrue(heldBytes < tester.getTuningConfig().getMaxBytesInMemoryOrDefault());
+      Assertions.assertTrue(
+          gate.isWithinLimit(),
+          "A query holds only " + heldBytes + " bytes of swapped out indexes, but the gate is closed"
+      );
+
+      Assertions.assertEquals(countResult(2L), holdingBoth.toList());
+      appenderator.close();
+    }
+  }
+
+  private static TimeseriesQuery countQuery()
+  {
+    return Druids.newTimeseriesQueryBuilder()
+                 .dataSource(StreamAppenderatorTester.DATASOURCE)
+                 .intervals(ImmutableList.of(Intervals.of("2000/2001")))
+                 .aggregators(new LongSumAggregatorFactory("count", "count"))
+                 .granularity(Granularities.ALL)
+                 .build();
+  }
+
+  private static List<Result<TimeseriesResultValue>> countResult(final long count)
+  {
+    return ImmutableList.of(
+        new Result<>(DateTimes.of("2000"), new TimeseriesResultValue(ImmutableMap.of("count", count)))
+    );
   }
 
   @Test

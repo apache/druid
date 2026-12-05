@@ -78,6 +78,7 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Comparators;
+import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.java.util.emitter.EmittingLogger;
@@ -500,6 +501,21 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
 
   protected long countEvents(final Task task)
   {
+    return countRows(runRowCountQuery(task));
+  }
+
+  protected static long countRows(final Sequence<Result<TimeseriesResultValue>> rowCountQuery)
+  {
+    List<Result<TimeseriesResultValue>> results = rowCountQuery.toList();
+
+    return results.isEmpty() ? 0L : DimensionHandlerUtils.nullToZero(results.get(0).getValue().getLongMetric("rows"));
+  }
+
+  /**
+   * Starts a query counting the ingested rows. It holds the segments it reads until the returned sequence is consumed.
+   */
+  protected Sequence<Result<TimeseriesResultValue>> runRowCountQuery(final Task task)
+  {
     // Do a query.
     TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
                                   .dataSource(DATA_SCHEMA.getDataSource())
@@ -511,9 +527,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
                                   .intervals(Intervals.ONLY_ETERNITY)
                                   .build();
 
-    List<Result<TimeseriesResultValue>> results = task.getQueryRunner(query).run(QueryPlus.wrap(query)).toList();
-
-    return results.isEmpty() ? 0L : DimensionHandlerUtils.nullToZero(results.get(0).getValue().getLongMetric("rows"));
+    return task.getQueryRunner(query).run(QueryPlus.wrap(query));
   }
 
   protected void unlockAppenderatorBasePersistDirForTask(SeekableStreamIndexTask task)

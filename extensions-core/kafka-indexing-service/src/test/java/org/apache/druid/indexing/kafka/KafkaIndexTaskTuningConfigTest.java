@@ -242,6 +242,17 @@ public class KafkaIndexTaskTuningConfigTest
     );
   }
 
+  @Test
+  public void testSerdeWithNegativeMaxPendingPersistsDefaultsToZero() throws Exception
+  {
+    final KafkaIndexTaskTuningConfig config = (KafkaIndexTaskTuningConfig) mapper.readValue(
+        "{\"type\": \"kafka\", \"maxPendingPersists\": -1}",
+        TuningConfig.class
+    );
+
+    Assertions.assertEquals(0, config.getMaxPendingPersists());
+  }
+
   private KafkaIndexTaskTuningConfig roundTripWithStreamingPartitionsSpec(String partitionDimensionsJson)
       throws IOException
   {
