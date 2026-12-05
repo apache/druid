@@ -39,7 +39,6 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;

@@ -36,7 +36,6 @@ import org.apache.druid.sql.calcite.table.RowSignatures;
 import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
-
 import java.util.List;
 import java.util.stream.Collectors;
 

@@ -44,7 +44,6 @@ import org.apache.calcite.util.mapping.Mappings;
 import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

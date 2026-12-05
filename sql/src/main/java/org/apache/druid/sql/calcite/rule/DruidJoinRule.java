@@ -59,7 +59,6 @@ import org.apache.druid.sql.calcite.rel.PartialDruidQuery;
 import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
-
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
