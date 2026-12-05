@@ -149,7 +149,7 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public KinesisSupervisorTuningConfig getTuningConfig()
   {
@@ -157,7 +157,7 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public KinesisSupervisorIOConfig getIoConfig()
   {

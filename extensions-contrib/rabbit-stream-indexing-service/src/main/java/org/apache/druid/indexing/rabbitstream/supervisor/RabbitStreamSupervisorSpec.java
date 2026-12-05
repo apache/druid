@@ -112,7 +112,7 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public RabbitStreamSupervisorTuningConfig getTuningConfig()
   {
@@ -120,7 +120,7 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public RabbitStreamSupervisorIOConfig getIoConfig()
   {
