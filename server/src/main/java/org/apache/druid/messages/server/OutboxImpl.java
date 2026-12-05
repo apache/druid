@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -61,10 +62,10 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
   {
     stopped = true;
 
-    final Iterator<OutboxQueue<MessageType>> it = queues.values().iterator();
-    while (it.hasNext()) {
-      it.next().stop();
-      it.remove();
+    for (Map.Entry<String, OutboxQueue<MessageType>> entry : queues.entrySet()) {
+      final OutboxQueue<MessageType> queue = entry.getValue();
+      queue.stop();
+      queues.remove(entry.getKey(), queue);
     }
   }
 
