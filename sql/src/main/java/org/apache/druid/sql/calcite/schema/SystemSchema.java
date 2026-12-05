@@ -45,6 +45,7 @@ import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
+import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStatus;
@@ -54,8 +55,8 @@ import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.rpc.indexing.OverlordClient;
-import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
@@ -72,6 +73,7 @@ import org.apache.druid.server.system.table.ServersTableDescriptor;
 import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableAuthorization;
 import org.apache.druid.server.system.table.SystemTableRowAuthorizer;
+import org.apache.druid.server.system.table.query.QueriesTableDescriptor;
 import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
@@ -133,18 +135,7 @@ public class SystemSchema extends AbstractTableSchema
 
   static final RowSignature SEGMENTS_SIGNATURE = SegmentsTableDescriptor.ROW_SIGNATURE;
 
-  static final RowSignature QUERIES_SIGNATURE = RowSignature
-      .builder()
-      .add("id", ColumnType.STRING)
-      .add("engine", ColumnType.STRING)
-      .add("state", ColumnType.STRING)
-      .add("info", ColumnType.STRING)
-      .build();
-
-  /**
-   * Index of the "info" column in {@link #QUERIES_SIGNATURE}. Used for projection pushdown.
-   */
-  private static final int QUERIES_INFO_INDEX = QUERIES_SIGNATURE.indexOf("info");
+  static final RowSignature QUERIES_SIGNATURE = QueriesTableDescriptor.ROW_SIGNATURE;
 
   /**
    * List of [0..n) where n is the size of {@link #QUERIES_SIGNATURE}.
@@ -165,6 +156,7 @@ public class SystemSchema extends AbstractTableSchema
   private final PlannerConfig plannerConfig;
   private final QueryConfigProvider queryConfigProvider;
   private final Properties properties;
+  private final DruidNode selfNode;
   private final AuthenticationResult authenticationResult;
   private final Set<String> allTableNames;
 
@@ -183,6 +175,7 @@ public class SystemSchema extends AbstractTableSchema
       final PlannerConfig plannerConfig,
       final QueryConfigProvider queryConfigProvider,
       final Properties properties,
+      final DruidNode selfNode,
       final AuthenticationResult authenticationResult,
       final Set<String> allTableNames
   )
@@ -201,6 +194,7 @@ public class SystemSchema extends AbstractTableSchema
     this.plannerConfig = plannerConfig;
     this.queryConfigProvider = queryConfigProvider;
     this.properties = properties;
+    this.selfNode = selfNode;
     this.authenticationResult = authenticationResult;
     this.allTableNames = allTableNames;
   }
@@ -268,9 +262,11 @@ public class SystemSchema extends AbstractTableSchema
       );
       case QUERIES_TABLE -> new QueriesTable(
           sqlEngineRegistryProvider,
+          selfNode,
           jsonMapper,
           authorizerMapper,
-          authenticationResult
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
       );
       case null, default -> throw DruidException.defensive("Unrecognized table name[%s]", name);
     };
@@ -866,24 +862,30 @@ public class SystemSchema extends AbstractTableSchema
    * This table contains currently running and recently completed queries from all SQL engines.
    * Enabled based on {@link PlannerConfig#isEnableSysQueriesTable()}.
    */
-  static class QueriesTable extends AbstractTable implements ProjectableFilterableTable
+  static class QueriesTable extends AbstractTable implements ProjectableFilterableTable, SystemTableDataSourceTable
   {
     private final Provider<SqlEngineRegistry> sqlEngineRegistryProvider;
+    private final DruidNode selfNode;
     private final ObjectMapper jsonMapper;
     private final AuthorizerMapper authorizerMapper;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public QueriesTable(
         final Provider<SqlEngineRegistry> sqlEngineRegistryProvider,
+        final DruidNode selfNode,
         final ObjectMapper jsonMapper,
         final AuthorizerMapper authorizerMapper,
-        final AuthenticationResult authenticationResult
+        final AuthenticationResult authenticationResult,
+        final boolean enableDruidEngineForSystemTables
     )
     {
       this.sqlEngineRegistryProvider = sqlEngineRegistryProvider;
+      this.selfNode = selfNode;
       this.jsonMapper = jsonMapper;
       this.authorizerMapper = authorizerMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
     @Override
@@ -896,6 +898,13 @@ public class SystemSchema extends AbstractTableSchema
     public TableType getJdbcTableType()
     {
       return TableType.SYSTEM_TABLE;
+    }
+
+    @Nullable
+    @Override
+    public QueriesDataSourceTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new QueriesDataSourceTable() : null;
     }
 
     @Override
@@ -926,12 +935,12 @@ public class SystemSchema extends AbstractTableSchema
 
       // Determine if we need to serialize the info field (based on projection pushdown)
       final int[] nonNullProjects = projects == null ? QUERIES_PROJECT_ALL : projects;
-      final boolean includeInfo = containsIndex(nonNullProjects, QUERIES_INFO_INDEX);
+      final boolean includeInfo = containsIndex(nonNullProjects, QueriesTableDescriptor.COL_INFO.index);
 
       // Build rows
       final FluentIterable<Object[]> results = FluentIterable
           .from(allQueries)
-          .transform(queryInfo -> buildQueryRow(queryInfo, includeInfo, jsonMapper))
+          .transform(queryInfo -> buildQueryRow(queryInfo, includeInfo))
           .transform(row -> projectQueriesRow(row, nonNullProjects));
 
       return Linq4j.asEnumerable(results);
@@ -939,28 +948,26 @@ public class SystemSchema extends AbstractTableSchema
 
     /**
      * Build a full row for a query.
+     * The SQL engines only list queries that run on Brokers.
      */
-    private static Object[] buildQueryRow(
-        final QueryInfo queryInfo,
-        final boolean includeInfo,
-        final ObjectMapper jsonMapper
-    )
+    private Object[] buildQueryRow(final QueryInfo queryInfo, final boolean includeInfo)
     {
       final Object[] row = new Object[QUERIES_SIGNATURE.size()];
-      row[0] = queryInfo.executionId();
-      row[1] = queryInfo.engine();
-      row[2] = queryInfo.state();
+      row[QueriesTableDescriptor.COL_SERVER.index] =
+          queryInfo.server() == null ? selfNode.getHostAndPortToUse() : queryInfo.server();
+      row[QueriesTableDescriptor.COL_SERVER_TYPE.index] = NodeRole.BROKER.getJsonName();
+      row[QueriesTableDescriptor.COL_ID.index] = queryInfo.executionId();
+      row[QueriesTableDescriptor.COL_ENGINE.index] = queryInfo.engine();
+      row[QueriesTableDescriptor.COL_STATE.index] = queryInfo.state();
 
       // Only serialize info if it's in the projection
       if (includeInfo) {
         try {
-          row[3] = jsonMapper.writeValueAsString(queryInfo);
+          row[QueriesTableDescriptor.COL_INFO.index] = jsonMapper.writeValueAsString(queryInfo);
         }
         catch (JsonProcessingException e) {
           throw new RuntimeException(e);
         }
-      } else {
-        row[3] = null;
       }
 
       return row;

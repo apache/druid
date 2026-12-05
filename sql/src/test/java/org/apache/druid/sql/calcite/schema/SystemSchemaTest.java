@@ -201,6 +201,8 @@ public class SystemSchemaTest extends CalciteTestBase
       .withRollup(false)
       .build();
 
+  private static final DruidNode SELF_NODE = new DruidNode("broker", "self-broker", false, 8082, null, true, false);
+
   private SpecificSegmentsQuerySegmentWalker walker;
   private CoordinatorClient coordinatorClient;
   private OverlordClient overlordClient;
@@ -579,6 +581,7 @@ public class SystemSchemaTest extends CalciteTestBase
         plannerConfig,
         new DefaultQueryConfig(null),
         new Properties(),
+        SELF_NODE,
         createAuthResult(Users.SUPER),
         SystemSchemaProvider.computeAllTableNames(plannerConfig)
     );
@@ -2432,30 +2435,36 @@ public class SystemSchemaTest extends CalciteTestBase
         EasyMock.anyObject(),
         EasyMock.anyObject()
     )).andReturn(new GetQueriesResponse(ImmutableList.of(
-        createTestQueryInfo("query-1", "native", "RUNNING"),
-        createTestQueryInfo("query-2", "native", "COMPLETED")
+        createTestQueryInfo("query-1", "native", "RUNNING", null),
+        createTestQueryInfo("query-2", "msq-dart", "SUCCESS", "other-broker:8082")
     ))).once();
     EasyMock.replay(mockEngine);
 
     final SqlEngineRegistry registry = new SqlEngineRegistry(ImmutableSet.of(mockEngine));
     final QueriesTable queriesTable =
-        new QueriesTable(() -> registry, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new QueriesTable(() -> registry, SELF_NODE, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
 
     final List<Object[]> rows = queriesTable.scan(createDataContext(), Collections.emptyList(), null).toList();
 
     Assertions.assertEquals(2, rows.size());
 
     // Verify first row
-    Assertions.assertEquals("query-1", rows.get(0)[0]);
-    Assertions.assertEquals("native", rows.get(0)[1]);
-    Assertions.assertEquals("RUNNING", rows.get(0)[2]);
-    Assertions.assertNotNull(rows.get(0)[3]); // info should be serialized JSON
+    Assertions.assertEquals("self-broker:8082", rows.get(0)[0]); // the Broker that lists the query
+    Assertions.assertEquals("broker", rows.get(0)[1]);
+    Assertions.assertEquals("query-1", rows.get(0)[2]);
+    Assertions.assertEquals("native", rows.get(0)[3]);
+    Assertions.assertEquals("RUNNING", rows.get(0)[4]);
+    Assertions.assertNull(rows.get(0)[5]);
+    Assertions.assertNull(rows.get(0)[6]);
+    Assertions.assertInstanceOf(String.class, rows.get(0)[7]); // info is serialized JSON
 
     // Verify second row
-    Assertions.assertEquals("query-2", rows.get(1)[0]);
-    Assertions.assertEquals("native", rows.get(1)[1]);
-    Assertions.assertEquals("COMPLETED", rows.get(1)[2]);
-    Assertions.assertNotNull(rows.get(1)[3]); // info should be serialized JSON
+    Assertions.assertEquals("other-broker:8082", rows.get(1)[0]);
+    Assertions.assertEquals("broker", rows.get(1)[1]);
+    Assertions.assertEquals("query-2", rows.get(1)[2]);
+    Assertions.assertEquals("msq-dart", rows.get(1)[3]);
+    Assertions.assertEquals("SUCCESS", rows.get(1)[4]);
+    Assertions.assertInstanceOf(String.class, rows.get(1)[7]); // info is serialized JSON
 
     // Verify value types
     verifyTypes(rows, SystemSchema.QUERIES_SIGNATURE);
@@ -2564,7 +2573,12 @@ public class SystemSchemaTest extends CalciteTestBase
   /**
    * Creates a test QueryInfo implementation for testing purposes.
    */
-  private QueryInfo createTestQueryInfo(final String executionId, final String engine, final String state)
+  private QueryInfo createTestQueryInfo(
+      final String executionId,
+      final String engine,
+      final String state,
+      @Nullable final String server
+  )
   {
     return new QueryInfo()
     {
@@ -2584,6 +2598,12 @@ public class SystemSchemaTest extends CalciteTestBase
       public String executionId()
       {
         return executionId;
+      }
+
+      @Override
+      public String server()
+      {
+        return server;
       }
     };
   }

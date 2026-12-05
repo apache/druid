@@ -21,6 +21,8 @@ package org.apache.druid.sql.http;
 
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
+import javax.annotation.Nullable;
+
 /**
  * Information about a SQL query. Implementations are engine-specific.
  */
@@ -43,4 +45,13 @@ public interface QueryInfo
    * such as the dartQueryId for Dart queries.
    */
   String executionId();
+
+  /**
+   * Returns the host and port of the Broker that runs this query, or null if it's the Broker that lists the query.
+   */
+  @Nullable
+  default String server()
+  {
+    return null;
+  }
 }

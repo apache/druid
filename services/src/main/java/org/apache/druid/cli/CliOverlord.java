@@ -124,6 +124,7 @@ import org.apache.druid.metadata.input.InputSourceModule;
 import org.apache.druid.msq.guice.MSQDurableStorageModule;
 import org.apache.druid.msq.guice.MSQExternalDataSourceModule;
 import org.apache.druid.msq.guice.MSQIndexingModule;
+import org.apache.druid.msq.indexing.MSQRunningQueryProvider;
 import org.apache.druid.query.lookup.LookupSerdeModule;
 import org.apache.druid.segment.incremental.RowIngestionMetersFactory;
 import org.apache.druid.segment.realtime.ChatHandlerProvider;
@@ -149,6 +150,7 @@ import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
+import org.apache.druid.server.system.table.query.RunningQueryProvider;
 import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.apache.druid.tasklogs.TaskLogStreamer;
@@ -259,6 +261,12 @@ public class CliOverlord extends ServerRunnable
 
             binder.bind(DruidOverlord.class).in(ManageLifecycle.class);
             binder.bind(TaskMaster.class).in(ManageLifecycle.class);
+            if (SystemTableModule.isEnabled(properties)) {
+              Multibinder.newSetBinder(binder, RunningQueryProvider.class)
+                         .addBinding()
+                         .to(MSQRunningQueryProvider.class)
+                         .in(LazySingleton.class);
+            }
             binder.bind(TaskCountStatsProvider.class).to(TaskMaster.class);
             binder.bind(TaskSlotCountStatsProvider.class).to(TaskMaster.class);
             binder.bind(SupervisorStatsProvider.class).to(SupervisorManager.class);

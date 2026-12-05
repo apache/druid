@@ -766,8 +766,10 @@ error_msg
 exprs
 group_id
 interval_expr
+initial_query_id
 is_active
 is_available
+is_initial_query
 is_leader
 is_nullable
 is_overshadowed
