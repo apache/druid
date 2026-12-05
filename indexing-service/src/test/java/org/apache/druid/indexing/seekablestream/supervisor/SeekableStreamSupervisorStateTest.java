@@ -52,6 +52,7 @@ import org.apache.druid.indexing.overlord.TaskRunnerListener;
 import org.apache.druid.indexing.overlord.TaskRunnerWorkItem;
 import org.apache.druid.indexing.overlord.TaskStorage;
 import org.apache.druid.indexing.overlord.supervisor.Supervisor;
+import org.apache.druid.indexing.overlord.supervisor.SupervisorManager;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorSpec;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStateManager;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStateManager.BasicState;
@@ -90,6 +91,7 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.DruidMonitorSchedulerConfig;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.metadata.MetadataSupervisorManager;
 import org.apache.druid.metadata.PendingSegmentRecord;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -113,6 +115,9 @@ import org.junit.jupiter.api.Timeout;
 import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.math.BigInteger;
@@ -131,6 +136,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -4660,6 +4666,89 @@ public class SeekableStreamSupervisorStateTest extends EasyMockSupport
     Assertions.assertEquals(orphan.getServerPriority(), replacement.getServerPriority());
   }
 
+
+  @Test
+  public void testInFlightScaleAfterSuspendSpecInsert()
+  {
+    setupSupervisorForAutoScalingTest(0, 0, 2);
+    final TestSeekableStreamSupervisor supervisor = new StateOverrideTestSeekableStreamSupervisor(BasicState.RUNNING);
+    final MetadataSupervisorManager metadata = EasyMock.createStrictMock(MetadataSupervisorManager.class);
+    final SupervisorSpec suspendedSpec = EasyMock.mock(SupervisorSpec.class);
+    final RuntimeException writeFailure = new RuntimeException("metadata unavailable");
+    EasyMock.expect(suspendedSpec.getId()).andReturn(SUPERVISOR_ID).times(2);
+    metadata.insert(SUPERVISOR_ID, suspendedSpec);
+    EasyMock.expectLastCall().andThrow(writeFailure);
+    metadata.insert(SUPERVISOR_ID, spec);
+    metadata.insert(SUPERVISOR_ID, suspendedSpec);
+    EasyMock.reset(taskMaster);
+    final SupervisorManager manager = new SupervisorManager(OBJECT_MAPPER, metadata);
+    EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.of(manager));
+    EasyMock.replay(taskMaster, metadata, suspendedSpec);
+
+    Assertions.assertSame(
+        writeFailure,
+        Assertions.assertThrows(RuntimeException.class, () -> supervisor.persistSpecBeforeStop(metadata, suspendedSpec))
+    );
+    supervisor.handleDynamicAllocationTasksNotice(() -> 5, () -> {}, false);
+    Assertions.assertEquals(5, supervisor.getIoConfig().getTaskCount());
+
+    supervisor.handleDynamicAllocationTasksNotice(
+        () -> {
+          supervisor.persistSpecBeforeStop(metadata, suspendedSpec);
+          return 7;
+        },
+        () -> Assertions.fail("Old supervisor reported a successful scale after suspend"),
+        false
+    );
+    Assertions.assertEquals(5, supervisor.getIoConfig().getTaskCount());
+    EasyMock.verify(taskMaster, metadata, suspendedSpec);
+  }
+
+  @Test
+  public void testSuspendWaitsForInFlightAutoscalerWrite() throws Exception
+  {
+    setupSupervisorForAutoScalingTest(0, 0, 2);
+    final TestSeekableStreamSupervisor supervisor = new StateOverrideTestSeekableStreamSupervisor(BasicState.RUNNING);
+    final MetadataSupervisorManager metadata = EasyMock.createStrictMock(MetadataSupervisorManager.class);
+    final SupervisorManager manager = new SupervisorManager(OBJECT_MAPPER, metadata);
+    final SupervisorSpec suspendedSpec = EasyMock.mock(SupervisorSpec.class);
+    final FutureTask<Void> suspend = new FutureTask<>(
+        () -> supervisor.persistSpecBeforeStop(metadata, suspendedSpec),
+        null
+    );
+    final Thread suspendThread = Execs.makeThread("suspend-supervisor", suspend, true);
+    final ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+
+    metadata.insert(SUPERVISOR_ID, spec);
+    EasyMock.expectLastCall().andAnswer(() -> {
+      suspendThread.start();
+      final long startNanos = System.nanoTime();
+      while (!suspend.isDone() && System.nanoTime() - startNanos < TimeUnit.SECONDS.toNanos(10)) {
+        final ThreadInfo info = threads.getThreadInfo(suspendThread.threadId());
+        // wait for contention on the supervisor itself, since the metadata mock also serializes calls
+        if (info != null && info.getThreadState() == Thread.State.BLOCKED
+            && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(supervisor)) {
+          return null;
+        }
+        Thread.sleep(1);
+      }
+      throw new AssertionError("Suspend did not wait for the in-flight autoscaler write");
+    });
+    metadata.insert(SUPERVISOR_ID, suspendedSpec);
+    EasyMock.expect(suspendedSpec.getId()).andReturn(SUPERVISOR_ID);
+    EasyMock.reset(taskMaster);
+    EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.of(manager));
+    EasyMock.replay(taskMaster, metadata, suspendedSpec);
+
+    try {
+      supervisor.handleDynamicAllocationTasksNotice(() -> 5, () -> {}, false);
+      suspend.get(10, TimeUnit.SECONDS);
+      EasyMock.verify(taskMaster, metadata, suspendedSpec);
+    }
+    finally {
+      suspendThread.join(10_000);
+    }
+  }
 
   @Test
   public void testDynamicAllocationScaleUpAllowedWhenCooldownElapsed()
