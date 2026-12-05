@@ -42,7 +42,7 @@ public class DruidSortUnionRule extends RelRule<DruidSortUnionRule.Config>
     this(Config.DEFAULT);
   }
 
-  protected DruidSortUnionRule(final Config config)
+  private DruidSortUnionRule(final Config config)
   {
     super(config);
   }

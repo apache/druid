@@ -77,7 +77,7 @@ import java.util.List;
 @Value.Enclosing
 public class DruidAggregateCaseToFilterRule extends RelRule<DruidAggregateCaseToFilterRule.Config> implements SubstitutionRule
 {
-  private boolean extendedFilteredSumRewrite;
+  private final boolean extendedFilteredSumRewrite;
 
   public DruidAggregateCaseToFilterRule(boolean extendedFilteredSumRewrite)
   {

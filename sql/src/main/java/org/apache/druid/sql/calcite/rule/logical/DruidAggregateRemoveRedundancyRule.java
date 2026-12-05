@@ -70,7 +70,7 @@ public class DruidAggregateRemoveRedundancyRule
     this(Config.DEFAULT);
   }
 
-  protected DruidAggregateRemoveRedundancyRule(final Config config)
+  private DruidAggregateRemoveRedundancyRule(final Config config)
   {
     super(config);
   }

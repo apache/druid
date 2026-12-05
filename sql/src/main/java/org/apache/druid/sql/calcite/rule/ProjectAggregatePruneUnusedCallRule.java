@@ -47,7 +47,7 @@ public class ProjectAggregatePruneUnusedCallRule extends RelRule<ProjectAggregat
     this(Config.DEFAULT);
   }
 
-  protected ProjectAggregatePruneUnusedCallRule(final Config config)
+  private ProjectAggregatePruneUnusedCallRule(final Config config)
   {
     super(config);
   }

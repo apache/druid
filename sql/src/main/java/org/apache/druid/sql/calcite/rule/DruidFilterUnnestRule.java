@@ -38,7 +38,7 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
     this(Config.DEFAULT);
   }
 
-  protected DruidFilterUnnestRule(final Config config)
+  private DruidFilterUnnestRule(final Config config)
   {
     super(config);
   }
@@ -83,7 +83,7 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
       this(ProjectOnUnnestConfig.DEFAULT);
     }
 
-    protected DruidProjectOnUnnestRule(final ProjectOnUnnestConfig config)
+    private DruidProjectOnUnnestRule(final ProjectOnUnnestConfig config)
     {
       super(config);
     }
