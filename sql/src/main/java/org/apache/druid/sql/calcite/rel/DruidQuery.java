@@ -1663,13 +1663,28 @@ public class DruidQuery
       return null;
     }
 
+    final RowSignature scanSignature;
+    final VirtualColumns virtualColumns;
+
     if (outputRowSignature.size() == 0) {
-      // Should never do a scan query without any columns that we're interested in. This is probably a planner bug.
-      this.plannerContext.setPlanningError("Cannot convert to Scan query without any columns.");
-      return null;
+      // Rather than generating a Scan query with an empty column set (which would return *all* columns),
+      // we generate a query that scans a constant virtual column.
+      final String constantColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(
+          DruidExpression.ofLiteral(ColumnType.LONG, DruidExpression.longLiteral(0)),
+          ColumnType.LONG
+      );
+      scanSignature = RowSignature.builder().add(constantColumnName, ColumnType.LONG).build();
+      virtualColumns = VirtualColumns.create(
+          ImmutableList.<VirtualColumn>builder()
+                       .add(computeVirtualColumns(true).getVirtualColumns())
+                       .add(virtualColumnRegistry.getVirtualColumn(constantColumnName))
+                       .build()
+      );
+    } else {
+      scanSignature = outputRowSignature;
+      virtualColumns = computeVirtualColumns(true);
     }
 
-    final VirtualColumns virtualColumns = computeVirtualColumns(true);
     final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
         withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
@@ -1728,7 +1743,7 @@ public class DruidQuery
     }
 
     // Deduplicate column list
-    final Set<String> scanColumns = new LinkedHashSet<>(outputRowSignature.getColumnNames());
+    final Set<String> scanColumns = new LinkedHashSet<>(scanSignature.getColumnNames());
     orderByColumns.forEach(column -> scanColumns.add(column.getColumnName()));
 
     final ImmutableList<String> scanColumnsList = ImmutableList.copyOf(scanColumns);
@@ -1739,7 +1754,7 @@ public class DruidQuery
         computeOutputRowSignature(sourceRowSignature, selectProjection, null, null, null);
     final List<ColumnType> scanColumnTypes = new ArrayList<>(scanColumnsList.size());
     for (final String column : scanColumnsList) {
-      final RowSignature signature = outputRowSignature.contains(column) ? outputRowSignature : sortInputSignature;
+      final RowSignature signature = scanSignature.contains(column) ? scanSignature : sortInputSignature;
       scanColumnTypes.add(signature.getColumnType(column).orElse(ColumnType.STRING));
     }
 

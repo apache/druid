@@ -320,7 +320,11 @@ public class DruidRules
       final RelNode lowerRel = lowerDruidRel.getPartialDruidQuery().leafRel();
       final PartialDruidQuery.Stage lowerStage = lowerDruidRel.getPartialDruidQuery().stage();
 
-      if (stage.canFollow(lowerStage)
+      if (stage == PartialDruidQuery.Stage.WINDOW && lowerStage == PartialDruidQuery.Stage.SCAN) {
+        // Consider a subquery, because the window operation may not be able to be fused onto a table
+        // or other processable datasource.
+        return true;
+      } else if (stage.canFollow(lowerStage)
           || (stage == PartialDruidQuery.Stage.WHERE_FILTER
               && PartialDruidQuery.Stage.HAVING_FILTER.canFollow(lowerStage))
           || (stage == PartialDruidQuery.Stage.SELECT_PROJECT
