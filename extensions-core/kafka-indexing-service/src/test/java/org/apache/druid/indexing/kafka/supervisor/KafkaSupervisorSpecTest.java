@@ -478,6 +478,13 @@ public class KafkaSupervisorSpecTest
   }
 
   @Test
+  public void testGetSource()
+  {
+    Assertions.assertEquals("metrics", getSpec("metrics", null).getSource());
+    Assertions.assertEquals("metrics-.*", getSpec(null, "metrics-.*").getSource());
+  }
+
+  @Test
   public void test_validateSpecUpdateTo()
   {
     KafkaSupervisorSpec sourceSpec = getSpec("metrics", null);
