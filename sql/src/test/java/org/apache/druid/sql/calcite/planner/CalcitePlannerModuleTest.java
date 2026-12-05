@@ -123,7 +123,7 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
     aggregators = ImmutableSet.of();
     operatorConversions = ImmutableSet.of();
     target = new CalcitePlannerModule();
-    customRule = ImmutableCalcitePlannerModuleTest.CustomRuleConfig.builder().build().toRule();
+    customRule = CustomRuleConfig.DEFAULT.toRule();
     injector = Guice.createInjector(
         new JacksonModule(),
         new PolicyModule(),
