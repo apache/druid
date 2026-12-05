@@ -44,6 +44,7 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.filter.Filters;
 import org.apache.druid.timeline.SegmentId;
+import org.apache.druid.utils.CollectionUtils;
 import org.joda.time.Interval;
 
 import javax.annotation.Nonnull;
@@ -63,6 +64,9 @@ import java.util.Set;
  * <p>The pipeline is built once at construction: a {@link SettableRowCursorFactory} is wrapped by the
  * scan query's {@link SegmentMapFunction} (e.g., unnest, filter). For each input row, the row is set
  * on the factory and the cursor is {@link Cursor#reset reset} — no per-row segment or cursor allocation.
+ * Column selectors and the resolved output schema are also reused while the input field names stay the
+ * same. Selectors read the cursor's current row, and the row id advances on every {@code set}, so a
+ * reused expression selector still evaluates the new row. A schema change rebuilds both.
  *
  * <p>When the scan query produces zero output rows (e.g., null/missing arrays, or filter rejection),
  * the input row is dropped. This matches native Druid UNNEST / CROSS JOIN semantics where
@@ -76,9 +80,19 @@ public class ScanTransformer implements BaseTransformer
   // Field names that must never be promoted to a dimension, regardless of whether they show up in this
   // scan query's result columns. See resolveDimensionColumns() for why this can't be derived locally.
   private final Set<String> dimensionExclusions;
+  // Virtual-column and unnest output names. These come from the query, not the input row.
+  private final List<String> queryDerivedColumns;
+  private final long scanRowsOffset;
+  private final long scanRowsLimit;
   private final SettableRowCursorFactory baseCursorFactory;
   private final CursorHolder cursorHolder;
   private Cursor cursor;
+  // Schema and selectors from the previous input row. Reused until field names change.
+  private List<String> cachedDimensions;
+  private Set<String> cachedEventFields;
+  private List<String> cachedColumns;
+  private List<String> cachedDimensionColumns;
+  private ColumnValueSelector<?>[] cachedSelectors;
 
   ScanTransformer(final ScanQuery scanQuery, final Set<String> dimensionExclusions)
   {
@@ -86,6 +100,9 @@ public class ScanTransformer implements BaseTransformer
         Map.of(QueryContexts.TIMEOUT_KEY, 0)
     );
     this.dimensionExclusions = dimensionExclusions;
+    this.queryDerivedColumns = queryDerivedColumnNames(query);
+    this.scanRowsOffset = query.getScanRowsOffset();
+    this.scanRowsLimit = query.getScanRowsLimit();
 
     final RowSignature broadSignature = RowSignature.builder()
                                                      .add(ColumnHolder.TIME_COLUMN_NAME, ColumnType.LONG)
@@ -176,41 +193,29 @@ public class ScanTransformer implements BaseTransformer
       return List.of();
     }
 
-    final Set<String> nonDimensionEventFields = resolveNonDimensionEventFields(inputRow);
-    final List<String> columns = resolveColumnsForRow(inputRow, nonDimensionEventFields);
-    final List<String> dimensionColumns = resolveDimensionColumns(inputRow, columns, nonDimensionEventFields);
-    final ColumnSelectorFactory selectorFactory = cursor.getColumnSelectorFactory();
-
-    // Selectors are lazy views over the cursor's current position — create them once per column
-    // here, then re-read via getObject() as the cursor advances, rather than reallocating a selector
-    // for every (output-row x column) pair.
-    final ColumnValueSelector<?>[] selectors = new ColumnValueSelector<?>[columns.size()];
-    for (int i = 0; i < columns.size(); i++) {
-      selectors[i] = selectorFactory.makeColumnValueSelector(columns.get(i));
-    }
+    bindSchema(inputRow);
 
     // The query re-executes fresh for each input row (cursor reset above), so this row's own unnested
     // expansion is the query's entire result set for this execution — offset/limit bound that set,
     // the same way they'd bound any other scan query's result set. This is necessarily per input row
     // rather than global across the ingestion job: there is no single ordered stream spanning rows
     // (let alone across the parallel/rolling readers of a real ingestion job) for them to paginate.
-    final long offset = query.getScanRowsOffset();
-    final long limit = query.getScanRowsLimit();
     long skipped = 0;
     long emitted = 0;
 
     final List<InputRow> result = new ArrayList<>();
-    while (!cursor.isDone() && emitted < limit) {
-      if (skipped < offset) {
+    final int columnCount = cachedColumns.size();
+    while (!cursor.isDone() && emitted < scanRowsLimit) {
+      if (skipped < scanRowsOffset) {
         skipped++;
         cursor.advance();
         continue;
       }
-      final Map<String, Object> event = new LinkedHashMap<>();
-      for (int i = 0; i < columns.size(); i++) {
-        event.put(columns.get(i), selectors[i].getObject());
+      final Map<String, Object> event = CollectionUtils.newLinkedHashMapWithExpectedSize(columnCount);
+      for (int i = 0; i < columnCount; i++) {
+        event.put(cachedColumns.get(i), cachedSelectors[i].getObject());
       }
-      result.add(new MapBasedInputRow(inputRow.getTimestampFromEpoch(), dimensionColumns, event));
+      result.add(new MapBasedInputRow(inputRow.getTimestampFromEpoch(), cachedDimensionColumns, event));
       emitted++;
       cursor.advance();
     }
@@ -219,46 +224,110 @@ public class ScanTransformer implements BaseTransformer
   }
 
   /**
-   * Returns the raw fields present on {@code inputRow} that are not in {@link InputRow#getDimensions()}
-   * — e.g. metric inputs that {@code DataSchema} added to dimensionExclusions. These must still be read
-   * into the expanded rows' event maps (for aggregators), but must not be promoted to dimensions.
-   *
-   * <p>Handles both {@link MapBasedInputRow} (JSON/Kafka-style ingestion) and {@link ListBasedInputRow}
-   * (CSV/TSV/delimited ingestion, via {@code DelimitedValueReader}) — both expose their raw field names
-   * via a {@code Map}-shaped view ({@code getEvent()} / {@code asMap()}). Any other {@link InputRow}
-   * implementation has no generic way to enumerate its raw fields; rather than silently dropping metric
-   * values for such rows, this throws so the gap is caught instead of surfacing as null/0 aggregations.
+   * Keeps the output column list, dimension list, and column selectors when this row has the same
+   * field names as the previous one. Selectors are views of the cursor: {@code getObject()} reads
+   * whatever row is current, including later unnest positions of this same input row.
    */
-  private static Set<String> resolveNonDimensionEventFields(final InputRow inputRow)
+  private void bindSchema(final InputRow inputRow)
   {
-    final Set<String> allFields;
-    if (inputRow instanceof MapBasedInputRow) {
-      allFields = ((MapBasedInputRow) inputRow).getEvent().keySet();
-    } else if (inputRow instanceof ListBasedInputRow) {
-      allFields = ((ListBasedInputRow) inputRow).asMap().keySet();
-    } else {
-      throw DruidException.defensive(
-          "ScanTransformer does not support input rows of type[%s]; only MapBasedInputRow and "
-          + "ListBasedInputRow are supported",
-          inputRow.getClass().getName()
-      );
+    final List<String> dimensions = inputRow.getDimensions();
+    if (sameSchema(inputRow, dimensions)) {
+      return;
     }
-    final Set<String> nonDimensionFields = new LinkedHashSet<>(allFields);
-    nonDimensionFields.removeAll(inputRow.getDimensions());
-    return nonDimensionFields;
+
+    final Set<String> eventFields = copyEventFieldNames(inputRow);
+    final Set<String> nonDimensionEventFields = new LinkedHashSet<>(eventFields);
+    nonDimensionEventFields.removeAll(dimensions);
+    final List<String> columns = resolveColumns(dimensions, nonDimensionEventFields);
+    cachedDimensionColumns = resolveDimensionColumns(dimensions, columns, nonDimensionEventFields);
+    final ColumnSelectorFactory selectorFactory = cursor.getColumnSelectorFactory();
+    final ColumnValueSelector<?>[] selectors = new ColumnValueSelector<?>[columns.size()];
+    for (int i = 0; i < columns.size(); i++) {
+      selectors[i] = selectorFactory.makeColumnValueSelector(columns.get(i));
+    }
+    cachedColumns = columns;
+    cachedSelectors = selectors;
+    // Copies, so a later in-place edit of this row's field list cannot change the cache key underneath
+    // a schema that was resolved from the previous contents.
+    cachedDimensions = List.copyOf(dimensions);
+    cachedEventFields = eventFields;
   }
 
-  private List<String> resolveColumnsForRow(final InputRow inputRow, final Set<String> nonDimensionEventFields)
+  private boolean sameSchema(final InputRow inputRow, final List<String> dimensions)
+  {
+    if (cachedColumns == null || !dimensions.equals(cachedDimensions)) {
+      return false;
+    }
+    if (inputRow instanceof MapBasedInputRow) {
+      final Set<String> eventFields = ((MapBasedInputRow) inputRow).getEvent().keySet();
+      return eventFields.size() == cachedEventFields.size() && eventFields.equals(cachedEventFields);
+    } else if (inputRow instanceof ListBasedInputRow) {
+      final List<String> columnNames = ((ListBasedInputRow) inputRow).getColumnNames();
+      if (columnNames.size() != cachedEventFields.size()) {
+        return false;
+      }
+      for (int i = 0; i < columnNames.size(); i++) {
+        if (!cachedEventFields.contains(columnNames.get(i))) {
+          return false;
+        }
+      }
+      return true;
+    } else {
+      throw unsupportedInputRow(inputRow);
+    }
+  }
+
+  /**
+   * Field names present on the raw input row. Metric inputs that {@code DataSchema} put in dimension
+   * exclusions are in this set and not in {@link InputRow#getDimensions()}; they must still be copied
+   * into the output event, but must not be promoted to dimensions.
+   *
+   * <p>Only {@link MapBasedInputRow} (JSON/Kafka) and {@link ListBasedInputRow} (CSV/TSV/delimited) can
+   * enumerate their raw fields. Any other {@link InputRow} throws, rather than silently dropping metrics.
+   */
+  private static Set<String> copyEventFieldNames(final InputRow inputRow)
+  {
+    final Set<String> eventFields = new LinkedHashSet<>();
+    if (inputRow instanceof MapBasedInputRow) {
+      eventFields.addAll(((MapBasedInputRow) inputRow).getEvent().keySet());
+    } else if (inputRow instanceof ListBasedInputRow) {
+      eventFields.addAll(((ListBasedInputRow) inputRow).getColumnNames());
+    } else {
+      throw unsupportedInputRow(inputRow);
+    }
+    return eventFields;
+  }
+
+  private static DruidException unsupportedInputRow(final InputRow inputRow)
+  {
+    return DruidException.defensive(
+        "ScanTransformer does not support input rows of type[%s]; only MapBasedInputRow and "
+        + "ListBasedInputRow are supported",
+        inputRow.getClass().getName()
+    );
+  }
+
+  private List<String> resolveColumns(
+      final List<String> dimensions,
+      final Set<String> nonDimensionEventFields
+  )
   {
     final Set<String> columns = new LinkedHashSet<>();
     columns.add(ColumnHolder.TIME_COLUMN_NAME);
-    columns.addAll(inputRow.getDimensions());
+    columns.addAll(dimensions);
     columns.addAll(nonDimensionEventFields);
-    for (final VirtualColumn vc : query.getVirtualColumns().getVirtualColumns()) {
-      columns.add(vc.getOutputName());
-    }
-    collectOutputColumnNames(query.getDataSource(), columns);
+    columns.addAll(queryDerivedColumns);
     return new ArrayList<>(columns);
+  }
+
+  private static List<String> queryDerivedColumnNames(final ScanQuery query)
+  {
+    final Set<String> names = new LinkedHashSet<>();
+    for (final VirtualColumn virtualColumn : query.getVirtualColumns().getVirtualColumns()) {
+      names.add(virtualColumn.getOutputName());
+    }
+    collectOutputColumnNames(query.getDataSource(), names);
+    return List.copyOf(names);
   }
 
   private static void collectOutputColumnNames(final DataSource dataSource, final Set<String> columns)
@@ -280,12 +349,12 @@ public class ScanTransformer implements BaseTransformer
    * corresponding pre-scan event field to match against {@code nonDimensionEventFields}.
    */
   private List<String> resolveDimensionColumns(
-      final InputRow inputRow,
+      final List<String> dimensions,
       @Nullable final List<String> resultColumns,
       final Set<String> nonDimensionEventFields
   )
   {
-    final LinkedHashSet<String> dims = new LinkedHashSet<>(inputRow.getDimensions());
+    final LinkedHashSet<String> dims = new LinkedHashSet<>(dimensions);
     if (resultColumns != null) {
       for (final String col : resultColumns) {
         if (!ColumnHolder.TIME_COLUMN_NAME.equals(col)

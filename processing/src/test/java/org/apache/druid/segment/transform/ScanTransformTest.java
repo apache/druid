@@ -31,6 +31,7 @@ import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.UnnestDataSource;
+import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.TestHelper;
@@ -710,6 +711,99 @@ public class ScanTransformTest extends InitializedNullHandlingTest
     DruidExceptionMatcher.defensive().expectMessageContains(
         "ScanTransformer does not support input rows of type"
     ).assertThrowsAndMatches(() -> transformer.transformToList(input));
+  }
+
+  @Test
+  public void testReusedVirtualColumnSelectorEvaluatesEachRow()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(new TableDataSource("__input__"))
+                                   .virtualColumns(new ExpressionVirtualColumn(
+                                       "upper_user",
+                                       "upper(\"user\")",
+                                       ColumnType.STRING,
+                                       TestExprMacroTable.INSTANCE
+                                   ))
+                                   .eternityInterval()
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                                   .build();
+    final BaseTransformer transformer = new ScanTransformSpec(query).toTransformer();
+
+    final InputRow first = transformer.transformToList(makeRow("user", "alice")).get(0);
+    final InputRow second = transformer.transformToList(makeRow("user", "bob")).get(0);
+
+    Assertions.assertEquals("ALICE", first.getRaw("upper_user"));
+    Assertions.assertEquals("BOB", second.getRaw("upper_user"));
+    Assertions.assertEquals("alice", first.getRaw("user"));
+    Assertions.assertEquals("bob", second.getRaw("user"));
+  }
+
+  @Test
+  public void testSchemaChangeRebuildsCachedColumns()
+  {
+    final BaseTransformer transformer = new ScanTransformSpec(
+        Druids.newScanQueryBuilder()
+              .dataSource(new TableDataSource("__input__"))
+              .eternityInterval()
+              .columns((List<String>) null)
+              .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+              .build()
+    ).toTransformer();
+
+    final InputRow wide = transformer.transformToList(makeRow("user", "alice", "extra", "1")).get(0);
+    final InputRow narrow = transformer.transformToList(makeRow("user", "bob")).get(0);
+    final InputRow wideAgain = transformer.transformToList(makeRow("user", "carol", "extra", "2")).get(0);
+
+    Assertions.assertEquals("1", wide.getRaw("extra"));
+    Assertions.assertEquals("alice", wide.getRaw("user"));
+    Assertions.assertNull(narrow.getRaw("extra"));
+    Assertions.assertFalse(narrow.getDimensions().contains("extra"));
+    Assertions.assertEquals("bob", narrow.getRaw("user"));
+    Assertions.assertEquals("2", wideAgain.getRaw("extra"));
+    Assertions.assertEquals("carol", wideAgain.getRaw("user"));
+  }
+
+  @Test
+  public void testReusedUnnestSelectorFollowsEachInputRow()
+  {
+    final BaseTransformer transformer = makeTransformer(makeUnnestQuery("tags", "tag"));
+
+    final List<InputRow> first = transformer.transformToList(makeRow("user", "alice", "tags", List.of("a", "b")));
+    final List<InputRow> second = transformer.transformToList(makeRow("user", "bob", "tags", List.of("c")));
+
+    Assertions.assertEquals(List.of("a", "b"), first.stream().map(row -> row.getRaw("tag")).toList());
+    Assertions.assertEquals(List.of("alice", "alice"), first.stream().map(row -> row.getRaw("user")).toList());
+    Assertions.assertEquals(List.of("c"), second.stream().map(row -> row.getRaw("tag")).toList());
+    Assertions.assertEquals("bob", second.get(0).getRaw("user"));
+  }
+
+  @Test
+  public void testReusedSelectorAfterFilteredRow()
+  {
+    final BaseTransformer transformer = new ScanTransformSpec(
+        Druids.newScanQueryBuilder()
+              .dataSource(new TableDataSource("__input__"))
+              .virtualColumns(new ExpressionVirtualColumn(
+                  "upper_user",
+                  "upper(\"user\")",
+                  ColumnType.STRING,
+                  TestExprMacroTable.INSTANCE
+              ))
+              .eternityInterval()
+              .filters(new SelectorDimFilter("user", "bob", null))
+              .columns((List<String>) null)
+              .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+              .build()
+    ).toTransformer();
+
+    Assertions.assertTrue(transformer.transformToList(makeRow("user", "alice")).isEmpty());
+    final InputRow matched = transformer.transformToList(makeRow("user", "bob")).get(0);
+    Assertions.assertEquals("BOB", matched.getRaw("upper_user"));
+    Assertions.assertTrue(transformer.transformToList(makeRow("user", "carol")).isEmpty());
+    final InputRow matchedAgain = transformer.transformToList(makeRow("user", "bob")).get(0);
+    Assertions.assertEquals("BOB", matchedAgain.getRaw("upper_user"));
+    Assertions.assertEquals("bob", matchedAgain.getRaw("user"));
   }
 
   /**
