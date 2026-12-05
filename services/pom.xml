@@ -229,7 +229,7 @@
                  module; maven-model-builder needs them at runtime to parse POMs. -->
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-xml</artifactId>
-            <version>3.1.0</version>
+            <version>3.1.1</version>
             <scope>runtime</scope>
         </dependency>
         <dependency>

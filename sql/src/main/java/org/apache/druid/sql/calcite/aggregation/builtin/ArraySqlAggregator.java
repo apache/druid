@@ -22,6 +22,7 @@ package org.apache.druid.sql.calcite.aggregation.builtin;
 import com.google.common.collect.ImmutableSet;
 import org.apache.calcite.rel.core.AggregateCall;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.SqlAggFunction;
@@ -159,11 +160,9 @@ public class ArraySqlAggregator implements SqlAggregator
     @Override
     public RelDataType inferReturnType(SqlOperatorBinding sqlOperatorBinding)
     {
-      RelDataType type = sqlOperatorBinding.getOperandType(0);
-      return sqlOperatorBinding.getTypeFactory().createArrayType(
-          type,
-          -1
-      );
+      final RelDataType type = sqlOperatorBinding.getOperandType(0);
+      final RelDataTypeFactory typeFactory = sqlOperatorBinding.getTypeFactory();
+      return typeFactory.createTypeWithNullability(typeFactory.createArrayType(type, -1), true);
     }
   }
 
