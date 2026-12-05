@@ -96,7 +96,7 @@ public class OffHeapNamespaceExtractionCacheManager extends NamespaceExtractionC
           catch (Exception e) {
             t.addSuppressed(e);
           }
-          Throwables.propagateIfInstanceOf(t, Error.class);
+          Throwables.throwIfInstanceOf(t, Error.class);
           // Must not throw exceptions in the cleaner thread, possibly run in the JVM.
         }
       }

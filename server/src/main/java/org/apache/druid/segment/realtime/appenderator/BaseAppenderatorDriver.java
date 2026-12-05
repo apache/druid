@@ -720,7 +720,7 @@ public abstract class BaseAppenderatorDriver implements Closeable
                     "Failed publish, not removing segments"
                 );
                 log.warn("Failed to publish segments and corresponding schemas: [%s]", segmentsAndCommitMetadata.getSegmentSchemaMapping());
-                Throwables.propagateIfPossible(e);
+                Throwables.throwIfUnchecked(e);
                 throw new RuntimeException(e);
               }
             },
@@ -736,7 +736,7 @@ public abstract class BaseAppenderatorDriver implements Closeable
             // Publish failed for some reason. Clean them up and then throw an error.
             segmentsAndCommitMetadata.getSegments().forEach(dataSegmentKiller::killQuietly);
           }
-          Throwables.propagateIfPossible(e);
+          Throwables.throwIfUnchecked(e);
           throw new RuntimeException(e);
         }
       }
