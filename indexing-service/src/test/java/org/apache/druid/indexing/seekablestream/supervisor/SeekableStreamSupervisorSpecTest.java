@@ -60,6 +60,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.createIngestionSpec;
+
 public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTestBase
 {
   private static void assertInvalidInputException(DruidException exception, String message)
@@ -71,9 +73,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   }
 
   private final SeekableStreamSupervisorIngestionSpec supervisorIngestionSpec =
-      new SeekableStreamSupervisorIngestionSpec(getDataSchema(), null, null)
-      {
-      };
+      createIngestionSpec(getDataSchema(), null, null);
 
   private SeekableStreamSupervisorIngestionSpec ingestionSchema;
   private DataSchema dataSchema;
@@ -1521,9 +1521,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   )
   {
     final SeekableStreamSupervisorIngestionSpec ingestionSchema =
-        new SeekableStreamSupervisorIngestionSpec(dataSchema, ioConfig, seekableStreamSupervisorTuningConfig)
-        {
-        };
+        createIngestionSpec(dataSchema, ioConfig, seekableStreamSupervisorTuningConfig);
     return buildDefaultSupervisorSpecWithIngestionSchema(id, ingestionSchema);
   }
 

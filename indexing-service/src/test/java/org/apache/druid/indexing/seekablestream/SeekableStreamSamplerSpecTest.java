@@ -65,6 +65,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.createIngestionSpec;
+
 public class SeekableStreamSamplerSpecTest extends EasyMockSupport
 {
   private static final String STREAM = "sampling";
@@ -144,9 +146,7 @@ public class SeekableStreamSamplerSpecTest extends EasyMockSupport
 
     EasyMock.expect(recordSupplier.getPartitionIds(STREAM)).andReturn(ImmutableSet.of(SHARD_ID)).once();
     final SeekableStreamSupervisorIngestionSpec ingestionSpec =
-        new SeekableStreamSupervisorIngestionSpec(dataSchema, supervisorIOConfig, null)
-        {
-        };
+        createIngestionSpec(dataSchema, supervisorIOConfig, null);
     EasyMock.expect(supervisorSpec.getSpec()).andReturn(ingestionSpec).once();
     EasyMock.expect(supervisorSpec.getIoConfig()).andReturn(supervisorIOConfig).once();
     EasyMock.expect(supervisorSpec.getTuningConfig()).andReturn(null).once();

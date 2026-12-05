@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.createIngestionSpec;
+
 public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends SeekableStreamSupervisorTestBase
 {
   private static final int DEFAULT_TASK_COUNT = 10;
@@ -159,9 +161,7 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
     final SeekableStreamSupervisorIngestionSpec ingestionSpec =
-        new SeekableStreamSupervisorIngestionSpec(getDataSchema(DATASOURCE), null, null)
-        {
-        };
+        createIngestionSpec(getDataSchema(DATASOURCE), null, null);
     EasyMock.expect(spec.getSpec()).andReturn(ingestionSpec).anyTimes();
     EasyMock.expect(spec.getIoConfig()).andReturn(ioConfig).anyTimes();
     EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();

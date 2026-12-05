@@ -135,6 +135,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.createIngestionSpec;
+
 public class SeekableStreamSupervisorStateTest extends EasyMockSupport
 {
   private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
@@ -163,9 +165,7 @@ public class SeekableStreamSupervisorStateTest extends EasyMockSupport
   private IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator;
   private SeekableStreamIndexTaskClientFactory taskClientFactory;
   private final SeekableStreamSupervisorIngestionSpec supervisorIngestionSpec =
-      new SeekableStreamSupervisorIngestionSpec(getDataSchema(), null, null)
-      {
-      };
+      createIngestionSpec(getDataSchema(), null, null);
 
   private SeekableStreamSupervisorSpec spec;
   private SeekableStreamIndexTaskClient indexTaskClient;
