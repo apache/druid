@@ -134,20 +134,38 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
    * Retained for compatibility with the top-level {@code dataSchema} JSON property.
    *
    * @deprecated Use {@code getSpec().getDataSchema()} instead.
+   * Deprecated since Druid 0.17.0 and will be removed in a future release.
+   * Removal was announced in Druid 40.0.0.
    */
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public DataSchema getDataSchema()
   {
     return ingestionSchema.getDataSchema();
   }
 
+  /**
+   * Retained for compatibility with the top-level {@code tuningConfig} JSON property.
+   *
+   * @deprecated Use {@code getSpec().getTuningConfig()} instead.
+   * Deprecated since Druid 0.17.0 and will be removed in a future release.
+   * Removal was announced in Druid 40.0.0.
+   */
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public SeekableStreamSupervisorTuningConfig getTuningConfig()
   {
     return ingestionSchema.getTuningConfig();
   }
 
+  /**
+   * Retained for compatibility with the top-level {@code ioConfig} JSON property.
+   *
+   * @deprecated Use {@code getSpec().getIOConfig()} instead.
+   * Deprecated since Druid 0.17.0 and will be removed in a future release.
+   * Removal was announced in Druid 40.0.0.
+   */
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
   public SeekableStreamSupervisorIOConfig getIoConfig()
   {
