@@ -362,10 +362,6 @@ public class DruidAggregateCaseToFilterRule extends RelRule<DruidAggregateCaseTo
   @Value.Immutable
   public interface Config extends RelRule.Config
   {
-    Config DEFAULT = ImmutableDruidAggregateCaseToFilterRule.Config.builder()
-        .extendedFilteredSumRewrite(false)
-        .build();
-
     boolean extendedFilteredSumRewrite();
 
     @Override
