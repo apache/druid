@@ -27,12 +27,15 @@ import org.joda.time.DateTime;
 import org.joda.time.Interval;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
+import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Level;
+import org.openjdk.jmh.annotations.Measurement;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
+import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.ArrayList;
@@ -46,6 +49,9 @@ import java.util.concurrent.TimeUnit;
  * {@link DateTimes#ISO_DATE_TIME} formatter.
  */
 @State(Scope.Benchmark)
+@Fork(value = 2)
+@Warmup(iterations = 3, time = 1)
+@Measurement(iterations = 5, time = 1)
 @BenchmarkMode({Mode.AverageTime})
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class SegmentIdParseBenchmark
@@ -62,6 +68,7 @@ public class SegmentIdParseBenchmark
   @Setup(Level.Trial)
   public void setup()
   {
+    System.out.println(DateTimes.class.getProtectionDomain().getCodeSource());
     idsWithExplicitPartition = new ArrayList<>();
     idsWithoutExplicitPartition = new ArrayList<>();
     idsWithUnderscoreInVersion = new ArrayList<>();
@@ -128,22 +135,25 @@ public class SegmentIdParseBenchmark
     }
   }
 
+  private static SegmentId legacyTryParse(final String dataSource, final String segmentId)
+  {
+    final List<SegmentId> parsings = legacyIteratePossibleParsings(dataSource, segmentId);
+    return parsings.isEmpty() ? null : parsings.get(0);
+  }
+
   /**
-   * Frozen copy of {@link SegmentId#iteratePossibleParsingsWithDataSource} as it existed before #20927: identical
-   * in every respect except that it always calls the lenient {@link DateTimes#ISO_DATE_TIME} formatter directly,
-   * never the fast canonical-timestamp path. Kept here only so this benchmark has a stable "before" baseline to
-   * compare against, independent of future changes to the production method.
+   * Copy of the pre-optimization SegmentId#iteratePossibleParsingsWithDataSource, kept unchanged as the baseline.
    */
-  private static SegmentId legacyTryParse(String dataSource, String segmentId)
+  private static List<SegmentId> legacyIteratePossibleParsings(final String dataSource, final String segmentId)
   {
     if (!segmentId.startsWith(dataSource) || segmentId.charAt(dataSource.length()) != DELIMITER) {
-      return null;
+      return Collections.emptyList();
     }
 
     String remaining = segmentId.substring(dataSource.length() + 1);
     List<String> splits = DELIMITER_SPLITTER.splitToList(remaining);
     if (splits.size() < 3) {
-      return null;
+      return Collections.emptyList();
     }
 
     DateTime start;
@@ -153,23 +163,22 @@ public class SegmentIdParseBenchmark
       end = DateTimes.ISO_DATE_TIME.parse(splits.get(1));
     }
     catch (IllegalArgumentException e) {
-      return null;
+      return Collections.emptyList();
     }
     if (start.compareTo(end) >= 0) {
-      return null;
+      return Collections.emptyList();
     }
-
+    List<SegmentId> possibleParsings = new ArrayList<>(2);
     String version = DELIMITER_JOINER.join(splits.subList(2, Math.max(splits.size() - 1, 3)));
     String trail = splits.size() > 3 ? splits.get(splits.size() - 1) : null;
-    int partitionNum = 0;
     if (trail != null) {
       Integer possiblePartitionNum = Ints.tryParse(trail);
       if (possiblePartitionNum != null && possiblePartitionNum > 0) {
-        partitionNum = possiblePartitionNum;
-      } else {
-        version = version + '_' + trail;
+        possibleParsings.add(SegmentId.of(dataSource, new Interval(start, end), version, possiblePartitionNum));
       }
+      version = version + '_' + trail;
     }
-    return SegmentId.of(dataSource, new Interval(start, end), version, partitionNum);
+    possibleParsings.add(SegmentId.of(dataSource, new Interval(start, end), version, 0));
+    return possibleParsings;
   }
 }

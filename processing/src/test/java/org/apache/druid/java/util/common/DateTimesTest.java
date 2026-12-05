@@ -170,7 +170,7 @@ public class DateTimesTest
   public void testOfFallbackForNonCanonicalOffset()
   {
     // Not the canonical 'Z' form, so the fast path must decline and the existing lenient parser must handle it.
-    DateTime viaOffset = DateTimes.of("2018-01-30T11:30:00.000+05:30");
+    final DateTime viaOffset = DateTimes.of("2018-01-30T11:30:00.000+05:30");
     Assertions.assertEquals("2018-01-30T06:00:00.000Z", viaOffset.withZone(DateTimes.inferTzFromString("UTC")).toString());
   }
 
@@ -187,5 +187,16 @@ public class DateTimesTest
     // 24 characters with delimiters in the right positions, but non-digit content: the fast path must decline
     // rather than silently parse garbage, and the fallback must throw the same way the old lenient parser did.
     Assertions.assertThrows(IllegalArgumentException.class, () -> DateTimes.of("aaaa-aa-aaTaa:aa:aa.aaaZ"));
+  }
+  @Test
+  public void testTryParseCanonicalUtc()
+  {
+    Assertions.assertEquals(
+        "2015-01-02T03:04:05.006Z",
+        DateTimes.tryParseCanonicalUtc("2015-01-02T03:04:05.006Z").toString()
+    );
+    Assertions.assertNull(DateTimes.tryParseCanonicalUtc("2015-13-02T00:00:00.000Z"));
+    Assertions.assertNull(DateTimes.tryParseCanonicalUtc("2015-01-02"));
+    Assertions.assertNull(DateTimes.tryParseCanonicalUtc(null));
   }
 }

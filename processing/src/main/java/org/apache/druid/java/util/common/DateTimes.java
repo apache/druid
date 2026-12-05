@@ -32,6 +32,7 @@ import org.joda.time.chrono.ISOChronology;
 import org.joda.time.format.DateTimeFormatter;
 import org.joda.time.format.ISODateTimeFormat;
 
+import javax.annotation.Nullable;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
@@ -132,65 +133,73 @@ public final class DateTimes
     return new DateTime(instant, ISOChronology.getInstanceUTC());
   }
 
+  /**
+   * Fast path for the canonical UTC timestamp format Druid writes ("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", exactly 24
+   * characters). Returns null if the input does not match that exact shape or has out-of-range fields, so callers
+   * can fall back to their own, more lenient parsing.
+   */
+  @Nullable
+  public static DateTime tryParseCanonicalUtc(@Nullable final String s)
+  {
+    if (s == null
+        || s.length() != 24
+        || s.charAt(4) != '-'
+        || s.charAt(7) != '-'
+        || s.charAt(10) != 'T'
+        || s.charAt(13) != ':'
+        || s.charAt(16) != ':'
+        || s.charAt(19) != '.'
+        || s.charAt(23) != 'Z') {
+      return null;
+    }
+    final char c0 = s.charAt(0);
+    final char c1 = s.charAt(1);
+    final char c2 = s.charAt(2);
+    final char c3 = s.charAt(3);
+    final char c5 = s.charAt(5);
+    final char c6 = s.charAt(6);
+    final char c8 = s.charAt(8);
+    final char c9 = s.charAt(9);
+    final char c11 = s.charAt(11);
+    final char c12 = s.charAt(12);
+    final char c14 = s.charAt(14);
+    final char c15 = s.charAt(15);
+    final char c17 = s.charAt(17);
+    final char c18 = s.charAt(18);
+    final char c20 = s.charAt(20);
+    final char c21 = s.charAt(21);
+    final char c22 = s.charAt(22);
+    if (c0 < '0' || c0 > '9' || c1 < '0' || c1 > '9' || c2 < '0' || c2 > '9' || c3 < '0' || c3 > '9'
+        || c5 < '0' || c5 > '9' || c6 < '0' || c6 > '9'
+        || c8 < '0' || c8 > '9' || c9 < '0' || c9 > '9'
+        || c11 < '0' || c11 > '9' || c12 < '0' || c12 > '9'
+        || c14 < '0' || c14 > '9' || c15 < '0' || c15 > '9'
+        || c17 < '0' || c17 > '9' || c18 < '0' || c18 > '9'
+        || c20 < '0' || c20 > '9' || c21 < '0' || c21 > '9' || c22 < '0' || c22 > '9') {
+      return null;
+    }
+    try {
+      return new DateTime(
+          (c0 - '0') * 1000 + (c1 - '0') * 100 + (c2 - '0') * 10 + (c3 - '0'),
+          (c5 - '0') * 10 + (c6 - '0'),
+          (c8 - '0') * 10 + (c9 - '0'),
+          (c11 - '0') * 10 + (c12 - '0'),
+          (c14 - '0') * 10 + (c15 - '0'),
+          (c17 - '0') * 10 + (c18 - '0'),
+          (c20 - '0') * 100 + (c21 - '0') * 10 + (c22 - '0'),
+          ISOChronology.getInstanceUTC()
+      );
+    }
+    catch (IllegalArgumentException e) {
+      return null; // out-of-range field such as month 13
+    }
+  }
+
   public static DateTime of(String instant)
   {
-    if (instant != null
-        && instant.length() == 24
-        && instant.charAt(4) == '-'
-        && instant.charAt(7) == '-'
-        && instant.charAt(10) == 'T'
-        && instant.charAt(13) == ':'
-        && instant.charAt(16) == ':'
-        && instant.charAt(19) == '.'
-        && instant.charAt(23) == 'Z') {
-      final char c0 = instant.charAt(0);
-      final char c1 = instant.charAt(1);
-      final char c2 = instant.charAt(2);
-      final char c3 = instant.charAt(3);
-      final char c5 = instant.charAt(5);
-      final char c6 = instant.charAt(6);
-      final char c8 = instant.charAt(8);
-      final char c9 = instant.charAt(9);
-      final char c11 = instant.charAt(11);
-      final char c12 = instant.charAt(12);
-      final char c14 = instant.charAt(14);
-      final char c15 = instant.charAt(15);
-      final char c17 = instant.charAt(17);
-      final char c18 = instant.charAt(18);
-      final char c20 = instant.charAt(20);
-      final char c21 = instant.charAt(21);
-      final char c22 = instant.charAt(22);
-      if (c0 >= '0' && c0 <= '9'
-          && c1 >= '0' && c1 <= '9'
-          && c2 >= '0' && c2 <= '9'
-          && c3 >= '0' && c3 <= '9'
-          && c5 >= '0' && c5 <= '9'
-          && c6 >= '0' && c6 <= '9'
-          && c8 >= '0' && c8 <= '9'
-          && c9 >= '0' && c9 <= '9'
-          && c11 >= '0' && c11 <= '9'
-          && c12 >= '0' && c12 <= '9'
-          && c14 >= '0' && c14 <= '9'
-          && c15 >= '0' && c15 <= '9'
-          && c17 >= '0' && c17 <= '9'
-          && c18 >= '0' && c18 <= '9'
-          && c20 >= '0' && c20 <= '9'
-          && c21 >= '0' && c21 <= '9'
-          && c22 >= '0' && c22 <= '9') {
-        final int year = (c0 - '0') * 1000 + (c1 - '0') * 100 + (c2 - '0') * 10 + (c3 - '0');
-        final int month = (c5 - '0') * 10 + (c6 - '0');
-        final int day = (c8 - '0') * 10 + (c9 - '0');
-        final int hour = (c11 - '0') * 10 + (c12 - '0');
-        final int minute = (c14 - '0') * 10 + (c15 - '0');
-        final int second = (c17 - '0') * 10 + (c18 - '0');
-        final int millis = (c20 - '0') * 100 + (c21 - '0') * 10 + (c22 - '0');
-        try {
-          return new DateTime(year, month, day, hour, minute, second, millis, ISOChronology.getInstanceUTC());
-        }
-        catch (IllegalArgumentException e) {
-          // Out-of-range field (e.g. month 13): fall through below.
-        }
-      }
+    final DateTime fast = tryParseCanonicalUtc(instant);
+    if (fast != null) {
+      return fast;
     }
 
     try {

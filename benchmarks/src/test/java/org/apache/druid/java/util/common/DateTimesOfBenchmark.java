@@ -45,9 +45,9 @@ import java.util.concurrent.TimeUnit;
  * inputs that must fall back to the original lenient parser, to confirm the fallback is not slower than before.
  */
 @State(Scope.Benchmark)
-@Fork(value = 3)
-@Warmup(iterations = 5, time = 1)
-@Measurement(iterations = 10, time = 1)
+@Fork(value = 2)
+@Warmup(iterations = 3, time = 1)
+@Measurement(iterations = 5, time = 1)
 @BenchmarkMode({Mode.AverageTime})
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class DateTimesOfBenchmark
@@ -59,6 +59,7 @@ public class DateTimesOfBenchmark
   @Setup(Level.Trial)
   public void setup()
   {
+    System.out.println(DateTimes.class.getProtectionDomain().getCodeSource());
     canonicalTimestamps = new ArrayList<>();
     nonCanonicalOffsetTimestamps = new ArrayList<>();
     epochMillisTimestamps = new ArrayList<>();
