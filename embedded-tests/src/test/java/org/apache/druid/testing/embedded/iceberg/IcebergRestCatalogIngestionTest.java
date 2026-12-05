@@ -26,6 +26,7 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.http.SqlTaskStatus;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
+import org.apache.druid.testing.embedded.EmbeddedClusterApis;
 import org.apache.druid.testing.embedded.EmbeddedCoordinator;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
 import org.apache.druid.testing.embedded.EmbeddedHistorical;
@@ -54,6 +55,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -156,6 +158,59 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
   public void testIngestFromIcebergRestCatalogWithArrowReader()
   {
     ingestFromIcebergRestCatalog(dataSource + "_arrow", true);
+  }
+
+  /**
+   * Native batch with the Arrow reader reads column batches through {@code BatchInputSourceReader#readBatches}.
+   */
+  @Test
+  public void testNativeBatchIngestFromIcebergRestCatalogWithArrowReader()
+  {
+    final String targetDataSource = dataSource + "_native_arrow";
+    final String taskId = EmbeddedClusterApis.newTaskId(targetDataSource);
+    final String taskSpec = StringUtils.format(
+        """
+            {
+              "type": "index_parallel",
+              "id": "%s",
+              "spec": {
+                "dataSchema": {
+                  "dataSource": "%s",
+                  "timestampSpec": {"column": "event_time", "format": "iso"},
+                  "dimensionsSpec": {"dimensions": ["name", {"type": "long", "name": "value"}]},
+                  "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false}
+                },
+                "ioConfig": {
+                  "type": "index_parallel",
+                  "inputSource": {
+                    "type": "iceberg",
+                    "tableName": "%s",
+                    "namespace": "%s",
+                    "icebergCatalog": {
+                      "type": "rest",
+                      "catalogUri": "%s",
+                      "catalogProperties": {"io-impl": "org.apache.iceberg.hadoop.HadoopFileIO"}
+                    },
+                    "useArrowReader": true,
+                    "arrowBatchSize": 2
+                  }
+                },
+                "tuningConfig": {"type": "index_parallel"}
+              }
+            }
+            """,
+        taskId,
+        targetDataSource,
+        ICEBERG_TABLE_NAME,
+        ICEBERG_NAMESPACE,
+        icebergCatalog.getCatalogUri()
+    );
+
+    final Map<String, Object> task = EmbeddedClusterApis.deserializeJsonToMap(taskSpec);
+    cluster.callApi().onLeaderOverlord(o -> o.runTask(taskId, task));
+    cluster.callApi().waitForTaskToSucceed(taskId, overlord);
+    cluster.callApi().waitForAllSegmentsToBeAvailable(targetDataSource, coordinator, broker);
+    verifyIngestedRows(targetDataSource);
   }
 
   /**
