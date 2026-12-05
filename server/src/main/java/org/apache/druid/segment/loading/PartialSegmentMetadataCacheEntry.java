@@ -722,8 +722,8 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
         mountFuture.set(null);
         ours.setException(t);
         runOnUnmountHookOnce();
-        Throwables.propagateIfInstanceOf(t, IOException.class);
-        Throwables.propagateIfPossible(t);
+        Throwables.throwIfInstanceOf(t, IOException.class);
+        Throwables.throwIfUnchecked(t);
         throw DruidException.defensive(t, "Failed to mount metadata entry[%s]", id);
       }
       verifyStillReservedOrRollback(mountLocation);
@@ -870,8 +870,8 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
         catch (Throwable cleanupError) {
           t.addSuppressed(cleanupError);
         }
-        Throwables.propagateIfInstanceOf(t, IOException.class);
-        Throwables.propagateIfPossible(t);
+        Throwables.throwIfInstanceOf(t, IOException.class);
+        Throwables.throwIfUnchecked(t);
         throw DruidException.defensive(t, "Failed to restore bundles for partial segment[%s]", segmentId);
       }
     }
