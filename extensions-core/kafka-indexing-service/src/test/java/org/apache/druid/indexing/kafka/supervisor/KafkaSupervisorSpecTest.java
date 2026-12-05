@@ -151,9 +151,9 @@ public class KafkaSupervisorSpecTest
 
     Assertions.assertNotNull(spec);
     Assertions.assertNotNull(spec.getSpec().getDataSchema());
-    Assertions.assertEquals("metrics.*", spec.getIoConfig().getTopicPattern());
-    Assertions.assertNull(spec.getIoConfig().getTopic());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertEquals("metrics.*", spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     String serialized = mapper.writeValueAsString(spec);
     final JsonNode serializedSpec = mapper.readTree(serialized);
@@ -236,10 +236,10 @@ public class KafkaSupervisorSpecTest
     Assertions.assertNotNull(spec);
     Assertions.assertNotNull(spec.getSpec().getDataSchema());
     Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
-    Assertions.assertNotNull(spec.getIoConfig());
-    Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
-    Assertions.assertNull(spec.getIoConfig().getTopicPattern());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getIOConfig());
+    Assertions.assertEquals("metrics", spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     Assertions.assertFalse(spec.isSuspended());
     String serialized = mapper.writeValueAsString(spec);
@@ -325,10 +325,10 @@ public class KafkaSupervisorSpecTest
     Assertions.assertNotNull(spec);
     Assertions.assertNotNull(spec.getSpec().getDataSchema());
     Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
-    Assertions.assertNotNull(spec.getIoConfig());
-    Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
-    Assertions.assertNull(spec.getIoConfig().getTopicPattern());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getIOConfig());
+    Assertions.assertEquals("metrics", spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     Assertions.assertFalse(spec.isSuspended());
     String serialized = mapper.writeValueAsString(spec);
@@ -412,10 +412,10 @@ public class KafkaSupervisorSpecTest
     Assertions.assertNotNull(spec);
     Assertions.assertNotNull(spec.getSpec().getDataSchema());
     Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
-    Assertions.assertNotNull(spec.getIoConfig());
-    Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
-    Assertions.assertNull(spec.getIoConfig().getTopicPattern());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getIOConfig());
+    Assertions.assertEquals("metrics", spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     Assertions.assertFalse(spec.isSuspended());
 
@@ -469,12 +469,12 @@ public class KafkaSupervisorSpecTest
 
     // Mutate taskCount the same way SeekableStreamSupervisor.changeTaskCountInIOConfig does,
     // and verify that the mutation is picked up by serialization.
-    spec.getIoConfig().setTaskCount(50);
+    spec.getSpec().getIOConfig().setTaskCount(50);
     final byte[] payload = mapper.writeValueAsBytes(spec);
     final KafkaSupervisorSpec roundTripped =
         (KafkaSupervisorSpec) mapper.readValue(payload, SupervisorSpec.class);
-    Assertions.assertEquals(50, roundTripped.getIoConfig().getTaskCount());
-    Assertions.assertTrue(roundTripped.getIoConfig().isTaskCountExplicit());
+    Assertions.assertEquals(50, roundTripped.getSpec().getIOConfig().getTaskCount());
+    Assertions.assertTrue(roundTripped.getSpec().getIOConfig().isTaskCountExplicit());
   }
 
   @Test

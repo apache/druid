@@ -919,7 +919,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
       }
     };
 
-    Assertions.assertTrue(Objects.requireNonNull(spec.getIoConfig().getIdleConfig()).isEnabled());
+    Assertions.assertTrue(Objects.requireNonNull(spec.getSpec().getIOConfig().getIdleConfig()).isEnabled());
   }
 
   @Test
@@ -1480,7 +1480,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   )
   {
     newSpec.merge(existingSpec);
-    Assertions.assertEquals(expectedTaskCount, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(expectedTaskCount, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   private TestSeekableStreamSupervisorSpec spec(

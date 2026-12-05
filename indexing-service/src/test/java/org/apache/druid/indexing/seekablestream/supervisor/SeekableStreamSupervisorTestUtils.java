@@ -43,7 +43,7 @@ public final class SeekableStreamSupervisorTestUtils
     };
   }
 
-  /** Records consistent ingestion configuration getters; callers manage replay and reset. */
+  /** Records the nested ingestion spec; callers manage replay and reset. */
   static void expectSupervisorConfig(
       final SeekableStreamSupervisorSpec spec,
       final DataSchema dataSchema,
@@ -54,7 +54,5 @@ public final class SeekableStreamSupervisorTestUtils
     final SeekableStreamSupervisorIngestionSpec ingestionSpec =
         createIngestionSpec(dataSchema, ioConfig, tuningConfig);
     EasyMock.expect(spec.getSpec()).andReturn(ingestionSpec).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(ioConfig).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(tuningConfig).anyTimes();
   }
 }

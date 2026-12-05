@@ -301,23 +301,23 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
   public void merge(@Nullable SupervisorSpec existingSpec)
   {
     // Use this spec's taskCountStart if set.
-    final AutoScalerConfig thisAutoScalerConfig = getIoConfig().getAutoScalerConfig();
+    final AutoScalerConfig thisAutoScalerConfig = getSpec().getIOConfig().getAutoScalerConfig();
     if (thisAutoScalerConfig != null
         && thisAutoScalerConfig.getEnableTaskAutoScaler()
         && thisAutoScalerConfig.getTaskCountStart() != null) {
-      getIoConfig().setTaskCount(thisAutoScalerConfig.getTaskCountStart());
+      getSpec().getIOConfig().setTaskCount(thisAutoScalerConfig.getTaskCountStart());
       return;
     }
 
     // Use this spec's taskCount if set.
-    if (getIoConfig().isTaskCountExplicit()) {
+    if (getSpec().getIOConfig().isTaskCountExplicit()) {
       return;
     }
 
     // Use the existing spec's taskCount. If it isn't there, we'll fall back to this spec's taskCount. Because there's
     // no taskCountStart (and taskCount hasn't been explicitly set) this spec's taskCount will be taskCountMin or 1.
     if (existingSpec instanceof SeekableStreamSupervisorSpec existingSeekableStreamSpec) {
-      getIoConfig().setTaskCount(existingSeekableStreamSpec.getIoConfig().getTaskCount());
+      getSpec().getIOConfig().setTaskCount(existingSeekableStreamSpec.getSpec().getIOConfig().getTaskCount());
     }
   }
 
@@ -334,7 +334,7 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
     // taskCount does not by itself warrant a stop/recreate. Normalize the proposed copy to the running taskCount so
     // that only non-taskCount changes can force a restart; the persisted spec still carries the submitted value.
     if (isAutoScalerEnabled() || proposed.isAutoScalerEnabled()) {
-      proposedCopy.taskCount(getIoConfig().getTaskCount());
+      proposedCopy.taskCount(getSpec().getIOConfig().getTaskCount());
     }
 
     return !proposedCopy.build().equals(this)
@@ -344,7 +344,7 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
 
   private boolean isAutoScalerEnabled()
   {
-    final AutoScalerConfig autoScalerConfig = getIoConfig().getAutoScalerConfig();
+    final AutoScalerConfig autoScalerConfig = getSpec().getIOConfig().getAutoScalerConfig();
     return autoScalerConfig != null && autoScalerConfig.getEnableTaskAutoScaler();
   }
 
@@ -406,8 +406,8 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
     {
       this.id = spec.id;
       this.dataSchema = spec.getSpec().getDataSchema();
-      this.ioConfig = spec.getIoConfig();
-      this.tuningConfig = spec.getTuningConfig();
+      this.ioConfig = spec.getSpec().getIOConfig();
+      this.tuningConfig = spec.getSpec().getTuningConfig();
       this.context = spec.context;
       this.suspended = spec.suspended;
       return self();

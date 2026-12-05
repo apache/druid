@@ -133,7 +133,7 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   public String getSource()
   {
-    return getIoConfig() != null ? getIoConfig().getStream() : null;
+    return getSpec().getIOConfig() != null ? getSpec().getIOConfig().getStream() : null;
   }
 
   @Override
@@ -141,8 +141,8 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   {
     return "KinesisSupervisorSpec{" +
            "dataSchema=" + getSpec().getDataSchema() +
-           ", tuningConfig=" + getTuningConfig() +
-           ", ioConfig=" + getIoConfig() +
+           ", tuningConfig=" + getSpec().getTuningConfig() +
+           ", ioConfig=" + getSpec().getIOConfig() +
            ", suspended=" + isSuspended() +
            ", context=" + getContext() +
            '}';
@@ -225,8 +225,8 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
         getId(),
         getSpec(),
         getSpec().getDataSchema(),
-        getTuningConfig(),
-        getIoConfig(),
+        getSpec().getTuningConfig(),
+        getSpec().getIOConfig(),
         getContext(),
         suspend,
         taskStorage,

@@ -148,8 +148,6 @@ public class SeekableStreamSamplerSpecTest extends EasyMockSupport
     final SeekableStreamSupervisorIngestionSpec ingestionSpec =
         createIngestionSpec(dataSchema, supervisorIOConfig, null);
     EasyMock.expect(supervisorSpec.getSpec()).andReturn(ingestionSpec).once();
-    EasyMock.expect(supervisorSpec.getIoConfig()).andReturn(supervisorIOConfig).once();
-    EasyMock.expect(supervisorSpec.getTuningConfig()).andReturn(null).once();
 
     recordSupplier.assign(ImmutableSet.of(StreamPartition.of(STREAM, SHARD_ID)));
     EasyMock.expectLastCall().once();

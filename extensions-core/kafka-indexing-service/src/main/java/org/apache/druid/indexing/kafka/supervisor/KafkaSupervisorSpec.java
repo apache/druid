@@ -111,7 +111,7 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   public String getSource()
   {
-    return getIoConfig() != null ? getIoConfig().getStream() : null;
+    return getSpec().getIOConfig() != null ? getSpec().getIOConfig().getStream() : null;
   }
 
   @Override
@@ -158,8 +158,8 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
         getId(),
         getSpec(),
         getSpec().getDataSchema(),
-        getTuningConfig(),
-        getIoConfig(),
+        getSpec().getTuningConfig(),
+        getSpec().getIOConfig(),
         getContext(),
         suspend,
         taskStorage,
@@ -263,8 +263,8 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   {
     return "KafkaSupervisorSpec{" +
            "dataSchema=" + getSpec().getDataSchema() +
-           ", tuningConfig=" + getTuningConfig() +
-           ", ioConfig=" + getIoConfig() +
+           ", tuningConfig=" + getSpec().getTuningConfig() +
+           ", ioConfig=" + getSpec().getIOConfig() +
            ", context=" + getContext() +
            ", suspend=" + isSuspended() +
            '}';

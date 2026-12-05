@@ -119,12 +119,12 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   @Override
   protected RecordSupplier<String, Long, ByteEntity> setupRecordSupplier()
   {
-    RabbitStreamIndexTaskTuningConfig taskTuningConfig = spec.getTuningConfig();
+    final RabbitStreamIndexTaskTuningConfig taskTuningConfig = spec.getSpec().getTuningConfig();
 
     return new RabbitStreamRecordSupplier(
-      spec.getIoConfig().getConsumerProperties(),
+      spec.getSpec().getIOConfig().getConsumerProperties(),
       sortingMapper,
-      spec.getIoConfig().getUri(),
+      spec.getSpec().getIOConfig().getUri(),
       taskTuningConfig.getRecordBufferSizeOrDefault(Runtime.getRuntime().maxMemory()),
       taskTuningConfig.getRecordBufferOfferTimeout(),
       taskTuningConfig.getMaxRecordsPerPollOrDefault()      
@@ -134,7 +134,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   @Override
   protected int getTaskGroupIdForPartition(String partitionId)
   {
-    return partitionId.hashCode() % spec.getIoConfig().getTaskCount();
+    return partitionId.hashCode() % spec.getSpec().getIOConfig().getTaskCount();
   }
 
   @Override
@@ -159,7 +159,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
       int numPartitions,
       boolean includeOffsets)
   {
-    RabbitStreamSupervisorIOConfig ioConfig = spec.getIoConfig();
+    final RabbitStreamSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
     Map<String, Long> partitionLag = getRecordLagPerPartitionInLatestSequences(getHighestCurrentOffsets());
     return new RabbitStreamSupervisorReportPayload(
         spec.getId(),
@@ -450,12 +450,12 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   @VisibleForTesting
   public RabbitStreamSupervisorIOConfig getIoConfig()
   {
-    return spec.getIoConfig();
+    return spec.getSpec().getIOConfig();
   }
 
   @VisibleForTesting
   public RabbitStreamSupervisorTuningConfig getTuningConfig()
   {
-    return spec.getTuningConfig();
+    return spec.getSpec().getTuningConfig();
   }
 }

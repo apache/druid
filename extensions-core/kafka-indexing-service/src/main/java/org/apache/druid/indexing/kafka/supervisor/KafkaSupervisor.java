@@ -169,7 +169,7 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
   @Override
   protected int getTaskGroupIdForPartition(KafkaTopicPartition partitionId)
   {
-    final int taskCount = spec.getIoConfig().getTaskCount();
+    final int taskCount = spec.getSpec().getIOConfig().getTaskCount();
     if (partitionId.isMultiTopicPartition()) {
       return Math.abs(31 * partitionId.topic().hashCode() + partitionId.partition()) % taskCount;
     } else {
@@ -245,7 +245,7 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
       boolean includeOffsets
   )
   {
-    KafkaSupervisorIOConfig ioConfig = spec.getIoConfig();
+    final KafkaSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
     OffsetSnapshot<KafkaTopicPartition, Long> offsetSnapshot = offsetSnapshotRef.get();
     Map<KafkaTopicPartition, Long> partitionLag = getRecordLagPerPartitionInLatestSequences(offsetSnapshot);
     return new KafkaSupervisorReportPayload(
@@ -701,13 +701,13 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
   @VisibleForTesting
   public KafkaSupervisorIOConfig getIoConfig()
   {
-    return spec.getIoConfig();
+    return spec.getSpec().getIOConfig();
   }
 
   @VisibleForTesting
   public KafkaSupervisorTuningConfig getTuningConfig()
   {
-    return spec.getTuningConfig();
+    return spec.getSpec().getTuningConfig();
   }
 
   protected boolean isMultiTopic()

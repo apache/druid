@@ -4055,7 +4055,7 @@ public class SeekableStreamSupervisorStateTest extends EasyMockSupport
     protected int getTaskGroupIdForPartition(String partition)
     {
       try {
-        return Integer.parseInt(partition) % spec.getIoConfig().getTaskCount();
+        return Integer.parseInt(partition) % spec.getSpec().getIOConfig().getTaskCount();
       }
       catch (NumberFormatException e) {
         return 0;
@@ -4336,7 +4336,7 @@ public class SeekableStreamSupervisorStateTest extends EasyMockSupport
     @Override
     protected void scheduleReporting(ScheduledExecutorService reportingExec)
     {
-      SeekableStreamSupervisorIOConfig ioConfig = spec.getIoConfig();
+      final SeekableStreamSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
       ScheduledExecutors.scheduleAtFixedRate(
           reportingExec,
           Duration.millis(ioConfig.getStartDelay().getMillis()),

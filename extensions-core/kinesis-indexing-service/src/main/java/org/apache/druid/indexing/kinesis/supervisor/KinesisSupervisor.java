@@ -194,8 +194,8 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
   @Override
   protected RecordSupplier<String, String, KinesisRecordEntity> setupRecordSupplier() throws RuntimeException
   {
-    KinesisSupervisorIOConfig ioConfig = spec.getIoConfig();
-    KinesisIndexTaskTuningConfig taskTuningConfig = spec.getTuningConfig();
+    final KinesisSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
+    final KinesisIndexTaskTuningConfig taskTuningConfig = spec.getSpec().getTuningConfig();
 
     return new KinesisRecordSupplier(
         KinesisRecordSupplier.getAmazonKinesisClient(
@@ -230,7 +230,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
     if (index < 0) {
       return index;
     }
-    return availablePartitions.indexOf(partitionId) % spec.getIoConfig().getTaskCount();
+    return availablePartitions.indexOf(partitionId) % spec.getSpec().getIOConfig().getTaskCount();
   }
 
   @Override
@@ -275,7 +275,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
       boolean includeOffsets
   )
   {
-    KinesisSupervisorIOConfig ioConfig = spec.getIoConfig();
+    final KinesisSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
     Map<String, Long> partitionLag = getTimeLagPerPartition(getHighestCurrentOffsets());
     return new KinesisSupervisorReportPayload(
         spec.getId(),

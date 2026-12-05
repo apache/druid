@@ -1197,9 +1197,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     this.rowIngestionMetersFactory = rowIngestionMetersFactory;
     this.useExclusiveStartingSequence = useExclusiveStartingSequence;
     this.dataSource = spec.getSpec().getDataSchema().getDataSource();
-    this.ioConfig = spec.getIoConfig();
+    this.ioConfig = spec.getSpec().getIOConfig();
     this.autoScalerConfig = ioConfig.getAutoScalerConfig();
-    this.tuningConfig = spec.getTuningConfig();
+    this.tuningConfig = spec.getSpec().getTuningConfig();
     this.taskTuningConfig = this.tuningConfig.convertToTaskTuningConfig();
     this.supervisorId = spec.getId();
     this.exec = Execs.singleThreaded(StringUtils.encodeForFormat(supervisorTag));
@@ -1225,7 +1225,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       log.info("Running Task autoscaler for supervisor[%s] for datasource[%s]", supervisorId, dataSource);
     }
 
-    IdleConfig specIdleConfig = spec.getIoConfig().getIdleConfig();
+    final IdleConfig specIdleConfig = spec.getSpec().getIOConfig().getIdleConfig();
     if (specIdleConfig != null) {
       if (specIdleConfig.getInactiveAfterMillis() != null) {
         idleConfig = specIdleConfig;
@@ -3600,7 +3600,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
     log.debug("Found [%d] partitions for stream[%s]", partitionIdsFromSupplier.size(), ioConfig.getStream());
 
-    final int configuredTaskCount = spec.getIoConfig().getTaskCount();
+    final int configuredTaskCount = spec.getSpec().getIOConfig().getTaskCount();
     if (configuredTaskCount > partitionIdsFromSupplier.size()) {
       log.warn(
           "Configured task count[%s] for supervisor[%s] is greater than the number of partitions[%d].",
@@ -5524,9 +5524,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         (SeekableStreamDataSourceMetadata<PartitionIdType, SequenceOffsetType>) checkpointMetadata;
 
     Preconditions.checkArgument(
-        spec.getIoConfig().getStream().equals(seekableMetadata.getSeekableStreamSequenceNumbers().getStream()),
+        spec.getSpec().getIOConfig().getStream().equals(seekableMetadata.getSeekableStreamSequenceNumbers().getStream()),
         "Supervisor stream [%s] and stream in checkpoint [%s] does not match",
-        spec.getIoConfig().getStream(),
+        spec.getSpec().getIOConfig().getStream(),
         seekableMetadata.getSeekableStreamSequenceNumbers().getStream()
     );
     Preconditions.checkArgument(
@@ -5705,8 +5705,8 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    */
   protected void scheduleReporting(ScheduledExecutorService reportingExec)
   {
-    SeekableStreamSupervisorIOConfig ioConfig = spec.getIoConfig();
-    SeekableStreamSupervisorTuningConfig tuningConfig = spec.getTuningConfig();
+    final SeekableStreamSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
+    final SeekableStreamSupervisorTuningConfig tuningConfig = spec.getSpec().getTuningConfig();
     // Lag is collected with fixed delay instead of fixed rate as lag collection can involve calling external
     // services and with fixed delay, a cooling buffer is guaranteed between successive calls
     ScheduledExecutors.scheduleWithFixedDelay(
@@ -5974,7 +5974,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    */
   protected LagStats aggregatePartitionLags(Map<PartitionIdType, Long> partitionLags)
   {
-    return spec.getIoConfig().getLagAggregator().aggregate(partitionLags);
+    return spec.getSpec().getIOConfig().getLagAggregator().aggregate(partitionLags);
   }
 
   /**
