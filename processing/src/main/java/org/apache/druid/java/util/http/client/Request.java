@@ -26,6 +26,9 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpMethod;
+import org.joda.time.Duration;
+
+import javax.annotation.Nullable;
 
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -56,6 +59,8 @@ public class Request
   );
 
   private ByteBuf content;
+  @Nullable
+  private Duration responseTimeout;
 
   public Request(
       HttpMethod method,
@@ -91,11 +96,25 @@ public class Request
     return content;
   }
 
+  @Nullable
+  public Duration getResponseTimeout()
+  {
+    return responseTimeout;
+  }
+
+  /** Sets a deadline for the entire response, starting after the connection is acquired. */
+  public Request setResponseTimeout(Duration responseTimeout)
+  {
+    this.responseTimeout = responseTimeout;
+    return this;
+  }
+
   public Request copy()
   {
     Request retVal = new Request(method, url);
     retVal.headers.putAll(this.headers);
     retVal.content = content == null ? null : content.copy();
+    retVal.responseTimeout = responseTimeout;
     return retVal;
   }
 

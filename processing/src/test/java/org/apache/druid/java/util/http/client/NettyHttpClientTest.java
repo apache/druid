@@ -21,17 +21,40 @@ package org.apache.druid.java.util.http.client;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
+import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.DefaultHttpContent;
+import io.netty.handler.codec.http.DefaultHttpResponse;
 import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponse;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
+import io.netty.handler.codec.http.LastHttpContent;
+import io.netty.util.ReferenceCountUtil;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
+import org.apache.druid.java.util.http.client.pool.ResourceContainer;
+import org.apache.druid.java.util.http.client.pool.ResourcePool;
+import org.apache.druid.java.util.http.client.response.BytesFullResponseHandler;
+import org.apache.druid.java.util.http.client.response.BytesFullResponseHolder;
 import org.apache.druid.java.util.http.client.response.ClientResponse;
 import org.apache.druid.java.util.http.client.response.HttpResponseHandler;
+import org.apache.druid.java.util.http.client.response.SequenceInputStreamResponseHandler;
+import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.ServerSocket;
@@ -41,13 +64,173 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Tests for {@link NettyHttpClient} exercising real socket I/O.
  */
 public class NettyHttpClientTest
 {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @SuppressWarnings("unchecked")
+  public void testFailedWriteReturnsConnectionOnce(boolean responseStarted) throws Exception
+  {
+    final RuntimeException writeFailure = new RuntimeException("write failed");
+    final AtomicReference<ChannelPromise> pendingWrite = new AtomicReference<>();
+    final EmbeddedChannel channel = new EmbeddedChannel(new ChannelOutboundHandlerAdapter()
+    {
+      @Override
+      public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise)
+      {
+        ReferenceCountUtil.release(msg);
+        if (responseStarted) {
+          pendingWrite.set(promise);
+        } else {
+          promise.setFailure(writeFailure);
+        }
+      }
+    });
+    final ResourcePool<String, ChannelFuture> pool = Mockito.mock(ResourcePool.class);
+    final ResourceContainer<ChannelFuture> connection = Mockito.mock(ResourceContainer.class);
+    Mockito.when(pool.take(Mockito.anyString())).thenReturn(connection);
+    Mockito.when(connection.get()).thenReturn(channel.newSucceededFuture());
+    final NettyHttpClient client = new NettyHttpClient(pool, null, "gzip");
+
+    try {
+      final var response = client.go(
+          new Request(HttpMethod.GET, URI.create("http://localhost/").toURL()),
+          new SequenceInputStreamResponseHandler()
+      );
+      if (responseStarted) {
+        channel.writeInbound(new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
+        final var stream = response.get(1, TimeUnit.SECONDS);
+        pendingWrite.get().setFailure(writeFailure);
+        // The response future already returned the stream, so the reader must receive the error itself.
+        final FutureTask<Integer> read = new FutureTask<>(() -> stream.read());
+        Thread.ofVirtual().start(read);
+        try {
+          final ExecutionException failure = Assertions.assertThrows(
+              ExecutionException.class,
+              () -> read.get(1, TimeUnit.SECONDS)
+          );
+          Assertions.assertInstanceOf(IOException.class, failure.getCause());
+          Assertions.assertSame(writeFailure, failure.getCause().getCause().getCause());
+        }
+        finally {
+          read.cancel(true);
+        }
+      } else {
+        final ExecutionException failure = Assertions.assertThrows(
+            ExecutionException.class,
+            () -> response.get(1, TimeUnit.SECONDS)
+        );
+        Assertions.assertSame(writeFailure, failure.getCause().getCause());
+      }
+      Assertions.assertFalse(channel.isOpen());
+      Mockito.verify(connection).returnResource();
+    }
+    finally {
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testOversizedResponseReturnsConnectionOnce() throws Exception
+  {
+    final EmbeddedChannel channel = new EmbeddedChannel();
+    final ResourcePool<String, ChannelFuture> pool = Mockito.mock(ResourcePool.class);
+    final ResourceContainer<ChannelFuture> connection = Mockito.mock(ResourceContainer.class);
+    Mockito.when(pool.take(Mockito.anyString())).thenReturn(connection);
+    Mockito.when(connection.get()).thenReturn(channel.newSucceededFuture());
+    final NettyHttpClient client = new NettyHttpClient(pool, null, "gzip");
+
+    try {
+      final var response = client.go(
+          new Request(HttpMethod.GET, URI.create("http://localhost/").toURL()),
+          new BytesFullResponseHandler(1)
+      );
+      ReferenceCountUtil.release(channel.readOutbound());
+      channel.writeInbound(new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
+      channel.writeInbound(new DefaultHttpContent(Unpooled.wrappedBuffer(new byte[]{1, 2})));
+
+      final ExecutionException failure = Assertions.assertThrows(
+          ExecutionException.class,
+          () -> response.get(1, TimeUnit.SECONDS)
+      );
+      Assertions.assertInstanceOf(ISE.class, failure.getCause());
+      Assertions.assertFalse(channel.isOpen());
+      Mockito.verify(connection).returnResource();
+    }
+    finally {
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @SuppressWarnings("unchecked")
+  public void testResponseDeadlineClosesStreamingResponse(boolean exceptionCallbackThrows) throws Exception
+  {
+    final EmbeddedChannel channel = new EmbeddedChannel();
+    final ResourcePool<String, ChannelFuture> pool = Mockito.mock(ResourcePool.class);
+    final ResourceContainer<ChannelFuture> connection = Mockito.mock(ResourceContainer.class);
+    Mockito.when(pool.take(Mockito.anyString())).thenReturn(connection);
+    Mockito.when(connection.get()).thenReturn(channel.newSucceededFuture());
+    final NettyHttpClient client = new NettyHttpClient(pool, null, "gzip");
+    final Request request = new Request(HttpMethod.GET, URI.create("http://localhost/").toURL())
+        .setResponseTimeout(Duration.standardSeconds(5));
+    final Duration idleTimeout = Duration.standardSeconds(10);
+    channel.freezeTime();
+
+    try {
+      final var first = client.go(request, new BytesFullResponseHandler(), idleTimeout);
+      ReferenceCountUtil.release(channel.readOutbound());
+      channel.advanceTimeBy(3, TimeUnit.SECONDS);
+      channel.writeInbound(new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
+      channel.writeInbound(LastHttpContent.EMPTY_LAST_CONTENT);
+      Assertions.assertEquals(HttpResponseStatus.OK, first.get(1, TimeUnit.SECONDS).getStatus());
+
+      final var second = client.go(
+          request.copy(),
+          new BytesFullResponseHandler()
+          {
+            @Override
+            public void exceptionCaught(ClientResponse<BytesFullResponseHolder> response, Throwable error)
+            {
+              if (exceptionCallbackThrows) {
+                throw new IllegalStateException("Test response handler failure");
+              }
+            }
+          },
+          idleTimeout
+      );
+      ReferenceCountUtil.release(channel.readOutbound());
+      channel.writeInbound(new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
+      channel.advanceTimeBy(4, TimeUnit.SECONDS);
+      channel.runScheduledPendingTasks();
+      Assertions.assertFalse(second.isDone(), "the completed request's deadline must not close a reused connection");
+      channel.writeInbound(new DefaultHttpContent(Unpooled.wrappedBuffer(new byte[]{1})));
+      channel.advanceTimeBy(1, TimeUnit.SECONDS);
+      channel.runScheduledPendingTasks();
+
+      final ExecutionException failure = Assertions.assertThrows(
+          ExecutionException.class,
+          () -> second.get(1, TimeUnit.SECONDS)
+      );
+      Assertions.assertInstanceOf(TimeoutException.class, failure.getCause());
+      Assertions.assertFalse(channel.isOpen());
+      Mockito.verify(connection, Mockito.times(2)).returnResource();
+    }
+    finally {
+      channel.finishAndReleaseAll();
+    }
+  }
+
   /**
    * A response handler whose {@link #handleResponse} throws, simulating a handler that rejects the response (for
    * example because of an unexpected status code or content type) before any content has been processed.

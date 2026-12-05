@@ -23,6 +23,7 @@ import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.data.input.Committer;
@@ -52,6 +53,7 @@ import org.apache.druid.query.scan.ScanResultValue;
 import org.apache.druid.query.spec.MultipleSpecificSegmentSpec;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.query.timeseries.TimeseriesResultValue;
+import org.apache.druid.segment.IndexSpec;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
 import org.apache.druid.segment.incremental.SimpleRowIngestionMeters;
@@ -96,6 +98,36 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
 
   @RegisterExtension
   public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
+
+  @Test
+  public void testBloomSummaryPublishedOnlyForUniquePush()
+      throws Exception
+  {
+    for (final boolean useUniquePath : List.of(true, false)) {
+      try (final StreamAppenderatorTester tester = new StreamAppenderatorTester.Builder()
+          .maxRowsInMemory(2)
+          .basePersistDirectory(temporaryFolder.newFolder())
+          .indexSpec(IndexSpec.builder()
+                              .withSegmentBloomFilterColumns(List.of("dim"))
+                              .withSegmentBloomFilterBytesPerColumn(256)
+                              .build())
+          .build()) {
+        final Appenderator appenderator = tester.getAppenderator();
+        final Supplier<Committer> committer = committerSupplierFromConcurrentMap(new ConcurrentHashMap<>());
+        appenderator.startJob();
+        appenderator.add(IDENTIFIERS.getFirst(), ir("2000", "foo", 1), committer);
+
+        final DataSegment published = Iterables.getOnlyElement(
+            appenderator.push(appenderator.getSegments(), committer.get(), useUniquePath).get().getSegments()
+        );
+        if (useUniquePath) {
+          Assertions.assertNotNull(published.getBloomFilterFingerprint());
+        } else {
+          Assertions.assertNull(published.getBloomFilterFingerprint());
+        }
+      }
+    }
+  }
 
   @Test
   public void testSimpleIngestion() throws Exception

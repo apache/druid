@@ -63,6 +63,7 @@ import org.apache.druid.java.util.common.guava.MergeIterable;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.nary.TrinaryFn;
+import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.query.BrokerParallelMergeConfig;
 import org.apache.druid.query.BySegmentResultValueClass;
 import org.apache.druid.query.Druids;
@@ -119,9 +120,12 @@ import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
+import org.apache.druid.server.scheduling.HiLoQueryLaningStrategy;
 import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
 import org.apache.druid.server.scheduling.NoQueryLaningStrategy;
+import org.apache.druid.server.scheduling.ThresholdBasedQueryPrioritizationStrategy;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.HashBasedNumberedShardSpec;
@@ -2597,6 +2601,21 @@ public class CachingClusteredClientTest
       final int mergeLimit
   )
   {
+    return makeClient(
+        cachePopulator,
+        cache,
+        mergeLimit,
+        new QueryScheduler(0, ManualQueryPrioritizationStrategy.INSTANCE, NoQueryLaningStrategy.INSTANCE, new ServerConfig())
+    );
+  }
+
+  private CachingClusteredClient makeClient(
+      final CachePopulator cachePopulator,
+      final Cache cache,
+      final int mergeLimit,
+      final QueryScheduler scheduler
+  )
+  {
     return new CachingClusteredClient(
         conglomerateRule.getConglomerate(),
         new TimelineServerView()
@@ -2616,6 +2635,12 @@ public class CachingClusteredClientTest
           public List<ImmutableDruidServer> getDruidServers()
           {
             throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public Map<String, SegmentBloomFilter> getSegmentBloomFilters(DruidServer server, DataSegment replica)
+          {
+            return replica.getBloomFilterFingerprint() == null ? null : serverView.getSegmentBloomFilters(server, replica);
           }
 
           @Override
@@ -2696,12 +2721,7 @@ public class CachingClusteredClientTest
           }
         },
         ForkJoinPool.commonPool(),
-        new QueryScheduler(
-            0,
-            ManualQueryPrioritizationStrategy.INSTANCE,
-            NoQueryLaningStrategy.INSTANCE,
-            new ServerConfig()
-        ),
+        scheduler,
         new NoopServiceEmitter()
     );
   }
@@ -3013,6 +3033,125 @@ public class CachingClusteredClientTest
         Intervals.of("1970-01-01/2011-01-10"),
         makeTimeBoundaryResult(DateTimes.of("1970-01-05T01"), DateTimes.of("1970-01-05T01"), null)
     );
+  }
+
+  @Test
+  public void testBrokerBloomPruningUsesSelectedHistoricalAnnouncement()
+  {
+    final StubServiceEmitter emitter = StubServiceEmitter.createStarted();
+    client = makeClient(
+        new ForegroundCachePopulator(JSON_MAPPER, new CachePopulatorStats(), -1),
+        cache,
+        10,
+        new QueryScheduler(
+            0,
+            new ThresholdBasedQueryPrioritizationStrategy(null, null, 0, null, 1),
+            new HiLoQueryLaningStrategy(50),
+            new ServerConfig(),
+            emitter
+        )
+    );
+    final Interval interval = Intervals.of("2016/2017");
+    final DataSegment segment = DataSegment.builder(SegmentId.of(DATA_SOURCE, interval, "ver", 0))
+                                           .shardSpec(new SingleDimensionShardSpec("deal_id", "deal-01", null, 0, 1))
+                                           .loadSpec(Map.of("type", "local", "path", "/segment-1"))
+                                           .size(1)
+                                           .build();
+    final Map<String, SegmentBloomFilter> filters = Map.of(
+        "deal_id",
+        SegmentBloomFilter.fromValues("deal_id", List.of("other-deal"), 256)
+    );
+    final DataSegment withBloom = segment.toBuilder()
+                                         .bloomFilterFingerprint(SegmentBloomFilter.fingerprint(filters))
+                                         .bloomFilterMaxInValues(Map.of("deal_id", filters.get("deal_id").maxUsefulInValues()))
+                                         .build();
+    EasyMock.expect(serverView.getSegmentBloomFilters(EasyMock.same(servers[0]), EasyMock.same(withBloom)))
+            .andReturn(null)
+            .once()
+            .andReturn(filters)
+            .once();
+    final Capture<QueryPlus<ResultRow>> dispatched = Capture.newInstance();
+    final QueryRunner<ResultRow> serverRunner = EasyMock.createMock(QueryRunner.class);
+    EasyMock.expect(serverRunner.run(EasyMock.capture(dispatched), EasyMock.anyObject())).andReturn(Sequences.empty());
+    EasyMock.expect(serverView.<ResultRow>getQueryRunner(servers[0])).andReturn(serverRunner);
+    EasyMock.replay(serverRunner);
+    EasyMock.replay(serverView);
+    final ServerSelector selector = new ServerSelector(
+        withBloom,
+        new HighestPriorityTierSelectorStrategy(new RandomServerSelectorStrategy()),
+        HistoricalFilter.IDENTITY_FILTER
+    );
+    selector.addServerAndUpdateSegment(new QueryableDruidServer(servers[0], null), withBloom);
+    timeline.add(interval, "ver", new SingleElementPartitionChunk<>(selector));
+    servers[0].addDataSegment(segment);
+
+    final GroupByQuery query = GroupByQuery.builder()
+                                           .setDataSource(DATA_SOURCE)
+                                           .setInterval(new MultipleIntervalSegmentSpec(List.of(interval)))
+                                           .setGranularity(Granularities.ALL)
+                                           .setDimFilter(new InDimFilter("deal_id", List.of("deal-02", "deal-05"), null))
+                                           .setDimensions(List.of(new DefaultDimensionSpec("deal_id", "deal_id")))
+                                           .setAggregatorSpecs(List.of(new CountAggregatorFactory("rows")))
+                                           .build();
+    // The timeline's descriptor carries a summary, but the selected Historical did not certify it.
+    assertServerCount(query, 1);
+    Assertions.assertTrue(servers[0].updateDataSegmentProfile(withBloom, null));
+    final Query<ResultRow> coldQuery = query.withId("cold-bloom");
+    client.getQueryRunnerForIntervals(coldQuery, coldQuery.getIntervals())
+          .run(QueryPlus.wrap(coldQuery), initializeResponseContext())
+          .toList();
+    Assertions.assertEquals(
+        List.of(0),
+        dispatched.getValue().getQuery().context().get(QueryContextParameters.SEGMENT_BLOOM_CACHE_MISSES)
+    );
+    EasyMock.verify(serverRunner);
+    assertServerCount(query, 0);
+    Assertions.assertEquals(
+        List.of(HiLoQueryLaningStrategy.LOW, HiLoQueryLaningStrategy.LOW, HiLoQueryLaningStrategy.LOW),
+        emitter.getMetricEvents("query/priority").stream().map(event -> event.getUserDims().get("lane")).toList()
+    );
+    assertServerCount(
+        new GroupByQuery.Builder(query).setDimFilter(new SelectorDimFilter("deal_id", "deal-02", null)).build(),
+        1
+    );
+    assertServerCount(
+        new GroupByQuery.Builder(query)
+            .setDimFilter(new InDimFilter("ad_document_id", Set.of("doc-01", "doc-02")))
+            .build(),
+        1
+    );
+    final DataSegment tighterLimit = withBloom.toBuilder().bloomFilterMaxInValues(Map.of("deal_id", 1)).build();
+    Assertions.assertTrue(servers[0].updateDataSegmentProfile(tighterLimit, null));
+    assertServerCount(query, 1);
+    final DataSegment withoutLimits = withBloom.toBuilder().bloomFilterMaxInValues(Map.of()).build();
+    Assertions.assertTrue(servers[0].updateDataSegmentProfile(withoutLimits, null));
+    assertServerCount(query, 1);
+    EasyMock.verify(serverView);
+    assertServerCount(new GroupByQuery.Builder(query).setDimensions(List.of()).build(), 1);
+    assertServerCount(query.withOverriddenContext(QueryContextParameters.SEGMENT_BLOOM_PRUNING, false), 1);
+    assertServerCount(query.withOverriddenContext(QueryContextParameters.SECONDARY_PARTITION_PRUNING, false), 1);
+    assertServerCount(query.withOverriddenContext(QueryContextParameters.BY_SEGMENT, true), 1);
+    assertServerCount(query.withOverriddenContext(QueryContextParameters.VECTORIZE, QueryContexts.Vectorize.FORCE), 1);
+
+    // The range shard still excludes these values with Bloom pruning disabled.
+    final GroupByQuery rangeQuery = new GroupByQuery.Builder(query)
+        .setDimFilter(new InDimFilter("deal_id", List.of("deal-00", "deal-001"), null))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.SEGMENT_BLOOM_PRUNING, false))
+        .build();
+    assertServerCount(rangeQuery, 0);
+    assertServerCount(rangeQuery.withOverriddenContext(QueryContextParameters.SECONDARY_PARTITION_PRUNING, false), 1);
+  }
+
+  private void assertServerCount(Query<ResultRow> query, int expected)
+  {
+    final Query<ResultRow> withId = query.withId("broker-bloom");
+    final ResponseContext responseContext = initializeResponseContext();
+    client.getQueryRunnerForIntervals(withId, withId.getIntervals())
+          .run(QueryPlus.wrap(withId), responseContext);
+    final Map<?, ?> remainingResponses = (Map<?, ?>) responseContext.get(
+        ResponseContext.Keys.REMAINING_RESPONSES_FROM_QUERY_SERVERS
+    );
+    Assertions.assertEquals(expected, remainingResponses.get(withId.getId()));
   }
 
   @Test

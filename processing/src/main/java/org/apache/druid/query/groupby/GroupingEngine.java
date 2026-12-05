@@ -51,6 +51,7 @@ import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryCapacityExceededException;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContextBuilder;
+import org.apache.druid.query.QueryContexts.Vectorize;
 import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryProcessingPool;
@@ -58,6 +59,7 @@ import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryWatcher;
 import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.ResultMergeQueryRunner;
+import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.context.QueryContextParameters;
@@ -105,6 +107,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BinaryOperator;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 /**
@@ -117,6 +120,7 @@ public class GroupingEngine
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_FUDGE_TIMESTAMP = "fudgeTimestamp";
+
   /**
    * @deprecated Use {@link QueryContextParameters#GROUP_BY_OUTERMOST} instead.
    */
@@ -497,10 +501,30 @@ public class GroupingEngine
       @Nullable GroupByQueryMetrics groupByQueryMetrics
   )
   {
+    return process(query, cursorFactory, timeBoundaryInspector, bufferPool, groupByQueryMetrics, null);
+  }
+
+  Sequence<ResultRow> process(
+      GroupByQuery query,
+      CursorFactory cursorFactory,
+      @Nullable TimeBoundaryInspector timeBoundaryInspector,
+      NonBlockingPool<ByteBuffer> bufferPool,
+      @Nullable GroupByQueryMetrics groupByQueryMetrics,
+      @Nullable BooleanSupplier skipSegment
+  )
+  {
     validateForProcess(query, cursorFactory);
     final CursorBuildSpec buildSpec = makeCursorBuildSpec(query, groupByQueryMetrics);
     final CursorHolder cursorHolder = cursorFactory.makeCursorHolder(buildSpec);
-    return processWithCursorHolder(query, cursorFactory, cursorHolder, timeBoundaryInspector, bufferPool, buildSpec);
+    return processWithCursorHolder(
+        query,
+        cursorFactory,
+        cursorHolder,
+        timeBoundaryInspector,
+        bufferPool,
+        buildSpec,
+        skipSegment
+    );
   }
 
   /**
@@ -535,7 +559,7 @@ public class GroupingEngine
   {
     validateForProcess(query, cursorFactory);
     final CursorBuildSpec buildSpec = makeCursorBuildSpec(query, groupByQueryMetrics);
-    return processWithCursorHolder(query, cursorFactory, cursorHolder, timeBoundaryInspector, bufferPool, buildSpec);
+    return processWithCursorHolder(query, cursorFactory, cursorHolder, timeBoundaryInspector, bufferPool, buildSpec, null);
   }
 
   private static void validateForProcess(GroupByQuery query, @Nullable CursorFactory cursorFactory)
@@ -558,7 +582,8 @@ public class GroupingEngine
       CursorHolder cursorHolder,
       @Nullable TimeBoundaryInspector timeBoundaryInspector,
       NonBlockingPool<ByteBuffer> bufferPool,
-      CursorBuildSpec buildSpec
+      CursorBuildSpec buildSpec,
+      @Nullable BooleanSupplier skipSegment
   )
   {
     // Register the cursor holder on the closer before any work that could throw, so a single catch path covers
@@ -581,6 +606,10 @@ public class GroupingEngine
 
       if (cursorHolder.isPreAggregated()) {
         query = query.withAggregatorSpecs(Preconditions.checkNotNull(cursorHolder.getAggregatorsForPreAggregated()));
+      }
+      // Keep the normal query and cursor validation, but avoid constructing the filter bitmap and aggregating.
+      if (skipSegment != null && skipSegment.getAsBoolean()) {
+        return Sequences.<ResultRow>empty().withBaggage(closer);
       }
       final ColumnInspector inspector = query.getVirtualColumns().wrapInspector(cursorFactory);
 
@@ -1057,6 +1086,33 @@ public class GroupingEngine
           }
           return summaryRowIterator(query);
         }));
+  }
+
+  public static boolean canPruneSegmentsWithBloom(Query<?> query)
+  {
+    final QueryContext context = query.context();
+    if (!(query instanceof GroupByQuery groupByQuery)
+        || !(query.getDataSource() instanceof TableDataSource)
+        || !context.isSegmentBloomPruningEnabled()
+        || context.getOrDefault(QueryContextParameters.FORCE_PROJECTIONS)
+        || context.get(QueryContextParameters.USE_PROJECTION) != null
+        || context.getVectorize() == Vectorize.FORCE
+        || context.getVectorizeVirtualColumns() == Vectorize.FORCE
+        || summaryRowPreconditions(groupByQuery)) {
+      return false;
+    }
+
+    // Keep segment validation for an invalid timestamp override.
+    final String fudgeTimestamp = context.get(QueryContextParameters.FUDGE_TIMESTAMP);
+    if (fudgeTimestamp != null) {
+      try {
+        Long.parseLong(fudgeTimestamp);
+      }
+      catch (NumberFormatException e) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

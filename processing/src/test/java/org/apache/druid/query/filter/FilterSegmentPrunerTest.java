@@ -31,6 +31,7 @@ import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.segment.virtual.NestedFieldVirtualColumn;
 import org.apache.druid.timeline.ClusterGroupTuples;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentDetail;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.DimensionRangeShardSpec;
@@ -44,6 +45,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -300,11 +302,161 @@ class FilterSegmentPrunerTest
   }
 
   @Test
-  void testEqualsAndHashcode()
+  void testBloomPruningForInAndBooleanFilters()
+  {
+    final Map<String, SegmentBloomFilter> summaries = Map.of(
+        "dim1", SegmentBloomFilter.fromValues("dim1", Set.of("present-a"), 1024),
+        "dim2", SegmentBloomFilter.fromValues("dim2", Set.of("present-b"), 1024)
+    );
+
+    final DimFilter absentA = new TypedInFilter("dim1", ColumnType.STRING, List.of("absent-a", "absent-c"), null, null);
+    final DimFilter absentB = new InDimFilter("dim2", Set.of("absent-b", "absent-c"));
+    final DimFilter presentA = new InDimFilter("dim1", Set.of("present-a", "absent-a"));
+    final FilterSegmentPruner pruner = new FilterSegmentPruner(absentA, null, VirtualColumns.EMPTY);
+
+    Assertions.assertFalse(pruner.canUseBloomSummary(Map.of("dim2", 2)));
+    Assertions.assertTrue(pruner.canUseBloomSummary(Map.of("dim1", 2)));
+    final FilterSegmentPruner and = new FilterSegmentPruner(new AndDimFilter(absentA, absentB), null, null);
+    final FilterSegmentPruner or = new FilterSegmentPruner(new OrDimFilter(absentA, absentB), null, null);
+    Assertions.assertTrue(and.canUseBloomSummary(Map.of("dim1", 2)));
+    Assertions.assertFalse(or.canUseBloomSummary(Map.of("dim1", 2)));
+    Assertions.assertTrue(and.canUseBloomSummary(Map.of("dim1", 2, "dim2", 1)));
+    Assertions.assertFalse(or.canUseBloomSummary(Map.of("dim1", 2, "dim2", 1)));
+    Assertions.assertTrue(or.canUseBloomSummary(Map.of("dim1", 2, "dim2", 2)));
+    Assertions.assertFalse(pruner.includeBloomFilters(summaries), "all requested values are definitely absent");
+    Assertions.assertTrue(new FilterSegmentPruner(presentA, null, VirtualColumns.EMPTY).includeBloomFilters(summaries));
+    Assertions.assertTrue(
+        new FilterSegmentPruner(new EqualityFilter("dim1", ColumnType.STRING, "absent-a", null), null, null)
+            .includeBloomFilters(summaries)
+    );
+    Assertions.assertFalse(
+        new FilterSegmentPruner(
+            new AndDimFilter(absentA, new SelectorDimFilter("other", "value", null)),
+            null,
+            VirtualColumns.EMPTY
+        ).includeBloomFilters(summaries),
+        "one absent AND conjunct is sufficient to prune"
+    );
+    Assertions.assertFalse(
+        new FilterSegmentPruner(new OrDimFilter(absentA, absentB), null, VirtualColumns.EMPTY).includeBloomFilters(summaries),
+        "every OR branch is definitely absent"
+    );
+    Assertions.assertTrue(
+        new FilterSegmentPruner(new OrDimFilter(absentA, presentA), null, VirtualColumns.EMPTY).includeBloomFilters(summaries),
+        "one possibly matching OR branch keeps the segment"
+    );
+  }
+
+  @Test
+  void testBloomPruningFailsOpenForUnsupportedOrMissingSummaries()
+  {
+    final Map<String, SegmentBloomFilter> summaries = Map.of(
+        "dim1",
+        SegmentBloomFilter.fromValues("dim1", Set.of("present"), 1024)
+    );
+
+    final DimFilter absentIn = new InDimFilter("dim1", Set.of("absent"));
+    Assertions.assertTrue(new FilterSegmentPruner(absentIn, null, VirtualColumns.EMPTY).includeBloomFilters(Map.of()));
+    Assertions.assertTrue(
+        new FilterSegmentPruner(new TypedInFilter("dim1", ColumnType.LONG, List.of(1L), null, null), null, null)
+            .includeBloomFilters(summaries),
+        "numeric IN can match a string by coercion and must fail open"
+    );
+    Assertions.assertTrue(
+        new FilterSegmentPruner(absentIn, Collections.emptySet(), VirtualColumns.EMPTY).includeBloomFilters(summaries),
+        "a caller-provided empty filter field set disables Bloom pruning"
+    );
+    final Map<String, SegmentBloomFilter> withVirtualSummary = Map.of(
+        "virtualDim",
+        SegmentBloomFilter.fromValues("virtualDim", Set.of("different"), 1024)
+    );
+    Assertions.assertTrue(
+        new FilterSegmentPruner(
+            new InDimFilter("virtualDim", Set.of("absent")),
+            null,
+            VirtualColumns.create(new ExpressionVirtualColumn(
+                "virtualDim",
+                "concat(dim1, 'x')",
+                ColumnType.STRING,
+                TestExprMacroTable.INSTANCE
+            ))
+        ).includeBloomFilters(withVirtualSummary),
+        "virtual columns fail open even if the index contains a same-named summary"
+    );
+
+    final Map<String, SegmentBloomFilter> malformed = Map.of(
+        "dim1",
+        new SegmentBloomFilter("dim1", 99, 8, 5, new byte[]{0}, null)
+    );
+    Assertions.assertTrue(new FilterSegmentPruner(absentIn, null, VirtualColumns.EMPTY).includeBloomFilters(malformed));
+  }
+
+  @Test
+  void testBloomPruningSkipsLongInListsForDenseSummary()
+  {
+    final SegmentBloomFilter bloom = SegmentBloomFilter.fromValues(
+        "dim1",
+        java.util.stream.IntStream.range(0, 500).mapToObj(i -> "present-" + i).toList(),
+        256
+    );
+    final List<String> absent = java.util.stream.IntStream.range(0, 2000)
+                                                         .mapToObj(i -> "absent-" + i)
+                                                         .filter(value -> !bloom.mightContain(value))
+                                                         .limit(512)
+                                                         .toList();
+    Assertions.assertEquals(512, absent.size());
+    final Map<String, SegmentBloomFilter> summaries = Map.of("dim1", bloom);
+    final Map<String, Integer> limits = Map.of("dim1", bloom.maxUsefulInValues());
+    final FilterSegmentPruner shortList = new FilterSegmentPruner(
+        new InDimFilter("dim1", absent.subList(0, 2), null),
+        null,
+        null
+    );
+    final FilterSegmentPruner longList = new FilterSegmentPruner(new InDimFilter("dim1", absent, null), null, null);
+    final FilterSegmentPruner longTypedList = new FilterSegmentPruner(
+        new TypedInFilter("dim1", ColumnType.STRING, absent, null, null),
+        null,
+        null
+    );
+    Assertions.assertTrue(shortList.canUseBloomSummary(limits));
+    Assertions.assertFalse(shortList.includeBloomFilters(summaries));
+    Assertions.assertFalse(longList.canUseBloomSummary(limits));
+    Assertions.assertTrue(longList.includeBloomFilters(summaries));
+    Assertions.assertFalse(longTypedList.canUseBloomSummary(limits));
+    Assertions.assertTrue(longTypedList.includeBloomFilters(summaries));
+  }
+
+  @Test
+  void testBloomProbeBudgetKeepsRemainingSegments()
+  {
+    final Map<String, SegmentBloomFilter> summaries = Map.of(
+        "dim1",
+        new SegmentBloomFilter.Builder("dim1", 8).build()
+    );
+    final FilterSegmentPruner pruner = new FilterSegmentPruner(
+        new InDimFilter("dim1", java.util.stream.IntStream.range(0, 4000).mapToObj(String::valueOf).toList(), null),
+        null,
+        null
+    );
+    for (int i = 0; i < 1_048; i++) {
+      Assertions.assertFalse(pruner.includeBloomFilters(summaries));
+    }
+    Assertions.assertTrue(pruner.includeBloomFilters(summaries));
+    Assertions.assertTrue(pruner.includeBloomFilters(summaries));
+  }
+
+  @Test
+  void testBloomHashesAreIgnoredByEqualsVerifier()
   {
     EqualsVerifier.forClass(FilterSegmentPruner.class)
                   .usingGetClass()
-                  .withIgnoredFields("rangeCache", "virtualColumnEquivalenceCache")
+                  .withIgnoredFields(
+                      "rangeCache",
+                      "virtualColumnEquivalenceCache",
+                      "bloomValueHashesCache",
+                      "remainingBloomHashWork",
+                      "remainingBloomProbeWork"
+                  )
                   .verify();
   }
 

@@ -677,6 +677,7 @@ public class DataSegmentTest
                    .size(123L)
                    .totalRows(12)
                    .indexingStateFingerprint("fingerprint")
+                   .bloomFilterFingerprint("bloomFingerprint")
                    .build();
 
     // a decorating subclass that uses the copy constructor

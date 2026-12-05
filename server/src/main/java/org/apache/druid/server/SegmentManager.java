@@ -22,6 +22,7 @@ package org.apache.druid.server;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Ordering;
 import com.google.inject.Inject;
+import org.apache.druid.client.DataSegmentAndLoadProfile;
 import org.apache.druid.common.guava.SettableSupplier;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
@@ -31,6 +32,7 @@ import org.apache.druid.query.DataSegmentAndDescriptor;
 import org.apache.druid.query.LeafSegmentsBundle;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TableDataSource;
+import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.RowCountInspector;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentLazyLoadFailCallback;
@@ -43,16 +45,20 @@ import org.apache.druid.segment.loading.AcquireMode;
 import org.apache.druid.segment.loading.AcquireSegmentAction;
 import org.apache.druid.segment.loading.SegmentCacheManager;
 import org.apache.druid.segment.loading.SegmentLoadingException;
+import org.apache.druid.server.coordinator.loading.PartialLoadProfile;
 import org.apache.druid.server.metrics.SegmentRowCountDistribution;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
 import org.apache.druid.utils.CloseableUtils;
 import org.apache.druid.utils.CollectionUtils;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -318,7 +324,7 @@ public class SegmentManager
     // Pass the plain dataSegment (not the potentially-wrapped `loaded`) to loadSegmentInternal: the wrapper is a
     // load-time announcement-path artifact only
     loadSegmentInternal(dataSegment);
-    return loaded;
+    return verifyBloomSummaryForAnnouncement(loaded);
   }
 
 
@@ -347,7 +353,68 @@ public class SegmentManager
     // Pass the plain dataSegment (not the potentially-wrapped `loaded`) to loadSegmentInternal: the wrapper is a
     // load-time announcement-path artifact only
     loadSegmentInternal(dataSegment);
-    return loaded;
+    return verifyBloomSummaryForAnnouncement(loaded);
+  }
+
+  private DataSegment verifyBloomSummaryForAnnouncement(DataSegment segment)
+  {
+    final String fingerprint = segment.getBloomFilterFingerprint();
+    if (fingerprint == null) {
+      return segment;
+    }
+
+    final Map<String, SegmentBloomFilter> filters = readVerifiedBloomFilters(segment.getId(), fingerprint);
+    final Map<String, Integer> limits = filters == null ? Map.of() : new HashMap<>();
+    if (filters != null) {
+      filters.forEach((column, filter) -> {
+        final int maxInValues = filter.maxUsefulInValues();
+        if (maxInValues > 0) {
+          limits.put(column, maxInValues);
+        }
+      });
+      if (limits.equals(segment.getBloomFilterMaxInValues())) {
+        return segment;
+      }
+    }
+    final DataSegment descriptor = segment.toBuilder()
+                                          .bloomFilterFingerprint(filters == null ? null : fingerprint)
+                                          .bloomFilterMaxInValues(limits)
+                                          .build();
+    final PartialLoadProfile profile = DataSegmentAndLoadProfile.profileOf(segment);
+    return profile == null ? descriptor : new DataSegmentAndLoadProfile(descriptor, profile);
+  }
+
+  /**
+   * Reads an optional summary from the actual cached index. Segment IDs alone do not identify the artifact
+   * because a load request can reuse a locally cached index from another path.
+   */
+  @Nullable
+  public Map<String, SegmentBloomFilter> readVerifiedBloomFilters(SegmentId segmentId, String fingerprint)
+  {
+    if (!cacheManager.canLoadSegmentsOnDemand()) {
+      try {
+        final Optional<Segment> cached = cacheManager.acquireCachedSegment(segmentId, AcquireMode.FULL);
+        if (cached.isPresent()) {
+          try (final Segment reference = cached.get()) {
+            return readVerifiedBloomFilters(reference, fingerprint);
+          }
+        }
+      }
+      catch (IOException | RuntimeException e) {
+        log.warn(e, "Could not verify Bloom summaries for segment[%s]", segmentId);
+      }
+    }
+    return null;
+  }
+
+  @Nullable
+  static Map<String, SegmentBloomFilter> readVerifiedBloomFilters(Segment segment, String fingerprint)
+  {
+    final QueryableIndex index = segment.as(QueryableIndex.class);
+    final Map<String, SegmentBloomFilter> filters = index == null ? null : index.getSegmentBloomFilters();
+    return filters != null && !filters.isEmpty() && fingerprint.equals(SegmentBloomFilter.fingerprint(filters))
+           ? filters
+           : null;
   }
 
   private void loadSegmentInternal(

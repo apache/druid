@@ -594,6 +594,11 @@ public class QueryContext
     return getOrDefault(QueryContextParameters.SECONDARY_PARTITION_PRUNING);
   }
 
+  public boolean isSegmentBloomPruningEnabled()
+  {
+    return isSecondaryPartitionPruningEnabled() && getOrDefault(QueryContextParameters.SEGMENT_BLOOM_PRUNING);
+  }
+
   public boolean isOptimizeAggregators()
   {
     return getOrDefault(QueryContextParameters.OPTIMIZE_AGGREGATORS);

@@ -352,6 +352,12 @@ public interface QueryMetrics<QueryType extends Query<?>>
    */
   QueryMetrics<QueryType> reportQueriedSegmentCount(long segmentCount);
 
+  /** Registers the number of distinct segment descriptors excluded by Broker Bloom pruning. */
+  default QueryMetrics<QueryType> reportBloomPrunedSegmentCount(long segmentCount)
+  {
+    return this;
+  }
+
   /**
    * Registers "wait time" metric.
    *

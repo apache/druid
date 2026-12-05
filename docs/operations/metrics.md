@@ -72,6 +72,7 @@ Native queries always have a `queryId`, since Druid generates one if it is not s
 |`query/interrupted/count`|Number of queries interrupted due to cancellation.|This metric is only available if the `QueryCountStatsMonitor` module is included.| |
 |`query/timeout/count`|Number of timed out queries.|This metric is only available if the `QueryCountStatsMonitor` module is included.| |
 |`query/segments/count`|This metric is not enabled by default. Number of segments that will be touched by the query. The Broker makes a plan to distribute the query to realtime tasks and historicals based on a snapshot of segment distribution state. If there are some segments moved after this snapshot is created, certain historicals and realtime tasks can report those segments as missing to the Broker. The Broker will resend the query to the new servers that serve those segments after move. In this case, those segments can be counted more than once in this metric. For Dart queries, the number of segments read by all stages.|<p>Dart: `engine` is `msq-dart`. `type` is the native query's type, or `msq` if planning used no native query.</p>|Varies|
+|`query/segments/bloomPruned`|Number of segments excluded by Bloom pruning. Brokers report exclusions before dispatch and Historicals report skips before segment execution. Emitted when at least one segment was excluded.|Same native query dimensions as `query/segments/count`.|Varies|
 |`query/priority`|Assigned lane and priority, only if Laning strategy is enabled. Refer to [Laning strategies](../configuration/index.md#laning-strategies)|`lane`, `dataSource`, `type`|0|
 |`sqlQuery/time`|Milliseconds taken to complete a SQL query.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`, `statusCode`|< 1s|
 |`sqlQuery/planningTimeMs`|Milliseconds taken to plan a SQL to native query.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
@@ -572,6 +573,9 @@ They cover the connection pools that Druid services use to talk to each other, o
 it: `client` and `escalatedClient` are configured by `druid.broker.http`, `global` and `escalatedGlobal` by
 `druid.global.http`. A remote end that a service has stopped talking to keeps being reported, with zeroes, until the
 service is restarted.
+
+The Broker's `bloomFilterHttpClient` emits totals across remote ends and omits the `server` dimension.
+These totals include events for addresses evicted from the connection pool.
 
 |Metric|Description|Dimensions|Normal value|
 |------|-----------|----------|------------|

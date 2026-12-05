@@ -424,6 +424,7 @@ The following query context parameters apply to GroupBy queries:
 |[`minSpillFileSize`](query-context-reference.md#minspillfilesize)|Can be used to override the value of `druid.query.groupBy.minSpillFileSize` for this query.|`druid.query.groupBy.minSpillFileSize`|
 |[`numParallelCombineThreads`](query-context-reference.md#numparallelcombinethreads)|Overrides the value of `druid.query.groupBy.numParallelCombineThreads`.|`druid.query.groupBy.numParallelCombineThreads`|
 |[`resultAsArray`](query-context-reference.md#resultasarray)|If true, groupBy results are returned as arrays instead of maps.|`false`|
+|[`segmentBloomPruning`](query-context-reference.md#segmentbloompruning)|Use segment Bloom summaries on Brokers and Historicals when `secondaryPartitionPruning` is enabled.|`true`|
 |[`sortByDimsFirst`](query-context-reference.md#sortbydimsfirst)|Sort the results first by dimension values and then by timestamp.|`false`|
 
 <!-- END GENERATED QUERY CONTEXT PARAMETER TABLE -->

@@ -20,9 +20,11 @@
 package org.apache.druid.client;
 
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 
 import javax.annotation.Nullable;
 import java.util.Collection;
+import java.util.Map;
 
 /**
  */
@@ -31,6 +33,13 @@ public interface InventoryView
   @Nullable
   DruidServer getInventoryValue(String serverKey);
   Collection<DruidServer> getInventory();
+
+  @Nullable
+  default Map<String, SegmentBloomFilter> getSegmentBloomFilters(DruidServer server, DataSegment replica)
+  {
+    return null;
+  }
+
   boolean isStarted();
   boolean isSegmentLoadedByServer(String serverKey, DataSegment segment);
 }

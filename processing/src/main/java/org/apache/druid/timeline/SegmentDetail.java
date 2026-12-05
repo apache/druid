@@ -48,7 +48,8 @@ public enum SegmentDetail
   COMPACTION_STATE("lastCompactionState"),
   LOAD_SPEC("loadSpec"),
   ROW_COUNT("totalRows"),
-  INDEXING_STATE_FINGERPRINT("indexingStateFingerprint");
+  INDEXING_STATE_FINGERPRINT("indexingStateFingerprint"),
+  BLOOM_FILTER_FINGERPRINT("bloomFilterFingerprint");
 
   private final String jsonName;
 

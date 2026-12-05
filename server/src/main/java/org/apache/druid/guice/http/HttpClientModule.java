@@ -59,6 +59,8 @@ import java.util.Set;
  */
 public class HttpClientModule implements Module
 {
+  private static final int SINGLE_CONNECTION_CLIENT_MAX_POOL_KEYS = 64;
+
   public static HttpClientModule global()
   {
     return new HttpClientModule("druid.global.http", Global.class, false);
@@ -67,6 +69,18 @@ public class HttpClientModule implements Module
   public static HttpClientModule escalatedGlobal()
   {
     return new HttpClientModule("druid.global.http", EscalatedGlobal.class, false);
+  }
+
+  /** Gives optional Broker requests their own pool while retaining the Broker's TLS and HTTP settings. */
+  public static void bindSingleConnectionEscalatedBrokerClient(
+      Binder binder,
+      Class<? extends Annotation> annotation
+  )
+  {
+    binder.bind(HttpClient.class)
+          .annotatedWith(annotation)
+          .toProvider(new HttpClientProvider(annotation, true, false, true))
+          .in(LazySingleton.class);
   }
 
   private static final Set<Class<? extends Annotation>> ESCALATING_ANNOTATIONS =
@@ -101,16 +115,28 @@ public class HttpClientModule implements Module
     private final Class<? extends Annotation> annotationClazz;
     private final boolean isEscalated;
     private final boolean eagerByDefault;
+    private final boolean singleConnection;
     private Escalator escalator;
     private DruidNode node;
     private HttpClientPoolRegistry poolRegistry;
 
     public HttpClientProvider(Class<? extends Annotation> annotationClazz, boolean isEscalated, boolean eagerByDefault)
     {
-      super(annotationClazz);
+      this(annotationClazz, isEscalated, eagerByDefault, false);
+    }
+
+    private HttpClientProvider(
+        Class<? extends Annotation> annotationClazz,
+        boolean isEscalated,
+        boolean eagerByDefault,
+        boolean singleConnection
+    )
+    {
+      super(singleConnection ? EscalatedClient.class : annotationClazz);
       this.annotationClazz = annotationClazz;
       this.isEscalated = isEscalated;
       this.eagerByDefault = eagerByDefault;
+      this.singleConnection = singleConnection;
     }
 
     @Inject
@@ -128,13 +154,13 @@ public class HttpClientModule implements Module
 
       final HttpClientConfig.Builder builder = HttpClientConfig
           .builder()
-          .withNumConnections(config.getNumConnections())
-          .withEagerInitialization(config.isEagerInitialization(eagerByDefault))
+          .withNumConnections(singleConnection ? 1 : config.getNumConnections())
+          .withEagerInitialization(!singleConnection && config.isEagerInitialization(eagerByDefault))
           .withPoolImplementation(config.getPoolImplementation())
           .withReadTimeout(config.getReadTimeout())
           .withConnectTimeout(config.getConnectTimeout())
           .withByteBufAllocator(resolveAllocator(config.getAllocator()))
-          .withWorkerCount(config.getNumMaxThreads())
+          .withWorkerCount(singleConnection ? 1 : config.getNumMaxThreads())
           .withUnusedConnectionTimeoutDuration(config.getUnusedConnectionTimeout())
           .withCompressionCodec(config.getCompressionCodec());
 
@@ -146,7 +172,8 @@ public class HttpClientModule implements Module
 
       NettyHttpClient client = HttpClientInit.createNettyClient(
           builder.build(),
-          getLifecycleProvider().get()
+          getLifecycleProvider().get(),
+          singleConnection ? SINGLE_CONNECTION_CLIENT_MAX_POOL_KEYS : null
       );
       poolRegistry.register(clientName(), client.getPool());
       HttpClient clientWithUserAgent = new AbstractHttpClient()

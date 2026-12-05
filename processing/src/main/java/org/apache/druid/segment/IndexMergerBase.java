@@ -51,12 +51,14 @@ import org.apache.druid.segment.serde.LongNumericColumnPartSerdeV2;
 import org.apache.druid.segment.serde.NullColumnPartSerde;
 import org.apache.druid.segment.writeout.SegmentWriteOutMedium;
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -67,6 +69,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -250,7 +253,7 @@ public abstract class IndexMergerBase implements IndexMerger
     List<File> tempDirs = new ArrayList<>();
 
     indexSpec = indexSpec.getEffectiveSpec();
-    indexSpecForIntermediatePersists = indexSpecForIntermediatePersists.getEffectiveSpec();
+    indexSpecForIntermediatePersists = indexSpecForIntermediatePersists.withoutSegmentBloomFilters().getEffectiveSpec();
     log.info("Building segment with IndexSpec[%s]", indexSpec);
 
     if (maxColumnsToMerge == IndexMerger.UNLIMITED_MAX_COLUMNS_TO_MERGE) {
@@ -915,20 +918,52 @@ public abstract class IndexMergerBase implements IndexMerger
     return metWriters;
   }
 
-  protected void writeDimValuesAndSetupDimConversion(
+  protected Map<String, SegmentBloomFilter> writeDimValuesAndSetupDimConversion(
       final List<IndexableAdapter> indexes,
       final ProgressIndicator progress,
       final List<String> mergedDimensions,
-      final List<DimensionMergerV9> mergers
+      final List<DimensionMergerV9> mergers,
+      @Nullable final IndexSpec bloomIndexSpec
   ) throws IOException
   {
     final String section = "setup dimension conversions";
     progress.startSection(section);
+    final int bloomBytes = bloomIndexSpec == null ? 0 : bloomIndexSpec.getSegmentBloomFilterBytesPerColumn();
+    Map<String, SegmentBloomFilter> bloomFilters = Map.of();
 
     for (int dimIndex = 0; dimIndex < mergedDimensions.size(); ++dimIndex) {
-      mergers.get(dimIndex).writeMergedValueDictionary(indexes);
+      final String dimension = mergedDimensions.get(dimIndex);
+      final DimensionMergerV9 merger = mergers.get(dimIndex);
+      final boolean summarize = bloomIndexSpec != null && bloomIndexSpec.getSegmentBloomFilterColumns().contains(dimension);
+      if (summarize) {
+        merger.enableSegmentBloomFilter(bloomBytes);
+      }
+      merger.writeMergedValueDictionary(indexes);
+      if (summarize) {
+        final SegmentBloomFilter bloomFilter = merger.getSegmentBloomFilter();
+        if (bloomFilter != null) {
+          if (bloomFilters.isEmpty()) {
+            bloomFilters = new TreeMap<>();
+          }
+          bloomFilters.put(dimension, bloomFilter);
+        }
+      }
     }
     progress.stopSection(section);
+    return bloomFilters;
+  }
+
+  protected void writeSegmentBloomFilters(
+      SegmentFileBuilder fileBuilder,
+      Map<String, SegmentBloomFilter> filters
+  ) throws IOException
+  {
+    if (!filters.isEmpty() && SegmentBloomFilter.maxSerializedSizeBytes(filters) <= SegmentBloomFilter.MAX_SERIALIZED_BYTES) {
+      fileBuilder.add(
+          IndexIO.SEGMENT_BLOOM_FILTER_FILE,
+          ByteBuffer.wrap(mapper.writeValueAsBytes(new SegmentBloomFilter.Summaries(filters)))
+      );
+    }
   }
 
   protected void mergeFormat(

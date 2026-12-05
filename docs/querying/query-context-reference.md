@@ -337,7 +337,7 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 
 | | |
 |---|---|
-|**Description**|Enable secondary partition pruning on the Broker. The Broker will always prune unnecessary segments from the input scan based on a filter on time intervals, but if the data is further partitioned with hash or range partitioning, this option will enable additional pruning based on a filter on secondary partition dimensions.|
+|**Description**|Enable secondary partition pruning. The Broker always prunes segments based on query time intervals. This option also enables pruning based on hash and range partitioning. Eligible queries use available Bloom summaries when this option and `segmentBloomPruning` are both enabled.|
 |**Type**|Boolean|
 |**Default**|`true`|
 |**Query**|JSON, SQL|
@@ -1159,6 +1159,18 @@ The following parameters apply to [GroupBy queries](groupbyquery.md).
 |**Engine**|Native|
 |**Query type**|groupBy|
 |**Since**|0.17.0|
+
+### `segmentBloomPruning`
+
+| | |
+|---|---|
+|**Description**|Use segment Bloom summaries on Brokers and Historicals when `secondaryPartitionPruning` is enabled.|
+|**Type**|Boolean|
+|**Default**|`true`|
+|**Query**|JSON, SQL|
+|**Engine**|Native|
+|**Query type**|groupBy|
+|**Since**|40.0.0|
 
 ### `sortByDimsFirst`
 
