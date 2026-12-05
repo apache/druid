@@ -240,16 +240,18 @@ public class ScanTransformer implements BaseTransformer
     final Set<String> nonDimensionEventFields = new LinkedHashSet<>(eventFields);
     nonDimensionEventFields.removeAll(dimensions);
     final List<String> columns = resolveColumns(dimensions, nonDimensionEventFields);
-    cachedDimensionColumns = resolveDimensionColumns(dimensions, columns, nonDimensionEventFields);
+    final List<String> dimensionColumns = List.copyOf(
+        resolveDimensionColumns(dimensions, columns, nonDimensionEventFields)
+    );
     final ColumnSelectorFactory selectorFactory = cursor.getColumnSelectorFactory();
     final ColumnValueSelector<?>[] selectors = new ColumnValueSelector<?>[columns.size()];
     for (int i = 0; i < columns.size(); i++) {
       selectors[i] = selectorFactory.makeColumnValueSelector(columns.get(i));
     }
+    // Publish after the selectors exist. The dimension list is copied so a row cannot mutate the cache.
+    cachedDimensionColumns = dimensionColumns;
     cachedColumns = columns;
     cachedSelectors = selectors;
-    // Copies, so a later in-place edit of this row's field list cannot change the cache key underneath
-    // a schema that was resolved from the previous contents.
     cachedDimensions = List.copyOf(dimensions);
     cachedEventFields = eventFields;
   }

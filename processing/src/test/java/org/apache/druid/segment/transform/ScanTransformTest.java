@@ -36,14 +36,24 @@ import org.apache.druid.query.UnnestDataSource;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.query.scan.ScanQuery;
+import org.apache.druid.segment.ColumnSelector;
+import org.apache.druid.segment.ColumnSelectorFactory;
+import org.apache.druid.segment.ColumnValueSelector;
+import org.apache.druid.segment.NilColumnValueSelector;
 import org.apache.druid.segment.TestHelper;
+import org.apache.druid.segment.VirtualColumn;
+import org.apache.druid.segment.column.ColumnCapabilities;
+import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
 import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.data.ReadableOffset;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -795,6 +805,62 @@ public class ScanTransformTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testCachedDimensionListIsSharedAndImmutable()
+  {
+    final BaseTransformer transformer = new ScanTransformSpec(
+        Druids.newScanQueryBuilder()
+              .dataSource(new TableDataSource("__input__"))
+              .eternityInterval()
+              .columns((List<String>) null)
+              .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+              .build()
+    ).toTransformer();
+
+    final InputRow first = transformer.transformToList(makeRow("user", "alice")).get(0);
+    final InputRow second = transformer.transformToList(makeRow("user", "bob")).get(0);
+
+    Assertions.assertEquals(List.of("user"), first.getDimensions());
+    Assertions.assertSame(first.getDimensions(), second.getDimensions());
+    Assertions.assertThrows(UnsupportedOperationException.class, () -> first.getDimensions().add("extra"));
+    Assertions.assertEquals(List.of("user"), second.getDimensions());
+
+    final InputRow wide = transformer.transformToList(makeRow("user", "carol", "extra", "1")).get(0);
+    Assertions.assertEquals(List.of("user", "extra"), wide.getDimensions());
+    Assertions.assertNotSame(first.getDimensions(), wide.getDimensions());
+    Assertions.assertThrows(UnsupportedOperationException.class, () -> wide.getDimensions().add("nope"));
+    Assertions.assertEquals(List.of("user"), first.getDimensions());
+  }
+
+  @Test
+  public void testFailedSchemaRebuildLeavesPreviousCache()
+  {
+    final BaseTransformer transformer = new ScanTransformSpec(
+        Druids.newScanQueryBuilder()
+              .dataSource(new TableDataSource("__input__"))
+              .virtualColumns(new SelectorThatFailsOnField())
+              .eternityInterval()
+              .columns((List<String>) null)
+              .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+              .build()
+    ).toTransformer();
+
+    final InputRow first = transformer.transformToList(makeRow("user", "alice")).get(0);
+    Assertions.assertEquals(List.of("user", SelectorThatFailsOnField.OUTPUT_NAME), first.getDimensions());
+
+    final ISE e = Assertions.assertThrows(
+        ISE.class,
+        () -> transformer.transformToList(makeRow("user", "bob", SelectorThatFailsOnField.FAIL_FIELD, true))
+    );
+    Assertions.assertTrue(e.getMessage().contains("selector construction failed"), e.getMessage());
+
+    final InputRow again = transformer.transformToList(makeRow("user", "carol")).get(0);
+    Assertions.assertEquals(List.of("user", SelectorThatFailsOnField.OUTPUT_NAME), again.getDimensions());
+    Assertions.assertFalse(again.getDimensions().contains(SelectorThatFailsOnField.FAIL_FIELD));
+    Assertions.assertEquals("carol", again.getRaw("user"));
+    Assertions.assertSame(first.getDimensions(), again.getDimensions());
+  }
+
+  @Test
   public void testReusedUnnestSelectorFollowsEachInputRow()
   {
     final BaseTransformer transformer = makeTransformer(makeUnnestQuery("tags", "tag"));
@@ -834,6 +900,66 @@ public class ScanTransformTest extends InitializedNullHandlingTest
     final InputRow matchedAgain = transformer.transformToList(makeRow("user", "bob")).get(0);
     Assertions.assertEquals("BOB", matchedAgain.getRaw("upper_user"));
     Assertions.assertEquals("bob", matchedAgain.getRaw("user"));
+  }
+
+  /**
+   * Fails selector construction when {@link #FAIL_FIELD} is set, so a failed rebuild can be checked.
+   */
+  private static final class SelectorThatFailsOnField implements VirtualColumn
+  {
+    static final String OUTPUT_NAME = "marker";
+    static final String FAIL_FIELD = "fail";
+
+    @Override
+    public String getOutputName()
+    {
+      return OUTPUT_NAME;
+    }
+
+    @Override
+    public ColumnValueSelector<?> makeColumnValueSelector(
+        final String columnName,
+        final ColumnSelectorFactory columnSelectorFactory,
+        @Nullable final ColumnSelector columnSelector,
+        @Nullable final ReadableOffset offset
+    )
+    {
+      final Object fail = columnSelectorFactory.makeColumnValueSelector(FAIL_FIELD).getObject();
+      if (Boolean.TRUE.equals(fail)) {
+        throw new ISE("selector construction failed");
+      }
+      return NilColumnValueSelector.instance();
+    }
+
+    @Override
+    public ColumnCapabilities capabilities(final String columnName)
+    {
+      return ColumnCapabilitiesImpl.createDefault();
+    }
+
+    @Override
+    public List<String> requiredColumns()
+    {
+      return List.of(FAIL_FIELD);
+    }
+
+    @Override
+    public byte[] getCacheKey()
+    {
+      return new byte[] {1};
+    }
+
+    @Override
+    public boolean equals(final Object o)
+    {
+      return o instanceof SelectorThatFailsOnField;
+    }
+
+    @Override
+    public int hashCode()
+    {
+      return SelectorThatFailsOnField.class.hashCode();
+    }
   }
 
   /**
