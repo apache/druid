@@ -140,7 +140,7 @@ public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
 
   /** Rule configuration. */
   @Value.Immutable
-  public interface ProjectOnUnnestConfig extends RelRule.Config
+  interface ProjectOnUnnestConfig extends RelRule.Config
   {
     ProjectOnUnnestConfig DEFAULT = ImmutableDruidFilterUnnestRule.ProjectOnUnnestConfig.builder().build();
 
