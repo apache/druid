@@ -150,6 +150,6 @@ public class JvmUtils
    */
   public static long getTotalMemory()
   {
-    return OPERATING_SYSTEM_MX_BEAN.getTotalPhysicalMemorySize();
+    return OPERATING_SYSTEM_MX_BEAN.getTotalMemorySize();
   }
 }
