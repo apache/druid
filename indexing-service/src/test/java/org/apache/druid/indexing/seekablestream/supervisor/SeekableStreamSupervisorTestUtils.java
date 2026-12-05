@@ -20,6 +20,7 @@
 package org.apache.druid.indexing.seekablestream.supervisor;
 
 import org.apache.druid.segment.indexing.DataSchema;
+import org.easymock.EasyMock;
 
 import javax.annotation.Nullable;
 
@@ -40,5 +41,20 @@ public final class SeekableStreamSupervisorTestUtils
     return new SeekableStreamSupervisorIngestionSpec(dataSchema, ioConfig, tuningConfig)
     {
     };
+  }
+
+  /** Records consistent ingestion configuration getters; callers manage replay and reset. */
+  static void expectSupervisorConfig(
+      final SeekableStreamSupervisorSpec spec,
+      final DataSchema dataSchema,
+      @Nullable final SeekableStreamSupervisorIOConfig ioConfig,
+      @Nullable final SeekableStreamSupervisorTuningConfig tuningConfig
+  )
+  {
+    final SeekableStreamSupervisorIngestionSpec ingestionSpec =
+        createIngestionSpec(dataSchema, ioConfig, tuningConfig);
+    EasyMock.expect(spec.getSpec()).andReturn(ingestionSpec).anyTimes();
+    EasyMock.expect(spec.getIoConfig()).andReturn(ioConfig).anyTimes();
+    EasyMock.expect(spec.getTuningConfig()).andReturn(tuningConfig).anyTimes();
   }
 }
