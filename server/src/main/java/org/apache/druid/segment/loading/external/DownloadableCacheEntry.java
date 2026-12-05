@@ -38,7 +38,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
- * CacheEntry implementation that calls a FilePopulator lambda when mounted.
+ * CacheEntry implementation that calls a FilePopulator lambda when mounted. The populator is released once the entry
+ * is mounted, so anything it captures is not kept for the life of the entry.
  */
 class DownloadableCacheEntry implements CacheEntry
 {
@@ -48,7 +49,8 @@ class DownloadableCacheEntry implements CacheEntry
 
   private final StringCacheEntryIdentifier identifier;
   private final long sizeBytes;
-  private final FilePopulator populator;
+  @Nullable
+  private volatile FilePopulator populator;
   private final File locationPath;
 
   private volatile boolean mounted = false;
@@ -123,8 +125,13 @@ class DownloadableCacheEntry implements CacheEntry
         }
       }
 
+      final FilePopulator filePopulator = populator;
+      if (filePopulator == null) {
+        throw DruidException.defensive("Cannot populate file[%s] again, its populator was already released", file);
+      }
+
       try {
-        populator.populate(file);
+        filePopulator.populate(file);
       }
       catch (Throwable e) {
         // Clean up partial file on failure
@@ -146,6 +153,7 @@ class DownloadableCacheEntry implements CacheEntry
 
     this.mountedFile = file;
     this.mounted = true;
+    this.populator = null;
   }
 
   @Override

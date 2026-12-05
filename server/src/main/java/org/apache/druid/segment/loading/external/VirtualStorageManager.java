@@ -50,6 +50,8 @@ public interface VirtualStorageManager
    * <p>If an entry with the same identifier already exists, returns the existing entry
    * without calling the populator.
    *
+   * <p>The populator is not retained once the file is populated.
+   *
    * @param identifier Unique identifier for the cached file
    * @param sizeSupplier  Supplier that provides the number of bytes to reserve
    * @param populator  Lambda that will be called with a File to populate the content
