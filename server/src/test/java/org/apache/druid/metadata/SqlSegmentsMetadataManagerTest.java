@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
+import com.google.common.util.concurrent.Futures;
 import org.apache.druid.client.DataSourcesSnapshot;
 import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.java.util.common.Intervals;
@@ -47,7 +48,12 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -377,6 +383,162 @@ public class SqlSegmentsMetadataManagerTest extends SqlSegmentsMetadataManagerTe
     sqlSegmentsMetadataManager.stopPollingDatabasePeriodically();
     sqlSegmentsMetadataManager.startPollingDatabasePeriodically();
     sqlSegmentsMetadataManager.stopPollingDatabasePeriodically();
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testStopPollingDatabasePeriodicallyFinalizesPendingFirstPollFuture() throws Exception
+  {
+    // Pin the poll executor on a blocker task so the periodic poll scheduled below sits in its
+    // queue and never actually runs. This reproduces "coordinator loses leadership before the
+    // first poll completed" deterministically, without timing.
+    final Field execField = SqlSegmentsMetadataManager.class.getDeclaredField("exec");
+    execField.setAccessible(true);
+    final ScheduledExecutorService exec =
+        (ScheduledExecutorService) execField.get(sqlSegmentsMetadataManager);
+    final CountDownLatch blockerEntered = new CountDownLatch(1);
+    final CountDownLatch releaseBlocker = new CountDownLatch(1);
+    exec.submit(() -> {
+      blockerEntered.countDown();
+      try {
+        releaseBlocker.await();
+      }
+      catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    Assertions.assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+    sqlSegmentsMetadataManager.startPollingDatabasePeriodically();
+    final SqlSegmentsMetadataManager.PeriodicDatabasePoll periodicPoll =
+        (SqlSegmentsMetadataManager.PeriodicDatabasePoll) sqlSegmentsMetadataManager.getLatestDatabasePoll();
+    Assertions.assertNotNull(periodicPoll);
+    Assertions.assertFalse(periodicPoll.firstPollCompletionFuture.isDone());
+
+    // Simulate loss of coordinator leadership before the first poll ever ran.
+    sqlSegmentsMetadataManager.stopPollingDatabasePeriodically();
+
+    // Fix: the future is finalized so threads parked inside useLatestSnapshotIfWithinDelay()
+    // return rather than hanging. Against the current head, the future stays pending and
+    // Futures.getUnchecked would wedge the test. CompletableFuture.get() unwraps a
+    // CancellationException completion cause and rethrows it directly rather than wrapping it
+    // in ExecutionException, so the assertion below matches CancellationException on the fix
+    // path and TimeoutException on the regressed path.
+    Assertions.assertTrue(periodicPoll.firstPollCompletionFuture.isCompletedExceptionally());
+    Assertions.assertThrows(
+        CancellationException.class,
+        () -> periodicPoll.firstPollCompletionFuture.get(1, TimeUnit.SECONDS)
+    );
+
+    Assertions.assertThrows(
+        RuntimeException.class,
+        () -> Futures.getUnchecked(periodicPoll.firstPollCompletionFuture)
+    );
+
+    releaseBlocker.countDown();
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testStopFinalizesPendingFirstPollFutureWhenPollingActive() throws Exception
+  {
+    // stop() invoked directly (lifecycle teardown) while periodic polling is still on. Same
+    // reasoning as the previous test, but through the stop() delegation.
+    final Field execField = SqlSegmentsMetadataManager.class.getDeclaredField("exec");
+    execField.setAccessible(true);
+    final ScheduledExecutorService exec =
+        (ScheduledExecutorService) execField.get(sqlSegmentsMetadataManager);
+    final CountDownLatch blockerEntered = new CountDownLatch(1);
+    final CountDownLatch releaseBlocker = new CountDownLatch(1);
+    exec.submit(() -> {
+      blockerEntered.countDown();
+      try {
+        releaseBlocker.await();
+      }
+      catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    Assertions.assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+    sqlSegmentsMetadataManager.startPollingDatabasePeriodically();
+    final SqlSegmentsMetadataManager.PeriodicDatabasePoll periodicPoll =
+        (SqlSegmentsMetadataManager.PeriodicDatabasePoll) sqlSegmentsMetadataManager.getLatestDatabasePoll();
+    Assertions.assertFalse(periodicPoll.firstPollCompletionFuture.isDone());
+
+    // stop() happens while the executor is still pinned on the blocker. The queued poll task has
+    // never run, and stop() must finalize firstPollCompletionFuture via its stopPolling delegation
+    // before shutdownNow() tears the executor down. The blocker exits on interrupt from
+    // shutdownNow().
+    sqlSegmentsMetadataManager.stop();
+
+    // CompletableFuture.get() unwraps a CancellationException completion cause and rethrows it
+    // directly rather than wrapping in ExecutionException — see
+    // CompletableFuture.reportGet(Object).
+    Assertions.assertTrue(periodicPoll.firstPollCompletionFuture.isCompletedExceptionally());
+    Assertions.assertThrows(
+        CancellationException.class,
+        () -> periodicPoll.firstPollCompletionFuture.get(1, TimeUnit.SECONDS)
+    );
+
+    releaseBlocker.countDown();
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testStopFinalizesFirstPollFutureAfterOnDemandReplacedLatestDatabasePoll() throws Exception
+  {
+    // forceOrWaitOngoingDatabasePoll() can observe a PeriodicDatabasePoll whose
+    // lastPollStartTimestampInNanos is still null, fall through, and replace latestDatabasePoll
+    // with a fresh OnDemandDatabasePoll. If stop() then only consulted latestDatabasePoll, it would
+    // see an OnDemandDatabasePoll and miss the periodic future that a caller already parked on
+    // inside useLatestSnapshotIfWithinDelay() is still waiting on. Here we simulate that race by
+    // swapping latestDatabasePoll with a fresh OnDemandDatabasePoll via reflection while the
+    // periodic task is queued but blocked, then verify stopPolling still finalizes the original
+    // PeriodicDatabasePoll's firstPollCompletionFuture through activePeriodicDatabasePoll.
+    final Field execField = SqlSegmentsMetadataManager.class.getDeclaredField("exec");
+    execField.setAccessible(true);
+    final ScheduledExecutorService exec =
+        (ScheduledExecutorService) execField.get(sqlSegmentsMetadataManager);
+    final CountDownLatch blockerEntered = new CountDownLatch(1);
+    final CountDownLatch releaseBlocker = new CountDownLatch(1);
+    exec.submit(() -> {
+      blockerEntered.countDown();
+      try {
+        releaseBlocker.await();
+      }
+      catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    Assertions.assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+    sqlSegmentsMetadataManager.startPollingDatabasePeriodically();
+    final SqlSegmentsMetadataManager.PeriodicDatabasePoll periodicPoll =
+        (SqlSegmentsMetadataManager.PeriodicDatabasePoll) sqlSegmentsMetadataManager.getLatestDatabasePoll();
+    Assertions.assertNotNull(periodicPoll);
+    Assertions.assertFalse(periodicPoll.firstPollCompletionFuture.isDone());
+
+    // Replace latestDatabasePoll with a brand new OnDemandDatabasePoll — mirroring the
+    // forceOrWaitOngoingDatabasePoll() shortfall where the periodic poll's
+    // lastPollStartTimestampInNanos is still null so the early-return guard does not fire.
+    final Field latestField = SqlSegmentsMetadataManager.class.getDeclaredField("latestDatabasePoll");
+    latestField.setAccessible(true);
+    final Constructor<SqlSegmentsMetadataManager.OnDemandDatabasePoll> onDemandCtor =
+        SqlSegmentsMetadataManager.OnDemandDatabasePoll.class.getDeclaredConstructor();
+    onDemandCtor.setAccessible(true);
+    final SqlSegmentsMetadataManager.OnDemandDatabasePoll onDemandPoll = onDemandCtor.newInstance();
+    latestField.set(sqlSegmentsMetadataManager, onDemandPoll);
+
+    sqlSegmentsMetadataManager.stopPollingDatabasePeriodically();
+
+    Assertions.assertTrue(periodicPoll.firstPollCompletionFuture.isCompletedExceptionally());
+    Assertions.assertThrows(
+        CancellationException.class,
+        () -> periodicPoll.firstPollCompletionFuture.get(1, TimeUnit.SECONDS)
+    );
+
+    releaseBlocker.countDown();
   }
 
   @Test
