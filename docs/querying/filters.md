@@ -434,7 +434,14 @@ The regular expression filter is similar to the selector filter, but using regul
 | `pattern` | String pattern to match - any standard [Java regular expression](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html). | Yes |
 | `extractionFn` | [Extraction function](./dimensionspecs.md#extraction-functions) to apply to `dimension` prior to value matching. See [filtering with extraction functions](#filtering-with-extraction-functions) for details. | No |
 
-Note that it is often more optimal to use a like filter instead of a regex for simple matching of prefixes.
+On string columns, some patterns use the column's indexes instead of matching every distinct value:
+
+- `^abc\z` looks up the single value `abc`. Use `\z` rather than `$`, because `$` also matches before a trailing line break.
+- `^abc` and `^abc.*` read only the values that start with `abc`. Other patterns that start with `^abc` check only those values.
+- `abc` and `.*abc.*` find values that contain `abc` without running the regex.
+- Other patterns that contain required literal text, such as `abc.*def`, run the regex only on values that contain that text.
+
+Other patterns, such as case-insensitive patterns, `MULTILINE` patterns, and patterns with alternation at the top level, match every distinct value.
 
 **Example**: matches values that start with `50.`
 
