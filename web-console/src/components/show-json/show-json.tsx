@@ -17,14 +17,16 @@
  */
 
 import { Button, ButtonGroup, Intent } from '@blueprintjs/core';
+import { unfoldAll } from '@codemirror/language';
+import type { EditorView } from '@codemirror/view';
 import * as JSONBig from 'json-bigint-native';
-import React from 'react';
+import React, { useRef } from 'react';
 
 import { hjson } from '../../editor-languages/hjson';
 import { useQueryManager } from '../../hooks';
 import { Api, AppToaster, UrlBaser } from '../../singletons';
 import { copyToClipboard, downloadFile } from '../../utils';
-import { CodeEditor } from '../code-editor/code-editor';
+import { CodeEditor, collapseAll } from '../code-editor/code-editor';
 import { Loader } from '../loader/loader';
 
 import './show-json.scss';
@@ -49,6 +51,9 @@ export const ShowJson = React.memo(function ShowJson(props: ShowJsonProps) {
   });
 
   const jsonValue = jsonState.data || '';
+  // Folding only changes what is shown: Copy, Download and View raw still use the full text
+  const editorRef = useRef<EditorView | undefined>(undefined);
+  const canFold = !jsonState.loading && !jsonState.error && Boolean(jsonValue);
   return (
     <div className="show-json">
       <div className="top-actions">
@@ -80,6 +85,22 @@ export const ShowJson = React.memo(function ShowJson(props: ShowJsonProps) {
             }}
           />
           <Button
+            text="Collapse all"
+            variant="minimal"
+            disabled={!canFold}
+            onClick={() => {
+              if (editorRef.current) collapseAll(editorRef.current);
+            }}
+          />
+          <Button
+            text="Expand all"
+            variant="minimal"
+            disabled={!canFold}
+            onClick={() => {
+              if (editorRef.current) unfoldAll(editorRef.current);
+            }}
+          />
+          <Button
             text="View raw"
             disabled={!jsonValue}
             variant="minimal"
@@ -92,8 +113,10 @@ export const ShowJson = React.memo(function ShowJson(props: ShowJsonProps) {
           <Loader />
         ) : (
           <CodeEditor
+            ref={editorRef}
             language={hjson()}
             readOnly
+            showFoldGutter
             value={(!jsonState.error ? jsonValue : jsonState.getErrorMessage()) ?? ''}
           />
         )}
