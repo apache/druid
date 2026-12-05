@@ -388,8 +388,9 @@ public class DartSqlEngine implements SqlEngine
       );
 
       for (final GetQueryReportResponse otherReport : otherReports) {
-        // Check for non-null report with non-null content (a 404 response returns GetReportResponse with null fields)
-        if (otherReport != null && otherReport.getQueryInfo() != null) {
+        // Check for non-null report with non-null content (a 404 response returns GetReportResponse with null fields).
+        // Another engine, such as the native engine, may answer for the same query ID, so check the type.
+        if (otherReport != null && otherReport.getQueryInfo() instanceof DartQueryInfo) {
           infoAndReport = new QueryInfoAndReport(
               (DartQueryInfo) otherReport.getQueryInfo(),
               otherReport.getReportMap(),

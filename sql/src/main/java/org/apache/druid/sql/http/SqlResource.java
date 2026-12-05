@@ -21,6 +21,7 @@ package org.apache.druid.sql.http;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.sun.jersey.api.core.HttpContext;
@@ -65,6 +66,7 @@ import javax.ws.rs.core.Response.Status;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -75,6 +77,12 @@ import java.util.stream.Collectors;
 @Path(SqlResource.PATH)
 public class SqlResource
 {
+  /**
+   * Name of the Dart engine, which is the only engine that Brokers predating the {@code engine} parameter can
+   * deserialize.
+   */
+  private static final String DART_ENGINE_NAME = "msq-dart";
+
   public static final String PATH = "/druid/v2/sql/";
   public static final String SQL_QUERY_ID_RESPONSE_HEADER = "X-Druid-SQL-Query-Id";
   public static final String SQL_HEADER_RESPONSE_HEADER = "X-Druid-SQL-Header-Included";
@@ -142,8 +150,13 @@ public class SqlResource
   }
 
   /**
-   * API to list all running queries, for all engines that supports such listings.
+   * API to list all running queries, for all engines that supports such listings. Although this API lives under
+   * {@code /druid/v2/sql/}, it is not limited to SQL queries: the native engine also reports the native queries that
+   * were submitted directly to {@code /druid/v2/}.
    *
+   * @param engine          comma-separated names of the engines to include. If absent, include all engines. Brokers use
+   *                        this to ask their peers for the queries of one engine, so that peers running an older
+   *                        version do not have to understand the query info of every engine.
    * @param selfOnly        if present, return queries running on this server only. If absent, return queries
    *                        running on all servers.
    * @param includeComplete if present, include completed queries in the response. The number of completed queries
@@ -154,6 +167,7 @@ public class SqlResource
   @Path("/queries")
   @Produces(MediaType.APPLICATION_JSON)
   public Response doGetRunningQueries(
+      @QueryParam("engine") final String engine,
       @QueryParam("selfOnly") final String selfOnly,
       @QueryParam("includeComplete") final String includeComplete,
       @Context final HttpServletRequest request
@@ -166,7 +180,7 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = sqlEngineRegistry.getAllEngines();
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine, selfOnly != null);
     final List<QueryInfo> queries = new ArrayList<>();
 
     // Get running queries from all engines that support it.
@@ -188,7 +202,9 @@ public class SqlResource
   /**
    * API to get query reports, for all engines that support such reports.
    *
-   * @param sqlQueryId SQL query ID
+   * @param sqlQueryId SQL query ID, or native query ID for engines that support native queries
+   * @param engine     comma-separated names of the engines to check. If absent, check the Dart engine only, because
+   *                   query IDs are not unique across engines.
    * @param selfOnly   if true, check reports from this server only. If false, check reports on all servers.
    * @param request    http request.
    */
@@ -197,6 +213,7 @@ public class SqlResource
   @Produces(MediaType.APPLICATION_JSON)
   public Response doGetQueryReport(
       @PathParam("sqlQueryId") final String sqlQueryId,
+      @QueryParam("engine") final String engine,
       @QueryParam("selfOnly") final String selfOnly,
       @Context final HttpServletRequest request
   )
@@ -208,7 +225,10 @@ public class SqlResource
         authorizerMapper
     );
 
-    final Collection<SqlEngine> engines = sqlEngineRegistry.getAllEngines();
+    // Query IDs are not unique across engines, so a report is only returned for the Dart engine unless the caller
+    // names the engine. This also keeps the behavior of the endpoint for existing callers, which predate the
+    // "engine" parameter.
+    final Collection<SqlEngine> engines = filterEngines(sqlEngineRegistry.getAllEngines(), engine, true);
 
     // Get task report from the first engine that recognizes the SQL query ID.
     GetQueryReportResponse retVal = null;
@@ -413,4 +433,49 @@ public class SqlResource
         headers
     );
   }
+
+  /**
+   * Returns the engines that a request applies to. If the request names engines, returns those engines. If it does
+   * not, returns all engines, unless {@code dartOnlyByDefault} is set: then returns only the Dart engine.
+   * <p>
+   * The list API sets {@code dartOnlyByDefault} for requests that ask for a local listing without naming an engine,
+   * because Brokers that predate the {@code engine} parameter send such requests and cannot deserialize the query info
+   * of engines they do not know. The report API always sets it, because query IDs are not unique across engines and
+   * the report API predates the {@code engine} parameter, when only the Dart engine had reports.
+   */
+  private static Collection<SqlEngine> filterEngines(
+      final Collection<SqlEngine> engines,
+      final String engineNames,
+      final boolean dartOnlyByDefault
+  )
+  {
+    final Set<String> requestedEngines = engineNames == null
+                                         ? Collections.emptySet()
+                                         : new HashSet<>(
+                                             Splitter.on(',')
+                                                     .trimResults()
+                                                     .omitEmptyStrings()
+                                                     .splitToList(engineNames)
+                                         );
+
+    if (requestedEngines.isEmpty()) {
+      if (dartOnlyByDefault) {
+        return filterEnginesByName(engines, Collections.singleton(DART_ENGINE_NAME));
+      }
+      return engines;
+    }
+
+    return filterEnginesByName(engines, requestedEngines);
+  }
+
+  private static Collection<SqlEngine> filterEnginesByName(
+      final Collection<SqlEngine> engines,
+      final Set<String> engineNames
+  )
+  {
+    return engines.stream()
+                  .filter(engine -> engineNames.contains(engine.name()))
+                  .collect(Collectors.toList());
+  }
+
 }
