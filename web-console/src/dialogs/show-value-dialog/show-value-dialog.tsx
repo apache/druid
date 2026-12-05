@@ -90,6 +90,7 @@ export const ShowValueDialog = React.memo(function ShowValueDialog(props: ShowVa
             className="query-string"
             readOnly
             showLineNumbers
+            showFoldGutter
             value={JSONBig.stringify(parsed, undefined, 2)}
           />
         )}
