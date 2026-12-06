@@ -47,6 +47,7 @@ import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
 import org.apache.druid.testing.embedded.msq.EmbeddedDurableShuffleStorageTest;
 import org.apache.druid.testing.embedded.msq.EmbeddedMSQApis;
 import org.apache.druid.testing.embedded.s3.S3StorageResource;
+import org.apache.druid.testing.embedded.utils.MSQDartReportUtil;
 import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Assertions;
@@ -335,8 +336,12 @@ class QueryVirtualStorageTest extends EmbeddedClusterTestBase
     final Long result = Long.parseLong(resultString);
     Assertions.assertEquals(39244L, result);
 
-    // Now fetch the report using the SQL query ID
-    final GetQueryReportResponse reportResponse = msqApis.getDartQueryReport(sqlQueryId, broker);
+    // Wait for the terminal report: a live report has no stage-0 counters, and the report API returns null briefly
+    // while the controller is deregistered.
+    final GetQueryReportResponse reportResponse = MSQDartReportUtil.waitForCompleteReport(
+        cluster.callApi(),
+        () -> msqApis.getDartQueryReport(sqlQueryId, broker)
+    );
     Assertions.assertNotNull(reportResponse, "Report response should not be null");
 
     final MSQTaskReportPayload reportPayload =

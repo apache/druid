@@ -39,6 +39,7 @@ import org.apache.druid.testing.embedded.EmbeddedOverlord;
 import org.apache.druid.testing.embedded.indexing.MoreResources;
 import org.apache.druid.testing.embedded.indexing.Resources;
 import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
+import org.apache.druid.testing.embedded.utils.MSQDartReportUtil;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.partition.DimensionRangeShardSpec;
 import org.junit.jupiter.api.Assertions;
@@ -509,23 +510,24 @@ public class MultiStageQueryTest extends EmbeddedClusterTestBase
     return segmentChannelCounters.getFiles()[0];
   }
 
-  private ChannelCounters.Snapshot getDartSegmentChannelCounters(String sqlQueryId)
+  private ChannelCounters.Snapshot getDartSegmentChannelCounters(final String sqlQueryId)
   {
-    final GetQueryReportResponse reportResponse = msqApis.getDartQueryReport(sqlQueryId, broker);
+    // A live Dart report has no stage-0 counters (liveReportCounters defaults to false).
+    // Wait for the terminal report retained on controller deregistration instead of reading once.
+    final GetQueryReportResponse reportResponse =
+        MSQDartReportUtil.waitForCompleteReport(
+            cluster.callApi(),
+            () -> msqApis.getDartQueryReport(sqlQueryId, broker)
+        );
+    final ChannelCounters.Snapshot segmentChannelCounters = MSQDartReportUtil.getStage0Input0Counters(reportResponse);
 
-    Assertions.assertNotNull(reportResponse, "Report response should not be null");
-    ChannelCounters.Snapshot segmentChannelCounters =
-        (ChannelCounters.Snapshot) reportResponse.getReportMap()
-                                                 .findReport("multiStageQuery")
-                                                 .map(r ->
-                                                          ((MSQTaskReportPayload) r.getPayload()).getCounters()
-                                                                                                 .snapshotForStage(0)
-                                                                                                 .get(0)
-                                                                                                 .getMap()
-                                                                                                 .get("input0")
-                                                 ).orElse(null);
-
-    Assertions.assertNotNull(segmentChannelCounters);
+    Assertions.assertNotNull(
+        segmentChannelCounters,
+        StringUtils.format(
+            "Stage-0 input0 counters should be present in the completed Dart report for %s",
+            sqlQueryId
+        )
+    );
     return segmentChannelCounters;
   }
 }
