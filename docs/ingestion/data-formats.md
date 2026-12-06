@@ -156,6 +156,7 @@ Configure the JSON `inputFormat` to load JSON data as follows:
 | type | String | Set value to `json`. | yes |
 | flattenSpec | JSON Object | Specifies flattening configuration for nested JSON data. See [`flattenSpec`](#flattenspec) for more info. | no |
 | featureSpec | JSON Object | [JSON parser features](https://github.com/FasterXML/jackson-core/wiki/JsonParser-Features) supported by Jackson, a JSON processor for Java. The features control parsing of the input JSON data. To enable a feature, map the feature name to a Boolean value of "true". For example: `"featureSpec": {"ALLOW_SINGLE_QUOTES": true, "ALLOW_UNQUOTED_FIELD_NAMES": true}` | no |
+| schemaRegistryWireFormat | Boolean | Set to true to ingest JSON data serialized in the [Confluent Schema Registry wire format](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#wire-format), such as Kafka messages produced by `KafkaJsonSchemaSerializer`. See [Schema Registry wire format](#schema-registry-wire-format). | no (Default false) |
 
 The following properties are specialized properties that only apply when the JSON `inputFormat` is used in streaming ingestion, and they are related to how parsing exceptions are handled. In streaming ingestion, multi-line JSON events can be ingested (i.e. where a single JSON event spans multiple lines). However, if a parsing exception occurs, all JSON events that are present in the same streaming record will be discarded.
 
@@ -174,6 +175,28 @@ For example:
   ...
 }
 ```
+
+#### Schema Registry wire format
+
+Producers that serialize JSON with Confluent Schema Registry and a JSON Schema prepend a 5-byte header to each message: a magic byte (`0x00`) followed by a 4-byte schema ID. This header is not valid JSON, so the JSON `inputFormat` rejects such messages by default.
+
+When `schemaRegistryWireFormat` is true, Druid strips the header from each input that begins with the magic byte and parses the remaining bytes as JSON. Druid does not contact the schema registry, since JSON data is self-describing. Input that does not begin with the magic byte is parsed unchanged, so a topic can contain a mix of messages with and without the header.
+
+This option is intended for streaming ingestion, where each Kafka or Kinesis record is one message. Druid strips the header once per input, meaning once per record in streaming ingestion but once per file in batch ingestion. It does not strip a header from each line of a batch file, so in a newline-delimited file where every line has the header, only the first line is parsed correctly.
+
+For example, to ingest such messages from Kafka:
+
+```json
+"ioConfig": {
+  "inputFormat": {
+    "type": "json",
+    "schemaRegistryWireFormat": true
+  },
+  ...
+}
+```
+
+When you use the [Kafka input format](#kafka), you can set `schemaRegistryWireFormat` on the `valueFormat` and the `keyFormat` independently.
 
 ### CSV
 
@@ -653,6 +676,7 @@ Configure the Kafka `inputFormat` as follows:
 | `keyColumnName` | String | The name of the column for the Kafka key.| no |`kafka.key`|
 | `partitionColumnName` | String | The name of the column for the Kafka partition number. | no | `kafka.partition` |
 | `offsetColumnName` | String | The name of the column for the Kafka record offset. Ingesting this column enables filtering by offset in `transformSpec`, which is useful for recovering data from a specific offset range. | no | `kafka.offset` |
+| `schemaIdColumnName` | String | The name of the column for the schema ID of the Kafka record value, for values in the [Confluent Schema Registry wire format](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#wire-format). The schema ID is read from the 5-byte header (a `0x00` magic byte followed by a 4-byte schema ID) that producers using Schema Registry prepend to each value. Records whose value does not begin with the magic byte have no value for this column. Druid does not contact the schema registry to read this column. If not set, the schema ID is not ingested. | no ||
 
 #### Header format
 

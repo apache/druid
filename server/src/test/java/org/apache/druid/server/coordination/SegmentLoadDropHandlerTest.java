@@ -447,6 +447,40 @@ public class SegmentLoadDropHandlerTest
   }
 
   /**
+   * The coordinator sends a drop again while the delayed drop from the first request is still pending. The second
+   * request must report success, and the segment files must be dropped once.
+   */
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testProcessBatchDuplicateDropRequestWhileDropIsPendingShouldSucceed() throws Exception
+  {
+    final SegmentManager segmentManager = Mockito.mock(SegmentManager.class);
+    Mockito.doNothing().when(segmentManager).dropSegment(ArgumentMatchers.any());
+
+    final SegmentLoadDropHandler handler = initSegmentLoadDropHandler(segmentManager);
+
+    final DataSegment segment = makeSegment("batchtest1", "1", Intervals.of("P1d/2011-04-01"));
+    final List<DataSegmentChangeRequest> batch = ImmutableList.of(new SegmentChangeRequestDrop(segment));
+
+    // Request 1: the drop is scheduled, but the scheduled runnable does not run yet.
+    List<DataSegmentChangeResponse> result = handler.processBatch(batch, SegmentLoadingMode.NORMAL).get();
+    Assertions.assertEquals(SegmentChangeStatus.success(), result.get(0).getStatus());
+    Assertions.assertEquals(1, scheduledRunnable.size());
+    Assertions.assertEquals(ImmutableList.of(segment), ImmutableList.copyOf(handler.getSegmentsToDelete()));
+
+    // Request 2: the same drop arrives while the first drop is pending.
+    result = handler.processBatch(batch, SegmentLoadingMode.NORMAL).get();
+    Assertions.assertEquals(SegmentChangeStatus.success(), result.get(0).getStatus());
+    Assertions.assertEquals(1, scheduledRunnable.size(), "The duplicate drop must not schedule another drop");
+
+    for (Runnable runnable : scheduledRunnable) {
+      runnable.run();
+    }
+    Mockito.verify(segmentManager, Mockito.times(1)).dropSegment(segment);
+    Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty());
+  }
+
+  /**
    * A load finishes, and its callback resolves the waiting futures, after {@code processBatch()} has seen it as
    * pending but before the future for the batch has been registered. The future must still be resolved right away,
    * rather than waiting for another request to finish or for the HTTP request to time out.

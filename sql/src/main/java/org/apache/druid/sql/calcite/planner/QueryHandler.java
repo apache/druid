@@ -64,6 +64,7 @@ import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.SequenceWrapper;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.emitter.EmittingLogger;
+import org.apache.druid.query.Order;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.context.QueryContextParameters;
@@ -530,9 +531,10 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
    */
   protected PlannerResult planWithDruidConvention() throws ValidationException
   {
-    final RelRoot possiblyLimitedRoot = possiblyWrapRootWithOuterLimitFromContext(rootQueryRel);
-    handlerContext.hook().captureQueryRel(possiblyLimitedRoot);
-    final QueryMaker queryMaker = buildQueryMaker(possiblyLimitedRoot);
+    final RelRoot modifiedRootQueryRel =
+        ScanTimeOrderRewriter.rewrite(possiblyWrapRootWithOuterLimitFromContext(rootQueryRel), scanTimeOrder());
+    handlerContext.hook().captureQueryRel(modifiedRootQueryRel);
+    final QueryMaker queryMaker = buildQueryMaker(modifiedRootQueryRel);
     PlannerContext plannerContext = handlerContext.plannerContext();
     plannerContext.setQueryMaker(queryMaker);
 
@@ -545,7 +547,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     // This check also catches the case where we did not do a parameter check earlier
     // because no values were provided. (Values are not required in the PREPARE case
     // but now that we're planning, we require them.)
-    RelNode parameterized = possiblyLimitedRoot.rel.accept(
+    RelNode parameterized = modifiedRootQueryRel.rel.accept(
         new RelParameterizerShuttle(plannerContext)
     );
     QueryValidations.validateLogicalQueryForDruid(handlerContext.plannerContext(), parameterized);
@@ -553,13 +555,12 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     final RelDataType rowType = prepareResult.getReturnedRowType();
 
     if (plannerContext.getPlannerConfig().getNativeQuerySqlPlanningMode() == QueryContexts.PlannerStrategy.DECOUPLED) {
-      RelNode newRoot = parameterized;
-      newRoot = planner.transform(
+      final RelNode newRoot = planner.transform(
           CalciteRulesManager.DRUID_DAG_CONVENTION_RULES,
           planner.getEmptyTraitSet()
-                 .plus(rootQueryRel.collation)
+                 .plus(modifiedRootQueryRel.collation)
                  .plus(DruidLogicalConvention.instance()),
-          newRoot
+          parameterized
       );
 
       plannerContext.dispatchHook(DruidHook.DRUID_PLAN, newRoot);
@@ -586,7 +587,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
 
       if (explain != null) {
         plannerContext.dispatchHook(DruidHook.NATIVE_PLAN, finalBaseQuery.getQuery());
-        return planExplanation(possiblyLimitedRoot, newRoot, true);
+        return planExplanation(modifiedRootQueryRel, newRoot, true);
       }
 
       return new PlannerResult(resultsSupplier, rowType);
@@ -596,7 +597,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
               CalciteRulesManager.DRUID_CONVENTION_RULES,
               planner.getEmptyTraitSet()
                      .replace(DruidConvention.instance())
-                     .plus(rootQueryRel.collation),
+                     .plus(modifiedRootQueryRel.collation),
               parameterized
           )
       );
@@ -606,7 +607,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
       plannerContext.dispatchHook(DruidHook.DRUID_PLAN, druidRel);
 
       if (explain != null) {
-        return planExplanation(possiblyLimitedRoot, druidRel, true);
+        return planExplanation(modifiedRootQueryRel, druidRel, true);
       } else {
         // sanity check
         final Set<ResourceAction> readResourceActions =
@@ -676,6 +677,12 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     }
 
     return new RelRoot(newRootRel, root.validatedRowType, root.kind, root.fields, root.collation, root.hints);
+  }
+
+  protected Order scanTimeOrder()
+  {
+    // Overridden by SelectHandler.
+    return Order.NONE;
   }
 
   protected abstract QueryMaker buildQueryMaker(RelRoot rootQueryRel) throws ValidationException;
@@ -770,6 +777,12 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     protected PlannerResult planForDruid() throws ValidationException
     {
       return planWithDruidConvention();
+    }
+
+    @Override
+    protected Order scanTimeOrder()
+    {
+      return handlerContext.queryContext().get(QueryContextParameters.SQL_SCAN_TIME_ORDER);
     }
 
     @Override

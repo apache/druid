@@ -40,6 +40,7 @@ import java.util.List;
 @JsonTypeInfo(use = Id.NAME, property = "type")
 @JsonSubTypes(value = {
     @Type(name = JsonEventSerializer.TYPE, value = JsonEventSerializer.class),
+    @Type(name = JsonSchemaRegistryEventSerializer.TYPE, value = JsonSchemaRegistryEventSerializer.class),
     @Type(name = CsvEventSerializer.TYPE, value = CsvEventSerializer.class),
     @Type(name = DelimitedEventSerializer.TYPE, value = DelimitedEventSerializer.class),
     @Type(name = AvroEventSerializer.TYPE, value = AvroEventSerializer.class),

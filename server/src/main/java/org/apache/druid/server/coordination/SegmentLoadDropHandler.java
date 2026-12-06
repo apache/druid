@@ -228,7 +228,8 @@ public class SegmentLoadDropHandler
       final SegmentDropLatch priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
 
       if (priorLatch != null) {
-        log.warn("Cannot drop segment[%s] that already has a drop pending. Ignoring.", segment.getId());
+        log.info("Segment[%s] that already has a drop pending. Ignoring.", segment.getId());
+        result = SegmentChangeStatus.success();
         return;
       }
 

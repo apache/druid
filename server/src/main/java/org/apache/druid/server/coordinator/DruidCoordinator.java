@@ -56,6 +56,7 @@ import org.apache.druid.segment.metadata.CoordinatorSegmentMetadataCache;
 import org.apache.druid.server.compaction.CompactionRunSimulator;
 import org.apache.druid.server.compaction.CompactionSimulateResult;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.balancer.BalancerStrategyFactory;
 import org.apache.druid.server.coordinator.config.CoordinatorKillConfigs;
 import org.apache.druid.server.coordinator.config.DruidCoordinatorConfig;
@@ -100,11 +101,13 @@ import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.joda.time.Duration;
+import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -167,6 +170,12 @@ public class DruidCoordinator
    */
   private volatile Set<DataSegment> broadcastSegments = null;
 
+  /**
+   * IDs of the used segments that overshadow a segment which is still being served,
+   * determined in the latest coordinator run of the {@link UpdateQueryableSegmentIds} duty.
+   */
+  private volatile Set<SegmentId> segmentIdsOvershadowingServedSegments = Set.of();
+
   private static final String HISTORICAL_MANAGEMENT_DUTIES_DUTY_GROUP = "HistoricalManagementDuties";
   private static final String METADATA_STORE_MANAGEMENT_DUTIES_DUTY_GROUP = "MetadataStoreManagementDuties";
   private static final String INDEXING_SERVICE_DUTIES_DUTY_GROUP = "IndexingServiceDuties";
@@ -227,10 +236,13 @@ public class DruidCoordinator
     return taskMaster.getAllPeons();
   }
 
-  public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(boolean useClusterView)
+  public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(
+      boolean useClusterView,
+      boolean queryableSegmentsOnly
+  )
   {
     final Iterable<DataSegment> dataSegments = metadataManager.iterateAllUsedSegments();
-    return computeUnderReplicated(dataSegments, useClusterView);
+    return computeUnderReplicated(dataSegments, useClusterView, queryableSegmentsOnly);
   }
 
   public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(
@@ -238,7 +250,7 @@ public class DruidCoordinator
       boolean useClusterView
   )
   {
-    return computeUnderReplicated(dataSegments, useClusterView);
+    return computeUnderReplicated(dataSegments, useClusterView, false);
   }
 
   public Object2IntMap<String> getDatasourceToUnavailableSegmentCount()
@@ -428,13 +440,22 @@ public class DruidCoordinator
 
   private Map<String, Object2LongMap<String>> computeUnderReplicated(
       Iterable<DataSegment> dataSegments,
-      boolean computeUsingClusterView
+      boolean computeUsingClusterView,
+      boolean queryableSegmentsOnly
   )
   {
     if (segmentReplicationStatus == null) {
       return Collections.emptyMap();
     } else {
-      return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(dataSegments, !computeUsingClusterView);
+      final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
+          ? segmentIdsOvershadowingServedSegments
+          : Set.of();
+      return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
+          dataSegments,
+          !computeUsingClusterView,
+          queryableSegmentsOnly,
+          overshadowingSegmentIds
+      );
     }
   }
 
@@ -571,6 +592,7 @@ public class DruidCoordinator
         new CollectSegmentStats(),
         new UnloadUnusedSegments(loadQueueManager),
         new MarkOvershadowedSegmentsAsUnused(deleteSegments),
+        new UpdateQueryableSegmentIds(),
         new MarkEternityTombstonesAsUnused(deleteSegments),
         new BalanceSegments(config.getCoordinatorPeriod()),
         new CloneHistoricals(loadQueueManager, cloneStatusManager),
@@ -685,11 +707,36 @@ public class DruidCoordinator
   }
 
   /**
+   * Computes the replication status of the segments that are loaded on the given historical.
+   * The replica counts come from the {@link SegmentReplicationStatus} of the last coordinator run.
+   * Thus, the result can be slightly stale.
+   *
+   * @param historical  Host and port of the historical.
+   * @param minReplicas Minimum number of loaded replicas of each segment on historicals other than the given one.
+   * @return null if the server is not a known historical.
+   */
+  @Nullable
+  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historical, int minReplicas)
+  {
+    final DruidServer targetHistorical = serverInventoryView.getInventoryValue(historical);
+    if (segmentReplicationStatus == null
+        || targetHistorical == null
+        || targetHistorical.getType() != ServerType.HISTORICAL) {
+      return null;
+    }
+    return segmentReplicationStatus.computeHistoricalReplicationStatus(
+        targetHistorical.iterateAllSegments(),
+        minReplicas
+    );
+  }
+
+  /**
    * Used by {@link CoordinatorDutyGroup} to check leadership and emit stats.
    */
   public interface DutyGroupHelper
   {
     boolean isLeader();
+
     void emitStat(CoordinatorStat stat, RowKey rowKey, long value);
   }
 
@@ -802,6 +849,63 @@ public class DruidCoordinator
       }
 
       return params;
+    }
+  }
+
+  /**
+   * Updates the IDs of the used segments that overshadow a segment which is
+   * still being served. The load status API skips these segments when the
+   * {@code queryableSegmentsOnly} parameter is set. This duty must run after
+   * {@link MarkOvershadowedSegmentsAsUnused} so that the overshadowed segments
+   * which are still being served have been determined.
+   */
+  private class UpdateQueryableSegmentIds implements CoordinatorDuty
+  {
+    @Override
+    public DruidCoordinatorRuntimeParams run(DruidCoordinatorRuntimeParams params)
+    {
+      segmentIdsOvershadowingServedSegments = findIdsOfSegmentsOvershadowing(
+          params.getDataSourcesSnapshot(),
+          params.getOvershadowedButServedSegments()
+      );
+      return params;
+    }
+
+    /**
+     * Returns the IDs of the used segments in the given snapshot that overshadow
+     * at least one of the given segments.
+     */
+    private Set<SegmentId> findIdsOfSegmentsOvershadowing(
+        DataSourcesSnapshot snapshot,
+        Set<DataSegment> segments
+    )
+    {
+      final Map<String, List<DataSegment>> dataSourceToSegments = segments
+          .stream()
+          .collect(Collectors.groupingBy(DataSegment::getDataSource));
+
+      final Set<SegmentId> overshadowingSegmentIds = new HashSet<>();
+      dataSourceToSegments.forEach((dataSource, dsSegments) -> {
+        final ImmutableDruidDataSource usedSegments = snapshot.getDataSource(dataSource);
+        if (usedSegments == null) {
+          return;
+        }
+
+        // Find the given segments that overlap each interval only once
+        final Map<Interval, List<DataSegment>> intervalToOverlappingSegments = new HashMap<>();
+        for (DataSegment candidate : usedSegments.getSegments()) {
+          final List<DataSegment> overlappingSegments = intervalToOverlappingSegments.computeIfAbsent(
+              candidate.getInterval(),
+              interval -> dsSegments.stream()
+                                    .filter(segment -> segment.getInterval().overlaps(interval))
+                                    .collect(Collectors.toList())
+          );
+          if (overlappingSegments.stream().anyMatch(candidate::overshadows)) {
+            overshadowingSegmentIds.add(candidate.getId());
+          }
+        }
+      });
+      return overshadowingSegmentIds;
     }
   }
 

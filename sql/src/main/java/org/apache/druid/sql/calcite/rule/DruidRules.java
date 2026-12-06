@@ -22,7 +22,7 @@ package org.apache.druid.sql.calcite.rule;
 import com.google.common.collect.ImmutableList;
 import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
-import org.apache.calcite.plan.RelOptRuleOperand;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.Filter;
@@ -36,12 +36,15 @@ import org.apache.druid.sql.calcite.rel.DruidOuterQueryRel;
 import org.apache.druid.sql.calcite.rel.DruidRel;
 import org.apache.druid.sql.calcite.rel.PartialDruidQuery;
 import org.apache.druid.sql.calcite.run.EngineFeature;
+import org.immutables.value.Value;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
+@Value.Enclosing
 public class DruidRules
 {
   @SuppressWarnings("rawtypes")
@@ -130,7 +133,7 @@ public class DruidRules
     return retVal;
   }
 
-  public static class DruidQueryRule<RelType extends RelNode> extends RelOptRule
+  public static class DruidQueryRule<RelType extends RelNode> extends RelRule<DruidRules.QueryConfig<RelType>>
   {
     private final PartialDruidQuery.Stage stage;
     private final Predicate<RelType> matchesFn;
@@ -143,13 +146,20 @@ public class DruidRules
         final BiFunction<PartialDruidQuery, RelType, PartialDruidQuery> applyFn
     )
     {
-      super(
-          operand(relClass, operandJ(DruidRel.class, null, CAN_BUILD_ON, any())),
-          StringUtils.format("%s(%s)", DruidQueryRule.class.getSimpleName(), stage)
-      );
-      this.stage = stage;
-      this.matchesFn = matchesFn;
-      this.applyFn = applyFn;
+      this(ImmutableDruidRules.QueryConfig.<RelType>builder()
+          .relClass(relClass)
+          .stage(stage)
+          .matchesFn(matchesFn)
+          .applyFn(applyFn)
+          .build());
+    }
+
+    protected DruidQueryRule(final QueryConfig<RelType> config)
+    {
+      super(config);
+      this.stage = config.stage();
+      this.matchesFn = config.matchesFn();
+      this.applyFn = config.applyFn();
     }
 
     public DruidQueryRule(
@@ -184,133 +194,144 @@ public class DruidRules
     }
   }
 
-  public abstract static class DruidOuterQueryRule extends RelOptRule
+  public abstract static class DruidOuterQueryRule extends RelRule<DruidRules.OuterQueryConfig>
   {
-    public static final RelOptRule AGGREGATE = new DruidOuterQueryRule(
-        PartialDruidQuery.Stage.AGGREGATE,
-        operand(Aggregate.class, operandJ(DruidRel.class, null, CAN_BUILD_ON, any())),
-        "AGGREGATE"
-    )
-    {
-      @Override
-      public void onMatch(final RelOptRuleCall call)
-      {
-        final Aggregate aggregate = call.rel(0);
-        final DruidRel druidRel = call.rel(1);
+    public static final RelOptRule AGGREGATE = ImmutableDruidRules.OuterQueryConfig.builder()
+        .stage(PartialDruidQuery.Stage.AGGREGATE)
+        .operandSupplier(b0 -> b0.operand(Aggregate.class).oneInput(
+            b1 -> b1.operand(DruidRel.class).predicate(CAN_BUILD_ON).anyInputs()
+        ))
+        .ruleFactory(config -> new DruidOuterQueryRule(config)
+        {
+          @Override
+          public void onMatch(final RelOptRuleCall call)
+          {
+            final Aggregate aggregate = call.rel(0);
+            final DruidRel druidRel = call.rel(1);
 
-        final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
-            druidRel,
-            PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
-                             .withAggregate(aggregate)
-        );
-        if (outerQueryRel.isValidDruidQuery()) {
-          call.transformTo(outerQueryRel);
-        }
-      }
-    };
+            final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
+                druidRel,
+                PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
+                                 .withAggregate(aggregate)
+            );
+            if (outerQueryRel.isValidDruidQuery()) {
+              call.transformTo(outerQueryRel);
+            }
+          }
+        })
+        .build()
+        .toRule();
 
-    public static final RelOptRule WHERE_FILTER = new DruidOuterQueryRule(
-        PartialDruidQuery.Stage.WHERE_FILTER,
-        operand(Filter.class, operandJ(DruidRel.class, null, CAN_BUILD_ON, any())),
-        "WHERE_FILTER"
-    )
-    {
-      @Override
-      public void onMatch(final RelOptRuleCall call)
-      {
-        final Filter filter = call.rel(0);
-        final DruidRel druidRel = call.rel(1);
+    public static final RelOptRule WHERE_FILTER = ImmutableDruidRules.OuterQueryConfig.builder()
+        .stage(PartialDruidQuery.Stage.WHERE_FILTER)
+        .operandSupplier(b0 -> b0.operand(Filter.class).oneInput(
+            b1 -> b1.operand(DruidRel.class).predicate(CAN_BUILD_ON).anyInputs()
+        ))
+        .ruleFactory(config -> new DruidOuterQueryRule(config)
+        {
+          @Override
+          public void onMatch(final RelOptRuleCall call)
+          {
+            final Filter filter = call.rel(0);
+            final DruidRel druidRel = call.rel(1);
 
-        final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
-            druidRel,
-            PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
-                             .withWhereFilter(filter)
-        );
-        if (outerQueryRel.isValidDruidQuery()) {
-          call.transformTo(outerQueryRel);
-        }
-      }
-    };
+            final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
+                druidRel,
+                PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
+                                 .withWhereFilter(filter)
+            );
+            if (outerQueryRel.isValidDruidQuery()) {
+              call.transformTo(outerQueryRel);
+            }
+          }
+        })
+        .build()
+        .toRule();
 
-    public static final RelOptRule SELECT_PROJECT = new DruidOuterQueryRule(
-        PartialDruidQuery.Stage.SELECT_PROJECT,
-        operand(Project.class, operandJ(DruidRel.class, null, CAN_BUILD_ON, any())),
-        "SELECT_PROJECT"
-    )
-    {
-      @Override
-      public void onMatch(final RelOptRuleCall call)
-      {
-        final Project filter = call.rel(0);
-        final DruidRel druidRel = call.rel(1);
+    public static final RelOptRule SELECT_PROJECT = ImmutableDruidRules.OuterQueryConfig.builder()
+        .stage(PartialDruidQuery.Stage.SELECT_PROJECT)
+        .operandSupplier(b0 -> b0.operand(Project.class).oneInput(
+            b1 -> b1.operand(DruidRel.class).predicate(CAN_BUILD_ON).anyInputs()
+        ))
+        .ruleFactory(config -> new DruidOuterQueryRule(config)
+        {
+          @Override
+          public void onMatch(final RelOptRuleCall call)
+          {
+            final Project filter = call.rel(0);
+            final DruidRel druidRel = call.rel(1);
 
-        final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
-            druidRel,
-            PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
-                             .withSelectProject(filter)
-        );
-        if (outerQueryRel.isValidDruidQuery()) {
-          call.transformTo(outerQueryRel);
-        }
-      }
-    };
+            final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
+                druidRel,
+                PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
+                                 .withSelectProject(filter)
+            );
+            if (outerQueryRel.isValidDruidQuery()) {
+              call.transformTo(outerQueryRel);
+            }
+          }
+        })
+        .build()
+        .toRule();
 
-    public static final RelOptRule SORT = new DruidOuterQueryRule(
-        PartialDruidQuery.Stage.SORT,
-        operand(Sort.class, operandJ(DruidRel.class, null, CAN_BUILD_ON, any())),
-        "SORT"
-    )
-    {
-      @Override
-      public void onMatch(final RelOptRuleCall call)
-      {
-        final Sort sort = call.rel(0);
-        final DruidRel druidRel = call.rel(1);
+    public static final RelOptRule SORT = ImmutableDruidRules.OuterQueryConfig.builder()
+        .stage(PartialDruidQuery.Stage.SORT)
+        .operandSupplier(b0 -> b0.operand(Sort.class).oneInput(
+            b1 -> b1.operand(DruidRel.class).predicate(CAN_BUILD_ON).anyInputs()
+        ))
+        .ruleFactory(config -> new DruidOuterQueryRule(config)
+        {
+          @Override
+          public void onMatch(final RelOptRuleCall call)
+          {
+            final Sort sort = call.rel(0);
+            final DruidRel druidRel = call.rel(1);
 
-        final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
-            druidRel,
-            PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
-                             .withSort(sort)
-        );
-        if (outerQueryRel.isValidDruidQuery()) {
-          call.transformTo(outerQueryRel);
-        }
-      }
-    };
+            final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
+                druidRel,
+                PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
+                                 .withSort(sort)
+            );
+            if (outerQueryRel.isValidDruidQuery()) {
+              call.transformTo(outerQueryRel);
+            }
+          }
+        })
+        .build()
+        .toRule();
 
-    public static final RelOptRule WINDOW = new DruidOuterQueryRule(
-        PartialDruidQuery.Stage.WINDOW,
-        operand(Window.class, operandJ(DruidRel.class, null, CAN_BUILD_ON, any())),
-        "WINDOW"
-    )
-    {
-      @Override
-      public void onMatch(final RelOptRuleCall call)
-      {
-        final Window window = call.rel(0);
-        final DruidRel druidRel = call.rel(1);
+    public static final RelOptRule WINDOW = ImmutableDruidRules.OuterQueryConfig.builder()
+        .stage(PartialDruidQuery.Stage.WINDOW)
+        .operandSupplier(b0 -> b0.operand(Window.class).oneInput(
+            b1 -> b1.operand(DruidRel.class).predicate(CAN_BUILD_ON).anyInputs()
+        ))
+        .ruleFactory(config -> new DruidOuterQueryRule(config)
+        {
+          @Override
+          public void onMatch(final RelOptRuleCall call)
+          {
+            final Window window = call.rel(0);
+            final DruidRel druidRel = call.rel(1);
 
-        final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
-            druidRel,
-            PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
-                             .withWindow(window)
-        );
-        if (outerQueryRel.isValidDruidQuery()) {
-          call.transformTo(outerQueryRel);
-        }
-      }
-    };
+            final DruidOuterQueryRel outerQueryRel = DruidOuterQueryRel.create(
+                druidRel,
+                PartialDruidQuery.createOuterQuery(druidRel.getPartialDruidQuery(), druidRel.getPlannerContext())
+                                 .withWindow(window)
+            );
+            if (outerQueryRel.isValidDruidQuery()) {
+              call.transformTo(outerQueryRel);
+            }
+          }
+        })
+        .build()
+        .toRule();
 
     private final PartialDruidQuery.Stage stage;
 
-    public DruidOuterQueryRule(
-        final PartialDruidQuery.Stage stage,
-        final RelOptRuleOperand op,
-        final String description
-    )
+    protected DruidOuterQueryRule(final OuterQueryConfig config)
     {
-      super(op, StringUtils.format("%s(%s)", DruidOuterQueryRel.class.getSimpleName(), description));
-      this.stage = stage;
+      super(config);
+      this.stage = config.stage();
     }
 
     @Override
@@ -341,6 +362,63 @@ public class DruidRules
         // Consider subqueries in all other cases.
         return true;
       }
+    }
+  }
+
+  /** Configuration for a rule that adds a stage to a Druid query. */
+  @Value.Immutable
+  public interface QueryConfig<RelType extends RelNode> extends RelRule.Config
+  {
+    Class<RelType> relClass();
+
+    PartialDruidQuery.Stage stage();
+
+    Predicate<RelType> matchesFn();
+
+    BiFunction<PartialDruidQuery, RelType, PartialDruidQuery> applyFn();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(relClass()).oneInput(
+          b1 -> b1.operand(DruidRel.class).predicate(CAN_BUILD_ON).anyInputs()
+      );
+    }
+
+    @Override
+    @Value.Default
+    default String description()
+    {
+      return StringUtils.format("%s(%s)", DruidQueryRule.class.getSimpleName(), stage());
+    }
+
+    @Override
+    default DruidQueryRule<RelType> toRule()
+    {
+      return new DruidQueryRule<>(this);
+    }
+  }
+
+  /** Configuration for an outer-query rule, including its concrete match implementation. */
+  @Value.Immutable
+  public interface OuterQueryConfig extends RelRule.Config
+  {
+    PartialDruidQuery.Stage stage();
+
+    Function<OuterQueryConfig, DruidOuterQueryRule> ruleFactory();
+
+    @Override
+    @Value.Default
+    default String description()
+    {
+      return StringUtils.format("%s(%s)", DruidOuterQueryRel.class.getSimpleName(), stage());
+    }
+
+    @Override
+    default DruidOuterQueryRule toRule()
+    {
+      return ruleFactory().apply(this);
     }
   }
 }

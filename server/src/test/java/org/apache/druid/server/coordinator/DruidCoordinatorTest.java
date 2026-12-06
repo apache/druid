@@ -93,8 +93,13 @@ import org.apache.druid.server.http.SegmentLoadingCapabilities;
 import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
+import org.apache.druid.timeline.partition.NumberedOverwriteShardSpec;
+import org.apache.druid.timeline.partition.NumberedShardSpec;
+import org.apache.druid.timeline.partition.PartitionIds;
+import org.apache.druid.timeline.partition.ShardSpec;
 import org.easymock.EasyMock;
 import org.joda.time.Duration;
+import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -117,6 +122,8 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class DruidCoordinatorTest
 {
+  private static final String DATASOURCE = "wiki";
+  private static final String TIER = "hot";
   private static final long COORDINATOR_START_DELAY = 1;
   private static final long COORDINATOR_PERIOD = 100;
 
@@ -133,6 +140,7 @@ public class DruidCoordinatorTest
   private OverlordClient overlordClient;
   private CompactionStatusTracker statusTracker;
   private LatchableServiceEmitter serviceEmitter;
+  private AtomicReference<CoordinatorDynamicConfig> dynamicConfig;
 
   @BeforeEach
   public void setUp() throws Exception
@@ -144,6 +152,7 @@ public class DruidCoordinatorTest
     loadQueueTaskMaster = EasyMock.createMock(LoadQueueTaskMaster.class);
     overlordClient = EasyMock.createMock(OverlordClient.class);
 
+    dynamicConfig = new AtomicReference<>(CoordinatorDynamicConfig.builder().build());
     JacksonConfigManager configManager = EasyMock.createNiceMock(JacksonConfigManager.class);
     EasyMock.expect(
         configManager.watch(
@@ -151,7 +160,7 @@ public class DruidCoordinatorTest
             EasyMock.anyObject(Class.class),
             EasyMock.anyObject()
         )
-    ).andReturn(new AtomicReference<>(CoordinatorDynamicConfig.builder().build())).anyTimes();
+    ).andReturn(dynamicConfig).anyTimes();
     EasyMock.expect(
         configManager.watch(
             EasyMock.eq(DruidCompactionConfig.CONFIG_KEY),
@@ -258,17 +267,22 @@ public class DruidCoordinatorTest
 
     // Setup ServerInventoryView
     final DruidServer druidServer = new DruidServer("server1", "localhost", null, 5L, null, ServerType.HISTORICAL, tier, 0);
+    final DruidServer brokerServer = new DruidServer("broker1", "localhost", null, 5L, null, ServerType.BROKER, tier, 0);
     final LoadQueuePeon loadQueuePeon = createImmediateLoadPeonFor(druidServer);
     setupPeons(Collections.singletonMap("server1", loadQueuePeon));
     EasyMock.expect(serverInventoryView.getInventory()).andReturn(
         ImmutableList.of(druidServer)
     ).atLeastOnce();
+    EasyMock.expect(serverInventoryView.getInventoryValue("server1")).andReturn(druidServer).anyTimes();
+    EasyMock.expect(serverInventoryView.getInventoryValue("broker1")).andReturn(brokerServer).anyTimes();
+    EasyMock.expect(serverInventoryView.getInventoryValue("unknown")).andReturn(null).anyTimes();
     EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
     EasyMock.replay(serverInventoryView, loadQueueTaskMaster);
 
     coordinator.start();
 
     Assertions.assertNull(coordinator.getReplicationFactor(dataSegment.getId()));
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("server1", 1));
     Assertions.assertNull(coordinator.getBroadcastSegments());
 
     // Wait for this coordinator to become leader
@@ -288,7 +302,7 @@ public class DruidCoordinatorTest
     Assertions.assertEquals(0, coordinator.getBroadcastSegments().size());
 
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTier =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(false);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(false, false);
     Assertions.assertNotNull(underReplicationCountsPerDataSourcePerTier);
     Assertions.assertEquals(1, underReplicationCountsPerDataSourcePerTier.size());
 
@@ -302,7 +316,7 @@ public class DruidCoordinatorTest
     Assertions.assertEquals(1L, underRepliicationCountsPerDataSource.getLong(dataSource));
 
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTierUsingClusterView =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(true);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(true, false);
     Assertions.assertNotNull(underReplicationCountsPerDataSourcePerTier);
     Assertions.assertEquals(1, underReplicationCountsPerDataSourcePerTier.size());
 
@@ -318,6 +332,14 @@ public class DruidCoordinatorTest
     // under-replicated.
     Assertions.assertEquals(0L, underRepliicationCountsPerDataSourceUsingClusterView.getLong(dataSource));
     Assertions.assertEquals(Integer.valueOf(2), coordinator.getReplicationFactor(dataSegment.getId()));
+
+    // The only replica of the segment is on server1, so the segment has no replica on another historical
+    Assertions.assertEquals(
+        new HistoricalReplicationStatus(false, 1, 1),
+        coordinator.getHistoricalReplicationStatus("server1", 1)
+    );
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("broker1", 1));
+    Assertions.assertNull(coordinator.getHistoricalReplicationStatus("unknown", 1));
 
     coordinator.stop();
 
@@ -382,13 +404,13 @@ public class DruidCoordinatorTest
     Assertions.assertEquals(ImmutableMap.of(dataSource, 100.0), coordinator.getDatasourceToLoadStatus());
 
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTier =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(false);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(false, false);
     Assertions.assertEquals(2, underReplicationCountsPerDataSourcePerTier.size());
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTier.get(hotTierName).getLong(dataSource));
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTier.get(coldTierName).getLong(dataSource));
 
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTierUsingClusterView =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(true);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(true, false);
     Assertions.assertEquals(2, underReplicationCountsPerDataSourcePerTierUsingClusterView.size());
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTierUsingClusterView.get(hotTierName).getLong(dataSource));
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTierUsingClusterView.get(coldTierName).getLong(dataSource));
@@ -476,7 +498,7 @@ public class DruidCoordinatorTest
 
     // Under-replicated counts are updated only after the next coordinator run
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTier =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(false);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(false, false);
     Assertions.assertEquals(4, underReplicationCountsPerDataSourcePerTier.size());
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTier.get(hotTierName).getLong(dataSource));
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTier.get(coldTierName).getLong(dataSource));
@@ -484,7 +506,7 @@ public class DruidCoordinatorTest
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTier.get(tierName2).getLong(dataSource));
 
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTierUsingClusterView =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(true);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(true, false);
     Assertions.assertEquals(4, underReplicationCountsPerDataSourcePerTierUsingClusterView.size());
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTierUsingClusterView.get(hotTierName).getLong(dataSource));
     Assertions.assertEquals(0L, underReplicationCountsPerDataSourcePerTierUsingClusterView.get(coldTierName).getLong(dataSource));
@@ -818,7 +840,7 @@ public class DruidCoordinatorTest
     Assertions.assertEquals(1, numsUnavailableUsedSegmentsPerDataSource.getInt(dataSource));
 
     Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTier =
-        coordinator.getTierToDatasourceToUnderReplicatedCount(false);
+        coordinator.getTierToDatasourceToUnderReplicatedCount(false, false);
     Assertions.assertNotNull(underReplicationCountsPerDataSourcePerTier);
     Assertions.assertEquals(2, underReplicationCountsPerDataSourcePerTier.size());
 
@@ -842,6 +864,142 @@ public class DruidCoordinatorTest
 
     EasyMock.verify(serverInventoryView);
     EasyMock.verify(metadataRuleManager);
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testGetTierToDatasourceToUnderReplicatedCount_queryableSegmentsOnly_skipsNewerVersions()
+      throws Exception
+  {
+    // v1 is served. v2 and v3 overshadow v1 but are not loaded yet.
+    final DataSegment v1 = createSegment("2024-01-01/P1D", "v1");
+    final DataSegment v2 = createSegment("2024-01-01/P1D", "v2");
+    final DataSegment v3 = createSegment("2024-01-01/P1D", "v3");
+    final DataSegment otherDay = createSegment("2024-01-02/P1D", "v1");
+
+    startCoordinatorAndAwaitRuns(List.of(v1, v2, v3, otherDay), List.of(v1));
+
+    // v3 and otherDay are not loaded. The load rules skip v2 because v3 overshadows it.
+    Assertions.assertEquals(2L, getUnderReplicatedCount(false));
+    // Only otherDay is counted since v3 overshadows the served segment v1
+    Assertions.assertEquals(1L, getUnderReplicatedCount(true));
+
+    coordinator.stop();
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testGetTierToDatasourceToUnderReplicatedCount_queryableSegmentsOnly_skipsCoarserSegment()
+      throws Exception
+  {
+    // The day segment v1 is served. The month segment v2 contains the interval of v1.
+    final DataSegment v1 = createSegment("2024-01-01/P1D", "v1");
+    final DataSegment v2 = createSegment("2024-01-01/P1M", "v2");
+
+    startCoordinatorAndAwaitRuns(List.of(v1, v2), List.of(v1));
+
+    Assertions.assertEquals(1L, getUnderReplicatedCount(false));
+    Assertions.assertEquals(0L, getUnderReplicatedCount(true));
+
+    coordinator.stop();
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testGetTierToDatasourceToUnderReplicatedCount_queryableSegmentsOnly_skipsOverwriteSegment()
+      throws Exception
+  {
+    // Segment locking: the overwrite segment has the same major version and overshadows only root partition 0
+    final Interval interval = Intervals.of("2024-01-01/P1D");
+    final DataSegment partition0 = createSegment(interval, new NumberedShardSpec(0, 2));
+    final DataSegment partition1 = createSegment(interval, new NumberedShardSpec(1, 2));
+    final DataSegment overwrite = createSegment(
+        interval,
+        new NumberedOverwriteShardSpec(PartitionIds.NON_ROOT_GEN_START_PARTITION_ID, 0, 1, (short) 1, (short) 1)
+    );
+    final List<DataSegment> usedSegments = List.of(partition0, partition1, overwrite);
+    final List<DataSegment> servedSegments = List.of(partition0, partition1);
+
+    startCoordinatorAndAwaitRuns(usedSegments, servedSegments);
+
+    Assertions.assertEquals(1L, getUnderReplicatedCount(false));
+    Assertions.assertEquals(0L, getUnderReplicatedCount(true));
+
+    coordinator.stop();
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testGetTierToDatasourceToUnderReplicatedCount_queryableSegmentsOnly_countsIfNoSegmentIsServed()
+      throws Exception
+  {
+    // v2 overshadows v1, but v1 is not served. Thus, v2 is necessary for queries.
+    final DataSegment v1 = createSegment("2024-01-01/P1D", "v1");
+    final DataSegment v2 = createSegment("2024-01-01/P1D", "v2");
+
+    startCoordinatorAndAwaitRuns(List.of(v1, v2), List.of());
+
+    Assertions.assertEquals(1L, getUnderReplicatedCount(false));
+    Assertions.assertEquals(1L, getUnderReplicatedCount(true));
+
+    coordinator.stop();
+  }
+
+  /**
+   * Starts the coordinator with the given used segments and waits for two runs of the
+   * historical management duties. The load rule requires one replica of each segment in
+   * {@link #TIER}. The only historical serves the given served segments and does not
+   * load other segments.
+   */
+  private void startCoordinatorAndAwaitRuns(
+      List<DataSegment> usedSegments,
+      List<DataSegment> servedSegments
+  ) throws InterruptedException
+  {
+    // Let MarkOvershadowedSegmentsAsUnused run in the first coordinator run
+    dynamicConfig.set(CoordinatorDynamicConfig.builder().withMarkSegmentAsUnusedDelayMillis(0).build());
+
+    EasyMock.expect(metadataRuleManager.getRulesSnapshot())
+            .andReturn(clusterDefaultRules(new ForeverLoadRule(Map.of(TIER, 1), null)))
+            .anyTimes();
+    EasyMock.replay(metadataRuleManager);
+
+    final DruidDataSource dataSource = new DruidDataSource(DATASOURCE, Collections.emptyMap());
+    usedSegments.forEach(dataSource::addSegment);
+    setupSegmentsMetadataMock(dataSource);
+
+    final DruidServer historical =
+        new DruidServer("server1", "localhost", null, 5L, null, ServerType.HISTORICAL, TIER, 0);
+    servedSegments.forEach(historical::addDataSegment);
+    setupPeons(Map.of("server1", new TestLoadQueuePeon()));
+    EasyMock.expect(serverInventoryView.getInventory()).andReturn(List.of(historical)).anyTimes();
+    EasyMock.expect(serverInventoryView.isStarted()).andReturn(true).anyTimes();
+    EasyMock.replay(serverInventoryView, loadQueueTaskMaster);
+
+    coordinator.start();
+    serviceEmitter.coordinatorRunLatch.await();
+  }
+
+  private long getUnderReplicatedCount(boolean queryableSegmentsOnly)
+  {
+    return coordinator.getTierToDatasourceToUnderReplicatedCount(false, queryableSegmentsOnly)
+                      .get(TIER)
+                      .getLong(DATASOURCE);
+  }
+
+  private static DataSegment createSegment(String interval, String version)
+  {
+    return DataSegment.builder(SegmentId.of(DATASOURCE, Intervals.of(interval), version, 0))
+                      .size(0)
+                      .build();
+  }
+
+  private static DataSegment createSegment(Interval interval, ShardSpec shardSpec)
+  {
+    return DataSegment.builder(SegmentId.of(DATASOURCE, interval, "v1", shardSpec))
+                      .shardSpec(shardSpec)
+                      .size(0)
+                      .build();
   }
 
   @Test

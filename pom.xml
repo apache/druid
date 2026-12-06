@@ -75,7 +75,7 @@
         <java.version>25</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.resourceEncoding>UTF-8</project.build.resourceEncoding>
-        <maven.resolver.version>2.0.25</maven.resolver.version>
+        <maven.resolver.version>2.0.26</maven.resolver.version>
         <apache.curator.version>5.9.0</apache.curator.version>
         <apache.kafka.version>4.4.0</apache.kafka.version>
         <!-- when updating apache ranger, verify the usage of aws-bundle-sdk vs aws-logs-sdk
@@ -99,15 +99,16 @@
         <datasketches.memory.version>2.2.0</datasketches.memory.version>
         <derby.version>10.17.1.0</derby.version>
         <dropwizard.metrics.version>4.2.40</dropwizard.metrics.version>
-        <errorprone.annotations.version>2.52.0</errorprone.annotations.version>
-        <errorprone.version>2.52.0</errorprone.version>
+        <errorprone.annotations.version>2.53.0</errorprone.annotations.version>
+        <errorprone.version>2.53.0</errorprone.version>
         <fabric8.version>8.0.0</fabric8.version>
         <fastutil.version>8.5.19</fastutil.version>
         <guava.version>33.8.0-jre</guava.version>
         <guice.version>6.0.0</guice.version>
         <hamcrest.version>3.0</hamcrest.version>
         <iceberg.core.version>1.12.0</iceberg.core.version>
-        <arrow.version>19.0.0</arrow.version>
+        <immutables.version>2.12.3</immutables.version>
+        <arrow.version>20.0.0</arrow.version>
         <jetty.version>12.1.15</jetty.version>
         <jspecify.version>1.0.1</jspecify.version>
         <jersey.version>1.19.4</jersey.version>
@@ -116,7 +117,7 @@
         <log4j.version>2.26.1</log4j.version>
         <mysql.version>26.10.0</mysql.version>
         <mariadb.version>4.0.0</mariadb.version>
-        <netty4.version>4.2.20.Final</netty4.version>
+        <netty4.version>4.2.21.Final</netty4.version>
         <postgresql.version>42.7.14</postgresql.version>
         <protobuf.version>4.36.2</protobuf.version>
         <resilience4j.version>2.4.0</resilience4j.version>
@@ -129,19 +130,20 @@
         <!-- AWS SDK v1 is still used as a transitive dependency by Hadoop and Ranger extensions.
              It should be removed once those extensions are upgraded or dropped (see #19109). -->
         <aws.sdk.v1.version>1.12.797</aws.sdk.v1.version>
-        <aws.sdk.v2.version>2.58.0</aws.sdk.v2.version>
+        <aws.sdk.v2.version>2.59.4</aws.sdk.v2.version>
         <aws.msk.iam.auth.version>2.4.0</aws.msk.iam.auth.version>
         <caffeine.version>3.3.1</caffeine.version>
         <jacoco.version>0.8.16</jacoco.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <hibernate-validator.version>9.1.6.Final</hibernate-validator.version>
         <httpclient.version>4.5.14</httpclient.version>
+        <httpcore5.version>5.5</httpcore5.version>
         <okhttp.version>5.5.1</okhttp.version>
         <kubernetes.client.version>25.0.0-legacy</kubernetes.client.version>
-        <zookeeper.version>3.8.8</zookeeper.version>
+        <zookeeper.version>3.9.7</zookeeper.version>
         <checkerframework.version>4.4.0</checkerframework.version>
         <com.google.apis.compute.version>v1-rev20230606-2.0.0</com.google.apis.compute.version>
-        <com.google.cloud.libraries-bom.version>26.93.0</com.google.cloud.libraries-bom.version>
+        <com.google.cloud.libraries-bom.version>26.94.0</com.google.cloud.libraries-bom.version>
         <jdk.strong.encapsulation.argLine>
             <!-- Strong encapsulation parameters -->
             <!-- When updating this list, update all four locations: -->
@@ -437,7 +439,7 @@
             <dependency>
                 <groupId>io.projectreactor</groupId>
                 <artifactId>reactor-core</artifactId>
-                <version>3.8.8</version>
+                <version>3.9.0</version>
             </dependency>
 
             <!-- Arrow + Iceberg-Arrow -->
@@ -582,6 +584,11 @@
                     <exclusion>
                         <groupId>io.netty</groupId>
                         <artifactId>netty-transport-native-epoll</artifactId>
+                    </exclusion>
+                    <!-- ZK 3.9 adds this for optional OpenSSL. Druid uses the JDK SSL provider. -->
+                    <exclusion>
+                        <groupId>io.netty</groupId>
+                        <artifactId>netty-tcnative-boringssl-static</artifactId>
                     </exclusion>
                     <exclusion>
                         <groupId>com.github.spotbugs</groupId>
@@ -898,6 +905,33 @@
                 </exclusions>
             </dependency>
             <dependency>
+                <groupId>org.eclipse.jetty.compression</groupId>
+                <artifactId>jetty-compression-common</artifactId>
+                <version>${jetty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.jetty.compression</groupId>
+                <artifactId>jetty-compression-gzip</artifactId>
+                <version>${jetty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.jetty.compression</groupId>
+                <artifactId>jetty-compression-server</artifactId>
+                <version>${jetty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.jetty.compression</groupId>
+                <artifactId>jetty-compression-zstandard</artifactId>
+                <version>${jetty.version}</version>
+                <exclusions>
+                    <!-- zstd-jni is already provided by druid-processing; keep a single Druid-managed native library version. -->
+                    <exclusion>
+                        <groupId>com.github.luben</groupId>
+                        <artifactId>zstd-jni</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <dependency>
                 <groupId>org.eclipse.jetty.ee8</groupId>
                 <artifactId>jetty-ee8-servlet</artifactId>
                 <version>${jetty.version}</version>
@@ -1038,7 +1072,7 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.14.0</version>
+                <version>1.14.1</version>
             </dependency>
             <dependency>
                 <groupId>org.xerial.snappy</groupId>
@@ -1093,7 +1127,12 @@
             <dependency>
                 <groupId>org.apache.httpcomponents.core5</groupId>
                 <artifactId>httpcore5</artifactId>
-                <version>5.4.4</version>
+                <version>${httpcore5.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5-h2</artifactId>
+                <version>${httpcore5.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.httpcomponents</groupId>
@@ -1164,7 +1203,7 @@
             <dependency>
                 <groupId>org.roaringbitmap</groupId>
                 <artifactId>RoaringBitmap</artifactId>
-                <version>1.6.29</version>
+                <version>1.6.30</version>
             </dependency>
             <dependency>
                 <groupId>org.yaml</groupId>
@@ -1254,7 +1293,7 @@
             <dependency>
                 <groupId>org.codehaus.plexus</groupId>
                 <artifactId>plexus-utils</artifactId>
-                <version>4.1.0</version>
+                <version>4.2.0</version>
             </dependency>
             <dependency>
                 <groupId>com.github.ben-manes.caffeine</groupId>
@@ -1264,7 +1303,7 @@
             <dependency>
                 <groupId>org.apache.maven</groupId>
                 <artifactId>maven-artifact</artifactId>
-                <version>3.10.1</version>
+                <version>3.10.2</version>
             </dependency>
             <dependency>
                 <groupId>javax.ws.rs</groupId>
@@ -1512,7 +1551,7 @@
           <dependency>
             <groupId>org.immutables</groupId>
             <artifactId>value-annotations</artifactId>
-            <version>2.12.3</version>
+            <version>${immutables.version}</version>
           </dependency>
           <dependency>
             <groupId>org.apache.hadoop</groupId>
@@ -2057,7 +2096,7 @@
                   <dependency>
                     <groupId>org.codehaus.plexus</groupId>
                     <artifactId>plexus-utils</artifactId>
-                    <version>4.1.0</version>
+                    <version>4.2.0</version>
                   </dependency>
                 </dependencies>
               </plugin>
