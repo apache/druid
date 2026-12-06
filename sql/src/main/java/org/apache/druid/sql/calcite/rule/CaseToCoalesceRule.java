@@ -19,8 +19,8 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.rules.SubstitutionRule;
 import org.apache.calcite.rel.type.RelDataType;
@@ -36,6 +36,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.druid.sql.calcite.aggregation.builtin.EarliestLatestAnySqlAggregator;
+import org.immutables.value.Value;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,11 +49,17 @@ import java.util.List;
  * in other cases, such as {@link EarliestLatestAnySqlAggregator#EARLIEST} and
  * {@link EarliestLatestAnySqlAggregator#LATEST}.
  */
-public class CaseToCoalesceRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class CaseToCoalesceRule extends RelRule<CaseToCoalesceRule.Config> implements SubstitutionRule
 {
   public CaseToCoalesceRule()
   {
-    super(operand(RelNode.class, any()));
+    this(ImmutableCaseToCoalesceRule.Config.builder().build());
+  }
+
+  protected CaseToCoalesceRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -189,6 +196,24 @@ public class CaseToCoalesceRule extends RelOptRule implements SubstitutionRule
       return typeName == castType.getSqlTypeName();
     } else {
       return SqlTypeUtil.equalSansNullability(typeFactory, argRexNode.getType(), castType);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(RelNode.class).anyInputs();
+    }
+
+    @Override
+    default CaseToCoalesceRule toRule()
+    {
+      return new CaseToCoalesceRule(this);
     }
   }
 }

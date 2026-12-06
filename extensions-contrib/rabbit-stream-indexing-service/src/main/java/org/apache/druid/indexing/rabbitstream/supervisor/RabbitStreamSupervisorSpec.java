@@ -95,7 +95,7 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   public String getSource()
   {
-    return getIoConfig() != null ? getIoConfig().getStream() : null;
+    return getSpec().getIOConfig() != null ? getSpec().getIOConfig().getStream() : null;
   }
 
   @Override
@@ -112,19 +112,21 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public RabbitStreamSupervisorTuningConfig getTuningConfig()
   {
-    return (RabbitStreamSupervisorTuningConfig) super.getTuningConfig();
+    return getSpec().getTuningConfig();
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public RabbitStreamSupervisorIOConfig getIoConfig()
   {
-    return (RabbitStreamSupervisorIOConfig) super.getIoConfig();
+    return getSpec().getIOConfig();
   }
 
   @Override
@@ -140,9 +142,9 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
     return new RabbitStreamSupervisorSpec(
         getId(),
         getSpec(),
-        getDataSchema(),
-        getTuningConfig(),
-        getIoConfig(),
+        getSpec().getDataSchema(),
+        getSpec().getTuningConfig(),
+        getSpec().getIOConfig(),
         getContext(),
         suspend,
         taskStorage,
@@ -209,9 +211,9 @@ public class RabbitStreamSupervisorSpec extends SeekableStreamSupervisorSpec
   public String toString()
   {
     return "RabbitStreamSupervisorSpec{" +
-        "dataSchema=" + getDataSchema() +
-        ", tuningConfig=" + getTuningConfig() +
-        ", ioConfig=" + getIoConfig() +
+        "dataSchema=" + getSpec().getDataSchema() +
+        ", tuningConfig=" + getSpec().getTuningConfig() +
+        ", ioConfig=" + getSpec().getIOConfig() +
         ", context=" + getContext() +
         ", suspend=" + isSuspended() +
         '}';

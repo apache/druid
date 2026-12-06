@@ -19,25 +19,32 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.druid.sql.calcite.rel.DruidUnionRel;
+import org.immutables.value.Value;
 
 import java.util.Collections;
 
 /**
  * Rule that pushes LIMIT and OFFSET into a {@link DruidUnionRel}.
  */
-public class DruidSortUnionRule extends RelOptRule
+@Value.Enclosing
+public class DruidSortUnionRule extends RelRule<DruidSortUnionRule.Config>
 {
 
   private static final DruidSortUnionRule INSTANCE = new DruidSortUnionRule();
 
   private DruidSortUnionRule()
   {
-    super(operand(Sort.class, operand(DruidUnionRel.class, any())));
+    this(ImmutableDruidSortUnionRule.Config.builder().build());
+  }
+
+  private DruidSortUnionRule(final Config config)
+  {
+    super(config);
   }
 
   public static DruidSortUnionRule instance()
@@ -78,6 +85,26 @@ public class DruidSortUnionRule extends RelOptRule
               .sortLimit(offset, -1, Collections.emptyList())
               .build()
       );
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Sort.class).oneInput(
+          b1 -> b1.operand(DruidUnionRel.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidSortUnionRule toRule()
+    {
+      return new DruidSortUnionRule(this);
     }
   }
 }

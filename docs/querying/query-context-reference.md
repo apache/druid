@@ -381,8 +381,8 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 
 | | |
 |---|---|
-|**Description**|Query timeout in millis, beyond which unfinished queries will be cancelled. 0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`). To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).|
-|**Type**|Long|
+|**Description**|Query timeout, beyond which unfinished queries are cancelled. Accepts a number of milliseconds or a [human-readable duration](../configuration/human-readable-duration.md), such as `30s` or `PT30S`. 0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`). To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).|
+|**Type**|Long in [0, 9223372036854775807]|
 |**Default**|`druid.server.http.defaultQueryTimeout`|
 |**Query**|JSON, SQL|
 |**Engine**|Native|
@@ -663,7 +663,7 @@ The following parameters apply to SQL queries only. For how to set them, see [SQ
 
 | | |
 |---|---|
-|**Description**|Calcite parameter which controls whether to merge two Project operators when inlining expressions causes complexity to increase. Implemented as a workaround to exception `There are not enough rules to produce a node with desired properties: convention=DRUID, sort=[]` thrown after rejecting the merge of two projects.|
+|**Description**|Calcite parameter which controls whether to merge two Project operators, or push a Filter below a Project, when inlining expressions causes complexity to increase. Implemented as a workaround to exception `There are not enough rules to produce a node with desired properties: convention=DRUID, sort=[]` thrown after rejecting such a merge or push.|
 |**Type**|Integer|
 |**Default**|`1000`|
 |**Query**|SQL|
@@ -685,7 +685,7 @@ The following parameters apply to SQL queries only. For how to set them, see [SQ
 
 | | |
 |---|---|
-|**Description**|SQL query ID. For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](../querying/query-context-reference.md). Setting `queryId` for a SQL request has no effect. All native queries underlying SQL use an auto-generated `queryId`.|
+|**Description**|SQL query ID. For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](../querying/query-context-reference.md). If `queryId` is also set, all native queries underlying SQL use it as their `queryId`. Otherwise, each native query uses an auto-generated `queryId`.|
 |**Type**|String|
 |**Default**|auto-generated|
 |**Query**|SQL|
@@ -713,6 +713,18 @@ The following parameters apply to SQL queries only. For how to set them, see [SQ
 |**Query**|SQL|
 |**Engine**|Native, MSQ, Dart|
 |**Since**|30.0.1|
+
+### `sqlScanTimeOrder`
+
+| | |
+|---|---|
+|**Description**|When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order to tables. The ordering is preserved by filters, limits, and `UNION ALL`; it is discarded by other operations. Setting this parameter to `none` has the same effect as not setting it at all.|
+|**Type**|Enum (`ascending`, `descending`, `none`)|
+|**Default**|`none`|
+|**Query**|SQL|
+|**Engine**|Native, MSQ, Dart|
+|**Statement**|SELECT|
+|**Since**|40.0.0|
 
 ### `sqlStringifyArrays`
 
