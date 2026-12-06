@@ -124,7 +124,6 @@ import org.apache.druid.sql.calcite.view.ViewManager;
 import org.apache.druid.sql.guice.SqlModule;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.inject.Named;
 
@@ -1175,7 +1174,7 @@ public class SqlTestFramework
           serverConfig,
           injector.getInstance(Cache.class),
           injector.getInstance(CacheConfig.class),
-          new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+          new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1),
           new SubqueryCountStatsProvider(),
           new DefaultGenericQueryMetricsFactory()
       );
@@ -1185,7 +1184,7 @@ public class SqlTestFramework
     @LazySingleton
     public SubqueryGuardrailHelper makeSubqueryGuardrailHelper()
     {
-      return new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1);
+      return new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1);
     }
 
     @Override
