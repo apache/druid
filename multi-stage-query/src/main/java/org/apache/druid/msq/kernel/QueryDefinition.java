@@ -39,7 +39,6 @@ import org.apache.druid.query.QueryContext;
 import org.apache.druid.segment.column.RowSignature;
 
 import javax.annotation.Nullable;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -202,10 +201,15 @@ public class QueryDefinition
    */
   public RowSignature getOutputRowSignature()
   {
-    RowSignature signature = stageDefinitions.get(finalStage).getSignature();
-    List<String> names = new ArrayList<>(signature.getColumnNames());
-    names.remove(QueryKitUtils.PARTITION_BOOST_COLUMN);
-    return signature.buildSafeSignature(names);
+    final RowSignature signature = stageDefinitions.get(finalStage).getSignature();
+    final RowSignature.Builder builder = RowSignature.builder();
+    for (int i = 0; i < signature.size(); i++) {
+      final String columnName = signature.getColumnName(i);
+      if (!QueryKitUtils.PARTITION_BOOST_COLUMN.equals(columnName)) {
+        builder.add(columnName, signature.getColumnType(i).orElse(null));
+      }
+    }
+    return builder.build();
   }
 
   public QueryDefinition withOverriddenContext(Map<String, Object> contextOverride)

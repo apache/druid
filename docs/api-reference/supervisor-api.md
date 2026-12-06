@@ -105,6 +105,9 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
 Retrieves an array of active supervisor objects. If there are no active supervisors, it returns an empty array. For reference on the supervisor object properties, see the preceding [table](#supervisor-information).
 
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties within each returned supervisor specification are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
+
 #### URL
 
 `GET` `/druid/indexer/v1/supervisor?full`
@@ -832,6 +835,9 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
 Retrieves the specification for a single supervisor. The returned specification includes the `dataSchema`, `ioConfig`, and `tuningConfig` objects.
 
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
+
 #### URL
 
 `GET` `/druid/indexer/v1/supervisor/{supervisorId}`
@@ -1529,6 +1535,9 @@ An audit history provides a comprehensive log of events, including supervisor co
 
 Retrieves an audit history of specs for all supervisors.
 
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties within each supervisor specification in the audit history are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
+
 #### URL
 
 `GET` `/druid/indexer/v1/supervisor/history`
@@ -1882,6 +1891,9 @@ Host: http://ROUTER_IP:ROUTER_PORT
 ### Get audit history for a specific supervisor
 
 Retrieves an audit history of specs for a single supervisor.
+
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties within each supervisor specification in the audit history are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
 
 #### URL
 
@@ -2287,6 +2299,9 @@ The following table lists the properties of a supervisor spec:
 |`ioConfig`|Object|The I/O configuration object to define the connection and I/O-related settings for the supervisor and indexing task.|Yes|
 |`dataSchema`|Object|The schema for the indexing task to use during ingestion. See [`dataSchema`](../ingestion/ingestion-spec.md#dataschema) for more information.|Yes|
 |`tuningConfig`|Object|The tuning configuration object to define performance-related settings for the supervisor and indexing tasks.|No|
+
+The flat submission format, with `dataSchema`, `ioConfig`, and `tuningConfig` at the top level, is deprecated and will be removed in a future release.
+Druid still accepts this format. For new submissions, place these properties inside the `spec` object.
 
 When called on an existing supervisor, Druid compares the submitted spec with the running one. If the change requires a restart, the supervisor signals its tasks to stop reading and begin publishing, then exits. Druid creates a new supervisor using the submitted spec, retaining existing publishing tasks and starting new tasks from the previous task offsets. This allows configuration changes without interrupting data processing.
 

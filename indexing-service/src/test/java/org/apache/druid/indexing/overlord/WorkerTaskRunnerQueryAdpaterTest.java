@@ -29,6 +29,7 @@ import org.apache.druid.indexing.worker.Worker;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.RE;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.HttpResponseHandler;
@@ -96,7 +97,7 @@ public class WorkerTaskRunnerQueryAdpaterTest
   @Test
   public void testDisableWorker() throws Exception
   {
-    final URL workerUrl = new URL("http://worker-host1/druid/worker/v1/disable");
+    final URL workerUrl = URIs.toURL("http://worker-host1/druid/worker/v1/disable");
     final String workerResponse = "{\"worker-host1\":\"disabled\"}";
     Capture<Request> capturedRequest = getHttpClientRequestCapture(HttpResponseStatus.OK, workerResponse);
 
@@ -111,7 +112,7 @@ public class WorkerTaskRunnerQueryAdpaterTest
   @Test
   public void testDisableWorkerWhenWorkerRaisesError() throws Exception
   {
-    final URL workerUrl = new URL("http://worker-host1/druid/worker/v1/disable");
+    final URL workerUrl = URIs.toURL("http://worker-host1/druid/worker/v1/disable");
     Capture<Request> capturedRequest = getHttpClientRequestCapture(HttpResponseStatus.INTERNAL_SERVER_ERROR, "");
 
     EasyMock.replay(workerTaskRunner, taskMaster, httpClient);
@@ -139,7 +140,7 @@ public class WorkerTaskRunnerQueryAdpaterTest
   @Test
   public void testEnableWorker() throws Exception
   {
-    final URL workerUrl = new URL("https://worker-host2/druid/worker/v1/enable");
+    final URL workerUrl = URIs.toURL("https://worker-host2/druid/worker/v1/enable");
     final String workerResponse = "{\"worker-host2\":\"enabled\"}";
     Capture<Request> capturedRequest = getHttpClientRequestCapture(HttpResponseStatus.OK, workerResponse);
 
@@ -154,7 +155,7 @@ public class WorkerTaskRunnerQueryAdpaterTest
   @Test
   public void testEnableWorkerWhenWorkerRaisesError() throws Exception
   {
-    final URL workerUrl = new URL("https://worker-host2/druid/worker/v1/enable");
+    final URL workerUrl = URIs.toURL("https://worker-host2/druid/worker/v1/enable");
     Capture<Request> capturedRequest = getHttpClientRequestCapture(HttpResponseStatus.INTERNAL_SERVER_ERROR, "");
 
     EasyMock.replay(workerTaskRunner, taskMaster, httpClient);

@@ -29,6 +29,7 @@ import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
 import org.apache.druid.java.util.common.RE;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
@@ -42,8 +43,6 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 
 import java.io.ByteArrayInputStream;
-import java.net.URI;
-import java.net.URL;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -138,7 +137,7 @@ public class ChangeRequestHttpSyncerTest
         jsonMapper,
         httpClient,
         Execs.scheduledSingleThreaded("ChangeRequestHttpSyncerTest"),
-        URI.create("http://localhost:8080/").toURL(),
+        URIs.toURL("http://localhost:8080/"),
         "/xx",
         typeRef,
         50000,
@@ -228,7 +227,7 @@ public class ChangeRequestHttpSyncerTest
         jsonMapper,
         new TestHttpClient(ImmutableList.of()),
         exec,
-        new URL("http://localhost:8080/"),
+        URIs.toURL("http://localhost:8080/"),
         "/xx",
         typeRef,
         50000,

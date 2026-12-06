@@ -48,6 +48,7 @@ import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.sql.calcite.util.CalciteTests;
+import org.apache.druid.sql.calcite.util.QueryFrameworkUtils;
 import org.apache.druid.sql.http.ResultFormat;
 import org.apache.druid.sql.http.SqlQuery;
 import org.apache.druid.storage.NilStorageConnector;
@@ -68,6 +69,16 @@ import java.util.Map;
 
 public class SqlMSQStatementResourcePostTest extends MSQTestBase
 {
+  /**
+   * The test authorizer allows reading this datasource but denies writing it.
+   */
+  private static final String READ_ONLY_DATASOURCE = "readOnlyDatasource";
+  private static final String FORBIDDEN_INSERT_MESSAGE = StringUtils.format(
+      "Unauthorized: user[allowAll] has no WRITE permission on resource type[DATASOURCE] name[%s] "
+      + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
+      READ_ONLY_DATASOURCE
+  );
+
   private SqlStatementResource resource;
 
 
@@ -82,7 +93,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         authorizerMapper,
         new DefaultQueryConfig(Map.of("debug", "false")),
         new ServerConfig(),
-        null
+        null,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
   }
 
@@ -181,6 +193,35 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         "The sql statement api currently does not support the provided execution mode [SYNC]. "
         + "Please set [executionMode] to [ASYNC] in the query context",
         Response.Status.BAD_REQUEST
+    );
+  }
+
+  @Test
+  public void testInvalidContextReturnsBadRequest()
+  {
+    SqlStatementResourceTest.assertExceptionMessage(
+        resource.doPost(asyncQuery("SET debug = 2; select * from foo"), SqlStatementResourceTest.makeOkRequest()),
+        "Context parameter [debug] is boolean, which allows only 0/1, '0'/'1', true/false, or 'true'/'false' (in any case), but was given [2]",
+        Response.Status.BAD_REQUEST
+    );
+    // The resource rejects unknown parameters as configured
+    SqlStatementResourceTest.assertExceptionMessage(
+        resource.doPost(asyncQuery("SET useCahce = false; select * from foo"), SqlStatementResourceTest.makeOkRequest()),
+        "Unknown query context parameter [useCahce]. Did you mean [useCache]?",
+        Response.Status.BAD_REQUEST
+    );
+  }
+
+  private static SqlQuery asyncQuery(final String sql)
+  {
+    return new SqlQuery(
+        sql,
+        null,
+        false,
+        false,
+        false,
+        QueryContext.ofMap(QueryContextParameters.EXECUTION_MODE, ExecutionMode.ASYNC),
+        null
     );
   }
 
@@ -340,6 +381,36 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
   }
 
   @Test
+  public void forbiddenTest_namesDeniedResource()
+  {
+    // The target is visible (READ is allowed) but not writable, so the denial reaches the caller as a 403.
+    SqlStatementResourceTest.assertExceptionMessage(
+        postForbiddenInsert(),
+        FORBIDDEN_INSERT_MESSAGE,
+        Response.Status.FORBIDDEN
+    );
+  }
+
+  /**
+   * Posts an INSERT into {@link #READ_ONLY_DATASOURCE}, which the test authorizer lets the caller read but not write.
+   */
+  private Response postForbiddenInsert()
+  {
+    return resource.doPost(
+        new SqlQuery(
+            StringUtils.format("INSERT INTO %s SELECT * FROM foo PARTITIONED BY ALL", READ_ONLY_DATASOURCE),
+            null,
+            false,
+            false,
+            false,
+            defaultAsyncContext(),
+            null
+        ),
+        SqlStatementResourceTest.makeOkRequest()
+    );
+  }
+
+  @Test
   public void durableStorageDisabledTest()
   {
     SqlStatementResource resourceWithDurableStorage = new SqlStatementResource(
@@ -350,7 +421,8 @@ public class SqlMSQStatementResourcePostTest extends MSQTestBase
         authorizerMapper,
         DefaultQueryConfig.NIL,
         new ServerConfig(),
-        null
+        null,
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
 
     String errorMessage = "The sql statement api cannot read from the select destination [durableStorage] provided in "

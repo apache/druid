@@ -337,13 +337,13 @@ To support proxy connection for your extension's HTTP client:
 
 1. Add `HttpClientProxyConfig` as a `@JsonProperty` to the HTTP config class of your extension.
 2. In the extension's module class, add `HttpProxyConfig` config to `HttpClientConfig`.
-For example, where `config` variable is the extension's HTTP config from step 1:
+For example, where `config` is the extension's HTTP config from step 1 and `getReadTimeout()` returns a `java.time.Duration`:
 
 ```java
 final HttpClientConfig.Builder builder = HttpClientConfig
     .builder()
     .withNumConnections(1)
-    .withReadTimeout(config.getReadTimeout().toStandardDuration())
+    .withReadTimeout(config.getReadTimeout())
     .withHttpProxyConfig(config.getProxyConfig());
 ```
 

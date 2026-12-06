@@ -1,5 +1,3 @@
-#!/bin/bash
-
 # Licensed to the Apache Software Foundation (ASF) under one or more
 # contributor license agreements.  See the NOTICE file distributed with
 # this work for additional information regarding copyright ownership.
@@ -15,12 +13,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-set -e
-set -x
+name: "Merge blocking labels"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
-export MAVEN_OPTS=-Xmx8g
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
-echo 'Running Maven install...'
-./mvnw -B install -q -ff -pl '!distribution' -P skip-tests -Dweb.console.skip=true -Dcyclonedx.skip
+permissions: {}
 
-./mvnw -B rewrite:dryRun -Dweb.console.skip=true
+jobs:
+  merge-blocking-labels:
+    runs-on: ubuntu-slim
+    steps:
+      - name: Fail while the PR has the Do Not Merge label
+        if: ${{ contains(github.event.pull_request.labels.*.name, 'Do Not Merge') }}
+        run: echo "::error::Remove the 'Do Not Merge' label to let this PR merge." && exit 1

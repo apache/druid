@@ -678,7 +678,7 @@ public class SupervisorManager implements SupervisorStatsProvider
 
     // Simulate from the supervisor's live task count unless the caller pins one.
     final SeekableStreamSupervisorSpec supervisorSpec = Objects.requireNonNull(supervisorPair.rhs);
-    final int currentTaskCount = supervisorSpec.getIoConfig().getTaskCount();
+    final int currentTaskCount = supervisorSpec.getSpec().getIOConfig().getTaskCount();
     final int simulationTaskCount = Math.max(
         config.getTaskCountMin(),
         Math.min(
@@ -696,7 +696,7 @@ public class SupervisorManager implements SupervisorStatsProvider
           supervisorId
       );
     }
-    final long taskDurationSeconds = supervisorSpec.getIoConfig().getTaskDuration().getStandardSeconds();
+    final long taskDurationSeconds = supervisorSpec.getSpec().getIOConfig().getTaskDuration().getStandardSeconds();
 
     // Assume that the tasks are fully used since there is some lag
     final double idleRatio = config.getOptimalTaskIdleRatio();
