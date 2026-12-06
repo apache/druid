@@ -46,6 +46,6 @@ public class CaffeineCacheProvider extends CaffeineCacheConfig implements CacheP
   @Override
   public Cache get()
   {
-    return CaffeineCache.create(this, createExecutor(), runtimeInfo.getMaxHeapSizeBytes());
+    return CaffeineCache.create(this, createExecutor(), runtimeInfo);
   }
 }

@@ -32,7 +32,7 @@ import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 
 import java.nio.ByteBuffer;
 import java.util.Map;
@@ -62,13 +62,13 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
   // Used in testing
   public static CaffeineCache create(final CaffeineCacheConfig config, final Executor executor)
   {
-    return create(config, executor, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes());
+    return create(config, executor, new RuntimeInfo());
   }
 
   public static CaffeineCache create(
       final CaffeineCacheConfig config,
       final Executor executor,
-      final long maxHeapSizeBytes
+      final RuntimeInfo runtimeInfo
   )
   {
     Caffeine<Object, Object> builder = Caffeine.newBuilder().recordStats();
@@ -79,7 +79,7 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
     if (config.getSizeInBytes() >= 0) {
       builder.maximumWeight(config.getSizeInBytes());
     } else {
-      builder.maximumWeight(Math.min(MAX_DEFAULT_BYTES, maxHeapSizeBytes / 20));
+      builder.maximumWeight(Math.min(MAX_DEFAULT_BYTES, runtimeInfo.getMaxHeapSizeBytes() / 20));
     }
     builder
         .weigher((NamedKey key, byte[] value) -> value.length

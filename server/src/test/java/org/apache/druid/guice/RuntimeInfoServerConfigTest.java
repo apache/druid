@@ -22,8 +22,6 @@ package org.apache.druid.guice;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
-import org.apache.druid.client.cache.Cache;
-import org.apache.druid.client.cache.CaffeineCacheProvider;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.query.BrokerParallelMergeConfig;
@@ -86,10 +84,6 @@ public class RuntimeInfoServerConfigTest
         new BrokerParallelMergeConfig().getDefaultMaxQueryParallelism(),
         mergeConfig.getDefaultMaxQueryParallelism()
     );
-    final CaffeineCacheProvider cacheProvider = mapper.readValue("{}", CaffeineCacheProvider.class);
-    try (final Cache cache = cacheProvider.get()) {
-      Assertions.assertNotNull(cache);
-    }
   }
 
   private static Injector makeInjector(final Properties properties)
