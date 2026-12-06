@@ -68,7 +68,6 @@ public class SegmentIdParseBenchmark
   @Setup(Level.Trial)
   public void setup()
   {
-    System.out.println(DateTimes.class.getProtectionDomain().getCodeSource());
     idsWithExplicitPartition = new ArrayList<>();
     idsWithoutExplicitPartition = new ArrayList<>();
     idsWithUnderscoreInVersion = new ArrayList<>();

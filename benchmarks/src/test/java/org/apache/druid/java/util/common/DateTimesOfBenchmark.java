@@ -59,7 +59,6 @@ public class DateTimesOfBenchmark
   @Setup(Level.Trial)
   public void setup()
   {
-    System.out.println(DateTimes.class.getProtectionDomain().getCodeSource());
     canonicalTimestamps = new ArrayList<>();
     nonCanonicalOffsetTimestamps = new ArrayList<>();
     epochMillisTimestamps = new ArrayList<>();

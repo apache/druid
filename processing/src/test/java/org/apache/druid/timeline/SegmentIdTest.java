@@ -241,7 +241,6 @@ public class SegmentIdTest
     Assertions.assertEquals(Intervals.of("2015-01-02/2015-01-03"), parsed.getInterval());
     Assertions.assertEquals(dataSource, parsed.getDataSource());
     Assertions.assertEquals("ver", parsed.getVersion());
-    Assertions.assertEquals(Intervals.of("2015-01-02/2015-01-03"), parsed.getInterval());
   }
 
   @Test
