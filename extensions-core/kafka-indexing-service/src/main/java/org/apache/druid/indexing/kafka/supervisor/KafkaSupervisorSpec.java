@@ -131,17 +131,19 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KafkaSupervisorTuningConfig getTuningConfig()
   {
-    return (KafkaSupervisorTuningConfig) super.getTuningConfig();
+    return getSpec().getTuningConfig();
   }
 
   @Override
   @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KafkaSupervisorIOConfig getIoConfig()
   {
-    return (KafkaSupervisorIOConfig) super.getIoConfig();
+    return getSpec().getIOConfig();
   }
 
   @Override

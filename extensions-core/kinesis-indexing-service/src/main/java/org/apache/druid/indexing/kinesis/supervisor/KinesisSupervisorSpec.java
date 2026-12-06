@@ -151,17 +151,19 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KinesisSupervisorTuningConfig getTuningConfig()
   {
-    return (KinesisSupervisorTuningConfig) super.getTuningConfig();
+    return getSpec().getTuningConfig();
   }
 
   @Override
   @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KinesisSupervisorIOConfig getIoConfig()
   {
-    return (KinesisSupervisorIOConfig) super.getIoConfig();
+    return getSpec().getIOConfig();
   }
 
   @Override
