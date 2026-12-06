@@ -47,11 +47,13 @@ import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.granularity.AllGranularity;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.query.DruidProcessingConfigTest.MockRuntimeInfo;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.NoopTaskLogs;
 import org.apache.druid.testing.TemporaryFolderExtension;
+import org.apache.druid.utils.RuntimeInfo;
 import org.assertj.core.util.Lists;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
@@ -274,7 +276,8 @@ public class ForkingTaskRunnerTest
         new DefaultObjectMapper(),
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -326,7 +329,8 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -385,7 +389,8 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        dirTracker
+        dirTracker,
+        new RuntimeInfo()
     )
     {
       @Override
@@ -496,7 +501,7 @@ public class ForkingTaskRunnerTest
     final AtomicInteger xmxJavaOptsArrayIndex = new AtomicInteger(-1);
     TaskConfig taskConfig = makeDefaultTaskConfigBuilder()
         .build();
-    final WorkerConfig workerConfig = new WorkerConfig();
+    final WorkerConfig workerConfig = new WorkerConfig().setCapacity(2);
     ForkingTaskRunner forkingTaskRunner = new ForkingTaskRunner(
         new ForkingTaskRunnerConfig(),
         taskConfig,
@@ -506,12 +511,14 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new MockRuntimeInfo(8, 0, 0)
     )
     {
       @Override
       ProcessHolder runTaskProcess(List<String> command, File logFile, TaskLocation taskLocation)
       {
+        Assertions.assertTrue(command.contains("-XX:ActiveProcessorCount=4"));
         xmxJavaOptsIndex.set(command.indexOf("-Xmx1g"));
         xmxJavaOptsArrayIndex.set(command.indexOf("-Xmx10g"));
 
@@ -557,7 +564,8 @@ public class ForkingTaskRunnerTest
         OBJECT_MAPPER,
         new DruidNode("middleManager", "host", false, 8091, null, null, true, false, null, 9443),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -624,7 +632,8 @@ public class ForkingTaskRunnerTest
         OBJECT_MAPPER,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -680,7 +689,8 @@ public class ForkingTaskRunnerTest
         new DefaultObjectMapper(),
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        dirTracker
+        dirTracker,
+        new RuntimeInfo()
     )
     {
       @Override
@@ -727,7 +737,8 @@ public class ForkingTaskRunnerTest
             mapper,
             new DruidNode("middleManager", "host", false, 8091, null, true, false),
             new SensitiveProperties(null, null),
-            TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+            TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+            new RuntimeInfo()
     )
     {
       @Override
@@ -793,7 +804,8 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override

@@ -19,6 +19,8 @@
 
 package org.apache.druid.client.cache;
 
+import com.fasterxml.jackson.databind.InjectableValues;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
@@ -30,8 +32,11 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.initialization.Initialization;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
+import org.apache.druid.query.DruidProcessingConfigTest.MockRuntimeInfo;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +67,25 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   public void setUp()
   {
     cache = CaffeineCache.create(cacheConfig);
+  }
+
+  @Test
+  public void testInjectedHeapAndExplicitSize() throws Exception
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper().setInjectableValues(
+        new InjectableValues.Std().addValue(RuntimeInfo.class, new MockRuntimeInfo(8, 0, 20_000))
+    );
+    final CaffeineCacheProvider defaultProvider = mapper.readValue("{}", CaffeineCacheProvider.class);
+    try (final CaffeineCache injectedCache = (CaffeineCache) defaultProvider.get()) {
+      Assertions.assertEquals(1_000, injectedCache.getCache().policy().eviction().orElseThrow().getMaximum());
+    }
+    final CaffeineCacheProvider explicitProvider = mapper.readValue(
+        "{\"sizeInBytes\":42}",
+        CaffeineCacheProvider.class
+    );
+    try (final CaffeineCache injectedCache = (CaffeineCache) explicitProvider.get()) {
+      Assertions.assertEquals(42, injectedCache.getCache().policy().eviction().orElseThrow().getMaximum());
+    }
   }
 
   @Test

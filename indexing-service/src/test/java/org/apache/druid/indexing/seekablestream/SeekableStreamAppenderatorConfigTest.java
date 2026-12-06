@@ -30,11 +30,12 @@ import org.apache.druid.segment.data.CompressionStrategy;
 import org.apache.druid.segment.incremental.AppendableIndexBuilder;
 import org.apache.druid.segment.incremental.AppendableIndexSpec;
 import org.apache.druid.segment.indexing.TuningConfig;
-import org.apache.druid.utils.JvmUtils;
 import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 import java.io.File;
@@ -64,7 +65,7 @@ public class SeekableStreamAppenderatorConfigTest
     Mockito.when(tuningConfig.getMaxColumnsToMerge()).thenReturn(123);
 
     final SeekableStreamAppenderatorConfig appenderatorConfig =
-        SeekableStreamAppenderatorConfig.fromTuningConfig(tuningConfig, null);
+        SeekableStreamAppenderatorConfig.fromTuningConfig(tuningConfig, null, new RuntimeInfo());
 
     Assertions.assertEquals(tuningConfig.isReportParseExceptions(), appenderatorConfig.isReportParseExceptions());
     Assertions.assertEquals(tuningConfig.getMaxPendingPersists(), appenderatorConfig.getMaxPendingPersists());
@@ -90,6 +91,28 @@ public class SeekableStreamAppenderatorConfigTest
         appenderatorConfig.isSkipBytesInMemoryOverheadCheck()
     );
     Assertions.assertEquals(tuningConfig.getMaxColumnsToMerge(), appenderatorConfig.getMaxColumnsToMerge());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"2000000000, 17293", "1800000000, 15258"})
+  public void testFromTuningConfigUsesSuppliedRuntimeInfo(
+      final long directMemorySizeBytes,
+      final int expectedMaxColumnsToMerge
+  )
+  {
+    final SeekableStreamIndexTaskTuningConfig tuningConfig = Mockito.mock(SeekableStreamIndexTaskTuningConfig.class);
+    Mockito.when(tuningConfig.getMaxColumnsToMerge())
+           .thenReturn(SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE);
+    Mockito.when(tuningConfig.getMaxBytesInMemory()).thenReturn(0L);
+    Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault()).thenReturn(500_000_000L);
+
+    final SeekableStreamAppenderatorConfig appenderatorConfig = SeekableStreamAppenderatorConfig.fromTuningConfig(
+        tuningConfig,
+        new MockProcessingConfig(2, 1, 100_000_000),
+        new DruidProcessingConfigTest.MockRuntimeInfo(2, directMemorySizeBytes, 1_000_000_000L)
+    );
+
+    Assertions.assertEquals(expectedMaxColumnsToMerge, appenderatorConfig.getMaxColumnsToMerge());
   }
 
   @Test
@@ -199,7 +222,7 @@ public class SeekableStreamAppenderatorConfigTest
           new DruidProcessingBufferConfig(HumanReadableBytes.valueOf(bufferSize), null, null),
           null,
           null,
-          JvmUtils.getRuntimeInfo()
+          new RuntimeInfo()
       );
     }
   }

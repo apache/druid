@@ -62,6 +62,15 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
   // Used in testing
   public static CaffeineCache create(final CaffeineCacheConfig config, final Executor executor)
   {
+    return create(config, executor, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes());
+  }
+
+  public static CaffeineCache create(
+      final CaffeineCacheConfig config,
+      final Executor executor,
+      final long maxHeapSizeBytes
+  )
+  {
     Caffeine<Object, Object> builder = Caffeine.newBuilder().recordStats();
     if (config.getExpireAfter() >= 0) {
       builder
@@ -70,7 +79,7 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
     if (config.getSizeInBytes() >= 0) {
       builder.maximumWeight(config.getSizeInBytes());
     } else {
-      builder.maximumWeight(Math.min(MAX_DEFAULT_BYTES, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes() / 20));
+      builder.maximumWeight(Math.min(MAX_DEFAULT_BYTES, maxHeapSizeBytes / 20));
     }
     builder
         .weigher((NamedKey key, byte[] value) -> value.length

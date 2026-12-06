@@ -54,6 +54,7 @@ import org.apache.druid.timeline.TimelineObjectHolder;
 import org.apache.druid.timeline.partition.NoneShardSpec;
 import org.apache.druid.timeline.partition.PartitionHolder;
 import org.apache.druid.timeline.partition.SingleElementPartitionChunk;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.AfterEach;
@@ -811,7 +812,8 @@ public class BrokerServerViewTest
         EasyMock.createMock(QueryRunnerFactoryConglomerate.class),
         EasyMock.createMock(QueryWatcher.class),
         getSmileMapper(),
-        EasyMock.createMock(HttpClient.class)
+        EasyMock.createMock(HttpClient.class),
+        new RuntimeInfo()
     );
 
     brokerServerView = new BrokerServerView(

@@ -19,13 +19,17 @@
 
 package org.apache.druid.indexing.worker.config;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.OptBoolean;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 
+import javax.annotation.Nullable;
 import java.util.List;
 
 /**
@@ -42,7 +46,7 @@ public class WorkerConfig
 
   @JsonProperty
   @Min(1)
-  private int capacity = Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() - 1);
+  private int capacity;
 
   @JsonProperty
   private long baseTaskDirSize = Long.MAX_VALUE;
@@ -66,13 +70,28 @@ public class WorkerConfig
   private long globalIngestionHeapLimitBytes = Runtime.getRuntime().maxMemory() / 6;
 
   @JsonProperty
-  private int numConcurrentMerges = Math.max(1, capacity / 2);
+  private int numConcurrentMerges;
 
   @JsonProperty
   private boolean startAlwaysEnabled = false;
 
   @JsonProperty
   private boolean useSeparateTaskLogFiles = true;
+
+  public WorkerConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public WorkerConfig(
+      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+  )
+  {
+    final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
+    capacity = Math.max(1, resolvedRuntimeInfo.getAvailableProcessors() - 1);
+    numConcurrentMerges = Math.max(1, capacity / 2);
+  }
 
   public String getIp()
   {

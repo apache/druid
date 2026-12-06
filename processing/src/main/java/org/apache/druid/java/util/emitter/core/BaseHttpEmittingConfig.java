@@ -39,7 +39,7 @@ public class BaseHttpEmittingConfig
   public static final long TEST_FLUSH_TIMEOUT_MILLIS = TimeUnit.MILLISECONDS.convert(10, TimeUnit.SECONDS);
 
   static {
-    Pair<Integer, Integer> batchConfigPair =
+    final Pair<Integer, Integer> batchConfigPair =
         getDefaultBatchSizeAndLimit(JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes());
     DEFAULT_MAX_BATCH_SIZE = batchConfigPair.lhs;
     DEFAULT_BATCH_QUEUE_SIZE_LIMIT = batchConfigPair.rhs;
