@@ -30,15 +30,20 @@ import org.junit.jupiter.api.Test;
 public class SystemSchemaDataSourceTableTest
 {
   /**
-   * The segments table offers a native datasource only when the Druid engine is enabled for system tables.
+   * The segment tables offer a native datasource only when the Druid engine is enabled for system tables.
    */
   @Test
-  public void testSegmentsTableOffersDataSourceOnlyWhenEnabled()
+  public void testSegmentsTablesOfferDataSourceOnlyWhenEnabled()
   {
     Assertions.assertNull(new SystemSchema.SegmentsTable(null, null, null, null, null, false).asDataSourceTable());
     Assertions.assertInstanceOf(
         SegmentsDataSourceTable.class,
         new SystemSchema.SegmentsTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+    Assertions.assertNull(new SystemSchema.ServerSegmentsTable(null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        ServerSegmentsDataSourceTable.class,
+        new SystemSchema.ServerSegmentsTable(null, null, null, true).asDataSourceTable()
     );
   }
 

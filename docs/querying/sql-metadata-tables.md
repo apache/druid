@@ -178,18 +178,12 @@ execution:
 |Table|Source of rows|
 |-----|--------------|
 |[`sys.segments`](#segments-table)|The Broker that receives the SQL query, from its segment metadata cache and its Coordinator metadata view. Other Brokers aren't queried. Exact equality and `IN` filters on `datasource`, `segment_id`, `start`, `end`, and `version` let the Broker skip building rows for segments that don't match.|
+|[`sys.server_segments`](#server_segments-table)|The Broker that receives the SQL query, from its view of the segments that each server has loaded. Other Brokers aren't queried. Exact equality and `IN` filters on `server`, `segment_id`, and `datasource` let the Broker skip servers and segments that don't match.|
 |[`sys.server_properties`](#server_properties-table)|The Druid server processes discovered in the cluster. Every server is queried, and filters on `server` and `service_name` let a server that doesn't match return no rows.|
 
 After Druid retrieves the system-table rows, the native engine applies the remaining filters, expressions,
 aggregations, sorting, and result processing. A system table that doesn't advertise native query support continues to
 use the Broker's SQL interpreter, even when `useDruidEngineForSystemTables` is `true`.
-
-For `sys.server_properties`, the Broker gathers the rows of the table from every service that serves it. For
-`sys.segments`, it reads its own rows. A native query sent to the `/druid/v2/` endpoint of a service that serves the
-table, with a `systemTable` datasource, reads only the rows of that service. Only Brokers serve `sys.segments`. The
-Router, Coordinator, Overlord, and Middle Manager accept only Scan queries on a system table they serve. The Router
-forwards to a Broker the queries on a system table that the Router doesn't serve, and the queries that read a system
-table through a subquery or a join. The Broker then reads its own rows.
 
 The parameter defaults to `false`. During a rolling upgrade, leave the server property and the parameter disabled
 until all services have been upgraded. After the upgrade, you can enable it by query or set
@@ -308,24 +302,33 @@ SELECT * FROM sys.servers;
 
 ### SERVER_SEGMENTS table
 
-SERVER_SEGMENTS is used to join servers with segments table
+SERVER_SEGMENTS maps servers to their loaded segments and datasources.
 
 |Column|Type|Notes|
 |------|-----|-----|
 |server|VARCHAR|Server name in format host:port (Primary key of [servers table](#servers-table))|
 |segment_id|VARCHAR|Segment identifier (Primary key of [segments table](#segments-table))|
+|datasource|VARCHAR|Datasource name|
 
-JOIN between "servers" and "segments" can be used to query the number of segments for a specific datasource,
-grouped by server, example query:
+To count the segments of a datasource that each server has loaded, use the query:
 
 ```sql
-SELECT count(segments.segment_id) as num_segments from sys.segments as segments
-INNER JOIN sys.server_segments as server_segments
-ON segments.segment_id  = server_segments.segment_id
-INNER JOIN sys.servers as servers
+SELECT server, COUNT(*) AS num_segments
+FROM sys.server_segments
+WHERE datasource = 'wikipedia'
+GROUP BY server;
+```
+
+To use columns of the servers or segments tables, JOIN them on `server` or `segment_id`.
+For example, to count the segments of a datasource that each tier has loaded, counting a segment once for each server in the tier that has loaded it:
+
+```sql
+SELECT servers.tier, COUNT(*) AS num_segments
+FROM sys.server_segments AS server_segments
+INNER JOIN sys.servers AS servers
 ON servers.server = server_segments.server
-WHERE segments.datasource = 'wikipedia'
-GROUP BY servers.server;
+WHERE server_segments.datasource = 'wikipedia'
+GROUP BY servers.tier;
 ```
 
 ### TASKS table
