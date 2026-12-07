@@ -95,7 +95,7 @@ jobs:
           # must equal setup-java's path string, which is part of the cache version
           path: /home/runner/.m2/repository
           key: ${{ steps.java.outputs.cache-primary-key }}
-          restore-keys: setup-java-${{ runner.os }}-x64-maven-
+          restore-keys: setup-java-${{ runner.os }}-
 
       - name: 📸 .m2 snapshot
         run: |
