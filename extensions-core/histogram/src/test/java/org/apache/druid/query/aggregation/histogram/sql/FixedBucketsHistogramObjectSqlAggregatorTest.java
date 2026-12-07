@@ -235,11 +235,31 @@ public class FixedBucketsHistogramObjectSqlAggregatorTest extends BaseCalciteQue
   @Test
   public void testCountsOnNonAggregatedColumnIsNotPlannable()
   {
+    assertNotPlannable("SELECT FIXED_BUCKETS_HISTOGRAM_COUNTS(fbhist_m1) FROM foo");
+  }
+
+  @Test
+  public void testCountsOnGroupingDimensionIsNotPlannable()
+  {
+    assertNotPlannable("SELECT dim2, FIXED_BUCKETS_HISTOGRAM_COUNTS(dim2) FROM foo GROUP BY dim2");
+  }
+
+  @Test
+  public void testCountsOnNonHistogramAggregationIsNotPlannable()
+  {
+    assertNotPlannable("SELECT FIXED_BUCKETS_HISTOGRAM_COUNTS(SUM(cnt)) FROM foo");
+  }
+
+  private void assertNotPlannable(final String sql)
+  {
     final DruidException e = Assertions.assertThrows(
         DruidException.class,
-        () -> testQuery("SELECT FIXED_BUCKETS_HISTOGRAM_COUNTS(fbhist_m1) FROM foo", ImmutableList.of(), ImmutableList.of())
+        () -> testQuery(sql, ImmutableList.of(), ImmutableList.of())
     );
-    Assertions.assertTrue(e.getMessage().contains("FIXED_BUCKETS_HISTOGRAM_COUNTS"), e.getMessage());
+    Assertions.assertTrue(
+        e.getMessage().contains("FIXED_BUCKETS_HISTOGRAM_COUNTS can only be applied to a fixed buckets histogram"),
+        e.getMessage()
+    );
   }
 
   private static FixedBucketsHistogramAggregatorFactory histogramAggregator(

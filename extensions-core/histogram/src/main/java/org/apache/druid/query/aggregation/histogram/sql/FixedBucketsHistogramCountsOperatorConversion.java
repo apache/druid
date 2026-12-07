@@ -27,7 +27,9 @@ import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.histogram.FixedBucketsHistogramAggregator;
 import org.apache.druid.query.aggregation.histogram.FixedBucketsHistogramCountsPostAggregator;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.expression.OperatorConversions;
@@ -88,9 +90,17 @@ public class FixedBucketsHistogramCountsOperatorConversion implements SqlOperato
       return null;
     }
 
+    final int index = ((RexInputRef) histogram).getIndex();
+    final ColumnType type = rowSignature.getColumnType(index).orElse(null);
+
+    if (!FixedBucketsHistogramAggregator.TYPE.equals(type)) {
+      // Grouping dimensions and other aggregators are input refs too, but they are not histograms.
+      return null;
+    }
+
     return new FixedBucketsHistogramCountsPostAggregator(
         postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter(),
-        rowSignature.getColumnName(((RexInputRef) histogram).getIndex())
+        rowSignature.getColumnName(index)
     );
   }
 }
