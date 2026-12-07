@@ -182,6 +182,63 @@ public class SeekableStreamIndexTaskRunnerTest
   }
 
   @Test
+  public void testPauseWhileStartingTakesEffectOnceReading() throws Exception
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
+        ImmutableMap.of("partition", "0"),
+        ImmutableMap.of("partition", "10")
+    );
+    setStatus(runner, SeekableStreamIndexTaskRunner.Status.STARTING);
+
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<Response> pauseFuture = executor.submit(runner::pause);
+      final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+      while (!runner.pauseRequested) {
+        if (pauseFuture.isDone()) {
+          Assertions.fail("Pause was rejected with status " + pauseFuture.get().getStatus());
+        }
+        Assertions.assertTrue(System.currentTimeMillis() < deadline, "Timed out waiting for pause request");
+        Thread.sleep(10);
+      }
+
+      // Simulate the main loop beginning to read, which honors the pending pause request.
+      setStatus(runner, SeekableStreamIndexTaskRunner.Status.READING);
+      final Future<Boolean> possiblyPauseFuture = executor.submit(() -> invokePossiblyPause(runner));
+
+      // 202 means that the pause was accepted but had not taken effect within the wait inside pause().
+      final Response response = pauseFuture.get(10, TimeUnit.SECONDS);
+      Assertions.assertTrue(
+          response.getStatus() == Response.Status.OK.getStatusCode()
+          || response.getStatus() == Response.Status.ACCEPTED.getStatusCode(),
+          "Unexpected response status: " + response.getStatus()
+      );
+      waitForStatus(runner, SeekableStreamIndexTaskRunner.Status.PAUSED);
+
+      runner.resume();
+      Assertions.assertTrue(possiblyPauseFuture.get(10, TimeUnit.SECONDS));
+    }
+    finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testPauseReturnsConflictWhenPublishing() throws Exception
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
+        ImmutableMap.of("partition", "0"),
+        ImmutableMap.of("partition", "10")
+    );
+    setStatus(runner, SeekableStreamIndexTaskRunner.Status.PUBLISHING);
+
+    final Response response = runner.pause();
+
+    Assertions.assertEquals(Response.Status.CONFLICT.getStatusCode(), response.getStatus());
+    Assertions.assertFalse(runner.pauseRequested);
+  }
+
+  @Test
   public void testSetEndOffsetsReturnsBadRequestWhenLatestSequenceIsCheckpointed() throws Exception
   {
     final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
