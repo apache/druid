@@ -91,6 +91,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -284,19 +285,57 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
   }
 
   @AfterEach
-  void tearDown()
+  void tearDown() throws InterruptedException
   {
     if (manager != null) {
-      // Drop the segment to release rule-holds and unmount mmap'd bundle files before
-      // TemporaryFolderExtension cleans up.
-      // the cache directory. Without this, on some platforms the temp-dir cleanup fails on still-mapped files.
       try {
-        manager.drop(partialWrapperSegment(List.of(AGG_BUNDLE)));
+        drainLoadingPool(manager);
       }
-      catch (Throwable ignored) {
-        // best-effort — some tests never installed a rule on this segment
+      finally {
+        // Drop the segment to release rule-holds and unmount mmap'd bundle files before
+        // TemporaryFolderExtension cleans up.
+        // the cache directory. Without this, on some platforms the temp-dir cleanup fails on still-mapped files.
+        try {
+          manager.drop(partialWrapperSegment(List.of(AGG_BUNDLE)));
+        }
+        catch (Throwable ignored) {
+          // best-effort — some tests never installed a rule on this segment
+        }
+        manager.shutdown();
       }
-      manager.shutdown();
+    }
+  }
+
+  /**
+   * Waits for on-demand loads still running on {@code cacheManager}'s loading pool to finish. Closing an
+   * {@link AcquireSegmentAction} does not interrupt a load that has already started, so the load can keep writing to
+   * the cache directory (or deleting from it, once abandoned) while it is being cleaned up or reused by a restarted
+   * manager. {@link SegmentLocalCacheManager#shutdown()} does not stop this pool, since the manager does not own it.
+   */
+  private static void drainLoadingPool(SegmentLocalCacheManager cacheManager) throws InterruptedException
+  {
+    final StorageLoadingThreadPool loadingPool = cacheManager.getLoadingThreadPool();
+    if (loadingPool.isAvailable()) {
+      final ExecutorService loadingExec = loadingPool.getExecutorService();
+      loadingExec.shutdown();
+      Assertions.assertTrue(
+          loadingExec.awaitTermination(1, TimeUnit.MINUTES),
+          "on-demand loads did not finish before shutdown"
+      );
+    }
+  }
+
+  /**
+   * Shuts down {@code cacheManager} after {@link #drainLoadingPool draining} its loading pool. The manager is shut
+   * down even if draining fails.
+   */
+  private static void shutdownManager(SegmentLocalCacheManager cacheManager) throws InterruptedException
+  {
+    try {
+      drainLoadingPool(cacheManager);
+    }
+    finally {
+      cacheManager.shutdown();
     }
   }
 
@@ -773,7 +812,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     manager = makeManager(true, true);
     manager.load(partialWrapperSegment(List.of(AGG_BUNDLE)));
     manager.load(plainSegment());
-    manager.shutdown();
+    shutdownManager(manager);
     manager = null;
 
     final SegmentLocalCacheManager restarted = makeManager(true, true);
@@ -797,7 +836,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       );
     }
     finally {
-      restarted.shutdown();
+      shutdownManager(restarted);
     }
   }
 
@@ -984,7 +1023,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       );
     }
     finally {
-      beforeRestart.shutdown();
+      shutdownManager(beforeRestart);
     }
 
     // Restart over the same cache directory.
@@ -1025,7 +1064,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     manager.load(segment);
     Assertions.assertEquals(FINGERPRINT, manager.getRuleFingerprintForSegment(SEGMENT_ID));
-    manager.shutdown();
+    shutdownManager(manager);
     manager = null;
 
     // Fresh manager over the same cacheRoot — simulates a restart.
@@ -1061,7 +1100,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       );
     }
     finally {
-      restarted.shutdown();
+      shutdownManager(restarted);
     }
   }
 
