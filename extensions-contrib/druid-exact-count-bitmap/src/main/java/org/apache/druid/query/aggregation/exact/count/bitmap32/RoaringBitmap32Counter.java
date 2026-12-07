@@ -35,9 +35,10 @@ import java.nio.ByteOrder;
  * <p>
  * A counter read from a segment is a view over the segment buffer.
  * A counter that only has one folded bitmap keeps it as it is, so that reading or serializing it does not copy it.
- * Anything else is held in one bitmap that the counter owns.
- * A counter that is a view over a buffer is only valid while that buffer stays valid and unmodified, which includes
- * counters it was folded into while it was their only bitmap.
+ * Anything else is held in one bitmap that the counter owns,
+ * and a few larger folded bitmaps can wait to be OR-ed into it.
+ * A counter that is a view over a buffer is only valid while that buffer stays valid and unmodified,
+ * which includes counters it was folded into while it is their only bitmap or waits to be OR-ed into them.
  */
 public class RoaringBitmap32Counter implements Bitmap32
 {
@@ -62,6 +63,18 @@ public class RoaringBitmap32Counter implements Bitmap32
    * so the choice barely matters, and 16 sits between the values that were measured.
    */
   static final int ADD_VALUES_FACTOR = 16;
+  /**
+   * Larger folded bitmaps are collected up to this many, and then OR-ed into the owned bitmap one after the other.
+   * <p>
+   * In a query with many groups, the bitmaps folded into one group mostly arrive between those of other groups.
+   * OR-ing each one right away reads the owned bitmap of its group from memory every time,
+   * while OR-ing several in a row reads it once and keeps it in the CPU cache for the others.
+   * <p>
+   * Folding bitmaps of 200 values into 500 groups took 25% longer without the batch, and also with 4 pending bitmaps,
+   * while 8 and 16 were as fast as OR-ing all bitmaps of a group at the end.
+   * 8 keeps fewer folded bitmaps alive.
+   */
+  static final int MAX_PENDING_BITMAPS = 8;
 
   // the only folded bitmap, when nothing else was added, it is never modified
   @Nullable
@@ -69,6 +82,10 @@ public class RoaringBitmap32Counter implements Bitmap32
   // all values otherwise, owned and modified by this counter only
   @Nullable
   private MutableRoaringBitmap merged;
+  // larger folded bitmaps that are not yet OR-ed into merged
+  @Nullable
+  private ImmutableRoaringBitmap[] pending;
+  private int numPending;
 
   public RoaringBitmap32Counter()
   {
@@ -119,7 +136,7 @@ public class RoaringBitmap32Counter implements Bitmap32
   @Override
   public synchronized void add(final int value)
   {
-    owned().add(value);
+    target().add(value);
   }
 
   @Override
@@ -151,7 +168,7 @@ public class RoaringBitmap32Counter implements Bitmap32
         return this;
       }
       final ImmutableRoaringBitmap other = snapshot.bitmap();
-      final MutableRoaringBitmap bitmap = owned();
+      final MutableRoaringBitmap bitmap = target();
       final long values = other.getLongCardinality();
       if (values <= MAX_VALUES_ADDED_ONE_BY_ONE || values * ADD_VALUES_FACTOR <= bitmap.getContainerCount()) {
         final IntIterator iterator = other.getIntIterator();
@@ -159,7 +176,13 @@ public class RoaringBitmap32Counter implements Bitmap32
           bitmap.add(iterator.next());
         }
       } else {
-        bitmap.or(other);
+        if (pending == null) {
+          pending = new ImmutableRoaringBitmap[MAX_PENDING_BITMAPS];
+        }
+        pending[numPending++] = other;
+        if (numPending == MAX_PENDING_BITMAPS) {
+          orPending();
+        }
       }
     }
     return this;
@@ -182,6 +205,7 @@ public class RoaringBitmap32Counter implements Bitmap32
   private synchronized Snapshot snapshot()
   {
     if (merged != null) {
+      orPending();
       return merged.isEmpty() ? null : new Snapshot(null, merged.clone());
     }
     if (view != null && !view.isEmpty()) {
@@ -196,7 +220,7 @@ public class RoaringBitmap32Counter implements Bitmap32
     // optimizing changes containers of the owned bitmap to run containers where that is smaller, which keeps the values
     // and makes the serialized form smaller
     if (merged != null) {
-      merged.runOptimize();
+      owned().runOptimize();
     }
     final ImmutableRoaringBitmap bitmap = bitmap();
     final ByteBuffer buffer = ByteBuffer.allocate(bitmap.serializedSizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
@@ -214,15 +238,35 @@ public class RoaringBitmap32Counter implements Bitmap32
   }
 
   /**
-   * The bitmap this counter owns, which is created on first use, as a copy of the folded bitmap if there is one.
+   * The bitmap this counter owns, with all values of this counter.
    */
   private MutableRoaringBitmap owned()
+  {
+    final MutableRoaringBitmap bitmap = target();
+    orPending();
+    return bitmap;
+  }
+
+  /**
+   * The bitmap this counter owns, which is created on first use, as a copy of the folded bitmap if there is one.
+   * It does not include the pending bitmaps.
+   */
+  private MutableRoaringBitmap target()
   {
     if (merged == null) {
       merged = view == null ? new MutableRoaringBitmap() : view.toMutableRoaringBitmap();
       view = null;
     }
     return merged;
+  }
+
+  private void orPending()
+  {
+    for (int i = 0; i < numPending; i++) {
+      merged.or(pending[i]);
+      pending[i] = null;
+    }
+    numPending = 0;
   }
 
   /**

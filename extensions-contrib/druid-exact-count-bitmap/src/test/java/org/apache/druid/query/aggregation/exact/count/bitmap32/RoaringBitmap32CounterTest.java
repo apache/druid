@@ -447,6 +447,41 @@ class RoaringBitmap32CounterTest
   }
 
   /**
+   * Large folded bitmaps wait in a batch before they are OR-ed into the owned bitmap.
+   * Every read, and every fold into another counter, must see the values that are still waiting,
+   * and a counter that received them must not change when more bitmaps are folded into the source afterwards.
+   */
+  @Test
+  void testFoldingLargeBitmapsWaitingInABatch()
+  {
+    final Random random = new Random(13);
+    final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
+    final Set<Integer> expected = new HashSet<>();
+    for (int i = 0; i < 3 * RoaringBitmap32Counter.MAX_PENDING_BITMAPS + 5; i++) {
+      final Set<Integer> values = new HashSet<>();
+      while (values.size() < 100) {
+        values.add(random.nextInt(1 << 20));
+      }
+      expected.addAll(values);
+      union.fold(RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes(counterOf(values)))));
+      if (i % 7 == 0) {
+        Assertions.assertEquals(expected.size(), union.getCardinality());
+      }
+      if (i % 5 == 0) {
+        final RoaringBitmap32Counter copy = new RoaringBitmap32Counter();
+        copy.fold(union);
+        final Set<Integer> expectedCopy = new HashSet<>(expected);
+        union.fold(counterOf(Set.of(-1, 1 << 30)));
+        expected.add(-1);
+        expected.add(1 << 30);
+        Assertions.assertEquals(expectedCopy, contents(bytes(copy)));
+      }
+    }
+    Assertions.assertEquals(expected.size(), union.getCardinality());
+    Assertions.assertEquals(expected, contents(bytes(union)));
+  }
+
+  /**
    * A counter that receives the copy of the bitmap that another counter owns owns that copy.
    * Its serialized form is as small as that of the other counter, because the bitmap it owns is run optimized.
    * It also stays independent of the other counter.
