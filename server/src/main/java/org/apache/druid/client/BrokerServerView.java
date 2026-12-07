@@ -42,6 +42,7 @@ import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
+import org.joda.time.Period;
 
 import javax.annotation.Nullable;
 import javax.inject.Named;
@@ -232,6 +233,7 @@ public class BrokerServerView implements TimelineServerView
    *   <li>At most one of watchedTiers or ignoredTiers can be set</li>
    *   <li>If set, watchedTiers must be non-empty</li>
    *   <li>If set, ignoredTiers must be non-empty</li>
+   *   <li>failRequestsOfRemovedServerAfter must not contain years or months</li>
    * </ul>
    */
   private void validateSegmentWatcherConfig(BrokerSegmentWatcherConfig watcherConfig)
@@ -252,6 +254,14 @@ public class BrokerServerView implements TimelineServerView
     if (watcherConfig.getIgnoredTiers() != null
         && watcherConfig.getIgnoredTiers().isEmpty()) {
       throw new ISE("If configured, 'druid.broker.segment.ignoredTiers' must be non-empty");
+    }
+
+    final Period failRequestsAfter = watcherConfig.getFailRequestsOfRemovedServerAfter();
+    if (failRequestsAfter.getYears() != 0 || failRequestsAfter.getMonths() != 0) {
+      throw new ISE(
+          "'druid.broker.segment.failRequestsOfRemovedServerAfter' must not contain years or months, but was[%s]",
+          failRequestsAfter
+      );
     }
   }
 
@@ -298,7 +308,7 @@ public class BrokerServerView implements TimelineServerView
       final int failed = client.failOpenRequests("server removed from the broker view");
       if (failed > 0) {
         log.warn(
-            "Failed [%,d] open requests to server[%s] that was removed [%,d] ms ago.",
+            "Failed open requests[%,d] to removed server[%s] after delayMs[%,d].",
             failed,
             serverName,
             delayMillis

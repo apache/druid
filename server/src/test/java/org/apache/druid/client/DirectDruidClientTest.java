@@ -847,6 +847,34 @@ public class DirectDruidClientTest
   }
 
   @Test
+  public void testLaterChunkScatterGatherLimitIsRethrownAsItself()
+  {
+    // handleChunk records the failure before it throws, and NettyHttpClient then routes the throw back through
+    // exceptionCaught, so the caller must still read the typed exception.
+    final DirectDruidClient client = makeDirectDruidClient(
+        new ScriptedHttpClient(
+            HttpResponseStatus.OK,
+            "application/json",
+            true,
+            StringUtils.toUtf8("["),
+            StringUtils.toUtf8("{\"a\":1},{\"a\":2},{\"a\":3}]")
+        )
+    );
+    final QueryPlus queryPlus = getQueryPlus(
+        QueryContext.builder()
+            .put(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, 10L)
+            .put(QueryContextParameters.QUERY_FAIL_TIME, Long.MAX_VALUE)
+            .toMap()
+    );
+
+    final ResourceLimitExceededException e = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> client.run(queryPlus, responseContext).toList()
+    );
+    Assertions.assertTrue(e.getMessage().contains("exceeds maxScatterGatherBytes[10]"), e.getMessage());
+  }
+
+  @Test
   public void testFailOpenRequestsEndsSilentPeerWait() throws Exception
   {
     assertFailOpenRequestsEndsWait(false);
@@ -870,7 +898,7 @@ public class DirectDruidClientTest
           )
       );
       final Future<List> result = consumer.submit(() -> client.run(queryPlus, responseContext).toList());
-      Thread.sleep(500);
+      Assertions.assertTrue(httpClient.awaitPartialResponse());
 
       Assertions.assertEquals(1, client.failOpenRequests("server removed"));
 

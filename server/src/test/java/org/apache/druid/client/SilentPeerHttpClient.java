@@ -39,8 +39,10 @@ import org.joda.time.Duration;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -54,6 +56,7 @@ class SilentPeerHttpClient implements HttpClient, AutoCloseable
 
   private final ExecutorService transportThread = Execs.singleThreaded("silent-peer-transport");
   private final List<Thread> abortCallers = new CopyOnWriteArrayList<>();
+  private final CountDownLatch partialResponseDelivered = new CountDownLatch(1);
   private final boolean reportsClose;
 
   SilentPeerHttpClient()
@@ -69,6 +72,11 @@ class SilentPeerHttpClient implements HttpClient, AutoCloseable
   List<Thread> getAbortCallers()
   {
     return abortCallers;
+  }
+
+  boolean awaitPartialResponse() throws InterruptedException
+  {
+    return partialResponseDelivered.await(5, TimeUnit.SECONDS);
   }
 
   @Override
@@ -133,6 +141,7 @@ class SilentPeerHttpClient implements HttpClient, AutoCloseable
             0
         )
     );
+    partialResponseDelivered.countDown();
     @SuppressWarnings("unchecked")
     final Final alreadyCompletedResult = (Final) latestResponse.get().getObj();
     return Futures.immediateFuture(alreadyCompletedResult);

@@ -86,6 +86,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
@@ -107,6 +108,7 @@ public class BrokerServerViewTest
   private CountDownLatch segmentRemovedLatch;
 
   private final List<RecordingDirectDruidClient> recordingClients = Collections.synchronizedList(new ArrayList<>());
+  private final List<Long> removedServerDelaysMillis = Collections.synchronizedList(new ArrayList<>());
   private BlockingExecutorService removedServerTasks;
 
   private TestServerInventoryView baseView;
@@ -578,6 +580,13 @@ public class BrokerServerViewTest
   }
 
   @Test
+  public void testFailRequestsOfRemovedServerAfterWithMonthsOrYearsConfig()
+  {
+    Assertions.assertThrows(ISE.class, () -> setupViewsFailingRemovedServerRequests(Period.months(1)));
+    Assertions.assertThrows(ISE.class, () -> setupViewsFailingRemovedServerRequests(Period.years(1)));
+  }
+
+  @Test
   public void testDifferentTierStrategiesForHistoricalAndRealtimeServers() throws Exception
   {
     segmentViewInitLatch = new CountDownLatch(1);
@@ -802,6 +811,7 @@ public class BrokerServerViewTest
 
     Assertions.assertEquals(1, recordingClients.size());
     Assertions.assertTrue(removedServerTasks.hasPendingTasks());
+    Assertions.assertEquals(Collections.singletonList(60_000L), removedServerDelaysMillis);
     Assertions.assertEquals(0, recordingClients.get(0).getFailCount());
 
     removedServerTasks.finishAllPendingTasks();
@@ -871,6 +881,14 @@ public class BrokerServerViewTest
           return new QueryableDruidServer(server, client);
         },
         (corePoolSize, nameFormat) -> new WrappingScheduledExecutorService(nameFormat, removedServerTasks, false)
+        {
+          @Override
+          public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit)
+          {
+            removedServerDelaysMillis.add(unit.toMillis(delay));
+            return super.schedule(command, delay, unit);
+          }
+        }
     );
   }
 

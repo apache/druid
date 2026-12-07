@@ -820,8 +820,9 @@ public class DirectDruidClient<T> implements QueryRunner<T>
           long timeLeft = timeoutAt - System.currentTimeMillis();
           if (timeLeft <= 0) {
             String msg = StringUtils.format("Query[%s] url[%s] timed out.", query.getId(), url);
-            setupResponseReadFailure(msg, null);
-            throw new QueryTimeoutException(msg);
+            final QueryTimeoutException e = new QueryTimeoutException(msg);
+            setupResponseReadFailure(msg, e);
+            throw e;
           } else {
             return timeLeft;
           }
@@ -838,8 +839,9 @@ public class DirectDruidClient<T> implements QueryRunner<T>
                 currentTotalBytesGathered,
                 maxScatterGatherBytes
             );
-            setupResponseReadFailure(msg, null);
-            throw new ResourceLimitExceededException(msg);
+            final ResourceLimitExceededException e = new ResourceLimitExceededException(msg);
+            setupResponseReadFailure(msg, e);
+            throw e;
           }
         }
       };
