@@ -605,6 +605,26 @@ For more information, see [Enabling Metrics](../configuration/index.md#metrics-m
 |`jvm/gc/count`|Garbage collection count|`gcName` (cms/g1/parallel/etc.), `gcGen` (old/young), `jvmVersion`|Varies|
 |`jvm/gc/cpu`|Count of CPU time in Nanoseconds spent on garbage collection. Note: `jvm/gc/cpu` represents the total time over multiple GC cycles; divide by `jvm/gc/count` to get the mean GC time per cycle.|`gcName`, `gcGen`, `jvmVersion`|Sum of `jvm/gc/cpu` should be within 10-30% of sum of `jvm/cpu/total`, depending on the GC algorithm used (reported by [`JvmCpuMonitor`](../configuration/index.md#metrics-monitors)). |
 
+### Netty memory
+
+These metrics are only available if the `NettyMemoryMonitor` module is included in `druid.monitoring.monitors`.
+Netty can allocate direct buffers without a cleaner. These buffers do not show in the `jvm/bufferpool/*` metrics of
+`JvmMonitor`.
+
+The `allocator` dimension names the Netty allocator:
+
+- `druid-http-client`: the adaptive allocator of the Druid HTTP clients. The clients use it when their `allocator` property, for example `druid.global.http.allocator`, is `adaptive`, the default.
+- `pooled`: the shared pooled allocator. The Druid HTTP clients use it when their `allocator` is `pooled`.
+- `unpooled`: the shared unpooled allocator. The Druid HTTP clients use it when their `allocator` is `unpooled`.
+- `default`: the Netty default allocator, which other Netty users of the process use, such as the AWS SDK Netty client. The system property `io.netty.allocator.type` selects it. When it is the pooled or the unpooled allocator, the monitor reports it only under `pooled` or `unpooled`.
+
+|Metric|Description|Dimensions|Normal value|
+|------|-----------|----------|------------|
+|`netty/directMemory/used`|Bytes of direct memory that Netty holds for buffers, for all allocators of the process. Not emitted when `-Dio.netty.maxDirectMemory=0`, because Netty does not count it then.| |< `netty/directMemory/max`|
+|`netty/directMemory/max`|Maximum bytes of direct memory that Netty allocates for buffers. Set by `-Dio.netty.maxDirectMemory`, or else equal to the maximum direct memory of the JVM.| |Varies|
+|`netty/allocator/directMemory/used`|Bytes of direct memory that the allocator holds, including the memory it keeps for reuse. Not emitted for a pooled allocator without direct arenas.|`allocator`|Varies|
+|`netty/allocator/heapMemory/used`|Bytes of heap memory that the allocator holds, including the memory it keeps for reuse. Not emitted for a pooled allocator without heap arenas.|`allocator`|Varies|
+
 ### ZooKeeper
 
 These metrics are available only when `druid.zk.service.enabled = true`.
