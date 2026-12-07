@@ -27,7 +27,7 @@ on:
         type: string
         description: "Script to execute"
       key:
-        required: false
+        required: true
         type: string
         description: "Identifier for job"
       artifact_prefix:
@@ -47,6 +47,11 @@ on:
         type: boolean
         default: false
         description: "Save the .m2 cache on a miss; other jobs only restore"
+      timeout_minutes:
+        required: false
+        type: number
+        default: 60
+        description: "Timeout in minutes for the script step"
       execute:
         required: false
         type: boolean
@@ -122,7 +127,7 @@ jobs:
 
       - name: '⚡ ${{ inputs.script }}'
         run: ${{ inputs.script }}
-        timeout-minutes: 60
+        timeout-minutes: ${{ inputs.timeout_minutes }}
 
       - name: 🏗️ build output → children
         if: ${{ inputs.build_output == 'upload' }}
@@ -134,15 +139,13 @@ jobs:
         env:
           NODE_OPTIONS: "--max_old_space_size=4096"
         with:
-          check_name: "Test Report - ${{ inputs.key }}"
-          report_paths: '**/TEST-*.xml'
-          detailed_summary: true
-          flaky_summary: true
           annotate_only: true
-          fail_on_failure: true
+          check_name: "Test Report - ${{ inputs.key }}"
           check_retries: true
-          truncate_stack_traces: false
+          fail_on_failure: true
           job_summary: false
+          report_paths: '**/TEST-*.xml'
+          truncate_stack_traces: false
 
       - name: 📊 .m2 diff ← build
         if: ${{ always() }}

@@ -49,6 +49,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "com.google.inject.extensions:*"
         update-types: ["version-update:semver-major"]
+      # plexus-xml 4 targets Maven 4 and adds Maven 4 RC and Woodstox jars to lib/; pull-deps uses Maven 3 libraries
+      - dependency-name: "org.codehaus.plexus:plexus-xml"
+        update-types: ["version-update:semver-major"]
 
   # Security updates only for website and web-console: every version update is ignored.
   - package-ecosystem: "npm"

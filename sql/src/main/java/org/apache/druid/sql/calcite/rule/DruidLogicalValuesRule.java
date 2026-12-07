@@ -23,6 +23,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.logical.LogicalValues;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.druid.error.InvalidSqlInput;
@@ -32,6 +33,7 @@ import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.DruidQueryRel;
 import org.apache.druid.sql.calcite.table.RowSignatures;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -47,14 +49,24 @@ import java.util.stream.Collectors;
  * For example, `SELECT count(*) FROM foo WHERE 1 = 0` is reduced to `SELECT 0`. This rule will
  * be used for this case as well.
  */
-public class DruidLogicalValuesRule extends RelOptRule
+@Value.Enclosing
+public class DruidLogicalValuesRule extends RelRule<DruidLogicalValuesRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public DruidLogicalValuesRule(PlannerContext plannerContext)
   {
-    super(operand(LogicalValues.class, any()));
-    this.plannerContext = plannerContext;
+    this(
+        ImmutableDruidLogicalValuesRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
+    );
+  }
+
+  protected DruidLogicalValuesRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -146,6 +158,27 @@ public class DruidLogicalValuesRule extends RelOptRule
             literal,
             literal.getType().getSqlTypeName()
         );
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(LogicalValues.class).anyInputs();
+    }
+
+    @Override
+    default DruidLogicalValuesRule toRule()
+    {
+      return new DruidLogicalValuesRule(this);
     }
   }
 }

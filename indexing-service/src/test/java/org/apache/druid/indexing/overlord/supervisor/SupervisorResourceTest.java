@@ -1560,7 +1560,7 @@ public class SupervisorResourceTest extends EasyMockSupport
 
     newSpec.merge(existingSpec);
 
-    Assertions.assertEquals(5, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(5, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   @Test
@@ -1572,7 +1572,7 @@ public class SupervisorResourceTest extends EasyMockSupport
 
     newSpec.merge(existingSpec);
 
-    Assertions.assertEquals(3, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(3, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   @Test
@@ -1584,12 +1584,12 @@ public class SupervisorResourceTest extends EasyMockSupport
     final TestSeekableStreamSupervisorSpec existingSpec = createTestSpec(null, 1);
     final TestSeekableStreamSupervisorSpec newSpec = createTestSpec(null, 4);
 
-    Assertions.assertEquals(1, existingSpec.getIoConfig().getTaskCount());
-    Assertions.assertEquals(4, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(1, existingSpec.getSpec().getIOConfig().getTaskCount());
+    Assertions.assertEquals(4, newSpec.getSpec().getIOConfig().getTaskCount());
 
     newSpec.merge(existingSpec);
 
-    Assertions.assertEquals(1, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(1, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   @Test

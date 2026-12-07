@@ -685,7 +685,7 @@ The following parameters apply to SQL queries only. For how to set them, see [SQ
 
 | | |
 |---|---|
-|**Description**|SQL query ID. For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](../querying/query-context-reference.md). Setting `queryId` for a SQL request has no effect. All native queries underlying SQL use an auto-generated `queryId`.|
+|**Description**|SQL query ID. For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](../querying/query-context-reference.md). If `queryId` is also set, all native queries underlying SQL use it as their `queryId`. Otherwise, each native query uses an auto-generated `queryId`.|
 |**Type**|String|
 |**Default**|auto-generated|
 |**Query**|SQL|
@@ -713,6 +713,18 @@ The following parameters apply to SQL queries only. For how to set them, see [SQ
 |**Query**|SQL|
 |**Engine**|Native, MSQ, Dart|
 |**Since**|30.0.1|
+
+### `sqlScanTimeOrder`
+
+| | |
+|---|---|
+|**Description**|When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order to tables. The ordering is preserved by filters, limits, and `UNION ALL`; it is discarded by other operations. Setting this parameter to `none` has the same effect as not setting it at all.|
+|**Type**|Enum (`ascending`, `descending`, `none`)|
+|**Default**|`none`|
+|**Query**|SQL|
+|**Engine**|Native, MSQ, Dart|
+|**Statement**|SELECT|
+|**Since**|40.0.0|
 
 ### `sqlStringifyArrays`
 

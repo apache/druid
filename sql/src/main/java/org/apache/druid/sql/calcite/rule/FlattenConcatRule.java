@@ -19,9 +19,9 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.rules.SubstitutionRule;
 import org.apache.calcite.rex.RexBuilder;
@@ -36,6 +36,7 @@ import org.apache.calcite.tools.RelBuilder;
 import org.apache.druid.math.expr.Function;
 import org.apache.druid.sql.calcite.expression.builtin.ConcatOperatorConversion;
 import org.apache.druid.sql.calcite.expression.builtin.TextcatOperatorConversion;
+import org.immutables.value.Value;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,11 +44,17 @@ import java.util.List;
 /**
  * Flattens calls to CONCAT. Useful because otherwise [a || b || c] would get planned as [CONCAT(CONCAT(a, b), c)].
  */
-public class FlattenConcatRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class FlattenConcatRule extends RelRule<FlattenConcatRule.Config> implements SubstitutionRule
 {
   public FlattenConcatRule()
   {
-    super(operand(RelNode.class, any()));
+    this(ImmutableFlattenConcatRule.Config.builder().build());
+  }
+
+  protected FlattenConcatRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -131,5 +138,23 @@ public class FlattenConcatRule extends RelOptRule implements SubstitutionRule
   static boolean isNonTrivialStringConcat(final RexNode rexNode)
   {
     return isStringConcat(rexNode) && !RelOptUtil.InputFinder.bits(rexNode).isEmpty();
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(RelNode.class).anyInputs();
+    }
+
+    @Override
+    default FlattenConcatRule toRule()
+    {
+      return new FlattenConcatRule(this);
+    }
   }
 }

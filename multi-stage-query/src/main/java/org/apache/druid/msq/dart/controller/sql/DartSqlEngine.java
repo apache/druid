@@ -301,8 +301,10 @@ public class DartSqlEngine implements SqlEngine
     // Set default query timeout if not already specified.
     contextMap.putIfAbsent(QueryContextParameters.TIMEOUT.getName(), serverConfig.getDefaultQueryTimeout());
 
-    // Add execution ID.
-    QueryContextParameters.DART_QUERY_ID.set(contextMap, generateExecutionId());
+    // Add execution ID, and use it as the default queryId.
+    final String executionId = generateExecutionId();
+    QueryContextParameters.DART_QUERY_ID.set(contextMap, executionId);
+    contextMap.putIfAbsent(QueryContextParameters.QUERY_ID.getName(), executionId);
     return QueryContext.of(contextMap);
   }
 

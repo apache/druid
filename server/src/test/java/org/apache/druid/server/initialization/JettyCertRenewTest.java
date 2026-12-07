@@ -36,6 +36,7 @@ import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.initialization.Initialization;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.HttpClientConfig;
 import org.apache.druid.java.util.http.client.HttpClientInit;
@@ -280,7 +281,7 @@ public class JettyCertRenewTest extends BaseJettyTest
 
   private Certificate[] getCertificates() throws Exception
   {
-    URL url = new URL("https://localhost:" + tlsPort + "/default/");
+    final URL url = URIs.toURL("https://localhost:" + tlsPort + "/default/");
 
     SSLContext sslCtx = SSLContext.getInstance("TLS");
     sslCtx.init(null, new TrustManager[]{new AcceptAllForTestX509TrustManager()}, null);
@@ -317,7 +318,7 @@ public class JettyCertRenewTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.GET, new URL("https://localhost:" + tlsPort + "/default/"));
+    final Request request = new Request(HttpMethod.GET, URIs.toURL("https://localhost:" + tlsPort + "/default/"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
 

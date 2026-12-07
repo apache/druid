@@ -19,25 +19,38 @@
 
 package org.apache.druid.sql.calcite.external;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.DruidQueryRel;
 import org.apache.druid.sql.calcite.run.EngineFeature;
+import org.immutables.value.Value;
+
+import javax.annotation.Nullable;
 
 /**
  * Rule that converts an {@link ExternalTableScan} to a call to {@link DruidQueryRel#scanExternal}.
  *
  * This class is exercised in CalciteInsertDmlTest but is not currently exposed to end users.
  */
-public class ExternalTableScanRule extends RelOptRule
+@Value.Enclosing
+public class ExternalTableScanRule extends RelRule<ExternalTableScanRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public ExternalTableScanRule(final PlannerContext plannerContext)
   {
-    super(operand(ExternalTableScan.class, any()));
-    this.plannerContext = plannerContext;
+    this(
+        ImmutableExternalTableScanRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
+    );
+  }
+
+  protected ExternalTableScanRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -66,5 +79,26 @@ public class ExternalTableScanRule extends RelOptRule
 
     final ExternalTableScan scan = call.rel(0);
     call.transformTo(DruidQueryRel.scanExternal(scan, plannerContext));
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(ExternalTableScan.class).anyInputs();
+    }
+
+    @Override
+    default ExternalTableScanRule toRule()
+    {
+      return new ExternalTableScanRule(this);
+    }
   }
 }
