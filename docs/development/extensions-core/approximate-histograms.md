@@ -225,6 +225,8 @@ When the right-hand histogram contains outliers (when using `overflow` mode), we
 
 For performance and accuracy reasons, we recommend avoiding aggregation of histograms with different bucketing schemes if possible.
 
+This also applies when you query a column that already contains fixed buckets histograms, for example with the `APPROX_QUANTILE_FIXED_BUCKETS` SQL function. If the `numBuckets`, `lowerLimit`, or `upperLimit` in the query differ from those of the stored histograms, the query does not fail. Druid re-buckets the stored histograms into the bucketing scheme of the query using the approximation described above, so use the same settings in the query as at ingestion time to avoid this loss of accuracy.
+
 ### Null handling
 
 Druid tracks null values in the `missingValueCount` field of the histogram.

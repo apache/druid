@@ -22,6 +22,7 @@ package org.apache.druid.query.aggregation.histogram.sql;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.initialization.DruidModule;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.QueryContext;
@@ -890,6 +891,140 @@ public class FixedBucketsHistogramQuantileSqlAggregatorTest extends BaseCalciteQ
     testQueryThrows(
         "SELECT APPROX_QUANTILE_FIXED_BUCKETS(PARSE_JSON('1'), 0.99, 20, 0.0, 10.0) FROM foo",
         invalidSqlContains(expectedMessage)
+    );
+  }
+
+  @Test
+  public void testQuantileWithInvalidOutlierHandlingMode()
+  {
+    // verify invalid queries return 400 (user error)
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, 10.0, 'bogus') FROM foo",
+        invalidSqlIs(
+            "Function [APPROX_QUANTILE_FIXED_BUCKETS] argument [outlierHandlingMode] must be one of"
+            + " [ignore, overflow, clip], got [bogus]"
+        )
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, 10.0, '') FROM foo",
+        invalidSqlIs(
+            "Function [APPROX_QUANTILE_FIXED_BUCKETS] argument [outlierHandlingMode] must be one of"
+            + " [ignore, overflow, clip], got []"
+        )
+    );
+
+    // outlierHandlingMode is optional, so the operand type checker accepts NULL for it
+    final String nullMessage =
+        "Function [APPROX_QUANTILE_FIXED_BUCKETS] argument [outlierHandlingMode] must not be NULL";
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, 10.0, NULL) FROM foo",
+        invalidSqlIs(nullMessage)
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, 10.0, CAST(NULL AS VARCHAR)) FROM foo",
+        invalidSqlIs(nullMessage)
+    );
+  }
+
+  @Test
+  public void testQuantileWithMixedCaseOutlierHandlingMode()
+  {
+    testBuilder()
+        .sql("SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, 10.0, 'Clip') FROM foo")
+        .expectedResults(ImmutableList.of(new Object[]{3.5}))
+        .run();
+  }
+
+  @Test
+  public void testQuantileWithInvalidNumBuckets()
+  {
+    // verify invalid queries return 400 (user error)
+    final String expectedMessage =
+        "Function [APPROX_QUANTILE_FIXED_BUCKETS] argument [numBuckets] must be between 1 and 2147483647, got [%s]";
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 0, 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "0"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, -1, 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "-1"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 0.5, 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "0.5"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 3000000000, 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "3000000000"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(fbhist_m1, 0.5, 0, 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "0"))
+    );
+  }
+
+  @Test
+  public void testQuantileWithInvalidLimits()
+  {
+    // verify invalid queries return 400 (user error)
+    final String expectedMessage =
+        "Function [APPROX_QUANTILE_FIXED_BUCKETS] argument [lowerLimit] must be less than argument [upperLimit],"
+        + " got [%s] and [%s]";
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 10.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "10.0", "10.0"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 10.0, 0.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "10.0", "0.0"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(fbhist_m1, 0.5, 20, 10.0, 0.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "10.0", "0.0"))
+    );
+  }
+
+  @Test
+  public void testQuantileWithNullLiteralArguments()
+  {
+    // verify invalid queries return 400 (user error)
+
+    // a bare NULL is rejected by the operand type checker
+    final String illegalNull = "Illegal use of 'NULL'";
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, NULL, 20, 0.0, 10.0) FROM foo",
+        invalidSqlContains(illegalNull)
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, NULL, 0.0, 10.0) FROM foo",
+        invalidSqlContains(illegalNull)
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, NULL, 10.0) FROM foo",
+        invalidSqlContains(illegalNull)
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, NULL) FROM foo",
+        invalidSqlContains(illegalNull)
+    );
+
+    // a typed NULL passes the operand type checker
+    final String expectedMessage = "Function [APPROX_QUANTILE_FIXED_BUCKETS] argument [%s] must not be NULL";
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, CAST(NULL AS DOUBLE), 20, 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "probability"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, CAST(NULL AS INTEGER), 0.0, 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "numBuckets"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, CAST(NULL AS DOUBLE), 10.0) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "lowerLimit"))
+    );
+    testQueryThrows(
+        "SELECT APPROX_QUANTILE_FIXED_BUCKETS(m1, 0.5, 20, 0.0, CAST(NULL AS DOUBLE)) FROM foo",
+        invalidSqlIs(StringUtils.format(expectedMessage, "upperLimit"))
     );
   }
 }

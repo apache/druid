@@ -21,7 +21,6 @@ package org.apache.druid.query.aggregation.histogram.sql;
 
 import com.google.common.collect.ImmutableList;
 import org.apache.calcite.rel.core.AggregateCall;
-import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlFunctionCategory;
@@ -91,7 +90,8 @@ public class FixedBucketsHistogramQuantileSqlAggregator implements SqlAggregator
       return null;
     }
 
-    final float probability = ((Number) RexLiteral.value(probabilityArg)).floatValue();
+    final float probability =
+        FixedBucketsHistogramSqlArguments.getNumber(NAME, "probability", probabilityArg).floatValue();
 
     final int numBuckets;
     if (aggregateCall.getArgList().size() >= 3) {
@@ -102,7 +102,7 @@ public class FixedBucketsHistogramQuantileSqlAggregator implements SqlAggregator
         return null;
       }
 
-      numBuckets = ((Number) RexLiteral.value(numBucketsArg)).intValue();
+      numBuckets = FixedBucketsHistogramSqlArguments.getNumBuckets(NAME, numBucketsArg);
     } else {
       return null;
     }
@@ -116,7 +116,11 @@ public class FixedBucketsHistogramQuantileSqlAggregator implements SqlAggregator
         return null;
       }
 
-      lowerLimit = ((Number) RexLiteral.value(lowerLimitArg)).doubleValue();
+      lowerLimit = FixedBucketsHistogramSqlArguments.getLimit(
+          NAME,
+          FixedBucketsHistogramSqlArguments.LOWER_LIMIT,
+          lowerLimitArg
+      );
     } else {
       return null;
     }
@@ -130,10 +134,16 @@ public class FixedBucketsHistogramQuantileSqlAggregator implements SqlAggregator
         return null;
       }
 
-      upperLimit = ((Number) RexLiteral.value(upperLimitArg)).doubleValue();
+      upperLimit = FixedBucketsHistogramSqlArguments.getLimit(
+          NAME,
+          FixedBucketsHistogramSqlArguments.UPPER_LIMIT,
+          upperLimitArg
+      );
     } else {
       return null;
     }
+
+    FixedBucketsHistogramSqlArguments.validateLimits(NAME, lowerLimit, upperLimit);
 
     final FixedBucketsHistogram.OutlierHandlingMode outlierHandlingMode;
     if (aggregateCall.getArgList().size() >= 6) {
@@ -144,9 +154,7 @@ public class FixedBucketsHistogramQuantileSqlAggregator implements SqlAggregator
         return null;
       }
 
-      outlierHandlingMode = FixedBucketsHistogram.OutlierHandlingMode.fromString(
-          RexLiteral.stringValue(outlierHandlingModeArg)
-      );
+      outlierHandlingMode = FixedBucketsHistogramSqlArguments.getOutlierHandlingMode(NAME, outlierHandlingModeArg);
     } else {
       outlierHandlingMode = FixedBucketsHistogram.OutlierHandlingMode.IGNORE;
     }
