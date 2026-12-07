@@ -131,7 +131,7 @@ public class SegmentLoadDropHandler
 
     this.segmentDropLatches = new ConcurrentHashMap<>();
     requestStatuses = CacheBuilder.newBuilder()
-        .concurrencyLevel(config.getStatusQueueConcurrencyLevel())
+        .concurrencyLevel(1)
         .maximumSize(config.getStatusQueueMaxSize())
         .initialCapacity(8)
         .build();

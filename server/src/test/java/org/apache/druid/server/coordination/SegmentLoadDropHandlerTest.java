@@ -52,6 +52,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -512,6 +513,18 @@ public class SegmentLoadDropHandlerTest
   @EnumSource(SegmentLoadingMode.class)
   public void testDefaultStatusCacheRetainsPendingRequests(SegmentLoadingMode mode) throws Exception
   {
+    final List<Runnable> submittedLoads = new ArrayList<>();
+    scheduledExecutorFactory = (corePoolSize, nameFormat) ->
+        new ScheduledThreadPoolExecutor(corePoolSize, Execs.makeThreadFactory(nameFormat))
+        {
+          @Override
+          public Future<?> submit(Runnable task)
+          {
+            final FutureTask<?> future = new FutureTask<>(task, null);
+            submittedLoads.add(future);
+            return future;
+          }
+        };
     final SegmentManager segmentManager = new SegmentManager(new TestSegmentCacheManager());
     final SegmentLoadDropHandler handler = initSegmentLoadDropHandler(segmentManager);
     final List<DataSegmentChangeRequest> batch = new ArrayList<>();
@@ -521,11 +534,11 @@ public class SegmentLoadDropHandlerTest
 
     final ListenableFuture<List<DataSegmentChangeResponse>> first = handler.processBatch(batch, mode);
     final ListenableFuture<List<DataSegmentChangeResponse>> second = handler.processBatch(batch, mode);
-    // The test executor queues work until run explicitly: polling pending requests must not submit duplicate loads.
-    Assertions.assertEquals(100, scheduledRunnable.size());
+    // Both loading executors hold submitted tasks so repeated polls see only pending requests.
+    Assertions.assertEquals(100, submittedLoads.size());
     Assertions.assertFalse(first.isDone());
     Assertions.assertFalse(second.isDone());
-    for (final Runnable runnable : new ArrayList<>(scheduledRunnable)) {
+    for (final Runnable runnable : submittedLoads) {
       runnable.run();
     }
     // Each long poll resolves on the first completion, returning the remaining requests as pending.
