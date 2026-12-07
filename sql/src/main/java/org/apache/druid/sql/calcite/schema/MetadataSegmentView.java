@@ -229,10 +229,15 @@ public class MetadataSegmentView
     final CloseableIterator<SegmentStatusInCluster> base;
     if (isCacheEnabled) {
       Uninterruptibles.awaitUninterruptibly(cachePopulated);
-      if (stopped) {
+      // Capture into a local so the null-check and the dereference below see the same
+      // snapshot. Reading `stopped` and then separately dereferencing the volatile field
+      // would leave a window where stop() could null it out in between, producing an NPE
+      // instead of this clean failure.
+      final ImmutableSortedSet<SegmentStatusInCluster> segmentsSnapshot = publishedSegments;
+      if (stopped || segmentsSnapshot == null) {
         throw new ISE("MetadataSegmentView is stopped.");
       }
-      base = CloseableIterators.withEmptyBaggage(publishedSegments.iterator());
+      base = CloseableIterators.withEmptyBaggage(segmentsSnapshot.iterator());
     } else {
       // Cache disabled: the Coordinator returns all used segments; filter client-side to preserve semantics.
       final ResourceHolder<Iterator<SegmentStatusInCluster>> fetched = fetchSegmentMetadataFromCoordinator();

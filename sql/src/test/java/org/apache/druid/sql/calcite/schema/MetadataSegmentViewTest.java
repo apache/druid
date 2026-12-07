@@ -227,7 +227,7 @@ public class MetadataSegmentViewTest
       }
     };
   }
-  
+
   @Test
   public void test_stop_interruptsBlockedPoll() throws Exception
   {

@@ -293,7 +293,7 @@ public class ScheduledExecutorsTest
               currentMax = maxConcurrentCount.get();
             } while (concurrent > currentMax && !maxConcurrentCount.compareAndSet(currentMax, concurrent));
 
-            // Task takes 3x the period — would cause overlap if scheduling were broken
+            // Task takes 3x the period â€” would cause overlap if scheduling were broken
             Thread.sleep(period.getMillis() * 3);
 
             concurrentCount.decrementAndGet();
@@ -518,4 +518,3 @@ public class ScheduledExecutorsTest
     }
   }
 }
-
