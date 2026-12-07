@@ -27,6 +27,7 @@ import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.guice.SleepModule;
 import org.apache.druid.indexing.common.task.IndexTask;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.StatusResponseHandler;
@@ -139,9 +140,9 @@ public abstract class QueryTestBase extends EmbeddedClusterTestBase
    */
   protected ListenableFuture<StatusResponseHolder> executeQueryAsync(String endpoint, ClientSqlQuery query)
   {
-    URL url;
+    final URL url;
     try {
-      url = new URL(endpoint);
+      url = URIs.toURL(endpoint);
     }
     catch (MalformedURLException e) {
       throw new AssertionError("Malformed URL");
@@ -173,9 +174,9 @@ public abstract class QueryTestBase extends EmbeddedClusterTestBase
       BiConsumer<Integer, String> onResponse
   )
   {
-    URL url;
+    final URL url;
     try {
-      url = new URL(endpoint);
+      url = URIs.toURL(endpoint);
     }
     catch (MalformedURLException e) {
       throw new AssertionError("Malformed URL");
@@ -218,9 +219,9 @@ public abstract class QueryTestBase extends EmbeddedClusterTestBase
    */
   protected StatusResponseHolder cancelQuery(String endpoint, String queryId)
   {
-    URL url;
+    final URL url;
     try {
-      url = new URL(StringUtils.format("%s/%s", endpoint, queryId));
+      url = URIs.toURL(StringUtils.format("%s/%s", endpoint, queryId));
     }
     catch (MalformedURLException e) {
       throw new AssertionError("Malformed URL");

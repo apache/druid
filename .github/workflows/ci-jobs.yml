@@ -168,3 +168,5 @@ jobs:
       script: .github/scripts/web-checks.sh
       key: "web-checks"
       artifact_prefix: "web-checks-logs"
+      # Ran in about 18 minutes when #20872 was filed: fail a hang with logs before the runner is lost
+      timeout_minutes: 45
