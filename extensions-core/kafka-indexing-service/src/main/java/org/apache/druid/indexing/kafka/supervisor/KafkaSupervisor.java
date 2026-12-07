@@ -99,9 +99,11 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
 
   private final Pattern pattern;
 
-  /// Position of each selected partition ID in the sorted `partitionIds`, e.g. `[0, 3, 6]` gives `{0=0, 3=1, 6=2}`.
-  /// Used to spread selected partitions evenly across task groups (`rank % taskCount`), where
-  /// `partition % taskCount` could put them all in one group. Empty when no selection is configured.
+  /**
+   * Position of each selected partition ID in the sorted {@code partitionIds}, e.g. {@code [0, 3, 6]} gives
+   * {@code {0=0, 3=1, 6=2}}. Used to spread selected partitions evenly across task groups ({@code rank % taskCount}),
+   * where {@code partition % taskCount} could put them all in one group. Empty when no selection is configured.
+   */
   private final Map<Integer, Integer> selectedPartitionRanks;
 
   private volatile Map<KafkaTopicPartition, Long> partitionToTimeLag;
@@ -167,7 +169,7 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
   @Override
   protected int getTaskGroupIdForPartition(KafkaTopicPartition partitionId)
   {
-    final int taskCount = spec.getIoConfig().getTaskCount();
+    final int taskCount = spec.getSpec().getIOConfig().getTaskCount();
     if (partitionId.isMultiTopicPartition()) {
       return Math.abs(31 * partitionId.topic().hashCode() + partitionId.partition()) % taskCount;
     } else {
@@ -243,12 +245,12 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
       boolean includeOffsets
   )
   {
-    KafkaSupervisorIOConfig ioConfig = spec.getIoConfig();
+    final KafkaSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
     OffsetSnapshot<KafkaTopicPartition, Long> offsetSnapshot = offsetSnapshotRef.get();
     Map<KafkaTopicPartition, Long> partitionLag = getRecordLagPerPartitionInLatestSequences(offsetSnapshot);
     return new KafkaSupervisorReportPayload(
         spec.getId(),
-        spec.getDataSchema().getDataSource(),
+        spec.getSpec().getDataSchema().getDataSource(),
         ioConfig.getStream(),
         numPartitions,
         ioConfig.getReplicas(),
@@ -324,7 +326,7 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
           taskId,
           spec.getId(),
           new TaskResource(baseSequenceName, 1),
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           (KafkaIndexTaskTuningConfig) taskTuningConfig,
           (KafkaIndexTaskIOConfig) taskIoConfig,
           context,
@@ -699,13 +701,13 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
   @VisibleForTesting
   public KafkaSupervisorIOConfig getIoConfig()
   {
-    return spec.getIoConfig();
+    return spec.getSpec().getIOConfig();
   }
 
   @VisibleForTesting
   public KafkaSupervisorTuningConfig getTuningConfig()
   {
-    return spec.getTuningConfig();
+    return spec.getSpec().getTuningConfig();
   }
 
   protected boolean isMultiTopic()

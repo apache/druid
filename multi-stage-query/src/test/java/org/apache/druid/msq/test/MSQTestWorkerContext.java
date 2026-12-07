@@ -34,7 +34,8 @@ import org.apache.druid.msq.exec.ControllerClient;
 import org.apache.druid.msq.exec.DataServerQueryHandlerFactory;
 import org.apache.druid.msq.exec.FrameContext;
 import org.apache.druid.msq.exec.FrameWriterSpec;
-import org.apache.druid.msq.exec.MSQMetricEventBuilder;
+import org.apache.druid.msq.exec.MSQMetrics;
+import org.apache.druid.msq.exec.MSQMetricsQuery;
 import org.apache.druid.msq.exec.ProcessingBuffers;
 import org.apache.druid.msq.exec.Worker;
 import org.apache.druid.msq.exec.WorkerClient;
@@ -43,7 +44,12 @@ import org.apache.druid.msq.exec.WorkerMemoryParameters;
 import org.apache.druid.msq.exec.WorkerRunRef;
 import org.apache.druid.msq.exec.WorkerStorageParameters;
 import org.apache.druid.msq.kernel.WorkOrder;
+import org.apache.druid.msq.sql.MSQTaskSqlEngine;
 import org.apache.druid.msq.util.MultiStageQueryContext;
+import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
+import org.apache.druid.query.MapQueryToolChestWarehouse;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.policy.PolicyEnforcer;
 import org.apache.druid.query.rowsandcols.serde.WireTransferableContext;
 import org.apache.druid.segment.IndexIO;
@@ -58,17 +64,26 @@ import org.apache.druid.segment.loading.external.VirtualStorageManager;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.SegmentManager;
+import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 
 public class MSQTestWorkerContext implements WorkerContext
 {
   private static final Logger log = new Logger(MSQTestWorkerContext.class);
   private static final StupidPool<ByteBuffer> BUFFER_POOL = new StupidPool<>("testProcessing", () -> ByteBuffer.allocate(1_000_000));
+
+  /**
+   * System property that sets {@link #threadCount()}, the number of processors each worker runs at once. Defaults to 1.
+   * The shared processing pool is sized separately, by {@link CalciteMSQTestsHelper.MSQTestModule#POOL_THREADS_PROPERTY}.
+   */
+  public static final String THREAD_COUNT_PROPERTY = "druid.msq.test.workerThreadCount";
 
   private final String workerId;
   private final Controller controller;
@@ -131,13 +146,24 @@ public class MSQTestWorkerContext implements WorkerContext
   }
 
   @Override
-  public void emitMetric(MSQMetricEventBuilder metricBuilder)
+  public QueryMetrics<?> makeQueryMetrics(final Set<String> tableNames, final Collection<Interval> intervals)
   {
-    serviceEmitter.emit(
-        metricBuilder.setDimension(
-            MSQTestOverlordServiceClient.TEST_METRIC_DIMENSION,
-            MSQTestOverlordServiceClient.METRIC_WORKER_TASK_TYPE
-        )
+    return MSQMetrics.makeQueryMetrics(
+        new MapQueryToolChestWarehouse(Map.of()),
+        DefaultGenericQueryMetricsFactory.instance(),
+        MSQMetricsQuery.create(tableNames, intervals, QueryContext.empty()),
+        MSQTaskSqlEngine.NAME
+    );
+  }
+
+  @Override
+  public void emitQueryMetrics(final QueryMetrics<?> queryMetrics)
+  {
+    MSQMetrics.emitQueryMetrics(
+        queryMetrics,
+        serviceEmitter,
+        MSQTaskSqlEngine.NAME,
+        Map.of(MSQTestOverlordServiceClient.TEST_METRIC_DIMENSION, MSQTestOverlordServiceClient.METRIC_WORKER_TASK_TYPE)
     );
   }
 
@@ -186,7 +212,7 @@ public class MSQTestWorkerContext implements WorkerContext
   @Override
   public int threadCount()
   {
-    return 1;
+    return Integer.getInteger(THREAD_COUNT_PROPERTY, 1);
   }
 
   @Override

@@ -54,6 +54,7 @@ import org.apache.druid.testing.embedded.tools.CsvEventSerializer;
 import org.apache.druid.testing.embedded.tools.DelimitedEventSerializer;
 import org.apache.druid.testing.embedded.tools.EventSerializer;
 import org.apache.druid.testing.embedded.tools.JsonEventSerializer;
+import org.apache.druid.testing.embedded.tools.JsonSchemaRegistryEventSerializer;
 import org.apache.druid.testing.embedded.tools.ProtobufEventSerializer;
 import org.apache.druid.testing.embedded.tools.ProtobufSchemaRegistryEventSerializer;
 import org.apache.druid.testing.embedded.tools.StreamGenerator;
@@ -75,7 +76,7 @@ import java.util.Map;
  * <ul>
  * <li>Avro (with and without schema registry)</li>
  * <li>CSV</li>
- * <li>JSON</li>
+ * <li>JSON (with and without schema registry)</li>
  * <li>Protobuf (with and without schema registry)</li>
  * <li>Thrift</li>
  * <li>TSV</li>
@@ -244,6 +245,81 @@ public abstract class StreamIndexDataFormatsTestBase extends EmbeddedClusterTest
     stopSupervisor(supervisorSpec);
   }
 
+  /**
+   * Publishes JSON in the Confluent Schema Registry wire format, written by Confluent's own serializer, and
+   * ingests it with {@link JsonInputFormat#isSchemaRegistryWireFormat()} enabled.
+   */
+  @Test
+  @Timeout(30)
+  public void test_jsonDataFormatWithSchemaRegistry()
+  {
+    streamResource.createTopicWithPartitions(dataSource, 3);
+
+    EventSerializer serializer = new JsonSchemaRegistryEventSerializer(
+        overlord.bindings().jsonMapper(),
+        schemaRegistry.getHostandPort()
+    );
+    serializer.initialize(dataSource);
+    int recordCount = generateStreamAndPublish(dataSource, serializer, false);
+    InputFormat inputFormat = new JsonInputFormat(null, null, null, false, null, null, true);
+    SupervisorSpec supervisorSpec = createSupervisor(dataSource, dataSource, inputFormat);
+
+    final String supervisorId = cluster.callApi().postSupervisor(supervisorSpec);
+    Assertions.assertEquals(dataSource, supervisorId);
+
+    waitForDataAndVerifyIngestedEvents(dataSource, recordCount);
+    cluster.callApi().verifySqlQuery(
+        "SELECT DISTINCT page, city, deleted FROM %s",
+        dataSource,
+        "Gypsy Danger,San Francisco,0"
+    );
+    stopSupervisor(supervisorSpec);
+  }
+
+  /**
+   * Publishes Schema Registry wire-format JSON and plain JSON interleaved on the same topic, and checks that a single
+   * supervisor with {@link JsonInputFormat#isSchemaRegistryWireFormat()} enabled ingests every record of both kinds.
+   */
+  @Test
+  @Timeout(30)
+  public void test_jsonDataFormatWithMixedSchemaRegistryAndPlainJson()
+  {
+    streamResource.createTopicWithPartitions(dataSource, 3);
+
+    final EventSerializer wireFormatSerializer = new JsonSchemaRegistryEventSerializer(
+        overlord.bindings().jsonMapper(),
+        schemaRegistry.getHostandPort()
+    );
+    wireFormatSerializer.initialize(dataSource);
+    final List<byte[]> wireFormatRecords = generateEvents(wireFormatSerializer);
+    final List<byte[]> plainRecords = generateEvents(new JsonEventSerializer(overlord.bindings().jsonMapper()));
+
+    final List<byte[]> records = new ArrayList<>();
+    for (int i = 0; i < Math.max(wireFormatRecords.size(), plainRecords.size()); i++) {
+      if (i < wireFormatRecords.size()) {
+        records.add(wireFormatRecords.get(i));
+      }
+      if (i < plainRecords.size()) {
+        records.add(plainRecords.get(i));
+      }
+    }
+    Assertions.assertTrue(records.stream().anyMatch(r -> r.length > 0 && r[0] == 0), "no wire-format records");
+    Assertions.assertTrue(records.stream().anyMatch(r -> r.length > 0 && r[0] == '{'), "no plain JSON records");
+    streamResource.publishRecordsToTopic(dataSource, records);
+
+    final InputFormat inputFormat = new JsonInputFormat(null, null, null, false, null, null, true);
+    final SupervisorSpec supervisorSpec = createSupervisor(dataSource, dataSource, inputFormat);
+    Assertions.assertEquals(dataSource, cluster.callApi().postSupervisor(supervisorSpec));
+
+    waitForDataAndVerifyIngestedEvents(dataSource, records.size());
+    cluster.callApi().verifySqlQuery(
+        "SELECT DISTINCT page, city, deleted FROM %s",
+        dataSource,
+        "Gypsy Danger,San Francisco,0"
+    );
+    stopSupervisor(supervisorSpec);
+  }
+
   @Test
   @Timeout(30)
   public void test_protobufDataFormat()
@@ -403,14 +479,19 @@ public abstract class StreamIndexDataFormatsTestBase extends EmbeddedClusterTest
     Assertions.assertEquals(String.valueOf(expectedCount), cluster.runSql("SELECT COUNT(*) FROM %s", dataSource));
   }
 
-  private int generateStreamAndPublish(String topic, EventSerializer serializer, boolean useSchemaRegistry)
+  private List<byte[]> generateEvents(EventSerializer serializer)
   {
     final StreamGenerator streamGenerator = new WikipediaStreamEventStreamGenerator(
         serializer,
         EVENTS_PER_SECOND,
         CYCLE_PADDING_MS
     );
-    List<byte[]> records = streamGenerator.generateEvents(10);
+    return streamGenerator.generateEvents(10);
+  }
+
+  private int generateStreamAndPublish(String topic, EventSerializer serializer, boolean useSchemaRegistry)
+  {
+    final List<byte[]> records = generateEvents(serializer);
 
     if (useSchemaRegistry) {
       streamResource.publishRecordsToTopic(

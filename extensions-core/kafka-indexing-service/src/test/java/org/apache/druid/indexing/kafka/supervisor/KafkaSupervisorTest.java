@@ -6570,7 +6570,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
           spec,
           rowIngestionMetersFactory
       );
-      this.consumerProperties = spec.getIoConfig().getConsumerProperties();
+      this.consumerProperties = spec.getSpec().getIOConfig().getConsumerProperties();
     }
 
     @Override
