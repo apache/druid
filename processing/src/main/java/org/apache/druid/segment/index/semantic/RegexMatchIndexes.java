@@ -40,10 +40,6 @@ public interface RegexMatchIndexes
    * and from several threads at once, so it must be thread-safe.
    * <p>
    * Null values never match and are reported as unknown.
-   * <p>
-   * Implementations may return an index that is a superset of the matching rows. Such an index must report
-   * {@code isExact() = false} and {@code isInvertible() = false} from
-   * {@link BitmapColumnIndex#getIndexCapabilities()}.
    */
   @Nullable
   BitmapColumnIndex forPattern(Pattern pattern, @Nullable Predicate<String> predicate);
