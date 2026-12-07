@@ -23,8 +23,6 @@ import jdk.incubator.vector.LongVector;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.LongUnivariateLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (long[]) -> long[]} absolute value. The op is hardcoded to {@link LongVector#abs}
  * so the JIT statically resolves it to the platform's long-abs intrinsic.
@@ -48,9 +46,7 @@ public final class SimdLongAbsProcessor extends SimdLongUnaryProcessor
     for (; i < currentSize; i++) {
       outValues[i] = scalarFallback.process(input[i]);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

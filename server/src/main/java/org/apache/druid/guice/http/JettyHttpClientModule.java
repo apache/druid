@@ -99,7 +99,7 @@ public class JettyHttpClientModule implements Module
         httpClient = new HttpClient();
       }
 
-      httpClient.setIdleTimeout(config.getReadTimeout().getMillis());
+      httpClient.setIdleTimeout(config.getReadTimeout().toMillis());
       httpClient.setMaxConnectionsPerDestination(config.getNumConnections());
       httpClient.setMaxRequestsQueuedPerDestination(config.getNumRequestsQueued());
       httpClient.setConnectTimeout(config.getClientConnectTimeout());

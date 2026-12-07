@@ -43,6 +43,7 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.http.client.HttpClient;
@@ -141,7 +142,7 @@ public class DirectDruidClientTest
   @Test
   public void testRun() throws Exception
   {
-    final URL url = new URL(StringUtils.format("http://%s/druid/v2/", hostName));
+    final URL url = URIs.toURL(StringUtils.format("http://%s/druid/v2/", hostName));
 
     QueuedTestHttpClient queuedHttpClient = new QueuedTestHttpClient();
     DirectDruidClient client1 = makeDirectDruidClient(queuedHttpClient);
@@ -209,7 +210,7 @@ public class DirectDruidClientTest
         simpleServerManager
     );
     testHttpClient.addUrlAndRunner(
-        new URL(StringUtils.format("http://%s/druid/v2/%s", hostName, queryPlus.getQuery().getId())),
+        URIs.toURL(StringUtils.format("http://%s/druid/v2/%s", hostName, queryPlus.getQuery().getId())),
         simpleServerManager
     );
     DirectDruidClient client = makeDirectDruidClient(testHttpClient);

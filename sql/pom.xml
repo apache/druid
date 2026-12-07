@@ -315,6 +315,24 @@
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <!-- JavaCC adds generated-sources as a root; regenerate annotation output instead of scanning it as input. -->
+          <excludes>
+            <exclude>annotations/**</exclude>
+          </excludes>
+          <!-- Generate the rule-local Calcite configs from the existing Immutables annotations. -->
+          <annotationProcessorPaths combine.children="append">
+            <path>
+              <groupId>org.immutables</groupId>
+              <artifactId>value</artifactId>
+              <version>${immutables.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
         <executions>
           <execution>
