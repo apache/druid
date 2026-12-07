@@ -47,11 +47,12 @@ The following query context parameters apply to Druid SQL only. See the [query c
 |[`maxNumericInFilters`](query-context-reference.md#maxnumericinfilters)|Max limit for the amount of numeric values that Druid can compare for a string type dimension when the entire SQL WHERE clause of a query translates only to an [OR](../querying/filters.md#or) of [bound filter](../querying/filters.md#bound-filter).|`druid.sql.planner.maxNumericInFilters`|
 |[`maxPlanningTimeMs`](query-context-reference.md#maxplanningtimems)|Maximum wall-clock time, in milliseconds, allowed for planning this query on the Broker.|`0`|
 |[`sqlFinalizeOuterSketches`](query-context-reference.md#sqlfinalizeoutersketches)|If `false` (default behavior in Druid 25.0.0 and later), `DS_HLL`, `DS_THETA`, and `DS_QUANTILES_SKETCH` return sketches in query results.|`false`|
-|[`sqlPlannerBloat`](query-context-reference.md#sqlplannerbloat)|Calcite parameter which controls whether to merge two Project operators when inlining expressions causes complexity to increase.|`1000`|
+|[`sqlPlannerBloat`](query-context-reference.md#sqlplannerbloat)|Calcite parameter which controls whether to merge two Project operators, or push a Filter below a Project, when inlining expressions causes complexity to increase.|`1000`|
 |[`sqlPullUpLookup`](query-context-reference.md#sqlpulluplookup)|Whether to consider the [pull-up rewrite](../querying/lookups.md#pull-up) of the `LOOKUP` function during SQL planning.|`true`|
 |[`sqlQueryId`](query-context-reference.md#sqlqueryid)|SQL query ID.|auto-generated|
 |[`sqlReverseLookup`](query-context-reference.md#sqlreverselookup)|Whether to consider the [reverse-lookup rewrite](../querying/lookups.md#reverse-lookup) of the `LOOKUP` function during SQL planning.|`true`|
 |[`sqlReverseLookupThreshold`](query-context-reference.md#sqlreverselookupthreshold)|Maximum size of `IN` filter to create when applying a [reverse-lookup rewrite](../querying/lookups.md#reverse-lookup).|`10000`|
+|[`sqlScanTimeOrder`](query-context-reference.md#sqlscantimeorder)|When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order to tables.|`none`|
 |[`sqlStringifyArrays`](query-context-reference.md#sqlstringifyarrays)|If `true`, Druid serializes result columns with array values as JSON strings in the response instead of arrays.|`true`, except for JDBC connections, where it's always `false`|
 |[`sqlTimeCondition`](query-context-reference.md#sqltimecondition)|Time condition to apply to all tables that the query reads, except global tables on the right side of a JOIN.|none|
 |[`sqlTimeZone`](query-context-reference.md#sqltimezone)|Time zone for a connection.|`druid.sql.planner.sqlTimeZone`|

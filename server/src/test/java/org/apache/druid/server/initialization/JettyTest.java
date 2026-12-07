@@ -35,6 +35,7 @@ import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.initialization.Initialization;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.HttpClientConfig;
@@ -55,7 +56,6 @@ import org.apache.druid.server.security.TLSCertificateChecker;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
-import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -82,6 +82,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
@@ -252,7 +253,7 @@ public class JettyTest extends BaseJettyTest
                       try {
                         ListenableFuture<StatusResponseHolder> go =
                             client.go(
-                                new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/slow/hello")),
+                                new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/slow/hello")),
                                 StatusResponseHandler.getInstance()
                             );
                         startTime2 = System.currentTimeMillis();
@@ -286,7 +287,7 @@ public class JettyTest extends BaseJettyTest
   @Test
   public void testGzipResponseCompression() throws Exception
   {
-    final URL url = new URL("http://localhost:" + port + "/default");
+    final URL url = URIs.toURL("http://localhost:" + port + "/default");
     final HttpURLConnection get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty("Accept-Encoding", "gzip");
     Assertions.assertEquals("gzip", get.getContentEncoding());
@@ -334,7 +335,7 @@ public class JettyTest extends BaseJettyTest
   {
     ListenableFuture<InputStream> go =
         client.go(
-            new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/exception/exception")),
+            new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/exception/exception")),
             new InputStreamResponseHandler()
         );
     try {
@@ -360,7 +361,7 @@ public class JettyTest extends BaseJettyTest
           {
             try {
               ListenableFuture<InputStream> go = client.go(
-                  new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/exception/exception")),
+                  new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/exception/exception")),
                   new InputStreamResponseHandler()
               );
               StringWriter writer = new StringWriter();
@@ -383,7 +384,7 @@ public class JettyTest extends BaseJettyTest
   @Test
   public void testExtensionAuthFilter() throws Exception
   {
-    URL url = new URL("http://localhost:" + port + "/default");
+    final URL url = URIs.toURL("http://localhost:" + port + "/default");
     HttpURLConnection get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty(DummyAuthFilter.AUTH_HDR, DummyAuthFilter.SECRET_USER);
     Assertions.assertEquals(HttpServletResponse.SC_OK, get.getResponseCode());
@@ -401,7 +402,7 @@ public class JettyTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.POST, new URL("http://localhost:" + port + "/return"));
+    final Request request = new Request(HttpMethod.POST, URIs.toURL("http://localhost:" + port + "/return"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
     Assertions.assertEquals(text, new String(IOUtils.toByteArray(client.go(
@@ -418,7 +419,7 @@ public class JettyTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/latched/hello"));
+    final Request request = new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/latched/hello"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
 
@@ -447,7 +448,7 @@ public class JettyTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.GET, new URL("https://localhost:" + tlsPort + "/latched/hello"));
+    final Request request = new Request(HttpMethod.GET, URIs.toURL("https://localhost:" + tlsPort + "/latched/hello"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
     HttpClient client;

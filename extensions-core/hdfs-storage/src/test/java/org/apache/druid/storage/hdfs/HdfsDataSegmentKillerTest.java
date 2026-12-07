@@ -31,16 +31,20 @@ import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.fs.RawLocalFileSystem;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -839,6 +843,177 @@ public class HdfsDataSegmentKillerTest
     }
     finally {
       fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDoesNotCloseCachedSharedFileSystem() throws Exception
+  {
+    CloseTrackingFileSystem.resetCounters();
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    config.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    // Caching is enabled (default): the FileSystem is shared JVM-wide via FileSystem.CACHE.
+
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    // Create the segment files with the plain local FileSystem; the tracking FileSystem is layered
+    // on top of the same absolute local paths via its own scheme.
+    final FileSystem localFs = FileSystem.get(new Configuration());
+    final Path versionPath = new Path(testRoot.getAbsolutePath(), "dataSource/interval/v1");
+    Assertions.assertTrue(localFs.mkdirs(versionPath));
+    Assertions.assertTrue(localFs.createNewFile(new Path(versionPath, "0_index.zip")));
+
+    final String segmentUri = StringUtils.format(
+        "%s://%s",
+        CloseTrackingFileSystem.SCHEME,
+        new Path(versionPath, "0_index.zip").toUri().getPath()
+    );
+
+    killer.kill(getSegmentWithPath(segmentUri));
+
+    // A single cached instance was created and it was never closed; closing it would make
+    // concurrent users of the same JVM-wide instance fail with "Filesystem closed".
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(0, CloseTrackingFileSystem.CLOSED.get());
+
+    // The cached instance is handed out again and is still usable.
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(new Path(segmentUri), config)) {
+      Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+      Assertions.assertFalse(handle.get().exists(new Path(segmentUri)));
+    }
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  @Test
+  public void testKillClosesUncachedFileSystemWhenCachingDisabled() throws Exception
+  {
+    CloseTrackingFileSystem.resetCounters();
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    config.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    config.set(
+        StringUtils.format("fs.%s.impl.disable.cache", CloseTrackingFileSystem.SCHEME),
+        "true"
+    );
+
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem localFs = FileSystem.get(new Configuration());
+    final Path versionPath = new Path(testRoot.getAbsolutePath(), "dataSource/interval/v1");
+    Assertions.assertTrue(localFs.mkdirs(versionPath));
+    Assertions.assertTrue(localFs.createNewFile(new Path(versionPath, "0_index.zip")));
+
+    final String segmentUri = StringUtils.format(
+        "%s://%s",
+        CloseTrackingFileSystem.SCHEME,
+        new Path(versionPath, "0_index.zip").toUri().getPath()
+    );
+
+    killer.kill(getSegmentWithPath(segmentUri));
+
+    // With caching disabled, a fresh instance is created for the call and must be closed to avoid
+    // leaking HDFS client resources.
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CLOSED.get());
+    Assertions.assertFalse(Files.exists(new File(versionPath.toString(), "0_index.zip").toPath()));
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  /**
+   * A local {@link FileSystem} exposed under a dedicated scheme that counts constructed and closed
+   * instances, so tests can assert ownership behavior of shared vs. uncached FileSystem instances.
+   * Unlike {@link RawLocalFileSystem}, it fails like a real closed HDFS client once closed, so
+   * tests also catch use of an instance after its handle has closed it.
+   */
+  public static class CloseTrackingFileSystem extends RawLocalFileSystem
+  {
+    public static final String SCHEME = "closetracking-killer";
+
+    public static final AtomicInteger CONSTRUCTED = new AtomicInteger();
+    public static final AtomicInteger CLOSED = new AtomicInteger();
+
+    private volatile boolean closed;
+
+    public static void resetCounters()
+    {
+      CONSTRUCTED.set(0);
+      CLOSED.set(0);
+    }
+
+    public CloseTrackingFileSystem()
+    {
+      CONSTRUCTED.incrementAndGet();
+    }
+
+    @Override
+    public URI getUri()
+    {
+      return URI.create(SCHEME + ":///");
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+      CLOSED.incrementAndGet();
+      closed = true;
+      super.close();
+    }
+
+    @Override
+    public FileStatus getFileStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.getFileStatus(f);
+    }
+
+    @Override
+    public FileStatus[] listStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.listStatus(f);
+    }
+
+    @Override
+    public boolean delete(Path p, boolean recursive) throws IOException
+    {
+      checkOpen();
+      return super.delete(p, recursive);
+    }
+
+    private void checkOpen() throws IOException
+    {
+      if (closed) {
+        throw new IOException("Filesystem closed");
+      }
     }
   }
 

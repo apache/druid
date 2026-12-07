@@ -1081,25 +1081,33 @@ public class SqlSegmentsMetadataQuery
 
   public List<Interval> retrieveUnusedSegmentIntervals(
       final String dataSource,
-      @Nullable final DateTime minStartTime,
+      @Nullable final DateTime minEndTime,
       final DateTime maxEndTime,
       final int limit,
       final DateTime maxUsedStatusLastUpdatedTime
   )
   {
-    final boolean filterByStartTime = minStartTime != null;
+    final boolean filterByMinEndTime = minEndTime != null;
 
     // Handle cases where used_status_last_updated IS NULL for backward compatibility
+    // Ordering by (end, start) matches the index on (dataSource, used, end, start), and the LIMIT is part of the SQL.
+    // Together they let the database stop after reading about limit rows of the index.
     final String sql = StringUtils.format(
-        "SELECT start, %2$send%2$s FROM %1$s"
-        + " WHERE dataSource = :dataSource AND used = false"
-        + " AND %2$send%2$s <= :end %3$s"
-        + " AND used_status_last_updated IS NOT NULL"
-        + " AND used_status_last_updated <= :used_status_last_updated"
-        + " ORDER BY start, %2$send%2$s",
+        """
+        SELECT start, %2$send%2$s
+        FROM %1$s
+        WHERE dataSource = :dataSource AND used = false
+          AND %2$send%2$s <= :end
+          %3$s
+          AND used_status_last_updated IS NOT NULL
+          AND used_status_last_updated <= :used_status_last_updated
+        ORDER BY %2$send%2$s, start
+        %4$s
+        """,
         dbTables.getSegmentsTable(),
         connector.getQuoteString(),
-        filterByStartTime ? " AND start >= :start" : ""
+        filterByMinEndTime ? StringUtils.format("AND %1$send%1$s > :min_end", connector.getQuoteString()) : "",
+        connector.limitClause(limit)
     );
 
     Query<Map<String, Object>> query = handle
@@ -1110,8 +1118,8 @@ public class SqlSegmentsMetadataQuery
         .bind("end", maxEndTime.toString())
         .bind("used_status_last_updated", maxUsedStatusLastUpdatedTime.toString());
 
-    if (filterByStartTime) {
-      query.bind("start", minStartTime.toString());
+    if (filterByMinEndTime) {
+      query.bind("min_end", minEndTime.toString());
     }
 
     List<Interval> unusedIntervals = query
