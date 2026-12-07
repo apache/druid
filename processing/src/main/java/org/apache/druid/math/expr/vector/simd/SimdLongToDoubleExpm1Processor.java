@@ -26,8 +26,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (long[]) -> double[]} {@code exp(x)-1}. See {@link SimdSupportedUnaryOp#EXPM1}
  * for the shared VO_MATHLIB performance notes.
@@ -57,9 +55,7 @@ public final class SimdLongToDoubleExpm1Processor extends SimdLongToDoubleUnaryP
           (DoubleVector) LongVector.fromArray(LONG_SPECIES, input, i, longMask).castShape(DOUBLE_SPECIES, 0);
       va.lanewise(VectorOperators.EXPM1).intoArray(outValues, i, doubleMask);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

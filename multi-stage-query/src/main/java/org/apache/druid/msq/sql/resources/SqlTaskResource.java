@@ -39,7 +39,6 @@ import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.query.http.SqlTaskStatus;
 import org.apache.druid.server.QueryResponse;
 import org.apache.druid.server.initialization.ServerConfig;
-import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.ForbiddenException;
 import org.apache.druid.sql.DirectStatement;
@@ -181,7 +180,7 @@ public class SqlTaskResource
           "forbidden",
           DruidException.forPersona(DruidException.Persona.USER)
                         .ofCategory(DruidException.Category.FORBIDDEN)
-                        .build(Access.DEFAULT_ERROR_MESSAGE)
+                        .build("%s", e.getErrorMessage())
       );
     }
     // Calcite throws java.lang.AssertionError at various points in planning/validation.

@@ -108,11 +108,15 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     Path storageDir = new Path(config.getStorageDirectory());
     this.fullyQualifiedStorageDirectory = Suppliers.memoize(
         () -> {
-          try {
-            return FileSystem.newInstance(storageDir.toUri(), hadoopConfig)
-                             .makeQualified(storageDir)
-                             .toUri()
-                             .toString();
+          // FileSystem#newInstance always creates a fresh client; go through the handle instead,
+          // so the shared FileSystem.CACHE instance is used (and never closed) in the default
+          // configuration, and a fresh instance is closed right after use when caching is
+          // disabled for the path's scheme.
+          try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(storageDir, hadoopConfig)) {
+            return handle.get()
+                         .makeQualified(storageDir)
+                         .toUri()
+                         .toString();
           }
           catch (Exception e) {
             throw new RuntimeException(e);
@@ -215,49 +219,51 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         segment.getShardSpec().getPartitionNum(),
         compressionFormat.getSuffix()
     ));
-    final FileSystem fs = tmpPath.getFileSystem(hadoopConfig);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(tmpPath, hadoopConfig)) {
+      final FileSystem fs = handle.get();
 
-    final long size;
-    final DataSegment dataSegment;
-    try {
-      fs.mkdirs(tmpPath.getParent());
-
-      log.debug("Copying files from[%s] to [%s]", inDir, tmpPath);
-
-      if (compressionFormat == CompressionUtils.Format.NONE) {
-        fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), tmpPath);
-        size = FileUtils.getFileSize(inDir);
-      } else {
-        try (FSDataOutputStream out = fs.create(tmpPath)) {
-          size = compressionFormat.compressDirectory(inDir, out);
-        }
-      }
-
-      final Path outIndexPath = new Path(outIndexFilePath);
-      dataSegment = segment.withLoadSpec(makeLoadSpec(outIndexPath.toUri()))
-                           .withSize(size)
-                           .withBinaryVersion(SegmentUtils.getVersionFromDir(inDir));
-
-      // Create parent if it does not exist, recreation is not an error.
-      fs.mkdirs(outIndexPath.getParent());
-      copyFilesWithChecks(fs, tmpPath, outIndexPath);
-    }
-    catch (IOException e) {
-      log.error(e, "Failed to push segment[%s] to HDFS at location[%s]", segment.getId(), outIndexFilePath);
-      throw e;
-    }
-    finally {
+      final long size;
+      final DataSegment dataSegment;
       try {
-        if (fs.exists(tmpPath.getParent()) && !fs.delete(tmpPath.getParent(), true)) {
-          log.error("Failed to delete temp directory[%s]", tmpPath.getParent());
+        fs.mkdirs(tmpPath.getParent());
+
+        log.debug("Copying files from[%s] to [%s]", inDir, tmpPath);
+
+        if (compressionFormat == CompressionUtils.Format.NONE) {
+          fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), tmpPath);
+          size = FileUtils.getFileSize(inDir);
+        } else {
+          try (FSDataOutputStream out = fs.create(tmpPath)) {
+            size = compressionFormat.compressDirectory(inDir, out);
+          }
+        }
+
+        final Path outIndexPath = new Path(outIndexFilePath);
+        dataSegment = segment.withLoadSpec(makeLoadSpec(outIndexPath.toUri()))
+                             .withSize(size)
+                             .withBinaryVersion(SegmentUtils.getVersionFromDir(inDir));
+
+        // Create parent if it does not exist, recreation is not an error.
+        fs.mkdirs(outIndexPath.getParent());
+        copyFilesWithChecks(fs, tmpPath, outIndexPath);
+      }
+      catch (IOException e) {
+        log.error(e, "Failed to push segment[%s] to HDFS at location[%s]", segment.getId(), outIndexFilePath);
+        throw e;
+      }
+      finally {
+        try {
+          if (fs.exists(tmpPath.getParent()) && !fs.delete(tmpPath.getParent(), true)) {
+            log.error("Failed to delete temp directory[%s]", tmpPath.getParent());
+          }
+        }
+        catch (IOException ex) {
+          log.error(ex, "Failed to delete temp directory[%s]", tmpPath.getParent());
         }
       }
-      catch (IOException ex) {
-        log.error(ex, "Failed to delete temp directory[%s]", tmpPath.getParent());
-      }
-    }
 
-    return dataSegment;
+      return dataSegment;
+    }
   }
 
   private void copyFilesWithChecks(final FileSystem fs, final Path from, final Path to) throws IOException

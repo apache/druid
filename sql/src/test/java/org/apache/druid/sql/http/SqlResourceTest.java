@@ -33,6 +33,7 @@ import com.google.common.util.concurrent.MoreExecutors;
 import org.apache.calcite.avatica.SqlType;
 import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
 import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
+import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
 import org.apache.druid.common.guava.SettableSupplier;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
@@ -81,6 +82,7 @@ import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
+import org.apache.druid.server.security.ForbiddenException;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.sql.DirectStatement;
 import org.apache.druid.sql.HttpStatement;
@@ -177,6 +179,7 @@ public class SqlResourceTest extends CalciteTestBase
   private SqlLifecycleManager lifecycleManager;
   private NativeSqlEngine engine;
   private SqlStatementFactory sqlStatementFactory;
+  private ErrorResponseTransformStrategy errorResponseTransformStrategy;
   private StubServiceEmitter stubServiceEmitter;
 
   private CountDownLatch lifecycleAddLatch;
@@ -256,7 +259,8 @@ public class SqlResourceTest extends CalciteTestBase
         new CalciteRulesManager(ImmutableSet.of()),
         CalciteTests.createJoinableFactoryWrapper(),
         CatalogResolver.NULL_RESOLVER,
-        new AuthConfig(),
+        // Authorize context keys, so tests can check denials of keys the test authorizer forbids.
+        AuthConfig.newBuilder().setAuthorizeQueryContextParams(true).build(),
         NoopPolicyEnforcer.instance(),
         new DruidHookDispatcher()
     );
@@ -275,14 +279,7 @@ public class SqlResourceTest extends CalciteTestBase
     stubServiceEmitter = StubServiceEmitter.createStarted();
     final AuthConfig authConfig = new AuthConfig();
     final DefaultQueryConfig defaultQueryConfig = new DefaultQueryConfig(ImmutableMap.of());
-    final SqlToolbox sqlToolbox = new SqlToolbox(
-        null,
-        plannerFactory,
-        stubServiceEmitter,
-        testRequestLogger,
-        scheduler,
-        lifecycleManager
-    );
+    errorResponseTransformStrategy = NoErrorResponseTransformStrategy.INSTANCE;
     sqlStatementFactory = new SqlStatementFactory(null)
     {
       @Override
@@ -291,6 +288,15 @@ public class SqlResourceTest extends CalciteTestBase
           final HttpServletRequest req
       )
       {
+        final SqlToolbox sqlToolbox = new SqlToolbox(
+            null,
+            plannerFactory,
+            stubServiceEmitter,
+            testRequestLogger,
+            scheduler,
+            lifecycleManager,
+            errorResponseTransformStrategy
+        );
         TestHttpStatement stmt = new TestHttpStatement(
             sqlToolbox.withEngine(engine),
             sqlQueryPlus,
@@ -368,6 +374,52 @@ public class SqlResourceTest extends CalciteTestBase
     );
 
     Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+  }
+
+  @Test
+  public void testForbiddenContextKey()
+  {
+    ForbiddenException e = Assertions.assertThrows(
+        ForbiddenException.class,
+        () -> postForAsyncResponse(createForbiddenContextKeyQuery(), request())
+    );
+    Assertions.assertEquals(
+        "Unauthorized: user[allowAll] has no WRITE permission on resource type[QUERY_CONTEXT] name[forbiddenKey] "
+        + "in authorizer[allowAll]. Ask your administrator to grant this permission to you or your roles.",
+        e.getMessage()
+    );
+    Assertions.assertEquals(1, testRequestLogger.getSqlQueryLogs().size());
+    Assertions.assertTrue(lifecycleManager.getAll("id").isEmpty());
+  }
+
+  @Test
+  public void testForbiddenContextKey_emptyAllowlistHidesDetail()
+  {
+    // ForbiddenException is rethrown by the result pusher and mapped as-is, so the statement must sanitize it.
+    errorResponseTransformStrategy = new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of());
+    ForbiddenException e = Assertions.assertThrows(
+        ForbiddenException.class,
+        () -> postForAsyncResponse(createForbiddenContextKeyQuery(), request())
+    );
+    Assertions.assertEquals("Unauthorized", e.getMessage());
+  }
+
+  /**
+   * Creates a query that sets a context key the test authorizer denies.
+   * Unknown context keys are accepted, so the key reaches authorization instead of failing validation.
+   */
+  private SqlQuery createForbiddenContextKeyQuery()
+  {
+    resource = createResource(new QueryContextConfig(false));
+    return new SqlQuery(
+        "select count(*) from foo",
+        null,
+        false,
+        false,
+        false,
+        ImmutableMap.of(QueryContextParameters.SQL_QUERY_ID.getName(), "id", "forbiddenKey", "value"),
+        null
+    );
   }
 
   @Test
@@ -500,6 +552,60 @@ public class SqlResourceTest extends CalciteTestBase
     stubServiceEmitter.verifyValue("sqlQuery/bytes", 27L);
     stubServiceEmitter.verifyEmitted("sqlQuery/planningTimeMs", 1);
     Assertions.assertEquals(200, stubServiceEmitter.getMetricEvents("sqlQuery/time").get(0).toMap().get(DruidMetrics.STATUS_CODE));
+
+    // queryId is the auto-generated ID of the single native query.
+    final Map<String, Object> event = stubServiceEmitter.getMetricEvents("sqlQuery/time").get(0).toMap();
+    Assertions.assertEquals("id", event.get(DruidMetrics.ID));
+    Assertions.assertNotNull(event.get(DruidMetrics.QUERY_ID));
+    Assertions.assertEquals("[" + event.get(DruidMetrics.QUERY_ID) + "]", event.get("nativeQueryIds"));
+  }
+
+  @Test
+  public void testSqlLifecycleMetricsWithMultipleNativeQueries() throws Exception
+  {
+    final List<Map<String, Object>> rows = doPost(
+        createSimpleQueryWithId("id", "SELECT COUNT(*) AS cnt FROM foo UNION ALL SELECT SUM(cnt) FROM foo")
+    ).rhs;
+
+    Assertions.assertEquals(
+        ImmutableList.of(
+            ImmutableMap.of("cnt", 6),
+            ImmutableMap.of("cnt", 6)
+        ),
+        rows
+    );
+
+    // queryId is omitted, since each native query has its own auto-generated ID.
+    final Map<String, Object> event = stubServiceEmitter.getMetricEvents("sqlQuery/time").get(0).toMap();
+    Assertions.assertEquals("id", event.get(DruidMetrics.ID));
+    Assertions.assertEquals(2, ((String) event.get("nativeQueryIds")).split(",").length);
+    Assertions.assertFalse(event.containsKey(DruidMetrics.QUERY_ID));
+  }
+
+  @Test
+  public void testSqlLifecycleMetricsWithQueryId() throws Exception
+  {
+    final SqlQuery query = new SqlQuery(
+        "SELECT COUNT(*) AS cnt FROM druid.foo",
+        null,
+        false,
+        false,
+        false,
+        ImmutableMap.of(
+            QueryContextParameters.SQL_QUERY_ID.getName(), "sqlId",
+            QueryContextParameters.QUERY_ID.getName(), "nativeId"
+        ),
+        null
+    );
+
+    // Call doPost directly, since postForAsyncResponse expects the X-Druid-Query-Id header to carry the context
+    // queryId, but SQL sets it to the sqlQueryId.
+    MockHttpServletResponse.forRequest(req);
+    Assertions.assertNull(resource.doPost(query, req));
+
+    final Map<String, Object> event = stubServiceEmitter.getMetricEvents("sqlQuery/time").get(0).toMap();
+    Assertions.assertEquals("sqlId", event.get(DruidMetrics.ID));
+    Assertions.assertEquals("nativeId", event.get(DruidMetrics.QUERY_ID));
   }
 
 
@@ -2227,7 +2333,7 @@ public class SqlResourceTest extends CalciteTestBase
         Status.BAD_REQUEST.getStatusCode()
     );
 
-    validateInvalidInputError(errorResponse, "Query context parameter [timeout] should be in long format, or a human-readable number such as '10 K' or '256 MiB', but got [2000']");
+    validateInvalidInputError(errorResponse, "Query context parameter [timeout] should be a valid duration within the supported range, but got [2000']");
     Assertions.assertEquals(0, testRequestLogger.getSqlQueryLogs().size()); // Invalid queries are not logged
     Assertions.assertTrue(lifecycleManager.getAll(sqlQueryId).isEmpty());
   }

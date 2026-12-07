@@ -35,8 +35,14 @@ env:
   MYSQL_DRIVER_CLASSNAME: com.mysql.jdbc.Driver # Used to set druid config in docker image for revised ITs
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
 
+permissions:
+  contents: read
+
 jobs:
   ci:
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/ci-jobs.yml
 
   quality-gate:
@@ -50,9 +56,11 @@ jobs:
 
   actions-timeline:
     needs: [ci]
+    permissions:
+      actions: read
     runs-on: ubuntu-24.04
     if: ${{ !cancelled() }}
     steps:
       # Third-party actions must be pinned to a SHA on the ASF allowlist
       # https://github.com/apache/infrastructure-actions/blob/main/approved_patterns.yml
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

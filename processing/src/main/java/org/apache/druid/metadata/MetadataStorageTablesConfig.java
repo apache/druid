@@ -24,6 +24,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.StringUtils;
 
+import javax.annotation.Nullable;
+
 /**
  */
 public class MetadataStorageTablesConfig
@@ -32,7 +34,7 @@ public class MetadataStorageTablesConfig
 
   public static MetadataStorageTablesConfig fromBase(String base)
   {
-    return new MetadataStorageTablesConfig(base, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    return new MetadataStorageTablesConfig(base, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
   }
 
   private static final String DEFAULT_BASE = "druid";
@@ -79,6 +81,9 @@ public class MetadataStorageTablesConfig
   @JsonProperty("indexingStates")
   private final String indexingStatesTable;
 
+  @JsonProperty("migrateSegmentsUsedIndex")
+  private final boolean migrateSegmentsUsedIndex;
+
   @JsonCreator
   public MetadataStorageTablesConfig(
       @JsonProperty("base") String base,
@@ -94,7 +99,8 @@ public class MetadataStorageTablesConfig
       @JsonProperty("upgradeSegments") String upgradeSegmentsTable,
       @JsonProperty("segmentSchemas") String segmentSchemasTable,
       @JsonProperty("useShortIndexNames") Boolean useShortIndexNames,
-      @JsonProperty("indexingStates") String indexingStatesTable
+      @JsonProperty("indexingStates") String indexingStatesTable,
+      @JsonProperty("migrateSegmentsUsedIndex") @Nullable Boolean migrateSegmentsUsedIndex
   )
   {
     this.base = (base == null) ? DEFAULT_BASE : base;
@@ -112,6 +118,7 @@ public class MetadataStorageTablesConfig
     this.segmentSchemasTable = makeTableName(segmentSchemasTable, "segmentSchemas");
     this.useShortIndexNames = Configs.valueOrDefault(useShortIndexNames, false);
     this.indexingStatesTable = makeTableName(indexingStatesTable, "indexingStates");
+    this.migrateSegmentsUsedIndex = Configs.valueOrDefault(migrateSegmentsUsedIndex, false);
   }
 
   private String makeTableName(String explicitTableName, String defaultSuffix)
@@ -197,5 +204,16 @@ public class MetadataStorageTablesConfig
   public boolean isUseShortIndexNames()
   {
     return useShortIndexNames;
+  }
+
+  /**
+   * If enabled, an already existing segments table is migrated on startup by
+   * creating the covering index {@code IDX_<table>_USED_USLU_DATASOURCE} and
+   * dropping the now-redundant {@code IDX_<table>_USED}. A newly created segments
+   * table always gets the covering index.
+   */
+  public boolean isMigrateSegmentsUsedIndex()
+  {
+    return migrateSegmentsUsedIndex;
   }
 }
