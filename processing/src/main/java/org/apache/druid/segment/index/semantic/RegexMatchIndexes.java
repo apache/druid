@@ -33,12 +33,13 @@ public interface RegexMatchIndexes
 {
   /**
    * Returns an index of rows whose value matches {@code pattern} under {@link Matcher#find()}, or null if this column
-   * cannot provide an index. If non-null, {@code predicate} is an optimized predicate that accepts the exact same
-   * set of values as {@code pattern}, and is run instead of {@code pattern}.
+   * cannot index this pattern, in which case the caller must match rows another way.
    * <p>
-   * Null values never match; they are reported as unknown, and {@code predicate} is never called with null.
-   * {@code predicate} must be thread-safe. Implementations analyze {@code pattern} to narrow which values to check,
-   * and use {@code predicate}, if provided, only to check individual values.
+   * If non-null, {@code predicate} must accept exactly the values {@code pattern} matches, and may be used in place of
+   * {@code pattern} to test single values. It is never called with null, and may be called after this method returns
+   * and from several threads at once, so it must be thread-safe.
+   * <p>
+   * Null values never match and are reported as unknown.
    * <p>
    * Implementations may return an index that is a superset of the matching rows. Such an index must report
    * {@code isExact() = false} and {@code isInvertible() = false} from

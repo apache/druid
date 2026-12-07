@@ -32,15 +32,14 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
- * Checks every claim {@link RegexAnalysis} makes against {@link java.util.regex.Matcher#find()}, for every pattern
- * built from a small set of tokens up to a fixed length, over every string up to a fixed length from a small
- * alphabet. Small-scope exhaustive testing finds parser bugs that hand-picked cases miss. It also checks the overlaps
- * between facts that {@link RegexAnalysis} documents.
- *
- * The test covers only patterns its tokens can build. Every construct the analysis accepts needs tokens here,
- * including fragments that split the construct wherever Java's grammar allows.
- *
- * The fast tier runs by default. The extended tier runs with {@code -Ddruid.regexAnalysis.exhaustive=true}, and
+ * Checks every claim {@link RegexAnalysis} makes, and the overlaps between its facts, against
+ * {@link java.util.regex.Matcher#find()}, for every pattern built from a small set of tokens up to a fixed length,
+ * over every short string from a small alphabet.
+ * <p>
+ * Every construct the analysis accepts needs tokens here, including fragments that split the construct wherever
+ * Java's grammar allows.
+ * <p>
+ * The fast tier runs in every build. The extended tier runs only with {@code -Ddruid.regexAnalysis.exhaustive=true};
  * {@code -Ddruid.regexAnalysis.exhaustive.maxTokens} sets its pattern length (default 4; each step multiplies the run
  * time by about 38).
  */

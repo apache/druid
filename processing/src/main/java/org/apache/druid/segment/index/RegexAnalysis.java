@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
  * The analysis reports two kinds of facts:
  * <ul>
  *   <li><b>Exact facts</b> ({@code get*Match}): the pattern matches exactly the values described, so an index may use
- *   the fact without running the pattern. A wrong exact fact gives wrong query results.</li>
+ *   the fact without running the pattern.</li>
  *   <li><b>Necessary facts</b> ({@code getRequired*}): every value the pattern matches has this property, but values
  *   with it may still not match. An index may use the fact only to narrow which values it checks, and must still run
  *   the pattern on them.</li>
@@ -166,8 +166,8 @@ public final class RegexAnalysis
   }
 
   /**
-   * Necessary fact: non-empty strings that every matched value contains. Excludes {@link #getRequiredPrefix()}, which
-   * a prefix range already guarantees. Empty for patterns with no analyzable structure.
+   * Necessary fact: non-empty strings that every matched value contains, not including {@link #getRequiredPrefix()}.
+   * May not list every such string; empty if none were found.
    */
   public List<String> getRequiredLiterals()
   {
@@ -481,7 +481,7 @@ public final class RegexAnalysis
      * Parses {@code \Q...\E} (or {@code \Q...} to the end) into literal atoms. A quantifier directly after the quoted
      * section applies only to its last character, matching {@link Pattern} behavior. A quantifier after an empty quoted
      * section is not supported, because it applies to the preceding atom, which may already be quantified, such as
-     * {@code a{1}\Q\E?}.
+     * {@code a{1}\Q\E?}. Returns false if the quoted section, or a quantifier after it, is not supported.
      */
     private boolean parseQuoted(List<Atom> atoms)
     {

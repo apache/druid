@@ -35,9 +35,8 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * {@link RegexMatchIndexes} for a sorted UTF-8 string dictionary. Uses {@link RegexAnalysis} to avoid checking every
- * dictionary value when the pattern allows it, and returns null otherwise. All returned indexes are exact and
- * invertible.
+ * {@link RegexMatchIndexes} for a sorted UTF-8 string dictionary. Returns null if {@link RegexAnalysis} finds no fact
+ * about the pattern. All returned indexes are exact and invertible.
  */
 public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<ByteBuffer>> implements RegexMatchIndexes
 {
@@ -99,12 +98,11 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
    * Index of values containing {@code needleUtf8}, found by searching each value's UTF-8 bytes without decoding. A
    * byte match is a character match because, in valid UTF-8, the encoding of a string can only occur at character
    * boundaries. Dictionary values are encoded from Java strings, so they are always valid UTF-8.
-   * <p>
-   * Equivalent to {@link #forScan} with one literal and no check, but kept separate because the direct
-   * {@link #indexOf} loop benchmarks measurably faster on large dictionaries.
    */
   private BitmapColumnIndex forContains(byte[] needleUtf8)
   {
+    // forScan with one literal and no check, kept separate because this direct loop measured faster on large
+    // dictionaries in RegexMatchIndexBenchmark
     return new DictionaryScanningBitmapIndex(dictionary.size())
     {
       @Override
@@ -244,9 +242,6 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
    * Index of values starting with {@code prefixUtf8} that contain every one of {@code literalsUtf8} and pass
    * {@code check}, which is skipped if null. Values starting with the prefix are contiguous in the dictionary, from the
    * first value greater than or equal to the prefix to the first value after it that does not start with the prefix.
-   * <p>
-   * Each index here defines its own iterator rather than sharing a base class, because a shared iterator measurably
-   * slows prefix ranges on front-coded dictionaries.
    */
   private BitmapColumnIndex forPrefix(byte[] prefixUtf8, byte[][] literalsUtf8, @Nullable Predicate<String> check)
   {
@@ -255,6 +250,8 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
     final int end = findPrefixRunEnd(prefixUtf8, start);
     // reading values is costly for some dictionaries, such as front-coded ones, so skip it if nothing is checked
     final boolean checkValues = literalsUtf8.length > 0 || check != null;
+    // own iterator rather than one shared with the scan indexes: sharing measured slower for prefix ranges on
+    // front-coded dictionaries in RegexMatchIndexBenchmark
     return new DictionaryRangeScanningBitmapIndex(1.0, end - start)
     {
       @Override

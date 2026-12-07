@@ -138,8 +138,9 @@ public class Filters
   }
 
   /**
-   * Returns a {@link RegexMatchIndexes} index for the column, or null if the column is missing, does not provide
-   * {@link RegexMatchIndexes}, or cannot index this pattern. Callers handle missing columns and fallback themselves.
+   * Returns the column's {@link RegexMatchIndexes#forPattern} index for {@code pattern} and {@code predicate}, or null
+   * if the column is missing, has no {@link RegexMatchIndexes}, or cannot index this pattern. Unlike
+   * {@link #makePredicateIndex}, a missing column returns null.
    */
   @Nullable
   public static BitmapColumnIndex makeRegexMatchIndex(
