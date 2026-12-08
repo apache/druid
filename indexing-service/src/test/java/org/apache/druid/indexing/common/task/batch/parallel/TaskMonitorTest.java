@@ -278,6 +278,44 @@ public class TaskMonitorTest
     }
   }
 
+  @Test
+  public void testFailedRetrySubmissionFailsSpec() throws Exception
+  {
+    final AtomicInteger numSubmissions = new AtomicInteger();
+    final TaskMonitor<TestTask, SimpleSubTaskReport> retryMonitor = new TaskMonitor<>(
+        new TestOverlordClient()
+        {
+          @Override
+          public ListenableFuture<Void> runTask(String taskId, Object taskObject)
+          {
+            if (numSubmissions.incrementAndGet() == 1) {
+              return super.runTask(taskId, taskObject);
+            }
+            throw new RuntimeException("Rejected retry for testing");
+          }
+        },
+        3,
+        1,
+        0
+    );
+    retryMonitor.start(50);
+    try {
+      final ListenableFuture<SubTaskCompleteEvent<TestTask>> future = retryMonitor.submit(
+          new TestTaskSpec("retrySpec", "groupId", "supervisorId", null, new IntegerInputSplit(0), 10L, 1, false)
+      );
+
+      final SubTaskCompleteEvent<TestTask> result = future.get(10, TimeUnit.SECONDS);
+      Assertions.assertEquals(TaskState.FAILED, result.getLastState());
+      Assertions.assertEquals(2, numSubmissions.get());
+      Assertions.assertEquals(0, retryMonitor.getNumRunningTasks());
+      Assertions.assertEquals(1, retryMonitor.getProgress().getFailed());
+      Assertions.assertNull(retryMonitor.getRunningTaskMonitorEntry("retrySpec"));
+    }
+    finally {
+      retryMonitor.stop();
+    }
+  }
+
   private class TestTaskSpec extends SubTaskSpec<TestTask>
   {
     private final long runTime;
