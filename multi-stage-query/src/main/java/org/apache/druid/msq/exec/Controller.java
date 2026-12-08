@@ -52,6 +52,9 @@ public interface Controller
 
   /**
    * Runs the controller logic in the current thread. Surrounding classes provide the execution thread.
+   *
+   * <p>Calls {@link QueryListener#onQueryComplete} before returning or throwing, so {@link #getReports()} returns
+   * the final report once this method exits.
    */
   void run(QueryListener listener) throws Exception;
 
@@ -131,8 +134,12 @@ public interface Controller
    */
   boolean hasWorker(String workerId);
 
+  /**
+   * Returns reports for this query: null if it has not started, a live snapshot while it runs, and the final report
+   * once it is complete. The final report is available by the time {@link QueryListener#onQueryComplete} is called.
+   */
   @Nullable
-  TaskReport.ReportMap liveReports();
+  TaskReport.ReportMap getReports();
 
   ControllerContext getControllerContext();
 
