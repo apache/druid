@@ -370,6 +370,17 @@ public class EmbeddedDruidCluster implements EmbeddedResource
     );
   }
 
+  /**
+   * Returns all the servers of the given type in this cluster, in the order in which they were added.
+   */
+  <S extends EmbeddedDruidServer<S>> List<S> findServersOfType(Class<S> serverType)
+  {
+    return servers.stream()
+                  .filter(serverType::isInstance)
+                  .map(serverType::cast)
+                  .collect(Collectors.toList());
+  }
+
   private void validateNotStarted()
   {
     if (startedFirstDruidServer) {
