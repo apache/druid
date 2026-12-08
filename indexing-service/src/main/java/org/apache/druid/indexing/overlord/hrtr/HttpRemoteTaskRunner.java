@@ -970,7 +970,11 @@ public class HttpRemoteTaskRunner implements WorkerTaskRunner, TaskLogStreamer, 
       }
       catch (ExecutionException e) {
         // Unwrap if possible
-        Throwables.propagateIfPossible(e.getCause(), IOException.class);
+        final Throwable cause = e.getCause();
+        if (cause != null) {
+          Throwables.throwIfInstanceOf(cause, IOException.class);
+          Throwables.throwIfUnchecked(cause);
+        }
         throw new RuntimeException(e);
       }
     }

@@ -73,7 +73,7 @@ public class Yielders
             closeable.close();
           }
           catch (Exception e) {
-            Throwables.propagateIfInstanceOf(e, IOException.class);
+            Throwables.throwIfInstanceOf(e, IOException.class);
             throw new RuntimeException(e);
           }
         }
