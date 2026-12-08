@@ -29,6 +29,7 @@ import org.apache.druid.js.JavaScriptConfig;
 import org.apache.druid.query.extraction.ExtractionFn;
 import org.apache.druid.query.extraction.JavaScriptExtractionFn;
 import org.apache.druid.query.filter.Filter;
+import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.RegexDimFilter;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.IndexBuilder;
@@ -86,6 +87,128 @@ public class RegexFilterTest extends BaseFilterTest
     assertFilterMatches(new RegexDimFilter("dim1", ".*def", null), ImmutableList.of("4"));
     assertFilterMatches(new RegexDimFilter("dim1", "abc", null), ImmutableList.of("5"));
     assertFilterMatches(new RegexDimFilter("dim1", "ab.*", null), ImmutableList.of("4", "5"));
+  }
+
+  @Test
+  public void testExactPatterns()
+  {
+    assertFilterMatches(new RegexDimFilter("dim1", "^abc\\z", null), ImmutableList.of("5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "\\A1\\z", null), ImmutableList.of("3"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^\\z", null), ImmutableList.of("0"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^\\Qabc\\E\\z", null), ImmutableList.of("5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^ab\\z", null), ImmutableList.of());
+    assertFilterMatches(new RegexDimFilter("dim1", "^zzz\\z", null), ImmutableList.of());
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("dim1", "^abc\\z", null)),
+        ImmutableList.of("0", "1", "2", "3", "4")
+    );
+  }
+
+  @Test
+  public void testPrefixPatterns()
+  {
+    assertFilterMatches(new RegexDimFilter("dim1", "^ab", null), ImmutableList.of("4", "5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^ab.*", null), ImmutableList.of("4", "5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^abc?", null), ImmutableList.of("4", "5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^1", null), ImmutableList.of("1", "3"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^zz", null), ImmutableList.of());
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("dim1", "^ab", null)),
+        ImmutableList.of("0", "1", "2", "3")
+    );
+  }
+
+  @Test
+  public void testPrefixWithCheckPatterns()
+  {
+    assertFilterMatches(new RegexDimFilter("dim1", "^ab.*c\\z", null), ImmutableList.of("5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^a.*f\\z", null), ImmutableList.of("4"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^abc$", null), ImmutableList.of("5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "^ab$", null), ImmutableList.of());
+    assertFilterMatches(new RegexDimFilter("dim1", "^1\\d", null), ImmutableList.of("1"));
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("dim1", "^ab.*c\\z", null)),
+        ImmutableList.of("0", "1", "2", "3", "4")
+    );
+  }
+
+  @Test
+  public void testContainsPatterns()
+  {
+    assertFilterMatches(new RegexDimFilter("dim1", "b", null), ImmutableList.of("4", "5"));
+    assertFilterMatches(new RegexDimFilter("dim1", ".*de.*", null), ImmutableList.of("4"));
+    assertFilterMatches(new RegexDimFilter("dim1", "0", null), ImmutableList.of("1"));
+    assertFilterMatches(new RegexDimFilter("dim1", "zz", null), ImmutableList.of());
+    assertFilterMatches(new RegexDimFilter("dim1", ".*", null), ImmutableList.of("0", "1", "2", "3", "4", "5"));
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("dim1", ".*b.*", null)),
+        ImmutableList.of("0", "1", "2", "3")
+    );
+  }
+
+  @Test
+  public void testRequiredLiteralPatterns()
+  {
+    assertFilterMatches(new RegexDimFilter("dim1", "a.*c", null), ImmutableList.of("5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "b.*f", null), ImmutableList.of("4"));
+    assertFilterMatches(new RegexDimFilter("dim1", "(?:ab)+c", null), ImmutableList.of("5"));
+    assertFilterMatches(new RegexDimFilter("dim1", "1\\d", null), ImmutableList.of("1"));
+    assertFilterMatches(new RegexDimFilter("dim1", "(?>.*?b)d", null), ImmutableList.of("4"));
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("dim1", "a.*c", null)),
+        ImmutableList.of("0", "1", "2", "3", "4")
+    );
+  }
+
+  @Test
+  public void testRequiredLiteralPatternsMultiValue()
+  {
+    if (isAutoSchema()) {
+      return;
+    }
+    assertFilterMatches(new RegexDimFilter("dim2", "(?:a)", null), ImmutableList.of("0", "3"));
+    assertFilterMatches(new RegexDimFilter("dim2", "(a|b)", null), ImmutableList.of("0", "3"));
+  }
+
+  @Test
+  public void testPrefixPatternsMultiValue()
+  {
+    if (isAutoSchema()) {
+      return;
+    }
+    assertFilterMatches(new RegexDimFilter("dim2", "^a.*", null), ImmutableList.of("0", "3"));
+    assertFilterMatches(new RegexDimFilter("dim2", "^c", null), ImmutableList.of("4"));
+  }
+
+  @Test
+  public void testExactPatternsMultiValue()
+  {
+    if (isAutoSchema()) {
+      return;
+    }
+    assertFilterMatches(new RegexDimFilter("dim2", "^a\\z", null), ImmutableList.of("0", "3"));
+    assertFilterMatches(new RegexDimFilter("dim2", "^c\\z", null), ImmutableList.of("4"));
+    assertFilterMatches(new RegexDimFilter("dim2", "^d\\z", null), ImmutableList.of());
+  }
+
+  @Test
+  public void testNotPatternsMultiValueWithNulls()
+  {
+    if (isAutoSchema()) {
+      return;
+    }
+    // rows with no dim2 values are unknown, so they match neither the filter nor its negation
+    for (String regex : new String[]{"^a\\z", "^a", "a", "(?:a)+", "(a|b)"}) {
+      assertFilterMatches(new NotDimFilter(new RegexDimFilter("dim2", regex, null)), ImmutableList.of("2", "4"));
+    }
+    for (String regex : new String[]{"^c\\z", "^c", "c", "c\\z"}) {
+      assertFilterMatches(new NotDimFilter(new RegexDimFilter("dim2", regex, null)), ImmutableList.of("0", "2", "3"));
+    }
+    // each value is matched on its own, so a row holding "a" and "b" does not match ^a.*b
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("dim2", "^a.*b\\z", null)),
+        ImmutableList.of("0", "2", "3", "4")
+    );
   }
 
   @Test

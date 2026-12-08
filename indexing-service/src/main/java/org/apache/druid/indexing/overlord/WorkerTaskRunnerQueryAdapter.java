@@ -116,7 +116,8 @@ public class WorkerTaskRunnerQueryAdapter
       }
     }
     catch (ExecutionException | InterruptedException | TimeoutException e) {
-      Throwables.propagate(e);
+      Throwables.throwIfUnchecked(e);
+      throw new RuntimeException(e);
     }
   }
 
