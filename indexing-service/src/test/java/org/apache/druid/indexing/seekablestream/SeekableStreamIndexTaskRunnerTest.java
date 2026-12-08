@@ -46,6 +46,7 @@ import org.apache.druid.indexing.seekablestream.common.OrderedSequenceNumber;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
@@ -190,7 +191,7 @@ public class SeekableStreamIndexTaskRunnerTest
     );
     setStatus(runner, SeekableStreamIndexTaskRunner.Status.STARTING);
 
-    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    final ExecutorService executor = Execs.multiThreaded(2, "SeekableStreamIndexTaskRunnerTest-%d");
     try {
       final Future<Response> pauseFuture = executor.submit(runner::pause);
       final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
