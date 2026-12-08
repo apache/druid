@@ -44,10 +44,10 @@ public abstract class Bitmap32ExactCountAggregatorFactory extends AggregatorFact
       Comparator.nullsFirst(Comparator.comparingLong(Bitmap32::getCardinality));
 
   @Nonnull
-  private final String name;
+  protected final String name;
 
   @Nonnull
-  private final String fieldName;
+  protected final String fieldName;
 
   Bitmap32ExactCountAggregatorFactory(
       final String name,
@@ -153,7 +153,7 @@ public abstract class Bitmap32ExactCountAggregatorFactory extends AggregatorFact
   @Override
   public AggregatorFactory getCombiningFactory()
   {
-    return new Bitmap32ExactCountMergeAggregatorFactory(getName(), getName());
+    return new Bitmap32ExactCountMergeAggregatorFactory(name, name);
   }
 
   @Override
@@ -178,10 +178,10 @@ public abstract class Bitmap32ExactCountAggregatorFactory extends AggregatorFact
       return false;
     }
     final Bitmap32ExactCountAggregatorFactory that = (Bitmap32ExactCountAggregatorFactory) object;
-    if (!name.equals(that.getName())) {
+    if (!name.equals(that.name)) {
       return false;
     }
-    return fieldName.equals(that.getFieldName());
+    return fieldName.equals(that.fieldName);
   }
 
   @Override

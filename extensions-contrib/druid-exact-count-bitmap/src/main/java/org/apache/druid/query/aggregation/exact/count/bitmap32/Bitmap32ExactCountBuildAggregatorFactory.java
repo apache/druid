@@ -47,7 +47,7 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
   @Override
   public AggregatorFactory withName(final String newName)
   {
-    return new Bitmap32ExactCountBuildAggregatorFactory(newName, getFieldName());
+    return new Bitmap32ExactCountBuildAggregatorFactory(newName, fieldName);
   }
 
   @Override
@@ -60,14 +60,14 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
   public Aggregator factorize(ColumnSelectorFactory metricFactory)
   {
     validateNumericColumn(metricFactory);
-    return new Bitmap32ExactCountBuildAggregator(metricFactory.makeColumnValueSelector(getFieldName()));
+    return new Bitmap32ExactCountBuildAggregator(metricFactory.makeColumnValueSelector(fieldName));
   }
 
   @Override
   public BufferAggregator factorizeBuffered(ColumnSelectorFactory metricFactory)
   {
     validateNumericColumn(metricFactory);
-    return new Bitmap32ExactCountBuildBufferAggregator(metricFactory.makeColumnValueSelector(getFieldName()));
+    return new Bitmap32ExactCountBuildBufferAggregator(metricFactory.makeColumnValueSelector(fieldName));
   }
 
   @Override
@@ -98,13 +98,13 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
    */
   private void validateNumericColumn(ColumnSelectorFactory metricFactory)
   {
-    final ColumnCapabilities capabilities = metricFactory.getColumnCapabilities(getFieldName());
+    final ColumnCapabilities capabilities = metricFactory.getColumnCapabilities(fieldName);
     if (capabilities != null) {
       final ValueType valueType = capabilities.getType();
       if (!valueType.isNumeric()) {
         throw new IAE(
             "Aggregation [%s] does not support column [%s] of type [%s]. Supported types: numeric.",
-            Bitmap32ExactCountModule.BUILD_TYPE_NAME, getFieldName(), valueType);
+            Bitmap32ExactCountModule.BUILD_TYPE_NAME, fieldName, valueType);
       }
     }
   }

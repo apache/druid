@@ -45,7 +45,7 @@ public class Bitmap32ExactCountMergeAggregatorFactory extends Bitmap32ExactCount
   @Override
   public AggregatorFactory withName(final String newName)
   {
-    return new Bitmap32ExactCountMergeAggregatorFactory(newName, getFieldName());
+    return new Bitmap32ExactCountMergeAggregatorFactory(newName, fieldName);
   }
 
   @Override
@@ -57,15 +57,13 @@ public class Bitmap32ExactCountMergeAggregatorFactory extends Bitmap32ExactCount
   @Override
   public Aggregator factorize(ColumnSelectorFactory metricFactory)
   {
-    final ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(getFieldName());
-    return new Bitmap32ExactCountMergeAggregator(selector);
+      return new Bitmap32ExactCountMergeAggregator(metricFactory.makeColumnValueSelector(fieldName));
   }
 
   @Override
   public BufferAggregator factorizeBuffered(ColumnSelectorFactory metricFactory)
   {
-    final ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(getFieldName());
-    return new Bitmap32ExactCountMergeBufferAggregator(selector);
+      return new Bitmap32ExactCountMergeBufferAggregator(metricFactory.makeColumnValueSelector(fieldName));
   }
 
   @Override
