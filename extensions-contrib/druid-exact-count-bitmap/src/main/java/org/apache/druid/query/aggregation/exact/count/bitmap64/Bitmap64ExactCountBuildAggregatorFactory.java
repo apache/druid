@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.aggregation.Aggregator;
+import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
 import org.apache.druid.segment.ColumnSelectorFactory;
@@ -42,7 +43,13 @@ public class Bitmap64ExactCountBuildAggregatorFactory extends Bitmap64ExactCount
   {
     super(name, fieldName);
   }
-
+  
+  @Override
+  public AggregatorFactory withName(final String newName)
+  {
+    return new Bitmap64ExactCountBuildAggregatorFactory(newName, getFieldName());
+  }
+  
   @Override
   protected byte getCacheTypeId()
   {
