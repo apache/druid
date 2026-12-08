@@ -59,7 +59,7 @@ Compared with `Bitmap64`, `Bitmap32` has these advantages:
 
 It has these limitations:
 
-- **Limited value range**: A value outside the signed 32-bit range fails the query or the ingestion with an error. It is never truncated. This rules out most 64-bit IDs and hashes, and also unsigned 32-bit IDs above `2147483647`.
+- **Limited value range**: A value outside the signed 32-bit range fails the query or the ingestion with an error. It is never truncated. This rules out most 64-bit IDs and hashes, and also unsigned 32-bit IDs above `2147483647`. At streaming ingestion, the tasks of a Kafka or Kinesis supervisor keep failing on such a record, because each new task reads it again, and the error is not a parse exception that `maxParseExceptions` would skip. If the input may contain such values, filter out their rows, or replace the values with null, in the `transformSpec`.
 - **Hard to switch later**: The two variants store bitmaps in different formats, so one cannot merge the bitmaps of the other, and there is no conversion between them. If the values of a column can outgrow the 32-bit range, you have to rebuild its bitmaps from the raw data to move to `Bitmap64`.
 
 Use `Bitmap32` only if you are sure that the values will stay in the 32-bit range. Otherwise, use `Bitmap64`.

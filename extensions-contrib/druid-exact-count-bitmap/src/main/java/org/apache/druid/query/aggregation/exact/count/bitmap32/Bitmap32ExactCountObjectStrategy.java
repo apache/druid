@@ -19,10 +19,10 @@
 
 package org.apache.druid.query.aggregation.exact.count.bitmap32;
 
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.segment.data.ObjectStrategy;
 
 import javax.annotation.Nullable;
-import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 
 public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32>
@@ -35,14 +35,45 @@ public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32
     return RoaringBitmap32Counter.class;
   }
 
+  /**
+   * Reads bytes written by Druid, such as the values of a segment, without copying them.
+   * The counter reads from the buffer, so it is only valid while the buffer stays valid and unmodified.
+   */
   @Nullable
   @Override
   public Bitmap32 fromByteBuffer(ByteBuffer buffer, int numBytes)
   {
-    final ByteBuffer readOnlyBuf = buffer.asReadOnlyBuffer();
+    return fromByteBuffer(buffer, numBytes, false);
+  }
 
-    if (readOnlyBuf.remaining() < numBytes) {
-      throw new BufferUnderflowException();
+  /**
+   * Reads bytes that can come from outside Druid, such as the input of {@code complex_decode_base64}.
+   * Unlike {@link #fromByteBuffer(ByteBuffer, int)}, the bytes are copied and validated.
+   */
+  @Nullable
+  @Override
+  public Bitmap32 fromByteBufferSafe(ByteBuffer buffer, int numBytes)
+  {
+    return fromByteBuffer(buffer, numBytes, true);
+  }
+
+  /**
+   * Reads the next numBytes bytes of the buffer,
+   * as {@link RoaringBitmap32Counter#fromByteBuffer(ByteBuffer, boolean)} does.
+   * Does not modify the position, limit or order of the buffer.
+   */
+  private static Bitmap32 fromByteBuffer(
+      final ByteBuffer buffer,
+      final int numBytes,
+      final boolean validate
+  )
+  {
+    if (buffer.remaining() < numBytes) {
+      throw new IAE(
+          "Cannot read a Bitmap32 exact count value of [%d] bytes, only [%d] bytes remain",
+          numBytes,
+          buffer.remaining()
+      );
     }
 
     if (numBytes == 0) {
@@ -50,9 +81,9 @@ public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32
       return new RoaringBitmap32Counter();
     }
 
-    // the counter reads from the buffer without copying, so it is only valid while the column the buffer belongs to is
-    readOnlyBuf.limit(readOnlyBuf.position() + numBytes);
-    return RoaringBitmap32Counter.fromByteBuffer(readOnlyBuf);
+    final ByteBuffer bytes = buffer.asReadOnlyBuffer();
+    bytes.limit(bytes.position() + numBytes);
+    return RoaringBitmap32Counter.fromByteBuffer(bytes, validate);
   }
 
   @Nullable

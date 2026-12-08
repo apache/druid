@@ -26,6 +26,7 @@ import org.roaringbitmap.buffer.ImmutableRoaringBitmap;
 import org.roaringbitmap.buffer.MutableRoaringBitmap;
 
 import javax.annotation.Nullable;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -97,27 +98,42 @@ public class RoaringBitmap32Counter implements Bitmap32
   }
 
   /**
-   * Reads a counter from its serialized form, which is copied. Throws for empty or corrupt data.
+   * Reads a counter from the remaining bytes of the buffer.
+   *
+   * @param validate true for bytes that can come from outside Druid, false for bytes written by Druid,
+   *                 such as segment values
    */
-  public static RoaringBitmap32Counter fromBytes(final byte[] bytes)
+  public static RoaringBitmap32Counter fromByteBuffer(final ByteBuffer buffer, final boolean validate)
   {
-    // the counter keeps reading from its bytes, so copy them to be independent of what the caller does with the array
-    return fromByteBuffer(ByteBuffer.wrap(bytes.clone()));
-  }
-
-  /**
-   * Reads a counter from the remaining bytes of the buffer, without copying them. The returned counter reads from the
-   * buffer for as long as it is in use, so the buffer must stay valid and unmodified until then. Does not modify the
-   * position, limit or order of the buffer.
-   */
-  public static RoaringBitmap32Counter fromByteBuffer(final ByteBuffer buffer)
-  {
+    final int numBytes = buffer.remaining();
+    final ImmutableRoaringBitmap bitmap;
     try {
-      return new RoaringBitmap32Counter(new ImmutableRoaringBitmap(buffer.duplicate()));
+      if (validate) {
+        final MutableRoaringBitmap copy = new MutableRoaringBitmap();
+        copy.deserialize(buffer.duplicate());
+        bitmap = copy;
+      } else {
+        bitmap = new ImmutableRoaringBitmap(buffer.duplicate());
+      }
     }
-    catch (RuntimeException e) {
-      throw new RuntimeException("Failed to deserialize RoaringBitmap32Counter", e);
+    catch (IOException | RuntimeException e) {
+      throw new IAE(
+          e,
+          "Cannot read a Bitmap32 exact count value of [%d] bytes, they are not a serialized 32 bit roaring bitmap",
+          numBytes
+      );
     }
+
+    if (validate && !bitmap.validate()) {
+      throw new IAE(
+          "Cannot read a Bitmap32 exact count value of [%d] bytes, its containers are repeated, out of order,"
+          + " or have invalid values",
+          numBytes
+      );
+    }
+
+    // held as the folded bitmap that is never modified, so that folding it into an empty counter does not copy it
+    return new RoaringBitmap32Counter(bitmap);
   }
 
   /**

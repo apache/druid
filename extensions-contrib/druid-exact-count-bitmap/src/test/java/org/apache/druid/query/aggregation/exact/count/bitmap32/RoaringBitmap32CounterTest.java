@@ -64,6 +64,22 @@ class RoaringBitmap32CounterTest
     return counter;
   }
 
+  /**
+   * A view over serialized data, as a value read from a segment is.
+   */
+  private static RoaringBitmap32Counter view(final byte[] bytes)
+  {
+    return RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes), false);
+  }
+
+  /**
+   * A copy of serialized data that can come from outside Druid, validated.
+   */
+  private static RoaringBitmap32Counter validated(final byte[] bytes)
+  {
+    return RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes), true);
+  }
+
   private static byte[] bytes(final RoaringBitmap32Counter counter)
   {
     return counter.toByteBuffer().array();
@@ -108,7 +124,7 @@ class RoaringBitmap32CounterTest
   void testRoundTrip()
   {
     final Set<Integer> values = randomValues(new Random(2), 20000);
-    final RoaringBitmap32Counter copy = RoaringBitmap32Counter.fromBytes(bytes(counterOf(values)));
+    final RoaringBitmap32Counter copy = validated(bytes(counterOf(values)));
     Assertions.assertEquals(values.size(), copy.getCardinality());
     Assertions.assertEquals(values, contents(bytes(copy)));
   }
@@ -123,7 +139,7 @@ class RoaringBitmap32CounterTest
       final Set<Integer> values = randomValues(random, 1 + random.nextInt(300));
       expected.addAll(values);
       // alternate between values that are views over serialized data and values that were built in memory
-      union.fold(i % 2 == 0 ? RoaringBitmap32Counter.fromBytes(bytes(counterOf(values))) : counterOf(values));
+      union.fold(i % 2 == 0 ? view(bytes(counterOf(values))) : counterOf(values));
       if (i % 7 == 0) {
         // reading in between must not leave a stale result behind
         Assertions.assertEquals(expected.size(), union.getCardinality());
@@ -139,7 +155,7 @@ class RoaringBitmap32CounterTest
   {
     final Set<Integer> first = randomValues(new Random(4), 100);
     final Set<Integer> second = randomValues(new Random(5), 100);
-    final RoaringBitmap32Counter view = RoaringBitmap32Counter.fromBytes(bytes(counterOf(first)));
+    final RoaringBitmap32Counter view = view(bytes(counterOf(first)));
     view.fold(counterOf(second));
     view.fold(null);
     view.fold(view);
@@ -199,7 +215,7 @@ class RoaringBitmap32CounterTest
     larger.position(10);
     larger.limit(10 + serialized.length);
 
-    final RoaringBitmap32Counter counter = RoaringBitmap32Counter.fromByteBuffer(larger);
+    final RoaringBitmap32Counter counter = RoaringBitmap32Counter.fromByteBuffer(larger, false);
     Assertions.assertEquals(10, larger.position());
     Assertions.assertEquals(10 + serialized.length, larger.limit());
     Assertions.assertEquals(ByteOrder.BIG_ENDIAN, larger.order());
@@ -239,12 +255,111 @@ class RoaringBitmap32CounterTest
   void testCorruptDataThrows()
   {
     final byte[] valid = bytes(counterOf(randomValues(new Random(8), 2000)));
-    Assertions.assertThrows(RuntimeException.class, () -> RoaringBitmap32Counter.fromBytes(new byte[0]));
-    Assertions.assertThrows(RuntimeException.class, () -> RoaringBitmap32Counter.fromBytes(new byte[]{1, 2, 3, 4, 5}));
-    Assertions.assertThrows(
-        RuntimeException.class,
-        () -> RoaringBitmap32Counter.fromBytes(Arrays.copyOf(valid, 6)).getCardinality()
+    Assertions.assertThrows(IAE.class, () -> validated(new byte[0]));
+    Assertions.assertThrows(IAE.class, () -> validated(new byte[]{1, 2, 3, 4, 5}));
+    final IAE e = Assertions.assertThrows(IAE.class, () -> validated(Arrays.copyOf(valid, 6)));
+    Assertions.assertEquals(
+        "Cannot read a Bitmap32 exact count value of [6] bytes, they are not a serialized 32 bit roaring bitmap",
+        e.getMessage()
     );
+
+    final Bitmap32ExactCountObjectStrategy strategy = new Bitmap32ExactCountObjectStrategy();
+    final IAE underflow = Assertions.assertThrows(
+        IAE.class,
+        () -> strategy.fromByteBufferSafe(ByteBuffer.wrap(valid, 0, 10), 11)
+    );
+    Assertions.assertEquals(
+        "Cannot read a Bitmap32 exact count value of [11] bytes, only [10] bytes remain",
+        underflow.getMessage()
+    );
+  }
+
+  /**
+   * A serialized bitmap without run containers starts with a cookie, the number of containers,
+   * then the key and the cardinality minus one of every container as two little endian chars,
+   * then the offset of every container as a little endian int.
+   * Here the second container gets the key of the first one, which wrapping the bytes does not notice.
+   */
+  @Test
+  void testBytesFromOutsideWithDuplicateKeysThrow()
+  {
+    final byte[] serialized = bytes(counterOf(Set.of(1, 3, 65536 + 1)));
+    Assertions.assertEquals(2, ByteBuffer.wrap(serialized).order(ByteOrder.LITTLE_ENDIAN).getInt(4));
+    ByteBuffer.wrap(serialized).order(ByteOrder.LITTLE_ENDIAN).putChar(12, (char) 0);
+    Assertions.assertEquals(
+        3,
+        RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(serialized), false).getCardinality(),
+        "wrapping the bytes counts the duplicate key twice"
+    );
+
+    final IAE e = Assertions.assertThrows(IAE.class, () -> validated(serialized));
+    Assertions.assertTrue(e.getMessage().contains("its containers are repeated, out of order"), e.getMessage());
+    Assertions.assertThrows(
+        IAE.class,
+        () -> new Bitmap32ExactCountObjectStrategy().fromByteBufferSafe(ByteBuffer.wrap(serialized), serialized.length)
+    );
+  }
+
+  /**
+   * Every container header points at the data of the first container, and only that data is there.
+   * Wrapping the bytes reads all containers from that one region,
+   * so folding it copies that region once per container, which takes far more memory than the bytes.
+   * Reading the bytes fully reads them one after the other, and runs out of bytes.
+   */
+  @Test
+  void testBytesFromOutsideWithSharedContainerDataThrow()
+  {
+    final int numContainers = 16;
+    final int valuesPerContainer = 100;
+    final Set<Integer> values = new HashSet<>();
+    for (int key = 0; key < numContainers; key++) {
+      for (int i = 0; i < valuesPerContainer; i++) {
+        // not consecutive, so that the containers stay array containers when the bitmap is run optimized
+        values.add((key << 16) + 2 * i);
+      }
+    }
+    final ByteBuffer valid = ByteBuffer.wrap(bytes(counterOf(values))).order(ByteOrder.LITTLE_ENDIAN);
+    final int firstOffset = 8 + 8 * numContainers;
+    Assertions.assertEquals(firstOffset, valid.getInt(8 + 4 * numContainers));
+    final ByteBuffer forged = ByteBuffer.allocate(firstOffset + 2 * valuesPerContainer).order(ByteOrder.LITTLE_ENDIAN);
+    forged.put(valid.array(), 0, forged.capacity());
+    for (int i = 0; i < numContainers; i++) {
+      forged.putInt(8 + 4 * numContainers + 4 * i, firstOffset);
+    }
+    final byte[] bytes = forged.array();
+    Assertions.assertEquals(
+        numContainers * valuesPerContainer,
+        RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes), false).getCardinality(),
+        "wrapping the bytes reads every container from the shared region"
+    );
+
+    Assertions.assertThrows(IAE.class, () -> validated(bytes));
+    Assertions.assertThrows(
+        IAE.class,
+        () -> new Bitmap32ExactCountObjectStrategy().fromByteBufferSafe(ByteBuffer.wrap(bytes), bytes.length)
+    );
+  }
+
+  @Test
+  void testObjectStrategyReadsBytesFromOutsideWithACopy()
+  {
+    final Bitmap32ExactCountObjectStrategy strategy = new Bitmap32ExactCountObjectStrategy();
+    final Set<Integer> values = randomValues(new Random(14), 500);
+    final byte[] serialized = strategy.toBytes(counterOf(values));
+    final ByteBuffer column = ByteBuffer.allocate(serialized.length + 3);
+    column.put(new byte[]{9, 9, 9});
+    column.put(serialized);
+    column.position(3);
+
+    final Bitmap32 read = strategy.fromByteBufferSafe(column, serialized.length);
+    Assertions.assertEquals(3, column.position());
+    Arrays.fill(column.array(), (byte) 0);
+    Assertions.assertEquals(values.size(), read.getCardinality());
+    Assertions.assertArrayEquals(serialized, strategy.toBytes(read));
+
+    final Bitmap32 empty = strategy.fromByteBufferSafe(ByteBuffer.allocate(0), 0);
+    Assertions.assertNotNull(empty);
+    Assertions.assertEquals(0, empty.getCardinality());
   }
 
   @Test
@@ -259,11 +374,11 @@ class RoaringBitmap32CounterTest
   }
 
   @Test
-  void testFromBytesDoesNotKeepTheCallersArray()
+  void testValidatedReadDoesNotKeepTheCallersArray()
   {
     final Set<Integer> values = randomValues(new Random(9), 300);
     final byte[] serialized = bytes(counterOf(values));
-    final RoaringBitmap32Counter counter = RoaringBitmap32Counter.fromBytes(serialized);
+    final RoaringBitmap32Counter counter = validated(serialized);
     final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
     union.fold(counter);
 
@@ -320,7 +435,7 @@ class RoaringBitmap32CounterTest
     for (int i = 0; i < 1000; i++) {
       final Set<Integer> values = randomValues(random, 1 + random.nextInt(5));
       expected.addAll(values);
-      union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(values))));
+      union.fold(view(bytes(counterOf(values))));
       Assertions.assertEquals(i == 0, union.isView());
     }
     Assertions.assertEquals(expected.size(), union.getCardinality());
@@ -334,8 +449,8 @@ class RoaringBitmap32CounterTest
   void testFoldOfAMergedAccumulatorDoesNotShareState()
   {
     final RoaringBitmap32Counter source = new RoaringBitmap32Counter();
-    source.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(new HashSet<>(Arrays.asList(1, 2))))));
-    source.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(new HashSet<>(Arrays.asList(2, 3))))));
+    source.fold(view(bytes(counterOf(new HashSet<>(Arrays.asList(1, 2))))));
+    source.fold(view(bytes(counterOf(new HashSet<>(Arrays.asList(2, 3))))));
     Assertions.assertEquals(3, source.getCardinality());
 
     final RoaringBitmap32Counter first = new RoaringBitmap32Counter();
@@ -361,16 +476,16 @@ class RoaringBitmap32CounterTest
     final byte[] serialized = bytes(counterOf(values));
 
     final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
-    union.fold(RoaringBitmap32Counter.fromBytes(serialized));
+    union.fold(view(serialized));
     Assertions.assertEquals(values.size(), union.getCardinality());
     Assertions.assertArrayEquals(serialized, bytes(union));
     Assertions.assertTrue(union.isView());
 
-    union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(new HashSet<>(Arrays.asList(1, 3))))));
+    union.fold(view(bytes(counterOf(new HashSet<>(Arrays.asList(1, 3))))));
     Assertions.assertFalse(union.isView());
     Assertions.assertEquals(values.size() + 2, union.getCardinality());
 
-    final RoaringBitmap32Counter view = RoaringBitmap32Counter.fromBytes(serialized);
+    final RoaringBitmap32Counter view = view(serialized);
     final RoaringBitmap32Counter other = new RoaringBitmap32Counter();
     other.fold(view);
     other.add(1);
@@ -402,7 +517,7 @@ class RoaringBitmap32CounterTest
         }
       }
       expected.addAll(values);
-      union.fold(RoaringBitmap32Counter.fromBytes(bytes(counterOf(values))));
+      union.fold(view(bytes(counterOf(values))));
       if (i % 97 == 0) {
         Assertions.assertEquals(expected.size(), union.getCardinality());
       }
@@ -434,13 +549,13 @@ class RoaringBitmap32CounterTest
       expected.addAll(values);
       final byte[] bytes = bytes(counterOf(values));
       folded.add(bytes.clone());
-      union.fold(RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes)));
+      union.fold(RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes), false));
     }
     Assertions.assertEquals(expected.size(), union.getCardinality());
     Assertions.assertEquals(expected, contents(bytes(union)));
 
     // a counter that was folded into another one is not changed by it
-    final RoaringBitmap32Counter source = RoaringBitmap32Counter.fromBytes(folded.get(1));
+    final RoaringBitmap32Counter source = view(folded.get(1));
     final Set<Integer> sourceValues = contents(folded.get(1));
     union.fold(source);
     Assertions.assertEquals(sourceValues, contents(bytes(source)));
@@ -463,7 +578,7 @@ class RoaringBitmap32CounterTest
         values.add(random.nextInt(1 << 20));
       }
       expected.addAll(values);
-      union.fold(RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes(counterOf(values)))));
+      union.fold(RoaringBitmap32Counter.fromByteBuffer(ByteBuffer.wrap(bytes(counterOf(values))), false));
       if (i % 7 == 0) {
         Assertions.assertEquals(expected.size(), union.getCardinality());
       }
@@ -517,7 +632,7 @@ class RoaringBitmap32CounterTest
     final RoaringBitmap32Counter union = new RoaringBitmap32Counter();
     union.fold(new RoaringBitmap32Counter());
     Assertions.assertFalse(union.isView());
-    union.fold(RoaringBitmap32Counter.fromBytes(serialized));
+    union.fold(view(serialized));
     union.fold(new RoaringBitmap32Counter());
     final RoaringBitmap32Counter emptyOwned = new RoaringBitmap32Counter();
     Assertions.assertEquals(0, emptyOwned.getCardinality());
@@ -545,7 +660,7 @@ class RoaringBitmap32CounterTest
       originals.add(bytes.clone());
       final ByteBuffer buffer = ByteBuffer.wrap(bytes).asReadOnlyBuffer();
       buffers.add(buffer);
-      union.fold(RoaringBitmap32Counter.fromByteBuffer(buffer));
+      union.fold(RoaringBitmap32Counter.fromByteBuffer(buffer, false));
       if (i % 50 == 0) {
         union.add(i);
         expected.add(i);

@@ -21,8 +21,13 @@ package org.apache.druid.query.aggregation.exact.count.bitmap32.sql;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import org.apache.druid.data.input.InputRow;
+import org.apache.druid.data.input.MapBasedInputRow;
+import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.initialization.DruidModule;
+import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountBuildAggregatorFactory;
@@ -52,12 +57,31 @@ import org.apache.druid.timeline.partition.LinearShardSpec;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @SqlTestFrameworkConfig.ComponentSupplier(Bitmap32ExactCountSqlAggregatorTest.Bitmap32ExactCountSqlAggComponentSupplier.class)
 public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
 {
   private static final String DATA_SOURCE = "numfoo";
+  private static final String ROLLUP_DATA_SOURCE = "rolled_up";
+
+  /**
+   * Rows of the rollup data source, as the value of dim and the value of v, which is null for some rows.
+   * All rows have the same timestamp, so the rows of one dim value are rolled up into one row.
+   * Group a has duplicates and a null, group b only has nulls, group c has a null and a duplicate,
+   * and group d has the ends of the 32 bit range.
+   */
+  private static final Object[][] ROLLUP_ROWS = {
+      {"a", 1L}, {"b", null}, {"c", null},
+      {"a", 2L}, {"d", (long) Integer.MAX_VALUE}, {"a", 2L},
+      {"c", 5L}, {"a", null}, {"d", (long) Integer.MIN_VALUE},
+      {"b", null}, {"a", 3L}, {"d", 0L},
+      {"c", 5L}, {"d", -1L}, {"a", 1L}
+  };
 
   public static class Bitmap32ExactCountSqlAggComponentSupplier extends StandardComponentSupplier
   {
@@ -103,13 +127,58 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
                       .rows(TestDataBuilder.ROWS1_WITH_NUMERIC_DIMS)
                       .buildMMappedIndex();
 
-      return walker.add(
+      walker.add(
           DataSegment.builder(SegmentId.of(DATA_SOURCE, index.getDataInterval(), "1", 0))
                      .shardSpec(new LinearShardSpec(0))
                      .size(0)
                      .build(),
           index
       );
+
+      // persisted every 3 rows, and the persisted indexes merged into one segment,
+      // which reads their counters back and folds them with the merge aggregator
+      final QueryableIndex rollupIndex =
+          IndexBuilder.create(jsonMapper)
+                      .tmpDir(tempDirProducer.newTempFolder())
+                      .segmentWriteOutMediumFactory(OffHeapMemorySegmentWriteOutMediumFactory.instance())
+                      .schema(
+                          IncrementalIndexSchema.builder()
+                                                .withDimensionsSpec(
+                                                    DimensionsSpec.builder()
+                                                                  .setDimensions(
+                                                                      ImmutableList.of(new StringDimensionSchema("dim"))
+                                                                  )
+                                                                  .build()
+                                                )
+                                                .withMetrics(
+                                                    new Bitmap32ExactCountBuildAggregatorFactory("unique_v", "v")
+                                                )
+                                                .withRollup(true)
+                                                .build()
+                      )
+                      .intermediaryPersistSize(3)
+                      .rows(rollupRows())
+                      .buildMMappedMergedIndex();
+
+      return walker.add(
+          DataSegment.builder(SegmentId.of(ROLLUP_DATA_SOURCE, rollupIndex.getDataInterval(), "1", 0))
+                     .shardSpec(new LinearShardSpec(0))
+                     .size(0)
+                     .build(),
+          rollupIndex
+      );
+    }
+
+    private static List<InputRow> rollupRows()
+    {
+      final List<InputRow> rows = new ArrayList<>();
+      for (final Object[] row : ROLLUP_ROWS) {
+        final Map<String, Object> event = new HashMap<>();
+        event.put("dim", row[0]);
+        event.put("v", row[1]);
+        rows.add(new MapBasedInputRow(DateTimes.of("2000-01-01"), ImmutableList.of("dim"), event));
+      }
+      return rows;
     }
   }
 
@@ -283,6 +352,37 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
             new Object[]{978307200000L, 1L}, // 2001-01-01, m1="4.0"
             new Object[]{978393600000L, 1L}, // 2001-01-02, m1="5.0"
             new Object[]{978480000000L, 1L}  // 2001-01-03, m1="6.0"
+        )
+    );
+  }
+
+  /**
+   * The counters of a rolled up segment that was merged from several persists have the exact counts.
+   * Group b only has nulls, so its stored counter is empty, and is read back as an empty counter.
+   */
+  @Test
+  public void testExactCountOnRolledUpSegmentMergedFromPersists()
+  {
+    cannotVectorize();
+    testQuery(
+        "SELECT dim, BITMAP32_EXACT_COUNT(unique_v) FROM " + ROLLUP_DATA_SOURCE + " GROUP BY dim",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(ROLLUP_DATA_SOURCE)
+                        .setInterval(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(ImmutableList.of(new DefaultDimensionSpec("dim", "d0")))
+                        .setAggregatorSpecs(
+                            ImmutableList.of(new Bitmap32ExactCountMergeAggregatorFactory("a0", "unique_v"))
+                        )
+                        .setContext(Collections.emptyMap())
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"a", 3L}, // 1, 2 and 3
+            new Object[]{"b", 0L},
+            new Object[]{"c", 1L}, // 5
+            new Object[]{"d", 4L}  // Integer.MAX_VALUE, Integer.MIN_VALUE, 0 and -1
         )
     );
   }
