@@ -33,7 +33,7 @@ Deletion by time range happens in two steps:
    happen when a segment is dropped by a [drop rule](../operations/rule-configuration.md) or when you manually mark a
    segment unused through the Coordinator API or web console. This is a soft delete: the data is not available for
    querying, but the segment files remains in deep storage, and the segment records remains in the metadata store.
-2. Once a segment is marked "unused", you can use a [`kill` task](#kill-task) to permanently delete the segment file from
+2. Once a segment is marked "unused", you can use a [`kill` task](#delete-data-permanently-using-kill-tasks) to permanently delete the segment file from
    deep storage and remove its record from the metadata store. This is a hard delete: the data is unrecoverable unless
    you have a backup.
 
@@ -50,7 +50,7 @@ marked unused, in the same manner as if you [manually mark that time range unuse
 fast, metadata-only operation.
 
 Data that is dropped in this way is marked unused, but remains in deep storage. To permanently delete it, use a
-[`kill` task](#kill-task).
+[`kill` task](#delete-data-permanently-using-kill-tasks).
 
 ## Delete specific records
 
@@ -72,13 +72,13 @@ with `SELECT ... FROM <table>`. (Druid does not have `UPDATE` or `ALTER TABLE` s
 used to filter, modify, or enrich the data during the reindexing job.
 
 Data that is deleted in this way is marked unused, but remains in deep storage. To permanently delete it, use a [`kill`
-task](#kill-task).
+task](#delete-data-permanently-using-kill-tasks).
 
 ## Delete an entire table
 
 Deleting an entire table works the same way as [deleting part of a table by time range](#delete-data-for-a-time-range-manually). First,
 mark all segments unused using the Coordinator API or web console. Then, optionally, delete it permanently using a
-[`kill` task](#kill-task).
+[`kill` task](#delete-data-permanently-using-kill-tasks).
 
 <a name="kill-task"></a>
 
