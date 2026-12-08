@@ -46,6 +46,7 @@ import org.apache.druid.indexing.seekablestream.common.OrderedSequenceNumber;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
@@ -182,6 +183,63 @@ public class SeekableStreamIndexTaskRunnerTest
   }
 
   @Test
+  public void testPauseWhileStartingTakesEffectOnceReading() throws Exception
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
+        ImmutableMap.of("partition", "0"),
+        ImmutableMap.of("partition", "10")
+    );
+    setStatus(runner, SeekableStreamIndexTaskRunner.Status.STARTING);
+
+    final ExecutorService executor = Execs.multiThreaded(2, "SeekableStreamIndexTaskRunnerTest-%d");
+    try {
+      final Future<Response> pauseFuture = executor.submit(runner::pause);
+      final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+      while (!runner.pauseRequested) {
+        if (pauseFuture.isDone()) {
+          Assertions.fail("Pause was rejected with status " + pauseFuture.get().getStatus());
+        }
+        Assertions.assertTrue(System.currentTimeMillis() < deadline, "Timed out waiting for pause request");
+        Thread.sleep(10);
+      }
+
+      // Simulate the main loop beginning to read, which honors the pending pause request.
+      setStatus(runner, SeekableStreamIndexTaskRunner.Status.READING);
+      final Future<Boolean> possiblyPauseFuture = executor.submit(() -> invokePossiblyPause(runner));
+
+      // 202 means that the pause was accepted but had not taken effect within the wait inside pause().
+      final Response response = pauseFuture.get(10, TimeUnit.SECONDS);
+      Assertions.assertTrue(
+          response.getStatus() == Response.Status.OK.getStatusCode()
+          || response.getStatus() == Response.Status.ACCEPTED.getStatusCode(),
+          "Unexpected response status: " + response.getStatus()
+      );
+      waitForStatus(runner, SeekableStreamIndexTaskRunner.Status.PAUSED);
+
+      runner.resume();
+      Assertions.assertTrue(possiblyPauseFuture.get(10, TimeUnit.SECONDS));
+    }
+    finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testPauseReturnsConflictWhenPublishing() throws Exception
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
+        ImmutableMap.of("partition", "0"),
+        ImmutableMap.of("partition", "10")
+    );
+    setStatus(runner, SeekableStreamIndexTaskRunner.Status.PUBLISHING);
+
+    final Response response = runner.pause();
+
+    Assertions.assertEquals(Response.Status.CONFLICT.getStatusCode(), response.getStatus());
+    Assertions.assertFalse(runner.pauseRequested);
+  }
+
+  @Test
   public void testSetEndOffsetsReturnsBadRequestWhenLatestSequenceIsCheckpointed() throws Exception
   {
     final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
@@ -277,6 +335,67 @@ public class SeekableStreamIndexTaskRunnerTest
     Assertions.assertEquals(1, sequences.size());
     Assertions.assertTrue(sequences.get(0).isCheckpointed());
     Assertions.assertEquals(ImmutableMap.of("partition", "6"), sequences.get(0).getEndOffsets());
+  }
+
+  @Test
+  public void testDoGetRowStatsOmitsPollIdleRatioUntilKnown()
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createRunner();
+    Mockito.when(task.getId()).thenReturn("task1");
+    Mockito.when(task.getSupervisorId()).thenReturn("supervisorId");
+
+    // The recordSupplier reports no known poll-idle-ratio sample yet (negative sentinel).
+    final RecordSupplier<?, ?, ?> recordSupplier = Mockito.mock(RecordSupplier.class);
+    Mockito.when(recordSupplier.getPollIdleRatioMetric()).thenReturn(-1.0);
+    Mockito.when(recordSupplier.getRunningAvgPollIdleRatio()).thenReturn(-1.0);
+    Mockito.when(task.newTaskRecordSupplier(any()))
+           .thenReturn(recordSupplier);
+
+    final StreamAppenderator appenderator = Mockito.mock(StreamAppenderator.class);
+    Mockito.when(task.newAppenderator(any(), any(), any(), any()))
+           .thenReturn(appenderator);
+
+    final List<DataSegment> segment = CreateDataSegments
+        .ofDatasource(DATA_SOURCE)
+        .withNumPartitions(1)
+        .withNumRows(10)
+        .eachOfSizeInMb(500);
+    final SegmentsAndCommitMetadata commitMetadata =
+        new SegmentsAndCommitMetadata(segment, "offset-100").withWasPublished(true);
+
+    final StreamAppenderatorDriver driver = Mockito.mock(StreamAppenderatorDriver.class);
+    Mockito.when(task.newDriver(any(), any(), any()))
+           .thenReturn(driver);
+    Mockito.when(driver.publish(any(), any(), any(), any()))
+           .thenReturn(Futures.immediateFuture(commitMetadata));
+    Mockito.when(driver.registerHandoff(any()))
+           .thenReturn(Futures.immediateFuture(commitMetadata));
+
+    runner.run(createTaskToolbox());
+
+    Map<String, Object> autoscalerMetrics =
+        (Map<String, Object>) runner.doGetRowStats().get(SeekableStreamIndexTaskRunner.AUTOSCALER_METRICS_KEY);
+    Assertions.assertFalse(
+        autoscalerMetrics.containsKey(SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_KEY),
+        "pollIdleRatio must not be published until the recordSupplier reports a known value"
+    );
+    Assertions.assertFalse(
+        autoscalerMetrics.containsKey(SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_RUNNING_AVG),
+        "pollIdleRatioRunningAvg must not be published until the recordSupplier reports a known value"
+    );
+    Assertions.assertTrue(
+        autoscalerMetrics.containsKey(SeekableStreamIndexTaskRunner.PROCESSING_RATE_RUNNING_AVG),
+        "processingRateRunningAvg should always be published"
+    );
+
+    // Once the recordSupplier reports known values, they must be published.
+    Mockito.when(recordSupplier.getPollIdleRatioMetric()).thenReturn(0.25);
+    Mockito.when(recordSupplier.getRunningAvgPollIdleRatio()).thenReturn(0.4);
+
+    autoscalerMetrics =
+        (Map<String, Object>) runner.doGetRowStats().get(SeekableStreamIndexTaskRunner.AUTOSCALER_METRICS_KEY);
+    Assertions.assertEquals(0.25, autoscalerMetrics.get(SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_KEY));
+    Assertions.assertEquals(0.4, autoscalerMetrics.get(SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_RUNNING_AVG));
   }
 
   @Test

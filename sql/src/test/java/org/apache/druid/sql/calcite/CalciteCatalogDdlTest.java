@@ -43,6 +43,7 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.BuiltInTypesModule;
 import org.apache.druid.java.util.common.JodaUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.filter.RangeFilter;
@@ -276,7 +277,7 @@ public class CalciteCatalogDdlTest extends BaseCalciteQueryTest
         explain,
         CalciteTests.SUPER_USER_AUTH_RESULT,
         Collections.emptySet(),
-        Collections.emptyMap(),
+        QueryContext.empty(),
         null
     )) {
       final DruidException e = assertThrows(DruidException.class, planner::validate);
@@ -530,6 +531,41 @@ public class CalciteCatalogDdlTest extends BaseCalciteQueryTest
         projectionsJson().contains("timestamp_floor(\\\"__time\\\",'P1D',null,'UTC')"),
         projectionsJson()
     );
+  }
+
+  @Test
+  public void testCreateTableWithSqlTimeCondition()
+  {
+    final DruidException e = assertThrows(
+        DruidException.class,
+        () -> execute(
+            "SET sqlTimeCondition = '2020-01-01/2020-02-01';\n"
+            + "CREATE TABLE tbl (__time TIMESTAMP, page VARCHAR, cnt BIGINT,"
+            + " PROJECTION p AS (SELECT page, SUM(cnt) AS total GROUP BY page))"
+        )
+    );
+    assertEquals(
+        "Context parameter [sqlTimeCondition] cannot be provided on operator [CREATE TABLE]",
+        e.getMessage()
+    );
+    assertTrue(WRITER.calls.isEmpty());
+  }
+
+  @Test
+  public void testAlterTableWithSqlTimeCondition()
+  {
+    final DruidException e = assertThrows(
+        DruidException.class,
+        () -> execute(
+            "SET sqlTimeCondition = '2020-01-01/2020-02-01';\n"
+            + "ALTER TABLE tbl SET PROPERTIES (description = 'hi')"
+        )
+    );
+    assertEquals(
+        "Context parameter [sqlTimeCondition] cannot be provided on operator [ALTER TABLE SET PROPERTIES]",
+        e.getMessage()
+    );
+    assertTrue(WRITER.calls.isEmpty());
   }
 
   /**

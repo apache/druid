@@ -56,6 +56,7 @@ import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.coordinator.stats.RowKey;
 import org.apache.druid.server.coordinator.stats.Stats;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NoneShardSpec;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
@@ -971,6 +972,42 @@ public class KillUnusedSegmentsTest
     validateLastKillStateAndReset(DS1, secondHalfEternity);
   }
 
+  /**
+   * A long segment that starts before short segments but ends after them must not be skipped.
+   * Unused segments are found in order of end time, one per run here, so the short segments are killed first.
+   * The month segment starts before the end of the last killed interval, so a cursor on start time would skip it until
+   * a run found nothing, which never happens while later unused segments keep existing.
+   * The cursor is on end time, so the month segment is found once the short segments ending before it are done.
+   */
+  @Test
+  public void testKillLongSegmentThatStartsBeforeLastKilledInterval()
+  {
+    configBuilder.withIgnoreDurationToRetain(true).withMaxSegmentsToKill(1);
+
+    final Interval month = Intervals.of("2020-01-01/2020-02-01");
+    final Interval day1 = Intervals.of("2020-01-10/2020-01-11");
+    final Interval day2 = Intervals.of("2020-01-11/2020-01-12");
+    final Interval laterDay = Intervals.of("2020-02-05/2020-02-06");
+    createAndAddUnusedSegment(DS1, month, VERSION, NOW.minusDays(1));
+    createAndAddUnusedSegment(DS1, day1, VERSION, NOW.minusDays(1));
+    createAndAddUnusedSegment(DS1, day2, VERSION, NOW.minusDays(1));
+    createAndAddUnusedSegment(DS1, laterDay, VERSION, NOW.minusDays(1));
+
+    initDuty();
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, day1);
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, day2);
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, month);
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, laterDay);
+  }
+
   @Test
   public void testKillLargeIntervalSegments()
   {
@@ -1106,17 +1143,14 @@ public class KillUnusedSegmentsTest
 
   private DataSegment createSegment(final String dataSource, final Interval interval, final String version)
   {
-    return new DataSegment(
-        dataSource,
-        interval,
-        version,
-        new HashMap<>(),
-        new ArrayList<>(),
-        new ArrayList<>(),
-        NoneShardSpec.instance(),
-        1,
-        0
-    );
+    return DataSegment.builder(SegmentId.of(dataSource, interval, version, 0))
+                      .loadSpec(new HashMap<>())
+                      .dimensions(new ArrayList<>())
+                      .metrics(new ArrayList<>())
+                      .shardSpec(NoneShardSpec.instance())
+                      .binaryVersion(1)
+                      .size(0)
+                      .build();
   }
 
   private void initDuty()

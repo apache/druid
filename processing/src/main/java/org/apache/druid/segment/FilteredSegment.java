@@ -44,6 +44,9 @@ public class FilteredSegment extends WrappedSegment
   {
     if (CursorFactory.class.equals(clazz)) {
       return (T) new FilteredCursorFactory(delegate.as(CursorFactory.class), filter);
+    } else if (TimeBoundaryInspector.class.equals(clazz)) {
+      // Filtering may remove rows, but does not modify __time.
+      return (T) WrappedTimeBoundaryInspector.create(delegate.as(TimeBoundaryInspector.class));
     } else if (TopNOptimizationInspector.class.equals(clazz)) {
       return (T) new SimpleTopNOptimizationInspector(filter == null);
     }

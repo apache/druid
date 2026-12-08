@@ -244,7 +244,7 @@ public class AuthorizationUtils
       );
       if (!access.isAllowed()) {
         emitAuthMetric(authorizerMapper.getServiceEmitter(), authenticationResult, resourceAction, METRIC_FORBIDDEN, access.getMessage());
-        return AuthorizationResult.deny(access.getMessage());
+        return AuthorizationResult.deny(access.getMessage(), resourceAction);
       } else {
         resultCache.add(resourceAction);
         if (shouldApplyPolicy(resourceAction.getResource(), resourceAction.getAction())) {

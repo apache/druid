@@ -31,9 +31,13 @@ import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.util.CancelFlag;
+import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.java.util.common.JodaUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.math.expr.Expr;
@@ -72,9 +76,9 @@ import org.joda.time.DateTimeZone;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -215,7 +219,11 @@ public class PlannerContext
   private final DruidSchemaCatalog rootSchema;
   private final AuthenticationResult authenticationResult;
   private final Set<String> authContextKeys;
-  private final Map<String, Object> queryContext;
+  /**
+   * Immutable; replaced, never modified in place, when planning records a value with
+   * {@link #setQueryContextParameter}.
+   */
+  private volatile QueryContext queryContext;
   private final CopyOnWriteArrayList<String> nativeQueryIds = new CopyOnWriteArrayList<>();
   private final PlannerHook hook;
   private final Set<String> lookupsToLoad = new HashSet<>();
@@ -245,6 +253,8 @@ public class PlannerContext
   private boolean pullUpLookup;
   private boolean reverseLookup;
   private boolean useGranularity;
+  @Nullable
+  private List<Interval> timeCondition;
   private DateTime localNow;
 
   // bindings for dynamic parameters to bind during planning
@@ -270,7 +280,7 @@ public class PlannerContext
       final DruidSchemaCatalog rootSchema,
       final AuthenticationResult authenticationResult,
       final Set<String> authContextKeys,
-      final Map<String, Object> queryContext,
+      final QueryContext queryContext,
       final PlannerHook hook
   )
   {
@@ -282,9 +292,8 @@ public class PlannerContext
     this.rootSchema = rootSchema;
     this.authenticationResult = authenticationResult;
     this.authContextKeys = authContextKeys;
-    this.queryContext = new LinkedHashMap<>(queryContext);
+    this.queryContext = initializeContextFieldsAndPlannerConfig(queryContext);
     this.hook = hook == null ? NoOpPlannerHook.INSTANCE : hook;
-    initializeContextFieldsAndPlannerConfig();
   }
 
   public static PlannerContext create(
@@ -294,7 +303,7 @@ public class PlannerContext
       final SqlEngine engine,
       final AuthenticationResult authenticationResult,
       final Set<String> authContextKeys,
-      final Map<String, Object> queryContext,
+      final QueryContext queryContext,
       final PlannerHook hook
   )
   {
@@ -449,15 +458,6 @@ public class PlannerContext
   }
 
   /**
-   * Return the query context as a mutable map. Use this form when
-   * modifying the context during planning.
-   */
-  public Map<String, Object> queryContextMap()
-  {
-    return queryContext;
-  }
-
-  /**
    * Return an immutable set of context keys need to be authorization checked, this usually comes from user-provided query context, including SET parameters.
    */
   public Set<String> authContextKeys()
@@ -471,7 +471,19 @@ public class PlannerContext
    */
   public QueryContext queryContext()
   {
-    return QueryContext.of(queryContext);
+    return queryContext;
+  }
+
+  /**
+   * Record a value computed during planning, such as the segment granularity of an INSERT, so that later planning
+   * steps and the generated query or task see it. A null value removes the parameter.
+   *
+   * Fields derived from the context when this object is created, such as the time zone or {@link PlannerConfig},
+   * are not recomputed, so do not use this method for parameters that feed them.
+   */
+  public <T> void setQueryContextParameter(final QueryContextParameter<T> parameter, @Nullable final T value)
+  {
+    queryContext = queryContext.override(parameter, value);
   }
 
   public boolean isStringifyArrays()
@@ -535,6 +547,16 @@ public class PlannerContext
     return useGranularity;
   }
 
+  /**
+   * Returns intervals that should be applied (via AND) to table reads. The returned list is sorted and
+   * non-overlapping.
+   */
+  @Nullable
+  public List<Interval> getTimeCondition()
+  {
+    return timeCondition;
+  }
+
   public List<TypedValue> getParameters()
   {
     return parameters;
@@ -547,7 +569,7 @@ public class PlannerContext
 
   public JoinAlgorithm getJoinAlgorithm()
   {
-    return QueryContext.of(queryContext).getOrDefault(QueryContextParameters.SQL_JOIN_ALGORITHM);
+    return queryContext.getOrDefault(QueryContextParameters.SQL_JOIN_ALGORITHM);
   }
 
   public String getSql()
@@ -604,21 +626,15 @@ public class PlannerContext
   {
     class DruidDataContext implements DataContext
     {
-      private final Map<String, Object> base_context = ImmutableMap.of(
-          DataContext.Variable.UTC_TIMESTAMP.camelName, localNow.getMillis(),
-          DataContext.Variable.CURRENT_TIMESTAMP.camelName, localNow.getMillis(),
-          DataContext.Variable.LOCAL_TIMESTAMP.camelName, new Interval(
-              new DateTime("1970-01-01T00:00:00.000", localNow.getZone()),
-              localNow
-          ).toDurationMillis(),
-          DataContext.Variable.TIME_ZONE.camelName, localNow.getZone().toTimeZone().clone()
-      );
       private final Map<String, Object> context;
 
       DruidDataContext()
       {
-        ImmutableMap.Builder<String, Object> builder = ImmutableMap.builder();
-        builder.putAll(base_context);
+        ImmutableMap.Builder<String, Object> builder = ImmutableMap.<String, Object>builder()
+            .put(Variable.UTC_TIMESTAMP.camelName, localNow.getMillis())
+            .put(Variable.CURRENT_TIMESTAMP.camelName, localNow.getMillis())
+            .put(Variable.LOCAL_TIMESTAMP.camelName, new Interval(new DateTime("1970-01-01T00:00:00.000", localNow.getZone()), localNow).toDurationMillis())
+            .put(Variable.TIME_ZONE.camelName, localNow.getZone().toTimeZone().clone());
         int i = 0;
         for (TypedValue parameter : parameters) {
           builder.put("?" + i, parameter.value);
@@ -704,15 +720,6 @@ public class PlannerContext
     this.queryMaker = Preconditions.checkNotNull(queryMaker, "queryMaker");
   }
 
-  /**
-   * Add additional query context parameters, overriding any existing values.
-   */
-  public void addAllToQueryContext(Map<String, Object> toAdd)
-  {
-    this.queryContext.putAll(toAdd);
-    initializeContextFieldsAndPlannerConfig();
-  }
-
   public SqlEngine getEngine()
   {
     return engine;
@@ -787,11 +794,9 @@ public class PlannerContext
     plannerToolbox.getHookDispatcher().dispatch(key, object);
   }
 
-
-
-  private void initializeContextFieldsAndPlannerConfig()
+  private QueryContext initializeContextFieldsAndPlannerConfig(final QueryContext queryContext)
   {
-    final QueryContext context = QueryContext.of(queryContext);
+    QueryContext context = queryContext;
     final String tsParam = context.get(QueryContextParameters.SQL_CURRENT_TIMESTAMP);
     final DateTime utcNow = tsParam != null ? DateTimes.of(tsParam) : DateTimes.nowUtc();
 
@@ -812,17 +817,47 @@ public class PlannerContext
 
     useGranularity = context.getOrDefault(QueryContextParameters.SQL_USE_GRANULARITY);
 
+    timeCondition = parseTimeCondition(context.get(QueryContextParameters.SQL_TIME_CONDITION));
+
     sqlQueryId = context.get(QueryContextParameters.SQL_QUERY_ID);
     // special handling for DruidViewMacro, normal client will allocate sqlid in SqlLifecyle
     if (Strings.isNullOrEmpty(sqlQueryId)) {
       sqlQueryId = UUID.randomUUID().toString();
-      QueryContextParameters.SQL_QUERY_ID.set(this.queryContext, sqlQueryId);
+      context = context.override(QueryContextParameters.SQL_QUERY_ID, sqlQueryId);
     }
 
-    if (plannerConfig != null) {
-      plannerConfig = plannerConfig.withOverrides(queryContext);
-    } else {
-      plannerConfig = getPlannerToolbox().plannerConfig.withOverrides(queryContext);
+    plannerConfig = getPlannerToolbox().plannerConfig.withOverrides(context.asMap());
+
+    return context;
+  }
+
+  /**
+   * Parses the value of {@link QueryContextParameters#SQL_TIME_CONDITION}, a comma-separated string of ISO8601
+   * intervals. Returns null if the value is null. Throws an error if the string is empty or if there are empty items
+   * after splitting on commas. The returned intervals are condensed and sorted.
+   */
+  @Nullable
+  static List<Interval> parseTimeCondition(@Nullable final String value)
+  {
+    if (value == null) {
+      return null;
     }
+
+    final List<Interval> intervals = new ArrayList<>();
+    for (final String intervalString : value.split(",", -1)) {
+      try {
+        intervals.add(Intervals.of(intervalString.trim()));
+      }
+      catch (DruidException e) {
+        throw InvalidInput.exception(
+            e,
+            "Query context parameter [%s] must be a comma-separated string of ISO8601 intervals, but got [%s]",
+            QueryContextParameters.SQL_TIME_CONDITION,
+            value
+        );
+      }
+    }
+
+    return JodaUtils.condenseIntervals(intervals);
   }
 }

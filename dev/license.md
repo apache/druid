@@ -126,3 +126,19 @@ such as CDDL, EPL, MPL or the SIL Open Font License, also add a `homepage` field
 
 When you update the version of existing dependencies, you need to update the version not only in the `pom.xml` file but
 also in the `licenses.yaml` file.
+
+`distribution/bin/refresh-license-versions.py` makes that edit from the Maven dependency reports, and lists the entries
+it cannot update on its own, such as an entry whose libraries moved to different versions. It also lists libraries that
+appear in no report while the rest of their entry ships at the entry's version, so you can remove them:
+
+```
+distribution/bin/generate-license-dependency-reports.py . target --clean-maven-artifact-transfer --parallel 2
+distribution/bin/refresh-license-versions.py licenses.yaml target/license-reports
+```
+
+If you leave a version as it is, PR CI only prints a warning, provided the version it replaced is registered with the
+same license. Release builds still fail on these. A dependency that is new, or whose license changed, fails PR CI too.
+
+A license of `-` in the reports means Maven could not build the dependency's POM, for example because the POM declares
+the same dependency twice. Such a dependency still needs an entry, with the license its POM declares. Its license can't
+be compared with the entry, so a later version bump of a registered one counts as a stale version.

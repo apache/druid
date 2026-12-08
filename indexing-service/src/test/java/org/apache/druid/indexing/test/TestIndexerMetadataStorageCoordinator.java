@@ -417,7 +417,7 @@ public class TestIndexerMetadataStorageCoordinator implements IndexerMetadataSto
   @Override
   public List<Interval> getUnusedSegmentIntervals(
       String dataSource,
-      @Nullable DateTime minStartTime,
+      @Nullable DateTime minEndTime,
       DateTime maxEndTime,
       int limit,
       DateTime maxUsedStatusLastUpdatedTime

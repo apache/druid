@@ -68,6 +68,7 @@ import org.apache.druid.query.aggregation.SimpleLongAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.filter.DimFilter;
+import org.apache.druid.query.filter.DimFilters;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.having.DimFilterHavingSpec;
 import org.apache.druid.query.groupby.orderby.DefaultLimitSpec;
@@ -100,6 +101,8 @@ import org.apache.druid.sql.calcite.aggregation.DimensionExpression;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.expression.Expressions;
 import org.apache.druid.sql.calcite.filtration.Filtration;
+import org.apache.druid.sql.calcite.filtration.RangeRefKey;
+import org.apache.druid.sql.calcite.filtration.Ranges;
 import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.OffsetLimit;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
@@ -887,6 +890,33 @@ public class DruidQuery
   }
 
   /**
+   * Returns the filter ANDed with a filter on {@code __time} matching the time condition, if the datasource is
+   * table-based.
+   */
+  @Nullable
+  @VisibleForTesting
+  static DimFilter withTimeCondition(
+      final DataSource dataSource,
+      @Nullable final DimFilter filter,
+      @Nullable final List<Interval> timeCondition
+  )
+  {
+    if (timeCondition == null || !canUseIntervalFiltering(dataSource)) {
+      return filter;
+    }
+
+    final RangeRefKey timeKey = new RangeRefKey(ColumnHolder.TIME_COLUMN_NAME, ColumnType.LONG);
+    final List<DimFilter> timeFilters = new ArrayList<>();
+    for (final Interval interval : timeCondition) {
+      timeFilters.add(Ranges.interval(timeKey, interval));
+    }
+    return DimFilters.conjunction(
+        filter,
+        timeFilters.size() == 1 ? timeFilters.getFirst() : DimFilters.or(timeFilters)
+    );
+  }
+
+  /**
    * Whether the given datasource can make use of "intervals" based filtering. The is true for anything based on
    * regular tables ({@link TableDataSource}).
    */
@@ -1077,7 +1107,7 @@ public class DruidQuery
       }
       final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
           dataSource,
-          filter,
+          withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
           virtualColumnRegistry,
           plannerContext.getJoinableFactoryWrapper()
       );
@@ -1090,12 +1120,10 @@ public class DruidQuery
       final DataSource newDataSource = dataSourceFiltrationPair.lhs;
       final Filtration filtration = dataSourceFiltrationPair.rhs;
       String bound = minTime ? TimeBoundaryQuery.MIN_TIME : TimeBoundaryQuery.MAX_TIME;
-      Map<String, Object> context = new HashMap<>(plannerContext.queryContextMap());
-      if (minTime) {
-        QueryContextParameters.MIN_TIME_ARRAY_OUTPUT_NAME.set(context, aggregatorFactory.getName());
-      } else {
-        QueryContextParameters.MAX_TIME_ARRAY_OUTPUT_NAME.set(context, aggregatorFactory.getName());
-      }
+      final Map<String, Object> context = plannerContext.queryContext().override(
+          minTime ? QueryContextParameters.MIN_TIME_ARRAY_OUTPUT_NAME : QueryContextParameters.MAX_TIME_ARRAY_OUTPUT_NAME,
+          aggregatorFactory.getName()
+      ).asMap();
       return new TimeBoundaryQuery(
           newDataSource,
           filtration.getQuerySegmentSpec(),
@@ -1196,12 +1224,12 @@ public class DruidQuery
     if (!Granularities.ALL.equals(queryGranularity) || grouping.hasGroupingDimensionsDropped()) {
       QueryContextParameters.SKIP_EMPTY_BUCKETS.set(theContext, true);
     }
-    theContext.putAll(plannerContext.queryContextMap());
+    theContext.putAll(plannerContext.queryContext().asMap());
 
     final VirtualColumns virtualColumns = computeVirtualColumns(false);
     final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
-        filter,
+        withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
         virtualColumnRegistry,
         plannerContext.getJoinableFactoryWrapper()
     );
@@ -1307,7 +1335,7 @@ public class DruidQuery
     final VirtualColumns virtualColumns = computeVirtualColumns(true);
     final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
-        filter,
+        withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
         virtualColumnRegistry,
         plannerContext.getJoinableFactoryWrapper()
     );
@@ -1330,7 +1358,7 @@ public class DruidQuery
         Granularities.ALL,
         grouping.getAggregatorFactories(),
         postAggregators,
-        ImmutableSortedMap.copyOf(plannerContext.queryContextMap())
+        ImmutableSortedMap.copyOf(plannerContext.queryContext().asMap())
     );
   }
 
@@ -1354,7 +1382,7 @@ public class DruidQuery
     final VirtualColumns virtualColumns = computeVirtualColumns(true);
     final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
-        filter,
+        withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
         virtualColumnRegistry,
         plannerContext.getJoinableFactoryWrapper()
     );
@@ -1389,7 +1417,7 @@ public class DruidQuery
         havingSpec,
         Optional.ofNullable(sorting).orElse(Sorting.none()).limitSpec(),
         grouping.getSubtotals().toSubtotalsSpec(grouping.getDimensionSpecs()),
-        ImmutableSortedMap.copyOf(plannerContext.queryContextMap())
+        ImmutableSortedMap.copyOf(plannerContext.queryContext().asMap())
     );
     // We don't apply timestamp computation optimization yet when limit is pushed down. Maybe someday.
     if (query.getLimitSpec() instanceof DefaultLimitSpec && query.isApplyLimitPushDown()) {
@@ -1517,10 +1545,18 @@ public class DruidQuery
     boolean pushLeafOperator =
         plannerContext.queryContext().getOrDefault(QueryContextParameters.ENABLE_RAC_OVER_WIRE)
         && !plannerContext.featureAvailable(EngineFeature.WINDOW_LEAF_OPERATOR);
-    return new WindowOperatorQuery(
+
+    final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
-        new LegacySegmentSpec(Intervals.ETERNITY),
-        plannerContext.queryContextMap(),
+        withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
+        virtualColumnRegistry,
+        plannerContext.getJoinableFactoryWrapper()
+    );
+
+    return new WindowOperatorQuery(
+        dataSourceFiltrationPair.lhs,
+        new LegacySegmentSpec(dataSourceFiltrationPair.rhs.getIntervals()),
+        plannerContext.queryContext().asMap(),
         windowing.getSignature(),
         operators,
         pushLeafOperator ? null : ImmutableList.of()
@@ -1583,8 +1619,8 @@ public class DruidQuery
 
     return new WindowOperatorQuery(
         newDataSource,
-        new LegacySegmentSpec(Intervals.ETERNITY),
-        plannerContext.queryContextMap(),
+        new LegacySegmentSpec(scan.getIntervals()),
+        plannerContext.queryContext().asMap(),
         signature,
         operators,
         null
@@ -1636,7 +1672,7 @@ public class DruidQuery
     final VirtualColumns virtualColumns = computeVirtualColumns(true);
     final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
-        filter,
+        withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
         virtualColumnRegistry,
         plannerContext.getJoinableFactoryWrapper()
     );
@@ -1697,6 +1733,16 @@ public class DruidQuery
 
     final ImmutableList<String> scanColumnsList = ImmutableList.copyOf(scanColumns);
 
+    // Type each scan column from the output signature, falling back to the sort's input signature, since we may
+    // ORDER BY a column that is not in the projected output.
+    final RowSignature sortInputSignature =
+        computeOutputRowSignature(sourceRowSignature, selectProjection, null, null, null);
+    final List<ColumnType> scanColumnTypes = new ArrayList<>(scanColumnsList.size());
+    for (final String column : scanColumnsList) {
+      final RowSignature signature = outputRowSignature.contains(column) ? outputRowSignature : sortInputSignature;
+      scanColumnTypes.add(signature.getColumnType(column).orElse(ColumnType.STRING));
+    }
+
     return new ScanQuery(
         newDataSource,
         filtration.getQuerySegmentSpec(),
@@ -1709,8 +1755,8 @@ public class DruidQuery
         orderByColumns,
         filtration.getDimFilter(),
         scanColumnsList,
-        plannerContext.queryContextMap(),
-        outputRowSignature.buildSafeSignature(scanColumnsList).getColumnTypes()
+        plannerContext.queryContext().asMap(),
+        scanColumnTypes
     );
   }
 

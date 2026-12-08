@@ -31,6 +31,7 @@ import org.apache.druid.indexing.overlord.sampler.SamplerConfig;
 import org.apache.druid.indexing.overlord.sampler.SamplerException;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorIOConfig;
+import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorIngestionSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTuningConfig;
 import org.apache.druid.segment.indexing.DataSchema;
@@ -56,9 +57,11 @@ public abstract class SeekableStreamSamplerSpec<PartitionIdType, SequenceOffsetT
       final InputSourceSampler inputSourceSampler
   )
   {
-    this.dataSchema = Preconditions.checkNotNull(ingestionSpec, "[spec] is required").getDataSchema();
-    this.ioConfig = Preconditions.checkNotNull(ingestionSpec.getIoConfig(), "[spec.ioConfig] is required");
-    this.tuningConfig = ingestionSpec.getTuningConfig();
+    final SeekableStreamSupervisorIngestionSpec spec =
+        Preconditions.checkNotNull(ingestionSpec, "[spec] is required").getSpec();
+    this.dataSchema = spec.getDataSchema();
+    this.ioConfig = Preconditions.checkNotNull(spec.getIOConfig(), "[spec.ioConfig] is required");
+    this.tuningConfig = spec.getTuningConfig();
     this.samplerConfig = samplerConfig == null ? SamplerConfig.empty() : samplerConfig;
     this.inputSourceSampler = inputSourceSampler;
   }

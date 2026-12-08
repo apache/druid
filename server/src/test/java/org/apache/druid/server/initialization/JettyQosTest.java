@@ -36,6 +36,7 @@ import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.initialization.Initialization;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
@@ -56,7 +57,6 @@ import org.junit.jupiter.api.Timeout.ThreadMode;
 
 import javax.servlet.FilterConfig;
 import javax.servlet.ServletContext;
-import java.net.URL;
 import java.util.Enumeration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -137,7 +137,7 @@ public class JettyQosTest extends BaseJettyTest
             try {
               ListenableFuture<StatusResponseHolder> go =
                   slowClient.go(
-                      new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/slow/hello")),
+                      new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/slow/hello")),
                       StatusResponseHandler.getInstance()
                   );
               go.get();
@@ -172,7 +172,7 @@ public class JettyQosTest extends BaseJettyTest
             try {
               ListenableFuture<StatusResponseHolder> go =
                   fastClient.go(
-                      new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/default")),
+                      new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/default")),
                     StatusResponseHandler.getInstance()
                   );
               go.get();

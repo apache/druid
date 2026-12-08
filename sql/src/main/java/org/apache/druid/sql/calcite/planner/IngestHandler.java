@@ -128,8 +128,8 @@ public abstract class IngestHandler extends QueryHandler
           operationName()
       );
     } else {
-      QueryContextParameters.EXPORT_FILE_FORMAT.set(
-          handlerContext.plannerContext().queryContextMap(),
+      handlerContext.plannerContext().setQueryContextParameter(
+          QueryContextParameters.EXPORT_FILE_FORMAT,
           exportFileFormat.toString()
       );
     }
@@ -155,6 +155,16 @@ public abstract class IngestHandler extends QueryHandler
       throw InvalidSqlInput.exception(
           "Context parameter [%s] cannot be provided on operator [%s]",
           QueryContextParameters.SQL_OUTER_LIMIT,
+          operationName()
+      );
+    }
+
+    // Fail the query if sqlTimeCondition is specified, since it limits the rows read without limiting the time
+    // chunks that are overwritten, so REPLACE would delete data outside the condition.
+    if (handlerContext.queryContext().has(QueryContextParameters.SQL_TIME_CONDITION)) {
+      throw InvalidSqlInput.exception(
+          "Context parameter [%s] cannot be provided on operator [%s]",
+          QueryContextParameters.SQL_TIME_CONDITION,
           operationName()
       );
     }
@@ -190,7 +200,7 @@ public abstract class IngestHandler extends QueryHandler
     return handlerContext.engine().resultTypeForInsert(
         typeFactory,
         rootQueryRel.validatedRowType,
-        handlerContext.queryContextMap()
+        handlerContext.queryContext()
     );
   }
 
@@ -407,7 +417,10 @@ public abstract class IngestHandler extends QueryHandler
       );
       if (replaceIntervalsList != null) {
         replaceIntervals = String.join(",", replaceIntervalsList);
-        QueryContextParameters.SQL_REPLACE_TIME_CHUNKS.set(handlerContext.queryContextMap(), replaceIntervals);
+        handlerContext.plannerContext().setQueryContextParameter(
+            QueryContextParameters.SQL_REPLACE_TIME_CHUNKS,
+            replaceIntervals
+        );
       }
     }
 

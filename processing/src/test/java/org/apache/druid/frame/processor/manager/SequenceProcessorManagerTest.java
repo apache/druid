@@ -115,6 +115,30 @@ public class SequenceProcessorManagerTest
   }
 
   @Test
+  public void test_closeAfterOne_doesNotMaterializeSecond() throws Exception
+  {
+    final AtomicLong materialized = new AtomicLong();
+    final AtomicLong closed = new AtomicLong();
+
+    final SequenceProcessorManager<Unit, FrameProcessor<Unit>> manager =
+        new SequenceProcessorManager<>(
+            Sequences.simple(ImmutableList.of(0, 1))
+                     .<FrameProcessor<Unit>>map(i -> {
+                       materialized.incrementAndGet();
+                       return new NilFrameProcessor<>();
+                     })
+                     .withBaggage(closed::getAndIncrement));
+
+    final ListenableFuture<Optional<ProcessorAndCallback<Unit>>> future = manager.next();
+    Assertions.assertTrue(future.get().isPresent());
+    manager.close();
+
+    // Only the processor that was returned was materialized, so close() does not strand an undelivered one.
+    Assertions.assertEquals(1, materialized.get());
+    Assertions.assertEquals(1, closed.get());
+  }
+
+  @Test
   public void test_empty_closeThenNext()
   {
     final AtomicLong closed = new AtomicLong();

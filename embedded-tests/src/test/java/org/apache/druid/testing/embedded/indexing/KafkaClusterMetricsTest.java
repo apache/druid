@@ -313,6 +313,9 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
         agg -> agg.hasSumAtLeast(1)
     );
 
+    // Stop compaction to prevent it from continuously compacting upgraded segments.
+    cluster.callApi().postSupervisor(compactionSupervisorSpec.createSuspendedSpec());
+
     // Verify that some segments were not deleted from deep store due to being upgraded
     overlord.latchableEmitter().waitForEventAggregate(
         event -> event.hasMetricName("segment/kill/deepStorageSkipped/count")
@@ -328,8 +331,7 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
         c -> c.updateCoordinatorDynamicConfig(originalCoordinatorDynamicConfig)
     );
 
-    // Suspend the supervisors
-    cluster.callApi().postSupervisor(compactionSupervisorSpec.createSuspendedSpec());
+    // Suspend the Kafka supervisor
     cluster.callApi().postSupervisor(kafkaSupervisorSpec.createSuspendedSpec());
   }
 
