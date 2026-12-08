@@ -46,6 +46,8 @@ public class RuntimeInfoServerConfigTest
     final WorkerConfig workerConfig = injector.getInstance(WorkerConfig.class);
     Assertions.assertEquals(31, workerConfig.getCapacity());
     Assertions.assertEquals(15, workerConfig.getNumConcurrentMerges());
+    Assertions.assertEquals(333_333_333L, workerConfig.getGlobalIngestionHeapLimitBytes());
+    Assertions.assertEquals(333_333_333L, workerConfig.cloneBuilder().build().getGlobalIngestionHeapLimitBytes());
     final BrokerParallelMergeConfig mergeConfig = injector.getInstance(BrokerParallelMergeConfig.class);
     Assertions.assertEquals(24, mergeConfig.getParallelism());
     Assertions.assertEquals(16, mergeConfig.getDefaultMaxQueryParallelism());
@@ -58,12 +60,17 @@ public class RuntimeInfoServerConfigTest
     properties.setProperty("druid.http.numMaxThreads", "3");
     properties.setProperty("druid.http.maxQueuedBytes", "123");
     properties.setProperty("druid.worker.capacity", "2");
+    properties.setProperty("druid.worker.globalIngestionHeapLimitBytes", "123456789");
     properties.setProperty("druid.broker.merge.parallelism", "4");
     properties.setProperty("druid.broker.merge.defaultMaxQueryParallelism", "2");
     final Injector injector = makeInjector(properties);
     Assertions.assertEquals(3, injector.getInstance(DruidHttpClientConfig.class).getNumMaxThreads());
     Assertions.assertEquals(123, injector.getInstance(DruidHttpClientConfig.class).getMaxQueuedBytes());
     Assertions.assertEquals(2, injector.getInstance(WorkerConfig.class).getCapacity());
+    Assertions.assertEquals(
+        123_456_789L,
+        injector.getInstance(WorkerConfig.class).getGlobalIngestionHeapLimitBytes()
+    );
     Assertions.assertEquals(4, injector.getInstance(BrokerParallelMergeConfig.class).getParallelism());
     Assertions.assertEquals(2, injector.getInstance(BrokerParallelMergeConfig.class).getDefaultMaxQueryParallelism());
   }
@@ -78,6 +85,8 @@ public class RuntimeInfoServerConfigTest
     final WorkerConfig workerConfig = mapper.readValue("{}", WorkerConfig.class);
     Assertions.assertEquals(new WorkerConfig().getCapacity(), workerConfig.getCapacity());
     Assertions.assertEquals(new WorkerConfig().getNumConcurrentMerges(), workerConfig.getNumConcurrentMerges());
+    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, workerConfig.getGlobalIngestionHeapLimitBytes());
+    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, new WorkerConfig().getGlobalIngestionHeapLimitBytes());
     final BrokerParallelMergeConfig mergeConfig = mapper.readValue("{}", BrokerParallelMergeConfig.class);
     Assertions.assertEquals(new BrokerParallelMergeConfig().getParallelism(), mergeConfig.getParallelism());
     Assertions.assertEquals(

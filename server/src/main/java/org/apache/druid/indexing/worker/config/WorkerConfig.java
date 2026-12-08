@@ -67,7 +67,7 @@ public class WorkerConfig
   private Period intermediaryPartitionTimeout = new Period("PT5M");
 
   @JsonProperty
-  private long globalIngestionHeapLimitBytes = Runtime.getRuntime().maxMemory() / 6;
+  private long globalIngestionHeapLimitBytes;
 
   @JsonProperty
   private int numConcurrentMerges;
@@ -91,6 +91,7 @@ public class WorkerConfig
     final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
     capacity = Math.max(1, resolvedRuntimeInfo.getAvailableProcessors() - 1);
     numConcurrentMerges = Math.max(1, capacity / 2);
+    globalIngestionHeapLimitBytes = resolvedRuntimeInfo.getMaxHeapSizeBytes() / 6;
   }
 
   public String getIp()
