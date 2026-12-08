@@ -2210,13 +2210,15 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   @VisibleForTesting
   public Response pause() throws InterruptedException
   {
-    // Read the volatile status into a variable so that its value does not change while the condition is evaluated
+    // Read the volatile status into a variable so that its value does not change while the condition is evaluated.
+    // A STARTING task is pausable, because the pause takes effect when the main loop begins reading. Otherwise the
+    // supervisor would kill tasks that it tries to checkpoint or stop early before they finish starting up.
     final Status currentStatus = status;
-    if (!(currentStatus == Status.PAUSED || currentStatus == Status.READING)) {
+    if (!(currentStatus == Status.STARTING || currentStatus == Status.PAUSED || currentStatus == Status.READING)) {
       log.error("Cannot pause task[%s] as it is currently in state[%s]", task.getId(), currentStatus);
       return Response.status(Response.Status.CONFLICT)
                      .type(MediaType.TEXT_PLAIN)
-                     .entity(StringUtils.format("Cannot pause task as it is currently in state[%s]. Pausable states are [READING, PAUSED].", currentStatus))
+                     .entity(StringUtils.format("Cannot pause task as it is currently in state[%s]. Pausable states are [STARTING, READING, PAUSED].", currentStatus))
                      .build();
     }
 
