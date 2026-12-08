@@ -608,8 +608,8 @@ For more information, see [Enabling Metrics](../configuration/index.md#metrics-m
 ### Netty memory
 
 These metrics are only available if the `NettyMemoryMonitor` module is included in `druid.monitoring.monitors`.
-Netty can allocate direct buffers without a cleaner. These buffers do not show in the `jvm/bufferpool/*` metrics of
-`JvmMonitor`.
+Netty allocates the chunks of its pooled and adaptive allocators outside the JVM buffer pools. These chunks do not show in
+the `jvm/bufferpool/*` metrics of `JvmMonitor`.
 
 The `allocator` dimension names the Netty allocator:
 
@@ -620,7 +620,7 @@ The `allocator` dimension names the Netty allocator:
 
 |Metric|Description|Dimensions|Normal value|
 |------|-----------|----------|------------|
-|`netty/directMemory/used`|Bytes of direct memory that Netty holds for buffers, for all allocators of the process. Not emitted when `-Dio.netty.maxDirectMemory=0`, because Netty does not count it then.| |< `netty/directMemory/max`|
+|`netty/directMemory/used`|Bytes of direct memory that Netty counts for its buffers, which covers the chunks of the pooled and adaptive allocators. Direct buffers of the `unpooled` allocator are not counted here: they show in `jvm/bufferpool/*` and in `netty/allocator/directMemory/used`. Not emitted when `-Dio.netty.maxDirectMemory=0`, because Netty does not count it then.| |< `netty/directMemory/max`|
 |`netty/directMemory/max`|Maximum bytes of direct memory that Netty allocates for buffers. Set by `-Dio.netty.maxDirectMemory`, or else equal to the maximum direct memory of the JVM.| |Varies|
 |`netty/allocator/directMemory/used`|Bytes of direct memory that the allocator holds, including the memory it keeps for reuse. Not emitted for a pooled allocator without direct arenas.|`allocator`|Varies|
 |`netty/allocator/heapMemory/used`|Bytes of heap memory that the allocator holds, including the memory it keeps for reuse. Not emitted for a pooled allocator without heap arenas.|`allocator`|Varies|
