@@ -21,11 +21,14 @@ package org.apache.druid.testing.embedded;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
+import org.apache.druid.client.selector.Server;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.metrics.LatchableEmitter;
+import org.apache.druid.server.router.TieredBrokerHostSelector;
 import org.apache.druid.testing.embedded.derby.InMemoryDerbyModule;
 import org.apache.druid.testing.embedded.derby.InMemoryDerbyResource;
 import org.apache.druid.testing.embedded.emitter.LatchableEmitterModule;
@@ -308,6 +311,8 @@ public class EmbeddedDruidCluster implements EmbeddedResource
         throw e;
       }
     }
+
+    awaitBrokersDiscoveredByRouters();
   }
 
   /**
@@ -368,6 +373,31 @@ public class EmbeddedDruidCluster implements EmbeddedResource
         foundServer,
         StringUtils.format("Cluster has no %s", serverType.getSimpleName())
     );
+  }
+
+  /**
+   * Waits until every {@link EmbeddedRouter} in this cluster has discovered every {@link EmbeddedBroker}.
+   */
+  private void awaitBrokersDiscoveredByRouters()
+  {
+    for (EmbeddedDruidServer<?> server : servers) {
+      if (server instanceof EmbeddedRouter router) {
+        final TieredBrokerHostSelector hostSelector = router.bindings().getInstance(TieredBrokerHostSelector.class);
+        for (EmbeddedDruidServer<?> otherServer : servers) {
+          if (otherServer instanceof EmbeddedBroker broker) {
+            final DruidNode brokerNode = broker.bindings().selfNode();
+            clusterApis.waitForResult(
+                () -> hostSelector.getAllBrokers()
+                                  .get(brokerNode.getServiceName())
+                                  .stream()
+                                  .map(Server::getHost)
+                                  .collect(Collectors.toList()),
+                hosts -> hosts.contains(brokerNode.getHostAndPortToUse())
+            ).withRetryMillis(10).go();
+          }
+        }
+      }
+    }
   }
 
   private void validateNotStarted()
