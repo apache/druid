@@ -114,11 +114,8 @@ public class DruidCorrelateUnnestRule extends RelRule<DruidCorrelateUnnestRule.C
     final RexNode newUnnestRexNode;
     final ImmutableBitSet requiredCols;
 
-    // the partial query should in a SELECT_PROJECT stage
-    // the right no expressions and just a reference (ask G/C)
-    if (left.getPartialDruidQuery().stage() == PartialDruidQuery.Stage.SELECT_PROJECT
-      //&& RelOptUtil.InputFinder.bits(right.getInputRexNode()).isEmpty()
-    ) {
+    // If the left side is in SELECT_PROJECT stage, pull its projection above the Correlate.
+    if (left.getPartialDruidQuery().stage() == PartialDruidQuery.Stage.SELECT_PROJECT) {
       // Swap the left-side projection above the Correlate, so the left side is a simple scan or mapping. This helps us
       // avoid subqueries.
       final RelNode leftScan = left.getPartialDruidQuery().getScan();

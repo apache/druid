@@ -78,11 +78,13 @@ import org.apache.druid.sql.calcite.util.SqlTestFramework.StandardComponentSuppl
 import org.apache.druid.sql.http.SqlParameter;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Tests for array functions and array types
@@ -7516,6 +7518,25 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
                 new Object[]{"null", null, null, null}
             )
         )
+        .run();
+  }
+
+  /**
+   * Planning time must grow linearly with the number of unnest joins. With PROJECT_CORRELATE_TRANSPOSE among the
+   * unnest rules it grew about 9x per join: 7 joins took 9 seconds to plan, and 10 would take hours.
+   */
+  @Test
+  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  public void testUnnestTenTimesPlansQuickly()
+  {
+    skipVectorize();
+    final StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM druid.foo");
+    for (int i = 0; i < 10; i++) {
+      sql.append(" CROSS JOIN UNNEST(ARRAY[LOWER(dim1)]) AS u").append(i).append("(c").append(i).append(")");
+    }
+    testBuilder()
+        .sql(sql.toString())
+        .expectedResults(ImmutableList.of(new Object[]{6L}))
         .run();
   }
 }
