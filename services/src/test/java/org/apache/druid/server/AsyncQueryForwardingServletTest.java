@@ -48,6 +48,7 @@ import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.initialization.Initialization;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
@@ -75,6 +76,7 @@ import org.apache.druid.query.lookup.RegisteredLookupExtractionFn;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.server.initialization.BaseJettyTest;
+import org.apache.druid.server.initialization.HttpServerCompression;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.initialization.jetty.JettyServerInitUtils;
 import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
@@ -143,7 +145,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.zip.Deflater;
 
 public class AsyncQueryForwardingServletTest extends BaseJettyTest
 {
@@ -210,7 +211,7 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
   @Test
   public void testProxyGzipCompression() throws Exception
   {
-    final URL url = new URL("http://localhost:" + port + "/proxy/default");
+    final URL url = URIs.toURL("http://localhost:" + port + "/proxy/default");
 
     final HttpURLConnection get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty("Accept-Encoding", "gzip");
@@ -247,7 +248,7 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
     makeTestDeleteServer(port1, latch).start();
     makeTestDeleteServer(port2, latch).start();
 
-    final URL url = new URL("http://localhost:" + port + "/druid/v2/abc123");
+    final URL url = URIs.toURL("http://localhost:" + port + "/druid/v2/abc123");
     final HttpURLConnection post = (HttpURLConnection) url.openConnection();
     post.setRequestMethod("DELETE");
     int code = post.getResponseCode();
@@ -1500,10 +1501,10 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
 
       final Handler.Sequence handlerList = new Handler.Sequence();
       handlerList.setHandlers(
-          JettyServerInitUtils.wrapWithDefaultGzipHandler(
+          JettyServerInitUtils.wrapWithCompressionHandler(
               root,
-              ServerConfig.DEFAULT_GZIP_INFLATE_BUFFER_SIZE,
-              Deflater.DEFAULT_COMPRESSION
+              HttpServerCompression.DEFAULT,
+              List.of()
           )
       );
       server.setHandler(handlerList);

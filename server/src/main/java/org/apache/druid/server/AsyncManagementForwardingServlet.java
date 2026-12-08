@@ -159,8 +159,8 @@ public class AsyncManagementForwardingServlet extends AsyncProxyServlet
       Request proxyRequest
   )
   {
-    proxyRequest.timeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
-    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.timeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
 
     clientRequest.setAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED, true); // auth is handled on the destination host
 
@@ -191,7 +191,7 @@ public class AsyncManagementForwardingServlet extends AsyncProxyServlet
   protected HttpClient createHttpClient() throws ServletException
   {
     HttpClient client = super.createHttpClient();
-    setTimeout(httpClientConfig.getReadTimeout().getMillis()); // override timeout set in ProxyServlet.createHttpClient
+    setTimeout(httpClientConfig.getReadTimeout().toMillis()); // override timeout set in ProxyServlet.createHttpClient
     return client;
   }
 

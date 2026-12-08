@@ -20,8 +20,8 @@
 package org.apache.druid.sql.calcite.rule;
 
 import com.google.common.collect.ImmutableList;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.rules.SubstitutionRule;
 import org.apache.calcite.rex.RexBuilder;
@@ -34,6 +34,7 @@ import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.immutables.value.Value;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -51,11 +52,17 @@ import java.util.List;
  *
  * This rule does this and a symmetric one for FIRST_VALUE.
  */
-public class RewriteFirstValueLastValueRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class RewriteFirstValueLastValueRule extends RelRule<RewriteFirstValueLastValueRule.Config> implements SubstitutionRule
 {
   public RewriteFirstValueLastValueRule()
   {
-    super(operand(RelNode.class, any()));
+    this(ImmutableRewriteFirstValueLastValueRule.Config.builder().build());
+  }
+
+  protected RewriteFirstValueLastValueRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -133,6 +140,24 @@ public class RewriteFirstValueLastValueRule extends RelOptRule implements Substi
           over.isDistinct(),
           over.ignoreNulls()
       );
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(RelNode.class).anyInputs();
+    }
+
+    @Override
+    default RewriteFirstValueLastValueRule toRule()
+    {
+      return new RewriteFirstValueLastValueRule(this);
     }
   }
 }
