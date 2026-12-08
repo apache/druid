@@ -42,7 +42,6 @@ import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.HumanReadableDurationRange;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.server.SubqueryGuardrailHelper;
-import org.apache.druid.utils.JvmUtils;
 import org.eclipse.jetty.http.UriCompliance;
 import org.joda.time.Period;
 
@@ -648,7 +647,7 @@ public class ServerConfig
 
   public static int getDefaultNumThreads()
   {
-    return Math.max(10, (JvmUtils.getRuntimeInfo().getAvailableProcessors() * 17) / 16 + 2) + 30;
+    return Math.max(10, (Runtime.getRuntime().availableProcessors() * 17) / 16 + 2) + 30;
   }
 
   public static int getNumThreadsFromProperties(Properties properties)
