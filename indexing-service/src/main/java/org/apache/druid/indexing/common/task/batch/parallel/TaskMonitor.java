@@ -170,7 +170,6 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
                     case FAILED:
                       // We don't need reports from failed tasks
                       reportsMap.remove(taskId);
-                      incrementNumFailedTasks();
 
                       log.warn("task[%s] failed!", taskId);
                       if (monitorEntry.numTries() < maxRetry) {
@@ -182,6 +181,7 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
                         );
                         retry(specId, monitorEntry, taskStatus);
                       } else {
+                        incrementNumFailedTasks();
                         log.error(
                             "spec[%s] failed after [%d] tries",
                             monitorEntry.spec.getId(),
@@ -316,7 +316,7 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
         final SubTaskSpec<T> spec = monitorEntry.spec;
         final T task = submitTask(spec, monitorEntry.taskHistory.size() + 1);
         log.info("Submitted a new task[%s] for retrying spec[%s]", task.getId(), spec.getId());
-        incrementNumRunningTasks();
+        incrementNumFailedTasksWithRetry();
 
         final TaskStatusResponse statusResponse =
             FutureUtils.getUnchecked(overlordClient.taskStatus(task.getId()), true);
@@ -380,6 +380,16 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
   {
     synchronized (taskCountLock) {
       numRunningTasks--;
+      numFailedTasks++;
+    }
+  }
+
+  /**
+   * Counts a failed task whose retry has taken its place in {@link #numRunningTasks}.
+   */
+  private void incrementNumFailedTasksWithRetry()
+  {
+    synchronized (taskCountLock) {
       numFailedTasks++;
     }
   }
