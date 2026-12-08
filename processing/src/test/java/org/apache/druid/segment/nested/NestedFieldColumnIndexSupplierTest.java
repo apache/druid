@@ -48,6 +48,7 @@ import org.apache.druid.segment.index.semantic.DruidPredicateIndexes;
 import org.apache.druid.segment.index.semantic.LexicographicalRangeIndexes;
 import org.apache.druid.segment.index.semantic.NullValueIndex;
 import org.apache.druid.segment.index.semantic.NumericRangeIndexes;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.apache.druid.segment.index.semantic.SpatialIndex;
 import org.apache.druid.segment.index.semantic.StringValueSetIndexes;
 import org.apache.druid.segment.serde.Serializer;
@@ -63,6 +64,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.WritableByteChannel;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingTest
 {
@@ -418,6 +420,76 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 4, 6, 7, 8);
+  }
+
+  @Test
+  public void testSingleTypeStringColumnRegexMatchIndex() throws IOException
+  {
+    final NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
+
+    final RegexMatchIndexes regexIndexes = indexSupplier.as(RegexMatchIndexes.class);
+    Assertions.assertNotNull(regexIndexes);
+
+    // 10 rows
+    // local: [b, foo, fooo, z]
+    // column: [foo, b, fooo, b, z, fooo, z, b, b, foo]
+
+    checkBitmap(computeRegex(regexIndexes, "^b\\z", false), 1, 3, 7, 8);
+    checkBitmap(computeRegex(regexIndexes, "^fo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "oo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^z$", false), 4, 6);
+  }
+
+  @Test
+  public void testSingleTypeStringColumnWithNullRegexMatchIndex() throws IOException
+  {
+    final NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringWithNullsSupplier();
+
+    final RegexMatchIndexes regexIndexes = indexSupplier.as(RegexMatchIndexes.class);
+    Assertions.assertNotNull(regexIndexes);
+
+    // 10 rows
+    // global: [null, a, b, fo, foo, fooo, g, gg, ggg, z]
+    // local: [null, b, foo, fooo, z]
+    // column: [foo, null, fooo, b, z, fooo, z, null, null, foo]
+
+    // exact
+    checkBitmap(computeRegex(regexIndexes, "^foo\\z", false), 0, 9);
+    checkBitmap(computeRegex(regexIndexes, "^foo\\z", true), 0, 1, 7, 8, 9);
+    // in the global dictionary, but not in this field
+    checkBitmap(computeRegex(regexIndexes, "^fo\\z", false));
+    checkBitmap(computeRegex(regexIndexes, "^a\\z", false));
+    // in neither dictionary
+    checkBitmap(computeRegex(regexIndexes, "^c\\z", false));
+    checkBitmap(computeRegex(regexIndexes, "^c\\z", true), 1, 7, 8);
+    checkBitmap(computeRegex(regexIndexes, "^zz\\z", false));
+    // prefix only
+    checkBitmap(computeRegex(regexIndexes, "^fo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^foo.*", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^g", false));
+    // prefix in neither dictionary
+    checkBitmap(computeRegex(regexIndexes, "^f", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^y", false));
+    checkBitmap(computeRegex(regexIndexes, "^zz", false));
+    checkBitmap(computeRegex(regexIndexes, "^fo", true), 0, 1, 2, 5, 7, 8, 9);
+    // prefix with check
+    checkBitmap(computeRegex(regexIndexes, "^foo$", false), 0, 9);
+    checkBitmap(computeRegex(regexIndexes, "^fo+\\z", false), 0, 2, 5, 9);
+    // contains
+    checkBitmap(computeRegex(regexIndexes, "oo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "b", false), 3);
+    checkBitmap(computeRegex(regexIndexes, "b", true), 1, 3, 7, 8);
+    // required literals with check
+    checkBitmap(computeRegex(regexIndexes, "o.o", false), 2, 5);
+    // unsupported
+    Assertions.assertNull(regexIndexes.forPattern(Pattern.compile("[bz]"), null));
+  }
+
+  private ImmutableBitmap computeRegex(RegexMatchIndexes regexIndexes, String regex, boolean includeUnknown)
+  {
+    final BitmapColumnIndex columnIndex = regexIndexes.forPattern(Pattern.compile(regex), null);
+    Assertions.assertNotNull(columnIndex, regex);
+    return columnIndex.computeBitmapResult(bitmapResultFactory, includeUnknown);
   }
 
   @Test
