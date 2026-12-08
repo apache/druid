@@ -7539,4 +7539,36 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
         .expectedResults(ImmutableList.of(new Object[]{6L}))
         .run();
   }
+
+  /**
+   * Two filters on the unnested column, in nested subqueries, must both apply. Expected rows as in DuckDB.
+   */
+  @Test
+  public void testUnnestWithStackedFilters()
+  {
+    skipVectorize();
+    final String values = "(VALUES (1,'a,b'),(3,'q,b')) AS t(id,k)";
+    final List<Object[]> expected = ImmutableList.of(new Object[]{1, "b"}, new Object[]{3, "b"});
+    testBuilder()
+        .sql(
+            "SELECT id, x FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT * FROM (SELECT * FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x) WHERE x > 'a') WHERE x < 'q') s"
+        )
+        .expectedResults(expected)
+        .run();
+    testBuilder()
+        .sql(
+            "SELECT id, x FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT * FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x) WHERE x > 'a') s WHERE x < 'q'"
+        )
+        .expectedResults(expected)
+        .run();
+    testBuilder()
+        .sql(
+            "SELECT d3 FROM druid.numfoo, LATERAL ("
+            + "SELECT * FROM (SELECT * FROM UNNEST(MV_TO_ARRAY(dim3)) AS u(d3) WHERE d3 > 'a') WHERE d3 < 'c')"
+        )
+        .expectedResults(ImmutableList.of(new Object[]{"b"}, new Object[]{"b"}))
+        .run();
+  }
 }
