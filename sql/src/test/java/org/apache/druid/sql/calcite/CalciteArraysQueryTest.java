@@ -7571,4 +7571,59 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
         .expectedResults(ImmutableList.of(new Object[]{"b"}, new Object[]{"b"}))
         .run();
   }
+
+  /**
+   * A value-changing projection inside a lateral subquery over an unnest must be applied, not dropped.
+   * Expected rows as in DuckDB.
+   */
+  @Test
+  public void testUnnestLateralWithValueChangingProjection()
+  {
+    skipVectorize();
+    final String values = "(VALUES (1,'a,b'),(3,'q,b')) AS t(id,k)";
+    final List<Object[]> zz = ImmutableList.of(
+        new Object[]{1, "zz"},
+        new Object[]{1, "zz"},
+        new Object[]{3, "zz"},
+        new Object[]{3, "zz"}
+    );
+    // A cast literal used to be dropped, giving the elements instead of 'zz'.
+    testBuilder()
+        .sql(
+            "SELECT t.id, s.c FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT CAST('zz' AS VARCHAR) AS c FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x)) s"
+        )
+        .expectedResults(zz)
+        .run();
+    // An uncast literal used to fail planning.
+    testBuilder()
+        .sql(
+            "SELECT t.id, s.c FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT 'zz' AS c FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x)) s"
+        )
+        .expectedResults(zz)
+        .run();
+    // An expression of the element and a correlated column.
+    testBuilder()
+        .sql(
+            "SELECT s.c FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT UPPER(x) || CAST(t.id AS VARCHAR) AS c FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x)) s"
+        )
+        .expectedResults(
+            ImmutableList.of(new Object[]{"A1"}, new Object[]{"B1"}, new Object[]{"Q3"}, new Object[]{"B3"})
+        )
+        .run();
+    // A cast numeric literal over a numeric array: one 7 per element, and arrayLong has 28 elements.
+    testBuilder()
+        .sql("SELECT COUNT(*) FROM druid.arrays CROSS JOIN UNNEST(arrayLong) AS u(x)")
+        .expectedResults(ImmutableList.of(new Object[]{28L}))
+        .run();
+    testBuilder()
+        .sql(
+            "SELECT COUNT(*), MIN(s.c), MAX(s.c) FROM druid.arrays CROSS JOIN LATERAL ("
+            + "SELECT CAST(7 AS BIGINT) AS c FROM UNNEST(arrayLong) AS u(x)) s"
+        )
+        .expectedResults(ImmutableList.of(new Object[]{28L, 7L, 7L}))
+        .run();
+  }
 }

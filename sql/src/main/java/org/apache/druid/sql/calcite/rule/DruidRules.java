@@ -126,6 +126,7 @@ public class DruidRules
       retVal.add(new DruidCorrelateUnnestRule(plannerContext));
       retVal.add(DruidFilterUnnestRule.instance());
       retVal.add(DruidFilterUnnestRule.DruidProjectOnUnnestRule.instance());
+      retVal.add(UnnestProjectPullUpRule.CLASSIC);
     }
 
     return retVal;
