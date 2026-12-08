@@ -23,7 +23,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.metadata.PasswordProvider;
-import org.apache.druid.utils.JvmUtils;
 
 import java.util.concurrent.TimeUnit;
 
@@ -40,7 +39,7 @@ public class BaseHttpEmittingConfig
 
   static {
     final Pair<Integer, Integer> batchConfigPair =
-        getDefaultBatchSizeAndLimit(JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes());
+        getDefaultBatchSizeAndLimit(Runtime.getRuntime().maxMemory());
     DEFAULT_MAX_BATCH_SIZE = batchConfigPair.lhs;
     DEFAULT_BATCH_QUEUE_SIZE_LIMIT = batchConfigPair.rhs;
   }
