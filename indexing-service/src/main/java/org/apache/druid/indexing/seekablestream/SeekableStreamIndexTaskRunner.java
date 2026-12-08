@@ -673,8 +673,13 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
           // if stop is requested or task's end sequence is set by call to setEndOffsets method with finish set to true
           final SequenceMetadata<PartitionIdType, SequenceOffsetType> latestSequence = getLastSequenceMetadataOrNull();
-          if (stopRequested.get() || latestSequence == null || latestSequence.isCheckpointed()) {
-            status = Status.PUBLISHING;
+          final boolean stopping = stopRequested.get();
+          if (stopping || latestSequence == null || latestSequence.isCheckpointed()) {
+            if (!stopping || publishOnStop.get()) {
+              // Stay out of PUBLISHING when stopping without publishing, since stopGracefully() interrupts the run
+              // thread in PUBLISHING, which would abort the final persist that a restored task resumes from.
+              status = Status.PUBLISHING;
+            }
             markReadingStopped();
           }
 
