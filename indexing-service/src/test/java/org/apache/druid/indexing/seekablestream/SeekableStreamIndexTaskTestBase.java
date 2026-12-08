@@ -42,6 +42,7 @@ import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.discovery.DataNodeService;
+import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeAnnouncer;
 import org.apache.druid.discovery.LookupNodeService;
 import org.apache.druid.error.DruidException;
@@ -475,7 +476,9 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
     catch (DruidException e) {
       log.noStackTrace().info(e, "Suppressing exception while inserting task [%s]", task.getId());
     }
-    taskLockbox.syncFromStorage();
+    // Add rather than re-sync: syncFromStorage() briefly drops all lockboxes, failing lock and allocate actions of
+    // tasks that are already running.
+    taskLockbox.add(task);
     final TaskToolbox toolbox = toolboxFactory.build(task);
     synchronized (runningTasks) {
       runningTasks.add(task);
@@ -606,6 +609,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         new HeapMemoryIndexingStateStorage()
     );
     taskLockbox = new GlobalTaskLockbox(taskStorage, metadataStorageCoordinator);
+    taskLockbox.syncFromStorage();
     final TaskActionToolbox taskActionToolbox = new TaskActionToolbox(
         taskLockbox,
         taskStorage,
@@ -704,7 +708,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         new CachePopulatorStats(),
         testUtils.getIndexMergerV9Factory(),
         testUtils.getIndexMergerV10Factory(),
-        EasyMock.createNiceMock(DruidNodeAnnouncer.class),
+        new NoopDruidNodeAnnouncer(),
         EasyMock.createNiceMock(DruidNode.class),
         new LookupNodeService("tier"),
         new DataNodeService("tier", 1, null, ServerType.INDEXER_EXECUTOR, 0),
@@ -723,6 +727,25 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         CentralizedDatasourceSchemaConfig.create(),
         JvmUtils.getRuntimeInfo()
     );
+  }
+
+  /**
+   * Announcer that does nothing. Unlike an EasyMock mock that is never replayed, it is safe to call from several
+   * concurrently running tasks.
+   */
+  private static class NoopDruidNodeAnnouncer implements DruidNodeAnnouncer
+  {
+    @Override
+    public void announce(DiscoveryDruidNode discoveryDruidNode)
+    {
+      // Do nothing.
+    }
+
+    @Override
+    public void unannounce(DiscoveryDruidNode discoveryDruidNode)
+    {
+      // Do nothing.
+    }
   }
 
   protected class SegmentDescriptorAndExpectedDim1Values

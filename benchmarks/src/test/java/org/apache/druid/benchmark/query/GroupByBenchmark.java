@@ -42,6 +42,7 @@ import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.guava.Yielders;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.offheap.OffheapBufferGenerator;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
@@ -60,6 +61,7 @@ import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.BoundDimFilter;
+import org.apache.druid.query.filter.InDimFilter;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
 import org.apache.druid.query.groupby.GroupByQueryQueryToolChest;
@@ -114,9 +116,11 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -304,6 +308,33 @@ public class GroupByBenchmark
 
       basicQueries.put("singleZipf", queryA);
     }
+
+    // basic.uniformIn1, basic.uniformIn10, basic.uniformIn100: few groups out of a high-cardinality dictionary, to
+    // measure the cost of finding used slots in array-based aggregation.
+    for (final int numValues : new int[]{1, 10, 100}) {
+      final QuerySegmentSpec intervalSpec = new MultipleIntervalSegmentSpec(
+          Collections.singletonList(basicSchema.getDataInterval())
+      );
+      final Set<String> values = new HashSet<>();
+      for (int i = 1; i <= numValues; i++) {
+        values.add(String.valueOf(i));
+      }
+      final GroupByQuery queryA = GroupByQuery
+          .builder()
+          .setDataSource("blah")
+          .setQuerySegmentSpec(intervalSpec)
+          .setDimensions(new DefaultDimensionSpec("dimUniform", null))
+          .setAggregatorSpecs(
+              new CountAggregatorFactory("cnt"),
+              new LongSumAggregatorFactory("sumLongSequential", "sumLongSequential")
+          )
+          .setGranularity(Granularity.fromString(queryGranularity))
+          .setDimFilter(new InDimFilter("dimUniform", values))
+          .setContext(ImmutableMap.of("vectorize", vectorize))
+          .build();
+
+      basicQueries.put("uniformIn" + numValues, queryA);
+    }
     SCHEMA_QUERY_MAP.put("basic", basicQueries);
 
     // simple one column schema, for testing performance difference between querying on numeric values as Strings and
@@ -421,6 +452,7 @@ public class GroupByBenchmark
   {
     log.info("SETUP CALLED AT " + +System.currentTimeMillis());
 
+    ExpressionProcessing.initializeForTests();
     ComplexMetrics.registerSerde(HyperUniquesSerde.TYPE_NAME, new HyperUniquesSerde());
 
     setupQueries();
