@@ -116,6 +116,32 @@ public class SeekableStreamAppenderatorConfigTest
   }
 
   @Test
+  public void testFromTuningConfigWithoutRuntimeInfoUsesJvmDefaults()
+  {
+    final SeekableStreamIndexTaskTuningConfig tuningConfig = Mockito.mock(SeekableStreamIndexTaskTuningConfig.class);
+    Mockito.when(tuningConfig.getMaxColumnsToMerge())
+           .thenReturn(SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE);
+    Mockito.when(tuningConfig.getMaxBytesInMemory()).thenReturn(0L);
+    Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault()).thenReturn(500_000_000L);
+    final DruidProcessingConfig processingConfig = new MockProcessingConfig(2, 1, 100_000_000);
+
+    final SeekableStreamAppenderatorConfig appenderatorConfig = SeekableStreamAppenderatorConfig.fromTuningConfig(
+        tuningConfig,
+        processingConfig,
+        null
+    );
+
+    Assertions.assertEquals(
+        SeekableStreamAppenderatorConfig.calculateDefaultMaxColumnsToMerge(
+            new RuntimeInfo(),
+            processingConfig,
+            tuningConfig
+        ),
+        appenderatorConfig.getMaxColumnsToMerge()
+    );
+  }
+
+  @Test
   public void test_calculateDefaultMaxColumnsToMerge_direct2g_xmx1g_maxBytesAuto_2proc_1merge()
   {
     Assertions.assertEquals(

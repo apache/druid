@@ -66,7 +66,7 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
   public static SeekableStreamAppenderatorConfig fromTuningConfig(
       final SeekableStreamIndexTaskTuningConfig tuningConfig,
       @Nullable final DruidProcessingConfig processingConfig,
-      final RuntimeInfo runtimeInfo
+      @Nullable final RuntimeInfo runtimeInfo
   )
   {
     if (processingConfig == null) {
@@ -74,8 +74,9 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
     } else {
       final int maxColumnsToMerge;
       if (tuningConfig.getMaxColumnsToMerge() == SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE) {
+        final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
         maxColumnsToMerge = calculateDefaultMaxColumnsToMerge(
-            runtimeInfo,
+            resolvedRuntimeInfo,
             processingConfig,
             tuningConfig
         );
