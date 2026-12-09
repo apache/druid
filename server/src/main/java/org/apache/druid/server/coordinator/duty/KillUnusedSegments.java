@@ -162,8 +162,8 @@ public class KillUnusedSegments implements CoordinatorDuty
   {
     log.warn(
         "Auto-kill of unused segments on the Coordinator is deprecated and will be removed in a future release."
-        + " Set 'druid.coordinator.kill.on=false' on the Coordinator and"
-        + " 'druid.manager.segments.killUnused.enabled=true' on the Overlord to use auto-kill on the Overlord instead."
+        + " Disable it by setting 'druid.coordinator.kill.on=false' and use auto-kill on the Overlord instead."
+        + " See https://druid.apache.org/docs/latest/data-management/delete#auto-kill-data-on-the-overlord"
     );
 
     final CoordinatorDynamicConfig dynamicConfig = params.getCoordinatorDynamicConfig();
