@@ -661,6 +661,28 @@ public class GroupingEngine
       GroupByStatsProvider.PerQueryStats perQueryStats
   )
   {
+    return processSubqueryResult(subquery, query, resource, subqueryResult, wasQueryPushedDown, perQueryStats, null);
+  }
+
+  /**
+   * Like {@link #processSubqueryResult(GroupByQuery, GroupByQuery, GroupByQueryResources, Sequence, boolean,
+   * GroupByStatsProvider.PerQueryStats)}, then {@link #applyPostProcessing} with {@code postProcessingQuery} if it is
+   * not null.
+   *
+   * Post-processing runs here, inside the cleanup of this method, because the merge buffer taken for the subquery
+   * results is released only when the returned sequence is read. If post-processing threw after this method had
+   * returned, nothing would read the sequence and the buffer would never go back to the pool.
+   */
+  public Sequence<ResultRow> processSubqueryResult(
+      GroupByQuery subquery,
+      GroupByQuery query,
+      GroupByQueryResources resource,
+      Sequence<ResultRow> subqueryResult,
+      boolean wasQueryPushedDown,
+      GroupByStatsProvider.PerQueryStats perQueryStats,
+      @Nullable GroupByQuery postProcessingQuery
+  )
+  {
     // Keep a reference to resultSupplier outside the "try" so we can close it if something goes wrong
     // while creating the sequence.
     GroupByRowProcessor.ResultSupplier resultSupplier = null;
@@ -697,7 +719,7 @@ public class GroupingEngine
       );
 
       final GroupByRowProcessor.ResultSupplier finalResultSupplier = resultSupplier;
-      return Sequences.withBaggage(
+      final Sequence<ResultRow> results = Sequences.withBaggage(
           mergeResults(
               (queryPlus, responseContext) -> finalResultSupplier.results(null),
               query,
@@ -705,6 +727,7 @@ public class GroupingEngine
           ),
           finalResultSupplier
       );
+      return postProcessingQuery == null ? results : applyPostProcessing(results, postProcessingQuery);
     }
     catch (Throwable e) {
       throw CloseableUtils.closeAndWrapInCatch(e, resultSupplier);

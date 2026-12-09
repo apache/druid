@@ -37,6 +37,7 @@ import org.apache.druid.query.groupby.GroupByQueryResources;
 import org.apache.druid.query.groupby.GroupByStatsProvider;
 import org.apache.druid.query.groupby.ResultRow;
 import org.apache.druid.query.groupby.epinephelinae.RowBasedGrouperHelper.RowBasedKey;
+import org.apache.druid.utils.CloseableUtils;
 
 import javax.annotation.Nullable;
 import java.io.Closeable;
@@ -106,43 +107,50 @@ public class GroupByRowProcessor
         StringUtils.format("druid-groupBy-%s_%s", UUID.randomUUID(), query.getId())
     );
 
-    final LimitedTemporaryStorage temporaryStorage = new LimitedTemporaryStorage(
-        temporaryStorageDirectory,
-        querySpecificConfig.getMaxOnDiskStorage().getBytes(),
-        querySpecificConfig.getMaxSpillFileCount(),
-        perQueryStats
-    );
+    final Grouper<RowBasedKey> grouper;
+    try {
+      final LimitedTemporaryStorage temporaryStorage = new LimitedTemporaryStorage(
+          temporaryStorageDirectory,
+          querySpecificConfig.getMaxOnDiskStorage().getBytes(),
+          querySpecificConfig.getMaxSpillFileCount(),
+          perQueryStats
+      );
 
-    closeOnExit.register(temporaryStorage);
+      closeOnExit.register(temporaryStorage);
 
-    Pair<Grouper<RowBasedKey>, Accumulator<AggregateResult, ResultRow>> pair = RowBasedGrouperHelper.createGrouperAccumulatorPair(
-        query,
-        subquery,
-        querySpecificConfig,
-        processingConfig,
-        new Supplier<>()
-        {
-          @Override
-          public ByteBuffer get()
+      Pair<Grouper<RowBasedKey>, Accumulator<AggregateResult, ResultRow>> pair = RowBasedGrouperHelper.createGrouperAccumulatorPair(
+          query,
+          subquery,
+          querySpecificConfig,
+          processingConfig,
+          new Supplier<>()
           {
-            final ResourceHolder<ByteBuffer> mergeBufferHolder = resource.getToolchestMergeBuffer();
-            closeOnExit.register(mergeBufferHolder);
-            return mergeBufferHolder.get();
-          }
-        },
-        temporaryStorage,
-        spillMapper,
-        mergeBufferSize,
-        perQueryStats
-    );
-    final Grouper<RowBasedKey> grouper = pair.lhs;
-    final Accumulator<AggregateResult, ResultRow> accumulator = pair.rhs;
-    closeOnExit.register(grouper);
+            @Override
+            public ByteBuffer get()
+            {
+              final ResourceHolder<ByteBuffer> mergeBufferHolder = resource.getToolchestMergeBuffer();
+              closeOnExit.register(mergeBufferHolder);
+              return mergeBufferHolder.get();
+            }
+          },
+          temporaryStorage,
+          spillMapper,
+          mergeBufferSize,
+          perQueryStats
+      );
+      grouper = pair.lhs;
+      final Accumulator<AggregateResult, ResultRow> accumulator = pair.rhs;
+      closeOnExit.register(grouper);
 
-    final AggregateResult retVal = rows.accumulate(AggregateResult.ok(), accumulator);
+      final AggregateResult retVal = rows.accumulate(AggregateResult.ok(), accumulator);
 
-    if (!retVal.isOk()) {
-      throw new ResourceLimitExceededException(retVal.getReason());
+      if (!retVal.isOk()) {
+        throw new ResourceLimitExceededException(retVal.getReason());
+      }
+    }
+    catch (Throwable t) {
+      // the merge buffer only goes back to the pool once its holder is closed, so it must not leak on failure
+      throw CloseableUtils.closeAndWrapInCatch(t, closeOnExit);
     }
 
     return new ResultSupplier()

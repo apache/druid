@@ -218,10 +218,13 @@ public class GroupByQueryQueryToolChest extends QueryToolChest<ResultRow, GroupB
 
       // Clean up the resources reserved during the execution of the query
       closer.register(() -> groupByResourcesReservationPool.clean(queryResourceId));
-      closer.register(() -> groupByStatsProvider.closeQuery(query.context().getQueryResourceId()));
+      // tasks of a cancelled query may still record statistics after close, so fold them in only once they are done
+      closer.register(
+          () -> resource.runWhenReleased(() -> groupByStatsProvider.closeQuery(query.context().getQueryResourceId()))
+      );
       return Sequences.withBaggage(mergedSequence, closer);
     }
-    catch (Exception e) {
+    catch (Throwable e) {
       // Error creating the Sequence; release resources.
       resource.close();
       throw e;
@@ -275,7 +278,8 @@ public class GroupByQueryQueryToolChest extends QueryToolChest<ResultRow, GroupB
         QueryContextParameters.SORT_BY_DIMS_FIRST.set(subqueryContext, false);
         subquery = (GroupByQuery) ((QueryDataSource) dataSource).getQuery().withOverriddenContext(subqueryContext);
 
-        closer.register(() -> groupByStatsProvider.closeQuery(subquery.context().getQueryResourceId()));
+        final QueryResourceId subqueryResourceId = subquery.context().getQueryResourceId();
+        closer.register(() -> resource.runWhenReleased(() -> groupByStatsProvider.closeQuery(subqueryResourceId)));
       }
       catch (ClassCastException e) {
         throw new UnsupportedOperationException("Subqueries must be of type 'group by'");
@@ -306,15 +310,13 @@ public class GroupByQueryQueryToolChest extends QueryToolChest<ResultRow, GroupB
             perQueryStats
         );
       } else {
-        return groupingEngine.applyPostProcessing(
-            groupingEngine.processSubqueryResult(
-                subquery,
-                query,
-                resource,
-                finalizingResults,
-                false,
-                perQueryStats
-            ),
+        return groupingEngine.processSubqueryResult(
+            subquery,
+            query,
+            resource,
+            finalizingResults,
+            false,
+            perQueryStats,
             query
         );
       }
@@ -344,15 +346,13 @@ public class GroupByQueryQueryToolChest extends QueryToolChest<ResultRow, GroupB
     Sequence<ResultRow> pushDownQueryResults = groupingEngine.mergeResults(runner, query, context);
     final Sequence<ResultRow> finalizedResults = finalizeSubqueryResults(pushDownQueryResults, query);
     GroupByQuery rewrittenQuery = rewriteNestedQueryForPushDown(query);
-    return groupingEngine.applyPostProcessing(
-        groupingEngine.processSubqueryResult(
-            query,
-            rewrittenQuery,
-            resource,
-            finalizedResults,
-            true,
-            perQueryStats
-        ),
+    return groupingEngine.processSubqueryResult(
+        query,
+        rewrittenQuery,
+        resource,
+        finalizedResults,
+        true,
+        perQueryStats,
         query
     );
   }

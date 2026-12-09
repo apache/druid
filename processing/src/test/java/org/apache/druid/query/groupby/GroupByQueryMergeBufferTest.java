@@ -27,6 +27,7 @@ import com.google.common.collect.Lists;
 import org.apache.druid.collections.CloseableDefaultBlockingPool;
 import org.apache.druid.collections.CloseableStupidPool;
 import org.apache.druid.collections.ReferenceCountingResourceHolder;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.DruidProcessingConfig;
@@ -37,6 +38,7 @@ import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.groupby.having.HavingSpec;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.AfterAll;
@@ -235,6 +237,59 @@ public class GroupByQueryMergeBufferTest extends InitializedNullHandlingTest
     GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query);
 
     Assertions.assertEquals(2, MERGE_BUFFER_POOL.getMinRemainBufferNum());
+    Assertions.assertEquals(4, MERGE_BUFFER_POOL.getPoolSize());
+  }
+
+  @Test
+  public void testNestedGroupByPostProcessingFailureReleasesMergeBuffers()
+  {
+    // fails while the outer query's post-processing is being set up, before anything reads the subquery results
+    final HavingSpec failingHavingSpec = new HavingSpec()
+    {
+      @Override
+      public void setQuery(GroupByQuery query)
+      {
+        throw new ISE("simulated post-processing failure");
+      }
+
+      @Override
+      public boolean eval(ResultRow row)
+      {
+        return true;
+      }
+
+      @Override
+      public byte[] getCacheKey()
+      {
+        return new byte[0];
+      }
+    };
+    final GroupByQuery query = GroupByQuery
+        .builder()
+        .setDataSource(
+            new QueryDataSource(
+                GroupByQuery.builder()
+                            .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+                            .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
+                            .setGranularity(Granularities.ALL)
+                            .setDimensions(new DefaultDimensionSpec("quality", "alias"))
+                            .setAggregatorSpecs(Collections.singletonList(QueryRunnerTestHelper.ROWS_COUNT))
+                            .build()
+            )
+        )
+        .setGranularity(Granularities.ALL)
+        .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
+        .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
+        .setHavingSpec(failingHavingSpec)
+        .setContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, TIMEOUT))
+        .build();
+
+    Assertions.assertThrows(
+        RuntimeException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, runner, query)
+    );
+
+    // the merge buffer taken for the subquery results must not stay out of the pool
     Assertions.assertEquals(4, MERGE_BUFFER_POOL.getPoolSize());
   }
 

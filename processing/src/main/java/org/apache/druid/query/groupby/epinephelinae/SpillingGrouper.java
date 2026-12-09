@@ -41,6 +41,7 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.groupby.GroupByStatsProvider;
 import org.apache.druid.query.groupby.orderby.DefaultLimitSpec;
 import org.apache.druid.segment.ColumnSelectorFactory;
+import org.apache.druid.utils.CloseableUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -354,11 +355,17 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
     iterators.add(grouper.iterator(sorted));
 
     final Closer closer = Closer.create();
-    for (final File file : files) {
-      final MappingIterator<Entry<KeyType>> fileIterator = read(file, keySerde.keyClazz());
+    try {
+      for (final File file : files) {
+        final MappingIterator<Entry<KeyType>> fileIterator = read(file, keySerde.keyClazz());
 
-      iterators.add(deserializeIterator(fileIterator));
-      closer.register(fileIterator);
+        iterators.add(deserializeIterator(fileIterator));
+        closer.register(fileIterator);
+      }
+    }
+    catch (Throwable t) {
+      // the caller never gets the iterator, so the spill files opened before the failure are closed here
+      throw CloseableUtils.closeAndWrapInCatch(t, closer);
     }
 
     final Iterator<Entry<KeyType>> baseIterator;
@@ -504,14 +511,22 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
 
   private MappingIterator<Entry<KeyType>> read(final File file, final Class<KeyType> keyClazz)
   {
+    final InputStream in;
     try {
-      return spillMapper.readValues(
-          spillMapper.getFactory().createParser(new LZ4BlockInputStream(new FileInputStream(file))),
-          spillMapper.getTypeFactory().constructParametricType(ReusableEntry.class, keyClazz)
-      );
+      in = new LZ4BlockInputStream(new FileInputStream(file));
     }
     catch (IOException e) {
       throw new RuntimeException(e);
+    }
+    try {
+      return spillMapper.readValues(
+          spillMapper.getFactory().createParser(in),
+          spillMapper.getTypeFactory().constructParametricType(ReusableEntry.class, keyClazz)
+      );
+    }
+    catch (Throwable t) {
+      // the stream is closed by the returned iterator, so a failure to create it must close the stream here
+      throw CloseableUtils.closeAndWrapInCatch(t, in);
     }
   }
 
