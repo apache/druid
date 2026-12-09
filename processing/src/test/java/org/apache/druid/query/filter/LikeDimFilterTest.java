@@ -327,7 +327,7 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
   @Test
   public void testPatternEndAnchorDoesNotMatchTrailingLineTerminator()
   {
-    for (final String terminator : Arrays.asList("\n", "\r", "\r\n", "\u0085", " ", " ")) {
+    for (final String terminator : Arrays.asList("\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029")) {
       final DruidPredicateMatch oneCharacter = DruidPredicateMatch.of(terminator.length() == 1);
       assertMatch("abc", "abc" + terminator, DruidPredicateMatch.FALSE);
       assertMatch("%abc", "xabc" + terminator, DruidPredicateMatch.FALSE);
