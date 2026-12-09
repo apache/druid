@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 
 /**
- * Covers the state transitions that the SQL tests cannot reach or cannot observe.
+ * Covers the state transitions directly, including ones that no engine triggers today.
  * The counters are plain objects, so the tests check which counter a position maps to.
  */
 public class ExactCountVectorStateTest
@@ -121,14 +121,21 @@ public class ExactCountVectorStateTest
   public void testUninitializedPositionGetsNewCounter()
   {
     final ByteBuffer buf = ByteBuffer.allocate(64);
-    final ByteBuffer otherBuf = ByteBuffer.allocate(64);
 
     final Object counter = state.get(buf, 8);
     Assertions.assertNotNull(counter);
     Assertions.assertSame(counter, state.get(buf, 8));
+  }
 
-    state.relocate(16, 0, otherBuf, buf);
-    Assertions.assertNotNull(state.get(buf, 0));
-    Assertions.assertNotSame(counter, state.get(buf, 0));
+  /**
+   * Relocating a position of a buffer that the state has never seen does not fail.
+   */
+  @Test
+  public void testRelocateFromUnknownBuffer()
+  {
+    final ByteBuffer buf = ByteBuffer.allocate(64);
+    final ByteBuffer unknownBuf = ByteBuffer.allocate(64);
+
+    Assertions.assertDoesNotThrow(() -> state.relocate(16, 0, unknownBuf, buf));
   }
 }

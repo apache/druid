@@ -109,4 +109,21 @@ public class Bitmap32ExactCountVectorAggregatorTest
 
     Assertions.assertEquals(3, ((Bitmap32) aggregator.get(buf, 0)).getCardinality());
   }
+
+  @Test
+  public void testMergeRowsAndPositionsWithOffset()
+  {
+    final Bitmap32ExactCountMergeVectorAggregator aggregator = new Bitmap32ExactCountMergeVectorAggregator(
+        objectSelector(new Object[]{counterOf(1), counterOf(2), null, counterOf(5, 6, 7)})
+    );
+    final ByteBuffer buf = ByteBuffer.allocate(64);
+    aggregator.init(buf, 8);
+    aggregator.init(buf, 24);
+
+    // rows 3, 2 (null), 0 land in positions 8 + 0, 8 + 0, 8 + 16
+    aggregator.aggregate(buf, 3, new int[]{0, 0, 16}, new int[]{3, 2, 0}, 8);
+
+    Assertions.assertEquals(3, ((Bitmap32) aggregator.get(buf, 8)).getCardinality());
+    Assertions.assertEquals(1, ((Bitmap32) aggregator.get(buf, 24)).getCardinality());
+  }
 }

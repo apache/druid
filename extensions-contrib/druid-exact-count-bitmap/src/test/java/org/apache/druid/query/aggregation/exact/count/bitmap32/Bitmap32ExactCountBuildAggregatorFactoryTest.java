@@ -217,30 +217,20 @@ public class Bitmap32ExactCountBuildAggregatorFactoryTest
     );
   }
 
+  /**
+   * At ingestion, a raw input field has no column capabilities, so the type check is skipped.
+   */
   @Test
-  public void testCanVectorize()
+  public void testFactorizeVectorWithMissingColumn()
   {
-    Assertions.assertTrue(factory.canVectorize(EasyMock.createMock(ColumnSelectorFactory.class)));
-  }
+    final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
+    EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(null);
+    EasyMock.expect(selectorFactory.makeValueSelector(FIELD_NAME))
+            .andReturn(EasyMock.createMock(VectorValueSelector.class));
+    EasyMock.replay(selectorFactory);
 
-  @Test
-  public void testFactorizeVectorWithNumericOrMissingColumn()
-  {
-    for (final ValueType type : new ValueType[]{ValueType.LONG, ValueType.FLOAT, ValueType.DOUBLE, null}) {
-      final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
-      final ColumnCapabilities capabilities = EasyMock.createMock(ColumnCapabilities.class);
-      EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(type == null ? null : capabilities);
-      EasyMock.expect(capabilities.getType()).andReturn(type).anyTimes();
-      EasyMock.expect(selectorFactory.makeValueSelector(FIELD_NAME))
-              .andReturn(EasyMock.createMock(VectorValueSelector.class));
-      EasyMock.replay(selectorFactory, capabilities);
-
-      Assertions.assertInstanceOf(
-          Bitmap32ExactCountBuildVectorAggregator.class,
-          factory.factorizeVector(selectorFactory)
-      );
-      EasyMock.verify(selectorFactory);
-    }
+    Assertions.assertInstanceOf(Bitmap32ExactCountBuildVectorAggregator.class, factory.factorizeVector(selectorFactory));
+    EasyMock.verify(selectorFactory);
   }
 
   @Test

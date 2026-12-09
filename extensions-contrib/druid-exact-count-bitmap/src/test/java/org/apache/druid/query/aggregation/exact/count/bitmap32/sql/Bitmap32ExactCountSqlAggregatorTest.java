@@ -386,53 +386,48 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
    * The tests below cover vectorized paths that the tests above do not reach.
    * Each runs in every vectorize mode, and with vectorize=force it fails if the query does not vectorize.
    * The numfoo rows have l1 = 7, 325323, 0, null, null, null and dim1 = "", "10.1", "2", "1", "def", "abc".
+   * The tests use a vector size of 2, so the rows are read as the vectors [r0, r1], [r2, r3] and [r4, r5].
+   * <p>
+   * In the first test the [r2, r3] vector spans both years, so the 2001 bucket starts in the middle of a vector.
+   * Timeseries also initializes position 0 again for every bucket.
    */
   @Test
-  public void testExactCountBuildOnTimeseries()
-  {
-    testBuilder()
-        .sql("SELECT BITMAP32_EXACT_COUNT(l1) FROM " + DATA_SOURCE)
-        .expectedResults(ImmutableList.of(new Object[]{3L}))
-        .run();
-  }
-
-  /**
-   * Grouping on one dictionary encoded string uses the array based grouper, not the hash based one.
-   */
-  @Test
-  public void testExactCountGroupByStringDimension()
+  public void testExactCountOnTimeseriesWithMultipleBuckets()
   {
     testBuilder()
         .sql(
-            "SELECT dim1, BITMAP32_EXACT_COUNT(l1), BITMAP32_EXACT_COUNT(unique_m1_values) FROM " + DATA_SOURCE + " "
-            + "GROUP BY dim1 "
-            + "ORDER BY dim1"
+            "SELECT FLOOR(__time TO YEAR), BITMAP32_EXACT_COUNT(l1), BITMAP32_EXACT_COUNT(unique_m1_values) "
+            + "FROM " + DATA_SOURCE + " "
+            + "GROUP BY 1"
         )
+        // 2000: l1 = 7, 325323, 0 and m1 = 1, 2, 3; 2001: l1 is null and m1 = 4, 5, 6
         .expectedResults(
             ImmutableList.of(
-                new Object[]{"", 1L, 1L},
-                new Object[]{"1", 0L, 1L},
-                new Object[]{"10.1", 1L, 1L},
-                new Object[]{"2", 1L, 1L},
-                new Object[]{"abc", 0L, 1L},
-                new Object[]{"def", 0L, 1L}
+                new Object[]{946684800000L, 3L, 3L},
+                new Object[]{978307200000L, 0L, 3L}
             )
         )
         .run();
   }
 
+  /**
+   * A filtered aggregator passes the matching rows of a vector to the aggregator.
+   * Only r3 has dim1 = '1', and its l1 is null, so the build count is 0.
+   * Reading the row at the index of the match instead, r2 with l1 = 0, would count 1.
+   * The two aggregators have different filters, so the filters are not moved to the query.
+   */
   @Test
   public void testExactCountWithFilter()
   {
     testBuilder()
         .sql(
             "SELECT "
-            + "BITMAP32_EXACT_COUNT(l1) FILTER (WHERE dim1 <> ''), "
+            + "BITMAP32_EXACT_COUNT(l1) FILTER (WHERE dim1 = '1'), "
             + "BITMAP32_EXACT_COUNT(unique_m1_values) FILTER (WHERE l1 IS NOT NULL) "
             + "FROM " + DATA_SOURCE
         )
-        // l1 of rows with a non empty dim1: 325323, 0; m1 of rows with a non null l1: 1, 2, 3
-        .expectedResults(ImmutableList.of(new Object[]{2L, 3L}))
+        // m1 of rows with a non null l1: 1, 2, 3
+        .expectedResults(ImmutableList.of(new Object[]{0L, 3L}))
         .run();
   }
 
