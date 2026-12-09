@@ -21,3 +21,6 @@ set -x
 OPTS+=" -P skip-static-checks -Dweb.console.skip=true -Dtest=StringUtilsTest -Dsurefire.failIfNoSpecifiedTests=false"
 
 ./mvnw -B $OPTS install "$@"
+
+# Plugins that no lifecycle phase loads, such as rewrite, are resolved here so that the saved cache holds them.
+./mvnw -B $OPTS dependency:resolve-plugins

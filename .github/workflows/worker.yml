@@ -99,7 +99,8 @@ jobs:
         with:
           # must equal setup-java's path string, which is part of the cache version
           path: /home/runner/.m2/repository
-          key: ${{ steps.java.outputs.cache-primary-key }}
+          # no cache has this key: setup-java already missed its own key, so only restore-keys can match
+          key: m2-nearest-restore-only
           restore-keys: setup-java-${{ runner.os }}-
 
       - name: 📸 .m2 snapshot
