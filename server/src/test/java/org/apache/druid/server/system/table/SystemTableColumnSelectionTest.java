@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Set;
 
-public class SystemTableColumnsTest
+public class SystemTableColumnSelectionTest
 {
   private static final RowSignature SIGNATURE = RowSignature.builder()
                                                             .add("datasource", ColumnType.STRING)
@@ -42,8 +42,8 @@ public class SystemTableColumnsTest
   @Test
   public void testReadsQueriedAndAuthorizationColumns()
   {
-    final SystemTableColumns columns =
-        SystemTableColumns.of(SIGNATURE, Set.of("size", "v0", "__time"), Set.of("datasource"));
+    final SystemTableColumnSelection columns =
+        SystemTableColumnSelection.of(SIGNATURE, Set.of("size", "v0", "__time"), Set.of("datasource"));
 
     Assertions.assertTrue(columns.isRead(0));
     Assertions.assertFalse(columns.isRead(1));
@@ -59,9 +59,9 @@ public class SystemTableColumnsTest
   @Test
   public void testReadsEveryColumn()
   {
-    final SystemTableColumns columns = SystemTableColumns.of(SIGNATURE, null, Set.of());
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(SIGNATURE, null, Set.of());
 
-    Assertions.assertEquals(SystemTableColumns.all(SIGNATURE), columns);
+    Assertions.assertEquals(SystemTableColumnSelection.all(SIGNATURE), columns);
     Assertions.assertTrue(columns.isRead("task_id"));
   }
 
@@ -73,7 +73,7 @@ public class SystemTableColumnsTest
   {
     final DruidException e = Assertions.assertThrows(
         DruidException.class,
-        () -> SystemTableColumns.of(SIGNATURE, Set.of("size"), Set.of("dataSource"))
+        () -> SystemTableColumnSelection.of(SIGNATURE, Set.of("size"), Set.of("dataSource"))
     );
     Assertions.assertEquals("Authorization column[dataSource] is not a column of the table", e.getMessage());
   }

@@ -30,6 +30,7 @@ import org.apache.druid.query.filter.Filter;
 import org.apache.druid.segment.Cursor;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.Cursors;
 import org.apache.druid.segment.ResidentCursorFactory;
 import org.apache.druid.segment.RowAdapter;
 import org.apache.druid.segment.RowBasedCursorFactory;
@@ -49,7 +50,6 @@ import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Supplier;
 
 /**
  * Reads the rows of a system table from its {@link SystemTableDataProvider}.
@@ -64,7 +64,12 @@ import java.util.function.Supplier;
  */
 public class SystemTableCursorFactory implements ResidentCursorFactory
 {
-  private final SystemTableDataProvider provider;
+  /**
+   * The number of rows that a row group holds at most when the rows are read one at a time.
+   */
+  static final int ROW_GROUP_SIZE = 512;
+
+  private final SystemTableDataProvider dataProvider;
   private final RowSignature rowSignature;
   private final Set<String> authorizationColumns;
   private final SystemTableAccess access;
@@ -75,13 +80,13 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
    * @param authorizationColumns columns that the access reads, which are read whatever columns the query reads
    */
   public SystemTableCursorFactory(
-      final SystemTableDataProvider provider,
+      final SystemTableDataProvider dataProvider,
       final RowSignature rowSignature,
       final Set<String> authorizationColumns,
       final SystemTableAccess access
   )
   {
-    this.provider = provider;
+    this.dataProvider = dataProvider;
     this.rowSignature = rowSignature;
     this.authorizationColumns = authorizationColumns;
     this.access = access;
@@ -89,6 +94,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       final int columnNumber = rowSignature.indexOf(columnName);
       return columnNumber >= 0 ? row -> row[columnNumber] : row -> null;
     };
+
     // Row-based cursors report the same capabilities whatever their rows.
     this.capabilitiesCursorFactory = new RowBasedCursorFactory<>(Sequences.empty(), rowAdapter, rowSignature);
   }
@@ -96,21 +102,25 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   @Override
   public CursorHolder makeCursorHolder(final CursorBuildSpec spec)
   {
-    final Iterable<Object[]> providerRows = provider.getRows(
-        getPushdownFilters(spec),
-        SystemTableColumns.of(rowSignature, spec.getPhysicalColumns(), authorizationColumns)
-    );
-    final Supplier<Sequence<Object[]>> rows = () -> makeAuthorizedRowSequence(providerRows, access);
-    // Row-based cursor holders read their rows only once a cursor is made, so this reads nothing yet.
-    final CursorHolder rowCursorHolder =
-        new RowBasedCursorFactory<>(rows.get(), rowAdapter, rowSignature).makeCursorHolder(spec);
+    final List<Filter> pushdownFilters = getPushdownFilters(spec);
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(rowSignature,
+                                                                             spec.getPhysicalColumns(),
+                                                                             authorizationColumns);
     final Closer closer = Closer.create();
-    closer.register(rowCursorHolder);
+    // Each kind of cursor asks the provider for its own row groups, only once the cursor is made.
     return new CursorHolder()
     {
       @Override
       public Cursor asCursor()
       {
+        final Iterable<Object[]> rows = SystemTableRowGroup.toRows(
+            dataProvider.getRowGroups(pushdownFilters, columns, ROW_GROUP_SIZE),
+            columns
+        );
+        final CursorHolder rowCursorHolder = closer.register(
+            new RowBasedCursorFactory<>(makeAuthorizedRowSequence(rows, access), rowAdapter, rowSignature)
+                .makeCursorHolder(spec)
+        );
         return rowCursorHolder.asCursor();
       }
 
@@ -126,14 +136,24 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
         if (!canVectorize()) {
           throw DruidException.defensive("This query on a system table can't be vectorized");
         }
-        return closer.register(new SystemTableVectorCursor(rows, rowSignature, spec));
+        final int vectorSize = spec.getQueryContext().getVectorSize();
+        return closer.register(
+            new SystemTableVectorCursor(
+                () -> dataProvider.getRowGroups(pushdownFilters, columns, vectorSize).iterator(),
+                access,
+                authorizationColumns,
+                columns,
+                spec
+            )
+        );
       }
 
       @Nullable
       @Override
       public List<OrderBy> getOrdering()
       {
-        return rowCursorHolder.getOrdering();
+        // The same ordering as the row-based cursor holder that asCursor makes reports, whichever cursor is made.
+        return Cursors.preferDescendingTimeOrdering(spec) ? Cursors.descendingTimeOrder() : Cursors.ascendingTimeOrder();
       }
 
       @Override
@@ -151,7 +171,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   static Sequence<Object[]> makeAuthorizedRowSequence(final Iterable<Object[]> rows, final SystemTableAccess access)
   {
     final Sequence<Object[]> rowSequence = new BaseSequence<>(
-        new BaseSequence.IteratorMaker<Object[], Iterator<Object[]>>()
+        new BaseSequence.IteratorMaker<>()
         {
           @Override
           public Iterator<Object[]> make()
@@ -202,7 +222,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
    */
   private List<Filter> getPushdownFilters(final CursorBuildSpec spec)
   {
-    return getPushdownFilters(provider, spec.getFilter(), spec.getVirtualColumns());
+    return getPushdownFilters(dataProvider, spec.getFilter(), spec.getVirtualColumns());
   }
 
   /**

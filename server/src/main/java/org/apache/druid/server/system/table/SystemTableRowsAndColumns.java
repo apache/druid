@@ -198,13 +198,20 @@ public class SystemTableRowsAndColumns implements RowsAndColumns, CloseableShape
       // No row is read instead, so the provider has no rows to close.
       return new ArrayListRowsAndColumns<>(new ArrayList<>(), cursorFactory.getRowAdapter(), rowSignature);
     }
+
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(rowSignature, readColumns, authorizationColumns);
     Sequence<Object[]> tableRows = SystemTableCursorFactory.makeAuthorizedRowSequence(
-        provider.getRows(
-            SystemTableCursorFactory.getPushdownFilters(provider, filter, VirtualColumns.EMPTY),
-            SystemTableColumns.of(rowSignature, readColumns, authorizationColumns)
+        SystemTableRowGroup.toRows(
+            provider.getRowGroups(
+                SystemTableCursorFactory.getPushdownFilters(provider, filter, VirtualColumns.EMPTY),
+                columns,
+                SystemTableCursorFactory.ROW_GROUP_SIZE
+            ),
+            columns
         ),
         access
     );
+
     if (filter != null) {
       final AtomicReference<Object[]> currentRow = new AtomicReference<>();
       final ValueMatcher matcher = filter.makeMatcher(
@@ -215,12 +222,15 @@ public class SystemTableRowsAndColumns implements RowsAndColumns, CloseableShape
         return matcher.matches(false);
       });
     }
+
     if (offsetLimit.getOffset() > 0) {
       tableRows = tableRows.skip(offsetLimit.getOffset());
     }
+
     if (offsetLimit.hasLimit()) {
       tableRows = tableRows.limit(offsetLimit.getLimit());
     }
+
     final ArrayList<Object[]> rows = tableRows.accumulate(new ArrayList<>(), Accumulators.list());
     return new ArrayListRowsAndColumns<>(rows, cursorFactory.getRowAdapter(), rowSignature);
   }
@@ -237,6 +247,7 @@ public class SystemTableRowsAndColumns implements RowsAndColumns, CloseableShape
       if (spec.getPhysicalColumns() != null) {
         return cursorFactory.makeCursorHolder(spec);
       }
+
       return cursorFactory.makeCursorHolder(CursorBuildSpec.builder(spec).setPhysicalColumns(readColumns).build());
     }
 

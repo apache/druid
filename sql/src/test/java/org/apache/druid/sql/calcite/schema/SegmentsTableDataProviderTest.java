@@ -24,11 +24,14 @@ import com.google.inject.Provider;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.segment.filter.SelectorFilter;
 import org.apache.druid.segment.metadata.AvailableSegmentMetadata;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
-import org.apache.druid.server.system.table.SystemTableColumns;
+import org.apache.druid.server.system.table.SystemTableColumnSelection;
+import org.apache.druid.server.system.table.SystemTableRowGroup;
+import org.apache.druid.timeline.CompactionState;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.SegmentStatusInCluster;
@@ -46,8 +49,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SegmentsTableDataProviderTest
 {
-  private static final SystemTableColumns ALL_COLUMNS =
-      SystemTableColumns.all(SegmentsTableDescriptor.ROW_SIGNATURE);
+  private static final SystemTableColumnSelection ALL_COLUMNS =
+      SystemTableColumnSelection.all(SegmentsTableDescriptor.ROW_SIGNATURE);
 
   /**
    * A datasource filter reaches both views, the Coordinator segments are fetched only when the rows are read, and
@@ -69,7 +72,7 @@ public class SegmentsTableDataProviderTest
         new DefaultObjectMapper()
     );
     final List<Filter> filters = List.of(new SelectorFilter("datasource", "foo"));
-    final Iterable<Object[]> rows = provider.getRows(filters, ALL_COLUMNS);
+    final Iterable<Object[]> rows = rows(provider, filters, ALL_COLUMNS);
     Mockito.verify(metadataView, Mockito.never()).getSegments(ArgumentMatchers.any());
 
     Assertions.assertTrue(toRows(rows).isEmpty());
@@ -95,7 +98,7 @@ public class SegmentsTableDataProviderTest
 
     final List<Filter> filters =
         List.of(new SelectorFilter("datasource", "foo"), new SelectorFilter("datasource", "bar"));
-    Assertions.assertTrue(toRows(provider.getRows(filters, ALL_COLUMNS)).isEmpty());
+    Assertions.assertTrue(toRows(rows(provider, filters, ALL_COLUMNS)).isEmpty());
     Mockito.verifyNoInteractions(metadataCache, metadataView);
   }
 
@@ -124,11 +127,11 @@ public class SegmentsTableDataProviderTest
     );
     Mockito.when(metadataCache.getTotalSegments()).thenReturn(1);
 
-    final Iterable<Object[]> rows = new SegmentsTableDataProvider(
-        () -> metadataCache,
-        metadataView,
-        new DefaultObjectMapper()
-    ).getRows(Collections.emptyList(), ALL_COLUMNS);
+    final Iterable<Object[]> rows = rows(
+        new SegmentsTableDataProvider(() -> metadataCache, metadataView, new DefaultObjectMapper()),
+        Collections.emptyList(),
+        ALL_COLUMNS
+    );
     final int isPublished = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_published");
 
     final List<Object[]> firstPass = toRows(rows);
@@ -187,7 +190,7 @@ public class SegmentsTableDataProviderTest
       for (final Map.Entry<String, String> filter : filters.entrySet()) {
         final String message = filter.getKey() + (published ? " of published segments" : " of available segments");
         final List<Object[]> rows = toRows(
-            provider.getRows(List.of(new SelectorFilter(filter.getKey(), filter.getValue())), ALL_COLUMNS)
+            rows(provider, List.of(new SelectorFilter(filter.getKey(), filter.getValue())), ALL_COLUMNS)
         );
         Assertions.assertEquals(1, rows.size(), message);
         Assertions.assertEquals(matchingSegment.getId().toString(), rows.get(0)[0], message);
@@ -238,15 +241,15 @@ public class SegmentsTableDataProviderTest
     final ObjectMapper mapper = Mockito.mock(ObjectMapper.class);
 
     final List<Object[]> rows = toRows(
-        new SegmentsTableDataProvider(() -> metadataCache, metadataView, mapper)
-            .getRows(
-                Collections.emptyList(),
-                SystemTableColumns.of(
-                    SegmentsTableDescriptor.ROW_SIGNATURE,
-                    Set.of("segment_id"),
-                    new SegmentsTableDescriptor().getAuthorizationColumns()
-                )
+        rows(
+            new SegmentsTableDataProvider(() -> metadataCache, metadataView, mapper),
+            Collections.emptyList(),
+            SystemTableColumnSelection.of(
+                SegmentsTableDescriptor.ROW_SIGNATURE,
+                Set.of("segment_id"),
+                new SegmentsTableDescriptor().getAuthorizationColumns()
             )
+        )
     );
 
     final Object[] expectedRow = new Object[SegmentsTableDescriptor.ROW_SIGNATURE.size()];
@@ -255,6 +258,95 @@ public class SegmentsTableDataProviderTest
     Assertions.assertEquals(1, rows.size());
     Assertions.assertArrayEquals(expectedRow, rows.get(0));
     Mockito.verify(mapper, Mockito.never()).writeValueAsString(Mockito.any());
+  }
+
+  /**
+   * Row groups hold the same values as the Bindable implementation's rows, for every column and for a subset of
+   * columns, however many rows a group holds.
+   * A row group is refilled from group to group, so a column that one row sets and a later row leaves null, such as
+   * {@code last_compaction_state}, must be cleared.
+   */
+  @Test
+  public void testRowGroupsHoldTheSameValuesAsBindableRows() throws Exception
+  {
+    final DataSegment publishedSegment = DataSegment.builder(
+        SegmentId.of("foo", Intervals.of("2000/2001"), "v1", null)
+    ).dimensions(List.of("dim1")).lastCompactionState(
+        new CompactionState(null, null, null, null, null, null, null, null, null)
+    ).build();
+    final DataSegment publishedAndAvailableSegment = DataSegment.builder(
+        SegmentId.of("foo", Intervals.of("2001/2002"), "v1", null)
+    ).build();
+    final DataSegment realtimeSegment = DataSegment.builder(
+        SegmentId.of("bar", Intervals.of("2002/2003"), "v2", null)
+    ).binaryVersion(9).build();
+    final BrokerSegmentMetadataCache metadataCache = Mockito.mock(BrokerSegmentMetadataCache.class);
+    final MetadataSegmentView metadataView = Mockito.mock(MetadataSegmentView.class);
+    Mockito.when(metadataView.getSegments((Set<String>) null)).thenAnswer(
+        ignored -> CloseableIterators.withEmptyBaggage(
+            List.of(
+                new SegmentStatusInCluster(publishedSegment, false, 2, null, false, true),
+                new SegmentStatusInCluster(publishedAndAvailableSegment, true, null, 5L, false, true)
+            ).iterator()
+        )
+    );
+    final AvailableSegmentMetadata publishedAndAvailable =
+        AvailableSegmentMetadata.builder(publishedAndAvailableSegment, 0, Set.of(), null, 7).build();
+    Mockito.when(metadataCache.getAvailableSegmentMetadata("foo", publishedAndAvailableSegment.getId()))
+           .thenReturn(publishedAndAvailable);
+    Mockito.when(metadataCache.iterateSegmentMetadata(null)).thenAnswer(
+        ignored -> List.of(
+            publishedAndAvailable,
+            AvailableSegmentMetadata.builder(realtimeSegment, 1, Set.of(), null, 3).build()
+        ).iterator()
+    );
+    Mockito.when(metadataCache.getTotalSegments()).thenReturn(3);
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    final SegmentsTableDataProvider provider = new SegmentsTableDataProvider(() -> metadataCache, metadataView, mapper);
+
+    final List<SystemTableColumnSelection> columnSelections = List.of(
+        ALL_COLUMNS,
+        SystemTableColumnSelection.of(
+            SegmentsTableDescriptor.ROW_SIGNATURE,
+            Set.of("segment_id", "num_rows", "last_compaction_state", "binary_version"),
+            new SegmentsTableDescriptor().getAuthorizationColumns()
+        )
+    );
+    final List<Object[]> bindableRows = new ArrayList<>();
+    try (Closer closer = Closer.create()) {
+      SegmentsTableDataProvider.getRawRows(metadataCache, metadataView, null, closer)
+                               .forEach(row -> bindableRows.add(SegmentsTableDataProvider.projectRow(row, null, mapper)));
+    }
+    Assertions.assertEquals(3, bindableRows.size());
+
+    for (final SystemTableColumnSelection columns : columnSelections) {
+      final List<Object[]> expectedRows = new ArrayList<>();
+      for (final Object[] bindableRow : bindableRows) {
+        final Object[] expectedRow = new Object[bindableRow.length];
+        for (int column = 0; column < expectedRow.length; column++) {
+          expectedRow[column] = columns.isRead(column) ? bindableRow[column] : null;
+        }
+        expectedRows.add(expectedRow);
+      }
+      for (final int maxRows : new int[]{1, 2, 10}) {
+        final List<Object[]> rows = toRows(
+            SystemTableRowGroup.toRows(provider.getRowGroups(List.of(), columns, maxRows), columns)
+        );
+        Assertions.assertEquals(expectedRows.size(), rows.size(), columns + " in groups of " + maxRows);
+        for (int i = 0; i < rows.size(); i++) {
+          Assertions.assertArrayEquals(expectedRows.get(i), rows.get(i), columns + " in groups of " + maxRows);
+        }
+      }
+    }
+  }
+
+  private static Iterable<Object[]> rows(
+      final SegmentsTableDataProvider provider,
+      final List<Filter> filters,
+      final SystemTableColumnSelection columns
+  )
+  {
+    return SystemTableRowGroup.toRows(provider.getRowGroups(filters, columns, 2), columns);
   }
 
   private static List<Object[]> toRows(final Iterable<Object[]> rows)

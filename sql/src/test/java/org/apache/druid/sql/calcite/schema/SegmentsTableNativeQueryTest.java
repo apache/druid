@@ -134,10 +134,21 @@ public class SegmentsTableNativeQueryTest
   /**
    * With the metadata cache disabled, the Coordinator response is read while the query runs. A query that stops
    * early, for example because of a LIMIT, must still release the response when its results are closed.
+   * The provider reads rows a group at a time, so the response holds more segments than a row group, which would
+   * otherwise be read to its end, and released, before the query stops.
    */
   @Test
   public void testCoordinatorResponseIsReleasedWhenClosedEarly() throws Exception
   {
+    final List<SegmentStatusInCluster> publishedSegments = new ArrayList<>();
+    for (int year = 2000; year < 4000; year++) {
+      publishedSegments.add(
+          new SegmentStatusInCluster(segment("allowed", year + "/" + (year + 1)), false, 1, 10L, false, true)
+      );
+    }
+    Mockito.when(metadataView.getSegments(ArgumentMatchers.any())).thenAnswer(
+        ignored -> CloseableIterators.wrap(publishedSegments.iterator(), () -> coordinatorResponseClosed.set(true))
+    );
     final ScanQuery query = Druids.ScanQueryBuilder.copy(scanQuery(List.of("datasource"))).batchSize(1).build();
 
     final Yielder<ScanResultValue> yielder = Yielders.each(runScan(query));

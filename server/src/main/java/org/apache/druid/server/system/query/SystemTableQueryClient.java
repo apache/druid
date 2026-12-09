@@ -65,7 +65,7 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.SetAndVerifyContextQueryRunner;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.initialization.ServerConfig;
-import org.apache.druid.server.system.table.SystemTableColumns;
+import org.apache.druid.server.system.table.SystemTableColumnSelection;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.utils.CloseableUtils;
 
@@ -565,8 +565,8 @@ public class SystemTableQueryClient
   {
     final RowSignature signature = descriptor.getRowSignature();
     final Set<String> requiredColumns = dataSource.equals(query.getDataSource()) ? query.getRequiredColumns() : null;
-    final SystemTableColumns columns =
-        SystemTableColumns.of(signature, requiredColumns, descriptor.getAuthorizationColumns());
+    final SystemTableColumnSelection columns =
+        SystemTableColumnSelection.of(signature, requiredColumns, descriptor.getAuthorizationColumns());
     final RowSignature.Builder nodeScanColumns = RowSignature.builder();
     boolean anyColumn = false;
     for (int column = 0; column < signature.size(); column++) {

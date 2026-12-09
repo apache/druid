@@ -21,34 +21,32 @@ package org.apache.druid.sql.calcite.schema;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.common.collect.FluentIterable;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Iterators;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.druid.error.DruidException;
-import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.metadata.AvailableSegmentMetadata;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
-import org.apache.druid.server.system.table.SystemTableColumns;
+import org.apache.druid.server.system.table.SystemTableColumnSelection;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
+import org.apache.druid.server.system.table.SystemTableRowGroup;
 import org.apache.druid.server.system.table.SystemTableStringFilters;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
+import org.apache.druid.timeline.SegmentStatusInCluster;
 import org.apache.druid.utils.CloseableUtils;
 
 import javax.annotation.Nullable;
+import java.io.Closeable;
 import java.io.IOException;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -68,7 +66,32 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   private static final long IS_OVERSHADOWED_FALSE = 0L;
   private static final long IS_OVERSHADOWED_TRUE = 1L;
 
-  private static final int[] PROJECT_ALL = IntStream.range(0, SegmentsTableDescriptor.ROW_SIGNATURE.size()).toArray();
+  private static final int COLUMN_COUNT = SegmentsTableDescriptor.ROW_SIGNATURE.size();
+  private static final int COL_IDX_SEGMENT_ID = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("segment_id");
+  private static final int COL_IDX_DATASOURCE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("datasource");
+  private static final int COL_IDX_START = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("start");
+  private static final int COL_IDX_END = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("end");
+  private static final int COL_IDX_SIZE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("size");
+  private static final int COL_IDX_VERSION = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("version");
+  private static final int COL_IDX_PARTITION_NUM = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("partition_num");
+  private static final int COL_IDX_NUM_REPLICAS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("num_replicas");
+  private static final int COL_IDX_NUM_ROWS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("num_rows");
+  private static final int COL_IDX_IS_ACTIVE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_active");
+  private static final int COL_IDX_IS_PUBLISHED = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_published");
+  private static final int COL_IDX_IS_AVAILABLE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_available");
+  private static final int COL_IDX_IS_REALTIME = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_realtime");
+  private static final int COL_IDX_IS_OVERSHADOWED = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_overshadowed");
+  private static final int COL_IDX_SHARD_SPEC = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("shard_spec");
+  private static final int COL_IDX_DIMENSIONS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("dimensions");
+  private static final int COL_IDX_METRICS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("metrics");
+  private static final int COL_IDX_PROJECTIONS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("projections");
+  private static final int COL_IDX_LAST_COMPACTION_STATE =
+      SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("last_compaction_state");
+  private static final int COL_IDX_REPLICATION_FACTOR =
+      SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("replication_factor");
+  private static final int COL_IDX_BINARY_VERSION = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("binary_version");
+
+  private static final int[] PROJECT_ALL = IntStream.range(0, COLUMN_COUNT).toArray();
   private static final Set<String> JSON_COLUMN_NAMES =
       Set.of("shard_spec", "dimensions", "metrics", "projections", "last_compaction_state");
   /**
@@ -91,9 +114,11 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   /**
    * Columns read from the Broker's segment metadata cache for published segments.
    */
-  private static final Set<String> AVAILABILITY_COLUMNS =
-      Set.of("num_replicas", "is_available", "num_rows", "is_realtime", "is_active");
-  private static final Set<String> PUSHDOWN_COLUMNS = Set.of("datasource", "segment_id", "start", "end", "version");
+  private static final Set<String> AVAILABILITY_COLUMNS = Set.of("num_replicas",
+                                                                 "is_available",
+                                                                 "num_rows",
+                                                                 "is_realtime",
+                                                                 "is_active");
 
   private final Provider<BrokerSegmentMetadataCache> segmentMetadataCacheProvider;
   private final MetadataSegmentView metadataView;
@@ -114,39 +139,40 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   @Override
   public Set<String> getPushdownColumns()
   {
-    return PUSHDOWN_COLUMNS;
+    return Set.of("datasource", "segment_id", "start", "end", "version");
   }
 
   /**
-   * Returns rows that hold only the given columns.
-   * The other columns are null, so the query doesn't pay for serializing JSON columns it doesn't read.
-   * Each pass over the rows fetches the published segments again, and its iterator closes the Coordinator response
-   * when closed.
+   * Returns row groups that hold only the given columns.
+   * The other columns are null, so the query doesn't pay for building or serializing values it doesn't read.
+   * Each pass over the row groups fetches the published segments again, and its iterator closes the Coordinator
+   * response when closed.
    */
   @Override
-  public Iterable<Object[]> getRows(final List<Filter> filters, final SystemTableColumns columns)
+  public Iterable<SystemTableRowGroup> getRowGroups(
+      final List<Filter> filters,
+      final SystemTableColumnSelection columns,
+      final int maxRows
+  )
   {
     final Map<String, Set<String>> stringValues = SystemTableStringFilters.getStringValues(filters);
     if (stringValues.values().stream().anyMatch(Set::isEmpty)) {
       // The filters allow no value of some column, such as datasource = 'a' AND datasource = 'b'.
       return List.of();
     }
-    final boolean readAvailability = AVAILABILITY_COLUMNS.stream().anyMatch(columns::isRead);
-    return () -> {
-      final Closer closer = Closer.create();
-      final Iterator<Object[]> rawRows = Iterators.filter(
-          getRawRowsIterator(
-              segmentMetadataCacheProvider.get(),
-              metadataView,
-              stringValues.get("datasource"),
-              makeSegmentFilter(stringValues),
-              readAvailability,
-              closer
-          ),
-          Objects::nonNull
-      );
-      return CloseableIterators.wrap(Iterators.transform(rawRows, row -> fillRow(row, columns, jsonMapper)), closer);
-    };
+
+    return () -> new RowGroupIterator(
+        new SegmentRows(
+            segmentMetadataCacheProvider.get(),
+            metadataView,
+            stringValues.get("datasource"),
+            makeSegmentFilter(stringValues),
+            AVAILABILITY_COLUMNS.stream().anyMatch(columns::isRead),
+            columns
+        ),
+        new SystemTableRowGroup(columns.getRowSignature(), maxRows),
+        jsonMapper
+    );
   }
 
   /**
@@ -160,13 +186,8 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
       final Closer closer
   )
   {
-    return () -> getRawRowsIterator(
-        segmentMetadataCache,
-        metadataView,
-        dataSourceFilter,
-        segment -> true,
-        true,
-        closer
+    return () -> new RawRowIterator(
+        closer.register(new SegmentRows(segmentMetadataCache, metadataView, dataSourceFilter, _ -> true, true, null))
     );
   }
 
@@ -180,135 +201,6 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   private static long getNumRowsFromMetadata(final AvailableSegmentMetadata metadata)
   {
     return metadata.getNumRows();
-  }
-
-  /**
-   * Returns one pass over the rows. Each pass tracks the published segments it has already returned.
-   */
-  private static Iterator<Object[]> getRawRowsIterator(
-      final BrokerSegmentMetadataCache segmentMetadataCache,
-      final MetadataSegmentView metadataView,
-      @Nullable final Set<String> dataSourceFilter,
-      final Predicate<DataSegment> segmentFilter,
-      final boolean readAvailability,
-      final Closer closer
-  )
-  {
-    // Every published segment is recorded, so that available segments returned below don't repeat them.
-    final Set<SegmentId> segmentsAlreadySeen = dataSourceFilter == null
-                                                ? new ObjectOpenHashSet<>(segmentMetadataCache.getTotalSegments())
-                                                : new ObjectOpenHashSet<>();
-
-    final FluentIterable<Object[]> publishedSegments = FluentIterable
-        .from(() -> closer.register(new CloseWhenExhaustedIterator<>(metadataView.getSegments(dataSourceFilter))))
-        .filter(val -> segmentFilter.test(val.getDataSegment()))
-        .transform(val -> {
-          final DataSegment segment = val.getDataSegment();
-          // Without the availability columns, num_replicas, is_available, num_rows, is_realtime and is_active aren't
-          // read.
-          final AvailableSegmentMetadata availableSegmentMetadata = readAvailability
-                                                                    ? segmentMetadataCache.getAvailableSegmentMetadata(
-                                                                        segment.getDataSource(),
-                                                                        segment.getId()
-                                                                    )
-                                                                    : null;
-          segmentsAlreadySeen.add(segment.getId());
-
-          long numReplicas = 0L;
-          long isAvailable = 0L;
-          if (availableSegmentMetadata != null) {
-            numReplicas = availableSegmentMetadata.getNumReplicas();
-            isAvailable = availableSegmentMetadata.getNumReplicas() > 0 ? IS_AVAILABLE_TRUE : IS_ACTIVE_FALSE;
-          }
-
-          final long numRows;
-          if (segment.getTotalRows() != null) {
-            numRows = segment.getTotalRows().longValue();
-          } else if (val.getNumRows() != null) {
-            numRows = val.getNumRows();
-          } else if (availableSegmentMetadata != null) {
-            numRows = getNumRowsFromMetadata(availableSegmentMetadata);
-          } else {
-            numRows = 0L;
-          }
-
-          // The Coordinator returns the published segments and, if centralized datasource schema is enabled, the
-          // segments that are served but not published. Those are realtime segments, and segments that are no
-          // longer used but that a Historical has not dropped yet.
-          final boolean isPublished = val.isPublished();
-
-          // The flag from the Coordinator does not say who serves a published segment: it is unset even for one
-          // that has not been handed off yet and is served only by realtime tasks. The Broker knows which servers
-          // serve the segment, so prefer what it knows.
-          final long isRealtime;
-          if (availableSegmentMetadata != null && numReplicas > 0) {
-            isRealtime = availableSegmentMetadata.isRealtime();
-          } else {
-            isRealtime = val.isRealtime() ? 1 : 0;
-          }
-
-          // is_active is documented as (is_published = 1 AND is_overshadowed = 0) OR is_realtime = 1
-          final boolean isActive = (isPublished && !val.isOvershadowed()) || isRealtime == 1;
-
-          return new Object[]{
-              segment.getId(),
-              segment.getDataSource(),
-              segment.getInterval().getStart(),
-              segment.getInterval().getEnd(),
-              segment.getSize(),
-              segment.getVersion(),
-              (long) segment.getShardSpec().getPartitionNum(),
-              numReplicas,
-              numRows,
-              isActive ? IS_ACTIVE_TRUE : IS_ACTIVE_FALSE,
-              isPublished ? IS_PUBLISHED_TRUE : IS_PUBLISHED_FALSE,
-              isAvailable,
-              isRealtime,
-              val.isOvershadowed() ? IS_OVERSHADOWED_TRUE : IS_OVERSHADOWED_FALSE,
-              segment.getShardSpec(),
-              segment.getDimensions(),
-              segment.getMetrics(),
-              segment.getProjections(),
-              segment.getLastCompactionState(),
-              val.getReplicationFactor() == null ? REPLICATION_FACTOR_UNKNOWN : (long) val.getReplicationFactor(),
-              getBinaryVersion(segment)
-          };
-        });
-
-    final FluentIterable<Object[]> availableSegments = FluentIterable
-        .from(() -> segmentMetadataCache.iterateSegmentMetadata(dataSourceFilter))
-        .filter(val -> segmentFilter.test(val.getSegment()))
-        .transform(val -> {
-          final DataSegment segment = val.getSegment();
-          if (segmentsAlreadySeen.contains(segment.getId())) {
-            return null;
-          }
-          return new Object[]{
-              segment.getId(),
-              segment.getDataSource(),
-              segment.getInterval().getStart(),
-              segment.getInterval().getEnd(),
-              segment.getSize(),
-              segment.getVersion(),
-              (long) segment.getShardSpec().getPartitionNum(),
-              val.getNumReplicas(),
-              segment.getTotalRows() != null ? segment.getTotalRows() : getNumRowsFromMetadata(val),
-              val.isRealtime(),
-              IS_PUBLISHED_FALSE,
-              IS_AVAILABLE_TRUE,
-              val.isRealtime(),
-              IS_OVERSHADOWED_FALSE,
-              segment.getShardSpec(),
-              segment.getDimensions(),
-              segment.getMetrics(),
-              segment.getProjections(),
-              null,
-              REPLICATION_FACTOR_UNKNOWN,
-              getBinaryVersion(segment)
-          };
-        });
-
-    return Iterators.unmodifiableIterator(Iterables.concat(publishedSegments, availableSegments).iterator());
   }
 
   /**
@@ -364,23 +256,12 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   }
 
   /**
-   * Converts the given columns of the raw row to their declared types, in place, and sets the other columns to null.
-   */
-  private static Object[] fillRow(final Object[] row, final SystemTableColumns columns, final ObjectMapper jsonMapper)
-  {
-    for (int column = 0; column < row.length; column++) {
-      row[column] = columns.isRead(column) ? convertValue(column, row[column], jsonMapper) : null;
-    }
-    return row;
-  }
-
-  /**
    * Returns a filter on segments that checks only the columns the pushdown filters constrain, so a segment's id and
    * interval are formatted as strings only when a filter needs them.
    */
   private static Predicate<DataSegment> makeSegmentFilter(final Map<String, Set<String>> stringValues)
   {
-    Predicate<DataSegment> filter = segment -> true;
+    Predicate<DataSegment> filter = _ -> true;
     filter = and(filter, stringValues.get("datasource"), DataSegment::getDataSource);
     filter = and(filter, stringValues.get("segment_id"), segment -> segment.getId().toString());
     filter = and(filter, stringValues.get("start"), segment -> segment.getInterval().getStart().toString());
@@ -395,6 +276,425 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   )
   {
     return allowedValues == null ? filter : filter.and(segment -> allowedValues.contains(value.apply(segment)));
+  }
+
+  /**
+   * Writes the values of one row of the table.
+   */
+  private interface RowWriter
+  {
+    void setLong(int column, long value);
+
+    void setNull(int column);
+
+    /**
+     * Sets a {@code STRING} column from a value as the segment holds it, such as a {@link SegmentId} or a shard spec.
+     */
+    void setObject(int column, @Nullable Object value);
+  }
+
+  /**
+   * Writes rows into arrays, keeping the values of {@code STRING} columns as the segment holds them, for the Bindable
+   * implementation, which converts the columns it projects.
+   */
+  private static class RawRowWriter implements RowWriter
+  {
+    private Object[] row;
+
+    @Override
+    public void setLong(final int column, final long value)
+    {
+      row[column] = value;
+    }
+
+    @Override
+    public void setNull(final int column)
+    {
+      row[column] = null;
+    }
+
+    @Override
+    public void setObject(final int column, @Nullable final Object value)
+    {
+      row[column] = value;
+    }
+  }
+
+  /**
+   * Writes rows into a row group, converting the values of {@code STRING} columns to strings.
+   */
+  private static class RowGroupWriter implements RowWriter
+  {
+    private final SystemTableRowGroup rowGroup;
+    private final ObjectMapper jsonMapper;
+    private int row;
+
+    RowGroupWriter(final SystemTableRowGroup rowGroup, final ObjectMapper jsonMapper)
+    {
+      this.rowGroup = rowGroup;
+      this.jsonMapper = jsonMapper;
+    }
+
+    @Override
+    public void setLong(final int column, final long value)
+    {
+      rowGroup.setLong(column, row, value);
+    }
+
+    @Override
+    public void setNull(final int column)
+    {
+      rowGroup.setNull(column, row);
+    }
+
+    @Override
+    public void setObject(final int column, @Nullable final Object value)
+    {
+      rowGroup.setString(column, row, (String) convertValue(column, value, jsonMapper));
+    }
+  }
+
+  /**
+   * Builds one raw row array per row of a pass over the segments.
+   */
+  private static class RawRowIterator implements CloseableIterator<Object[]>
+  {
+    private final SegmentRows rows;
+    private final RawRowWriter writer = new RawRowWriter();
+    @Nullable
+    private Object[] next;
+    private boolean done;
+
+    RawRowIterator(final SegmentRows rows)
+    {
+      this.rows = rows;
+    }
+
+    @Override
+    public boolean hasNext()
+    {
+      if (next == null && !done) {
+        final Object[] row = new Object[COLUMN_COUNT];
+        writer.row = row;
+        if (rows.writeNext(writer)) {
+          next = row;
+        } else {
+          done = true;
+        }
+      }
+      return next != null;
+    }
+
+    @Override
+    public Object[] next()
+    {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+      final Object[] row = next;
+      next = null;
+      return row;
+    }
+
+    @Override
+    public void close()
+    {
+      rows.close();
+    }
+  }
+
+  /**
+   * Refills one row group with each group of rows of a pass over the segments.
+   */
+  private static class RowGroupIterator implements CloseableIterator<SystemTableRowGroup>
+  {
+    private final SegmentRows rows;
+    private final SystemTableRowGroup rowGroup;
+    private final RowGroupWriter writer;
+    private boolean ready;
+
+    RowGroupIterator(final SegmentRows rows, final SystemTableRowGroup rowGroup, final ObjectMapper jsonMapper)
+    {
+      this.rows = rows;
+      this.rowGroup = rowGroup;
+      this.writer = new RowGroupWriter(rowGroup, jsonMapper);
+    }
+
+    @Override
+    public boolean hasNext()
+    {
+      if (!ready) {
+        int row = 0;
+        writer.row = row;
+        while (row < rowGroup.capacity() && rows.writeNext(writer)) {
+          writer.row = ++row;
+        }
+        rowGroup.setSize(row);
+        ready = row > 0;
+      }
+      return ready;
+    }
+
+    @Override
+    public SystemTableRowGroup next()
+    {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+      ready = false;
+      return rowGroup;
+    }
+
+    @Override
+    public void close()
+    {
+      rows.close();
+    }
+  }
+
+  /**
+   * One pass over the segments: the published segments, then the available segments that aren't published.
+   * It writes each segment's row through a {@link RowWriter}, so rows can be written into arrays or into row groups.
+   */
+  private static class SegmentRows implements Closeable
+  {
+    private final BrokerSegmentMetadataCache segmentMetadataCache;
+    private final MetadataSegmentView metadataView;
+    @Nullable
+    private final Set<String> dataSourceFilter;
+    private final Predicate<DataSegment> segmentFilter;
+    private final boolean readAvailability;
+    /**
+     * Columns to write, or null to write every column.
+     * Every column to write is written for every row, since a row group is refilled for each group of rows.
+     */
+    @Nullable
+    private final SystemTableColumnSelection columns;
+    /**
+     * Every published segment is recorded, so that the available segments written after them don't repeat them.
+     */
+    private final Set<SegmentId> segmentsAlreadySeen;
+
+    @Nullable
+    private CloseWhenExhaustedIterator<SegmentStatusInCluster> publishedSegments;
+    private boolean publishedSegmentsDone;
+    @Nullable
+    private Iterator<AvailableSegmentMetadata> availableSegments;
+
+    SegmentRows(
+        final BrokerSegmentMetadataCache segmentMetadataCache,
+        final MetadataSegmentView metadataView,
+        @Nullable final Set<String> dataSourceFilter,
+        final Predicate<DataSegment> segmentFilter,
+        final boolean readAvailability,
+        @Nullable final SystemTableColumnSelection columns
+    )
+    {
+      this.segmentMetadataCache = segmentMetadataCache;
+      this.metadataView = metadataView;
+      this.dataSourceFilter = dataSourceFilter;
+      this.segmentFilter = segmentFilter;
+      this.readAvailability = readAvailability;
+      this.columns = columns;
+      this.segmentsAlreadySeen = dataSourceFilter == null
+                                 ? new ObjectOpenHashSet<>(segmentMetadataCache.getTotalSegments())
+                                 : new ObjectOpenHashSet<>();
+    }
+
+    /**
+     * Writes the next row, and returns false if no rows are left.
+     * The published segments are fetched on the first call.
+     */
+    boolean writeNext(final RowWriter writer)
+    {
+      if (!publishedSegmentsDone) {
+        if (publishedSegments == null) {
+          publishedSegments = new CloseWhenExhaustedIterator<>(metadataView.getSegments(dataSourceFilter));
+        }
+        while (publishedSegments.hasNext()) {
+          final SegmentStatusInCluster segment = publishedSegments.next();
+          if (segmentFilter.test(segment.getDataSegment())) {
+            writePublishedSegment(segment, writer);
+            return true;
+          }
+        }
+        publishedSegmentsDone = true;
+      }
+      if (availableSegments == null) {
+        availableSegments = segmentMetadataCache.iterateSegmentMetadata(dataSourceFilter);
+      }
+      while (availableSegments.hasNext()) {
+        final AvailableSegmentMetadata segment = availableSegments.next();
+        if (segmentFilter.test(segment.getSegment()) && !segmentsAlreadySeen.contains(segment.getSegment().getId())) {
+          writeAvailableSegment(segment, writer);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    @Override
+    public void close()
+    {
+      CloseableUtils.closeAndWrapExceptions(publishedSegments);
+    }
+
+    private void writePublishedSegment(final SegmentStatusInCluster val, final RowWriter writer)
+    {
+      final DataSegment segment = val.getDataSegment();
+      // Without the availability columns, num_replicas, is_available, num_rows, is_realtime and is_active aren't
+      // read.
+      final AvailableSegmentMetadata availableSegmentMetadata =
+          readAvailability
+          ? segmentMetadataCache.getAvailableSegmentMetadata(segment.getDataSource(), segment.getId())
+          : null;
+      segmentsAlreadySeen.add(segment.getId());
+
+      long numReplicas = 0L;
+      long isAvailable = 0L;
+      if (availableSegmentMetadata != null) {
+        numReplicas = availableSegmentMetadata.getNumReplicas();
+        isAvailable = availableSegmentMetadata.getNumReplicas() > 0 ? IS_AVAILABLE_TRUE : IS_ACTIVE_FALSE;
+      }
+
+      final long numRows;
+      if (segment.getTotalRows() != null) {
+        numRows = segment.getTotalRows().longValue();
+      } else if (val.getNumRows() != null) {
+        numRows = val.getNumRows();
+      } else if (availableSegmentMetadata != null) {
+        numRows = getNumRowsFromMetadata(availableSegmentMetadata);
+      } else {
+        numRows = 0L;
+      }
+
+      // The Coordinator returns the published segments and, if centralized datasource schema is enabled, the
+      // segments that are served but not published. Those are realtime segments, and segments that are no
+      // longer used but that a Historical has not dropped yet.
+      final boolean isPublished = val.isPublished();
+
+      // The flag from the Coordinator does not say who serves a published segment: it is unset even for one
+      // that has not been handed off yet and is served only by realtime tasks. The Broker knows which servers
+      // serve the segment, so prefer what it knows.
+      final long isRealtime;
+      if (availableSegmentMetadata != null && numReplicas > 0) {
+        isRealtime = availableSegmentMetadata.isRealtime();
+      } else {
+        isRealtime = val.isRealtime() ? 1 : 0;
+      }
+
+      // is_active is documented as (is_published = 1 AND is_overshadowed = 0) OR is_realtime = 1
+      final boolean isActive = (isPublished && !val.isOvershadowed()) || isRealtime == 1;
+
+      writeSegmentColumns(segment, writer);
+      setLong(writer, COL_IDX_NUM_REPLICAS, numReplicas);
+      setLong(writer, COL_IDX_NUM_ROWS, numRows);
+      setLong(writer, COL_IDX_IS_ACTIVE, isActive ? IS_ACTIVE_TRUE : IS_ACTIVE_FALSE);
+      setLong(writer, COL_IDX_IS_PUBLISHED, isPublished ? IS_PUBLISHED_TRUE : IS_PUBLISHED_FALSE);
+      setLong(writer, COL_IDX_IS_AVAILABLE, isAvailable);
+      setLong(writer, COL_IDX_IS_REALTIME, isRealtime);
+      setLong(writer, COL_IDX_IS_OVERSHADOWED, val.isOvershadowed() ? IS_OVERSHADOWED_TRUE : IS_OVERSHADOWED_FALSE);
+      if (isRead(COL_IDX_LAST_COMPACTION_STATE)) {
+        writer.setObject(COL_IDX_LAST_COMPACTION_STATE, segment.getLastCompactionState());
+      }
+      setLong(
+          writer,
+          COL_IDX_REPLICATION_FACTOR,
+          val.getReplicationFactor() == null ? REPLICATION_FACTOR_UNKNOWN : (long) val.getReplicationFactor()
+      );
+    }
+
+    private void writeAvailableSegment(final AvailableSegmentMetadata val, final RowWriter writer)
+    {
+      final DataSegment segment = val.getSegment();
+      writeSegmentColumns(segment, writer);
+      setLong(writer, COL_IDX_NUM_REPLICAS, val.getNumReplicas());
+      if (isRead(COL_IDX_NUM_ROWS)) {
+        writer.setLong(
+            COL_IDX_NUM_ROWS,
+            segment.getTotalRows() != null ? segment.getTotalRows().longValue() : getNumRowsFromMetadata(val)
+        );
+      }
+      setLong(writer, COL_IDX_IS_ACTIVE, val.isRealtime());
+      setLong(writer, COL_IDX_IS_PUBLISHED, IS_PUBLISHED_FALSE);
+      setLong(writer, COL_IDX_IS_AVAILABLE, IS_AVAILABLE_TRUE);
+      setLong(writer, COL_IDX_IS_REALTIME, val.isRealtime());
+      setLong(writer, COL_IDX_IS_OVERSHADOWED, IS_OVERSHADOWED_FALSE);
+      if (isRead(COL_IDX_LAST_COMPACTION_STATE)) {
+        writer.setNull(COL_IDX_LAST_COMPACTION_STATE);
+      }
+      setLong(writer, COL_IDX_REPLICATION_FACTOR, REPLICATION_FACTOR_UNKNOWN);
+    }
+
+    /**
+     * Writes the columns that come from the segment itself.
+     */
+    private void writeSegmentColumns(final DataSegment segment, final RowWriter writer)
+    {
+      if (isRead(COL_IDX_SEGMENT_ID)) {
+        writer.setObject(COL_IDX_SEGMENT_ID, segment.getId());
+      }
+
+      if (isRead(COL_IDX_DATASOURCE)) {
+        writer.setObject(COL_IDX_DATASOURCE, segment.getDataSource());
+      }
+
+      if (isRead(COL_IDX_START)) {
+        writer.setObject(COL_IDX_START, segment.getInterval().getStart());
+      }
+
+      if (isRead(COL_IDX_END)) {
+        writer.setObject(COL_IDX_END, segment.getInterval().getEnd());
+      }
+
+      setLong(writer, COL_IDX_SIZE, segment.getSize());
+
+      if (isRead(COL_IDX_VERSION)) {
+        writer.setObject(COL_IDX_VERSION, segment.getVersion());
+      }
+
+      setLong(writer, COL_IDX_PARTITION_NUM, segment.getShardSpec().getPartitionNum());
+
+      if (isRead(COL_IDX_SHARD_SPEC)) {
+        writer.setObject(COL_IDX_SHARD_SPEC, segment.getShardSpec());
+      }
+
+      if (isRead(COL_IDX_DIMENSIONS)) {
+        writer.setObject(COL_IDX_DIMENSIONS, segment.getDimensions());
+      }
+
+      if (isRead(COL_IDX_METRICS)) {
+        writer.setObject(COL_IDX_METRICS, segment.getMetrics());
+      }
+
+      if (isRead(COL_IDX_PROJECTIONS)) {
+        writer.setObject(COL_IDX_PROJECTIONS, segment.getProjections());
+      }
+
+      if (isRead(COL_IDX_BINARY_VERSION)) {
+        final Long binaryVersion = getBinaryVersion(segment);
+        if (binaryVersion == null) {
+          writer.setNull(COL_IDX_BINARY_VERSION);
+        } else {
+          writer.setLong(COL_IDX_BINARY_VERSION, binaryVersion);
+        }
+      }
+    }
+
+    /**
+     * Sets a {@code LONG} column if it is to be written, so unread values aren't computed into a row or batch.
+     */
+    private void setLong(final RowWriter writer, final int column, final long value)
+    {
+      if (isRead(column)) {
+        writer.setLong(column, value);
+      }
+    }
+
+    private boolean isRead(final int column)
+    {
+      return columns == null || columns.isRead(column);
+    }
   }
 
   /**

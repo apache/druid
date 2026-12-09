@@ -79,6 +79,7 @@ import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableRowGroup;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
 import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
@@ -165,7 +166,8 @@ public class SystemTableQueryClientTest
     node.addNodeRole(brokerNode.getNodeRole());
     Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(List.of(node));
 
-    final SystemTableDataProvider provider = (filters, columns) -> List.<Object[]>of(new Object[]{"local"});
+    final SystemTableDataProvider provider = (filters, columns, maxRows) ->
+        SystemTableRowGroup.fromRows(List.<Object[]>of(new Object[]{"local"}), columns, maxRows);
     final SystemTableSegmentWrangler segmentWrangler = new SystemTableSegmentWrangler(
         Map.of(descriptor.getTableName(), provider),
         Map.of(descriptor.getTableName(), descriptor)

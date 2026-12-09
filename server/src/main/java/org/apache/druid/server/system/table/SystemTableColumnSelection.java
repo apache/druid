@@ -27,18 +27,18 @@ import java.util.Arrays;
 import java.util.Set;
 
 /**
- * The columns of a system table that a {@link SystemTableDataProvider} must fill in each row, by their position in the
- * table's row signature.
- * They are the columns the query reads, and the columns that the table's row authorizer reads, which
- * {@link SystemTableDescriptor#getAuthorizationColumns()} names.
+ * The columns of a system table that a {@link SystemTableDataProvider} must fill in each row,
+ * by their position in the table's row signature.
+ * They are the columns the query reads, and the columns that the table's row authorizer reads,
+ * which {@link SystemTableDescriptor#getAuthorizationColumns()} names.
  * The provider can leave the other columns null.
  */
-public final class SystemTableColumns
+public final class SystemTableColumnSelection
 {
   private final RowSignature signature;
   private final boolean[] read;
 
-  private SystemTableColumns(final RowSignature signature, final boolean[] read)
+  private SystemTableColumnSelection(final RowSignature signature, final boolean[] read)
   {
     this.signature = signature;
     this.read = read;
@@ -47,11 +47,11 @@ public final class SystemTableColumns
   /**
    * Returns every column of the table.
    */
-  public static SystemTableColumns all(final RowSignature signature)
+  public static SystemTableColumnSelection all(final RowSignature signature)
   {
     final boolean[] read = new boolean[signature.size()];
     Arrays.fill(read, true);
-    return new SystemTableColumns(signature, read);
+    return new SystemTableColumnSelection(signature, read);
   }
 
   /**
@@ -65,7 +65,7 @@ public final class SystemTableColumns
    * @throws DruidException if an authorization column isn't a column of the table, since its rows couldn't be
    *                        authorized.
    */
-  public static SystemTableColumns of(
+  public static SystemTableColumnSelection of(
       final RowSignature signature,
       @Nullable final Set<String> queriedColumns,
       final Set<String> authorizationColumns
@@ -84,7 +84,15 @@ public final class SystemTableColumns
       final String name = signature.getColumnName(column);
       read[column] = queriedColumns.contains(name) || authorizationColumns.contains(name);
     }
-    return new SystemTableColumns(signature, read);
+    return new SystemTableColumnSelection(signature, read);
+  }
+
+  /**
+   * Returns the table's row signature, which column positions refer to.
+   */
+  public RowSignature getRowSignature()
+  {
+    return signature;
   }
 
   /**
@@ -114,7 +122,8 @@ public final class SystemTableColumns
     if (o == null || getClass() != o.getClass()) {
       return false;
     }
-    final SystemTableColumns that = (SystemTableColumns) o;
+
+    final SystemTableColumnSelection that = (SystemTableColumnSelection) o;
     return signature.equals(that.signature) && Arrays.equals(read, that.read);
   }
 
@@ -127,7 +136,7 @@ public final class SystemTableColumns
   @Override
   public String toString()
   {
-    final StringBuilder builder = new StringBuilder("SystemTableColumns{");
+    final StringBuilder builder = new StringBuilder("SystemTableColumnSelection{");
     String separator = "";
     for (int column = 0; column < read.length; column++) {
       if (read[column]) {

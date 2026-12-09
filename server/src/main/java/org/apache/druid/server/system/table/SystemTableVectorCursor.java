@@ -21,10 +21,8 @@ package org.apache.druid.server.system.table;
 
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Intervals;
-import org.apache.druid.java.util.common.guava.Sequence;
-import org.apache.druid.java.util.common.guava.Yielder;
-import org.apache.druid.java.util.common.guava.Yielders;
 import org.apache.druid.query.BaseQuery;
+import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.segment.ColumnInspector;
@@ -50,33 +48,49 @@ import org.apache.druid.utils.CloseableUtils;
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
  * Reads the rows of a system table in batches of the query's vector size, as columns, so that vectorized query engines
  * can process them.
  *
- * <p>Only the columns the query reads are copied into the batches. Rows are read from the authorized rows of
- * {@link SystemTableCursorFactory#makeAuthorizedRowSequence}, so the caller's access applies before rows reach the
- * query. Queries with a filter aren't vectorized: their filter is applied row by row.</p>
+ * <p>Each batch is a {@link SystemTableRowGroup} of the provider, which the query reads directly, after removing the
+ * rows the caller may not read.
+ * Queries with a filter aren't vectorized: their filter is applied row by row.</p>
  */
 class SystemTableVectorCursor implements VectorCursor, Closeable
 {
   private final BatchOffset offset;
   private final VectorColumnSelectorFactory selectorFactory;
 
+  /**
+   * @param rowGroups            starts a pass over the provider's row groups, of at most the query's vector size
+   * @param access               the rows the caller may read
+   * @param authorizationColumns the columns the caller's access reads
+   * @param columns              the columns the provider fills
+   */
   SystemTableVectorCursor(
-      final Supplier<Sequence<Object[]>> rows,
-      final RowSignature signature,
+      final Supplier<Iterator<SystemTableRowGroup>> rowGroups,
+      final SystemTableAccess access,
+      final Set<String> authorizationColumns,
+      final SystemTableColumnSelection columns,
       final CursorBuildSpec spec
   )
   {
-    this.offset = new BatchOffset(rows, signature, spec.getPhysicalColumns(), spec.getQueryContext().getVectorSize());
+    final RowSignature signature = columns.getRowSignature();
+    this.offset = new BatchOffset(
+        rowGroups,
+        access,
+        authorizationColumns.stream().mapToInt(signature::indexOf).toArray(),
+        columns,
+        spec.getQueryContext().getVectorSize()
+    );
     this.selectorFactory = new BatchVectorColumnSelectorFactory(offset, signature, spec.getVirtualColumns());
   }
 
@@ -177,53 +191,54 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
   }
 
   /**
-   * Holds the current batch of rows, as one array per column the query reads.
+   * Holds the current batch of rows: a row group of the provider, without the rows the caller may not read.
    */
   private static class BatchOffset implements ReadableVectorOffset, Closeable
   {
-    private final Supplier<Sequence<Object[]>> rows;
-    private final RowSignature signature;
-    private final int batchSize;
-    private final int[] columns;
-    private final long[][] longColumns;
-    private final Object[][] objectColumns;
-    private final boolean[][] nullColumns;
+    private final Supplier<Iterator<SystemTableRowGroup>> rowGroups;
+    @Nullable
+    private final Predicate<Object[]> rowPredicate;
+    /**
+     * Columns the caller's access reads, which are the only columns of a row that it's given.
+     */
+    private final int[] authorizationColumns;
+    /**
+     * Columns the provider fills, which are moved when rows are removed.
+     */
+    private final int[] filledColumns;
+    /**
+     * A row of the current batch, as the caller's access reads it.
+     */
+    private final Object[] accessRow;
+    private final int maxVectorSize;
+    /**
+     * Read once no batch is left, or if the table has no rows.
+     */
+    private final SystemTableRowGroup emptyBatch;
 
     @Nullable
-    private Yielder<Object[]> yielder;
-    private int currentSize;
+    private Iterator<SystemTableRowGroup> rowGroupIterator;
+    private SystemTableRowGroup batch;
     private int id;
     private boolean advanced;
 
     BatchOffset(
-        final Supplier<Sequence<Object[]>> rows,
-        final RowSignature signature,
-        @Nullable final Set<String> queriedColumns,
-        final int batchSize
+        final Supplier<Iterator<SystemTableRowGroup>> rowGroups,
+        final SystemTableAccess access,
+        final int[] authorizationColumns,
+        final SystemTableColumnSelection columns,
+        final int maxVectorSize
     )
     {
-      this.rows = rows;
-      this.signature = signature;
-      this.batchSize = batchSize;
-      this.longColumns = new long[signature.size()][];
-      this.objectColumns = new Object[signature.size()][];
-      this.nullColumns = new boolean[signature.size()][];
-      final List<Integer> readColumns = new ArrayList<>();
-      for (int column = 0; column < signature.size(); column++) {
-        if (queriedColumns == null || queriedColumns.contains(signature.getColumnName(column))) {
-          readColumns.add(column);
-        }
-        // Columns the query doesn't read stay empty, which their selectors return as nulls.
-        if (ColumnType.LONG.equals(signature.getColumnType(column).orElse(null))) {
-          longColumns[column] = new long[batchSize];
-          nullColumns[column] = new boolean[batchSize];
-          Arrays.fill(nullColumns[column], true);
-        } else {
-          objectColumns[column] = new Object[batchSize];
-        }
-      }
-      this.columns = readColumns.stream().mapToInt(Integer::intValue).toArray();
-      this.yielder = Yielders.each(rows.get());
+      this.rowGroups = rowGroups;
+      this.rowPredicate = access.rowPredicate();
+      this.authorizationColumns = authorizationColumns;
+      this.filledColumns = SystemTableRowGroup.selectedColumns(columns);
+      this.accessRow = new Object[columns.getRowSignature().size()];
+      this.maxVectorSize = maxVectorSize;
+      this.emptyBatch = new SystemTableRowGroup(columns.getRowSignature(), 0);
+      this.batch = emptyBatch;
+      this.rowGroupIterator = rowGroups.get();
       try {
         loadBatch();
       }
@@ -234,17 +249,17 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
 
     long[] getLongColumn(final int column)
     {
-      return longColumns[column];
+      return batch.getLongColumn(column);
     }
 
     Object[] getObjectColumn(final int column)
     {
-      return objectColumns[column];
+      return batch.getObjectColumn(column);
     }
 
     boolean[] getNullColumn(final int column)
     {
-      return nullColumns[column];
+      return batch.getNullColumn(column);
     }
 
     void advance()
@@ -255,7 +270,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
 
     boolean isDone()
     {
-      return currentSize == 0;
+      return batch.size() == 0;
     }
 
     /**
@@ -268,7 +283,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
       if (advanced) {
         advanced = false;
         close();
-        yielder = Yielders.each(rows.get());
+        rowGroupIterator = rowGroups.get();
         loadBatch();
       }
     }
@@ -276,46 +291,55 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     @Override
     public void close()
     {
-      final Yielder<Object[]> currentYielder = yielder;
-      yielder = null;
-      CloseableUtils.closeAndWrapExceptions(currentYielder);
+      final Iterator<SystemTableRowGroup> currentIterator = rowGroupIterator;
+      rowGroupIterator = null;
+      if (currentIterator instanceof Closeable closeable) {
+        CloseableUtils.closeAndWrapExceptions(closeable);
+      }
     }
 
     private void loadBatch()
     {
-      int rowNumber = 0;
-      while (rowNumber < batchSize && yielder != null && !yielder.isDone()) {
-        final Object[] row = yielder.get();
-        for (final int column : columns) {
-          final Object value = row[column];
-          if (longColumns[column] != null) {
-            if (value != null && !(value instanceof Number)) {
-              throw invalidValue(column, value);
-            }
-            nullColumns[column][rowNumber] = value == null;
-            longColumns[column][rowNumber] = value == null ? 0L : ((Number) value).longValue();
-          } else {
-            if (value != null && !(value instanceof String)) {
-              throw invalidValue(column, value);
-            }
-            objectColumns[column][rowNumber] = value;
-          }
-        }
-        rowNumber++;
-        yielder = yielder.next(null);
-      }
-      currentSize = rowNumber;
       id++;
+      while (rowGroupIterator != null && rowGroupIterator.hasNext()) {
+        final SystemTableRowGroup rowGroup = rowGroupIterator.next();
+        if (rowGroup.size() > maxVectorSize) {
+          throw DruidException.defensive(
+              "Row group has [%d] rows, more than the vector size[%d]",
+              rowGroup.size(),
+              maxVectorSize
+          );
+        }
+        removeRowsCallerMayNotRead(rowGroup);
+        // A batch without rows ends the cursor, so row groups whose rows were all removed are skipped.
+        if (rowGroup.size() > 0) {
+          batch = rowGroup;
+          return;
+        }
+      }
+      batch = emptyBatch;
+      // Closing the row groups as soon as they're exhausted releases what they hold, such as a remote response.
+      close();
     }
 
-    private DruidException invalidValue(final int column, final Object value)
+    private void removeRowsCallerMayNotRead(final SystemTableRowGroup rowGroup)
     {
-      return DruidException.defensive(
-          "Column[%s] of type[%s] has a value of class[%s]",
-          signature.getColumnName(column),
-          signature.getColumnType(column).orElse(null),
-          value.getClass().getName()
-      );
+      if (rowPredicate == null) {
+        return;
+      }
+      int keptRowCount = 0;
+      for (int row = 0; row < rowGroup.size(); row++) {
+        for (final int column : authorizationColumns) {
+          accessRow[column] = rowGroup.get(column, row);
+        }
+        if (rowPredicate.test(accessRow)) {
+          if (keptRowCount != row) {
+            rowGroup.copyRow(row, keptRowCount, filledColumns);
+          }
+          keptRowCount++;
+        }
+      }
+      rowGroup.setSize(keptRowCount);
     }
 
     @Override
@@ -333,13 +357,13 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     @Override
     public int getMaxVectorSize()
     {
-      return batchSize;
+      return maxVectorSize;
     }
 
     @Override
     public int getCurrentVectorSize()
     {
-      return currentSize;
+      return batch.size();
     }
 
     @Override
@@ -398,13 +422,13 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
           final int column = signature.indexOf(dimensionSpec.getDimension());
           if (column < 0) {
             selector = NilVectorSelector.create(offset);
-          } else if (offset.getObjectColumn(column) == null) {
+          } else if (!isString(column)) {
             throw DruidException.defensive(
                 "Column[%s] is a LONG column and has no dimension selector",
                 dimensionSpec.getDimension()
             );
           } else {
-            selector = dimensionSpec.decorate(new BatchStringDimensionSelector(offset, offset.getObjectColumn(column)));
+            selector = dimensionSpec.decorate(new BatchStringDimensionSelector(offset, column));
           }
         }
         dimensionSelectors.put(dimensionSpec, selector);
@@ -429,14 +453,10 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
           final int columnNumber = signature.indexOf(column);
           if (columnNumber < 0) {
             selector = NilVectorSelector.create(offset);
-          } else if (offset.getLongColumn(columnNumber) == null) {
+          } else if (isString(columnNumber)) {
             throw DruidException.defensive("Column[%s] is not a LONG column and has no value selector", column);
           } else {
-            selector = new BatchLongVectorValueSelector(
-                offset,
-                offset.getLongColumn(columnNumber),
-                offset.getNullColumn(columnNumber)
-            );
+            selector = new BatchLongVectorValueSelector(offset, columnNumber);
           }
         }
         valueSelectors.put(column, selector);
@@ -455,10 +475,10 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
           final int columnNumber = signature.indexOf(column);
           if (columnNumber < 0) {
             selector = NilVectorSelector.create(offset);
-          } else if (offset.getObjectColumn(columnNumber) == null) {
+          } else if (!isString(columnNumber)) {
             throw DruidException.defensive("Column[%s] is a LONG column and has no object selector", column);
           } else {
-            selector = new BatchObjectVectorSelector(offset, offset.getObjectColumn(columnNumber));
+            selector = new BatchObjectVectorSelector(offset, columnNumber);
           }
         }
         objectSelectors.put(column, selector);
@@ -472,45 +492,45 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     {
       return virtualColumns.getColumnCapabilitiesWithFallback(new CapabilitiesInspector(signature), column);
     }
+
+    private boolean isString(final int column)
+    {
+      return ColumnType.STRING.equals(signature.getColumnType(column).orElse(null));
+    }
   }
 
   private static class BatchLongVectorValueSelector implements VectorValueSelector
   {
-    private final ReadableVectorInspector inspector;
-    private final long[] longs;
-    private final boolean[] nulls;
+    private final BatchOffset offset;
+    private final int column;
     private final float[] floats;
     private final double[] doubles;
     private int floatId = ReadableVectorInspector.NULL_ID;
     private int doubleId = ReadableVectorInspector.NULL_ID;
 
-    BatchLongVectorValueSelector(
-        final ReadableVectorInspector inspector,
-        final long[] longs,
-        final boolean[] nulls
-    )
+    BatchLongVectorValueSelector(final BatchOffset offset, final int column)
     {
-      this.inspector = inspector;
-      this.longs = longs;
-      this.nulls = nulls;
-      this.floats = new float[inspector.getMaxVectorSize()];
-      this.doubles = new double[inspector.getMaxVectorSize()];
+      this.offset = offset;
+      this.column = column;
+      this.floats = new float[offset.getMaxVectorSize()];
+      this.doubles = new double[offset.getMaxVectorSize()];
     }
 
     @Override
     public long[] getLongVector()
     {
-      return longs;
+      return offset.getLongColumn(column);
     }
 
     @Override
     public float[] getFloatVector()
     {
-      if (floatId != inspector.getId()) {
-        for (int i = 0; i < inspector.getCurrentVectorSize(); i++) {
+      if (floatId != offset.getId()) {
+        final long[] longs = offset.getLongColumn(column);
+        for (int i = 0; i < offset.getCurrentVectorSize(); i++) {
           floats[i] = longs[i];
         }
-        floatId = inspector.getId();
+        floatId = offset.getId();
       }
       return floats;
     }
@@ -518,11 +538,12 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     @Override
     public double[] getDoubleVector()
     {
-      if (doubleId != inspector.getId()) {
-        for (int i = 0; i < inspector.getCurrentVectorSize(); i++) {
+      if (doubleId != offset.getId()) {
+        final long[] longs = offset.getLongColumn(column);
+        for (int i = 0; i < offset.getCurrentVectorSize(); i++) {
           doubles[i] = longs[i];
         }
-        doubleId = inspector.getId();
+        doubleId = offset.getId();
       }
       return doubles;
     }
@@ -530,49 +551,49 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     @Override
     public boolean[] getNullVector()
     {
-      return nulls;
+      return offset.getNullColumn(column);
     }
 
     @Override
     public int getMaxVectorSize()
     {
-      return inspector.getMaxVectorSize();
+      return offset.getMaxVectorSize();
     }
 
     @Override
     public int getCurrentVectorSize()
     {
-      return inspector.getCurrentVectorSize();
+      return offset.getCurrentVectorSize();
     }
   }
 
   private static class BatchObjectVectorSelector implements VectorObjectSelector
   {
-    private final ReadableVectorInspector inspector;
-    private final Object[] objects;
+    private final BatchOffset offset;
+    private final int column;
 
-    BatchObjectVectorSelector(final ReadableVectorInspector inspector, final Object[] objects)
+    BatchObjectVectorSelector(final BatchOffset offset, final int column)
     {
-      this.inspector = inspector;
-      this.objects = objects;
+      this.offset = offset;
+      this.column = column;
     }
 
     @Override
     public Object[] getObjectVector()
     {
-      return objects;
+      return offset.getObjectColumn(column);
     }
 
     @Override
     public int getMaxVectorSize()
     {
-      return inspector.getMaxVectorSize();
+      return offset.getMaxVectorSize();
     }
 
     @Override
     public int getCurrentVectorSize()
     {
-      return inspector.getCurrentVectorSize();
+      return offset.getCurrentVectorSize();
     }
   }
 
@@ -581,25 +602,26 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
    */
   private static class BatchStringDimensionSelector implements SingleValueDimensionVectorSelector
   {
-    private final ReadableVectorInspector inspector;
-    private final Object[] objects;
+    private final BatchOffset offset;
+    private final int column;
     private final int[] ids;
     private final Map<String, Integer> valueToId = new HashMap<>();
     private final List<String> idToValue = new ArrayList<>();
     private int vectorId = ReadableVectorInspector.NULL_ID;
 
-    BatchStringDimensionSelector(final ReadableVectorInspector inspector, final Object[] objects)
+    BatchStringDimensionSelector(final BatchOffset offset, final int column)
     {
-      this.inspector = inspector;
-      this.objects = objects;
-      this.ids = new int[inspector.getMaxVectorSize()];
+      this.offset = offset;
+      this.column = column;
+      this.ids = new int[offset.getMaxVectorSize()];
     }
 
     @Override
     public int[] getRowVector()
     {
-      if (vectorId != inspector.getId()) {
-        for (int i = 0; i < inspector.getCurrentVectorSize(); i++) {
+      if (vectorId != offset.getId()) {
+        final Object[] objects = offset.getObjectColumn(column);
+        for (int i = 0; i < offset.getCurrentVectorSize(); i++) {
           final String value = (String) objects[i];
           ids[i] = valueToId.computeIfAbsent(
               value,
@@ -609,7 +631,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
               }
           );
         }
-        vectorId = inspector.getId();
+        vectorId = offset.getId();
       }
       return ids;
     }
@@ -643,13 +665,13 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     @Override
     public int getMaxVectorSize()
     {
-      return inspector.getMaxVectorSize();
+      return offset.getMaxVectorSize();
     }
 
     @Override
     public int getCurrentVectorSize()
     {
-      return inspector.getCurrentVectorSize();
+      return offset.getCurrentVectorSize();
     }
   }
 

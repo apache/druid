@@ -116,7 +116,7 @@ public class SystemTableCursorFactoryTest
         CursorBuildSpec.builder().setPhysicalColumns(Set.of("task_id")).build()
     );
 
-    Assertions.assertEquals(SystemTableColumns.of(SIGNATURE, Set.of("task_id"), Set.of()), provider.columns);
+    Assertions.assertEquals(SystemTableColumnSelection.of(SIGNATURE, Set.of("task_id"), Set.of()), provider.columns);
   }
 
   /**
@@ -126,9 +126,10 @@ public class SystemTableCursorFactoryTest
   public void testClosesProviderIteratorWhenQueryStopsEarly()
   {
     final AtomicBoolean closed = new AtomicBoolean();
-    final SystemTableDataProvider provider = (filters, columns) -> () -> CloseableIterators.wrap(
-        ROWS.iterator(),
-        () -> closed.set(true)
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        () -> CloseableIterators.wrap(ROWS.iterator(), () -> closed.set(true)),
+        columns,
+        maxRows
     );
 
     try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
@@ -161,7 +162,7 @@ public class SystemTableCursorFactoryTest
   static class RecordingProvider implements SystemTableDataProvider
   {
     List<Filter> filters;
-    SystemTableColumns columns;
+    SystemTableColumnSelection columns;
 
     @Override
     public Set<String> getPushdownColumns()
@@ -170,11 +171,15 @@ public class SystemTableCursorFactoryTest
     }
 
     @Override
-    public Iterable<Object[]> getRows(final List<Filter> filters, final SystemTableColumns columns)
+    public Iterable<SystemTableRowGroup> getRowGroups(
+        final List<Filter> filters,
+        final SystemTableColumnSelection columns,
+        final int maxRows
+    )
     {
       this.filters = filters;
       this.columns = columns;
-      return ROWS;
+      return SystemTableRowGroup.fromRows(ROWS, columns, maxRows);
     }
   }
 }

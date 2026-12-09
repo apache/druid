@@ -21,6 +21,7 @@ package org.apache.druid.server.system.table;
 
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.CloseableIterators;
+import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -80,8 +81,9 @@ public class SystemTableVectorCursorTest
   }
 
   /**
-   * The cursor reads only the rows the caller may read, in batches of the query's vector size, and reads numbers and
-   * nulls of long columns.
+   * The cursor reads only the rows the caller may read, and reads numbers and nulls of long columns.
+   * Each batch is one of the provider's row groups, of at most the query's vector size, without the rows the caller may
+   * not read.
    */
   @Test
   public void testReadsAuthorizedRowsInBatches()
@@ -89,7 +91,14 @@ public class SystemTableVectorCursorTest
     final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]));
 
     final List<List<Object>> batches = new ArrayList<>();
-    try (CursorHolder holder = cursorFactory(access).makeCursorHolder(spec(2, null))) {
+    // The access reads datasource, so it's an authorization column, which the cursor gives the access.
+    final SystemTableCursorFactory cursorFactory = new SystemTableCursorFactory(
+        (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(ROWS, columns, maxRows),
+        SIGNATURE,
+        Set.of("datasource"),
+        access
+    );
+    try (CursorHolder holder = cursorFactory.makeCursorHolder(spec(2, null))) {
       final VectorCursor cursor = holder.asVectorCursor();
       final VectorObjectSelector datasource = cursor.getColumnSelectorFactory().makeObjectSelector("datasource");
       final VectorValueSelector size = cursor.getColumnSelectorFactory().makeValueSelector("size");
@@ -105,7 +114,7 @@ public class SystemTableVectorCursorTest
     }
 
     Assertions.assertEquals(
-        List.of(Arrays.asList("allowed", 1L, "allowed", null), List.of("allowed", 4L)),
+        List.of(List.of("allowed", 1L), Arrays.asList("allowed", null, "allowed", 4L)),
         batches
     );
   }
@@ -134,10 +143,14 @@ public class SystemTableVectorCursorTest
   public void testResetReadsRowsAgainOnlyAfterAdvancing()
   {
     final AtomicInteger reads = new AtomicInteger();
-    final SystemTableDataProvider provider = (filters, columns) -> () -> {
-      reads.incrementAndGet();
-      return ROWS.iterator();
-    };
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        () -> {
+          reads.incrementAndGet();
+          return ROWS.iterator();
+        },
+        columns,
+        maxRows
+    );
 
     try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
         .makeCursorHolder(spec(2, null))) {
@@ -159,9 +172,10 @@ public class SystemTableVectorCursorTest
   public void testClosesProviderIteratorWhenQueryStopsEarly()
   {
     final AtomicBoolean closed = new AtomicBoolean();
-    final SystemTableDataProvider provider = (filters, columns) -> () -> CloseableIterators.wrap(
-        ROWS.iterator(),
-        () -> closed.set(true)
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        () -> CloseableIterators.wrap(ROWS.iterator(), () -> closed.set(true)),
+        columns,
+        maxRows
     );
 
     try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
@@ -173,10 +187,107 @@ public class SystemTableVectorCursorTest
     Assertions.assertTrue(closed.get());
   }
 
+  /**
+   * The query reads the provider's row groups directly as batches.
+   * Rows the caller may not read are removed from each batch, and a batch whose rows are all removed is skipped,
+   * since an empty batch would end the cursor.
+   */
+  @Test
+  public void testReadsAuthorizedRowsFromRowGroups()
+  {
+    final List<Object[]> rows = List.of(
+        new Object[]{"allowed", 1L},
+        new Object[]{"secret", 2L},
+        new Object[]{"secret", 3L},
+        new Object[]{"secret", 4L},
+        new Object[]{"allowed", null}
+    );
+    final AtomicBoolean closed = new AtomicBoolean();
+    // The provider refills one row group of 2 rows, so the second group's rows are all removed.
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> () -> new CloseableIterator<>()
+    {
+      private final SystemTableRowGroup rowGroup = new SystemTableRowGroup(SIGNATURE, 2);
+      private int next;
+
+      @Override
+      public boolean hasNext()
+      {
+        return next < rows.size();
+      }
+
+      @Override
+      public SystemTableRowGroup next()
+      {
+        int row = 0;
+        for (; row < rowGroup.capacity() && next < rows.size(); row++, next++) {
+          rowGroup.setString(0, row, (String) rows.get(next)[0]);
+          if (rows.get(next)[1] == null) {
+            rowGroup.setNull(1, row);
+          } else {
+            rowGroup.setLong(1, row, (Long) rows.get(next)[1]);
+          }
+        }
+        rowGroup.setSize(row);
+        return rowGroup;
+      }
+
+      @Override
+      public void close()
+      {
+        closed.set(true);
+      }
+    };
+    final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]));
+
+    final List<List<Object>> batches = new ArrayList<>();
+    try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of("datasource"), access)
+        .makeCursorHolder(spec(2, Set.of("size")))) {
+      final VectorCursor cursor = holder.asVectorCursor();
+      final VectorValueSelector size = cursor.getColumnSelectorFactory().makeValueSelector("size");
+      while (!cursor.isDone()) {
+        final List<Object> batch = new ArrayList<>();
+        for (int i = 0; i < cursor.getCurrentVectorSize(); i++) {
+          batch.add(size.getNullVector()[i] ? null : size.getLongVector()[i]);
+        }
+        batches.add(batch);
+        cursor.advance();
+      }
+    }
+
+    Assertions.assertEquals(List.of(List.of(1L), Arrays.asList((Object) null)), batches);
+    Assertions.assertTrue(closed.get());
+  }
+
+  /**
+   * A vectorized query asks the provider for row groups of its vector size only, and the row cursor's row groups
+   * aren't requested.
+   */
+  @Test
+  public void testVectorizedQueryRequestsOnlyVectorSizedRowGroups()
+  {
+    final List<Integer> requestedMaxRows = new ArrayList<>();
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> {
+      requestedMaxRows.add(maxRows);
+      return SystemTableRowGroup.fromRows(ROWS, columns, maxRows);
+    };
+
+    try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
+        .makeCursorHolder(spec(2, null))) {
+      Assertions.assertEquals(List.of(), requestedMaxRows);
+      Assertions.assertFalse(holder.asVectorCursor().isDone());
+    }
+
+    Assertions.assertEquals(List.of(2), requestedMaxRows);
+  }
+
   @Test
   public void testRejectsValueOfWrongType()
   {
-    final SystemTableDataProvider provider = (filters, columns) -> List.<Object[]>of(new Object[]{"allowed", "not a number"});
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        List.<Object[]>of(new Object[]{"allowed", "not a number"}),
+        columns,
+        maxRows
+    );
 
     try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
         .makeCursorHolder(spec(2, null))) {
@@ -187,7 +298,12 @@ public class SystemTableVectorCursorTest
 
   private static SystemTableCursorFactory cursorFactory(final SystemTableAccess access)
   {
-    return new SystemTableCursorFactory((filters, columns) -> ROWS, SIGNATURE, Set.of(), access);
+    return new SystemTableCursorFactory(
+        (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(ROWS, columns, maxRows),
+        SIGNATURE,
+        Set.of(),
+        access
+    );
   }
 
   private static CursorBuildSpec spec(final int vectorSize, @Nullable final Set<String> physicalColumns)

@@ -132,9 +132,10 @@ public class SystemTableSegmentWranglerTest
         throw new IllegalStateException("failed to read rows");
       }
     };
-    final SystemTableDataProvider provider = (filters, columns) -> () -> CloseableIterators.wrap(
-        failingRows,
-        () -> closed.set(true)
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        () -> CloseableIterators.wrap(failingRows, () -> closed.set(true)),
+        columns,
+        maxRows
     );
     final SystemTableSegment segment =
         new SystemTableSegment(provider, SystemTableCursorFactoryTest.SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS);
