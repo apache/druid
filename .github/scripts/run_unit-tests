@@ -21,9 +21,7 @@ set -x
 OPTS+=" -Dsurefire.failIfNoSpecifiedTests=false -P skip-static-checks -Dweb.console.skip=true"
 OPTS+=" -Djacoco.destFile=target/jacoco-${HASH}.exec"
 
-# The build output comes from the compile job, which ran `install`. The `test` phase resolves
-# dependency modules to target/classes instead of jars, so the incremental check would
-# recompile every module that has a dependency.
+# The build output is already compiled, the incremental check would recompile it anyway.
 OPTS+=" -Dmaven.compiler.useIncrementalCompilation=false"
 
 ./mvnw -B $OPTS test "-DjfrProfilerArgLine=$JFR_PROFILER_ARG_LINE" "$@"
