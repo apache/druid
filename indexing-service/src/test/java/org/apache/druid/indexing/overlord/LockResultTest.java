@@ -43,7 +43,7 @@ public class LockResultTest
   @Test
   public void testSerdeOmitsNullFailureReason() throws Exception
   {
-    final String json = mapper.writeValueAsString(LockResult.fail());
+    final String json = mapper.writeValueAsString(new LockResult(null, null, true, null));
     Assertions.assertFalse(json.contains("failureReason"), json);
     Assertions.assertNull(mapper.readValue(json, LockResult.class).getFailureReason());
   }

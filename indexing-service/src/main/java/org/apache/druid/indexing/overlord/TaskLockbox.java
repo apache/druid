@@ -125,7 +125,7 @@ public class TaskLockbox
    * the task is removed. This is a concurrent map so that it can be read without
    * acquiring the {@link #giant} lock.
    */
-  private final Map<String, String> taskIdToLastLockFailure = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, String> taskIdToLastLockFailure = new ConcurrentHashMap<>();
 
   /**
    * Maximum number of conflicting locks to include in a lock failure reason.
@@ -439,7 +439,9 @@ public class TaskLockbox
         if (lockRequestForNewSegment.getGranularity() == LockGranularity.SEGMENT) {
           newSegmentId = allocateSegmentId(lockRequestForNewSegment, request.getVersion(), null);
           if (newSegmentId == null) {
-            return LockResult.fail();
+            return LockResult.fail(
+                StringUtils.format("Could not allocate segment ID for interval[%s]", request.getInterval())
+            );
           }
           convertedRequest = new SpecificSegmentLockRequest(lockRequestForNewSegment, newSegmentId);
         } else {

@@ -22,6 +22,7 @@ package org.apache.druid.indexing.overlord;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.base.Preconditions;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
 
@@ -51,19 +52,14 @@ public class LockResult
     return new LockResult(taskLock, newSegmentId, false, null);
   }
 
-  public static LockResult fail()
+  public static LockResult fail(String failureReason)
   {
-    return fail(null);
-  }
-
-  public static LockResult fail(@Nullable String failureReason)
-  {
-    return new LockResult(null, null, false, failureReason);
+    return new LockResult(null, null, false, Preconditions.checkNotNull(failureReason, "failureReason"));
   }
 
   public static LockResult revoked(TaskLock taskLock)
   {
-    return new LockResult(taskLock, null, true, null);
+    return new LockResult(taskLock, null, true, "Lock revoked");
   }
 
   @JsonCreator
