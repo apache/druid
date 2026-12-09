@@ -149,6 +149,8 @@ public class OverlordResourceTest
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(
         Optional.of(taskRunner)
     ).anyTimes();
+    EasyMock.expect(taskLockbox.getLastLockFailure(EasyMock.anyString(), EasyMock.anyString()))
+            .andStubReturn(null);
 
     AuthorizerMapper authMapper = new AuthorizerMapper(null)
     {
@@ -497,6 +499,45 @@ public class OverlordResourceTest
         ).getEntity();
     Assertions.assertEquals(1, responseObjects.size());
     Assertions.assertEquals("id_2", responseObjects.get(0).getId());
+  }
+
+  @Test
+  public void testGetTasksFilterWaitingStateShowsLastLockFailure()
+  {
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(
+                TaskLookupType.ACTIVE,
+                ActiveTaskLookup.getInstance()
+            ),
+            null
+        )
+    ).andStubReturn(
+        ImmutableList.of(
+            createTaskStatusPlus("id_1", TaskState.RUNNING, "allow"),
+            createTaskStatusPlus("id_2", TaskState.RUNNING, "allow")
+        )
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks())
+            .andReturn(ImmutableList.of());
+    EasyMock.expect(taskLockbox.getLastLockFailure("allow", "id_1"))
+            .andReturn("Lock conflicts with tasks[id_0]");
+
+    replayAll();
+
+    List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
+        .getTasks("waiting", null, null, null, null, req)
+        .getEntity();
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals("id_1", responseObjects.get(0).getId());
+    Assertions.assertEquals(RunnerTaskState.WAITING, responseObjects.get(0).getRunnerStatusCode());
+    Assertions.assertEquals(
+        "Last lock attempt failed: Lock conflicts with tasks[id_0]",
+        responseObjects.get(0).getErrorMsg()
+    );
+    Assertions.assertEquals("id_2", responseObjects.get(1).getId());
+    Assertions.assertNull(responseObjects.get(1).getErrorMsg());
   }
 
   @Test

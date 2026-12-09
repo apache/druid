@@ -26,6 +26,10 @@ import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.indexer.TaskStatusPlus;
+import org.apache.druid.indexer.granularity.UniformGranularitySpec;
+import org.apache.druid.indexing.common.TaskLockType;
+import org.apache.druid.indexing.common.actions.TaskActionHolder;
+import org.apache.druid.indexing.common.actions.TimeChunkLockTryAcquireAction;
 import org.apache.druid.indexing.common.task.CompactionTask;
 import org.apache.druid.indexing.common.task.IndexTask;
 import org.apache.druid.indexing.common.task.NoopTask;
@@ -42,6 +46,7 @@ import org.apache.druid.indexing.overlord.supervisor.SupervisorStatus;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.metadata.storage.postgresql.PostgreSQLMetadataStorageModule;
 import org.apache.druid.query.DruidMetrics;
@@ -464,6 +469,84 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
 
     Assertions.assertFalse(logs.isEmpty());
     Assertions.assertTrue(logs.contains(expectedLogLine), "Actual logs are: " + logs);
+  }
+
+  @Test
+  public void test_waitingTask_showsConflictingLockInErrorMessage() throws Exception
+  {
+    final Interval interval = Intervals.of("2025-06-01/2025-06-02");
+
+    // Start a high priority task and acquire a lock on the interval on its behalf
+    final String lockHolderTaskId = IdUtils.getRandomId();
+    final NoopTask lockHolderTask = new NoopTask(
+        lockHolderTaskId,
+        null,
+        dataSource,
+        300_000L,
+        0L,
+        Map.of("priority", 100)
+    );
+    cluster.callApi().onLeaderOverlord(o -> o.runTask(lockHolderTaskId, lockHolderTask));
+    eventCollector.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName(NoopTask.EVENT_STARTED)
+                      .hasDimension(DruidMetrics.TASK_ID, lockHolderTaskId)
+    );
+
+    final URI leaderOverlordUri = cluster.callApi().onLeaderOverlord(OverlordClient::findCurrentLeader);
+    final byte[] lockActionPayload = overlord.bindings().jsonMapper().writeValueAsBytes(
+        new TaskActionHolder(
+            lockHolderTask,
+            new TimeChunkLockTryAcquireAction(TaskLockType.EXCLUSIVE, interval)
+        )
+    );
+    try (HttpClient httpClient = HttpClient.newHttpClient()) {
+      final HttpResponse<String> response = httpClient.send(
+          HttpRequest.newBuilder(URI.create(leaderOverlordUri + "/druid/indexer/v1/action"))
+                     .header("Content-Type", "application/json")
+                     .POST(HttpRequest.BodyPublishers.ofByteArray(lockActionPayload))
+                     .build(),
+          HttpResponse.BodyHandlers.ofString()
+      );
+      Assertions.assertEquals(200, response.statusCode(), response.body());
+      Assertions.assertTrue(response.body().contains("\"version\""), "Lock not acquired: " + response.body());
+    }
+
+    // Submit an index task of lower priority which needs a lock on the same interval
+    final String waitingTaskId = IdUtils.getRandomId();
+    final IndexTask waitingTask = MoreResources.Task.BASIC_INDEX
+        .get()
+        .granularitySpec(new UniformGranularitySpec(Granularities.DAY, null, List.of(interval)))
+        .dataSource(dataSource)
+        .withId(waitingTaskId);
+    cluster.callApi().onLeaderOverlord(o -> o.runTask(waitingTaskId, waitingTask));
+
+    // Verify that the WAITING task reports the conflicting lock
+    final List<TaskStatusPlus> waitingTasks = cluster.callApi().waitForResult(
+        () -> cluster.callApi().getTasks(dataSource, "waiting"),
+        tasks -> tasks.size() == 1 && tasks.get(0).getErrorMsg() != null
+    ).go();
+
+    final TaskStatusPlus waitingTaskStatus = waitingTasks.get(0);
+    Assertions.assertEquals(waitingTaskId, waitingTaskStatus.getId());
+    Assertions.assertEquals(
+        StringUtils.format(
+            "Last lock attempt failed: Requested EXCLUSIVE lock on interval[%1$s] with priority[50]"
+            + " conflicts with [1] existing lock(s) of same or higher priority:"
+            + " [EXCLUSIVE lock on interval[%1$s] with priority[100] held by tasks[%2$s]]",
+            interval, lockHolderTaskId
+        ),
+        waitingTaskStatus.getErrorMsg()
+    );
+
+    // Verify that the message is also available in sys.tasks
+    final String sysTasksErrorMsg = cluster.runSql(
+        "SELECT error_msg FROM sys.tasks WHERE task_id = '%s' AND runner_status = 'WAITING'",
+        waitingTaskId
+    );
+    Assertions.assertTrue(
+        sysTasksErrorMsg.contains(StringUtils.format("held by tasks[%s]", lockHolderTaskId)),
+        "Actual error_msg in sys.tasks: " + sysTasksErrorMsg
+    );
   }
 
   private KafkaSupervisorSpec createKafkaSupervisor(String topic)
