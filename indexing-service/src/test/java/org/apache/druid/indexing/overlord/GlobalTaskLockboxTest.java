@@ -331,7 +331,7 @@ public class GlobalTaskLockboxTest
   }
 
   @Test
-  public void testLockFailureReasonIsRecordedAndCleared()
+  public void testLockFailureReasonIsRetainedUntilTaskIsRemoved()
   {
     final Interval interval = Intervals.of("2015-01-01/2015-01-02");
     final Task task1 = NoopTask.create();
@@ -360,15 +360,13 @@ public class GlobalTaskLockboxTest
                .getFailureReason()
     );
 
-    // Failure reason is cleared when the task is removed
-    lockbox.remove(task2);
-    Assertions.assertNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
-
-    // Failure reason is cleared when the task acquires the lock
-    lockbox.add(task2);
-    Assertions.assertFalse(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval).isOk());
+    // Failure reason is retained even after the task acquires a lock
     lockbox.remove(task1);
     Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval).isOk());
+    Assertions.assertNotNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
+
+    // Failure reason is cleared when the task is removed
+    lockbox.remove(task2);
     Assertions.assertNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
   }
 

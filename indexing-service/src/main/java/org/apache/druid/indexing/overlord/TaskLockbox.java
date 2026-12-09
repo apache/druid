@@ -120,9 +120,10 @@ public class TaskLockbox
   private final Map<String, Set<String>> activeAllocatorIdToTaskIds = new HashMap<>();
 
   /**
-   * An entry is cleared when the task successfully acquires a lock or when the
-   * task is removed. This is a concurrent map so that it can be read without
-   * acquiring the {@link #giant} lock.
+   * An entry is cleared only when the task is removed. It is not cleared on a
+   * successful lock acquisition since a task may need to acquire multiple locks.
+   * This is a concurrent map so that it can be read without acquiring the
+   * {@link #giant} lock.
    */
   private final ConcurrentHashMap<String, String> taskIdToLastLockFailure = new ConcurrentHashMap<>();
 
@@ -587,8 +588,6 @@ public class TaskLockbox
     final LockPosseResult result = createOrFindLockPosseInternal(request, task, persist);
     if (result.posse == null && result.failureReason != null) {
       taskIdToLastLockFailure.put(task.getId(), result.failureReason);
-    } else {
-      taskIdToLastLockFailure.remove(task.getId());
     }
     return result;
   }
@@ -1742,9 +1741,8 @@ public class TaskLockbox
 
   /**
    * Returns the reason for the most recent failed lock attempt of the given task,
-   * or null if the task has not failed to acquire a lock since its last
-   * successful lock acquisition. This method does not acquire the {@link #giant}
-   * lock.
+   * or null if the task has never failed to acquire a lock. This method does not
+   * acquire the {@link #giant} lock.
    */
   @Nullable
   public String getLastLockFailure(String taskId)

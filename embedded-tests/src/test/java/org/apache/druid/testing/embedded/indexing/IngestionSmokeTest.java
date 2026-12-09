@@ -550,6 +550,14 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
         sysTasksErrorMsg.contains(StringUtils.format("held by tasks[%s]", lockHolderTaskId)),
         "Actual error_msg in sys.tasks: " + sysTasksErrorMsg
     );
+
+    // Cancel the waiting task while the lock is still held so that it never
+    // starts running on a worker
+    cluster.callApi().onLeaderOverlord(o -> o.cancelTask(waitingTaskId));
+    cluster.callApi().waitForResult(
+        () -> cluster.callApi().getTaskStatus(waitingTaskId),
+        status -> status.isComplete()
+    ).go();
   }
 
   private KafkaSupervisorSpec createKafkaSupervisor(String topic)
