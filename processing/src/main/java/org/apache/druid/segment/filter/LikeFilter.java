@@ -95,7 +95,6 @@ public class LikeFilter implements Filter
         return regexIndex;
       }
     }
-    // fall back with an extractionFn, for columns without RegexMatchIndexes, or for patterns it cannot index
     if (isSimplePrefix()) {
       final LexicographicalRangeIndexes rangeIndexes = indexSupplier.as(LexicographicalRangeIndexes.class);
       if (rangeIndexes != null) {
