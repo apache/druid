@@ -33,6 +33,7 @@ import org.apache.druid.utils.RuntimeInfo;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.stream.Collectors;
@@ -347,6 +348,11 @@ public class EmbeddedDruidCluster implements EmbeddedResource
     return clusterApis.runSql(sql, args);
   }
 
+  public String runSql(final String sql, final Map<String, Object> context, final Object... args)
+  {
+    return clusterApis.runSql(sql, context, args);
+  }
+
   EmbeddedDruidServer<?> anyServer()
   {
     return servers.get(0);
@@ -368,6 +374,17 @@ public class EmbeddedDruidCluster implements EmbeddedResource
         foundServer,
         StringUtils.format("Cluster has no %s", serverType.getSimpleName())
     );
+  }
+
+  /**
+   * Returns all the servers of the given type in this cluster, in the order in which they were added.
+   */
+  <S extends EmbeddedDruidServer<S>> List<S> findServersOfType(Class<S> serverType)
+  {
+    return servers.stream()
+                  .filter(serverType::isInstance)
+                  .map(serverType::cast)
+                  .collect(Collectors.toList());
   }
 
   private void validateNotStarted()

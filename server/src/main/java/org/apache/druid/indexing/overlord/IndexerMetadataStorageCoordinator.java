@@ -582,19 +582,19 @@ public interface IndexerMetadataStorageCoordinator
    * Returns a list of up to {@code limit} unused segment intervals for the specified datasource. Segments are filtered
    * based on the following criteria:
    *
-   * <li> The start time of the segment must be no earlier than the specified {@code minStartTime} (if not null). </li>
+   * <li> The end time of the segment must be later than the specified {@code minEndTime} (if not null). </li>
    * <li> The end time of the segment must be no later than the specified {@code maxEndTime}. </li>
    * <li> The {@code used_status_last_updated} time of the segment must be no later than {@code maxUsedStatusLastUpdatedTime}.
    *      Segments that have no {@code used_status_last_updated} time (due to an upgrade from legacy Druid) will
    *      have {@code maxUsedStatusLastUpdatedTime} ignored. </li>
    *
-   * @return list of intervals ordered by segment start time and then by end time. Note that the list may contain
+   * @return list of intervals ordered by segment end time and then by start time. Note that the list may contain
    * duplicate intervals.
    *
    */
   List<Interval> getUnusedSegmentIntervals(
       String dataSource,
-      @Nullable DateTime minStartTime,
+      @Nullable DateTime minEndTime,
       DateTime maxEndTime,
       int limit,
       DateTime maxUsedStatusLastUpdatedTime

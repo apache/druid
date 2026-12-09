@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         description: "Artifacts to download. For example: 'unit-test-reports-*'"
+      timeout_minutes:
+        required: false
+        type: number
+        default: 60
+        description: "Timeout in minutes for the script step"
       execute:
         required: false
         type: boolean
@@ -97,7 +102,7 @@ jobs:
 
       - name: '⚡ ${{ inputs.script }}'
         run: ${{ inputs.script }}
-        timeout-minutes: 60
+        timeout-minutes: ${{ inputs.timeout_minutes }}
 
       - name: 🧾 test report
         if: ${{ hashFiles('**/TEST-*.xml') != '' }}

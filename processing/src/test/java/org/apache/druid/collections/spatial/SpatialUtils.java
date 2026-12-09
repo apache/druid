@@ -22,10 +22,28 @@ package org.apache.druid.collections.spatial;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 
+/**
+ * Utilities for generating spatial test data.
+ */
 public class SpatialUtils
 {
   private static Random random = ThreadLocalRandom.current();
 
+  /**
+   * Meters per degree of latitude on the sphere used by {@link RTreeUtils#calculateHaversineDistance}.
+   */
+  private static final double METERS_PER_DEGREE = 6371000.0 * Math.PI / 180;
+
+  /**
+   * Fraction of the radius by which generated points stay clear of the circle's edge. It must exceed the error from
+   * our flat-earth offsets and from rounding coordinates to float, which is up to about a third of a meter.
+   */
+  private static final double EDGE_MARGIN = 0.01;
+
+  /**
+   * Returns random points whose haversine distance from the center, in meters, is either less than
+   * {@code circleRadius} or greater than it, with a margin of {@link #EDGE_MARGIN} times the radius.
+   */
   public static float[][] generateGeoCoordinatesAroundCircle(
       float circleCenterLat,
       float circleCenterLon,
@@ -41,16 +59,16 @@ public class SpatialUtils
       double distance;
       if (shouldBeInside) {
         // Generate random distance within the circle's radius
-        distance = circleRadius * Math.sqrt(random.nextDouble()) - 1;
+        distance = (1 - EDGE_MARGIN) * circleRadius * Math.sqrt(random.nextDouble());
       } else {
         // Generate random points outside of circle but slightly beyond the circle's radius
-        distance = circleRadius + 100 * random.nextDouble();
+        distance = (1 + EDGE_MARGIN) * circleRadius + 100 * random.nextDouble();
       }
 
       // Calculate new latitude and longitude
-      double latitude = circleCenterLat
-                        + distance * Math.cos(angle) / 111000; // 1 degree is approximately 111,000 meters
-      double longitude = circleCenterLon + distance * Math.sin(angle) / (111000 * Math.cos(Math.toRadians(latitude)));
+      double latitude = circleCenterLat + distance * Math.cos(angle) / METERS_PER_DEGREE;
+      double longitude = circleCenterLon
+                         + distance * Math.sin(angle) / (METERS_PER_DEGREE * Math.cos(Math.toRadians(latitude)));
 
       geoCoordinates[i][0] = (float) latitude;
       geoCoordinates[i][1] = (float) longitude;

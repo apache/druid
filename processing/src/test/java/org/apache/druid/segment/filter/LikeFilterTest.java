@@ -377,6 +377,18 @@ public class LikeFilterTest extends BaseFilterTest
   }
 
   @Test
+  public void testTrailingNewlineWithExtractionFn()
+  {
+    // the first four characters of "new\nline" end with a newline, which patterns ending in a literal do not match
+    final SubstringDimExtractionFn firstFour = new SubstringDimExtractionFn(0, 4);
+    assertFilterMatches(new LikeDimFilter("dim1", "new", null, firstFour), ImmutableList.of());
+    assertFilterMatches(new LikeDimFilter("dim1", "%w", null, firstFour), ImmutableList.of());
+    assertFilterMatches(new LikeDimFilter("dim1", "n%w", null, firstFour), ImmutableList.of());
+    assertFilterMatches(new LikeDimFilter("dim1", "new%", null, firstFour), ImmutableList.of("6"));
+    assertFilterMatches(new LikeDimFilter("dim1", "new_", null, firstFour), ImmutableList.of("6"));
+  }
+
+  @Test
   public void testListFilteredVirtualColumn()
   {
     assertFilterMatchesSkipVectorize(
