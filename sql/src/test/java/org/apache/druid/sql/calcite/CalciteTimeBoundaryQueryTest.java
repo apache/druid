@@ -228,7 +228,11 @@ public class CalciteTimeBoundaryQueryTest extends BaseCalciteQueryTest
                               ),
                               "j0.",
                               equalsCondition(
-                                  makeExpression("CAST(\"m1\", 'LONG')"),
+                                  DruidExpression.ofExpression(
+                                      ColumnType.LONG,
+                                      args -> "CAST(\"m1\", 'LONG')",
+                                      ImmutableList.of()
+                                  ),
                                   DruidExpression.ofColumn(ColumnType.LONG, "j0.cnt")
                               ),
                               JoinType.INNER
