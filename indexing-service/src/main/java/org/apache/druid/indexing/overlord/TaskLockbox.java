@@ -120,16 +120,12 @@ public class TaskLockbox
   private final Map<String, Set<String>> activeAllocatorIdToTaskIds = new HashMap<>();
 
   /**
-   * Map from taskId to the reason for the most recent failed lock attempt of that
-   * task. An entry is cleared when the task successfully acquires a lock or when
-   * the task is removed. This is a concurrent map so that it can be read without
+   * An entry is cleared when the task successfully acquires a lock or when the
+   * task is removed. This is a concurrent map so that it can be read without
    * acquiring the {@link #giant} lock.
    */
   private final ConcurrentHashMap<String, String> taskIdToLastLockFailure = new ConcurrentHashMap<>();
 
-  /**
-   * Maximum number of conflicting locks to include in a lock failure reason.
-   */
   private static final int MAX_CONFLICTING_LOCKS_IN_REASON = 5;
 
   public TaskLockbox(
@@ -583,17 +579,13 @@ public class TaskLockbox
   }
 
   /**
-   * Creates a new lock posse or finds an existing one for the given request and
-   * adds the task to it. If the lock cannot be acquired, the failure reason is
-   * recorded in {@link #taskIdToLastLockFailure} for the given task.
-   *
-   * @return {@link LockPosseResult} containing the lock posse to use, or the
-   * reason why the lock could not be acquired.
+   * Same as {@link #createOrFindLockPosseInternal(LockRequest, Task, boolean)}
+   * but also records the failure reason in {@link #taskIdToLastLockFailure}.
    */
   private LockPosseResult createOrFindLockPosse(LockRequest request, Task task, boolean persist)
   {
     final LockPosseResult result = createOrFindLockPosseInternal(request, task, persist);
-    if (result.posse == null) {
+    if (result.posse == null && result.failureReason != null) {
       taskIdToLastLockFailure.put(task.getId(), result.failureReason);
     } else {
       taskIdToLastLockFailure.remove(task.getId());
@@ -601,6 +593,13 @@ public class TaskLockbox
     return result;
   }
 
+  /**
+   * Creates a new lock posse or finds an existing one for the given request and
+   * adds the task to it.
+   *
+   * @return {@link LockPosseResult} containing the lock posse to use, or the
+   * reason why the lock could not be acquired.
+   */
   private LockPosseResult createOrFindLockPosseInternal(LockRequest request, Task task, boolean persist)
   {
     Preconditions.checkState(!(request instanceof LockRequestForNewSegment), "Can't handle LockRequestForNewSegment");
