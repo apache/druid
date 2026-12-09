@@ -333,50 +333,42 @@ public class GlobalTaskLockboxTest
   @Test
   public void testLockFailureReasonIsRecordedAndCleared()
   {
-    final Interval interval = Intervals.of("2015-01-01/2015-01-03");
-    final Task task1 = NoopTask.create();
-    lockbox.add(task1);
-    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task1, interval).isOk());
-    Assertions.assertNull(lockbox.getLastLockFailure(task1.getDataSource(), task1.getId()));
-
-    // task2 fails to acquire the lock as task1 has the same priority
-    final Task task2 = NoopTask.create();
-    lockbox.add(task2);
-    final LockResult result = tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, Intervals.of("2015-01-01/2015-01-02"));
-    Assertions.assertFalse(result.isOk());
-    Assertions.assertEquals(
-        StringUtils.format(
-            "Requested lock of type[EXCLUSIVE] on interval[2015-01-01T00:00:00.000Z/2015-01-02T00:00:00.000Z]"
-            + " with priority[%1$d] conflicts with [1] existing lock(s) of same or higher priority:"
-            + " [Lock of type[EXCLUSIVE] on interval[%2$s] with priority[%1$d] held by tasks[%3$s]]",
-            task1.getPriority(), interval, task1.getId()
-        ),
-        result.getFailureReason()
-    );
-    Assertions.assertEquals(
-        result.getFailureReason(),
-        lockbox.getLastLockFailure(task2.getDataSource(), task2.getId())
-    );
-
-    // Failure reason is cleared once task2 acquires the lock
-    lockbox.remove(task1);
-    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval).isOk());
-    Assertions.assertNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
-  }
-
-  @Test
-  public void testLockFailureReasonIsClearedWhenTaskIsRemoved()
-  {
     final Interval interval = Intervals.of("2015-01-01/2015-01-02");
     final Task task1 = NoopTask.create();
     final Task task2 = NoopTask.create();
     lockbox.add(task1);
     lockbox.add(task2);
     Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task1, interval).isOk());
-    Assertions.assertFalse(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval).isOk());
-    Assertions.assertNotNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
 
+    // task2 fails to acquire the lock as task1 has the same priority
+    final LockResult result = tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval);
+    Assertions.assertFalse(result.isOk());
+    Assertions.assertEquals(
+        StringUtils.format(
+            "Requested lock of type[EXCLUSIVE] on interval[%1$s] with priority[%2$d] conflicts with [1] existing lock(s)"
+            + " of same or higher priority: [Lock of type[EXCLUSIVE] on interval[%1$s] with priority[%2$d] held by tasks[%3$s]]",
+            interval, task1.getPriority(), task1.getId()
+        ),
+        result.getFailureReason()
+    );
+    Assertions.assertEquals(result.getFailureReason(), lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
+
+    // APPEND locks are not supported with SEGMENT granularity
+    Assertions.assertEquals(
+        "Lock type[APPEND] is not supported with lock granularity[SEGMENT]",
+        lockbox.tryLock(task2, new SpecificSegmentLockRequest(TaskLockType.APPEND, task2, interval, "v1", 0))
+               .getFailureReason()
+    );
+
+    // Failure reason is cleared when the task is removed
     lockbox.remove(task2);
+    Assertions.assertNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
+
+    // Failure reason is cleared when the task acquires the lock
+    lockbox.add(task2);
+    Assertions.assertFalse(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval).isOk());
+    lockbox.remove(task1);
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task2, interval).isOk());
     Assertions.assertNull(lockbox.getLastLockFailure(task2.getDataSource(), task2.getId()));
   }
 
@@ -390,49 +382,23 @@ public class GlobalTaskLockboxTest
     lockbox.add(lowPriorityTask);
     lockbox.add(highPriorityTask);
     lockbox.add(mediumPriorityTask);
-
     Assertions.assertTrue(tryTimeChunkLock(TaskLockType.SHARED, lowPriorityTask, interval).isOk());
     Assertions.assertTrue(tryTimeChunkLock(TaskLockType.SHARED, highPriorityTask, interval).isOk());
 
-    // The lock of the low priority task is revocable and is not reported as blocking
-    final LockResult result = tryTimeChunkLock(TaskLockType.EXCLUSIVE, mediumPriorityTask, interval);
-    Assertions.assertFalse(result.isOk());
+    // The revocable lock of the low priority task is not reported and not revoked
     Assertions.assertEquals(
         StringUtils.format(
             "Requested lock of type[EXCLUSIVE] on interval[%1$s] with priority[%2$d] conflicts with [1] existing lock(s)"
             + " of same or higher priority: [Lock of type[SHARED] on interval[%1$s] with priority[%3$d] held by tasks[%4$s]]",
             interval, MEDIUM_PRIORITY, HIGH_PRIORITY, highPriorityTask.getId()
         ),
-        result.getFailureReason()
+        tryTimeChunkLock(TaskLockType.EXCLUSIVE, mediumPriorityTask, interval).getFailureReason()
     );
-
-    // No lock is revoked since the request failed
     Assertions.assertTrue(lockbox.findLocksForTask(lowPriorityTask).stream().noneMatch(TaskLock::isRevoked));
   }
 
   @Test
-  public void testLockFailureReasonForAppendLockWithSegmentGranularity()
-  {
-    final Interval interval = Intervals.of("2015-01-01/2015-01-02");
-    final Task task1 = NoopTask.create();
-    final Task task2 = NoopTask.create();
-    lockbox.add(task1);
-    lockbox.add(task2);
-    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task1, interval).isOk());
-
-    final LockResult result = lockbox.tryLock(
-        task2,
-        new SpecificSegmentLockRequest(TaskLockType.APPEND, task2, interval, "v1", 0)
-    );
-    Assertions.assertFalse(result.isOk());
-    Assertions.assertEquals(
-        "Lock type[APPEND] is not supported with lock granularity[SEGMENT]",
-        result.getFailureReason()
-    );
-  }
-
-  @Test
-  public void testAllocateSegmentsFailureContainsConflictingTasks()
+  public void testAllocateSegmentsFailureContainsLockFailureReason()
   {
     final Interval interval = Intervals.of("2015-01-01/2015-01-02");
     final Task task1 = NoopTask.create();
@@ -442,40 +408,22 @@ public class GlobalTaskLockboxTest
     Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task1, interval).isOk());
 
     final SegmentAllocateAction action = new SegmentAllocateAction(
-        task2.getDataSource(),
-        interval.getStart(),
-        Granularities.DAY,
-        Granularities.DAY,
-        "seq",
-        null,
-        false,
-        null,
-        LockGranularity.TIME_CHUNK,
-        TaskLockType.EXCLUSIVE
+        task2.getDataSource(), interval.getStart(), Granularities.DAY, Granularities.DAY,
+        "seq", null, false, null, LockGranularity.TIME_CHUNK, TaskLockType.EXCLUSIVE
     );
-    final List<SegmentAllocateResult> results = lockbox.allocateSegments(
-        List.of(new SegmentAllocateRequest(task2, action, 1)),
-        task2.getDataSource(),
-        interval,
-        false,
-        LockGranularity.TIME_CHUNK,
-        false
+    final SegmentAllocateResult result = Iterables.getOnlyElement(
+        lockbox.allocateSegments(
+            List.of(new SegmentAllocateRequest(task2, action, 1)),
+            task2.getDataSource(),
+            interval,
+            false,
+            LockGranularity.TIME_CHUNK,
+            false
+        )
     );
-
-    Assertions.assertEquals(1, results.size());
-    Assertions.assertFalse(results.get(0).isSuccess());
-    Assertions.assertTrue(
-        results.get(0).getErrorMessage().startsWith("Could not acquire lock: Requested lock of type[EXCLUSIVE]"),
-        results.get(0).getErrorMessage()
-    );
-    Assertions.assertTrue(
-        results.get(0).getErrorMessage().contains(StringUtils.format("held by tasks[%s]", task1.getId())),
-        results.get(0).getErrorMessage()
-    );
-    Assertions.assertEquals(
-        results.get(0).getErrorMessage(),
-        "Could not acquire lock: " + lockbox.getLastLockFailure(task2.getDataSource(), task2.getId())
-    );
+    final String lockFailure = lockbox.getLastLockFailure(task2.getDataSource(), task2.getId());
+    Assertions.assertTrue(lockFailure.contains(StringUtils.format("held by tasks[%s]", task1.getId())), lockFailure);
+    Assertions.assertEquals("Could not acquire lock: " + lockFailure, result.getErrorMessage());
   }
 
   @Test

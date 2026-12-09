@@ -20,7 +20,7 @@
 package org.apache.druid.indexing.overlord;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
@@ -48,7 +48,7 @@ public class LockResult
 
   public static LockResult ok(TaskLock taskLock, SegmentIdWithShardSpec newSegmentId)
   {
-    return new LockResult(taskLock, newSegmentId, false);
+    return new LockResult(taskLock, newSegmentId, false, null);
   }
 
   public static LockResult fail()
@@ -63,24 +63,15 @@ public class LockResult
 
   public static LockResult revoked(TaskLock taskLock)
   {
-    return new LockResult(taskLock, null, true);
+    return new LockResult(taskLock, null, true, null);
   }
 
   @JsonCreator
   public LockResult(
       @JsonProperty("taskLock") @Nullable TaskLock taskLock,
       @JsonProperty("newSegmentId") @Nullable SegmentIdWithShardSpec newSegmentId,
-      @JsonProperty("revoked") boolean revoked
-  )
-  {
-    this(taskLock, newSegmentId, revoked, null);
-  }
-
-  private LockResult(
-      @Nullable TaskLock taskLock,
-      @Nullable SegmentIdWithShardSpec newSegmentId,
-      boolean revoked,
-      @Nullable String failureReason
+      @JsonProperty("revoked") boolean revoked,
+      @JsonProperty("failureReason") @Nullable String failureReason
   )
   {
     this.taskLock = taskLock;
@@ -109,7 +100,8 @@ public class LockResult
     return revoked;
   }
 
-  @JsonIgnore
+  @JsonProperty("failureReason")
+  @JsonInclude(JsonInclude.Include.NON_NULL)
   @Nullable
   public String getFailureReason()
   {

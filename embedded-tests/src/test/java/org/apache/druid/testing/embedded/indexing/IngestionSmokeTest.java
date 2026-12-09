@@ -19,7 +19,9 @@
 
 package org.apache.druid.testing.embedded.indexing;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.google.common.base.Optional;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.TimestampSpec;
@@ -27,6 +29,7 @@ import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
+import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.TaskLockType;
 import org.apache.druid.indexing.common.actions.TaskActionHolder;
 import org.apache.druid.indexing.common.actions.TimeChunkLockTryAcquireAction;
@@ -51,6 +54,7 @@ import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.metadata.storage.postgresql.PostgreSQLMetadataStorageModule;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.http.SqlTaskStatus;
+import org.apache.druid.rpc.RequestBuilder;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.metadata.Metric;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
@@ -472,11 +476,11 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
   }
 
   @Test
-  public void test_waitingTask_showsConflictingLockInErrorMessage() throws Exception
+  public void test_waitingTask_showsConflictingLockInErrorMessage()
   {
     final Interval interval = Intervals.of("2025-06-01/2025-06-02");
 
-    // Start a high priority task and acquire a lock on the interval on its behalf
+    // Start a high priority task
     final String lockHolderTaskId = IdUtils.getRandomId();
     final NoopTask lockHolderTask = new NoopTask(
         lockHolderTaskId,
@@ -492,24 +496,23 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
                       .hasDimension(DruidMetrics.TASK_ID, lockHolderTaskId)
     );
 
-    final URI leaderOverlordUri = cluster.callApi().onLeaderOverlord(OverlordClient::findCurrentLeader);
-    final byte[] lockActionPayload = overlord.bindings().jsonMapper().writeValueAsBytes(
-        new TaskActionHolder(
-            lockHolderTask,
-            new TimeChunkLockTryAcquireAction(TaskLockType.EXCLUSIVE, interval)
-        )
+    // Acquire a lock for the task
+    final Map<String, TaskLock> responsePayload = cluster.callApi().serviceClient().onLeaderOverlord(
+        mapper -> new RequestBuilder(HttpMethod.POST, "/druid/indexer/v1/action")
+            .jsonContent(
+                mapper,
+                new TaskActionHolder(
+                    lockHolderTask,
+                    new TimeChunkLockTryAcquireAction(TaskLockType.EXCLUSIVE, interval)
+                )
+            ),
+        new TypeReference<>(){}
     );
-    try (HttpClient httpClient = HttpClient.newHttpClient()) {
-      final HttpResponse<String> response = httpClient.send(
-          HttpRequest.newBuilder(URI.create(leaderOverlordUri + "/druid/indexer/v1/action"))
-                     .header("Content-Type", "application/json")
-                     .POST(HttpRequest.BodyPublishers.ofByteArray(lockActionPayload))
-                     .build(),
-          HttpResponse.BodyHandlers.ofString()
-      );
-      Assertions.assertEquals(200, response.statusCode(), response.body());
-      Assertions.assertTrue(response.body().contains("\"version\""), "Lock not acquired: " + response.body());
-    }
+    Assertions.assertNotNull(responsePayload);
+
+    final TaskLock lockResult = responsePayload.get("result");
+    Assertions.assertNotNull(lockResult);
+    Assertions.assertEquals(lockHolderTask.getGroupId(), lockResult.getGroupId());
 
     // Submit an index task of lower priority which needs a lock on the same interval
     final String waitingTaskId = IdUtils.getRandomId();
