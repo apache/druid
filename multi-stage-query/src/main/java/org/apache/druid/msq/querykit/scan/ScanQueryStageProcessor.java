@@ -34,9 +34,14 @@ import org.apache.druid.msq.querykit.InputPruner;
 import org.apache.druid.msq.querykit.ReadableInput;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.scan.ScanQuery;
+import org.apache.druid.query.scan.ScanQueryEngine;
 import org.apache.druid.query.spec.QuerySegmentSpec;
+import org.apache.druid.query.spec.SpecificSegmentSpec;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.RowSignature;
@@ -123,6 +128,13 @@ public class ScanQueryStageProcessor extends BaseLeafStageProcessor
   protected InputPruner getInputPruner()
   {
     return limitTracker;
+  }
+
+  @Override
+  protected CursorBuildSpec makePrefetchCursorBuildSpec(final Segment mappedSegment, final SegmentDescriptor descriptor)
+  {
+    // The spec that ScanQueryFrameProcessor.runWithSegment builds its cursor with.
+    return ScanQueryEngine.makeCursorBuildSpec(query.withQuerySegmentSpec(new SpecificSegmentSpec(descriptor)), null);
   }
 
   @Override

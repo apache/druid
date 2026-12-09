@@ -27,6 +27,7 @@ import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.SettableFuture;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import it.unimi.dsi.fastutil.ints.IntList;
+import org.apache.druid.common.asyncresource.AsyncResourceCanceledException;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.frame.channel.ReadableFrameChannel;
 import org.apache.druid.java.util.common.Intervals;
@@ -38,6 +39,7 @@ import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.stage.ReadablePartition;
 import org.apache.druid.msq.input.stage.StageInputSlice;
 import org.apache.druid.query.Order;
+import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentReference;
 import org.apache.druid.segment.loading.AcquireMode;
@@ -60,11 +62,10 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -74,7 +75,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * acquired by callers through {@link SegmentReferenceHolder#getSegmentReferenceOnce()}. Callers that have acquired
  * segment references are responsible for closing those references, they will not be closed by this class.
  *
- * Load-ahead (see {@link #loadahead}) is a prefetch, so a full segment cache alone does not make it fail a query. When
+ * Load-ahead (see {@link #loadahead}) is speculative, so a full segment cache alone does not make it fail a query. When
  * a load-ahead acquisition finds no room in the segment cache before it has been handed out, the segment goes back into
  * {@link #loadableSegments} and load-ahead backs off for a while (see {@link #deferLoadahead}). Other failures do fail
  * the query, such as a load-ahead that runs out of room after it was handed out (a caller is waiting on it), a
@@ -88,6 +89,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * unready would make a further capacity failure fatal. Time order is thus best-effort under cache pressure, which can
  * only cost pruning, not correctness: {@link InputPruner#canSkip} is answered by what has been written so far, never by
  * what the queue was expected to hand out next.
+ * <p>
+ * When using partial loading and a {@link SegmentPrefetcher} is available for {@link #start(SegmentPrefetcher)}, as
+ * long as nobody is waiting for that segment, the prefetcher starts loading what the processor will read. The segment
+ * then counts as ready to hand out only once the prefetch is done, and it gets the prefetch folded into the segment it
+ * is handed (see {@link SegmentReferenceHolder#attachPrefetch}), so closing the segment releases what the prefetch
+ * pinned. Segments that were cached when the queue started are prefetched too, as they come within load-ahead reach
+ * (the first {@link #loadahead} inputs to be handed out) and within the {@link #loadahead} budget. A prefetch that
+ * finds no room in the segment cache backs load-ahead off, and its processor then loads what it needs on demand. Among
+ * the inputs that are ready to hand out, one whose prefetch succeeded goes before one that was not prefetched.
  */
 public class ReadableInputQueue implements Closeable
 {
@@ -98,6 +108,13 @@ public class ReadableInputQueue implements Closeable
    * stays full.
    */
   private static final int MAX_LOADAHEAD_COOLDOWN = 64;
+
+  /**
+   * Hand-out ranks of ready pending inputs; see {@link #handOutRank}. Higher goes first.
+   */
+  private static final int RANK_PLAIN = 0;
+  private static final int RANK_PREFETCHED = 1;
+  private static final int RANK_FAILED = 2;
 
   /**
    * Partitions to be read.
@@ -141,26 +158,35 @@ public class ReadableInputQueue implements Closeable
       new LinkedHashMap<>();
 
   /**
-   * Number of entries in {@link #pendingNextInputs} started by load-ahead, i.e. not {@link PendingInput#cached()}.
-   * Load-ahead keeps this topped up to {@link #loadahead}.
+   * Number of entries in {@link #pendingNextInputs} that count toward {@link #loadahead}, i.e. those started by
+   * load-ahead, and those that were {@link PendingInput#cached} once a prefetch has been started for them. Load-ahead
+   * keeps this topped up to {@link #loadahead}.
    */
   @GuardedBy("this")
   private int pendingLoadaheadCount;
 
   /**
+   * Inputs in {@link #pendingNextInputs} that rank above {@link #RANK_PLAIN} once they are ready to hand out,
+   * consisting of those whose load failed and those whose prefetch succeeded (see {@link #handOutRank}).
+   */
+  @GuardedBy("this")
+  private final Set<PendingInput> rankedPendingInputs = Sets.newIdentityHashSet();
+
+  /**
    * Number of upcoming load-ahead opportunities to skip, because the segment cache had no room for a recent
-   * load-ahead acquisition. Counts down one per input handed out by {@link #nextSegmentInput()}, which paces it by the
-   * progress of the stage.
+   * load-ahead acquisition or prefetch. Counts down one per input handed out by {@link #nextSegmentInput()}, which
+   * paces it by the progress of the stage.
    */
   @GuardedBy("this")
   private int loadaheadCooldown;
 
   /**
    * Length of the latest {@link #loadaheadCooldown}. Doubles (up to {@link #MAX_LOADAHEAD_COOLDOWN}) each time a
-   * load-ahead acquisition is deferred while no cooldown is running, and resets to zero once one succeeds, so a cache
-   * that stays full does not turn load-ahead into a stream of doomed acquisitions, yet load-ahead resumes at full speed
-   * once space frees up. A deferral during a cooldown does not double it again, since it comes from an acquisition that
-   * was already in flight when the cooldown started: several load-aheads failing together count as one failed round.
+   * load-ahead acquisition is deferred, or a prefetch finds no room, while no cooldown is running, and resets to zero
+   * once one succeeds, so a cache that stays full does not turn load-ahead into a stream of doomed acquisitions, yet
+   * load-ahead resumes at full speed once space frees up. A failure during a cooldown does not double it again, since
+   * it comes from an acquisition or prefetch that was already in flight when the cooldown started: several failing
+   * together count as one failed round.
    */
   @GuardedBy("this")
   private int loadaheadBackoff;
@@ -171,6 +197,19 @@ public class ReadableInputQueue implements Closeable
    */
   @GuardedBy("this")
   private boolean loggedLoadaheadDeferral;
+
+  /**
+   * Like {@link #loggedLoadaheadDeferral}, for prefetches that find no room in the segment cache.
+   */
+  @GuardedBy("this")
+  private boolean loggedPrefetchDeferral;
+
+  /**
+   * Whether we have logged about a prefetch failing for a reason other than a full segment cache. The first such
+   * failure is logged at WARN and the rest at DEBUG.
+   */
+  @GuardedBy("this")
+  private boolean loggedPrefetchFailure;
 
   /**
    * Interval of the last group probed by {@link #acquireCachedInNextGroup()}. Intervals in the same group compare equal
@@ -192,6 +231,14 @@ public class ReadableInputQueue implements Closeable
    */
   @GuardedBy("this")
   private boolean closed = false;
+
+  /**
+   * Prefetcher from {@link #start(SegmentPrefetcher)}, or null if segments loaded ahead are not prefetched. Set once,
+   * before any segment is acquired; volatile so that {@link #startPrefetch}, which runs outside the queue monitor,
+   * sees it.
+   */
+  @Nullable
+  private volatile SegmentPrefetcher prefetcher;
 
   private final StandardPartitionReader partitionReader;
   private final int loadahead;
@@ -277,18 +324,29 @@ public class ReadableInputQueue implements Closeable
   }
 
   /**
+   * Same as {@link #start(SegmentPrefetcher)} without a prefetcher (partial segments loaded ahead are not prefetched
+   * beyond the metadata header).
+   */
+  public void start()
+  {
+    start(null);
+  }
+
+  /**
    * If this method has not yet been called, then:
    * (1) acquire the locally-cached segments of the first interval group, see {@link #acquireCachedInNextGroup()}. When
    * {@link #timeOrder} is {@link Order#NONE}, that is all locally-cached segments.
-   * (2) start loading up to {@link #loadahead} additional segments for future calls to {@link #nextInput()}
+   * (2) start loading up to {@link #loadahead} additional segments for future calls to {@link #nextInput()}, and
+   * prefetching them with {@code prefetcher} as they become ready (see {@link SegmentPrefetcher}), if one is given.
    * If this method has previously been called, subsequent calls do nothing.
    * This is separated from the constructor because we don't want to acquire resources immediately on construction.
    */
-  public void start()
+  public void start(@Nullable final SegmentPrefetcher prefetcher)
   {
     if (started.compareAndSet(false, true)) {
       // (1) acquire the locally-cached segments of the first interval group
       synchronized (this) {
+        this.prefetcher = prefetcher;
         acquireCachedInNextGroup();
       }
 
@@ -320,13 +378,13 @@ public class ReadableInputQueue implements Closeable
     }
 
     if (canSkipRemaining()) {
-      final List<ListenableFuture<NumberedReadableInput>> skippedFutures;
+      final List<PendingInput> skippedInputs;
       synchronized (this) {
-        skippedFutures = new ArrayList<>(pendingNextInputs.keySet());
+        skippedInputs = new ArrayList<>(pendingNextInputs.values());
         pendingNextInputs.clear();
         pendingLoadaheadCount = 0;
       }
-      releaseSkippedInputs(skippedFutures);
+      releaseSkippedInputs(skippedInputs);
       return null;
     }
 
@@ -420,29 +478,29 @@ public class ReadableInputQueue implements Closeable
       topUpLoadahead();
     }
 
-    final List<ListenableFuture<NumberedReadableInput>> skippedFutures = new ArrayList<>();
+    final List<PendingInput> skippedInputs = new ArrayList<>();
     ListenableFuture<NumberedReadableInput> unskippedFuture = null;
     LoadableSegment unskippedSegment = null;
 
     synchronized (this) {
       acquireCachedInNextGroup();
       while (unskippedFuture == null && !pendingNextInputs.isEmpty()) {
-        final ListenableFuture<NumberedReadableInput> selectedFuture = selectPendingInput();
-        final PendingInput selectedInput = removePendingInput(selectedFuture);
+        final PendingInput selectedInput = selectPendingInput();
+        removePendingInput(selectedInput.future);
         // The selected segment may have been pruned since its load was started, check if it can be skipped once more
         // before handing it out.
         if (canSkipSegment(selectedInput.segment())) {
-          skippedFutures.add(selectedFuture);
+          skippedInputs.add(selectedInput);
           // Skipping may have moved the next input to a new interval group.
           acquireCachedInNextGroup();
         } else {
-          unskippedFuture = selectedFuture;
+          unskippedFuture = selectedInput.handOutFuture();
           unskippedSegment = selectedInput.segment();
         }
       }
     }
 
-    releaseSkippedInputs(skippedFutures);
+    releaseSkippedInputs(skippedInputs);
 
     final ListenableFuture<NumberedReadableInput> future;
     final LoadableSegment segment;
@@ -490,28 +548,53 @@ public class ReadableInputQueue implements Closeable
   }
 
   /**
-   * Starts load-ahead acquisitions until {@link #pendingLoadaheadCount} reaches {@link #loadahead}. Stops early when
-   * the queue is closed, a {@link #loadaheadCooldown} is running, {@link #inputPruner} rules out every remaining input,
-   * no segments remain to be acquired, or an acquisition is deferred for lack of room in the segment cache (which
-   * starts a cooldown).
+   * Starts prefetches for cached inputs within load-ahead reach that have none (see {@link #nextPrefetchCandidate}),
+   * and load-ahead acquisitions until {@link #pendingLoadaheadCount} reaches {@link #loadahead}. Stops early when the
+   * queue is closed, a {@link #loadaheadCooldown} is running, {@link #inputPruner} rules out every remaining input, no
+   * segments remain to be acquired, or an acquisition is deferred for lack of room in the segment cache (which starts a
+   * cooldown).
    * <p>
    * Acquires one segment at a time, registering its ready callback before acquiring the next: the callback fires
-   * inline for an already-ready acquisition, so a no-room failure that is known right away starts the cooldown.
+   * inline for an already-ready acquisition, so a no-room failure that is known right away starts the cooldown. A
+   * load-ahead that is a cache hit is delivered already, so its prefetch is decided here, before the next segment is
+   * acquired.
    */
   private void topUpLoadahead()
   {
     while (true) {
-      final Acquisition acquisition;
+      PendingInput toPrefetch;
+      Acquisition acquisition = null;
       synchronized (this) {
-        if (closed || loadaheadCooldown > 0 || pendingLoadaheadCount >= loadahead) {
+        if (closed || loadaheadCooldown > 0) {
           return;
         }
-        acquisition = addLoadaheadFuture();
+        toPrefetch = nextPrefetchCandidate();
+        if (toPrefetch == null) {
+          if (pendingLoadaheadCount >= loadahead) {
+            return;
+          }
+          acquisition = addLoadaheadFuture();
+          if (acquisition == null) {
+            return;
+          }
+          if (acquisition.action() == null) {
+            final PendingInput cacheHit = pendingNextInputs.get(acquisition.future());
+            toPrefetch = decidePrefetch(Objects.requireNonNull(cacheHit, "cacheHit"));
+          }
+        }
+        if (toPrefetch != null) {
+          // The input was delivered already; it is handed out through a future that completes once the prefetch is
+          // done, which close() fails like any delivery in flight.
+          toPrefetch.prefetchState = PrefetchState.STARTING;
+          toPrefetch.handOut = SettableFuture.create();
+          inFlightDeliveries.add(toPrefetch.handOut);
+        }
       }
-      if (acquisition == null) {
-        return;
+      if (toPrefetch != null) {
+        startPrefetch(toPrefetch);
+      } else {
+        registerReadyCallback(acquisition);
       }
-      registerReadyCallback(acquisition);
     }
   }
 
@@ -548,33 +631,78 @@ public class ReadableInputQueue implements Closeable
    * Picks the pending input to hand out next. Never null and only called when {@link #pendingNextInputs} is nonempty.
    * <p>
    * The head of {@link #pendingNextInputs} is the pending input that comes first in hand-out order (see
-   * {@link #putPendingInput}). It is handed out if it is ready, or if nothing it could yield to is ready.
+   * {@link #putPendingInput}). It is handed out if it is ready (see {@link PendingInput#isReadyToHandOut}), or if
+   * nothing it could yield to is ready, except that among the ready inputs that are level with it in hand-out order,
+   * the one that ranks highest by {@link #handOutRank} goes first; ties go to the earlier input. The inputs that can
+   * outrank a ready one are in {@link #rankedPendingInputs}, so a ready head is picked without walking everything
+   * pending.
    */
   @GuardedBy("this")
-  private ListenableFuture<NumberedReadableInput> selectPendingInput()
+  private PendingInput selectPendingInput()
   {
-    final Iterator<Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput>> iterator =
-        pendingNextInputs.entrySet().iterator();
-    final Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput> head = iterator.next();
-    if (head.getKey().isDone()) {
-      // Eagerly hand out a ready head input.
-      return head.getKey();
-    }
+    final PendingInput head = pendingNextInputs.values().iterator().next();
+    final boolean headIsReady = head.isReadyToHandOut();
 
-    // head is not ready, seek for the next ready input who compares equal to head. for ordered inputs that means
-    // matching intervals, for unordered inputs any ready input is fine. A retried deferral yields to any ready input.
-    final Interval headInterval = head.getValue().interval();
-    final boolean headIsRetry = head.getValue().queued().deferred();
-    while (iterator.hasNext()) {
-      final Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput> entry = iterator.next();
-      if (entry.getKey().isDone()
-          && (headIsRetry || intervalOrder.compare(headInterval, entry.getValue().interval()) == 0)) {
-        return entry.getKey();
+    // Inputs level with the head in hand-out order may go before it: ones with matching intervals for ordered inputs,
+    // any ready input for unordered inputs. A retried deferral that is not ready yields to any ready input.
+    final boolean anyIntervalMayGo = !headIsReady && head.queued.deferred();
+    PendingInput best = headIsReady ? head : null;
+    int bestRank = headIsReady ? handOutRank(head) : -1;
+    for (final PendingInput input : rankedPendingInputs) {
+      if (bestRank == RANK_FAILED) {
+        break;
+      }
+      if (input == head || !input.isReadyToHandOut() || !isLevelWithHead(head, input, anyIntervalMayGo)) {
+        continue;
+      }
+      final int rank = handOutRank(input);
+      if (rank > bestRank) {
+        best = input;
+        bestRank = rank;
+      } else if (rank == bestRank && best != null && input.queued.position() < best.queued.position()) {
+        best = input;
       }
     }
+    if (best != null) {
+      return best;
+    }
 
-    // Nothing the head could yield to is loaded, so hand out the head and let the caller wait for it.
-    return head.getKey();
+    // The head is not ready and nothing outranks a plain ready input: the first ready input level with the head goes,
+    // and if there is none, the head, so the caller waits for it. Pending inputs are in hand-out order, so the walk
+    // ends at the first input that is not level with the head.
+    for (final PendingInput input : pendingNextInputs.values()) {
+      if (!isLevelWithHead(head, input, anyIntervalMayGo)) {
+        break;
+      }
+      if (input.isReadyToHandOut()) {
+        return input;
+      }
+    }
+    return head;
+  }
+
+  /**
+   * Whether {@code input} may be handed out in place of {@code head}, the pending input that comes first in hand-out
+   * order: their intervals compare equal under {@link #intervalOrder}, or any input may go (see
+   * {@link #selectPendingInput}).
+   */
+  private boolean isLevelWithHead(final PendingInput head, final PendingInput input, final boolean anyIntervalMayGo)
+  {
+    return anyIntervalMayGo || intervalOrder.compare(head.interval(), input.interval()) == 0;
+  }
+
+  /**
+   * Rank of a ready pending input for {@link #selectPendingInput}. Orders a failed load first, so the failure surfaces
+   * at once rather than after more work; then an input whose prefetch succeeded, which its processor can get right
+   * into; then an input that has no prefetch, or whose prefetch failed.
+   */
+  @GuardedBy("this")
+  private int handOutRank(final PendingInput input)
+  {
+    if (input.loadFailed) {
+      return RANK_FAILED;
+    }
+    return input.prefetched ? RANK_PREFETCHED : RANK_PLAIN;
   }
 
   /**
@@ -623,17 +751,24 @@ public class ReadableInputQueue implements Closeable
         if (canSkipSegment(nextSegment.segment())) {
           continue;
         }
-        final ListenableFuture<NumberedReadableInput> cachedFuture;
+        final SegmentReferenceHolder cachedHolder;
         try {
-          cachedFuture = acquireIfCached(nextSegment);
+          cachedHolder = acquireIfCached(nextSegment);
         }
         catch (Throwable t) {
           // acquireIfCached leaves the segment unacquired when it throws, so it goes back with the others.
           notCached.add(nextSegment);
           throw t;
         }
-        if (cachedFuture != null) {
-          putPendingInput(cachedFuture, new PendingInput(nextSegment, true));
+        if (cachedHolder != null) {
+          putPendingInput(
+              new PendingInput(
+                  nextSegment,
+                  Futures.immediateFuture(inputOf(nextSegment.inputNumber(), cachedHolder)),
+                  true,
+                  cachedHolder
+              )
+          );
         } else {
           notCached.add(nextSegment);
         }
@@ -680,20 +815,26 @@ public class ReadableInputQueue implements Closeable
   @GuardedBy("this")
   private Acquisition acquireSegment(final QueuedSegment nextSegment, final boolean loadahead)
   {
-    final ListenableFuture<NumberedReadableInput> cachedFuture = acquireIfCached(nextSegment);
-    if (cachedFuture != null) {
-      return new Acquisition(nextSegment, cachedFuture, null, loadahead);
+    final SegmentReferenceHolder cachedHolder = acquireIfCached(nextSegment);
+    if (cachedHolder != null) {
+      return new Acquisition(
+          nextSegment,
+          Futures.immediateFuture(inputOf(nextSegment.inputNumber(), cachedHolder)),
+          null,
+          loadahead,
+          cachedHolder
+      );
     }
     return loadSegment(nextSegment, loadahead);
   }
 
   /**
-   * Acquires {@code nextSegment} if it is cached, returning an already-completed future to it, or null if it is not
-   * cached.
+   * Acquires {@code nextSegment} if it is cached, returning the holder of the acquired segment, tracked in
+   * {@link #loadedSegments}, or null if it is not cached.
    */
   @GuardedBy("this")
   @Nullable
-  private ListenableFuture<NumberedReadableInput> acquireIfCached(final QueuedSegment nextSegment)
+  private SegmentReferenceHolder acquireIfCached(final QueuedSegment nextSegment)
   {
     final LoadableSegment loadableSegment = nextSegment.segment();
     final Optional<Segment> cachedSegment;
@@ -717,7 +858,7 @@ public class ReadableInputQueue implements Closeable
     if (cachedSegment.isEmpty()) {
       return null;
     }
-    return Futures.immediateFuture(addLoadedSegment(nextSegment.inputNumber(), loadableSegment, cachedSegment));
+    return addLoadedSegment(loadableSegment, cachedSegment);
   }
 
   /**
@@ -730,18 +871,17 @@ public class ReadableInputQueue implements Closeable
     final SettableFuture<NumberedReadableInput> future = SettableFuture.create();
     final AcquireSegmentAction acquireSegmentAction = nextSegment.segment().acquire(acquireMode);
     loadingSegments.put(acquireSegmentAction, future);
-    return new Acquisition(nextSegment, future, acquireSegmentAction, loadahead);
+    return new Acquisition(nextSegment, future, acquireSegmentAction, loadahead, null);
   }
 
   /**
    * Wraps a segment acquired for {@code loadableSegment} in a {@link SegmentReferenceHolder}, tracked in
-   * {@link #loadedSegments} so {@link #close()} releases it if it is never handed out, and returns the input to hand
-   * out. Both ways a segment becomes ready go through here: a cache hit in {@link #acquireIfCached} and a delivered
-   * load in {@link #onSegmentReady}.
+   * {@link #loadedSegments} so {@link #close()} releases it if it is never handed out, and returns the holder. Both
+   * ways a segment becomes ready go through here: a cache hit in {@link #acquireIfCached} and a delivered load in
+   * {@link #onSegmentReady}.
    */
   @GuardedBy("this")
-  private NumberedReadableInput addLoadedSegment(
-      final int inputNumber,
+  private SegmentReferenceHolder addLoadedSegment(
       final LoadableSegment loadableSegment,
       final Optional<Segment> segment
   )
@@ -751,6 +891,14 @@ public class ReadableInputQueue implements Closeable
         loadableSegment.description()
     );
     loadedSegments.add(holder);
+    return holder;
+  }
+
+  /**
+   * The input to hand out for a loaded segment.
+   */
+  private static NumberedReadableInput inputOf(final int inputNumber, final SegmentReferenceHolder holder)
+  {
     return new NumberedReadableInput(inputNumber, ReadableInput.segment(holder));
   }
 
@@ -812,6 +960,10 @@ public class ReadableInputQueue implements Closeable
    * racing {@link #close()} are arbitrated by a closed re-check plus {@link SettableFuture}'s behavior where the first
    * write wins (close() also fails in-flight futures but the losing write is a harmless no-op).
    * <p>
+   * A load-ahead that is still pending when it is delivered is prefetched first (see {@link #startPrefetch}), and its
+   * future completes once the prefetch is done (see {@link #deliverWhenPrefetchDone}), so that whoever gets it, a
+   * caller that claimed it in the meantime included, finds the prefetch folded into the segment and done.
+   * <p>
    * A load-ahead that fails for lack of room in the segment cache before it is handed out is deferred instead of
    * failed; see {@link #deferFailedLoadahead}.
    */
@@ -820,6 +972,7 @@ public class ReadableInputQueue implements Closeable
     final LoadableSegment loadableSegment = acquisition.segment();
     final AcquireSegmentAction acquireSegmentAction = acquisition.action();
     NumberedReadableInput input = null;
+    PendingInput inputToPrefetch = null;
     Throwable failure = null;
     final SettableFuture<NumberedReadableInput> future;
 
@@ -840,12 +993,19 @@ public class ReadableInputQueue implements Closeable
         // Ownership transfer; the delivered segment's close releases everything the acquire placed, and release()
         // runs the producer's delivery-accounting hook.
         releasedResult = acquireSegmentAction.release();
-        input = addLoadedSegment(acquisition.queued().inputNumber(), loadableSegment, releasedResult.getSegment());
+        final SegmentReferenceHolder holder = addLoadedSegment(loadableSegment, releasedResult.getSegment());
+        input = inputOf(acquisition.queued().inputNumber(), holder);
         // ownership is now with loadedSegments; close() will close the holder if it is never handed out
         releasedResult = null;
         if (acquisition.loadahead()) {
           // Load-ahead is working; stop backing off.
           loadaheadBackoff = 0;
+        }
+        final PendingInput pending = pendingNextInputs.get(future);
+        if (pending != null) {
+          // Not handed out yet (on-demand acquisitions never are pending).
+          pending.holder = holder;
+          inputToPrefetch = decidePrefetch(pending);
         }
       }
       catch (Throwable t) {
@@ -883,28 +1043,284 @@ public class ReadableInputQueue implements Closeable
           }
         }
       }
+      if (failure != null) {
+        final PendingInput pending = pendingNextInputs.get(future);
+        if (pending != null) {
+          // Not handed out yet: once its future fails below, it ranks first among the ready inputs.
+          pending.loadFailed = true;
+          pending.prefetchState = PrefetchState.NONE;
+          rankedPendingInputs.add(pending);
+        }
+      }
     }
 
-    // Re-check for close (under the monitor) just before completing the future: if the queue closed after the
-    // delivery work above, close() has drained (or is draining) the holder we just added to loadedSegments, so fail
-    // the future rather than hand the consumer a dead holder. The re-check only narrows that race as close() can still
-    // land between reading the flag here and the set() below, leaving the consumer with a holder that close() is
-    // also draining. That leftover race is handled by SegmentReferenceHolder.getSegmentReferenceOnce(), whichever of
-    // the consumer or close() reaches it first takes the reference and owns closing it, the other gets null, and the
-    // segment is never closed twice or leaked.
+    if (failure != null) {
+      future.setException(failure);
+      synchronized (this) {
+        inFlightDeliveries.remove(future);
+      }
+      return;
+    }
+
+    // Before the future completes, so that whoever gets the input finds the prefetch folded in and done. If close()
+    // got there first, the holder has been drained and there is nothing to attach the prefetch to.
+    final ListenableFuture<?> prefetchReady = inputToPrefetch == null ? null : startPrefetch(inputToPrefetch);
+    deliverWhenPrefetchDone(future, input, prefetchReady);
+  }
+
+  /**
+   * Completes {@code future} with {@code input} once {@code prefetchReady} is done, or right away if there is no
+   * prefetch. The future stays in {@link #inFlightDeliveries} until then, so {@link #close()} fails it if the queue
+   * closes first.
+   */
+  private void deliverWhenPrefetchDone(
+      final SettableFuture<NumberedReadableInput> future,
+      final NumberedReadableInput input,
+      @Nullable final ListenableFuture<?> prefetchReady
+  )
+  {
+    if (prefetchReady == null) {
+      deliver(future, input);
+    } else {
+      // Runs inline if the prefetch is done already.
+      prefetchReady.addListener(() -> deliver(future, input), MoreExecutors.directExecutor());
+    }
+  }
+
+  /**
+   * Completes {@code future} with {@code input}, or fails it if the queue has closed. The closed re-check only narrows
+   * the race with {@link #close()}, which drains the holder; what is left of it is settled by
+   * {@link SegmentReferenceHolder#getSegmentReferenceOnce()}: whichever of the consumer or close() takes the reference
+   * first owns closing it, so the segment is never closed twice or leaked. Called outside the queue monitor, since
+   * completing the future runs its listeners.
+   */
+  private void deliver(final SettableFuture<NumberedReadableInput> future, final NumberedReadableInput input)
+  {
     final boolean queueClosed;
     synchronized (this) {
       queueClosed = closed;
     }
-    if (failure != null) {
-      future.setException(failure);
-    } else if (queueClosed) {
+    if (queueClosed) {
       future.setException(DruidException.defensive("Input queue closed while segment load was in flight"));
     } else {
       future.set(input);
     }
     synchronized (this) {
       inFlightDeliveries.remove(future);
+    }
+  }
+
+  /**
+   * Whether a prefetch may be started for a load-ahead whose segment is delivered: there is a prefetcher, the input
+   * is loaded and no prefetch has been decided for it, load-ahead is not backing off, and nothing is ruling the input
+   * out. A load-ahead counts toward {@link #loadahead} already, so the budget does not come into it.
+   */
+  @GuardedBy("this")
+  private boolean canStartPrefetch(final PendingInput input)
+  {
+    return prefetcher != null
+           && !closed
+           && loadaheadCooldown == 0
+           && input.prefetchState == PrefetchState.NOT_STARTED
+           && input.holder != null
+           && !canSkipSegment(input.segment());
+  }
+
+  /**
+   * Decides the prefetch of a load-ahead whose segment is delivered: marks it {@link PrefetchState#STARTING} and
+   * returns it if {@link #canStartPrefetch} holds, else marks it {@link PrefetchState#NONE} and returns null. A
+   * load-ahead that cannot be prefetched as it arrives is handed out without a prefetch, and is not reconsidered later,
+   * which keeps {@link #nextPrefetchCandidate} to cached inputs.
+   */
+  @GuardedBy("this")
+  @Nullable
+  private PendingInput decidePrefetch(final PendingInput input)
+  {
+    if (canStartPrefetch(input)) {
+      input.prefetchState = PrefetchState.STARTING;
+      return input;
+    }
+    input.prefetchState = PrefetchState.NONE;
+    return null;
+  }
+
+  /**
+   * The next cached input to prefetch. This is the first pending input in hand-out order that was a cache hit at
+   * {@link #acquireCachedInNextGroup()} and whose prefetch has not been decided yet, or null if there is none within
+   * load-ahead reach, or the {@link #loadahead} budget is full. Load-aheads never show up here: their prefetch is
+   * decided when they are delivered (see {@link #decidePrefetch}).
+   * <p>
+   * Only the first {@link #loadahead} pending inputs are within reach. That keeps prefetching to the inputs about to
+   * be handed out, and keeps this walk short however many cached inputs are pending, which with {@link Order#NONE} is
+   * every cached segment of the stage; a cached input further out is prefetched once hand-outs bring it within reach.
+   * Inputs that {@link #inputPruner} rules out are marked so they are not considered again. Called with the queue open
+   * and load-ahead not backing off.
+   */
+  @GuardedBy("this")
+  @Nullable
+  private PendingInput nextPrefetchCandidate()
+  {
+    if (prefetcher == null || pendingLoadaheadCount >= loadahead) {
+      return null;
+    }
+    int withinReach = loadahead;
+    for (final PendingInput input : pendingNextInputs.values()) {
+      if (withinReach-- == 0) {
+        return null;
+      }
+      if (!input.cached || input.prefetchState != PrefetchState.NOT_STARTED) {
+        continue;
+      }
+      if (canSkipSegment(input.segment())) {
+        input.prefetchState = PrefetchState.NONE;
+        continue;
+      }
+      return input;
+    }
+    return null;
+  }
+
+  /**
+   * Starts the prefetch of a pending input marked {@link PrefetchState#STARTING} and folds it into the input's
+   * segment, through {@link SegmentReferenceHolder#attachPrefetch}. Returns the future that completes once the
+   * prefetch is done, or null if none was started: the input is then handed out without a prefetch, and its processor
+   * loads what it reads on demand. An input whose delivery was complete already (see {@link PendingInput#handOut}) is
+   * delivered again once the prefetch is done.
+   * <p>
+   * Called outside the queue monitor: starting a prefetch plans what to load from the segment's metadata, and
+   * reserves room for it in the segment cache, which may evict.
+   */
+  @Nullable
+  private ListenableFuture<?> startPrefetch(final PendingInput input)
+  {
+    final SegmentReferenceHolder holder = Objects.requireNonNull(input.holder, "holder");
+    final SegmentPrefetcher prefetcher = Objects.requireNonNull(this.prefetcher, "prefetcher");
+    ListenableFuture<?> prefetchReady = null;
+    try {
+      final SegmentReferenceHolder.PrefetchAttachment attachment = holder.attachPrefetch(
+          segment -> {
+            final CursorPrefetch prefetch =
+                prefetcher.prefetch(input.queued.inputNumber(), segment, holder.getDescriptor());
+            if (prefetch != null) {
+              // Registered before anything else can see the prefetch, so it cannot have been closed yet. Fires inline
+              // if the prefetch is done already, so lock order is: holder, then queue.
+              prefetch.addReadyCallback(() -> onPrefetchReady(input, prefetch));
+            }
+            return prefetch;
+          }
+      );
+      if (attachment == SegmentReferenceHolder.PrefetchAttachment.ATTACHED) {
+        prefetchReady = holder.prefetchReadyFuture();
+      }
+    }
+    catch (Throwable t) {
+      synchronized (this) {
+        onPrefetchFailure(input, t);
+      }
+    }
+
+    final SettableFuture<NumberedReadableInput> handOut;
+    synchronized (this) {
+      finishPrefetchStart(input, prefetchReady);
+      handOut = input.handOut;
+    }
+    if (handOut != null) {
+      deliverWhenPrefetchDone(handOut, inputOf(input.queued.inputNumber(), holder), prefetchReady);
+    }
+    return prefetchReady;
+  }
+
+  /**
+   * Records the outcome of {@link #startPrefetch} for an input. A cached segment counts toward {@link #loadahead} from
+   * the moment its prefetch has started: counted here rather than when the start was decided, so that a start that
+   * comes to nothing leaves the budget alone, which is safe because nothing else starts prefetches of cached segments
+   * in between.
+   */
+  @GuardedBy("this")
+  private void finishPrefetchStart(final PendingInput input, @Nullable final ListenableFuture<?> prefetchReady)
+  {
+    if (prefetchReady != null) {
+      input.prefetchState = PrefetchState.STARTED;
+      if (!input.counted && pendingNextInputs.get(input.future) == input) {
+        input.counted = true;
+        pendingLoadaheadCount++;
+      }
+    } else {
+      input.prefetchState = PrefetchState.NONE;
+    }
+  }
+
+  /**
+   * Accounting for a prefetch that is done: a success means the segment cache has room, so load-ahead stops backing
+   * off, and a failure for lack of room backs it off. Delivers nothing itself: the input is delivered by the listener
+   * {@link #deliverWhenPrefetchDone} registered on {@link SegmentReferenceHolder#prefetchReadyFuture()}, which the
+   * prefetch completes right after this callback.
+   */
+  private void onPrefetchReady(final PendingInput input, final CursorPrefetch prefetch)
+  {
+    Throwable failure = null;
+    try {
+      prefetch.get();
+    }
+    catch (AsyncResourceCanceledException e) {
+      // Closed before it was done, by whoever closed the segment: it is no longer wanted.
+      return;
+    }
+    catch (Throwable t) {
+      failure = t;
+    }
+    synchronized (this) {
+      if (failure == null) {
+        input.prefetched = true;
+        if (pendingNextInputs.get(input.future) == input) {
+          rankedPendingInputs.add(input);
+        }
+        loadaheadBackoff = 0;
+      } else {
+        onPrefetchFailure(input, failure);
+      }
+    }
+  }
+
+  /**
+   * Backs load-ahead off if a prefetch failed for lack of room in the segment cache, and logs the failure either way.
+   * A failed prefetch is not fatal: the input is handed out without it, and its processor loads what it reads on
+   * demand.
+   */
+  @GuardedBy("this")
+  private void onPrefetchFailure(final PendingInput input, final Throwable failure)
+  {
+    final String description = input.segment().description();
+    if (VirtualStorageManager.isInsufficientStorage(failure)) {
+      backOffLoadahead();
+      if (loggedPrefetchDeferral) {
+        log.debug(
+            failure,
+            "No room in the segment cache to prefetch segment[%s]; backing off load-ahead for [%d] input(s).",
+            description,
+            loadaheadCooldown
+        );
+      } else {
+        loggedPrefetchDeferral = true;
+        log.noStackTrace().info(
+            failure,
+            "No room in the segment cache to prefetch segment[%s]; backing off load-ahead for [%d] input(s). "
+            + "The segment is still processed, loading what it needs on demand, so this only means load-ahead is "
+            + "backing off.",
+            description,
+            loadaheadCooldown
+        );
+      }
+    } else if (loggedPrefetchFailure) {
+      log.debug(failure, "Failed to prefetch segment[%s]; it is processed loading what it needs on demand.", description);
+    } else {
+      loggedPrefetchFailure = true;
+      log.warn(
+          failure,
+          "Failed to prefetch segment[%s]; it is processed loading what it needs on demand. Further prefetch failures "
+          + "are logged at debug level.",
+          description
+      );
     }
   }
 
@@ -948,7 +1364,7 @@ public class ReadableInputQueue implements Closeable
    * {@link #loadableSegments}, and backs off load-ahead for a while unless a {@link #loadaheadCooldown} is running
    * already (see {@link #loadaheadBackoff}).
    * <p>
-   * Load-ahead is purely a prefetch, so a full cache must not fail the query. The segment is tried again on a later
+   * Load-ahead is speculative, so a full cache must not fail the query. The segment is tried again on a later
    * load-ahead opportunity, or acquired on demand by {@link #nextSegmentInput()} once nothing is pending. It goes back
    * to its own place in hand-out order (see {@link #requeue}) rather than onto the front: several load-aheads can be in
    * flight when the cache fills up, and their failures can arrive in any order. It is marked as deferred, which
@@ -959,10 +1375,7 @@ public class ReadableInputQueue implements Closeable
   private void deferLoadahead(final QueuedSegment segment, final Throwable e)
   {
     requeue(segment.asDeferred());
-    if (loadaheadCooldown == 0) {
-      loadaheadBackoff = Math.min(MAX_LOADAHEAD_COOLDOWN, loadaheadBackoff == 0 ? 1 : loadaheadBackoff * 2);
-      loadaheadCooldown = loadaheadBackoff;
-    }
+    backOffLoadahead();
 
     if (loggedLoadaheadDeferral) {
       log.debug(
@@ -980,6 +1393,18 @@ public class ReadableInputQueue implements Closeable
           segment.segment().description(),
           loadaheadCooldown
       );
+    }
+  }
+
+  /**
+   * Starts a {@link #loadaheadCooldown} of the next {@link #loadaheadBackoff} length, unless one is running already.
+   */
+  @GuardedBy("this")
+  private void backOffLoadahead()
+  {
+    if (loadaheadCooldown == 0) {
+      loadaheadBackoff = Math.min(MAX_LOADAHEAD_COOLDOWN, loadaheadBackoff == 0 ? 1 : loadaheadBackoff * 2);
+      loadaheadCooldown = loadaheadBackoff;
     }
   }
 
@@ -1032,40 +1457,39 @@ public class ReadableInputQueue implements Closeable
       }
       throw e;
     }
-    putPendingInput(acquisition.future(), new PendingInput(nextSegment, false));
+    putPendingInput(new PendingInput(nextSegment, acquisition.future(), false, acquisition.holder()));
     pendingLoadaheadCount++;
     return acquisition;
   }
 
   /**
-   * Adds a future to {@link #pendingNextInputs}, keeping the map in hand-out order (see
+   * Adds an input to {@link #pendingNextInputs}, keeping the map in hand-out order (see
    * {@link QueuedSegment#position()}) so that its head is the pending input to hand out first. Segments are acquired
    * from the front of {@link #loadableSegments}, so the new input normally comes after everything pending and goes at
    * the end. A deferred segment being retried comes before inputs acquired since it was deferred and goes in among
    * them.
    */
   @GuardedBy("this")
-  private void putPendingInput(final ListenableFuture<NumberedReadableInput> future, final PendingInput input)
+  private void putPendingInput(final PendingInput input)
   {
     final Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput> last = pendingNextInputs.lastEntry();
-    if (last == null || last.getValue().queued().position() < input.queued().position()) {
-      pendingNextInputs.put(future, input);
+    if (last == null || last.getValue().queued.position() < input.queued.position()) {
+      pendingNextInputs.put(input.future, input);
       return;
     }
 
-    final List<Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput>> entries =
-        new ArrayList<>(pendingNextInputs.entrySet());
+    final List<PendingInput> inputs = new ArrayList<>(pendingNextInputs.values());
     pendingNextInputs.clear();
     boolean added = false;
-    for (final Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput> entry : entries) {
-      if (!added && input.queued().position() < entry.getValue().queued().position()) {
-        pendingNextInputs.put(future, input);
+    for (final PendingInput pending : inputs) {
+      if (!added && input.queued.position() < pending.queued.position()) {
+        pendingNextInputs.put(input.future, input);
         added = true;
       }
-      pendingNextInputs.put(entry.getKey(), entry.getValue());
+      pendingNextInputs.put(pending.future, pending);
     }
     if (!added) {
-      pendingNextInputs.put(future, input);
+      pendingNextInputs.put(input.future, input);
     }
   }
 
@@ -1077,7 +1501,8 @@ public class ReadableInputQueue implements Closeable
   private PendingInput removePendingInput(final ListenableFuture<NumberedReadableInput> future)
   {
     final PendingInput input = pendingNextInputs.remove(future);
-    if (!input.cached()) {
+    rankedPendingInputs.remove(input);
+    if (input.counted) {
       pendingLoadaheadCount--;
     }
     return input;
@@ -1085,21 +1510,30 @@ public class ReadableInputQueue implements Closeable
 
   /**
    * Releases pending inputs that will never be handed out for processing. Loads still in progress are canceled, and
-   * loaded inputs are released. An input that is mid-delivery (claimed from {@link #loadingSegments} by
-   * {@link #onSegmentReady} but not yet completed) is left for {@link #close()}; this is a conscious decision to
-   * avoid complexity for what is a sliver of a race.
+   * loaded inputs are released, which cancels a prefetch under way for them. An input that is mid-delivery (claimed
+   * from {@link #loadingSegments} by {@link #onSegmentReady} but not yet loaded) is left for {@link #close()}; this is
+   * a conscious decision to avoid complexity for what is a sliver of a race.
    * <p>
    * Called outside the queue monitor, because canceling a load can run its canceler and releasing a segment can take
    * cache locks.
    */
-  private void releaseSkippedInputs(final List<ListenableFuture<NumberedReadableInput>> skippedFutures)
+  private void releaseSkippedInputs(final List<PendingInput> skippedInputs)
   {
-    if (skippedFutures.isEmpty()) {
+    if (skippedInputs.isEmpty()) {
       return;
     }
 
     final Set<ListenableFuture<NumberedReadableInput>> pendingSkips = Sets.newIdentityHashSet();
-    pendingSkips.addAll(skippedFutures);
+    final List<SegmentReferenceHolder> holdersToRelease = new ArrayList<>();
+    for (final PendingInput input : skippedInputs) {
+      if (input.holder != null) {
+        // Loaded, whether or not its delivery has completed (it has not while a prefetch is under way). Nobody else
+        // has the holder: the input was never handed out.
+        holdersToRelease.add(input.holder);
+      } else {
+        pendingSkips.add(input.future);
+      }
+    }
     final Map<AcquireSegmentAction, SettableFuture<NumberedReadableInput>> loadsToCancel = new LinkedHashMap<>();
 
     synchronized (this) {
@@ -1120,19 +1554,10 @@ public class ReadableInputQueue implements Closeable
       entry.getValue().setException(DruidException.defensive("Segment load canceled because its input was skipped"));
     }
 
-    // Lastly, release completed loads that were skipped if their future is done.
-    for (final ListenableFuture<NumberedReadableInput> future : pendingSkips) {
-      if (future.isDone()) {
-        final NumberedReadableInput input;
-        try {
-          input = Futures.getDone(future);
-        }
-        catch (ExecutionException | CancellationException e) {
-          // A failed load has already closed its handle in onSegmentReady, so there is nothing to release.
-          continue;
-        }
-        releaseLoadedSegment(input.input().getSegment());
-      }
+    // Lastly, release the loaded segments that were skipped. A failed load has no holder and closed its handle in
+    // onSegmentReady already, so there is nothing to release for it.
+    for (final SegmentReferenceHolder holder : holdersToRelease) {
+      releaseLoadedSegment(holder);
     }
   }
 
@@ -1166,9 +1591,9 @@ public class ReadableInputQueue implements Closeable
   }
 
   /**
-   * Claims the segment reference from {@code holder} and closes it. Does nothing if the reference was already claimed,
-   * by a caller it was handed out to or by another release path, so the segment is closed exactly once. Called outside
-   * the queue monitor.
+   * Claims the segment reference from {@code holder} and closes it, which also closes a prefetch folded into it. Does
+   * nothing if the reference was already claimed, by a caller it was handed out to or by another release path, so the
+   * segment is closed exactly once. Called outside the queue monitor.
    */
   private static void closeLoadedSegment(final SegmentReferenceHolder holder)
   {
@@ -1227,6 +1652,7 @@ public class ReadableInputQueue implements Closeable
       // handing them out after close would deliver holders this close() is draining. Also keeps remaining()
       // reporting 0 after close.
       pendingNextInputs.clear();
+      rankedPendingInputs.clear();
       pendingLoadaheadCount = 0;
     }
 
@@ -1236,7 +1662,8 @@ public class ReadableInputQueue implements Closeable
     }
 
     // Close all segments that have been loaded and not yet transferred to callers. (Segments transferred to
-    // callers must be closed by the callers.)
+    // callers must be closed by the callers.) Draining a holder waits for a prefetch that is being attached to it,
+    // then closes the prefetch along with the segment.
     for (final SegmentReferenceHolder referenceHolder : holdersToDrain) {
       closeLoadedSegment(referenceHolder);
     }
@@ -1257,16 +1684,107 @@ public class ReadableInputQueue implements Closeable
   }
 
   /**
-   * A segment in {@link #pendingNextInputs}.
+   * Where a pending input stands with respect to prefetching; see {@link PendingInput#prefetchState}.
+   */
+  private enum PrefetchState
+  {
+    /**
+     * No prefetch has been decided for the input: a cached input not yet within load-ahead reach (see
+     * {@link #nextPrefetchCandidate}), or a load-ahead whose segment is not delivered yet (see {@link #decidePrefetch}).
+     */
+    NOT_STARTED,
+
+    /**
+     * {@link #startPrefetch} is under way for the input, outside the queue monitor.
+     */
+    STARTING,
+
+    /**
+     * A prefetch is folded into the input's segment, and the input is handed out once it is done.
+     */
+    STARTED,
+
+    /**
+     * The input will not be prefetched: there was nothing to prefetch, the prefetch could not be started, its load
+     * failed, or it is ruled out by {@link #inputPruner}.
+     */
+    NONE
+  }
+
+  /**
+   * A segment in {@link #pendingNextInputs}, keyed there by {@link #future}. All fields are guarded by the queue
+   * monitor.
    * <p>
    * Cached segments come from {@link #acquireCachedInNextGroup()} and are marked accordingly so consumers are aware
-   * of how the segment was acquired. The others were acquired by load-ahead, and count toward {@link #loadahead}.
-   *
-   * @param queued the segment, as it was taken from {@link #loadableSegments}
-   * @param cached whether the segment was acquired as a cache hit by {@link #acquireCachedInNextGroup()}
+   * of how the segment was acquired. The others were acquired by load-ahead, and count toward {@link #loadahead}; a
+   * cached segment counts too once a prefetch has been started for it (see {@link #finishPrefetchStart}).
    */
-  private record PendingInput(QueuedSegment queued, boolean cached)
+  private static final class PendingInput
   {
+    /**
+     * The segment, as it was taken from {@link #loadableSegments}.
+     */
+    final QueuedSegment queued;
+
+    /**
+     * Future of the segment's acquisition, which keys the input in {@link #pendingNextInputs}, and is handed out for
+     * the segment unless {@link #handOut} is set.
+     */
+    final ListenableFuture<NumberedReadableInput> future;
+
+    /**
+     * Future handed out for the segment instead of {@link #future} when a prefetch was started for it after
+     * {@link #future} completed, as happens for a cached segment: completes once the prefetch is done. (A load that is
+     * prefetched as it is delivered needs none, since {@link #future} itself completes once the prefetch is done.)
+     */
+    @Nullable
+    SettableFuture<NumberedReadableInput> handOut;
+
+    /**
+     * Whether the segment was acquired as a cache hit by {@link #acquireCachedInNextGroup()}.
+     */
+    final boolean cached;
+
+    /**
+     * Whether the input counts toward {@link #loadahead}; see {@link #pendingLoadaheadCount}.
+     */
+    boolean counted;
+
+    /**
+     * Holder of the loaded segment, once it is loaded: set at creation for a cache hit, by {@link #onSegmentReady}
+     * for a load. Null while loading, and for a failed load.
+     */
+    @Nullable
+    SegmentReferenceHolder holder;
+
+    /**
+     * Whether the load failed before the input was handed out, other than for lack of room (which defers the segment
+     * instead): the input is handed out as a failed future, and ranks first among the ready inputs (see
+     * {@link #handOutRank}).
+     */
+    boolean loadFailed;
+
+    PrefetchState prefetchState = PrefetchState.NOT_STARTED;
+
+    /**
+     * Whether the prefetch succeeded. Set before the input is handed out; see {@link #handOutRank}.
+     */
+    boolean prefetched;
+
+    PendingInput(
+        final QueuedSegment queued,
+        final ListenableFuture<NumberedReadableInput> future,
+        final boolean cached,
+        @Nullable final SegmentReferenceHolder holder
+    )
+    {
+      this.queued = queued;
+      this.future = future;
+      this.cached = cached;
+      this.counted = !cached;
+      this.holder = holder;
+    }
+
     LoadableSegment segment()
     {
       return queued.segment();
@@ -1275,6 +1793,23 @@ public class ReadableInputQueue implements Closeable
     Interval interval()
     {
       return segment().descriptor().getInterval();
+    }
+
+    /**
+     * The future to hand out for the segment; see {@link #handOut}.
+     */
+    ListenableFuture<NumberedReadableInput> handOutFuture()
+    {
+      return handOut != null ? handOut : future;
+    }
+
+    /**
+     * Whether the input can be handed out without making the caller wait: it is loaded, or its load failed, and any
+     * prefetch started for it is done.
+     */
+    boolean isReadyToHandOut()
+    {
+      return handOutFuture().isDone();
     }
   }
 
@@ -1286,12 +1821,15 @@ public class ReadableInputQueue implements Closeable
    * @param future    future to hand out for the segment
    * @param action    the load, or null for a cache hit
    * @param loadahead whether this is a load-ahead acquisition rather than an on-demand one
+   * @param holder    holder of the acquired segment for a cache hit, or null for a load, whose holder
+   *                  {@link #onSegmentReady} creates once the load is delivered
    */
   private record Acquisition(
       QueuedSegment queued,
       ListenableFuture<NumberedReadableInput> future,
       @Nullable AcquireSegmentAction action,
-      boolean loadahead
+      boolean loadahead,
+      @Nullable SegmentReferenceHolder holder
   )
   {
     LoadableSegment segment()

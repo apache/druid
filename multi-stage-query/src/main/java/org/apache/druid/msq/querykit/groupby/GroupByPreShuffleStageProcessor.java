@@ -37,10 +37,14 @@ import org.apache.druid.msq.querykit.BaseLeafStageProcessor;
 import org.apache.druid.msq.querykit.ReadableInput;
 import org.apache.druid.msq.util.MultiStageQueryContext;
 import org.apache.druid.query.QueryToolChestWarehouse;
+import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupingEngine;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
+import org.apache.druid.segment.TimeBoundaryInspector;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.loading.AcquireMode;
 import org.joda.time.Interval;
@@ -176,6 +180,26 @@ public class GroupByPreShuffleStageProcessor extends BaseLeafStageProcessor
     // GroupBy reads segments through the async cursor API, so acquire them partially: only the columns the query
     // touches are downloaded.
     return AcquireMode.PARTIAL;
+  }
+
+  @Nullable
+  @Override
+  protected CursorBuildSpec makePrefetchCursorBuildSpec(final Segment mappedSegment, final SegmentDescriptor descriptor)
+  {
+    if (GroupByTimeBoundaryUtils.canUseTimeBoundaryInspector(
+        query,
+        mappedSegment.as(TimeBoundaryInspector.class),
+        descriptor
+    )) {
+      // GroupByPreShuffleFrameProcessor.runWithSegment answers the query from the segment's time boundaries, without
+      // a cursor, so there is nothing to load ahead.
+      return null;
+    }
+    // The spec that GroupingEngine.makeCursorHolderAsync builds the processor's cursor with.
+    return GroupingEngine.makeCursorBuildSpec(
+        GroupByPreShuffleFrameProcessor.computeQueryForSegment(query, descriptor),
+        null
+    );
   }
 
   @Override

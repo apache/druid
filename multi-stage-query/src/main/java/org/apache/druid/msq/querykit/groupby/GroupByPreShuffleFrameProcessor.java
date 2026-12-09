@@ -367,6 +367,16 @@ public class GroupByPreShuffleFrameProcessor extends BaseLeafFrameProcessor
 
   private GroupByQuery computeQueryForSegment(final SegmentDescriptor descriptor)
   {
+    return computeQueryForSegment(query, descriptor);
+  }
+
+  /**
+   * The query as run against the segment of {@code descriptor}: restricted to the descriptor, and optimized for the
+   * segment. {@link GroupByPreShuffleStageProcessor#makePrefetchCursorBuildSpec} derives the prefetch spec from it,
+   * so that the prefetch loads what the cursor built here reads.
+   */
+  static GroupByQuery computeQueryForSegment(final GroupByQuery query, final SegmentDescriptor descriptor)
+  {
     return (GroupByQuery) query
         .withQuerySegmentSpec(new SpecificSegmentSpec(descriptor))
         .optimizeForSegment(new PerSegmentQueryOptimizationContext(descriptor));
