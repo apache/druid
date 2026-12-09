@@ -131,6 +131,7 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     // For HDFS, useUniquePath does not affect the directory tree but instead affects the filename, which is of the form
     // '{partitionNum}_index.zip' without unique paths and '{partitionNum}_{UUID}_index.zip' with unique paths.
     final String storageDir = this.getStorageDir(segment, false);
+    final CompressionUtils.Format format = getCompressionFormat(inDir);
 
     final String uniquePrefix = useUniquePath ? DataSegmentPusher.generateUniquePath() + "_" : "";
     final String outIndexFilePath = StringUtils.format(
@@ -139,21 +140,22 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         storageDir,
         segment.getShardSpec().getPartitionNum(),
         uniquePrefix,
-        compressionFormat.getSuffix()
+        format.getSuffix()
     );
 
-    return pushToFilePathWithRetry(inDir, segment, outIndexFilePath);
+    return pushToFilePathWithRetry(inDir, segment, outIndexFilePath, format);
   }
 
   @Override
   public DataSegment pushToPath(File inDir, DataSegment segment, String storageDirSuffix) throws IOException
   {
+    final CompressionUtils.Format format = getCompressionFormat(inDir);
     final String outIndexFilePath;
 
     if (storageDirSuffix.endsWith("index.zip") || storageDirSuffix.endsWith("index.lz4")) {
       outIndexFilePath = StringUtils.format("%s/%s", fullyQualifiedStorageDirectory.get(), storageDirSuffix);
     } else {
-      final String suffix = compressionFormat.getSuffix();
+      final String suffix = format.getSuffix();
 
       outIndexFilePath = StringUtils.format(
         "%s/%s/%d_index%s",
@@ -164,23 +166,36 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       );
     }
 
-    return pushToFilePathWithRetry(inDir, segment, outIndexFilePath);
+    return pushToFilePathWithRetry(inDir, segment, outIndexFilePath, format);
   }
 
-  private DataSegment pushToFilePathWithRetry(File inDir, DataSegment segment, String outIndexFilePath)
-      throws IOException
+  /**
+   * The format to push the segment in {@code inDir} with: the configured one, unless the segment's version does not
+   * accept external compression, in which case {@link CompressionUtils.Format#NONE}.
+   */
+  private CompressionUtils.Format getCompressionFormat(File inDir) throws IOException
+  {
+    return SegmentUtils.supportsExternalCompression(inDir) ? compressionFormat : CompressionUtils.Format.NONE;
+  }
+
+  private DataSegment pushToFilePathWithRetry(
+      File inDir,
+      DataSegment segment,
+      String outIndexFilePath,
+      CompressionUtils.Format format
+  ) throws IOException
   {
     // Retry any HDFS errors that occur, up to 5 times.
     try {
       final long startTime = System.currentTimeMillis();
 
       final DataSegment result = RetryUtils.retry(
-          () -> pushToFilePath(inDir, segment, outIndexFilePath),
+          () -> pushToFilePath(inDir, segment, outIndexFilePath, format),
           exception -> exception instanceof Exception,
           5
       );
 
-      emitMetrics(result.getSize(), System.currentTimeMillis() - startTime);
+      emitMetrics(format, result.getSize(), System.currentTimeMillis() - startTime);
 
       return result;
     }
@@ -191,19 +206,24 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     }
   }
 
-  private void emitMetrics(long size, long duration)
+  private void emitMetrics(CompressionUtils.Format format, long size, long duration)
   {
     if (emitter == null) {
       return;
     }
 
     final ServiceMetricEvent.Builder metricBuilder = ServiceMetricEvent.builder();
-    metricBuilder.setDimension("format", compressionFormat);
+    metricBuilder.setDimension("format", format);
     emitter.emit(metricBuilder.setMetric("hdfs/push/size", size));
     emitter.emit(metricBuilder.setMetric("hdfs/push/duration", duration));
   }
 
-  private DataSegment pushToFilePath(File inDir, DataSegment segment, String outIndexFilePath) throws IOException
+  private DataSegment pushToFilePath(
+      File inDir,
+      DataSegment segment,
+      String outIndexFilePath,
+      CompressionUtils.Format format
+  ) throws IOException
   {
     log.debug(
         "Copying segment[%s] to HDFS at location[%s]",
@@ -217,7 +237,7 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         segment.getDataSource(),
         UUIDUtils.generateUuid(),
         segment.getShardSpec().getPartitionNum(),
-        compressionFormat.getSuffix()
+        format.getSuffix()
     ));
     try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(tmpPath, hadoopConfig)) {
       final FileSystem fs = handle.get();
@@ -229,12 +249,12 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
 
         log.debug("Copying files from[%s] to [%s]", inDir, tmpPath);
 
-        if (compressionFormat == CompressionUtils.Format.NONE) {
+        if (format == CompressionUtils.Format.NONE) {
           fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), tmpPath);
           size = FileUtils.getFileSize(inDir);
         } else {
           try (FSDataOutputStream out = fs.create(tmpPath)) {
-            size = compressionFormat.compressDirectory(inDir, out);
+            size = format.compressDirectory(inDir, out);
           }
         }
 
