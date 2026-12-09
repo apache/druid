@@ -885,6 +885,143 @@ public class HeapMemorySegmentMetadataCacheTest
     );
   }
 
+  @Test
+  public void testSync_reflectsStoreChangeInSnapshot_afterFailedSync()
+  {
+    // Start with WIKI and KOALA both populated and synced into the snapshot, so
+    // we can also assert that a failed sync does not wreck unrelated datasources.
+    final DataSegmentPlus wikiInitial =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+    final DataSegmentPlus koalaInitial =
+        CreateDataSegments.ofDatasource(TestDataSource.KOALA).updatedNow().markUsed().asPlus();
+    insertSegmentsInMetadataStore(Set.of(wikiInitial, koalaInitial));
+
+    setupAndSyncCache();
+    serviceEmitter.verifyEmitted(Metric.SYNC_DURATION_MILLIS, 2);
+    Assertions.assertTrue(
+        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments()
+             .contains(wikiInitial.getDataSegment())
+    );
+
+    // A new WIKI segment appears only in the metadata store between syncs
+    // (published by another process; the Coordinator has no write-through for
+    // this one).
+    final DataSegmentPlus wikiNew =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+    insertSegmentsInMetadataStore(Set.of(wikiNew));
+
+    // Drop pendingSegments so the sync throws after the segment has already been
+    // merged into the cache but before markCacheSynced publishes a new snapshot.
+    final String pendingSegmentsTable =
+        derbyConnectorRule.metadataTablesConfigSupplier().get().getPendingSegmentsTable();
+    derbyConnector.retryWithHandle(
+        handle -> handle.execute(StringUtils.format("DROP TABLE %s", pendingSegmentsTable))
+    );
+
+    syncCache();
+
+    // Exactly one alert and the published snapshot does not yet see wikiNew.
+    final List<AlertEvent> alerts = serviceEmitter.getAlerts();
+    Assertions.assertEquals(1, alerts.size());
+    Assertions.assertEquals(
+        "Could not sync segment metadata cache with metadata store",
+        alerts.get(0).getDescription()
+    );
+    Assertions.assertFalse(
+        cache.getDataSourcesSnapshot()
+             .getDataSource(TestDataSource.WIKI)
+             .getSegments()
+             .contains(wikiNew.getDataSegment()),
+        "Failed sync must not publish a new snapshot"
+    );
+
+    // Recreate the table so the next sync can succeed.
+    derbyConnector.createPendingSegmentsTable();
+
+    // Without the fix, the second sync would see the cache already agreeing with
+    // the store (empty diff), reuse the previous snapshot entry for WIKI, and
+    // wikiNew would never surface in the published snapshot.
+    syncCache();
+
+    Assertions.assertNotNull(cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI));
+    Assertions.assertTrue(
+        cache.getDataSourcesSnapshot()
+             .getDataSource(TestDataSource.WIKI)
+             .getSegments()
+             .contains(wikiNew.getDataSegment()),
+        "Segment inserted into the metadata store before a failed sync must appear "
+        + "in the snapshot after the next successful sync"
+    );
+    // Unrelated datasource is untouched by the recovery path.
+    Assertions.assertTrue(
+        cache.getDataSourcesSnapshot()
+             .getDataSource(TestDataSource.KOALA)
+             .getSegments()
+             .contains(koalaInitial.getDataSegment())
+    );
+
+    // After recovery the flag must be cleared, so a subsequent incremental sync
+    // still picks up a fresh store change.
+    final DataSegmentPlus wikiLater =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+    insertSegmentsInMetadataStore(Set.of(wikiLater));
+    syncCache();
+    Assertions.assertTrue(
+        cache.getDataSourcesSnapshot()
+             .getDataSource(TestDataSource.WIKI)
+             .getSegments()
+             .contains(wikiLater.getDataSegment())
+    );
+  }
+
+  @Test
+  public void testSync_reflectsStoreDeletionInSnapshot_afterFailedSync()
+  {
+    // Seed the metadata store with one used segment and sync it into the snapshot.
+    final DataSegmentPlus segment =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+    insertSegmentsInMetadataStore(Set.of(segment));
+    setupAndSyncCache();
+    Assertions.assertTrue(
+        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments()
+             .contains(segment.getDataSegment())
+    );
+
+    // Mark the segment unused in the store (the deletion signal for the sync).
+    final DataSegmentPlus unusedSegment = new DataSegmentPlus(
+        segment.getDataSegment(),
+        segment.getCreatedDate(),
+        DateTimes.nowUtc(),
+        false,
+        segment.getSchemaFingerprint(),
+        segment.getNumRows(),
+        segment.getUpgradedFromSegmentId()
+    );
+    updateSegmentInMetadataStore(unusedSegment);
+
+    // Fail the sync after updateSegmentIdsInCache has already removed the id
+    // from the cache but before markCacheSynced publishes a new snapshot.
+    final String pendingSegmentsTable =
+        derbyConnectorRule.metadataTablesConfigSupplier().get().getPendingSegmentsTable();
+    derbyConnector.retryWithHandle(
+        handle -> handle.execute(StringUtils.format("DROP TABLE %s", pendingSegmentsTable))
+    );
+    syncCache();
+    Assertions.assertEquals(1, serviceEmitter.getAlerts().size());
+
+    derbyConnector.createPendingSegmentsTable();
+    syncCache();
+
+    // Without the fix, the second sync sees cache already agreeing with the
+    // store (empty diff), reuses the previous snapshot entry, and the segment
+    // stays "used" in the snapshot forever.
+    Assertions.assertNull(
+        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI),
+        "Datasource whose segments all became unused during a failed sync must be "
+        + "removed from the snapshot after the next successful sync"
+    );
+  }
+
   private void insertSegmentsInMetadataStore(Set<DataSegmentPlus> segments)
   {
     IndexerSqlMetadataStorageCoordinatorTestBase
