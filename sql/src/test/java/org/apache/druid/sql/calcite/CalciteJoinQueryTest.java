@@ -716,7 +716,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE1),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.LEFT
                             )
                         )
@@ -752,7 +755,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE1),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.LEFT
                             )
                         )
@@ -809,7 +815,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                         .build()
                                 ),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("k"), makeColumnExpression("j0.dim2")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "k"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim2")
+                                ),
                                 JoinType.INNER
                             )
                         )
@@ -848,7 +857,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE1),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.INNER
                             )
                         )
@@ -896,7 +908,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.INNER
                             )
                         )
@@ -935,7 +950,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE1),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.LEFT
                             )
                         )
@@ -982,7 +1000,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         ),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("d0"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "d0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -1026,7 +1047,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE1),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.INNER
                             )
                         )
@@ -1058,7 +1082,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1094,12 +1121,18 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             new TableDataSource(CalciteTests.DATASOURCE1),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.LEFT
                         ),
                         new LookupDataSource("lookyloo"),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("_j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -1144,12 +1177,18 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             new TableDataSource(CalciteTests.DATASOURCE1),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.INNER
                         ),
                         new LookupDataSource("lookyloo"),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("_j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1188,12 +1227,18 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             new TableDataSource(CalciteTests.DATASOURCE1),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.INNER
                         ),
                         new LookupDataSource("lookyloo"),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("_j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1233,12 +1278,18 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             new TableDataSource(CalciteTests.DATASOURCE1),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.INNER
                         ),
                         new LookupDataSource("lookyloo"),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("_j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1286,12 +1337,18 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             new TableDataSource(CalciteTests.DATASOURCE1),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.INNER
                         ),
                         new LookupDataSource("lookyloo"),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("_j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1375,10 +1432,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                                                                     "lookyloo"),
                                                                                                 "j0.",
                                                                                                 equalsCondition(
-                                                                                                    makeColumnExpression(
-                                                                                                        "dim2"),
-                                                                                                    makeColumnExpression(
-                                                                                                        "j0.k")
+                                                                                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                                                                                                 ),
                                                                                                 JoinType.INNER
                                                                                             ),
@@ -1386,151 +1441,144 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                                                                 "lookyloo"),
                                                                                             "_j0.",
                                                                                             equalsCondition(
-                                                                                                makeColumnExpression(
-                                                                                                    "dim2"),
-                                                                                                makeColumnExpression(
-                                                                                                    "_j0.k")
+                                                                                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                                                DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
                                                                                             ),
                                                                                             JoinType.INNER
                                                                                         ),
                                                                                         new LookupDataSource("lookyloo"),
                                                                                         "__j0.",
                                                                                         equalsCondition(
-                                                                                            makeColumnExpression(
-                                                                                                "dim2"),
-                                                                                            makeColumnExpression(
-                                                                                                "__j0.k")
+                                                                                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                                            DruidExpression.ofColumn(ColumnType.STRING, "__j0.k")
                                                                                         ),
                                                                                         JoinType.INNER
                                                                                     ),
                                                                                     new LookupDataSource("lookyloo"),
                                                                                     "___j0.",
                                                                                     equalsCondition(
-                                                                                        makeColumnExpression(
-                                                                                            "dim2"),
-                                                                                        makeColumnExpression(
-                                                                                            "___j0.k")
+                                                                                        DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                                        DruidExpression.ofColumn(ColumnType.STRING, "___j0.k")
                                                                                     ),
                                                                                     JoinType.INNER
                                                                                 ),
                                                                                 new LookupDataSource("lookyloo"),
                                                                                 "____j0.",
                                                                                 equalsCondition(
-                                                                                    makeColumnExpression("dim2"),
-                                                                                    makeColumnExpression(
-                                                                                        "____j0.k")
+                                                                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                                    DruidExpression.ofColumn(ColumnType.STRING, "____j0.k")
                                                                                 ),
                                                                                 JoinType.INNER
                                                                             ),
                                                                             new LookupDataSource("lookyloo"),
                                                                             "_____j0.",
                                                                             equalsCondition(
-                                                                                makeColumnExpression("dim2"),
-                                                                                makeColumnExpression("_____j0.k")
+                                                                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                                DruidExpression.ofColumn(ColumnType.STRING, "_____j0.k")
                                                                             ),
                                                                             JoinType.INNER
                                                                         ),
                                                                         new LookupDataSource("lookyloo"),
                                                                         "______j0.",
                                                                         equalsCondition(
-                                                                            makeColumnExpression("dim2"),
-                                                                            makeColumnExpression("______j0.k")
+                                                                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                            DruidExpression.ofColumn(ColumnType.STRING, "______j0.k")
                                                                         ),
                                                                         JoinType.INNER
                                                                     ),
                                                                     new LookupDataSource("lookyloo"),
                                                                     "_______j0.",
                                                                     equalsCondition(
-                                                                        makeColumnExpression("dim2"),
-                                                                        makeColumnExpression("_______j0.k")
+                                                                        DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                        DruidExpression.ofColumn(ColumnType.STRING, "_______j0.k")
                                                                     ),
                                                                     JoinType.INNER
                                                                 ),
                                                                 new LookupDataSource("lookyloo"),
                                                                 "________j0.",
                                                                 equalsCondition(
-                                                                    makeColumnExpression("dim2"),
-                                                                    makeColumnExpression("________j0.k")
+                                                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                    DruidExpression.ofColumn(ColumnType.STRING, "________j0.k")
                                                                 ),
                                                                 JoinType.INNER
                                                             ),
                                                             new LookupDataSource("lookyloo"),
                                                             "_________j0.",
                                                             equalsCondition(
-                                                                makeColumnExpression("dim2"),
-                                                                makeColumnExpression("_________j0.k")
+                                                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                                DruidExpression.ofColumn(ColumnType.STRING, "_________j0.k")
                                                             ),
                                                             JoinType.INNER
                                                         ),
                                                         new LookupDataSource("lookyloo"),
                                                         "__________j0.",
                                                         equalsCondition(
-                                                            makeColumnExpression("dim2"),
-                                                            makeColumnExpression("__________j0.k")
+                                                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                            DruidExpression.ofColumn(ColumnType.STRING, "__________j0.k")
                                                         ),
                                                         JoinType.INNER
                                                     ),
                                                     new LookupDataSource("lookyloo"),
                                                     "___________j0.",
                                                     equalsCondition(
-                                                        makeColumnExpression("dim2"),
-                                                        makeColumnExpression("___________j0.k")
+                                                        DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                        DruidExpression.ofColumn(ColumnType.STRING, "___________j0.k")
                                                     ),
                                                     JoinType.INNER
                                                 ),
                                                 new LookupDataSource("lookyloo"),
                                                 "____________j0.",
                                                 equalsCondition(
-                                                    makeColumnExpression("dim2"),
-                                                    makeColumnExpression("____________j0.k")
+                                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                    DruidExpression.ofColumn(ColumnType.STRING, "____________j0.k")
                                                 ),
                                                 JoinType.INNER
                                             ),
                                             new LookupDataSource("lookyloo"),
                                             "_____________j0.",
                                             equalsCondition(
-                                                makeColumnExpression("dim2"),
-                                                makeColumnExpression("_____________j0.k")
+                                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                                DruidExpression.ofColumn(ColumnType.STRING, "_____________j0.k")
                                             ),
                                             JoinType.INNER
                                         ),
                                         new LookupDataSource("lookyloo"),
                                         "______________j0.",
                                         equalsCondition(
-                                            makeColumnExpression("dim2"),
-                                            makeColumnExpression("______________j0.k")
+                                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                            DruidExpression.ofColumn(ColumnType.STRING, "______________j0.k")
                                         ),
                                         JoinType.INNER
                                     ),
                                     new LookupDataSource("lookyloo"),
                                     "_______________j0.",
                                     equalsCondition(
-                                        makeColumnExpression("dim2"),
-                                        makeColumnExpression("_______________j0.k")
+                                        DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                        DruidExpression.ofColumn(ColumnType.STRING, "_______________j0.k")
                                     ),
                                     JoinType.INNER
                                 ),
                                 new LookupDataSource("lookyloo"),
                                 "________________j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim2"),
-                                    makeColumnExpression("________________j0.k")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "________________j0.k")
                                 ),
                                 JoinType.INNER
                             ),
                             new LookupDataSource("lookyloo"),
                             "_________________j0.",
                             equalsCondition(
-                                makeColumnExpression("dim2"),
-                                makeColumnExpression("_________________j0.k")
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "_________________j0.k")
                             ),
                             JoinType.INNER
                         ),
                         new LookupDataSource("lookyloo"),
                         "__________________j0.",
                         equalsCondition(
-                            makeColumnExpression("dim2"),
-                            makeColumnExpression("__________________j0.k")
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "__________________j0.k")
                         ),
                         JoinType.INNER
                     )
@@ -1586,7 +1634,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1651,7 +1702,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1688,7 +1742,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -1763,7 +1820,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           ),
                           new LookupDataSource("lookyloo"),
                           "_j0.",
-                          equalsCondition(makeColumnExpression("j0.k"), makeColumnExpression("_j0.k")),
+                          equalsCondition(
+                              DruidExpression.ofColumn(ColumnType.STRING, "j0.k"),
+                              DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                          ),
                           JoinType.INNER
                       )
                   )
@@ -1804,8 +1864,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                               new LookupDataSource("lookyloo"),
                               "j0.",
                               equalsCondition(
-                                  makeColumnExpression("k"),
-                                  makeColumnExpression("j0.k")
+                                  DruidExpression.ofColumn(ColumnType.STRING, "k"),
+                                  DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                               ),
                               JoinType.INNER
                           ),
@@ -1871,8 +1931,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                     ),
                                     "j0.",
                                     equalsCondition(
-                                        makeColumnExpression("k"),
-                                        makeColumnExpression("j0.dim1")
+                                        DruidExpression.ofColumn(ColumnType.STRING, "k"),
+                                        DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                                     ),
                                     JoinType.INNER
                                 ),
@@ -1887,8 +1947,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "_j0.",
                                 equalsCondition(
-                                    makeColumnExpression("k"),
-                                    makeColumnExpression("_j0.dim1")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "k"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "_j0.dim1")
                                 ),
                                 JoinType.INNER
                             )
@@ -1953,8 +2013,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                     ),
                                     "j0.",
                                     equalsCondition(
-                                        makeColumnExpression("k"),
-                                        makeColumnExpression("j0.dim1")
+                                        DruidExpression.ofColumn(ColumnType.STRING, "k"),
+                                        DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                                     ),
                                     JoinType.INNER
                                 ),
@@ -1969,8 +2029,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "_j0.",
                                 equalsCondition(
-                                    makeColumnExpression("j0.dim1"),
-                                    makeColumnExpression("_j0.dim1")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "_j0.dim1")
                                 ),
                                 JoinType.INNER
                             )
@@ -2031,7 +2091,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                         .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -2074,7 +2137,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("substring(\"dim2\", 0, 1)"),
-                            makeColumnExpression("j0.k")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                         ),
                         JoinType.INNER
                     )
@@ -2250,7 +2313,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("CAST(\"m1\", 'STRING')"),
-                            makeColumnExpression("j0.k")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                         ),
                         JoinType.INNER
                     )
@@ -2382,7 +2445,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("substring(\"dim2\", 0, 1)"),
-                            makeColumnExpression("j0.k")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                         ),
                         JoinType.INNER
                     )
@@ -2429,7 +2492,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.v0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.v0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -2464,12 +2530,18 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             new TableDataSource(CalciteTests.DATASOURCE1),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.LEFT
                         ),
                         new LookupDataSource("lookyloo"),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("j0.k"), makeColumnExpression("_j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -2513,17 +2585,26 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE1),
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                ),
                                 JoinType.LEFT
                             ),
                             new LookupDataSource("lookyloo"),
                             "_j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("_j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "_j0.k")
+                            ),
                             JoinType.LEFT
                         ),
                         new LookupDataSource("lookyloo"),
                         "__j0.",
-                        equalsCondition(makeColumnExpression("_j0.k"), makeColumnExpression("__j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.k"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "__j0.k")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -2590,7 +2671,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -2640,7 +2724,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.RIGHT
                     )
                 )
@@ -2684,7 +2771,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.FULL
                     )
                 )
@@ -2910,7 +3000,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 "j0.",
                                 equalsCondition(
                                     makeExpression("substring(\"dim2\", 0, 1)"),
-                                    makeColumnExpression("j0.d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                                 ),
                                 JoinType.INNER
                             )
@@ -2945,8 +3035,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new LookupDataSource("lookyloo"),
                         "j0.",
                         equalsCondition(
-                            makeColumnExpression("dim1"),
-                            makeColumnExpression("j0.k")
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                         ),
                         JoinType.INNER
                     )
@@ -2981,8 +3071,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new LookupDataSource("lookyloo"),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim3"),
-                                    makeColumnExpression("j0.k")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim3"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                                 ),
                                 JoinType.INNER
                             )
@@ -3058,7 +3148,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.v0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.v0")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -3114,7 +3207,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeExpression("'10.1'"), makeColumnExpression("j0.v0")),
+                        equalsCondition(makeExpression("'10.1'"), DruidExpression.ofColumn(ColumnType.STRING, "j0.v0")),
                         JoinType.LEFT,
                         equality("dim1", "10.1", ColumnType.STRING)
                     )
@@ -3176,7 +3269,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.dim1")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -3225,7 +3321,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("'10.1'"),
-                            makeColumnExpression("j0.dim1")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                         ),
                         JoinType.LEFT,
                         equality("dim1", "10.1", ColumnType.STRING)
@@ -3283,7 +3379,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.dim1")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -3332,7 +3431,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("'10.1'"),
-                            makeColumnExpression("j0.dim1")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                         ),
                         JoinType.LEFT,
                         equality("dim1", "10.1", ColumnType.STRING)
@@ -3382,7 +3481,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         .build()
                 ),
                 "j0.",
-                equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.dim1")),
+                equalsCondition(
+                    DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
+                ),
                 JoinType.INNER
             )
         )
@@ -3439,7 +3541,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("'10.1'"),
-                            makeColumnExpression("j0.dim1")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                         ),
                         JoinType.INNER,
                         equality("dim1", "10.1", ColumnType.STRING)
@@ -3497,7 +3599,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.dim1")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -3556,8 +3661,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         ),
                         "j0.",
                         equalsCondition(
-                            makeColumnExpression("v0"),
-                            makeColumnExpression("j0.dim1")
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                         ),
                         JoinType.INNER
                     )
@@ -3614,8 +3719,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                     new LookupDataSource("lookyloo"),
                                                     "j0.",
                                                     equalsCondition(
-                                                        makeColumnExpression("x0"),
-                                                        makeColumnExpression("j0.k")
+                                                        DruidExpression.ofColumn(ColumnType.STRING, "x0"),
+                                                        DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
                                                     ),
                                                     JoinType.INNER
                                                 )
@@ -3674,7 +3779,7 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         "j0.",
                         equalsCondition(
                             makeExpression("'10.1'"),
-                            makeColumnExpression("j0.dim1")
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                         ),
                         JoinType.INNER,
                         equality("dim1", "10.1", ColumnType.STRING)
@@ -3816,7 +3921,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -3868,7 +3976,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -3910,7 +4021,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                 .context(QUERY_CONTEXT_DEFAULT)
                                                 .build()),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.dim1")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
+                        ),
                         JoinType.LEFT
                     )
                 )
@@ -4066,12 +4180,12 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         StringUtils.format(
                             "(%s && %s)",
                             equalsCondition(
-                                makeColumnExpression("dim1"),
-                                makeColumnExpression("j0.d0")
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                             ),
                             equalsCondition(
                                 makeExpression("'abc'"),
-                                makeColumnExpression("j0.d0")
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                             )
                         ),
                         JoinType.INNER
@@ -4116,7 +4230,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                         .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -4409,7 +4526,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -4506,7 +4626,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           new TableDataSource(CalciteTests.DATASOURCE1),
                           new LookupDataSource("lookyloo"),
                           "j0.",
-                          equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                          equalsCondition(
+                              DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                              DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                          ),
                           JoinType.INNER
                       ))
                   .intervals(querySegmentSpec(Filtration.eternity()))
@@ -4559,7 +4682,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           new TableDataSource(CalciteTests.DATASOURCE1),
                           new LookupDataSource("lookyloo"),
                           "j0.",
-                          equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                          equalsCondition(
+                              DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                              DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                          ),
                           JoinType.INNER
                       ))
                   .intervals(querySegmentSpec(Filtration.eternity()))
@@ -4595,7 +4721,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           new TableDataSource(CalciteTests.DATASOURCE1),
                           new LookupDataSource("lookyloo"),
                           "j0.",
-                          equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                          equalsCondition(
+                              DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                              DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                          ),
                           JoinType.LEFT
                       )
                   )
@@ -4610,7 +4739,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           new TableDataSource(CalciteTests.DATASOURCE1),
                           new LookupDataSource("lookyloo"),
                           "j0.",
-                          equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                          equalsCondition(
+                              DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                              DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                          ),
                           JoinType.INNER
                       ))
                   .intervals(querySegmentSpec(Filtration.eternity()))
@@ -4667,8 +4799,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim2"),
-                                    makeColumnExpression("j0.d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                                 ),
                                 JoinType.INNER
                             )
@@ -4734,8 +4866,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim2"),
-                                    makeColumnExpression("j0.d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                                 ),
                                 JoinType.INNER
                             )
@@ -4818,7 +4950,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           new TableDataSource(CalciteTests.DATASOURCE1),
                           new LookupDataSource("lookyloo"),
                           "j0.",
-                          equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                          equalsCondition(
+                              DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                              DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                          ),
                           JoinType.LEFT
                       )
                   )
@@ -4927,7 +5062,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("m1"), makeColumnExpression("j0.m1")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.FLOAT, "m1"),
+                            DruidExpression.ofColumn(ColumnType.FLOAT, "j0.m1")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -4982,8 +5120,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim2"),
-                                    makeColumnExpression("j0.d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                                 ),
                                 JoinType.INNER
                             )
@@ -5061,8 +5199,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "_j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim2"),
-                                    makeColumnExpression("_j0.d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "_j0.d0")
                                 ),
                                 JoinType.LEFT
                             )
@@ -5155,8 +5293,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim1"),
-                                    makeColumnExpression("j0.dim1")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                                 ),
                                 JoinType.INNER
                             )
@@ -5231,8 +5369,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                 ),
                 "j0.",
                 equalsCondition(
-                    makeColumnExpression("dim1"),
-                    makeColumnExpression("j0.dim1")
+                    DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
                 ),
                 JoinType.INNER
             )
@@ -5283,7 +5421,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                         .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.d0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -5323,7 +5464,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             CalciteTests.POLICY_NO_RESTRICTION_SUPERUSER
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim4"), makeColumnExpression("j0.dim4")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim4"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim4")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -5379,8 +5523,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new GlobalTableDataSource(CalciteTests.BROADCAST_DATASOURCE),
                         "j0.",
                         equalsCondition(
-                            makeColumnExpression("dim4"),
-                            makeColumnExpression("j0.dim4")
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim4"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim4")
                         ),
                         JoinType.INNER
 
@@ -5423,8 +5567,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                         new GlobalTableDataSource(CalciteTests.BROADCAST_DATASOURCE),
                         "j0.",
                         equalsCondition(
-                            makeColumnExpression("dim4"),
-                            makeColumnExpression("j0.dim4")
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim4"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim4")
                         ),
                         JoinType.INNER
                     )
@@ -5469,8 +5613,8 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 new GlobalTableDataSource(CalciteTests.BROADCAST_DATASOURCE),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("dim4"),
-                                    makeColumnExpression("j0.dim4")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim4"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim4")
                                 ),
                                 JoinType.INNER
                             )
@@ -5528,7 +5672,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.v0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.v0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -5594,7 +5741,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                 .build()
                                         ),
                                         "j0.",
-                                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("j0.v0")),
+                                        equalsCondition(
+                                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                                            DruidExpression.ofColumn(ColumnType.STRING, "j0.v0")
+                                        ),
                                         JoinType.INNER
                                     )
                                 )
@@ -5611,7 +5761,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "_j0.",
-                        equalsCondition(makeColumnExpression("v0"), makeColumnExpression("_j0.v0")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "v0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "_j0.v0")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -5946,7 +6099,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                   .build()
                                   ),
                                   "j0.",
-                                  equalsCondition(makeColumnExpression("__time"), makeColumnExpression("j0.d0")),
+                                  equalsCondition(
+                                      DruidExpression.ofColumn(ColumnType.LONG, "__time"),
+                                      DruidExpression.ofColumn(ColumnType.LONG, "j0.d0")
+                                  ),
                                   JoinType.INNER
                               ),
                               new QueryDataSource(
@@ -6704,7 +6860,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                                                 .build()
                                 ),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.d0")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
+                                ),
                                 JoinType.LEFT
                             )
                         )
@@ -6765,7 +6924,10 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                             ),
                             new LookupDataSource("lookyloo"),
                             "j0.",
-                            equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                            equalsCondition(
+                                DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                                DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                            ),
                             JoinType.LEFT
                         )
                     )

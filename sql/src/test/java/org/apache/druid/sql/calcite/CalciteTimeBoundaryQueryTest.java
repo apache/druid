@@ -34,6 +34,7 @@ import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
 import org.apache.druid.query.timeboundary.TimeBoundaryQuery;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.join.JoinType;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.junit.jupiter.api.Test;
@@ -226,7 +227,10 @@ public class CalciteTimeBoundaryQueryTest extends BaseCalciteQueryTest
                                       .build()
                               ),
                               "j0.",
-                              equalsCondition(makeExpression("CAST(\"m1\", 'LONG')"), makeColumnExpression("j0.cnt")),
+                              equalsCondition(
+                                  makeExpression("CAST(\"m1\", 'LONG')"),
+                                  DruidExpression.ofColumn(ColumnType.LONG, "j0.cnt")
+                              ),
                               JoinType.INNER
                           )
 
