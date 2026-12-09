@@ -304,7 +304,7 @@ The Router has light resource requirements, as it proxies requests to Brokers wi
 
 You can assign it 256MiB heap as a starting point, growing it if needed.
 
-## Guidelines for processing threads and buffers {#processing-threads-buffers}
+## Guidelines for processing threads and buffers {/* #processing-threads-buffers */}
 
 ### Processing threads
 
@@ -347,7 +347,7 @@ Druid can emit metrics that help you right-size merge buffers and related GroupB
 
 - `groupBy/maxMergeDictionarySize`: peak on-heap merge dictionary size in bytes for any single GroupBy query. If this approaches `druid.query.groupBy.maxMergingDictionarySize`, queries may spill to disk if `druid.query.groupBy.maxOnDiskStorage` is configured or fail. If this happens, consider increasing the dictionary size limit.
 
-## Connection pool guidelines {#connection-pool}
+## Connection pool guidelines {/* #connection-pool */}
 
 Each Druid process has a configuration property for the number of HTTP connection handling threads, `druid.server.http.numThreads`.
 

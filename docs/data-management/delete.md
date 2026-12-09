@@ -80,7 +80,7 @@ Deleting an entire table works the same way as [deleting part of a table by time
 mark all segments unused using the Coordinator API or web console. Then, optionally, delete it permanently using a
 [`kill` task](#kill-task).
 
-## Delete data permanently using `kill` tasks {#kill-task}
+## Delete data permanently using `kill` tasks {/* #kill-task */}
 
 Data that has been overwritten or soft-deleted still remains as segments that have been marked unused. You can use a
 `kill` task to permanently delete this data.
