@@ -43,11 +43,6 @@ public class LockResult
   private final boolean revoked;
   @Nullable
   private final SegmentIdWithShardSpec newSegmentId;
-
-  /**
-   * Reason for the lock acquisition failure, if known. This is used only on the
-   * Overlord and is not serialized.
-   */
   @Nullable
   private final String failureReason;
 

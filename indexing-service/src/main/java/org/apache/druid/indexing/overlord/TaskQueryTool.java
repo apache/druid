@@ -284,9 +284,7 @@ public class TaskQueryTool
 
   /**
    * Returns a copy of the given status of a WAITING task with the error message
-   * set to the reason for its most recent failed lock attempt, if any. This
-   * helps identify the tasks that a WAITING task is blocked on. The error
-   * message is not persisted.
+   * set to the reason for its most recent failed lock attempt, if any.
    */
   private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus)
   {

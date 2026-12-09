@@ -1717,7 +1717,7 @@ public class TaskLockbox
         .limit(MAX_CONFLICTING_LOCKS_IN_REASON)
         .map(
             posse -> StringUtils.format(
-                "[%s lock on interval[%s] with priority[%d] held by tasks%s]",
+                "[Lock of type[%s] on interval[%s] with priority[%d] held by tasks%s]",
                 posse.getTaskLock().getType(),
                 posse.getTaskLock().getInterval(),
                 posse.getTaskLock().getNonNullPriority(),
@@ -1728,7 +1728,7 @@ public class TaskLockbox
     final int numOmitted = blockingPosses.size() - MAX_CONFLICTING_LOCKS_IN_REASON;
 
     return StringUtils.format(
-        "Requested %s lock on interval[%s] with priority[%d] conflicts with [%d] existing lock(s)"
+        "Requested lock of type[%s] on interval[%s] with priority[%d] conflicts with [%d] existing lock(s)"
         + " of same or higher priority: %s%s",
         request.getType(),
         request.getInterval(),

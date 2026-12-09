@@ -530,9 +530,9 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
     Assertions.assertEquals(waitingTaskId, waitingTaskStatus.getId());
     Assertions.assertEquals(
         StringUtils.format(
-            "Last lock attempt failed: Requested EXCLUSIVE lock on interval[%1$s] with priority[50]"
+            "Last lock attempt failed: Requested lock of type[EXCLUSIVE] on interval[%1$s] with priority[50]"
             + " conflicts with [1] existing lock(s) of same or higher priority:"
-            + " [EXCLUSIVE lock on interval[%1$s] with priority[100] held by tasks[%2$s]]",
+            + " [Lock of type[EXCLUSIVE] on interval[%1$s] with priority[100] held by tasks[%2$s]]",
             interval, lockHolderTaskId
         ),
         waitingTaskStatus.getErrorMsg()

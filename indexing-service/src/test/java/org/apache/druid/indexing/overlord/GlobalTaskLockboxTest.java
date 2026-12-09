@@ -346,9 +346,9 @@ public class GlobalTaskLockboxTest
     Assertions.assertFalse(result.isOk());
     Assertions.assertEquals(
         StringUtils.format(
-            "Requested EXCLUSIVE lock on interval[2015-01-01T00:00:00.000Z/2015-01-02T00:00:00.000Z]"
+            "Requested lock of type[EXCLUSIVE] on interval[2015-01-01T00:00:00.000Z/2015-01-02T00:00:00.000Z]"
             + " with priority[%1$d] conflicts with [1] existing lock(s) of same or higher priority:"
-            + " [EXCLUSIVE lock on interval[%2$s] with priority[%1$d] held by tasks[%3$s]]",
+            + " [Lock of type[EXCLUSIVE] on interval[%2$s] with priority[%1$d] held by tasks[%3$s]]",
             task1.getPriority(), interval, task1.getId()
         ),
         result.getFailureReason()
@@ -399,8 +399,8 @@ public class GlobalTaskLockboxTest
     Assertions.assertFalse(result.isOk());
     Assertions.assertEquals(
         StringUtils.format(
-            "Requested EXCLUSIVE lock on interval[%1$s] with priority[%2$d] conflicts with [1] existing lock(s)"
-            + " of same or higher priority: [SHARED lock on interval[%1$s] with priority[%3$d] held by tasks[%4$s]]",
+            "Requested lock of type[EXCLUSIVE] on interval[%1$s] with priority[%2$d] conflicts with [1] existing lock(s)"
+            + " of same or higher priority: [Lock of type[SHARED] on interval[%1$s] with priority[%3$d] held by tasks[%4$s]]",
             interval, MEDIUM_PRIORITY, HIGH_PRIORITY, highPriorityTask.getId()
         ),
         result.getFailureReason()
@@ -465,7 +465,7 @@ public class GlobalTaskLockboxTest
     Assertions.assertEquals(1, results.size());
     Assertions.assertFalse(results.get(0).isSuccess());
     Assertions.assertTrue(
-        results.get(0).getErrorMessage().startsWith("Could not acquire lock: Requested EXCLUSIVE lock"),
+        results.get(0).getErrorMessage().startsWith("Could not acquire lock: Requested lock of type[EXCLUSIVE]"),
         results.get(0).getErrorMessage()
     );
     Assertions.assertTrue(

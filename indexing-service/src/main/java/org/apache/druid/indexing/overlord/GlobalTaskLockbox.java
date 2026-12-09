@@ -429,8 +429,7 @@ public class GlobalTaskLockbox
 
   /**
    * Returns the reason for the most recent failed lock attempt of the given task,
-   * or null if there is none. This method does not create a lockbox for the
-   * datasource if one does not exist already, and does not block on any lock.
+   * or null if there is none.
    */
   @Nullable
   public String getLastLockFailure(String dataSource, String taskId)
