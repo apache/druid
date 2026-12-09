@@ -29,5 +29,5 @@ runs:
 
     - shell: bash
       run: |
-        mkdir -p ~/.m2/repository
-        cp -a target/generated-jars/. ~/.m2/repository/
+        mkdir -p "${M2_REPOSITORY:?}"
+        cp -a target/generated-jars/. "$M2_REPOSITORY/"
