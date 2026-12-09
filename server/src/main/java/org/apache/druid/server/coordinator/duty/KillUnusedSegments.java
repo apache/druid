@@ -71,7 +71,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * @see org.apache.druid.indexing.common.task.KillUnusedSegmentsTask for details
  * of the actual kill task and {@code UnusedSegmentKiller} to run embedded kill
  * tasks on the Overlord.
+ *
+ * @deprecated Auto-kill of unused segments on the Coordinator is deprecated.
+ * Use auto-kill on the Overlord instead by setting
+ * {@code druid.manager.segments.killUnused.enabled=true}.
  */
+@Deprecated
 public class KillUnusedSegments implements CoordinatorDuty
 {
   public static final String KILL_TASK_TYPE = "kill";
@@ -155,6 +160,12 @@ public class KillUnusedSegments implements CoordinatorDuty
 
   private DruidCoordinatorRuntimeParams runInternal(final DruidCoordinatorRuntimeParams params)
   {
+    log.warn(
+        "Auto-kill of unused segments on the Coordinator is deprecated and will be removed in a future release."
+        + " Set 'druid.coordinator.kill.on=false' on the Coordinator and"
+        + " 'druid.manager.segments.killUnused.enabled=true' on the Overlord to use auto-kill on the Overlord instead."
+    );
+
     final CoordinatorDynamicConfig dynamicConfig = params.getCoordinatorDynamicConfig();
     final CoordinatorRunStats stats = params.getCoordinatorStats();
 
