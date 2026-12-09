@@ -124,21 +124,31 @@ public class SwappedIndexReleaseGate
 
   private synchronized void onIndexClosed(Group group, FireHydrant hydrant)
   {
-    group.hydrants.remove(hydrant);
-    if (group.hydrants.isEmpty()) {
+    group.remove(hydrant);
+    if (group.isEmpty()) {
       openGroups.remove(group);
       notifyAll();
     }
   }
 
-  private class Group
+  private static class Group
   {
-    @GuardedBy("SwappedIndexReleaseGate.this")
+    @GuardedBy("this")
     private final Set<FireHydrant> hydrants = Sets.newIdentityHashSet();
 
     Group(Collection<FireHydrant> hydrants)
     {
       this.hydrants.addAll(hydrants);
+    }
+
+    synchronized void remove(FireHydrant hydrant)
+    {
+      hydrants.remove(hydrant);
+    }
+
+    synchronized boolean isEmpty()
+    {
+      return hydrants.isEmpty();
     }
   }
 }
