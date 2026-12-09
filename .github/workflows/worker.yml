@@ -156,7 +156,7 @@ jobs:
         run: rm -rf ~/.m2/repository/org/apache/druid
 
       - name: 💤 .m2 prune dormant
-        if: ${{ inputs.save_cache && steps.m2.outputs.cache-matched-key != '' }}
+        if: ${{ inputs.save_cache }}
         run: ./.github/scripts/prune_manifest ~/.m2/repository target/ci-debug/m2-build-dormant.txt
 
       - name: 📊 .m2 diff ← cache

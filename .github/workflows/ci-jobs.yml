@@ -55,6 +55,7 @@ jobs:
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/compile
+      artifact_prefix: "compile"
       key: "compile"
       build_output: upload
       save_cache: true

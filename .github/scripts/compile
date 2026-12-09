@@ -18,6 +18,6 @@
 set -e
 set -x
 
-OPTS+=" -P skip-static-checks -Dweb.console.skip=true -Dtest=NonExistent -Dsurefire.failIfNoSpecifiedTests=false"
+OPTS+=" -P skip-static-checks -Dweb.console.skip=true -Dtest=StringUtilsTest -Dsurefire.failIfNoSpecifiedTests=false"
 
 ./mvnw -B $OPTS install "$@"
