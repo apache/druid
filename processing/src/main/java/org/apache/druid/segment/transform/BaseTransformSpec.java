@@ -19,9 +19,9 @@
 
 package org.apache.druid.segment.transform;
 
-import com.fasterxml.jackson.annotation.JsonSubTypes;
-import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.apache.druid.data.input.InputSourceReader;
+import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.query.filter.DimFilter;
 
 import javax.annotation.Nullable;
@@ -38,13 +38,11 @@ import java.util.Set;
  *   <li>{@link ScanTransformSpec} — for scan-query-based transforms (unnest, virtual columns, filters)</li>
  * </ul>
  *
- * <p>When no {@code "type"} is specified in JSON, the default {@link TransformSpec} is used for backward
- * compatibility.
+ * <p>When no {@code "type"} is specified in JSON, {@link TransformSpec} is used. An unknown {@code type}
+ * is rejected. {@link TransformSpec} itself does not write a {@code type} property, so existing specs stay
+ * byte-identical.
  */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type", defaultImpl = TransformSpec.class)
-@JsonSubTypes({
-    @JsonSubTypes.Type(name = "scan", value = ScanTransformSpec.class)
-})
+@JsonDeserialize(using = BaseTransformSpecDeserializer.class)
 public interface BaseTransformSpec
 {
   /**
@@ -67,6 +65,15 @@ public interface BaseTransformSpec
   }
 
   /**
+   * Same as {@link #toTransformer(Set)}, plus the ingestion {@link DimensionsSpec} so a transformer can tell an
+   * explicit dimension list from schema discovery.
+   */
+  default BaseTransformer toTransformer(DimensionsSpec dimensionsSpec)
+  {
+    return toTransformer(dimensionsSpec.getDimensionExclusions());
+  }
+
+  /**
    * Wraps an {@link InputSourceReader} with this spec's transforms applied to each row.
    */
   default InputSourceReader decorate(InputSourceReader reader)
@@ -81,6 +88,14 @@ public interface BaseTransformSpec
   default InputSourceReader decorate(InputSourceReader reader, Set<String> dimensionExclusions)
   {
     return new TransformingInputSourceReader(reader, toTransformer(dimensionExclusions));
+  }
+
+  /**
+   * Wraps a reader using {@link #toTransformer(DimensionsSpec)}.
+   */
+  default InputSourceReader decorate(InputSourceReader reader, DimensionsSpec dimensionsSpec)
+  {
+    return new TransformingInputSourceReader(reader, toTransformer(dimensionsSpec));
   }
 
   /**

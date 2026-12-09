@@ -21,17 +21,26 @@ package org.apache.druid.segment.transform;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
+import org.apache.druid.data.input.InputEntityReader;
 import org.apache.druid.data.input.InputRow;
+import org.apache.druid.data.input.InputRowListPlusRawValues;
+import org.apache.druid.data.input.InputSourceReader;
+import org.apache.druid.data.input.InputStats;
 import org.apache.druid.data.input.ListBasedInputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
+import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
+import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.OrderBy;
+import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.UnnestDataSource;
 import org.apache.druid.query.expression.TestExprMacroTable;
@@ -57,6 +66,8 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 
+import java.io.IOException;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -383,6 +394,72 @@ public class ScanTransformTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testNonListResultFormatIsRejected()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(new TableDataSource("__input__"))
+                                   .eternityInterval()
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                                   .build();
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> new ScanTransformSpec(query));
+    Assertions.assertTrue(e.getMessage().contains("resultFormat"), e.getMessage());
+  }
+
+  @Test
+  public void testNonDefaultBatchSizeIsRejected()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(new TableDataSource("__input__"))
+                                   .eternityInterval()
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                                   .batchSize(1)
+                                   .build();
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> new ScanTransformSpec(query));
+    Assertions.assertTrue(e.getMessage().contains("batchSize"), e.getMessage());
+  }
+
+  @Test
+  public void testTimeVirtualColumnIsRejected()
+  {
+    // Query virtual columns are rejected while the query is built. Unnest outputs are not, so ScanTransformSpec checks those.
+    final IAE e = Assertions.assertThrows(
+        IAE.class,
+        () -> Druids.newScanQueryBuilder()
+                    .dataSource(new TableDataSource("__input__"))
+                    .virtualColumns(
+                        new ExpressionVirtualColumn("__time", "0", ColumnType.LONG, ExprMacroTable.nil())
+                    )
+                    .eternityInterval()
+                    .build()
+    );
+    Assertions.assertTrue(e.getMessage().contains("__time"), e.getMessage());
+  }
+
+  @Test
+  public void testTimeUnnestOutputIsRejected()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(UnnestDataSource.create(
+                                       new TableDataSource("__input__"),
+                                       new ExpressionVirtualColumn(
+                                           "__time",
+                                           "\"tags\"",
+                                           ColumnType.LONG,
+                                           ExprMacroTable.nil()
+                                       ),
+                                       null
+                                   ))
+                                   .eternityInterval()
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                                   .build();
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> new ScanTransformSpec(query));
+    Assertions.assertTrue(e.getMessage().contains("__time"), e.getMessage());
+  }
+
+  @Test
   public void testBoundedIntervalIsRejected()
   {
     final ScanQuery query = Druids.newScanQueryBuilder()
@@ -602,6 +679,142 @@ public class ScanTransformTest extends InitializedNullHandlingTest
     final BaseTransformSpec deserialized = jsonMapper.readValue(json, BaseTransformSpec.class);
     Assertions.assertTrue(deserialized instanceof ScanTransformSpec);
     Assertions.assertEquals(spec, deserialized);
+    Assertions.assertTrue(json.contains("\"type\":\"scan\""));
+  }
+
+  @Test
+  public void testPlainTransformSpecOmitsType() throws Exception
+  {
+    final ObjectMapper jsonMapper = TestHelper.makeJsonMapper();
+    final String json = jsonMapper.writeValueAsString(TransformSpec.NONE);
+    Assertions.assertFalse(json.contains("\"type\""));
+    final BaseTransformSpec read = jsonMapper.readValue("{}", BaseTransformSpec.class);
+    Assertions.assertInstanceOf(TransformSpec.class, read);
+  }
+
+  @Test
+  public void testUnknownTransformSpecTypeIsRejected()
+  {
+    final ObjectMapper jsonMapper = TestHelper.makeJsonMapper();
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> jsonMapper.readValue("{\"type\":\"unnest\"}", BaseTransformSpec.class)
+    );
+    Assertions.assertTrue(e.getMessage().contains("unnest"));
+  }
+
+  @Test
+  public void testBlendedEventMapKeepsExcludedMetric()
+  {
+    final InputRow firstInput = new MapBasedInputRow(TIMESTAMP, List.of("user", "tags"), new BlendedEventMap(1024));
+    final InputRow secondInput = new MapBasedInputRow(TIMESTAMP, List.of("user", "tags"), new BlendedEventMap(2048));
+    final BaseTransformer transformer = new ScanTransformSpec(makeUnnestQuery("tags", "tag"))
+        .toTransformer(Set.of("bytes_sent"));
+
+    final List<InputRow> first = transformer.transformToList(firstInput);
+    final List<InputRow> second = transformer.transformToList(secondInput);
+    Assertions.assertEquals(1, first.size());
+    Assertions.assertEquals(1024, first.get(0).getRaw("bytes_sent"));
+    Assertions.assertEquals(2048, second.get(0).getRaw("bytes_sent"));
+    Assertions.assertFalse(first.get(0).getDimensions().contains("bytes_sent"));
+    Assertions.assertTrue(first.get(0).getDimensions().contains("tag"));
+  }
+
+  @Test
+  public void testExplicitDimensionsKeepOnlyDeclaredGeneratedColumns()
+  {
+    final LinkedHashMap<String, Object> event = new LinkedHashMap<>();
+    event.put("user", "alice");
+    event.put("country", "US");
+    event.put("tags", List.of("a"));
+    final InputRow input = new MapBasedInputRow(TIMESTAMP, List.of("user"), event);
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                   .dataSource(UnnestDataSource.create(
+                                       new TableDataSource("__input__"),
+                                       new ExpressionVirtualColumn(
+                                           "tag",
+                                           "\"tags\"",
+                                           ColumnType.STRING,
+                                           ExprMacroTable.nil()
+                                       ),
+                                       null
+                                   ))
+                                   .virtualColumns(new ExpressionVirtualColumn(
+                                       "is_us",
+                                       "\"country\" == 'US'",
+                                       ColumnType.STRING,
+                                       ExprMacroTable.nil()
+                                   ))
+                                   .eternityInterval()
+                                   .columns((List<String>) null)
+                                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                                   .build();
+
+    final List<InputRow> declared = new ScanTransformSpec(query).toTransformer(
+        DimensionsSpec.builder().setDefaultSchemaDimensions(List.of("user", "tag")).build()
+    ).transformToList(input);
+    Assertions.assertEquals(List.of("user", "tag"), declared.get(0).getDimensions());
+
+    final List<InputRow> userOnly = new ScanTransformSpec(query).toTransformer(
+        DimensionsSpec.builder().setDefaultSchemaDimensions(List.of("user")).build()
+    ).transformToList(input);
+    Assertions.assertEquals(List.of("user"), userOnly.get(0).getDimensions());
+
+    final List<InputRow> discovered = new ScanTransformSpec(query).toTransformer().transformToList(input);
+    Assertions.assertEquals(List.of("user", "is_us", "tag"), discovered.get(0).getDimensions());
+  }
+
+  @Test
+  public void testNonInputTableIsRejected()
+  {
+    final DruidException table = Assertions.assertThrows(
+        DruidException.class,
+        () -> new ScanTransformSpec(
+            Druids.newScanQueryBuilder()
+                  .dataSource(new TableDataSource("other"))
+                  .eternityInterval()
+                  .columns((List<String>) null)
+                  .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                  .build()
+        )
+    );
+    Assertions.assertTrue(table.getMessage().contains("__input__"));
+
+    final DruidException query = Assertions.assertThrows(
+        DruidException.class,
+        () -> new ScanTransformSpec(
+            Druids.newScanQueryBuilder()
+                  .dataSource(new QueryDataSource(makeUnnestQuery("tags", "tag")))
+                  .eternityInterval()
+                  .columns((List<String>) null)
+                  .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+                  .build()
+        )
+    );
+    Assertions.assertTrue(query.getMessage().contains("__input__"));
+  }
+
+  @Test
+  public void testEmptyExpansionSurfacesOneNullRow() throws IOException
+  {
+    final BaseTransformer transformer = makeTransformer(
+        makeUnnestQuery("tags", "tag", ColumnType.STRING, new SelectorDimFilter("tag", "missing", null))
+    );
+    final InputRow input = makeRow("user", "alice", "tags", List.of("a"));
+    try (CloseableIterator<InputRow> entityRows = new TransformingInputEntityReader(
+        new SingleRowEntityReader(input),
+        transformer
+    ).read()) {
+      Assertions.assertNull(entityRows.next());
+      Assertions.assertFalse(entityRows.hasNext());
+    }
+    try (CloseableIterator<InputRow> sourceRows = new TransformingInputSourceReader(
+        new SingleRowSourceReader(input),
+        transformer
+    ).read(null)) {
+      Assertions.assertNull(sourceRows.next());
+      Assertions.assertFalse(sourceRows.hasNext());
+    }
   }
 
   @Test
@@ -1032,6 +1245,83 @@ public class ScanTransformTest extends InitializedNullHandlingTest
     public int compareTo(org.apache.druid.data.input.Row o)
     {
       return delegate.compareTo(o);
+    }
+  }
+
+  /**
+   * keySet lists only the dimensions. {@code get("bytes_sent")} still returns the metric, as a
+   * Kafka or Kinesis blended event map does.
+   */
+  private static class BlendedEventMap extends AbstractMap<String, Object>
+  {
+    private final Map<String, Object> visible = new LinkedHashMap<>();
+
+    private final int bytesSent;
+
+    private BlendedEventMap(final int bytesSent)
+    {
+      this.bytesSent = bytesSent;
+      visible.put("user", "alice");
+      visible.put("tags", List.of("a"));
+    }
+
+    @Override
+    public Set<Map.Entry<String, Object>> entrySet()
+    {
+      return visible.entrySet();
+    }
+
+    @Override
+    public Object get(final Object key)
+    {
+      if ("bytes_sent".equals(key)) {
+        return bytesSent;
+      }
+      return visible.get(key);
+    }
+  }
+
+  private static class SingleRowEntityReader implements InputEntityReader
+  {
+    private final InputRow row;
+
+    private SingleRowEntityReader(final InputRow row)
+    {
+      this.row = row;
+    }
+
+    @Override
+    public CloseableIterator<InputRow> read()
+    {
+      return CloseableIterators.withEmptyBaggage(List.of(row).iterator());
+    }
+
+    @Override
+    public CloseableIterator<InputRowListPlusRawValues> sample()
+    {
+      return CloseableIterators.withEmptyBaggage(List.<InputRowListPlusRawValues>of().iterator());
+    }
+  }
+
+  private static class SingleRowSourceReader implements InputSourceReader
+  {
+    private final InputRow row;
+
+    private SingleRowSourceReader(final InputRow row)
+    {
+      this.row = row;
+    }
+
+    @Override
+    public CloseableIterator<InputRow> read(final InputStats inputStats)
+    {
+      return CloseableIterators.withEmptyBaggage(List.of(row).iterator());
+    }
+
+    @Override
+    public CloseableIterator<InputRowListPlusRawValues> sample()
+    {
+      return CloseableIterators.withEmptyBaggage(List.<InputRowListPlusRawValues>of().iterator());
     }
   }
 }

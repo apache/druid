@@ -65,11 +65,8 @@ class StreamChunkReader<RecordType extends ByteEntity>
   )
   {
     InvalidInput.notNull(inputFormat, "inputFormat");
-    // Pass DataSchema's already-computed dimension exclusions so a spec that generates its own new
-    // columns (e.g. ScanTransformSpec) doesn't re-discover an excluded field as a dimension.
-    final BaseTransformer transformer = transformSpec.toTransformer(
-        inputRowSchema.getDimensionsSpec().getDimensionExclusions()
-    );
+    // Pass the ingestion dimensions spec so generated columns honor explicit dimensions and exclusions.
+    final BaseTransformer transformer = transformSpec.toTransformer(inputRowSchema.getDimensionsSpec());
     this.byteEntityReader = new SettableByteEntityReader<>(
         inputFormat,
         inputRowSchema,

@@ -21,6 +21,8 @@ package org.apache.druid.segment.transform;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.data.input.InputSourceReader;
 import org.apache.druid.java.util.common.ISE;
@@ -40,6 +42,7 @@ import java.util.Set;
  * See {@link Transform} for details on how each transform works and only works for {@link Transform} like
  * {@link ExpressionTransform}. For scan query transform, see {@link ScanTransformSpec}.
  */
+@JsonDeserialize(using = JsonDeserializer.None.class)
 public class TransformSpec implements BaseTransformSpec
 {
   public static final TransformSpec NONE = new TransformSpec(null, null);

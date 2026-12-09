@@ -20,14 +20,20 @@
 package org.apache.druid.segment.transform;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonTypeName;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.query.DataSource;
+import org.apache.druid.query.FilteredDataSource;
+import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.UnnestDataSource;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.VirtualColumn;
+import org.apache.druid.segment.column.ColumnHolder;
 import org.joda.time.Interval;
 
 import java.util.HashSet;
@@ -56,14 +62,18 @@ import java.util.Set;
  * }
  * }</pre>
  */
-@JsonTypeName("scan")
+@JsonDeserialize(using = JsonDeserializer.None.class)
+@JsonIgnoreProperties("type")
 public class ScanTransformSpec implements BaseTransformSpec
 {
+  static final String INPUT_TABLE = "__input__";
+
   private final ScanQuery query;
 
   @JsonCreator
   public ScanTransformSpec(@JsonProperty("query") final ScanQuery query)
   {
+    validateInputDataSource(query.getDataSource());
     final List<Interval> intervals = query.getIntervals();
     if (intervals.size() != 1 || !Intervals.isEternity(intervals.get(0))) {
       // The cursor does not filter rows by the scan interval, so a bounded interval would be ignored.
@@ -90,7 +100,33 @@ public class ScanTransformSpec implements BaseTransformSpec
                               query.getColumns()
                           );
     }
+    if (query.getResultFormat() != ScanQuery.ResultFormat.RESULT_FORMAT_LIST) {
+      // The transformer writes input rows, not scan result frames, so compactedList and valueVector would be ignored.
+      throw DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.UNSUPPORTED)
+                          .build(
+                              "ScanTransformSpec only supports resultFormat[%s], got[%s].",
+                              ScanQuery.ResultFormat.RESULT_FORMAT_LIST,
+                              query.getResultFormat()
+                          );
+    }
+    if (query.getBatchSize() != ScanQuery.DEFAULT_BATCH_SIZE) {
+      // batchSize bounds scan-engine frames. This path emits one input row at a time.
+      throw DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.UNSUPPORTED)
+                          .build(
+                              "ScanTransformSpec does not support batchSize[%s]; omit it.",
+                              query.getBatchSize()
+                          );
+    }
+    rejectTimeColumnNames(query);
     this.query = query;
+  }
+
+  @JsonProperty
+  public String getType()
+  {
+    return BaseTransformSpecDeserializer.SCAN_TYPE;
   }
 
   @JsonProperty
@@ -108,7 +144,81 @@ public class ScanTransformSpec implements BaseTransformSpec
   @Override
   public BaseTransformer toTransformer(Set<String> dimensionExclusions)
   {
-    return new ScanTransformer(query, dimensionExclusions);
+    return new ScanTransformer(query, dimensionExclusions, null);
+  }
+
+  @Override
+  public BaseTransformer toTransformer(DimensionsSpec dimensionsSpec)
+  {
+    return new ScanTransformer(query, dimensionsSpec.getDimensionExclusions(), dimensionsSpec);
+  }
+
+  /**
+   * Output rows are stamped with the input timestamp. A generated {@code __time} would disagree with that
+   * and be stored under the original time.
+   */
+  private static void rejectTimeColumnNames(final ScanQuery query)
+  {
+    for (final VirtualColumn virtualColumn : query.getVirtualColumns().getVirtualColumns()) {
+      rejectTimeColumnName(virtualColumn.getOutputName());
+    }
+    rejectTimeColumnNames(query.getDataSource());
+  }
+
+  private static void rejectTimeColumnNames(final DataSource dataSource)
+  {
+    if (dataSource instanceof UnnestDataSource) {
+      rejectTimeColumnName(((UnnestDataSource) dataSource).getVirtualColumn().getOutputName());
+    }
+    for (final DataSource child : dataSource.getChildren()) {
+      rejectTimeColumnNames(child);
+    }
+  }
+
+  private static void rejectTimeColumnName(final String name)
+  {
+    if (ColumnHolder.TIME_COLUMN_NAME.equals(name)) {
+      throw DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.INVALID_INPUT)
+                          .build(
+                              "ScanTransformSpec does not support a virtual column or unnest output named[%s]. "
+                              + "Output rows keep the input timestamp.",
+                              name
+                          );
+    }
+  }
+
+  /**
+   * The embedded query reads the current input row. Only unnest and filtered datasources over
+   * {@code __input__} are accepted; anything else fails at spec construction rather than per row.
+   */
+  private static void validateInputDataSource(final DataSource dataSource)
+  {
+    if (dataSource instanceof TableDataSource) {
+      final String name = ((TableDataSource) dataSource).getName();
+      if (!INPUT_TABLE.equals(name)) {
+        throw invalidDataSource(dataSource);
+      }
+      return;
+    }
+    if (dataSource instanceof UnnestDataSource || dataSource instanceof FilteredDataSource) {
+      for (final DataSource child : dataSource.getChildren()) {
+        validateInputDataSource(child);
+      }
+      return;
+    }
+    throw invalidDataSource(dataSource);
+  }
+
+  private static DruidException invalidDataSource(final DataSource dataSource)
+  {
+    return DruidException.forPersona(DruidException.Persona.USER)
+                         .ofCategory(DruidException.Category.INVALID_INPUT)
+                         .build(
+                             "ScanTransformSpec only supports unnest or filtered over table[%s], got[%s].",
+                             INPUT_TABLE,
+                             dataSource
+                         );
   }
 
   @Override
@@ -134,6 +244,12 @@ public class ScanTransformSpec implements BaseTransformSpec
         columns.addAll(unnest.getUnnestFilter().getRequiredColumns());
       }
       collectRequiredColumns(unnest.getBase(), columns);
+    } else if (dataSource instanceof FilteredDataSource) {
+      final FilteredDataSource filtered = (FilteredDataSource) dataSource;
+      if (filtered.getFilter() != null) {
+        columns.addAll(filtered.getFilter().getRequiredColumns());
+      }
+      collectRequiredColumns(filtered.getBase(), columns);
     }
   }
 

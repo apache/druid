@@ -27,6 +27,7 @@ import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 
 public class TransformingInputSourceReader implements InputSourceReader
@@ -46,7 +47,9 @@ public class TransformingInputSourceReader implements InputSourceReader
     if (transformer.hasMultiRowTransform()) {
       return delegate.read(inputStats).flatMap(row -> {
         final List<InputRow> rows = transformer.transformToList(row);
-        return CloseableIterators.withEmptyBaggage(rows.iterator());
+        // One null row so the ingestion filter counts a fully dropped record as thrown away.
+        final List<InputRow> emitted = rows.isEmpty() ? Collections.singletonList(null) : rows;
+        return CloseableIterators.withEmptyBaggage(emitted.iterator());
       });
     }
     return delegate.read(inputStats).map(transformer::transform);

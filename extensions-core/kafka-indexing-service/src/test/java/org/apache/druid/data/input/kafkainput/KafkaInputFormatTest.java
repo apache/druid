@@ -28,20 +28,36 @@ import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputEntityReader;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.JsonInputFormat;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.data.input.kafka.KafkaRecordEntity;
+import org.apache.druid.indexer.granularity.UniformGranularitySpec;
 import org.apache.druid.indexing.common.TestUtils;
+import org.apache.druid.indexing.input.InputRowSchemas;
 import org.apache.druid.indexing.seekablestream.SettableByteEntity;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldType;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.java.util.common.parsers.ParseException;
+import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.math.expr.ExpressionProcessing;
+import org.apache.druid.query.Druids;
+import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.UnnestDataSource;
+import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.scan.ScanQuery;
+import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.indexing.DataSchema;
+import org.apache.druid.segment.transform.BaseTransformer;
+import org.apache.druid.segment.transform.ScanTransformSpec;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
@@ -56,6 +72,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 public class KafkaInputFormatTest
@@ -1039,6 +1056,92 @@ public class KafkaInputFormatTest
         0x7FFFFFFF,
         KafkaInputReader.getSchemaRegistrySchemaId(new byte[]{0x00, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, '{'})
     );
+  }
+
+  @Test
+  public void testScanTransformKeepsMetricHiddenFromBlendedKeySet() throws IOException
+  {
+    ExpressionProcessing.initializeForTests();
+    final DataSchema schema = DataSchema.builder()
+                                        .withDataSource("metrics")
+                                        .withTimestamp(new TimestampSpec("timestamp", "iso", null))
+                                        .withDimensions(
+                                            new DimensionsSpec(
+                                                DimensionsSpec.getDefaultSchemas(ImmutableList.of("user", "tags", "tag"))
+                                            )
+                                        )
+                                        .withAggregators(new LongSumAggregatorFactory("sum_bytes", "bytes_sent"))
+                                        .withGranularity(new UniformGranularitySpec(Granularities.HOUR, Granularities.NONE, null))
+                                        .build();
+    final KafkaInputFormat inputFormat = new KafkaInputFormat(
+        null,
+        null,
+        new JsonInputFormat(new JSONPathSpec(true, ImmutableList.of()), null, null, false, false),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+    );
+    final InputRow firstRow = readSchemaRow(
+        inputFormat,
+        schema,
+        "{\"timestamp\":\"2021-06-25\",\"user\":\"alice\",\"tags\":[\"a\",\"b\"],\"bytes_sent\":1024}"
+    );
+    final InputRow secondRow = readSchemaRow(
+        inputFormat,
+        schema,
+        "{\"timestamp\":\"2021-06-25\",\"user\":\"alice\",\"tags\":[\"a\",\"b\"],\"bytes_sent\":2048}"
+    );
+
+    final MapBasedInputRow blended = (MapBasedInputRow) firstRow;
+    Assertions.assertFalse(blended.getEvent().keySet().contains("bytes_sent"));
+    Assertions.assertEquals(1024L, ((Number) firstRow.getRaw("bytes_sent")).longValue());
+    Assertions.assertFalse(firstRow.getDimensions().contains("bytes_sent"));
+
+    final BaseTransformer transformer = new ScanTransformSpec(
+        Druids.newScanQueryBuilder()
+              .dataSource(UnnestDataSource.create(
+                  new TableDataSource("__input__"),
+                  new ExpressionVirtualColumn("tag", "\"tags\"", ColumnType.STRING, ExprMacroTable.nil()),
+                  null
+              ))
+              .eternityInterval()
+              .columns((List<String>) null)
+              .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_LIST)
+              .build()
+    ).toTransformer(schema.getDimensionsSpec());
+
+    final List<InputRow> first = transformer.transformToList(firstRow);
+    final List<InputRow> second = transformer.transformToList(secondRow);
+    Assertions.assertEquals(2, first.size());
+    Assertions.assertEquals(2, second.size());
+    for (final InputRow row : first) {
+      Assertions.assertEquals(1024L, ((Number) row.getRaw("bytes_sent")).longValue());
+      Assertions.assertFalse(row.getDimensions().contains("bytes_sent"));
+      Assertions.assertTrue(row.getDimensions().contains("tag"));
+    }
+    Assertions.assertEquals(2048L, ((Number) second.get(0).getRaw("bytes_sent")).longValue());
+  }
+
+  private InputRow readSchemaRow(
+      final KafkaInputFormat inputFormat,
+      final DataSchema schema,
+      final String json
+  ) throws IOException
+  {
+    final InputEntityReader reader = inputFormat.createReader(
+        InputRowSchemas.fromDataSchema(schema),
+        newSettableByteEntity(makeInputEntity(null, StringUtils.toUtf8(json), new RecordHeaders())),
+        null
+    );
+    try (CloseableIterator<InputRow> iterator = reader.read()) {
+      final InputRow row = iterator.next();
+      Assertions.assertFalse(iterator.hasNext());
+      return row;
+    }
   }
 
   /**
