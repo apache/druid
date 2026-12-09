@@ -13861,7 +13861,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           ),
                           "j0.",
                           equalsCondition(
-                              makeExpression("substring(\"dim2\", 0, 1)"),
+                              DruidExpression.ofExpression(
+                                  ColumnType.STRING,
+                                  args -> "substring(\"dim2\", 0, 1)",
+                                  ImmutableList.of()
+                              ),
                               DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                           ),
                           JoinType.INNER
