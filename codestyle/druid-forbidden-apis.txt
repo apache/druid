@@ -109,7 +109,6 @@ org.apache.commons.io.FileUtils#forceMkdir(java.io.File) @ Use org.apache.druid.
 org.apache.curator.shaded.** @ Use regular classes, not shaded versions
 org.apache.datasketches.memory.Memory#wrap(byte[], int, int, java.nio.ByteOrder) @ The implementation isn't correct in datasketches-memory-2.2.0. Please refer to https://github.com/apache/datasketches-memory/issues/178. Use wrap(byte[]) and modify the offset by the callers instead
 org.apache.druid.testing.simulate.EmbeddedMiddleManager#<init>() @ Middle Managers should be used for local embedded tests only and not pushed as they are slower and launch tasks as child processes. Use EmbeddedIndexer instead.
-org.apache.druid.query.QueryRunnerFactory#mergeRunners(java.util.concurrent.ExecutorService,java.lang.Iterable) @ Use mergeRunners(QueryProcessingPool, Iterable); use DirectQueryProcessingPool for synchronous execution or wrap an existing executor in ForwardingQueryProcessingPool.
 org.apache.hadoop.fs.FileSystem#isDirectory(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isDirectory() instead.
 org.apache.hadoop.fs.FileSystem#isFile(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isPath instead.
 org.apache.hadoop.fs.Path#getFileSystem(org.apache.hadoop.conf.Configuration) @ Use org.apache.druid.storage.hdfs.HdfsFileSystemHandle#open(path, conf) instead, so that a fresh, uncached FileSystem (fs.<scheme>.impl.disable.cache=true) is closed when it is owned by the caller, while the shared FileSystem.CACHE instance stays open.
