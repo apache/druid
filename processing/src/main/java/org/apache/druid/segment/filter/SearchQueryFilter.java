@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.extraction.ExtractionFn;
+import org.apache.druid.query.filter.ColumnIndexSelector;
 import org.apache.druid.query.filter.DruidDoublePredicate;
 import org.apache.druid.query.filter.DruidFloatPredicate;
 import org.apache.druid.query.filter.DruidLongPredicate;
@@ -33,15 +34,20 @@ import org.apache.druid.query.filter.DruidPredicateMatch;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.FilterTuning;
 import org.apache.druid.query.search.SearchQuerySpec;
+import org.apache.druid.segment.index.BitmapColumnIndex;
 
+import javax.annotation.Nullable;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  */
 public class SearchQueryFilter extends DimensionPredicateFilter
 {
   private final SearchQuerySpec query;
+  @Nullable
+  private final Pattern pattern;
 
   @JsonCreator
   public SearchQueryFilter(
@@ -59,6 +65,22 @@ public class SearchQueryFilter extends DimensionPredicateFilter
     );
 
     this.query = query;
+    this.pattern = query.toPattern();
+  }
+
+  @Nullable
+  @Override
+  public BitmapColumnIndex getBitmapColumnIndex(ColumnIndexSelector selector)
+  {
+    if (pattern != null
+        && extractionFn == null
+        && Filters.checkFilterTuningUseIndex(dimension, selector, filterTuning)) {
+      final BitmapColumnIndex regexIndex = Filters.makeRegexMatchIndex(dimension, selector, pattern, query::accept);
+      if (regexIndex != null) {
+        return regexIndex;
+      }
+    }
+    return super.getBitmapColumnIndex(selector);
   }
 
   @Override

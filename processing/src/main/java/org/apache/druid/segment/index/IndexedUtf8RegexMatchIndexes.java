@@ -36,7 +36,7 @@ import java.util.regex.Pattern;
 
 /**
  * {@link RegexMatchIndexes} for a sorted UTF-8 string dictionary. Returns null if {@link RegexAnalysis} finds no fact
- * about the pattern. All returned indexes are exact and invertible.
+ * about the pattern that this class can use. All returned indexes are exact and invertible.
  */
 public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<ByteBuffer>> implements RegexMatchIndexes
 {
@@ -71,6 +71,9 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
     }
     if (analysis.getContainsMatch() != null) {
       return forContains(StringUtils.toUtf8(analysis.getContainsMatch()));
+    }
+    if (analysis.getContainsIgnoreCaseMatch() != null) {
+      return forContainsIgnoreCase(analysis.getContainsIgnoreCaseMatch());
     }
     final Predicate<String> check = predicate != null ? predicate : value -> pattern.matcher(value).find();
     if (analysis.getRequiredPrefix() != null) {
@@ -154,6 +157,33 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
    */
   private BitmapColumnIndex forScan(byte[][] literalsUtf8, Predicate<String> check)
   {
+    return scan(value -> matches(value, literalsUtf8, check));
+  }
+
+  /**
+   * Index of values containing {@code needle}, ignoring case as {@link RegexAnalysis#getContainsIgnoreCaseMatch()}
+   * does, or null if {@code needle} is not all ASCII.
+   */
+  @Nullable
+  private BitmapColumnIndex forContainsIgnoreCase(String needle)
+  {
+    final byte[] needleLowerUtf8 = new byte[needle.length()];
+    for (int i = 0; i < needle.length(); i++) {
+      final char c = needle.charAt(i);
+      // non-ASCII characters have case variants of differing UTF-8 lengths, too many for a small table
+      if (c >= 0x80) {
+        return null;
+      }
+      needleLowerUtf8[i] = toLowerAscii((byte) c);
+    }
+    return scan(value -> containsIgnoreCase(value, needleLowerUtf8));
+  }
+
+  /**
+   * Index over every dictionary value, keeping non-null values that pass {@code valueMatches}.
+   */
+  private BitmapColumnIndex scan(Predicate<ByteBuffer> valueMatches)
+  {
     return new DictionaryScanningBitmapIndex(dictionary.size())
     {
       @Override
@@ -170,7 +200,7 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
             while (values.hasNext()) {
               final ByteBuffer value = values.next();
               final int idx = current++;
-              if (value == null ? includeUnknown : matches(value, literalsUtf8, check)) {
+              if (value == null ? includeUnknown : valueMatches.test(value)) {
                 return idx;
               }
             }
@@ -209,6 +239,91 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
       }
     }
     return check == null || check.test(decode(value));
+  }
+
+  /**
+   * True if non-null {@code value} contains {@code needleLowerUtf8}, an all-ASCII lowercase needle, ignoring case as
+   * {@link RegexAnalysis#getContainsIgnoreCaseMatch()} does.
+   */
+  private static boolean containsIgnoreCase(ByteBuffer value, byte[] needleLowerUtf8)
+  {
+    final int position = value.position();
+    final int end = position + value.remaining();
+    final int lastStart = end - needleLowerUtf8.length;
+    if (needleLowerUtf8.length == 0) {
+      return true;
+    }
+    final byte first = needleLowerUtf8[0];
+    for (int start = position; start <= lastStart; start++) {
+      final byte b = value.get(start);
+      // a non-ASCII byte may start a case variant of the first needle character (such as İ for i)
+      if (b >= 0 && toLowerAscii(b) != first) {
+        continue;
+      }
+      if (matchesIgnoreCaseAt(value, start, end, needleLowerUtf8)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean matchesIgnoreCaseAt(ByteBuffer value, int start, int end, byte[] needleLowerUtf8)
+  {
+    // Under UNICODE_CASE, a LITERAL pattern matches one value character per needle character, and an ASCII character
+    // matches only its ASCII case variants and the non-ASCII characters in nonAsciiCaseVariantLength (those whose
+    // upper or lower case is an ASCII letter). Matching raw bytes is safe: ASCII bytes never occur inside a multi-byte
+    // character, and each of those non-ASCII characters is matched whole, from its first byte.
+    // IndexedUtf8RegexMatchIndexesTest checks this in testContainsIgnoreCaseEveryAsciiPair,
+    // testNonAsciiCharactersThatCaseMapToAscii, and testContainsIgnoreCaseExhaustive.
+    int index = start;
+    for (byte needleByte : needleLowerUtf8) {
+      if (index >= end) {
+        return false;
+      }
+      final byte b = value.get(index);
+      if (toLowerAscii(b) == needleByte) {
+        index++;
+      } else {
+        // every case variant in nonAsciiCaseVariantLength starts with a non-ASCII byte
+        final int length = b < 0 ? nonAsciiCaseVariantLength(value, index, end, needleByte) : 0;
+        if (length == 0) {
+          return false;
+        }
+        index += length;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * If the UTF-8 character at {@code index} is a non-ASCII character that case-maps to {@code lowerAscii}, returns its
+   * length in bytes, otherwise 0. The characters are U+0130 and U+0131 (dotted and dotless i) for {@code i}, U+212A
+   * (Kelvin sign) for {@code k}, and U+017F (long s) for {@code s}.
+   */
+  private static int nonAsciiCaseVariantLength(ByteBuffer value, int index, int end, byte lowerAscii)
+  {
+    switch (lowerAscii) {
+      case 'i': // U+0130 = C4 B0, U+0131 = C4 B1
+        return index + 1 < end
+               && value.get(index) == (byte) 0xC4
+               && (value.get(index + 1) == (byte) 0xB0 || value.get(index + 1) == (byte) 0xB1) ? 2 : 0;
+      case 'k': // U+212A = E2 84 AA
+        return index + 2 < end
+               && value.get(index) == (byte) 0xE2
+               && value.get(index + 1) == (byte) 0x84
+               && value.get(index + 2) == (byte) 0xAA ? 3 : 0;
+      case 's': // U+017F = C5 BF
+        return index + 1 < end
+               && value.get(index) == (byte) 0xC5
+               && value.get(index + 1) == (byte) 0xBF ? 2 : 0;
+      default:
+        return 0;
+    }
+  }
+
+  private static byte toLowerAscii(byte b)
+  {
+    return b >= 'A' && b <= 'Z' ? (byte) (b | 0x20) : b;
   }
 
   /**
