@@ -82,7 +82,7 @@ public interface QueryRunnerFactory<T, QueryType extends Query<T>>
    *
    * @param queryProcessingPool   {@link QueryProcessingPool} to be used for parallel processing
    * @param queryRunners    Individual {@link QueryRunner} objects that produce some results
-   * @return a {@link QueryRunner} that, when asked, will use the {@link ExecutorService} to run the base
+   * @return a {@link QueryRunner} that, when asked, will use the {@link QueryProcessingPool} to run the base
    *                        {@link QueryRunner} collection.
    */
   QueryRunner<T> mergeRunners(

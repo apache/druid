@@ -30,8 +30,10 @@ import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.offheap.OffheapBufferGenerator;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
@@ -392,9 +394,10 @@ public class TopNBenchmark
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
 
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(state.executorService, singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
