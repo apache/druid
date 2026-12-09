@@ -34,11 +34,15 @@ import java.nio.ByteBuffer;
 public class Bitmap32ExactCountBuildVectorAggregator implements VectorAggregator
 {
   private final VectorValueSelector selector;
-  private final ExactCountVectorState<Bitmap32> state = new ExactCountVectorState<>(RoaringBitmap32Counter::new);
+  private final ExactCountVectorState<RoaringBitmap32Counter> state =
+      new ExactCountVectorState<>(RoaringBitmap32Counter::new);
+  // the non-null values of a vector, added to a counter in one call
+  private final int[] values;
 
   public Bitmap32ExactCountBuildVectorAggregator(final VectorValueSelector selector)
   {
     this.selector = selector;
+    this.values = new int[selector.getMaxVectorSize()];
   }
 
   @Override
@@ -52,13 +56,20 @@ public class Bitmap32ExactCountBuildVectorAggregator implements VectorAggregator
   {
     final long[] vector = selector.getLongVector();
     final boolean[] nulls = selector.getNullVector();
-    final Bitmap32 counter = state.get(buf, position);
 
-    for (int i = startRow; i < endRow; i++) {
-      if (nulls == null || !nulls[i]) {
-        counter.add(RoaringBitmap32Counter.toInt(vector[i]));
+    int count = 0;
+    if (nulls == null) {
+      for (int i = startRow; i < endRow; i++) {
+        values[count++] = RoaringBitmap32Counter.toInt(vector[i]);
+      }
+    } else {
+      for (int i = startRow; i < endRow; i++) {
+        if (!nulls[i]) {
+          values[count++] = RoaringBitmap32Counter.toInt(vector[i]);
+        }
       }
     }
+    state.get(buf, position).addAll(values, 0, count);
   }
 
   @Override
@@ -73,10 +84,17 @@ public class Bitmap32ExactCountBuildVectorAggregator implements VectorAggregator
     final long[] vector = selector.getLongVector();
     final boolean[] nulls = selector.getNullVector();
 
-    for (int i = 0; i < numRows; i++) {
-      final int row = rows != null ? rows[i] : i;
-      if (nulls == null || !nulls[row]) {
+    if (nulls == null) {
+      for (int i = 0; i < numRows; i++) {
+        final int row = rows != null ? rows[i] : i;
         state.get(buf, positions[i] + positionOffset).add(RoaringBitmap32Counter.toInt(vector[row]));
+      }
+    } else {
+      for (int i = 0; i < numRows; i++) {
+        final int row = rows != null ? rows[i] : i;
+        if (!nulls[row]) {
+          state.get(buf, positions[i] + positionOffset).add(RoaringBitmap32Counter.toInt(vector[row]));
+        }
       }
     }
   }

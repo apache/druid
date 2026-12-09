@@ -137,6 +137,18 @@ public class RoaringBitmap32Counter implements Bitmap32
     owned().add(value);
   }
 
+  /**
+   * Adds {@code count} values of {@code values}, starting at {@code offset}.
+   * Unlike calling {@link #add} for each value, this takes the lock once,
+   * and adds consecutive values that fall in the same container without searching for the container again.
+   */
+  public synchronized void addAll(final int[] values, final int offset, final int count)
+  {
+    if (count > 0) {
+      owned().addN(values, offset, count);
+    }
+  }
+
   @Override
   public synchronized long getCardinality()
   {

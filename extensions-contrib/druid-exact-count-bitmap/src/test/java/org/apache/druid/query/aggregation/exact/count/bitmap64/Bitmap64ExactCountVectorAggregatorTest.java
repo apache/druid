@@ -43,6 +43,7 @@ public class Bitmap64ExactCountVectorAggregatorTest
     final VectorValueSelector selector = EasyMock.createMock(VectorValueSelector.class);
     EasyMock.expect(selector.getLongVector()).andReturn(values).anyTimes();
     EasyMock.expect(selector.getNullVector()).andReturn(nulls).anyTimes();
+    EasyMock.expect(selector.getMaxVectorSize()).andReturn(values.length).anyTimes();
     EasyMock.replay(selector);
     return selector;
   }

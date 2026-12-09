@@ -54,9 +54,15 @@ public class Bitmap64ExactCountBuildVectorAggregator implements VectorAggregator
     final boolean[] nulls = selector.getNullVector();
     final Bitmap64 counter = state.get(buf, position);
 
-    for (int i = startRow; i < endRow; i++) {
-      if (nulls == null || !nulls[i]) {
+    if (nulls == null) {
+      for (int i = startRow; i < endRow; i++) {
         counter.add(vector[i]);
+      }
+    } else {
+      for (int i = startRow; i < endRow; i++) {
+        if (!nulls[i]) {
+          counter.add(vector[i]);
+        }
       }
     }
   }
@@ -73,10 +79,17 @@ public class Bitmap64ExactCountBuildVectorAggregator implements VectorAggregator
     final long[] vector = selector.getLongVector();
     final boolean[] nulls = selector.getNullVector();
 
-    for (int i = 0; i < numRows; i++) {
-      final int row = rows != null ? rows[i] : i;
-      if (nulls == null || !nulls[row]) {
+    if (nulls == null) {
+      for (int i = 0; i < numRows; i++) {
+        final int row = rows != null ? rows[i] : i;
         state.get(buf, positions[i] + positionOffset).add(vector[row]);
+      }
+    } else {
+      for (int i = 0; i < numRows; i++) {
+        final int row = rows != null ? rows[i] : i;
+        if (!nulls[row]) {
+          state.get(buf, positions[i] + positionOffset).add(vector[row]);
+        }
       }
     }
   }
