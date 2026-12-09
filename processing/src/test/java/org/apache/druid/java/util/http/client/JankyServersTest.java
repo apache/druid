@@ -25,6 +25,7 @@ import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.timeout.ReadTimeoutException;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.http.client.response.StatusResponseHandler;
 import org.apache.druid.java.util.http.client.response.StatusResponseHolder;
@@ -42,7 +43,6 @@ import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
-import java.net.URL;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -152,11 +152,11 @@ public class JankyServersTest
   {
     final Lifecycle lifecycle = new Lifecycle();
     try {
-      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(new Duration(100)).build();
+      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(java.time.Duration.ofMillis(100)).build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
       final ListenableFuture<StatusResponseHolder> future = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("http://localhost:%d/", silentServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("http://localhost:%d/", silentServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance()
           );
 
@@ -180,11 +180,11 @@ public class JankyServersTest
   {
     final Lifecycle lifecycle = new Lifecycle();
     try {
-      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(new Duration(86400L * 365)).build();
+      final HttpClientConfig config = HttpClientConfig.builder().withReadTimeout(java.time.Duration.ofMillis(86400L * 365)).build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
       final ListenableFuture<StatusResponseHolder> future = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("http://localhost:%d/", silentServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("http://localhost:%d/", silentServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance(),
               new Duration(100L)
           );
@@ -211,13 +211,13 @@ public class JankyServersTest
     try {
       final HttpClientConfig config = HttpClientConfig.builder()
                                                       .withSslContext(SSLContext.getDefault())
-                                                      .withSslHandshakeTimeout(new Duration(100))
+                                                      .withSslHandshakeTimeout(java.time.Duration.ofMillis(100))
                                                       .build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
 
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("https://localhost:%d/", silentServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("https://localhost:%d/", silentServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance()
           );
 
@@ -245,7 +245,7 @@ public class JankyServersTest
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("http://localhost:%d/", closingServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("http://localhost:%d/", closingServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance()
           );
       Throwable e = null;
@@ -274,7 +274,7 @@ public class JankyServersTest
 
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("https://localhost:%d/", closingServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("https://localhost:%d/", closingServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance()
           );
 
@@ -310,7 +310,7 @@ public class JankyServersTest
 
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("http://localhost:%d/", port))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("http://localhost:%d/", port))),
               StatusResponseHandler.getInstance()
           );
 
@@ -346,7 +346,7 @@ public class JankyServersTest
 
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("https://localhost:%d/", port))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("https://localhost:%d/", port))),
               StatusResponseHandler.getInstance()
           );
 
@@ -382,7 +382,7 @@ public class JankyServersTest
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("http://localhost:%d/", echoServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("http://localhost:%d/", echoServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance()
           );
 
@@ -417,7 +417,7 @@ public class JankyServersTest
 
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL(StringUtils.format("https://localhost:%d/", echoServerSocket.getLocalPort()))),
+              new Request(HttpMethod.GET, URIs.toURL(StringUtils.format("https://localhost:%d/", echoServerSocket.getLocalPort()))),
               StatusResponseHandler.getInstance()
           );
 
@@ -440,14 +440,14 @@ public class JankyServersTest
           .builder()
           .withSslContext(SSLContext.getDefault())
           .withHttpProxyConfig(new HttpClientProxyConfig("localhost", silentServerSocket.getLocalPort(), null, null))
-          .withSslHandshakeTimeout(Duration.millis(500))
+          .withSslHandshakeTimeout(java.time.Duration.ofMillis(500))
           .build();
       final HttpClient client = HttpClientInit.createClient(config, lifecycle);
 
       final long start = System.nanoTime();
       final ListenableFuture<StatusResponseHolder> response = client
           .go(
-              new Request(HttpMethod.GET, new URL("https://example.com/")),
+              new Request(HttpMethod.GET, URIs.toURL("https://example.com/")),
               StatusResponseHandler.getInstance()
           );
 

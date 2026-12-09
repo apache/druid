@@ -17,9 +17,12 @@ name: "Docker Tests using Distribution Image"
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   run-docker-tests:
-    name: Run Docker tests
+    name: docker-tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -86,14 +89,9 @@ jobs:
           name: failure-docker-logs
           path: docker-logs.tgz
 
-      - name: Collect failsafe reports on failure
-        if: ${{ failure() && steps.run-it.conclusion == 'failure' }}
-        run: |
-          tar cvzf ./failsafe-logs.tgz ./embedded-tests/target/failsafe-reports
-
       - name: Upload failsafe reports to GitHub
         if: ${{ failure() && steps.run-it.conclusion == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: failure-failsafe-logs
-          path: failsafe-logs.tgz
+          name: docker-test-reports
+          path: embedded-tests/target/failsafe-reports

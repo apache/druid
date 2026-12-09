@@ -27,7 +27,7 @@ on:
         type: string
         description: "Script to execute"
       key:
-        required: false
+        required: true
         type: string
         description: "Identifier for job"
       artifact_prefix:
@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         description: "Artifacts to download. For example: 'unit-test-reports-*'"
+      timeout_minutes:
+        required: false
+        type: number
+        default: 60
+        description: "Timeout in minutes for the script step"
       execute:
         required: false
         type: boolean
@@ -54,6 +59,9 @@ env:
   GITHUB_EVENT_REF: ${{ github.event_name }}-${{ github.event.number || github.ref_name }}
   GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+
+permissions:
+  contents: read
 
 jobs:
   execute:
@@ -94,7 +102,7 @@ jobs:
 
       - name: '⚡ ${{ inputs.script }}'
         run: ${{ inputs.script }}
-        timeout-minutes: 60
+        timeout-minutes: ${{ inputs.timeout_minutes }}
 
       - name: 🧾 test report
         if: ${{ hashFiles('**/TEST-*.xml') != '' }}
@@ -102,15 +110,13 @@ jobs:
         env:
           NODE_OPTIONS: "--max_old_space_size=4096"
         with:
-          check_name: "Test Report - ${{ inputs.key }}"
-          report_paths: '**/TEST-*.xml'
-          detailed_summary: true
-          flaky_summary: true
           annotate_only: true
-          fail_on_failure: true
+          check_name: "Test Report - ${{ inputs.key }}"
           check_retries: true
-          truncate_stack_traces: false
+          fail_on_failure: true
           job_summary: false
+          report_paths: '**/TEST-*.xml'
+          truncate_stack_traces: false
 
       - name: 📊 .m2 diff ← build
         if: ${{ always() }}

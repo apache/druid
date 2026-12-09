@@ -20,8 +20,8 @@
 package org.apache.druid.sql.calcite.rule;
 
 import com.google.common.collect.ImmutableList;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.rules.ReduceExpressionsRule;
 import org.apache.calcite.rel.rules.SubstitutionRule;
@@ -34,6 +34,7 @@ import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.sql.calcite.planner.Calcites;
+import org.immutables.value.Value;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,11 +45,17 @@ import java.util.List;
  * Only simple calls are transformed; see {@link #isSimpleCoalesce(RexNode)} for a definition. This is because the
  * main purpose of this decomposition is to make it more likely that we'll be able to use indexes when filtering.
  */
-public class FilterDecomposeCoalesceRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class FilterDecomposeCoalesceRule extends RelRule<FilterDecomposeCoalesceRule.Config> implements SubstitutionRule
 {
   public FilterDecomposeCoalesceRule()
   {
-    super(operand(Filter.class, any()));
+    this(ImmutableFilterDecomposeCoalesceRule.Config.builder().build());
+  }
+
+  protected FilterDecomposeCoalesceRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -183,5 +190,23 @@ public class FilterDecomposeCoalesceRule extends RelOptRule implements Substitut
             )
         )
     );
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Filter.class).anyInputs();
+    }
+
+    @Override
+    default FilterDecomposeCoalesceRule toRule()
+    {
+      return new FilterDecomposeCoalesceRule(this);
+    }
   }
 }

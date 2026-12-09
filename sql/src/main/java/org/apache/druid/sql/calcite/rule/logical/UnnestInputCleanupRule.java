@@ -20,9 +20,9 @@
 package org.apache.druid.sql.calcite.rule.logical;
 
 import com.google.common.collect.ImmutableSet;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil.InputFinder;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.rules.SubstitutionRule;
@@ -33,6 +33,8 @@ import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.druid.error.DruidException;
+import org.immutables.value.Value;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,16 +45,17 @@ import java.util.List;
  * {@link LogicalUnnest}.
  *
  */
-public class UnnestInputCleanupRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class UnnestInputCleanupRule extends RelRule<UnnestInputCleanupRule.Config> implements SubstitutionRule
 {
   public UnnestInputCleanupRule()
   {
-    super(
-        operand(
-            LogicalUnnest.class,
-            operand(Project.class, any())
-        )
-    );
+    this(ImmutableUnnestInputCleanupRule.Config.builder().build());
+  }
+
+  protected UnnestInputCleanupRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -160,6 +163,26 @@ public class UnnestInputCleanupRule extends RelOptRule implements SubstitutionRu
       } else {
         return new RexInputRef(newIndex, inputRef.getType());
       }
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(LogicalUnnest.class).oneInput(
+          b1 -> b1.operand(Project.class).anyInputs()
+      );
+    }
+
+    @Override
+    default UnnestInputCleanupRule toRule()
+    {
+      return new UnnestInputCleanupRule(this);
     }
   }
 }

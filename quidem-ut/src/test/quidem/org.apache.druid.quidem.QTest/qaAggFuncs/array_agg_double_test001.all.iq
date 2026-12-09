@@ -462,7 +462,7 @@ WHERE NOT array_contains(col, 99999)
 +-----+
 | cnt |
 +-----+
-|   0 |
+|   1 |
 +-----+
 (1 row)
 

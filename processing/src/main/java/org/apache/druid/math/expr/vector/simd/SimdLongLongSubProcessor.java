@@ -24,8 +24,6 @@ import jdk.incubator.vector.VectorMask;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.LongBivariateLongsFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (long[], long[]) -> long[]} subtraction. The op is hardcoded to {@link LongVector#sub}
  * so the JIT statically resolves it to the platform's long-subtract intrinsic.
@@ -64,7 +62,6 @@ public final class SimdLongLongSubProcessor extends SimdLongLongProcessor
       for (; i < currentSize; i++) {
         outValues[i] = scalarFallback.process(leftInput[i], rightInput[i]);
       }
-      Arrays.fill(outNulls, 0, currentSize, false);
     } else {
       for (; i < upperBound; i += laneCount) {
         final VectorMask<Long> nm;

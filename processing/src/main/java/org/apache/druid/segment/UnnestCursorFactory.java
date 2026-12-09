@@ -79,7 +79,7 @@ public class UnnestCursorFactory implements CursorFactory
   public CursorHolder makeCursorHolder(CursorBuildSpec spec)
   {
     final UnnestFilterSplit filterSplit = computeFilterSplit(spec);
-    final CursorBuildSpec unnestBuildSpec = transformCursorBuildSpec(spec, unnestColumn, filterSplit.getBaseTableFilter());
+    final CursorBuildSpec unnestBuildSpec = delegateSpec(spec, filterSplit);
 
     final Closer closer = Closer.create();
     // base holder is built lazily on first asCursor()/getOrdering() and registered for close at that point
@@ -93,13 +93,30 @@ public class UnnestCursorFactory implements CursorFactory
   public AsyncCursorHolder makeCursorHolderAsync(CursorBuildSpec spec)
   {
     final UnnestFilterSplit filterSplit = computeFilterSplit(spec);
-    final CursorBuildSpec unnestBuildSpec = transformCursorBuildSpec(spec, unnestColumn, filterSplit.getBaseTableFilter());
+    final CursorBuildSpec unnestBuildSpec = delegateSpec(spec, filterSplit);
 
     // Build the base-table holder asynchronously (a partial base segment downloads its required columns here), then
     // wrap the ready holder in the unnest holder, which owns closing it.
     return baseCursorFactory
         .makeCursorHolderAsync(unnestBuildSpec)
         .transform(baseHolder -> unnestCursorHolder(spec, filterSplit, baseHolder, Suppliers.ofInstance(baseHolder)));
+  }
+
+  @Override
+  public CursorPrefetch prefetch(CursorBuildSpec spec)
+  {
+    // the base table is the only part that loads on demand, so warm it up with exactly the spec the async build uses
+    return baseCursorFactory.prefetch(delegateSpec(spec));
+  }
+
+  private CursorBuildSpec delegateSpec(CursorBuildSpec spec)
+  {
+    return delegateSpec(spec, computeFilterSplit(spec));
+  }
+
+  private CursorBuildSpec delegateSpec(CursorBuildSpec spec, UnnestFilterSplit filterSplit)
+  {
+    return transformCursorBuildSpec(spec, unnestColumn, filterSplit.getBaseTableFilter());
   }
 
   /**
@@ -289,129 +306,35 @@ public class UnnestCursorFactory implements CursorFactory
        filtersPushedDownToBaseCursor -> null (as the filter cannot be re-written due to presence of virtual columns)
        filtersForPostUnnestCursor -> d12 IN (a,b) or m1 < 10
      */
-    final FilterSplitter filterSplitter = new FilterSplitter(inputColumn, inputColumnCapabilites, unnestColumn, queryVirtualColumns);
+    final BaseFilterRewriter rewriter =
+        new BaseFilterRewriter(unnestColumn, inputColumn, inputColumnCapabilites, queryVirtualColumns);
+    final List<Filter> filtersPushedDownToBaseCursor = new ArrayList<>();
+    final List<Filter> filtersForPostUnnestCursor = new ArrayList<>();
 
     if (queryFilter != null) {
-      if (queryFilter.getRequiredColumns().contains(unnestColumn.getOutputName())) {
-        // outside filter contains unnested column
-        // requires check for OR and And filters, disqualify rewrite for non-unnest filters
-        if (queryFilter instanceof BooleanFilter) {
-          List<Filter> preFilterList = recursiveRewriteOnUnnestFilters(
-              (BooleanFilter) queryFilter,
-              unnestColumn,
-              inputColumn,
-              inputColumnCapabilites,
-              filterSplitter
-          );
-          // If rewite on entire query filter is successful then add entire filter to preFilter else skip and only add to post filter.
-          if (!preFilterList.isEmpty()) {
-            if (queryFilter instanceof AndFilter) {
-              filterSplitter.addPreFilter(new AndFilter(preFilterList));
-            } else if (queryFilter instanceof OrFilter && filterSplitter.getPreFilterCount() == filterSplitter.getOriginalFilterCount()) {
-              filterSplitter.addPreFilter(new OrFilter(preFilterList));
-            }
-          }
-          // add the entire query filter to unnest filter to be used in Value matcher
-          filterSplitter.addPostFilterWithPreFilterIfRewritePossible(queryFilter, true);
-        } else {
-          // case where the outer filter has reference to the outputcolumn
-          filterSplitter.addPostFilterWithPreFilterIfRewritePossible(queryFilter, false);
-        }
-      } else {
-        // normal case without any filter on unnested column
-        // add everything to pre-filters
-        filterSplitter.addPreFilter(queryFilter);
+      final Filter baseFilter = rewriter.toBaseFilter(queryFilter);
+      if (baseFilter != null) {
+        filtersPushedDownToBaseCursor.add(baseFilter);
+      }
+      // Unless the base filter is the whole query filter, the query filter must also run after the unnest.
+      if (!rewriter.isBaseOnly(queryFilter)) {
+        filtersForPostUnnestCursor.add(queryFilter);
       }
     }
-    filterSplitter.addPostFilterWithPreFilterIfRewritePossible(unnestFilter, false);
+    if (unnestFilter != null) {
+      final Filter baseFilter = rewriter.toBaseFilter(unnestFilter);
+      if (baseFilter != null) {
+        // Pre-unnest, so we get the benefit of any indexes, and so we avoid unnesting rows that cannot match at all.
+        filtersPushedDownToBaseCursor.add(baseFilter);
+      }
+      // Post-unnest no matter what: we need to filter out any extraneous unnested values.
+      filtersForPostUnnestCursor.add(unnestFilter);
+    }
 
     return new UnnestFilterSplit(
-        Filters.maybeAnd(filterSplitter.filtersPushedDownToBaseCursor).orElse(null),
-        Filters.maybeAnd(filterSplitter.filtersForPostUnnestCursor).orElse(null)
+        Filters.maybeAnd(filtersPushedDownToBaseCursor).orElse(null),
+        Filters.maybeAnd(filtersForPostUnnestCursor).orElse(null)
     );
-  }
-
-  /**
-   * handles the nested rewrite for unnest columns in recursive way,
-   * it loops through all and/or filters and rewrite only required filters in the child and add it to preFilter if qualified
-   * or else skip adding it to preFilters.
-   * RULES:
-   * 1. Add to preFilters only when top level filter is AND.
-   * for example: a=1 and (b=2 or c=2) , In this case a=1 can be added as preFilters but we can not add b=2 as preFilters.
-   * 2. If Top level is OR filter then we can either choose to add entire top level OR filter to preFilter or skip it all together.
-   * for example: a=1 or (b=2 and c=2)
-   * 3. Filters on unnest column which is derived from Array or any other Expression can not be pushe down to base.
-   * for example: a=1 and vc=3 , lets say vc is ExpressionVirtualColumn, and vc=3 can not be push down to base even if top level is AND filter.
-   * A. Unnesting a single dimension e.g. select * from foo, UNNEST(MV_TO_ARRAY(dim3)) as u(d3)
-   * B. Unnesting an expression from multiple columns e.g. select * from foo, UNNEST(ARRAY[dim1,dim2]) as u(d12)
-   * In case A, d3 is a direct reference to dim3 so any filter using d3 can be rewritten using dim3 and added to pre filter
-   * while in case B, due to presence of the expression virtual column expressionVirtualColumn("j0.unnest", "array(\"dim1\",\"dim2\")", ColumnType.STRING_ARRAY)
-   * the filters on d12 cannot be pushed to the pre filters
-   *
-   * @param queryFilter            query filter from {@link CursorBuildSpec}
-   * @param inputColumn            input column to unnest if it's a direct access; otherwise null
-   * @param inputColumnCapabilites input column capabilities if known; otherwise null
-   */
-  private static List<Filter> recursiveRewriteOnUnnestFilters(
-      BooleanFilter queryFilter,
-      VirtualColumn unnestColumn,
-      final String inputColumn,
-      final ColumnCapabilities inputColumnCapabilites,
-      final FilterSplitter filterSplitter
-  )
-  {
-    final List<Filter> preFilterList = new ArrayList<>();
-    for (Filter filter : queryFilter.getFilters()) {
-      if (filter.getRequiredColumns().contains(unnestColumn.getOutputName())) {
-        if (filter instanceof AndFilter) {
-          List<Filter> andChildFilters = recursiveRewriteOnUnnestFilters(
-              (BooleanFilter) filter,
-              unnestColumn,
-              inputColumn,
-              inputColumnCapabilites,
-              filterSplitter
-          );
-          if (!andChildFilters.isEmpty()) {
-            preFilterList.add(new AndFilter(andChildFilters));
-          }
-        } else if (filter instanceof OrFilter) {
-          List<Filter> orChildFilters = recursiveRewriteOnUnnestFilters(
-              (BooleanFilter) filter,
-              unnestColumn,
-              inputColumn,
-              inputColumnCapabilites,
-              filterSplitter
-          );
-          if (orChildFilters.size() == ((OrFilter) filter).getFilters().size()) {
-            preFilterList.add(new OrFilter(orChildFilters));
-          }
-        } else if (filter instanceof NotFilter) {
-          // nothing to do here...
-          continue;
-        } else {
-          // can we rewrite
-          final Filter newFilter = rewriteFilterOnUnnestColumnIfPossible(
-              filter,
-              unnestColumn,
-              inputColumn,
-              inputColumnCapabilites
-          );
-          if (newFilter != null) {
-            // this is making sure that we are not pushing the unnest columns filters to base filter without rewriting.
-            preFilterList.add(newFilter);
-            filterSplitter.addToPreFilterCount(1);
-          }
-          filterSplitter.addToOriginalFilterCount(1);
-        }
-      } else {
-        preFilterList.add(filter);
-        // for filters on non unnest columns, we still need to count the nested filters if any as we are not traversing it in this method
-        int filterCount = Filters.countNumberOfFilters(filter);
-        filterSplitter.addToOriginalFilterCount(filterCount);
-        filterSplitter.addToPreFilterCount(filterCount);
-      }
-    }
-    return preFilterList;
   }
 
   /**
@@ -614,93 +537,100 @@ public class UnnestCursorFactory implements CursorFactory
     return false;
   }
 
-  private static class FilterSplitter
+  /**
+   * Computes, for a filter that runs after the unnest, a filter on the base table that it implies: a row of the base
+   * table that fails the base filter unnests only to rows that fail the original filter. The base filter can then run
+   * before the unnest, as a pre-filter, while the original filter still runs after it.
+   *
+   * The base filter is built node by node, and a node that implies no base filter gives null:
+   * <ul>
+   *   <li>a filter that reads neither the unnested column nor a query virtual column: itself, since unnesting does
+   *   not change the columns it reads;</li>
+   *   <li>a filter on the unnested column: its rewrite onto the input column, when
+   *   {@link #rewriteFilterOnUnnestColumnIfPossible} can make one, otherwise null. A NOT on the unnested column is
+   *   never rewritten: a row whose input holds {@code [a, b]} fails {@code NOT(input = a)}, yet unnests to {@code b},
+   *   which passes {@code NOT(u = a)};</li>
+   *   <li>an AND: the AND of the base filters of its children, leaving out the children that have none, or null if
+   *   none has one. Leaving out a conjunct only lets more rows through;</li>
+   *   <li>an OR: the OR of the base filters of its children if every child has one, otherwise null. Leaving out an
+   *   alternative would drop the rows that only it matches.</li>
+   * </ul>
+   */
+  private static class BaseFilterRewriter
   {
-    private final String inputColumn;
-    private final ColumnCapabilities inputColumnCapabilites;
     private final VirtualColumn unnestColumn;
+    @Nullable
+    private final String inputColumn;
+    @Nullable
+    private final ColumnCapabilities inputColumnCapabilities;
     private final VirtualColumns queryVirtualColumns;
 
-    private int originalFilterCount = 0;
-    private int preFilterCount = 0;
-
-    public FilterSplitter(
-        String inputColumn,
-        ColumnCapabilities inputColumnCapabilites,
+    BaseFilterRewriter(
         VirtualColumn unnestColumn,
+        @Nullable String inputColumn,
+        @Nullable ColumnCapabilities inputColumnCapabilities,
         VirtualColumns queryVirtualColumns
     )
     {
-      this.inputColumn = inputColumn;
-      this.inputColumnCapabilites = inputColumnCapabilites;
       this.unnestColumn = unnestColumn;
+      this.inputColumn = inputColumn;
+      this.inputColumnCapabilities = inputColumnCapabilities;
       this.queryVirtualColumns = queryVirtualColumns;
     }
 
-    final List<Filter> filtersPushedDownToBaseCursor = new ArrayList<>();
-    final List<Filter> filtersForPostUnnestCursor = new ArrayList<>();
-
-    void addPostFilterWithPreFilterIfRewritePossible(@Nullable final Filter filter, boolean skipPreFilters)
+    /**
+     * Whether the filter reads only columns of the base table, so that it can run before the unnest in place of after
+     * it. Query virtual columns are computed after the unnest and may read the unnested column, so a filter that reads
+     * one is not base-only. Running such filters after the unnest is a conservative choice, which may forgo an index;
+     * a VirtualColumnDatasource holding the query virtual columns would let them be pushed down too.
+     */
+    boolean isBaseOnly(Filter filter)
     {
-      if (filter == null) {
-        return;
-      }
-      if (!skipPreFilters) {
-        final Filter newFilter = rewriteFilterOnUnnestColumnIfPossible(filter, unnestColumn, inputColumn, inputColumnCapabilites);
-        if (newFilter != null) {
-          // Add the rewritten filter pre-unnest, so we get the benefit of any indexes, and so we avoid unnesting
-          // any rows that do not match this filter at all.
-          filtersPushedDownToBaseCursor.add(newFilter);
+      for (String column : filter.getRequiredColumns()) {
+        if (column.equals(unnestColumn.getOutputName()) || queryVirtualColumns.exists(column)) {
+          return false;
         }
       }
-      // Add original filter post-unnest no matter what: we need to filter out any extraneous unnested values.
-      filtersForPostUnnestCursor.add(filter);
+      return true;
     }
 
-    void addPreFilter(@Nullable final Filter filter)
+    @Nullable
+    Filter toBaseFilter(Filter filter)
     {
-      if (filter == null) {
-        return;
-      }
-
-      final Set<String> requiredColumns = filter.getRequiredColumns();
-
-      // Run filter post-unnest if it refers to any virtual columns. This is a conservative judgement call
-      // that perhaps forces the code to use a ValueMatcher where an index would've been available,
-      // which can have real performance implications. This is an interim choice made to value correctness
-      // over performance. When we need to optimize this performance, we should be able to
-      // create a VirtualColumnDatasource that contains all the virtual columns, in which case the query
-      // itself would stop carrying them and everything should be able to be pushed down.
-      if (queryVirtualColumns.getVirtualColumns().length > 0) {
-        for (String column : requiredColumns) {
-          if (queryVirtualColumns.exists(column)) {
-            filtersForPostUnnestCursor.add(filter);
-            return;
+      if (isBaseOnly(filter)) {
+        return filter;
+      } else if (filter instanceof AndFilter) {
+        final List<Filter> children = new ArrayList<>();
+        for (Filter child : ((AndFilter) filter).getFilters()) {
+          final Filter baseChild = toBaseFilter(child);
+          if (baseChild != null) {
+            children.add(baseChild);
           }
         }
+        return Filters.maybeAnd(children).orElse(null);
+      } else if (filter instanceof OrFilter) {
+        final List<Filter> children = new ArrayList<>();
+        for (Filter child : ((OrFilter) filter).getFilters()) {
+          final Filter baseChild = toBaseFilter(child);
+          if (baseChild == null) {
+            return null;
+          }
+          children.add(baseChild);
+        }
+        return Filters.maybeOr(children).orElse(null);
+      } else if (filter.getRequiredColumns().contains(unnestColumn.getOutputName())) {
+        // A filter that also reads a query virtual column is not rewritten: the rewrite renames only the unnested
+        // column, and the query virtual columns do not exist on the base table.
+        for (String column : filter.getRequiredColumns()) {
+          if (queryVirtualColumns.exists(column)) {
+            return null;
+          }
+        }
+        return rewriteFilterOnUnnestColumnIfPossible(filter, unnestColumn, inputColumn, inputColumnCapabilities);
+      } else {
+        // Reads a query virtual column.
+        return null;
       }
-      filtersPushedDownToBaseCursor.add(filter);
-
-    }
-
-    public void addToOriginalFilterCount(int c)
-    {
-      originalFilterCount += c;
-    }
-
-    public void addToPreFilterCount(int c)
-    {
-      preFilterCount += c;
-    }
-
-    public int getOriginalFilterCount()
-    {
-      return originalFilterCount;
-    }
-
-    public int getPreFilterCount()
-    {
-      return preFilterCount;
     }
   }
 

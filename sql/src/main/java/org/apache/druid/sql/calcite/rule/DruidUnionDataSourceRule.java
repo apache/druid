@@ -19,8 +19,8 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Union;
 import org.apache.druid.java.util.common.ISE;
@@ -31,6 +31,7 @@ import org.apache.druid.sql.calcite.rel.DruidRel;
 import org.apache.druid.sql.calcite.rel.DruidRels;
 import org.apache.druid.sql.calcite.rel.DruidUnionDataSourceRel;
 import org.apache.druid.sql.calcite.rel.PartialDruidQuery;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 
@@ -38,20 +39,24 @@ import javax.annotation.Nullable;
  * Creates a {@link DruidUnionDataSourceRel} from various {@link DruidQueryRel} inputs that represent simple
  * table scans.
  */
-public class DruidUnionDataSourceRule extends RelOptRule
+@Value.Enclosing
+public class DruidUnionDataSourceRule extends RelRule<DruidUnionDataSourceRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public DruidUnionDataSourceRule(final PlannerContext plannerContext)
   {
-    super(
-        operand(
-            Union.class,
-            operand(DruidRel.class, none()),
-            operand(DruidQueryRel.class, none())
-        )
+    this(
+        ImmutableDruidUnionDataSourceRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
     );
-    this.plannerContext = plannerContext;
+  }
+
+  protected DruidUnionDataSourceRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -154,5 +159,29 @@ public class DruidUnionDataSourceRule extends RelOptRule
     }
 
     return true;
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Union.class).inputs(
+          b1 -> b1.operand(DruidRel.class).noInputs(),
+          b2 -> b2.operand(DruidQueryRel.class).noInputs()
+      );
+    }
+
+    @Override
+    default DruidUnionDataSourceRule toRule()
+    {
+      return new DruidUnionDataSourceRule(this);
+    }
   }
 }

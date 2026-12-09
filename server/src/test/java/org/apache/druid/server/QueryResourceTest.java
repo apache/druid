@@ -31,6 +31,7 @@ import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import com.fasterxml.jackson.databind.exc.ValueInstantiationException;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.jaxrs.smile.SmileMediaTypes;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
@@ -68,12 +69,14 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.query.BadJsonQueryException;
+import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryCapacityExceededException;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryException;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryRunner;
@@ -84,6 +87,7 @@ import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.Result;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TruncatedResponseContextException;
+import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.query.filter.NullFilter;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.query.policy.RowFilterPolicy;
@@ -296,6 +300,7 @@ public class QueryResourceTest
         NoopPolicyEnforcer.instance(),
         AuthTestUtils.TEST_AUTHORIZER_MAPPER,
         new DefaultQueryConfig(Map.of()),
+        Map.of(),
         null
     );
   }
@@ -325,7 +330,8 @@ public class QueryResourceTest
   }
 
   /**
-   * Every {@link QueryResource} under test is built here, so a change to its constructor touches one call site.
+   * Every {@link QueryResource} under test, other than those of {@link #createBrokerQueryResource}, is built here, so a
+   * change to its constructor touches one call site.
    *
    * @param responseMapper mapper backing the response writer, i.e. the smile mapper unless the test needs json
    */
@@ -347,6 +353,31 @@ public class QueryResourceTest
         new ResourceIOReaderWriterFactory(jsonMapper, responseMapper),
         serverConfig
     );
+  }
+
+  private BrokerQueryResource createBrokerQueryResource(final QueryContextConfig queryContextConfig)
+  {
+    return new BrokerQueryResource(
+        createQueryLifecycleFactory(),
+        jsonMapper,
+        queryScheduler,
+        null,
+        new QueryResourceQueryResultPusherFactory(jsonMapper, ResponseContextConfig.newConfig(true), DRUID_NODE),
+        new ResourceIOReaderWriterFactory(jsonMapper, smileMapper),
+        new ServerConfig(),
+        null,
+        queryContextConfig
+    );
+  }
+
+  /**
+   * Returns {@link #SIMPLE_TIMESERIES_QUERY} with the given context, as a client sends it.
+   */
+  private byte[] timeseriesQueryWithContext(final Map<String, Object> context) throws JsonProcessingException
+  {
+    final ObjectNode query = (ObjectNode) jsonMapper.readTree(SIMPLE_TIMESERIES_QUERY);
+    query.set("context", jsonMapper.valueToTree(context));
+    return jsonMapper.writeValueAsBytes(query);
   }
 
   @Test
@@ -394,6 +425,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             overrideConfig,
+            Map.of(),
             null
         )
     );
@@ -463,6 +495,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             queryConfig,
+            Map.of(),
             null
         )
     );
@@ -564,6 +597,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         )
     );
@@ -642,6 +676,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         )
     );
@@ -732,6 +767,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         )
     );
@@ -790,7 +826,19 @@ public class QueryResourceTest
 
     queryResource = createQueryResource(
 
-        new QueryLifecycleFactory(null, null, null, null, null, null, NoopPolicyEnforcer.instance(), null, overrideConfig, null)
+        new QueryLifecycleFactory(
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            NoopPolicyEnforcer.instance(),
+            null,
+            overrideConfig,
+            Map.of(),
+            null
+        )
         {
           @Override
           public QueryLifecycle factorize()
@@ -805,6 +853,7 @@ public class QueryResourceTest
                 new AuthConfig(),
                 NoopPolicyEnforcer.instance(),
                 new QueryConfigSnapshot(overrideConfig.getContext(), null),
+                Map.of(),
                 System.currentTimeMillis(),
                 System.nanoTime()
             )
@@ -855,6 +904,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             overrideConfig,
+            Map.of(),
             null
         )
     );
@@ -1048,6 +1098,85 @@ public class QueryResourceTest
   }
 
   @Test
+  public void testUnknownContextParameterRejectedByBroker() throws IOException
+  {
+    final Response response = createBrokerQueryResource(new QueryContextConfig(true)).doPost(
+        new ByteArrayInputStream(timeseriesQueryWithContext(Map.of("useCahce", false))),
+        null /*pretty*/,
+        testServletRequest
+    );
+
+    Assertions.assertNotNull(response);
+    Assertions.assertEquals(Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    final QueryException e = jsonMapper.readValue((byte[]) response.getEntity(), QueryException.class);
+    Assertions.assertEquals(QueryException.BAD_QUERY_CONTEXT_ERROR_CODE, e.getErrorCode());
+    Assertions.assertEquals(BadQueryContextException.ERROR_CLASS, e.getErrorClass());
+    Assertions.assertEquals("Unknown query context parameter [useCahce]. Did you mean [useCache]?", e.getMessage());
+  }
+
+  @Test
+  public void testUnknownContextParameterRejectedByCandidates() throws IOException
+  {
+    final Response response = createBrokerQueryResource(new QueryContextConfig(true)).getQueryTargets(
+        new ByteArrayInputStream(timeseriesQueryWithContext(Map.of("useCahce", false))),
+        null /*pretty*/,
+        -1,
+        null,
+        testServletRequest
+    );
+
+    Assertions.assertEquals(Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    final QueryException e = jsonMapper.readValue((byte[]) response.getEntity(), QueryException.class);
+    Assertions.assertEquals(QueryException.BAD_QUERY_CONTEXT_ERROR_CODE, e.getErrorCode());
+    Assertions.assertEquals("Unknown query context parameter [useCahce]. Did you mean [useCache]?", e.getMessage());
+  }
+
+  @Test
+  public void testInvalidContextValueRejectedByBroker() throws IOException
+  {
+    // Values are validated whether or not unknown parameters are rejected
+    final Response response = createBrokerQueryResource(new QueryContextConfig(false)).doPost(
+        new ByteArrayInputStream(timeseriesQueryWithContext(Map.of("maxRowsQueuedForOrdering", 0))),
+        null /*pretty*/,
+        testServletRequest
+    );
+
+    Assertions.assertNotNull(response);
+    Assertions.assertEquals(Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    final QueryException e = jsonMapper.readValue((byte[]) response.getEntity(), QueryException.class);
+    Assertions.assertEquals(QueryException.BAD_QUERY_CONTEXT_ERROR_CODE, e.getErrorCode());
+    Assertions.assertEquals(
+        "Query context parameter [maxRowsQueuedForOrdering] must be within the range [1, 2147483647], but was [0]",
+        e.getMessage()
+    );
+  }
+
+  @Test
+  public void testUnknownContextParameterAcceptedByBrokerWhenNotRejected() throws IOException
+  {
+    expectPermissiveHappyPathAuth();
+
+    final MockHttpServletResponse response = expectAsyncRequestFlow(
+        testServletRequest,
+        timeseriesQueryWithContext(Map.of("myTraceId", "abc-123")),
+        createBrokerQueryResource(new QueryContextConfig(false))
+    );
+    Assertions.assertEquals(Status.OK.getStatusCode(), response.getStatus());
+  }
+
+  @Test
+  public void testUnknownContextParameterAcceptedByDataServer() throws IOException
+  {
+    expectPermissiveHappyPathAuth();
+
+    final MockHttpServletResponse response = expectAsyncRequestFlow(
+        testServletRequest,
+        timeseriesQueryWithContext(Map.of("myTraceId", "abc-123"))
+    );
+    Assertions.assertEquals(Status.OK.getStatusCode(), response.getStatus());
+  }
+
+  @Test
   public void testIncompleteQuery() throws IOException
   {
     final Response response = queryResource.doPost(
@@ -1219,6 +1348,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             authMapper,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         authMapper,
@@ -1294,6 +1424,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         null,
@@ -1393,6 +1524,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             authMapper,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         authMapper,
@@ -1501,6 +1633,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             authMapper,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         authMapper,
@@ -1884,6 +2017,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         null,
@@ -2098,7 +2232,7 @@ public class QueryResourceTest
     final BrokerViewOfBrokerConfig brokerViewOfBrokerConfig = Mockito.mock(BrokerViewOfBrokerConfig.class);
     Mockito.when(brokerViewOfBrokerConfig.getDynamicConfig()).thenReturn(dynamicConfig);
     Mockito.when(brokerViewOfBrokerConfig.snapshotForQuery())
-           .thenReturn(new QueryConfigSnapshot(Map.of(), dynamicConfig));
+           .thenReturn(new QueryConfigSnapshot(QueryContext.empty(), dynamicConfig));
 
     return createQueryResource(
         new QueryLifecycleFactory(
@@ -2111,6 +2245,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             brokerViewOfBrokerConfig
         ),
         null,

@@ -261,7 +261,7 @@ name: AWS SDK for Java 2
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.57.2
+version: 2.58.0
 libraries:
   - software.amazon.awssdk: annotations
   - software.amazon.awssdk: apache-client
@@ -280,6 +280,7 @@ libraries:
   - software.amazon.awssdk: eventstream
   - software.amazon.awssdk: http-auth
   - software.amazon.awssdk: http-auth-aws
+  - software.amazon.awssdk: http-auth-aws-crt
   - software.amazon.awssdk: http-auth-aws-eventstream
   - software.amazon.awssdk: http-auth-spi
   - software.amazon.awssdk: http-client-spi
@@ -317,7 +318,7 @@ name: AWS CRT
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 0.48.5
+version: 0.50.0
 libraries:
   - software.amazon.awssdk.crt: aws-crt
 notice: |
@@ -330,7 +331,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.22.4
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.core: jackson-core
   - com.fasterxml.jackson.core: jackson-databind
@@ -373,7 +374,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.22
+version: 2.23
 libraries:
   - com.fasterxml.jackson.core: jackson-annotations
 
@@ -383,7 +384,7 @@ name: Jackson
 license_category: binary
 module: extensions-contrib/druid-deltalake-extensions
 license_name: Apache License version 2.0
-version: 2.22.4
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.core: jackson-databind
 notice: |
@@ -807,7 +808,7 @@ name: Apache Commons Lang
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.21.0
+version: 3.22.0
 libraries:
   - org.apache.commons: commons-lang3
 notices:
@@ -1020,7 +1021,7 @@ name: com.nimbusds oauth2-oidc-sdk
 license_category: binary
 module: extensions/druid-pac4j
 license_name: Apache License version 2.0
-version: 11.38.2
+version: 11.39
 libraries:
   - com.nimbusds: oauth2-oidc-sdk
 
@@ -1125,7 +1126,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 2.22.4
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-properties
 notice: |
@@ -1415,7 +1416,7 @@ name: org.bouncycastle bcprov-jdk18on
 license_category: binary
 module: extensions/druid-kubernetes-extensions
 license_name: MIT License
-version: 1.86
+version: 1.87
 libraries:
   - org.bouncycastle: bcprov-jdk18on
   - org.bouncycastle: bcprov-ext-jdk18on
@@ -1426,7 +1427,7 @@ name: org.bouncycastle bcpkix-jdk18on and bcutil-jdk18on
 license_category: binary
 module: extensions/druid-kubernetes-extensions
 license_name: MIT License
-version: 1.86
+version: 1.87
 libraries:
   - org.bouncycastle: bcpkix-jdk18on
   - org.bouncycastle: bcutil-jdk18on
@@ -1489,7 +1490,7 @@ name: Netty
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 4.2.19.Final
+version: 4.2.21.Final
 libraries:
   - io.netty: netty-buffer
   - io.netty: netty-codec
@@ -1514,6 +1515,8 @@ libraries:
   - io.netty: netty-transport-classes-kqueue
   - io.netty: netty-resolver-dns-native-macos
   - io.netty: netty-transport-native-kqueue
+  - io.netty: netty-codec-classes-quic
+  - io.netty: netty-codec-http3
 notice: |
   ==
                               The Netty Project
@@ -2067,7 +2070,7 @@ name: Apache HttpCore 5
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 5.4.4
+version: 5.5
 libraries:
   - org.apache.httpcomponents.core5: httpcore5
 notices:
@@ -2081,7 +2084,7 @@ name: Apache HttpCore 5 HTTP/2
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 5.4.4
+version: 5.5
 libraries:
   - org.apache.httpcomponents.core5: httpcore5-h2
 notices:
@@ -2164,7 +2167,7 @@ name: Apache Maven Artifact
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.10.0
+version: 3.10.1
 libraries:
   - org.apache.maven: maven-artifact
 notices:
@@ -2289,14 +2292,14 @@ name: Apache Zookeeper
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.8.8
+version: 3.9.7
 libraries:
   - org.apache.zookeeper: zookeeper
   - org.apache.zookeeper: zookeeper-jute
 notices:
   - zookeeper: |
       Apache ZooKeeper
-      Copyright 2009-2023 The Apache Software Foundation
+      Copyright 2009-2026 The Apache Software Foundation
 
 ---
 
@@ -2385,7 +2388,7 @@ name: Plexus XML
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.1.0
+version: 3.1.1
 libraries:
   - org.codehaus.plexus: plexus-xml
 ---
@@ -2395,7 +2398,7 @@ license_category: binary
 module: java-core
 license_name: Eclipse Public License 2.0
 homepage: https://jetty.org
-version: 12.1.14
+version: 12.1.15
 libraries:
   - org.eclipse.jetty: jetty-alpn-client
   - org.eclipse.jetty: jetty-client
@@ -2408,6 +2411,8 @@ libraries:
   - org.eclipse.jetty: jetty-util
   - org.eclipse.jetty.compression: jetty-compression-common
   - org.eclipse.jetty.compression: jetty-compression-gzip
+  - org.eclipse.jetty.compression: jetty-compression-server
+  - org.eclipse.jetty.compression: jetty-compression-zstandard
   - org.eclipse.jetty.ee8: jetty-ee8-nested
   - org.eclipse.jetty.ee8: jetty-ee8-proxy
   - org.eclipse.jetty.ee8: jetty-ee8-security
@@ -2632,7 +2637,7 @@ name: LZ4 Java
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 1.12.1
+version: 1.14.0
 libraries:
   - at.yawk.lz4: lz4-java
 
@@ -2833,7 +2838,7 @@ libraries:
 ---
 
 name: Kafka clients
-version: 8.3.2-ccs
+version: 8.4.1-ccs
 license_category: binary
 module: extensions/druid-avro-extensions
 license_name: Apache License version 2.0
@@ -2842,7 +2847,7 @@ libraries:
 
 ---
 name: Kafka-schema-registry-client
-version: 8.3.2
+version: 8.4.1
 license_category: binary
 module: extensions/druid-avro-extensions
 license_name: Apache License version 2.0
@@ -2888,7 +2893,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-kubernetes-extensions
 license_name: Apache License version 2.0
-version: 2.22.4
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-cbor
 notice: |
@@ -2919,7 +2924,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-azure-extensions
 license_name: Apache License version 2.0
-version: 2.22.4
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.datatype: jackson-datatype-jsr310
 notice: |
@@ -3480,7 +3485,7 @@ name: Amazon MSK Library for AWS Identity and Access Management
 license_category: binary
 module: extensions/druid-kafka-indexing-service
 license_name: Apache License version 2.0
-version: 2.3.9
+version: 2.4.0
 libraries:
   - software.amazon.msk: aws-msk-iam-auth
 notice: |
@@ -3493,7 +3498,7 @@ name: Apache Parquet
 license_category: binary
 module: extensions/druid-parquet-extensions
 license_name: Apache License version 2.0
-version: 1.18.1
+version: 1.18.2
 libraries:
   - org.apache.parquet: parquet-avro
   - org.apache.parquet: parquet-column
@@ -3587,7 +3592,7 @@ name: JCodings
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 1.0.64
+version: 1.0.65
 copyright: JRuby Team
 license_file_path: licenses/bin/jcodings.MIT
 libraries:
@@ -3599,7 +3604,7 @@ name: Joni
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 2.2.7
+version: 2.2.10
 copyright: JRuby Team
 license_file_path: licenses/bin/joni.MIT
 libraries:
@@ -3811,7 +3816,7 @@ name: ICU4J
 license_category: binary
 module: java-core
 license_name: Unicode/ICU License
-version: 78.3
+version: 79.1
 copyright: International Business Machines Corporation and others
 license_file_path: licenses/bin/icu4j.ICU
 libraries:
@@ -4191,7 +4196,7 @@ name: Google API Common
 license_category: binary
 module: java-core
 license_name: BSD-3-Clause License
-version: 2.70.0
+version: 2.73.0
 libraries:
   - com.google.api: api-common
 
@@ -4201,7 +4206,7 @@ name: google-auth
 license_category: binary
 module: java-core
 license_name: BSD-3-Clause License
-version: 1.54.0
+version: 1.57.0
 libraries:
   - com.google.auth: google-auth-library-credentials
   - com.google.auth: google-auth-library-oauth2-http
@@ -4223,7 +4228,7 @@ name: Google Storage Client Library For Java
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache-2.0
-version: 2.75.0
+version: 2.78.0
 libraries:
   - com.google.cloud: google-cloud-storage
 
@@ -4233,7 +4238,7 @@ name: Google Cloud Storage API
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: BSD-3-Clause License
-version: 2.70.0
+version: 2.73.0
 libraries:
   - com.google.api: api-common
 
@@ -4243,7 +4248,7 @@ name: Google Cloud Monitoring
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache License version 2.0
-version: 3.100.0
+version: 3.103.0
 libraries:
   - com.google.cloud: google-cloud-monitoring
 
@@ -4253,7 +4258,7 @@ name: proto-google-cloud-monitoring-v3
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache License version 2.0
-version: 3.100.0
+version: 3.103.0
 libraries:
   - com.google.api.grpc: proto-google-cloud-monitoring-v3
 
@@ -4332,7 +4337,7 @@ name: stax2-api
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: BSD-2-Clause License
-version: 4.2.2
+version: 4.3.0
 copyright: 2008+, FasterXML, LLC
 license_file_path: licenses/bin/stax2-api.BSD2
 libraries:
@@ -4366,7 +4371,7 @@ name: gax
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: BSD-3-Clause License
-version: 2.87.0
+version: 2.90.0
 libraries:
   - com.google.api: gax
   - com.google.api: gax-grpc
@@ -4378,7 +4383,7 @@ name: grpc-api
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache License version 2.0
-version: 2.75.0
+version: 2.78.0
 libraries:
   - com.google.api.grpc: gapic-google-cloud-storage-v2
   - com.google.api.grpc: grpc-google-cloud-storage-v2
@@ -4466,7 +4471,7 @@ name: proto-google-common-protos
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache License version 2.0
-version: 2.78.0
+version: 2.81.0
 libraries:
   - com.google.api.grpc: proto-google-common-protos
 
@@ -4476,7 +4481,7 @@ name: proto-google-iam-v1
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache License version 2.0
-version: 1.73.0
+version: 1.76.0
 libraries:
   - com.google.api.grpc: proto-google-iam-v1
 
@@ -4486,7 +4491,7 @@ name: google-auth
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: BSD-3-Clause License
-version: 1.54.0
+version: 1.57.0
 libraries:
   - com.google.auth: google-auth-library-credentials
   - com.google.auth: google-auth-library-oauth2-http
@@ -4507,7 +4512,7 @@ name: google-cloud
 license_category: binary
 module: extensions/druid-google-extensions
 license_name: Apache License version 2.0
-version: 2.77.0
+version: 2.80.0
 libraries:
   - com.google.cloud: google-cloud-core
   - com.google.cloud: google-cloud-core-grpc
@@ -4684,7 +4689,7 @@ name: Amazon MSK Library for AWS Identity and Access Management
 license_category: binary
 module: extensions/druid-kafka-extraction-namespace
 license_name: Apache License version 2.0
-version: 2.3.9
+version: 2.4.0
 libraries:
   - software.amazon.msk: aws-msk-iam-auth
 notice: |
@@ -7579,7 +7584,7 @@ name: Apache Arrow
 license_category: binary
 module: extensions-contrib/druid-iceberg-extensions
 license_name: Apache License version 2.0
-version: 19.0.0
+version: 20.0.0
 libraries:
   - org.apache.arrow: arrow-format
   - org.apache.arrow: arrow-memory-core
@@ -7636,7 +7641,7 @@ libraries:
 ---
 
 name: Kafka Schema Registry Client
-version: 8.3.2
+version: 8.4.1
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0
@@ -7649,7 +7654,7 @@ libraries:
 ---
 
 name: Jackson Datatype JDK8
-version: 2.22.4
+version: 2.23.0
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0
@@ -7669,7 +7674,7 @@ libraries:
 ---
 
 name: Confluent Kafka Client
-version: 8.3.2-ccs
+version: 8.4.1-ccs
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0

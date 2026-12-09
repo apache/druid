@@ -33,6 +33,7 @@ import org.apache.calcite.linq4j.DefaultEnumerable;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.plan.RelOptTable;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexNode;
@@ -75,8 +76,12 @@ import org.apache.druid.server.security.ForbiddenException;
 import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
+import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
+import org.apache.druid.sql.calcite.planner.PlannerContext;
+import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
+import org.apache.druid.sql.calcite.table.DruidTable;
 import org.apache.druid.sql.calcite.table.RowSignatures;
 import org.apache.druid.sql.http.GetQueriesResponse;
 import org.apache.druid.sql.http.QueryInfo;
@@ -135,6 +140,31 @@ public class SystemSchema extends AbstractTableSchema
   private static final long IS_OVERSHADOWED_FALSE = 0L;
   private static final long IS_OVERSHADOWED_TRUE = 1L;
 
+  /**
+   * Whether a system table is planned as a {@code SystemTableDataSource} instead of on the Bindable path. The native
+   * engine does so when {@code useDruidEngineForSystemTables} is set, if the table offers a datasource representation.
+   */
+  public static boolean canUseSystemTableDataSource(
+      final RelOptTable table,
+      final PlannerContext plannerContext
+  )
+  {
+    return plannerContext.useDruidEngineForSystemTables()
+           && NativeSqlEngine.NAME.equals(plannerContext.getEngine().name())
+           && getSystemTableDataSourceTable(table) != null;
+  }
+
+  /**
+   * Returns the datasource representation advertised by a system table resolved through {@link SystemSchemaProvider}.
+   * Eligibility must be checked with {@link #canUseSystemTableDataSource} before calling this method.
+   */
+  @Nullable
+  public static DruidTable getSystemTableDataSourceTable(final RelOptTable table)
+  {
+    final SystemTableDataSourceTable dataSourceTable = table.unwrap(SystemTableDataSourceTable.class);
+    return dataSourceTable == null ? null : dataSourceTable.asDataSourceTable();
+  }
+
   static final RowSignature SEGMENTS_SIGNATURE = RowSignature
       .builder()
       .add("segment_id", ColumnType.STRING)
@@ -157,6 +187,7 @@ public class SystemSchema extends AbstractTableSchema
       .add("projections", ColumnType.STRING)
       .add("last_compaction_state", ColumnType.STRING)
       .add("replication_factor", ColumnType.LONG)
+      .add("binary_version", ColumnType.LONG)
       .build();
 
   /**
@@ -339,7 +370,8 @@ public class SystemSchema extends AbstractTableSchema
           authorizerMapper,
           httpClient,
           jsonMapper,
-          authenticationResult
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
       );
       case SystemQueryContextParametersTable.TABLE_NAME -> new SystemQueryContextParametersTable(
           jsonMapper,
@@ -489,14 +521,23 @@ public class SystemSchema extends AbstractTableSchema
               numRows = 0L;
             }
 
-            long isRealtime = val.isRealtime() ? 1 : 0;
+            // The Coordinator returns the published segments and, if centralized datasource schema is enabled, the
+            // segments that are served but not published. Those are realtime segments, and segments that are no
+            // longer used but that a Historical has not dropped yet.
+            boolean isPublished = val.isPublished();
 
-            // set of segments returned from Coordinator include published and realtime segments
-            // so realtime segments are not published and vice versa
-            boolean isPublished = !val.isRealtime();
+            // The flag from the Coordinator does not say who serves a published segment: it is unset even for one
+            // that has not been handed off yet and is served only by realtime tasks. The Broker knows which servers
+            // serve the segment, so prefer what it knows.
+            final long isRealtime;
+            if (availableSegmentMetadata != null && numReplicas > 0) {
+              isRealtime = availableSegmentMetadata.isRealtime();
+            } else {
+              isRealtime = val.isRealtime() ? 1 : 0;
+            }
 
-            // is_active is true for published segments that are not overshadowed or else they should be realtime
-            boolean isActive = isPublished ? !val.isOvershadowed() : val.isRealtime();
+            // is_active is documented as (is_published = 1 AND is_overshadowed = 0) OR is_realtime = 1
+            final boolean isActive = (isPublished && !val.isOvershadowed()) || isRealtime == 1;
 
             return new Object[]{
                 segment.getId(),
@@ -521,7 +562,11 @@ public class SystemSchema extends AbstractTableSchema
                 // If the segment is unpublished, we won't have this information yet.
                 // If the value is null, the load rules might have not evaluated yet, and we don't know the replication factor.
                 // This should be automatically updated in the next Coordinator poll.
-                val.getReplicationFactor() == null ? REPLICATION_FACTOR_UNKNOWN : (long) val.getReplicationFactor()
+                val.getReplicationFactor() == null ? REPLICATION_FACTOR_UNKNOWN : (long) val.getReplicationFactor(),
+                // 0 is the placeholder version of realtime segments that have not been handed off yet
+                segment.getBinaryVersion() == null || segment.getBinaryVersion() == 0
+                ? null
+                : (long) segment.getBinaryVersion()
             };
           });
 
@@ -558,7 +603,11 @@ public class SystemSchema extends AbstractTableSchema
                 segment.getMetrics(),
                 segment.getProjections(),
                 null, // unpublished segments from realtime tasks will not be compacted yet
-                REPLICATION_FACTOR_UNKNOWN // If the segment is unpublished, we won't have this information yet.
+                REPLICATION_FACTOR_UNKNOWN, // If the segment is unpublished, we won't have this information yet.
+                // 0 is the placeholder version of realtime segments that have not been handed off yet
+                segment.getBinaryVersion() == null || segment.getBinaryVersion() == 0
+                ? null
+                : (long) segment.getBinaryVersion()
             };
           });
 

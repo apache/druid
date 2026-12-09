@@ -916,6 +916,56 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testArrayOverlapFilterWithSingleElementOr()
+  {
+    testQuery(
+        "SELECT dim3 FROM druid.numfoo "
+        + "WHERE ARRAY_OVERLAP(dim3, ARRAY['a']) OR ARRAY_OVERLAP(dim3, ARRAY['c']) LIMIT 5",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE3)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(in("dim3", ImmutableList.of("a", "c")))
+                .columns("dim3")
+                .columnTypes(ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .limit(5)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"[\"a\",\"b\"]"},
+            new Object[]{"[\"b\",\"c\"]"}
+        )
+    );
+  }
+
+  @Test
+  public void testArrayEqualityOrFilter()
+  {
+    testQuery(
+        "SELECT COUNT(*) FROM druid.arrays "
+        + "WHERE arrayString = ARRAY['a','b'] OR arrayString = ARRAY['d','e']",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.ARRAYS_DATASOURCE)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .filters(
+                      or(
+                          equality("arrayString", ImmutableList.of("a", "b"), ColumnType.STRING_ARRAY),
+                          equality("arrayString", ImmutableList.of("d", "e"), ColumnType.STRING_ARRAY)
+                      )
+                  )
+                  .aggregators(new CountAggregatorFactory("a0"))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(new Object[]{6L})
+    );
+  }
+
+  @Test
   public void testArrayOverlapFilterStringArrayColumn()
   {
     testQuery(
@@ -5182,6 +5232,49 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
             new Object[]{"b", 2.0f}
         )
     );
+  }
+
+  @Test
+  public void testUnnestWithOrOfNegationOnUnnestedColumn()
+  {
+    // the OR must keep the rows that only the negation matches
+    final List<Object[]> expected = ImmutableList.of(
+        new Object[]{"a", 1.0f},
+        new Object[]{"c", 2.0f},
+        new Object[]{"d", 3.0f},
+        new Object[]{"", 4.0f}
+    );
+    for (String where : ImmutableList.of("d3 <> 'b'", "d3 <> 'b' OR m1 < 0", "NOT (d3 = 'b' AND m1 >= 0)")) {
+      testBuilder()
+          .sql("SELECT d3, m1 FROM druid.numfoo, UNNEST(MV_TO_ARRAY(dim3)) as u(d3) WHERE " + where)
+          .queryContext(QUERY_CONTEXT_UNNEST)
+          .expectedResults(expected)
+          .run();
+    }
+  }
+
+  @Test
+  public void testTwoUnnestsWithOrOfNegations()
+  {
+    // for the outer unnest, the inner unnest's column is a base column; the OR must keep the rows that only the
+    // negation on the outer unnest's column matches
+    final List<Object[]> expected = ImmutableList.of(
+        new Object[]{"x", "p", "m"},
+        new Object[]{"y", "q", "n"}
+    );
+    for (String where : ImmutableList.of("c <> 'q' OR d <> 'm'", "NOT (c = 'q' AND d = 'm')")) {
+      testBuilder()
+          .sql(
+              "SELECT a, c, d\n"
+              + "FROM (VALUES ('x', 'p', 'm'), ('y', 'q', 'n'), ('z', 'q', 'm')) AS t(a, b1, b2)\n"
+              + "CROSS JOIN UNNEST(ARRAY[b1]) AS u1(c)\n"
+              + "CROSS JOIN UNNEST(ARRAY[b2]) AS u2(d)\n"
+              + "WHERE " + where
+          )
+          .queryContext(QUERY_CONTEXT_UNNEST)
+          .expectedResults(expected)
+          .run();
+    }
   }
 
   @Test

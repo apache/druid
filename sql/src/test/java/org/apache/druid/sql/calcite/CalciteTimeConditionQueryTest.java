@@ -25,7 +25,6 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
-import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.GlobalTableDataSource;
 import org.apache.druid.query.LookupDataSource;
@@ -44,6 +43,7 @@ import org.apache.druid.query.timeboundary.TimeBoundaryQuery;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.join.JoinType;
 import org.apache.druid.sql.calcite.NotYetSupported.Modes;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.junit.jupiter.api.Assertions;
@@ -147,7 +147,7 @@ public class CalciteTimeConditionQueryTest extends BaseCalciteQueryTest
     testQueryThrows(
         "SELECT COUNT(*) FROM foo",
         makeContext(List.of("2000/2001")),
-        BadQueryContextException.class,
+        DruidException.class,
         e -> Assertions.assertEquals(
             "Query context parameter [sqlTimeCondition] should be a string, but got [[2000/2001]]",
             e.getMessage()
@@ -265,7 +265,10 @@ public class CalciteTimeConditionQueryTest extends BaseCalciteQueryTest
                         new TableDataSource(CalciteTests.DATASOURCE1),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim2"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim2"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -305,7 +308,10 @@ public class CalciteTimeConditionQueryTest extends BaseCalciteQueryTest
                                 .build()
                         ),
                         "j0.",
-                        equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.dim1")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.dim1")
+                        ),
                         JoinType.INNER
                     )
                 )
@@ -344,7 +350,10 @@ public class CalciteTimeConditionQueryTest extends BaseCalciteQueryTest
                                 new TableDataSource(CalciteTests.DATASOURCE3),
                                 new GlobalTableDataSource(CalciteTests.BROADCAST_DATASOURCE),
                                 "j0.",
-                                equalsCondition(makeColumnExpression("dim4"), makeColumnExpression("j0.dim4")),
+                                equalsCondition(
+                                    DruidExpression.ofColumn(ColumnType.STRING, "dim4"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0.dim4")
+                                ),
                                 JoinType.INNER
                             )
                         )
@@ -394,7 +403,10 @@ public class CalciteTimeConditionQueryTest extends BaseCalciteQueryTest
                         ),
                         new LookupDataSource("lookyloo"),
                         "j0.",
-                        equalsCondition(makeColumnExpression("d0"), makeColumnExpression("j0.k")),
+                        equalsCondition(
+                            DruidExpression.ofColumn(ColumnType.STRING, "d0"),
+                            DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                        ),
                         JoinType.LEFT
                     )
                 )

@@ -51,9 +51,8 @@ import java.util.Map;
  * the simulation. {@link CoordinatorSimulation#stop()} should not be called as
  * the simulation is stopped when cleaning up after the test in {@link #tearDown()}.
  * <p>
- * Tests that verify balancing behaviour use batched segment sampling.
- * Otherwise, the segment sampling is random and can produce repeated values
- * leading to flakiness in the tests.
+ * The balancer picks segments to move by random sampling, so tests that verify
+ * balancing behaviour must not depend on which segments are picked.
  */
 public abstract class CoordinatorSimulationBaseTest implements
     CoordinatorSimulation.CoordinatorState,

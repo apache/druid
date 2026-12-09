@@ -35,18 +35,45 @@ The [Distinct Count Aggregator](https://druid.apache.org/docs/latest/development
 | Exact Count | Distinct Count |
 | -- | -- |
 | No prerequisites needed (e.g. configuring hash partition, segment granularity) | Prerequisites needed to perform aggregation |
-| Works on 64-bit number columns only (BIGINT) | Works on dimension columns (Including Strings, Complex Types, etc) |
+| Works on number columns only | Works on dimension columns (Including Strings, Complex Types, etc) |
+
+## 32-bit and 64-bit variants
+
+The extension comes in two variants. The `Bitmap32` aggregators count LONG columns whose values all fit in a signed 32-bit integer (`-2147483648` to `2147483647`). The `Bitmap64` aggregators count any LONG value. They are used in the same way, and have different names:
+
+| | `Bitmap32` | `Bitmap64` |
+| -- | -- | -- |
+| Build aggregator type | `Bitmap32ExactCountBuild` | `Bitmap64ExactCountBuild` |
+| Merge aggregator type | `Bitmap32ExactCountMerge` | `Bitmap64ExactCountMerge` |
+| Post-aggregator type | `bitmap32ExactCount` | `bitmap64ExactCount` |
+| SQL function | `BITMAP32_EXACT_COUNT` | `BITMAP64_EXACT_COUNT` |
+
+With both variants, null values are ignored, and `0` is counted like any other value. The rest of this page uses the `Bitmap64` names in its descriptions and examples.
+
+### Pros and cons of the 32-bit variant
+
+Compared with `Bitmap64`, `Bitmap32` has these advantages:
+
+- **Smaller stored values**: A value is stored as a plain 32-bit roaring bitmap. `Bitmap64` adds a header, and keeps a separate bitmap for each distinct upper 32 bits of the values. The saving matters most when each row holds only a few values, and is small for large bitmaps.
+- **Faster reads of stored values**: A `Bitmap32` value is read directly from the segment, while a `Bitmap64` value is deserialized into memory first.
+
+It has these limitations:
+
+- **Limited value range**: A value outside the signed 32-bit range fails the query or the ingestion with an error. It is never truncated. This rules out most 64-bit IDs and hashes, and also unsigned 32-bit IDs above `2147483647`. At streaming ingestion, the tasks of a Kafka or Kinesis supervisor keep failing on such a record, because each new task reads it again, and the error is not a parse exception that `maxParseExceptions` would skip. If the input may contain such values, filter out their rows, or replace the values with null, in the `transformSpec`.
+- **Hard to switch later**: The two variants store bitmaps in different formats, so one cannot merge the bitmaps of the other, and there is no conversion between them. If the values of a column can outgrow the 32-bit range, you have to rebuild its bitmaps from the raw data to move to `Bitmap64`.
+
+Use `Bitmap32` only if you are sure that the values will stay in the 32-bit range. Otherwise, use `Bitmap64`.
 
 ## How it Works
 
-The extension uses `Roaring64NavigableMap` as its underlying data structure to efficiently store and compute exact cardinality of 64-bit integers. It provides two types of aggregators that serve different purposes:
+The `Bitmap32` aggregators use a 32-bit roaring bitmap as their underlying data structure. The `Bitmap64` aggregators use `Roaring64NavigableMap` to efficiently store and compute exact cardinality of 64-bit integers. Both variants provide two types of aggregators that serve different purposes:
 
 ### Build Aggregator (Bitmap64ExactCountBuild)
 
 The BUILD aggregator is used when you want to compute cardinality directly from raw LONG values:
 
 - Used during ingestion or when querying raw data
-- Must be used on columns of type LONG.
+- Must be used on numeric columns. FLOAT and DOUBLE values are read as longs, see [Considerations](#considerations).
 
 Example:
 
@@ -139,7 +166,7 @@ You can also use the post-aggregator for further processing:
 ## Considerations
 
 - **Memory Usage**: While Roaring Bitmaps are efficient, storing exact unique values will generally consume more memory than approximate algorithms like HyperLogLog.
-- **Input Type**: This aggregator only works with LONG (64-bit integer) columns. String or other data types must be converted to longs before using this aggregator.
+- **Input Type**: This aggregator works with LONG (64-bit integer) columns. String or other data types must be converted to longs before using this aggregator. Both variants also accept FLOAT and DOUBLE columns, and read their values as longs, which drops the fractional part. For example, `1.1` and `1.9` are both counted as `1`, without an error. The same applies to the raw input of ingestion. Make sure that the input only contains integers.
 - **Build vs Merge**: Always use BUILD for raw numeric data and MERGE for pre-aggregated data. Using BUILD on pre-aggregated data or MERGE on raw data will not work correctly.
 
 ## Example Use Cases
