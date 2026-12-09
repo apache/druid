@@ -22,6 +22,7 @@ package org.apache.druid.indexing.overlord;
 import com.google.common.base.Optional;
 import com.google.common.io.ByteStreams;
 import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import io.netty.handler.codec.http.DefaultHttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
@@ -36,11 +37,16 @@ import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHo
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URL;
+import java.util.concurrent.ExecutionException;
+import java.util.stream.Stream;
 
 public class TaskRunnerUtilsTest
 {
@@ -117,6 +123,46 @@ public class TaskRunnerUtilsTest
 
     Assertions.assertTrue(e.getMessage().contains("500 Internal Server Error"));
     EasyMock.verify(httpClient);
+  }
+
+  @ParameterizedTest
+  @MethodSource("reportFailures")
+  public void testStreamTaskReportsPreservesFailure(
+      final Throwable cause,
+      final Class<? extends Throwable> expectedType,
+      final boolean wrapped
+  ) throws Exception
+  {
+    final ExecutionException failure = new ExecutionException(cause);
+    final ListenableFuture<InputStreamFullResponseHolder> future = EasyMock.createMock(ListenableFuture.class);
+    EasyMock.expect(future.get()).andThrow(failure);
+    final HttpClient httpClient = EasyMock.createMock(HttpClient.class);
+    EasyMock.expect(httpClient.go(EasyMock.anyObject(Request.class), EasyMock.anyObject(InputStreamFullResponseHandler.class)))
+            .andReturn(future);
+    EasyMock.replay(future, httpClient);
+
+    final Throwable thrown = Assertions.assertThrows(
+        expectedType,
+        () -> TaskRunnerUtils.streamTaskReportsFromTaskLocation(httpClient, url("http://example.com/liveReports"))
+    );
+    if (wrapped) {
+      Assertions.assertEquals(RuntimeException.class, thrown.getClass());
+      Assertions.assertSame(failure, thrown.getCause());
+    } else {
+      Assertions.assertSame(cause, thrown);
+    }
+    EasyMock.verify(future, httpClient);
+  }
+
+  static Stream<Arguments> reportFailures()
+  {
+    return Stream.of(
+        Arguments.of(new IOException("io"), IOException.class, false),
+        Arguments.of(new IllegalStateException("runtime"), IllegalStateException.class, false),
+        Arguments.of(new AssertionError("error"), AssertionError.class, false),
+        Arguments.of(new Exception("checked"), RuntimeException.class, true),
+        Arguments.of(null, RuntimeException.class, true)
+    );
   }
 
   private static void assertStreamTaskReportsFromTaskLocationUnavailable(

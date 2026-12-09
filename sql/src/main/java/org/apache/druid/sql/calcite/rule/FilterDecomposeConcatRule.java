@@ -151,7 +151,8 @@ public class FilterDecomposeConcatRule extends RelRule<FilterDecomposeConcatRule
   }
 
   /**
-   * Convert [CONCAT(x, '-', y) = 'a-b'] => [x = 'a' AND y = 'b'].
+   * Convert [CONCAT(x, '-', y) = 'a-b'] => [(x = 'a' AND y = 'b') OR (x IS NULL AND UNKNOWN) OR (y IS NULL AND UNKNOWN)].
+   * The extra terms keep the result UNKNOWN when any argument is null, as it is for the original CONCAT comparison.
    *
    * @param concatCall   the call to concat, i.e. CONCAT(x, '-', y)
    * @param matchRexNode the literal being matched, i.e. 'a-b'
@@ -234,7 +235,17 @@ public class FilterDecomposeConcatRule extends RelRule<FilterDecomposeConcatRule
         );
       }
 
-      return RexUtil.composeConjunction(rexBuilder, conditions);
+      // CONCAT returns NULL if any argument is NULL, so the original comparison is UNKNOWN in that case. The
+      // conjunction alone would be FALSE when another argument mismatches, which differs from UNKNOWN once the
+      // result is negated, e.g. by <>, NOT IN, or an enclosing NOT. OR it with the impossibleMatch expression,
+      // which is UNKNOWN if any argument is null and FALSE otherwise, to keep the original three-valued result.
+      return RexUtil.composeDisjunction(
+          rexBuilder,
+          List.of(
+              RexUtil.composeConjunction(rexBuilder, conditions),
+              impossibleMatch(nonLiterals, rexBuilder)
+          )
+      );
     } else {
       return impossibleMatch(nonLiterals, rexBuilder);
     }

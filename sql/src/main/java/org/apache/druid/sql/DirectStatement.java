@@ -24,6 +24,7 @@ import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.QueryException;
 import org.apache.druid.query.QueryInterruptedException;
@@ -38,7 +39,6 @@ import org.apache.druid.sql.calcite.planner.PrepareResult;
 
 import javax.annotation.Nullable;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Lifecycle for direct SQL statement execution, which means that the query
@@ -197,12 +197,12 @@ public class DirectStatement extends AbstractStatement implements Cancelable
     if (state != State.START) {
       throw new ISE("Can plan a query only once.");
     }
-    long planningStartNanos = System.nanoTime();
+    final Stopwatch planningStopwatch = Stopwatch.createStarted();
     try (DruidPlanner planner = createPlanner()) {
-      // Bound planning wall-clock. Budget is measured from planningStartNanos (before createPlanner), so planner
+      // Bound planning wall-clock. Budget is measured from planningStopwatch (before createPlanner), so planner
       // construction counts against it; if already exhausted, fail now rather than arm a no-op (non-positive) watchdog.
       final long maxPlanningTimeMs = planner.getPlannerContext().getPlannerConfig().getMaxPlanningTimeMs();
-      final long remainingBudgetMs = remainingPlanningBudgetMs(maxPlanningTimeMs, planningStartNanos);
+      final long remainingBudgetMs = remainingPlanningBudgetMs(maxPlanningTimeMs, planningStopwatch);
       if (maxPlanningTimeMs > 0 && remainingBudgetMs <= 0) {
         throw planningTimedOut(maxPlanningTimeMs);
       }
@@ -228,7 +228,7 @@ public class DirectStatement extends AbstractStatement implements Cancelable
                 prepareResult = planner.prepareResult();
                 // Double check needed by SqlResourceTest
                 transition(State.PREPARED);
-                reporter.planningTimeNanos(System.nanoTime() - planningStartNanos);
+                reportPlanningTime(planningStopwatch);
               }
               catch (RuntimeException | AssertionError e) {
                 // On timeout, the failure is a side effect of aborting the planner; surface it as a timeout.
@@ -238,7 +238,7 @@ public class DirectStatement extends AbstractStatement implements Cancelable
                 throw e;
               }
               // Reject a plan that completed past the deadline (non-cancellable section, or watchdog scheduler jitter).
-              if (timeout.isTimedOut() || planningDeadlineExceeded(maxPlanningTimeMs, planningStartNanos)) {
+              if (timeout.isTimedOut() || planningDeadlineExceeded(maxPlanningTimeMs, planningStopwatch)) {
                 throw planningTimedOut(maxPlanningTimeMs);
               }
               return resultSet;
@@ -248,42 +248,53 @@ public class DirectStatement extends AbstractStatement implements Cancelable
     }
     catch (RelOptPlanner.CannotPlanException e) {
       // Not sure if this is even thrown here.
+      reportPlanningTime(planningStopwatch);
       throw DruidException.forPersona(DruidException.Persona.DEVELOPER)
                           .ofCategory(DruidException.Category.UNCATEGORIZED)
                           .build(e, "Problem planning SQL query");
     }
     catch (RuntimeException e) {
       state = State.FAILED;
+      reportPlanningTime(planningStopwatch);
       reporter.failed(e);
       throw e;
     }
     catch (AssertionError e) {
       state = State.FAILED;
+      reportPlanningTime(planningStopwatch);
       reporter.failed(e);
       throw InvalidSqlInput.exception(e, "Calcite assertion violated: [%s]", e.getMessage());
     }
   }
 
   /**
-   * Budget left in the planning timeout, given elapsed time since {@code planningStartNanos}. Returns
+   * Reports the time spent planning so far. This is called whether planning succeeded or failed, so that a query that
+   * fails while planning, including one aborted by the planning timeout, reports the time it spent planning before it
+   * failed instead of leaving the {@code sqlQuery/planningTimeMs} metric at 0.
+   */
+  private void reportPlanningTime(Stopwatch planningStopwatch)
+  {
+    reporter.planningTimeMillis(planningStopwatch.millisElapsed());
+  }
+
+  /**
+   * Budget left in the planning timeout, given elapsed time on {@code planningStopwatch}. Returns
    * {@code maxPlanningTimeMs} unchanged when non-positive (disabled); may be non-positive if already overrun.
    */
-  private static long remainingPlanningBudgetMs(long maxPlanningTimeMs, long planningStartNanos)
+  private static long remainingPlanningBudgetMs(long maxPlanningTimeMs, Stopwatch planningStopwatch)
   {
     if (maxPlanningTimeMs <= 0) {
       return maxPlanningTimeMs;
     }
-    final long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - planningStartNanos);
-    return maxPlanningTimeMs - elapsedMs;
+    return maxPlanningTimeMs - planningStopwatch.millisElapsed();
   }
 
   /**
    * Whether the planning deadline has been exceeded by elapsed wall-clock time. False when disabled.
    */
-  private static boolean planningDeadlineExceeded(long maxPlanningTimeMs, long planningStartNanos)
+  private static boolean planningDeadlineExceeded(long maxPlanningTimeMs, Stopwatch planningStopwatch)
   {
-    return maxPlanningTimeMs > 0
-           && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - planningStartNanos) >= maxPlanningTimeMs;
+    return maxPlanningTimeMs > 0 && planningStopwatch.millisElapsed() >= maxPlanningTimeMs;
   }
 
   private QueryTimeoutException planningTimedOut(long maxPlanningTimeMs)
