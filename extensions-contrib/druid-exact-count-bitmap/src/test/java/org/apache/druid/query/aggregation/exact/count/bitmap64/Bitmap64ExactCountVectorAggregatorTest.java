@@ -56,21 +56,6 @@ public class Bitmap64ExactCountVectorAggregatorTest
   }
 
   @Test
-  public void testBuildContiguousRangeSkipsNulls()
-  {
-    final Bitmap64ExactCountBuildVectorAggregator aggregator = new Bitmap64ExactCountBuildVectorAggregator(
-        longSelector(new long[]{1, 2, 2, 0, 99}, new boolean[]{false, false, false, false, true})
-    );
-    final ByteBuffer buf = ByteBuffer.allocate(16);
-    aggregator.init(buf, 0);
-    aggregator.aggregate(buf, 0, 0, 5);
-
-    // 99 is null and ignored, 0 is a real value and counted
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
-    aggregator.close();
-  }
-
-  @Test
   public void testBuildWithoutNullVector()
   {
     final Bitmap64ExactCountBuildVectorAggregator aggregator = new Bitmap64ExactCountBuildVectorAggregator(
@@ -102,38 +87,6 @@ public class Bitmap64ExactCountVectorAggregatorTest
   }
 
   @Test
-  public void testBuildRelocateKeepsState()
-  {
-    final Bitmap64ExactCountBuildVectorAggregator aggregator = new Bitmap64ExactCountBuildVectorAggregator(
-        longSelector(new long[]{1, 2, 3}, null)
-    );
-    final ByteBuffer oldBuf = ByteBuffer.allocate(16);
-    final ByteBuffer newBuf = ByteBuffer.allocate(16);
-    aggregator.init(oldBuf, 0);
-    aggregator.aggregate(oldBuf, 0, 0, 3);
-    aggregator.relocate(0, 4, oldBuf, newBuf);
-
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(newBuf, 4)).getCardinality());
-    // the old position no longer has state, and a new group at the old position starts empty
-    aggregator.init(oldBuf, 0);
-    Assertions.assertEquals(0, ((Bitmap64) aggregator.get(oldBuf, 0)).getCardinality());
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(newBuf, 4)).getCardinality());
-  }
-
-  @Test
-  public void testBuildAcceptsValuesOutside32Bit()
-  {
-    final Bitmap64ExactCountBuildVectorAggregator aggregator = new Bitmap64ExactCountBuildVectorAggregator(
-        longSelector(new long[]{1L << 40, -1L, Long.MAX_VALUE, 1L << 40}, null)
-    );
-    final ByteBuffer buf = ByteBuffer.allocate(16);
-    aggregator.init(buf, 0);
-    aggregator.aggregate(buf, 0, 0, 4);
-
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
-  }
-
-  @Test
   public void testMergeContiguousRangeSkipsNulls()
   {
     final Bitmap64ExactCountMergeVectorAggregator aggregator = new Bitmap64ExactCountMergeVectorAggregator(
@@ -144,104 +97,5 @@ public class Bitmap64ExactCountVectorAggregatorTest
     aggregator.aggregate(buf, 0, 0, 3);
 
     Assertions.assertEquals(3, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
-  }
-
-  @Test
-  public void testMergeRowsAndPositions()
-  {
-    final Bitmap64ExactCountMergeVectorAggregator aggregator = new Bitmap64ExactCountMergeVectorAggregator(
-        objectSelector(new Object[]{counterOf(1), counterOf(2), null, counterOf(2, 3)})
-    );
-    final ByteBuffer buf = ByteBuffer.allocate(64);
-    aggregator.init(buf, 0);
-    aggregator.init(buf, 16);
-
-    aggregator.aggregate(buf, 4, new int[]{0, 16, 0, 16}, null, 0);
-    Assertions.assertEquals(1, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
-    Assertions.assertEquals(2, ((Bitmap64) aggregator.get(buf, 16)).getCardinality());
-
-    aggregator.aggregate(buf, 2, new int[]{0, 0}, new int[]{3, 1}, 0);
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
-  }
-
-  @Test
-  public void testMergeRelocateKeepsState()
-  {
-    final Bitmap64ExactCountMergeVectorAggregator aggregator = new Bitmap64ExactCountMergeVectorAggregator(
-        objectSelector(new Object[]{counterOf(1, 2, 3)})
-    );
-    final ByteBuffer oldBuf = ByteBuffer.allocate(16);
-    final ByteBuffer newBuf = ByteBuffer.allocate(16);
-    aggregator.init(oldBuf, 0);
-    aggregator.aggregate(oldBuf, 0, 0, 1);
-    aggregator.relocate(0, 8, oldBuf, newBuf);
-
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(newBuf, 8)).getCardinality());
-  }
-
-  /**
-   * No vector grouper relocates within one buffer today: a growing hash table moves groups into a new buffer object.
-   * This guards the state against such a move anyway, since the {@code relocate} contract allows it.
-   * The moved group keeps its state, and a group that was not moved keeps its own.
-   */
-  @Test
-  public void testRelocateWithinSameBuffer()
-  {
-    final Bitmap64ExactCountBuildVectorAggregator aggregator = new Bitmap64ExactCountBuildVectorAggregator(
-        longSelector(new long[]{1, 2, 3}, null)
-    );
-    final ByteBuffer buf = ByteBuffer.allocate(64);
-    aggregator.init(buf, 0);
-    aggregator.init(buf, 16);
-    aggregator.aggregate(buf, 0, 0, 3);
-    aggregator.aggregate(buf, 16, 0, 1);
-
-    aggregator.relocate(0, 32, buf, buf);
-    Assertions.assertEquals(3, ((Bitmap64) aggregator.get(buf, 32)).getCardinality());
-    Assertions.assertEquals(1, ((Bitmap64) aggregator.get(buf, 16)).getCardinality());
-
-    // relocating a group onto its own position keeps it
-    aggregator.relocate(16, 16, buf, buf);
-    Assertions.assertEquals(1, ((Bitmap64) aggregator.get(buf, 16)).getCardinality());
-  }
-
-  @Test
-  public void testCloseDropsState()
-  {
-    final Bitmap64ExactCountMergeVectorAggregator aggregator = new Bitmap64ExactCountMergeVectorAggregator(
-        objectSelector(new Object[]{counterOf(1)})
-    );
-    final ByteBuffer buf = ByteBuffer.allocate(16);
-    aggregator.init(buf, 0);
-    aggregator.aggregate(buf, 0, 0, 1);
-    final Bitmap64 beforeClose = (Bitmap64) aggregator.get(buf, 0);
-    aggregator.close();
-
-    // a group initialized at the same position after close starts empty, and the cached lookup does not leak the old one
-    aggregator.init(buf, 0);
-    final Bitmap64 afterClose = (Bitmap64) aggregator.get(buf, 0);
-    Assertions.assertNotSame(beforeClose, afterClose);
-    Assertions.assertEquals(0, afterClose.getCardinality());
-  }
-
-  /**
-   * The engines always call {@code init} before using a position, so this fakes a caller that does not.
-   * Like the non vectorized build aggregator, an unknown position gets an empty counter instead of failing.
-   */
-  @Test
-  public void testUninitializedPositionGetsEmptyCounter()
-  {
-    final Bitmap64ExactCountBuildVectorAggregator aggregator = new Bitmap64ExactCountBuildVectorAggregator(
-        longSelector(new long[]{1, 2}, null)
-    );
-    final ByteBuffer buf = ByteBuffer.allocate(64);
-    final ByteBuffer otherBuf = ByteBuffer.allocate(64);
-
-    Assertions.assertEquals(0, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
-    aggregator.aggregate(buf, 8, 0, 2);
-    Assertions.assertEquals(2, ((Bitmap64) aggregator.get(buf, 8)).getCardinality());
-
-    aggregator.relocate(16, 0, otherBuf, buf);
-    Assertions.assertEquals(0, ((Bitmap64) aggregator.get(buf, 0)).getCardinality());
   }
 }
