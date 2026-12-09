@@ -218,10 +218,14 @@ public class SQLServerConnector extends SQLMetadataConnector
         .isEmpty();
   }
 
+  /**
+   * SQL Server accepts FETCH only after ORDER BY ... OFFSET, so the clause includes OFFSET 0 ROWS.
+   * The query must therefore end with an ORDER BY clause.
+   */
   @Override
   public String limitClause(int limit)
   {
-    return String.format(Locale.ENGLISH, "FETCH NEXT %d ROWS ONLY", limit);
+    return String.format(Locale.ENGLISH, "OFFSET 0 ROWS FETCH NEXT %d ROWS ONLY", limit);
   }
 
   @Override

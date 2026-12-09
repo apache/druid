@@ -100,7 +100,7 @@ sections.
 
 ### Reverse lookup
 
-When `LOOKUP` function calls appear in the `WHERE` clause of a query, Druid reverses them [when possible](#table).
+When `LOOKUP` function calls appear in the `WHERE` clause of a query, Druid reverses them when possible.
 For example, if the lookup table `sku_to_name` contains the mapping `'WB00013' => 'WhizBang Sprocket'`, then Druid
 automatically rewrites this query:
 

@@ -5235,6 +5235,49 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testUnnestWithOrOfNegationOnUnnestedColumn()
+  {
+    // the OR must keep the rows that only the negation matches
+    final List<Object[]> expected = ImmutableList.of(
+        new Object[]{"a", 1.0f},
+        new Object[]{"c", 2.0f},
+        new Object[]{"d", 3.0f},
+        new Object[]{"", 4.0f}
+    );
+    for (String where : ImmutableList.of("d3 <> 'b'", "d3 <> 'b' OR m1 < 0", "NOT (d3 = 'b' AND m1 >= 0)")) {
+      testBuilder()
+          .sql("SELECT d3, m1 FROM druid.numfoo, UNNEST(MV_TO_ARRAY(dim3)) as u(d3) WHERE " + where)
+          .queryContext(QUERY_CONTEXT_UNNEST)
+          .expectedResults(expected)
+          .run();
+    }
+  }
+
+  @Test
+  public void testTwoUnnestsWithOrOfNegations()
+  {
+    // for the outer unnest, the inner unnest's column is a base column; the OR must keep the rows that only the
+    // negation on the outer unnest's column matches
+    final List<Object[]> expected = ImmutableList.of(
+        new Object[]{"x", "p", "m"},
+        new Object[]{"y", "q", "n"}
+    );
+    for (String where : ImmutableList.of("c <> 'q' OR d <> 'm'", "NOT (c = 'q' AND d = 'm')")) {
+      testBuilder()
+          .sql(
+              "SELECT a, c, d\n"
+              + "FROM (VALUES ('x', 'p', 'm'), ('y', 'q', 'n'), ('z', 'q', 'm')) AS t(a, b1, b2)\n"
+              + "CROSS JOIN UNNEST(ARRAY[b1]) AS u1(c)\n"
+              + "CROSS JOIN UNNEST(ARRAY[b2]) AS u2(d)\n"
+              + "WHERE " + where
+          )
+          .queryContext(QUERY_CONTEXT_UNNEST)
+          .expectedResults(expected)
+          .run();
+    }
+  }
+
+  @Test
   public void testUnnestWithFilters()
   {
     testQuery(
