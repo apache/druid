@@ -30,6 +30,19 @@ import org.junit.jupiter.api.Test;
 public class SystemSchemaDataSourceTableTest
 {
   /**
+   * The segments table offers a native datasource only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testSegmentsTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(new SystemSchema.SegmentsTable(null, null, null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        SegmentsDataSourceTable.class,
+        new SystemSchema.SegmentsTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+  }
+
+  /**
    * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
    * and the table has a native datasource.
    * Each case turns off one of these conditions.

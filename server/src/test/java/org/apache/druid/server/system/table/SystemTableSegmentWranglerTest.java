@@ -21,8 +21,11 @@ package org.apache.druid.server.system.table;
 
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.query.rowsandcols.RowsAndColumns;
+import org.apache.druid.segment.CloseableShapeshifter;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.Segment;
@@ -30,9 +33,11 @@ import org.apache.druid.segment.column.RowSignature;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SystemTableSegmentWranglerTest
 {
@@ -81,7 +86,73 @@ public class SystemTableSegmentWranglerTest
     );
   }
 
+  /**
+   * The segment asks its provider for the columns that the table's row authorizer reads, even if the query doesn't
+   * read them, so the rows can be authorized.
+   */
+  @Test
+  public void testPassesAuthorizationColumnsToProvider()
+  {
+    final SystemTableCursorFactoryTest.RecordingProvider provider =
+        new SystemTableCursorFactoryTest.RecordingProvider();
+    final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]));
+    final Segment segment = wrangler(provider, Set.of("datasource")).getSegmentsForIntervals(
+        new SystemTableDataSource("tasks").withAccess(access),
+        List.of()
+    ).iterator().next();
+
+    final List<Object> taskIds = SystemTableCursorFactoryTest.readTaskIds(
+        segment.as(CursorFactory.class),
+        CursorBuildSpec.builder().setPhysicalColumns(Set.of("task_id")).build()
+    );
+
+    Assertions.assertTrue(provider.columns.isRead("datasource"));
+    Assertions.assertEquals(List.of("task1"), taskIds);
+  }
+
+  /**
+   * Window queries read every row of the segment at once, when the rows are first needed.
+   * If reading the provider's rows fails, their iterator is still closed.
+   */
+  @Test
+  public void testWindowReadClosesProviderIteratorOnFailure()
+  {
+    final AtomicBoolean closed = new AtomicBoolean();
+    final Iterator<Object[]> failingRows = new Iterator<>()
+    {
+      @Override
+      public boolean hasNext()
+      {
+        return true;
+      }
+
+      @Override
+      public Object[] next()
+      {
+        throw new IllegalStateException("failed to read rows");
+      }
+    };
+    final SystemTableDataProvider provider = (filters, columns) -> () -> CloseableIterators.wrap(
+        failingRows,
+        () -> closed.set(true)
+    );
+    final SystemTableSegment segment =
+        new SystemTableSegment(provider, SystemTableCursorFactoryTest.SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS);
+
+    final RowsAndColumns rowsAndColumns = (RowsAndColumns) segment.as(CloseableShapeshifter.class);
+    Assertions.assertThrows(IllegalStateException.class, rowsAndColumns::numRows);
+    Assertions.assertTrue(closed.get());
+  }
+
   private static SystemTableSegmentWrangler wrangler()
+  {
+    return wrangler(new SystemTableCursorFactoryTest.RecordingProvider(), Set.of());
+  }
+
+  private static SystemTableSegmentWrangler wrangler(
+      final SystemTableDataProvider provider,
+      final Set<String> authorizationColumns
+  )
   {
     final SystemTableDescriptor descriptor = new SystemTableDescriptor()
     {
@@ -108,9 +179,15 @@ public class SystemTableSegmentWranglerTest
       {
         return (authenticationResult, authorizerMapper) -> SystemTableAccess.ALL_ROWS;
       }
+
+      @Override
+      public Set<String> getAuthorizationColumns()
+      {
+        return authorizationColumns;
+      }
     };
     return new SystemTableSegmentWrangler(
-        Map.of("tasks", new SystemTableCursorFactoryTest.RecordingProvider()),
+        Map.of("tasks", provider),
         Map.of("tasks", descriptor)
     );
   }

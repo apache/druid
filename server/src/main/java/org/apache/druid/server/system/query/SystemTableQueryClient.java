@@ -65,6 +65,7 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.SetAndVerifyContextQueryRunner;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.initialization.ServerConfig;
+import org.apache.druid.server.system.table.SystemTableColumns;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.utils.CloseableUtils;
 
@@ -174,6 +175,11 @@ public class SystemTableQueryClient
       if (systemTableDataSource.getScope() != SystemTableDataSource.Scope.CLUSTER) {
         return systemTableDataSource;
       }
+      final SystemTableDescriptor descriptor = tableDescriptors.get(systemTableDataSource.getTable());
+      if (descriptor != null && descriptor.isLocalOnly()) {
+        // This Broker serves the whole table, so read its own rows rather than gathering them from every service.
+        return systemTableDataSource.withScope(SystemTableDataSource.Scope.LOCAL);
+      }
       return resolveSystemTableDataSource(
           systemTableDataSource,
           owningQuery,
@@ -270,6 +276,7 @@ public class SystemTableQueryClient
         nodeRunners,
         nodeQuery,
         DirectDruidClient.makeResponseContextForQuery(),
+        descriptor.getRowSignature(),
         nodeSequenceCloser
     );
     // Collect the rows into a list: an inline datasource backed by a list can be read more than once, and window
@@ -294,7 +301,7 @@ public class SystemTableQueryClient
                  .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
                  .limit(Long.MAX_VALUE)
                  .filters(getNodeScanFilter(dataSource, descriptor, owningQuery))
-                 .columns(descriptor.getRowSignature())
+                 .columns(getNodeScanColumns(dataSource, descriptor, owningQuery))
                  .context(owningQuery.withOverriddenContext(
                      QueryContext.ofMap(
                          QueryContextParameters.QUERY_FAIL_TIME,
@@ -384,14 +391,21 @@ public class SystemTableQueryClient
         nodeRunners,
         nodeQuery,
         responseContext,
+        null,
         new NodeSequenceCloser()
     );
   }
 
+  /**
+   * @param signature if not null, the table's row signature.
+   *                  Each row is returned with the table's columns, in the signature's order, and the columns the node
+   *                  scans didn't read are null.
+   */
   private static Iterable<Object[]> scanNodeRows(
       final List<QueryRunner<ScanResultValue>> nodeRunners,
       final Query<ScanResultValue> nodeQuery,
       final ResponseContext responseContext,
+      @Nullable final RowSignature signature,
       final NodeSequenceCloser nodeSequenceCloser
   )
   {
@@ -404,7 +418,7 @@ public class SystemTableQueryClient
       }
       // Node scans have no cross-node ordering. Consume them in discovery order so a ready node can yield rows without
       // MergeSequence first initializing every other node sequence. The HTTP requests were all started above.
-      return Sequences.concat(nodeSequences).flatMap(SystemTableQueryClient::rowsFromScanResult);
+      return Sequences.concat(nodeSequences).flatMap(scanResult -> rowsFromScanResult(scanResult, signature));
     });
     return sequenceAsIterable(rows, nodeSequenceCloser);
   }
@@ -504,10 +518,68 @@ public class SystemTableQueryClient
     }
   }
 
-  private static Sequence<Object[]> rowsFromScanResult(final ScanResultValue scanResult)
+  private static Sequence<Object[]> rowsFromScanResult(
+      final ScanResultValue scanResult,
+      @Nullable final RowSignature signature
+  )
   {
-    return Sequences.simple((List<?>) scanResult.getEvents())
-                    .map(event -> event instanceof Object[] ? (Object[]) event : ((List<?>) event).toArray());
+    final Sequence<Object[]> rows =
+        Sequences.simple((List<?>) scanResult.getEvents())
+                 .map(event -> event instanceof Object[] ? (Object[]) event : ((List<?>) event).toArray());
+    final List<String> columns = scanResult.getColumns();
+    if (signature == null || signature.getColumnNames().equals(columns)) {
+      return rows;
+    }
+    // The node scan read only some columns of the table.
+    // Return its rows with every column of the table, in the table's order, as the gathered rows are given the table's
+    // row signature.
+    // Failure rows already have every column.
+    final int[] positions = new int[columns.size()];
+    for (int i = 0; i < positions.length; i++) {
+      positions[i] = signature.indexOf(columns.get(i));
+    }
+    return rows.map(row -> {
+      final Object[] tableRow = new Object[signature.size()];
+      for (int i = 0; i < positions.length; i++) {
+        if (positions[i] >= 0) {
+          tableRow[positions[i]] = row[i];
+        }
+      }
+      return tableRow;
+    });
+  }
+
+  /**
+   * Returns the columns to read on each node, with their types, in the table's order.
+   * They are the columns of the table that the query reads, and the columns that the table's row authorizer reads,
+   * since the gathered rows are authorized on the Broker.
+   * Every column is read when the query reads the table through another datasource, such as a join, a union datasource
+   * or an unnest, whose columns can't be attributed to the table, or when the query can't say which columns it reads.
+   * A subquery owns the table it reads, so its own columns are read.
+   */
+  private static RowSignature getNodeScanColumns(
+      final SystemTableDataSource dataSource,
+      final SystemTableDescriptor descriptor,
+      final Query<?> query
+  )
+  {
+    final RowSignature signature = descriptor.getRowSignature();
+    final Set<String> requiredColumns = dataSource.equals(query.getDataSource()) ? query.getRequiredColumns() : null;
+    final SystemTableColumns columns =
+        SystemTableColumns.of(signature, requiredColumns, descriptor.getAuthorizationColumns());
+    final RowSignature.Builder nodeScanColumns = RowSignature.builder();
+    boolean anyColumn = false;
+    for (int column = 0; column < signature.size(); column++) {
+      if (columns.isRead(column)) {
+        nodeScanColumns.add(signature.getColumnName(column), signature.getColumnType(column).orElse(null));
+        anyColumn = true;
+      }
+    }
+    if (!anyColumn) {
+      // A Scan without columns reads every column, so read one column when the query reads none, as COUNT(*) does.
+      nodeScanColumns.add(signature.getColumnName(0), signature.getColumnType(0).orElse(null));
+    }
+    return nodeScanColumns.build();
   }
 
   private static long getNodeFailTime(final Query<?> query)

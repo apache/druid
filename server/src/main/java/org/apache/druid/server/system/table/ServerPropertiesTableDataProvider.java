@@ -74,7 +74,7 @@ public class ServerPropertiesTableDataProvider implements SystemTableDataProvide
   }
 
   @Override
-  public Iterable<Object[]> getRows(final List<Filter> filters)
+  public Iterable<Object[]> getRows(final List<Filter> filters, final SystemTableColumns columns)
   {
     String serverFilter = null;
     String serviceNameFilter = null;

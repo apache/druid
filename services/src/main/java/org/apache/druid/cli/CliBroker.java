@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.inject.Key;
 import com.google.inject.Module;
+import com.google.inject.multibindings.MapBinder;
 import com.google.inject.name.Names;
 import org.apache.druid.client.BrokerSegmentWatcherConfig;
 import org.apache.druid.client.BrokerServerView;
@@ -84,7 +85,10 @@ import org.apache.druid.server.router.TieredBrokerConfig;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.query.SystemTableGatheringQuerySegmentWalker;
 import org.apache.druid.server.system.query.SystemTableQuerySegmentWalker;
+import org.apache.druid.server.system.table.SegmentsTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.sql.calcite.schema.MetadataSegmentView;
+import org.apache.druid.sql.calcite.schema.SegmentsTableDataProvider;
 import org.apache.druid.sql.guice.SqlModule;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.apache.druid.timeline.PruneLoadSpec;
@@ -129,6 +133,14 @@ public class CliBroker extends ServerRunnable
         new BrokerServiceModule(),
         binder -> {
           validateCentralizedDatasourceSchemaConfig(getProperties());
+
+          if (SystemTableModule.isEnabled(getProperties())) {
+            final MapBinder<String, SystemTableDataProvider> dataProviderBinder =
+                MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
+            dataProviderBinder.addBinding(SegmentsTableDescriptor.TABLE_NAME)
+                              .to(SegmentsTableDataProvider.class)
+                              .in(LazySingleton.class);
+          }
 
           binder.bindConstant().annotatedWith(Names.named("serviceName")).to(
               TieredBrokerConfig.DEFAULT_BROKER_SERVICE_NAME
