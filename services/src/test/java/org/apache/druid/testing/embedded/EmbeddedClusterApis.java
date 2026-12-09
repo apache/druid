@@ -506,9 +506,13 @@ public class EmbeddedClusterApis implements EmbeddedResource
   }
 
   /**
-   * Waits until every {@link EmbeddedRouter} in the cluster can route queries to every {@link EmbeddedBroker}.
-   * All of them must have been started. Routers discover Brokers asynchronously, so a query sent through a Router
-   * right after it or a Broker starts may otherwise fail with "no available brokers".
+   * Waits until every {@link EmbeddedRouter} in the cluster can route queries to every {@link EmbeddedBroker}
+   * whose service name it routes to.
+   * All of them must have been started.
+   * Routers discover Brokers asynchronously, so a query sent through a Router right after it or a Broker starts may
+   * otherwise fail with "no available brokers".
+   * A Router tracks only the Broker service names in its tier-to-Broker map, so it never discovers a Broker with any
+   * other {@code druid.service}, and there is nothing to wait for.
    */
   public void waitForRoutersToDiscoverBrokers()
   {
@@ -516,6 +520,9 @@ public class EmbeddedClusterApis implements EmbeddedResource
       final TieredBrokerHostSelector hostSelector = router.bindings().getInstance(TieredBrokerHostSelector.class);
       for (EmbeddedBroker broker : cluster.findServersOfType(EmbeddedBroker.class)) {
         final DruidNode brokerNode = broker.bindings().selfNode();
+        if (!hostSelector.getAllBrokers().containsKey(brokerNode.getServiceName())) {
+          continue;
+        }
         waitForResult(
             () -> hostSelector.getAllBrokers()
                               .get(brokerNode.getServiceName())
