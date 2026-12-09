@@ -50,6 +50,9 @@ import org.apache.druid.query.aggregation.exact.count.bitmap64.Bitmap64ExactCoun
 import org.apache.druid.query.aggregation.exact.count.bitmap64.Bitmap64ExactCountModule;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.expression.TestExprMacroTable;
+import org.apache.druid.query.filter.DimFilter;
+import org.apache.druid.query.filter.RangeFilter;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
 import org.apache.druid.query.groupby.GroupByQueryRunnerTest;
@@ -61,7 +64,10 @@ import org.apache.druid.query.timeseries.TimeseriesQueryRunnerFactory;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.QueryableIndexSegment;
+import org.apache.druid.segment.VirtualColumns;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
 import org.apache.druid.timeline.SegmentId;
 import org.joda.time.Interval;
@@ -136,6 +142,16 @@ public class ExactCountBitmapVectorBenchmark
 
   @Param({"timeseries", "groupBy"})
   public String engine;
+
+  /**
+   * none: only the aggregators of {@link #aggs}.
+   * filterExpr: also a {@code l >= 100} filter, which matches about 90% of the rows, and a {@code longSum} of the
+   * expression {@code l * 3 + 1}.
+   * These are the parts of a query that run faster when vectorized, while the bitmap aggregators do the same work in
+   * both modes.
+   */
+  @Param({"none", "filterExpr"})
+  public String extras;
 
   @Param({"false", "force"})
   public String vectorize;
@@ -215,6 +231,20 @@ public class ExactCountBitmapVectorBenchmark
       );
     }
 
+    final boolean withExtras = "filterExpr".equals(extras);
+    final VirtualColumns virtualColumns;
+    final DimFilter filter;
+    if (withExtras) {
+      aggregators.add(new LongSumAggregatorFactory("e", "v0"));
+      virtualColumns = VirtualColumns.create(
+          new ExpressionVirtualColumn("v0", "l * 3 + 1", ColumnType.LONG, TestExprMacroTable.INSTANCE)
+      );
+      filter = new RangeFilter("l", ColumnType.LONG, 100L, null, false, null, null);
+    } else {
+      virtualColumns = VirtualColumns.EMPTY;
+      filter = null;
+    }
+
     final MultipleIntervalSegmentSpec intervals = new MultipleIntervalSegmentSpec(ImmutableList.of(INTERVAL));
     final SegmentId segmentId = SegmentId.dummy("bitmap32-vector");
     final QueryableIndexSegment segment = new QueryableIndexSegment(index, segmentId);
@@ -230,6 +260,8 @@ public class ExactCountBitmapVectorBenchmark
           .dataSource("ds")
           .intervals(intervals)
           .granularity(Granularities.ALL)
+          .virtualColumns(virtualColumns)
+          .filters(filter)
           .aggregators(aggregators)
           .context(ImmutableMap.of("vectorize", vectorize))
           .build();
@@ -242,6 +274,8 @@ public class ExactCountBitmapVectorBenchmark
           .setQuerySegmentSpec(intervals)
           .setGranularity(Granularities.ALL)
           .setDimensions(new DefaultDimensionSpec("g", "g0"))
+          .setVirtualColumns(virtualColumns)
+          .setDimFilter(filter)
           .setAggregatorSpecs(aggregators)
           .setContext(ImmutableMap.of("vectorize", vectorize, "queryResourceId", "bitmap32-vector-bench"))
           .build();
@@ -250,7 +284,8 @@ public class ExactCountBitmapVectorBenchmark
 
     // fail fast if force does not vectorize, and print a result for eyeballing the two modes against each other
     System.out.println(
-        "RESULT " + variant + " " + engine + " " + aggs + " " + vectorize + " " + shape + ": " + abbreviate(run())
+        "RESULT " + variant + " " + engine + " " + aggs + " " + extras + " " + vectorize + " " + shape + ": "
+        + abbreviate(run())
     );
   }
 
