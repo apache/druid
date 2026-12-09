@@ -143,7 +143,8 @@ public class MovingAverageQueryRunner implements QueryRunner<Row>
         ));
       }
       catch (Exception e) {
-        throw Throwables.propagate(e);
+        Throwables.throwIfUnchecked(e);
+        throw new RuntimeException(e);
       }
 
       resultsSeq = results.map(row -> row.toMapBasedRow(gbq));
@@ -183,7 +184,8 @@ public class MovingAverageQueryRunner implements QueryRunner<Row>
         ));
       }
       catch (Exception e) {
-        throw Throwables.propagate(e);
+        Throwables.throwIfUnchecked(e);
+        throw new RuntimeException(e);
       }
 
       resultsSeq = Sequences.map(results, new TimeseriesResultToRow());

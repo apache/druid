@@ -152,6 +152,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13554,6 +13555,84 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testConcatDecomposeNotInWithNullArgument()
+  {
+    // CONCAT is null when dim2 is null, so NOT IN is UNKNOWN for those rows and they must be filtered out.
+    testQuery(
+        "SELECT dim1, dim2\n"
+        + "FROM foo\n"
+        + "WHERE CONCAT(dim1, 'x', dim2) NOT IN ('zzxq', 'yyxq')",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(
+                    and(
+                        or(
+                            not(equality("dim1", "yy", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        or(
+                            not(equality("dim1", "zz", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        notNull("dim1"),
+                        notNull("dim2")
+                    )
+                )
+                .columns("dim1", "dim2")
+                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a"},
+            new Object[]{"2", ""},
+            new Object[]{"1", "a"},
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
+  public void testConcatDecomposeNotEqualsWithNullArgument()
+  {
+    // CONCAT is null when dim2 is null, so <> is UNKNOWN for those rows and they must be filtered out.
+    testQuery(
+        "SELECT dim1, dim2\n"
+        + "FROM foo\n"
+        + "WHERE CONCAT(dim1, 'x', dim2) <> 'zzxq'",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(
+                    and(
+                        or(
+                            not(equality("dim1", "zz", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        notNull("dim1"),
+                        notNull("dim2")
+                    )
+                )
+                .columns("dim1", "dim2")
+                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a"},
+            new Object[]{"2", ""},
+            new Object[]{"1", "a"},
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
   public void testConcatDoubleBarsDecompose()
   {
     testQuery(
@@ -13782,7 +13861,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           ),
                           "j0.",
                           equalsCondition(
-                              makeExpression("substring(\"dim2\", 0, 1)"),
+                              DruidExpression.ofExpression(
+                                  ColumnType.STRING,
+                                  args -> "substring(\"dim2\", 0, 1)",
+                                  ImmutableList.of()
+                              ),
                               DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                           ),
                           JoinType.INNER
@@ -17649,6 +17732,25 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         )
                         .build()
         )
+    ).expectedResults(
+        ImmutableList.of(
+            new Object[]{3L}
+        )
+    ).run();
+  }
+
+  @Test
+  public void testFilterWithManyReferencesToProjectedExpression()
+  {
+    // 30 references to a five-node expression bloat the filter by more than Calcite's default limit of 100 when it
+    // is pushed below the projection.
+    final String condition = IntStream.range(0, 30)
+                                      .mapToObj(i -> StringUtils.format("p LIKE '%%%d%%'", i))
+                                      .collect(Collectors.joining(" OR "));
+    testBuilder().sql(
+        "SELECT COUNT(*)\n"
+        + "FROM (SELECT LOWER(LOWER(LOWER(LOWER(dim1)))) AS p FROM druid.foo)\n"
+        + "WHERE " + condition
     ).expectedResults(
         ImmutableList.of(
             new Object[]{3L}

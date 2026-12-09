@@ -1,0 +1,125 @@
+# testUnionAllWithAggregateIsUnaffected case-crc:977d8ba2
+# quidem testcase reason: UNION_ALL_QUERY
+!set debug true
+!set defaultTimeout 300000
+!set maxScatterGatherBytes 9223372036854775807
+!set plannerStrategy DECOUPLED
+!set sqlCurrentTimestamp 2000-01-01T00:00:00Z
+!set sqlQueryId dummy
+!set sqlScanTimeOrder descending
+!set outputformat mysql
+!use druidtest:///
+SELECT dim1 FROM foo WHERE m1 = 1 UNION ALL SELECT dim1 FROM foo WHERE m1 > 5 GROUP BY dim1;
+LogicalUnion(all=[true])
+  LogicalProject(dim1=[$1])
+    LogicalFilter(condition=[=($5, 1.0E0)])
+      LogicalTableScan(table=[[druid, foo]])
+  LogicalAggregate(group=[{1}])
+    LogicalFilter(condition=[>($5, 5.0E0)])
+      LogicalTableScan(table=[[druid, foo]])
+
+!logicalPlan
+DruidUnion(all=[true])
+  DruidProject(dim1=[$1], druid=[logical])
+    DruidFilter(condition=[=($5, 1.0E0)])
+      DruidTableScan(table=[[druid, foo]], druid=[logical])
+  DruidAggregate(group=[{1}], druid=[logical])
+    DruidFilter(condition=[>($5, 5.0E0)])
+      DruidTableScan(table=[[druid, foo]], druid=[logical])
+
+!druidPlan
+{
+  "queryType" : "scan",
+  "dataSource" : {
+    "type" : "query",
+    "query" : {
+      "queryType" : "union",
+      "queries" : [ {
+        "queryType" : "scan",
+        "dataSource" : {
+          "type" : "table",
+          "name" : "foo"
+        },
+        "intervals" : {
+          "type" : "intervals",
+          "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+        },
+        "resultFormat" : "compactedList",
+        "filter" : {
+          "type" : "equals",
+          "column" : "m1",
+          "matchValueType" : "FLOAT",
+          "matchValue" : 1.0
+        },
+        "columns" : [ "dim1" ],
+        "context" : {
+          "debug" : "true",
+          "defaultTimeout" : "300000",
+          "maxScatterGatherBytes" : "9223372036854775807",
+          "plannerStrategy" : "DECOUPLED",
+          "sqlCurrentTimestamp" : "2000-01-01T00:00:00Z",
+          "sqlQueryId" : "dummy",
+          "sqlScanTimeOrder" : "descending",
+          "sqlStringifyArrays" : false
+        },
+        "columnTypes" : [ "STRING" ],
+        "granularity" : {
+          "type" : "all"
+        },
+        "legacy" : false
+      }, {
+        "queryType" : "groupBy",
+        "dataSource" : {
+          "type" : "table",
+          "name" : "foo"
+        },
+        "intervals" : {
+          "type" : "intervals",
+          "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+        },
+        "filter" : {
+          "type" : "range",
+          "column" : "m1",
+          "matchValueType" : "FLOAT",
+          "lower" : 5.0,
+          "lowerOpen" : true
+        },
+        "granularity" : {
+          "type" : "all"
+        },
+        "dimensions" : [ {
+          "type" : "default",
+          "dimension" : "dim1",
+          "outputName" : "d0",
+          "outputType" : "STRING"
+        } ],
+        "limitSpec" : {
+          "type" : "NoopLimitSpec"
+        },
+        "context" : {
+          "debug" : "true",
+          "defaultTimeout" : "300000",
+          "maxScatterGatherBytes" : "9223372036854775807",
+          "plannerStrategy" : "DECOUPLED",
+          "sqlCurrentTimestamp" : "2000-01-01T00:00:00Z",
+          "sqlQueryId" : "dummy",
+          "sqlScanTimeOrder" : "descending",
+          "sqlStringifyArrays" : false
+        }
+      } ],
+      "context" : null
+    }
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "resultFormat" : "compactedList",
+  "columns" : [ "dim1" ],
+  "columnTypes" : [ "STRING" ],
+  "granularity" : {
+    "type" : "all"
+  },
+  "legacy" : false
+}
+!nativePlan

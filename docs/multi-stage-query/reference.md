@@ -380,7 +380,7 @@ For more information about clustering, see [Clustering](concepts.md#clustering).
 
 <a name="context"></a>
 
-## Query context parameters {#context-parameters}
+## Query context parameters {/* #context-parameters */}
 
 The multi-stage query task engine supports the [SQL context parameters](../querying/sql-query-context.md), as well as its own context parameters described in this section. Use these parameters to tailor how Druid executes your query.
 

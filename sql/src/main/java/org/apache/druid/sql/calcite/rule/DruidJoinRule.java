@@ -23,9 +23,9 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Iterables;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Join;
@@ -56,6 +56,7 @@ import org.apache.druid.sql.calcite.rel.DruidJoinQueryRel;
 import org.apache.druid.sql.calcite.rel.DruidQueryRel;
 import org.apache.druid.sql.calcite.rel.DruidRel;
 import org.apache.druid.sql.calcite.rel.PartialDruidQuery;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -65,7 +66,8 @@ import java.util.Set;
 import java.util.Stack;
 import java.util.stream.Collectors;
 
-public class DruidJoinRule extends RelOptRule
+@Value.Enclosing
+public class DruidJoinRule extends RelRule<DruidJoinRule.Config>
 {
 
   private final boolean enableLeftScanDirect;
@@ -73,15 +75,18 @@ public class DruidJoinRule extends RelOptRule
 
   private DruidJoinRule(final PlannerContext plannerContext)
   {
-    super(
-        operand(
-            Join.class,
-            operand(DruidRel.class, any()),
-            operand(DruidRel.class, any())
-        )
+    this(
+        ImmutableDruidJoinRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
     );
-    this.enableLeftScanDirect = plannerContext.queryContext().getEnableJoinLeftScanDirect();
-    this.plannerContext = plannerContext;
+  }
+
+  protected DruidJoinRule(final Config config)
+  {
+    super(config);
+    this.enableLeftScanDirect = config.plannerContext().queryContext().getEnableJoinLeftScanDirect();
+    this.plannerContext = config.plannerContext();
   }
 
   public static DruidJoinRule instance(PlannerContext plannerContext)
@@ -699,6 +704,29 @@ public class DruidJoinRule extends RelOptRule
              ", right=" + right +
              ", kind=" + kind +
              '}';
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Join.class).inputs(
+          b1 -> b1.operand(DruidRel.class).anyInputs(),
+          b2 -> b2.operand(DruidRel.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidJoinRule toRule()
+    {
+      return new DruidJoinRule(this);
     }
   }
 }

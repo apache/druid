@@ -32,6 +32,7 @@ import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.CloneQueryMode;
 import org.apache.druid.query.ExecutionMode;
 import org.apache.druid.query.JoinAlgorithm;
+import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.ResultSerializationMode;
 import org.apache.druid.query.context.QueryContextParameter.Visibility;
@@ -705,6 +706,26 @@ public final class QueryContextParameters
   //
   // The descriptors below are read by the SQL planner: PlannerContext, PlannerConfig, the planner rules and the SQL
   // validator. Descriptors that apply only to SQL are documented in sql-query-context.md.
+  public static final QueryContextParameter<Boolean> USE_DRUID_ENGINE_FOR_SYSTEM_TABLES =
+      booleanParameter("useDruidEngineForSystemTables")
+          .defaultValue(false)
+          .description(
+              """
+              Runs queries on supported [system tables](../querying/sql-metadata-tables.md#native-query-execution)
+              on the query engine instead of the Broker's built-in SQL interpreter (Calcite `Bindable` execution),
+              when the resolved SQL engine is `native`. This parameter is experimental. System tables without this
+              support continue to use the SQL interpreter. Has no effect unless
+              `druid.query.enableDruidEngineForSystemTables` is set on all services.<br /><br />
+              During a rolling upgrade, leave this parameter disabled until all services have been upgraded. You can
+              set a cluster-wide default on Brokers with
+              `druid.query.default.context.useDruidEngineForSystemTables`.
+              """
+          )
+          .since("40.0.0")
+          .query(Query.SQL)
+          .engine(Engine.NATIVE)
+          .build();
+
   public static final QueryContextParameter<String> SQL_QUERY_ID =
       stringParameter("sqlQueryId")
           .since("0.14.0-incubating").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
@@ -712,8 +733,8 @@ public final class QueryContextParameters
               """
               SQL query ID.
               For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](../querying/query-context-reference.md).
-              Setting `queryId` for a SQL request has no effect.
-              All native queries underlying SQL use an auto-generated `queryId`.
+              If `queryId` is also set, all native queries underlying SQL use it as their `queryId`.
+              Otherwise, each native query uses an auto-generated `queryId`.
               """
           )
           .defaultDescription("auto-generated")
@@ -732,8 +753,8 @@ public final class QueryContextParameters
           .defaultValue(1000)
           .description(
               """
-              Calcite parameter which controls whether to merge two Project operators when inlining expressions causes complexity to increase.
-              Implemented as a workaround to exception `There are not enough rules to produce a node with desired properties: convention=DRUID, sort=[]` thrown after rejecting the merge of two projects.
+              Calcite parameter which controls whether to merge two Project operators, or push a Filter below a Project, when inlining expressions causes complexity to increase.
+              Implemented as a workaround to exception `There are not enough rules to produce a node with desired properties: convention=DRUID, sort=[]` thrown after rejecting such a merge or push.
               """
           )
           .build();
@@ -895,6 +916,20 @@ public final class QueryContextParameters
               """
           )
           .defaultDescription("none")
+          .statement(StatementType.SELECT)
+          .build();
+
+  public static final QueryContextParameter<Order> SQL_SCAN_TIME_ORDER =
+      enumParameter("sqlScanTimeOrder", Order.class, Order::fromString)
+          .since("40.0.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .defaultValue(Order.NONE)
+          .description(
+              """
+              When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order
+              to tables. The ordering is preserved by filters, limits, and `UNION ALL`; it is discarded by other
+              operations. Setting this parameter to `none` has the same effect as not setting it at all.
+              """
+          )
           .statement(StatementType.SELECT)
           .build();
 

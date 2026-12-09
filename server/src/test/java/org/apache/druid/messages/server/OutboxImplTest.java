@@ -21,6 +21,7 @@ package org.apache.druid.messages.server;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.messages.MessageBatch;
 import org.apache.druid.messages.client.MessageRelay;
 import org.hamcrest.MatcherAssert;
@@ -30,8 +31,14 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class OutboxImplTest
 {
@@ -235,6 +242,67 @@ public class OutboxImplTest
     outbox.stop();
     final ListenableFuture<MessageBatch<String>> futureBatch = outbox.getMessages(HOST, MessageRelay.INIT, 0);
     Assertions.assertTrue(futureBatch.isCancelled());
+  }
+
+  @Test
+  public void test_stop_racingSendMessageDoesNotLeakOrLoseWork() throws Exception
+  {
+    // N workers all call sendMessage from a CyclicBarrier at the same instant the main thread
+    // calls stop(). The fix is correct iff every returned future is resolved (cancelled is fine)
+    // after join, AND no orphan queue is left in the map under the caller's host after stop()
+    // returns — which on current master was reproducible as "the queue remains and its FutureBox
+    // is never closed, so the send future the caller holds stays pending". The assertion loop
+    // fires because sendMessage's computeIfAbsent runs with stopped == true in effect but the
+    // stop() iterator had already finished its single pass.
+    final int iterations = 200;
+    final int workers = 32;
+    final ExecutorService exec = Execs.multiThreaded(workers, "OutboxImplTest-stop-race-%d");
+    try {
+      for (int iter = 0; iter < iterations; iter++) {
+        final OutboxImpl<String> localOutbox = new OutboxImpl<>();
+        final CyclicBarrier barrier = new CyclicBarrier(workers + 1);
+        final List<ListenableFuture<?>> sendFutures =
+            Collections.synchronizedList(new ArrayList<>(workers));
+        final CountDownLatch done = new CountDownLatch(workers);
+        for (int i = 0; i < workers; i++) {
+          final String host = "host-" + i;
+          exec.submit(() -> {
+            try {
+              barrier.await();
+              sendFutures.add(localOutbox.sendMessage(host, "m"));
+            }
+            catch (Exception e) {
+              throw new RuntimeException(e);
+            }
+            finally {
+              done.countDown();
+            }
+          });
+        }
+        barrier.await();
+        localOutbox.stop();
+        Assertions.assertTrue(
+            done.await(10, TimeUnit.SECONDS),
+            "workers did not finish on iter " + iter
+        );
+        for (int i = 0; i < sendFutures.size(); i++) {
+          Assertions.assertTrue(
+              sendFutures.get(i).isDone(),
+              "sendFuture[" + i + "] left pending on iter " + iter
+          );
+        }
+        for (int i = 0; i < workers; i++) {
+          Assertions.assertEquals(
+              MessageRelay.INIT,
+              localOutbox.getOutboxEpoch("host-" + i),
+              "orphan queue remained for host-" + i + " on iter " + iter
+          );
+        }
+      }
+    }
+    finally {
+      exec.shutdownNow();
+    }
   }
 
   /**
