@@ -462,9 +462,8 @@ public class ChangeRequestHttpSyncer<T>
         executor.execute(command);
       }
       catch (RejectedExecutionException e) {
-        // The syncer's executor has already been terminated (shutdown race with stop()).
-        // The callback already no-ops via startStopLock.awaitStarted(...) when not started,
-        // so dropping it here is safe; just avoid Guava logging this at SEVERE.
+        // The executor is shut down, so this callback can never run. Drop it quietly
+        // rather than letting Guava log the rejection at SEVERE.
         log.debug("Not running sync callback for server[%s]; executor is shut down.", logIdentity);
       }
     };

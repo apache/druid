@@ -252,7 +252,9 @@ public class ScheduledExecutorsTest
       );
 
       Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
-      Thread.sleep(200);
+      // The task is not rescheduled, so termination means its log call has completed.
+      delegate.shutdown();
+      Assertions.assertTrue(delegate.awaitTermination(5, TimeUnit.SECONDS));
     }
     finally {
       delegate.shutdownNow();
@@ -293,7 +295,7 @@ public class ScheduledExecutorsTest
               currentMax = maxConcurrentCount.get();
             } while (concurrent > currentMax && !maxConcurrentCount.compareAndSet(currentMax, concurrent));
 
-            // Task takes 3x the period â€” would cause overlap if scheduling were broken
+            // Task takes 3x the period — would cause overlap if scheduling were broken
             Thread.sleep(period.getMillis() * 3);
 
             concurrentCount.decrementAndGet();
@@ -427,9 +429,9 @@ public class ScheduledExecutorsTest
       );
 
       Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
-      // Give the logging call a moment to land after the callable throws, without
-      // depending on DEBUG-level visibility (which varies by test logging config).
-      Thread.sleep(200);
+      // The task is not rescheduled, so termination means its log call has completed.
+      delegate.shutdown();
+      Assertions.assertTrue(delegate.awaitTermination(5, TimeUnit.SECONDS));
     }
     finally {
       delegate.shutdownNow();

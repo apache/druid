@@ -492,6 +492,10 @@ public class HttpServerInventoryViewTest
     Assertions.assertDoesNotThrow(() -> httpServerInventoryView.stop());
 
     Assertions.assertTrue(execHelper.syncExecutor.isShutdown());
+    Assertions.assertTrue(httpServerInventoryView.getInventory().isEmpty());
+    // A server discovered after shutdown began must not start a new holder.
+    druidNodeDiscovery.addNodeAndNotifyListeners("localhost3");
+    Assertions.assertTrue(httpServerInventoryView.getInventory().isEmpty());
   }
 
   private void createInventoryView(HttpServerInventoryViewConfig config)
