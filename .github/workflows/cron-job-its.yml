@@ -47,11 +47,22 @@ jobs:
         uses: actions/checkout@v7
 
       - name: setup java
+        id: java
         uses: actions/setup-java@v6
         with:
           java-version: '25'
           distribution: 'zulu'
           cache: maven
+          cache-read-only: true
+
+      - name: restore nearest .m2 cache
+        if: ${{ steps.java.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          # must equal setup-java's path string, which is part of the cache version
+          path: /home/runner/.m2/repository
+          key: ${{ steps.java.outputs.cache-primary-key }}
+          restore-keys: setup-java-${{ runner.os }}-
 
       - name: maven build # needed to rebuild in case of maven snapshot resolution fails
         run: ./mvnw clean install -P dist -P skip-static-checks,skip-tests -Dmaven.javadoc.skip=true -Dcyclonedx.skip=true -Dweb.console.skip=true

@@ -64,12 +64,23 @@ jobs:
     # JavaScript/TypeScript and Python are analyzed directly from source and do
     # not need a Java runtime or Maven build.
     - name: Set up Java
+      id: java
       if: ${{ matrix.language == 'java' }}
       uses: actions/setup-java@v6
       with:
         distribution: 'zulu'
         java-version: '25'
         cache: 'maven'
+        cache-read-only: true
+
+    - name: Restore nearest .m2 cache
+      if: ${{ matrix.language == 'java' && steps.java.outputs.cache-hit != 'true' }}
+      uses: actions/cache/restore@v6
+      with:
+        # must equal setup-java's path string, which is part of the cache version
+        path: /home/runner/.m2/repository
+        key: ${{ steps.java.outputs.cache-primary-key }}
+        restore-keys: setup-java-${{ runner.os }}-
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
