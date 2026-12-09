@@ -96,16 +96,6 @@ public abstract class CalciteTestBase
    * expression structure, this method is just to have a convenient way to fix a very large number of existing tests
    */
   @Deprecated
-  public static DruidExpression makeColumnExpression(final String column)
-  {
-    return DruidExpression.ofColumn(ColumnType.STRING, column);
-  }
-
-  /**
-   * @deprecated prefer to make {@link DruidExpression} directly to ensure expression tests accurately test the full
-   * expression structure, this method is just to have a convenient way to fix a very large number of existing tests
-   */
-  @Deprecated
   public static DruidExpression makeExpression(final String staticExpression)
   {
     return makeExpression(ColumnType.STRING, staticExpression);
