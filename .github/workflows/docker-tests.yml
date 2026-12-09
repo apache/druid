@@ -29,21 +29,12 @@ jobs:
       - name: Set Docker image env var
         run: echo "DRUID_DIST_IMAGE_NAME=apache/druid:docker-tests" >> $GITHUB_ENV
       - name: Setup Java
-        id: java
         uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: 25
           cache: 'maven'
           cache-read-only: true
-      - name: Restore nearest .m2 cache
-        if: ${{ steps.java.outputs.cache-hit != 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          # must equal setup-java's path string, which is part of the cache version
-          path: /home/runner/.m2/repository
-          key: ${{ steps.java.outputs.cache-primary-key }}
-          restore-keys: setup-java-${{ runner.os }}-
       - name: Build the Druid distribution for the Docker image
         # Build only what the Docker image needs: the binary distribution tarball.
         # Release-only work and static checks are skipped. Same flags as the builder stage in
