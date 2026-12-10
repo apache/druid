@@ -43,6 +43,10 @@ import java.util.Arrays;
  * <p>
  * Values here are deliberately tri-state: when a property is unset, the getter falls back to the default the calling
  * implementation passes in, since those defaults differ per implementation.
+ * <p>
+ * The compression format applies only to segment versions that accept external compression, per
+ * {@link org.apache.druid.segment.SegmentUtils#supportsExternalCompression}. Pushers write other segments, such
+ * as V10, uncompressed whatever is configured here.
  */
 public class DeepStorageSegmentConfig
 {
