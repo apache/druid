@@ -306,9 +306,17 @@ public class BrokerServerView implements TimelineServerView
 
   private void failRequestsWhenServerGone(String serverName, DirectDruidClient<?> client, long delayMillis)
   {
+    final String clientLabel = client + "@" + Integer.toHexString(System.identityHashCode(client));
     try {
       if (clients.containsKey(serverName)) {
         if (client.hasOpenRequests()) {
+          log.info(
+              "Server[%s] is back, but its removed client[%s] still has open requests."
+              + " Checking again after delayMs[%,d].",
+              serverName,
+              clientLabel,
+              delayMillis
+          );
           scheduleFailRequestsWhenServerGone(serverName, client, delayMillis);
         }
         return;
@@ -316,15 +324,16 @@ public class BrokerServerView implements TimelineServerView
       final int failed = client.failOpenRequests("server removed from the broker view");
       if (failed > 0) {
         log.warn(
-            "Failed open requests[%,d] to removed server[%s] after delayMs[%,d].",
+            "Failed open requests[%,d] of client[%s] to removed server[%s] after delayMs[%,d].",
             failed,
+            clientLabel,
             serverName,
             delayMillis
         );
       }
     }
     catch (Exception e) {
-      log.error(e, "Could not fail the open requests to removed server[%s].", serverName);
+      log.error(e, "Could not fail the open requests of client[%s] to removed server[%s].", clientLabel, serverName);
     }
   }
 
