@@ -22,8 +22,8 @@ package org.apache.druid.server.lookup.cache.loading;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.apache.druid.java.util.common.logger.Logger;
 
 import java.util.Map;
@@ -37,7 +37,7 @@ public class OnHeapLoadingCache<K, V> implements LoadingCache<K, V>
 {
   private static final Logger log = new Logger(OnHeapLoadingCache.class);
   private static final int DEFAULT_INITIAL_CAPACITY = 16;
-  //See com.google.common.cache.CacheBuilder#DEFAULT_CONCURRENCY_LEVEL
+  // Retained for backward-compatible JSON configuration deserialization
   private static final int DEFAULT_CONCURRENCY_LEVEL = 4;
 
   private final Cache<K, V> cache;
@@ -82,10 +82,9 @@ public class OnHeapLoadingCache<K, V> implements LoadingCache<K, V>
     this.maximumSize = maximumSize;
     this.expireAfterAccess = expireAfterAccess;
     this.expireAfterWrite = expireAfterWrite;
-    CacheBuilder builder = CacheBuilder.newBuilder()
-                                       .concurrencyLevel(this.concurrencyLevel)
-                                       .initialCapacity(this.initialCapacity)
-                                       .recordStats();
+    Caffeine<Object, Object> builder = Caffeine.newBuilder()
+                                               .initialCapacity(this.initialCapacity)
+                                               .recordStats();
     if (this.expireAfterAccess != null) {
       builder.expireAfterAccess(expireAfterAccess, TimeUnit.MILLISECONDS);
     }
@@ -97,9 +96,8 @@ public class OnHeapLoadingCache<K, V> implements LoadingCache<K, V>
     }
 
     this.cache = builder.build();
-
     if (isClosed.getAndSet(false)) {
-      log.info("Guava Based OnHeapCache started with spec [%s]", cache.toString());
+      log.info("Caffeine Based OnHeapCache started with spec [%s]", cache.toString());
     }
   }
 
@@ -126,7 +124,33 @@ public class OnHeapLoadingCache<K, V> implements LoadingCache<K, V>
   @Override
   public V get(K key, Callable<? extends V> valueLoader) throws ExecutionException
   {
-    return cache.get(key, valueLoader);
+    try {
+      return cache.get(
+          key,
+          k -> {
+            try {
+              return valueLoader.call();
+            }
+            catch (RuntimeException | Error e) {
+              throw e;
+            }
+            catch (Exception e) {
+              throw new WrappedCallableException(e);
+            }
+          }
+      );
+    }
+    catch (WrappedCallableException e) {
+      throw new ExecutionException(e.getCause());
+    }
+  }
+
+  private static final class WrappedCallableException extends RuntimeException
+  {
+    private WrappedCallableException(Throwable cause)
+    {
+      super(cause);
+    }
   }
 
   @Override

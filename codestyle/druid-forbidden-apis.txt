@@ -10,6 +10,7 @@ com.google.common.base.Throwables#propagateIfInstanceOf(java.lang.Throwable,java
 com.google.common.base.Throwables#propagateIfPossible(java.lang.Throwable) @ Use Throwables#throwIfUnchecked instead; preserve null handling with an explicit null check
 com.google.common.base.Throwables#propagateIfPossible(java.lang.Throwable,java.lang.Class) @ Use Throwables#throwIfInstanceOf followed by Throwables#throwIfUnchecked instead; preserve null handling with an explicit null check
 com.google.common.base.Throwables#propagateIfPossible(java.lang.Throwable,java.lang.Class,java.lang.Class) @ Use Throwables#throwIfInstanceOf for each declared exception type followed by Throwables#throwIfUnchecked instead; preserve null handling with an explicit null check
+com.google.common.cache.** @ Use com.github.benmanes.caffeine.cache instead
 com.google.common.collect.Iterators#emptyIterator() @ Use java.util.Collections#emptyIterator()
 com.google.common.collect.Iterators#mergeSorted(java.lang.Iterable,java.util.Comparator) @ Use org.apache.druid.java.util.common.collect.Utils#mergeSorted()
 com.google.common.collect.Lists#newArrayList() @ Create java.util.ArrayList directly
