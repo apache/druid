@@ -1273,7 +1273,8 @@ public class OverlordResourceTest
         ImmutableMap.of(
             "error",
             StringUtils.format(
-                "Task runner type[%s] does not support worker handoff",
+                "Task runner type[%s] does not support worker handoff. "
+                + "This API requires a worker-based task runner, such as 'httpRemote' or 'k8sAndWorker'.",
                 taskRunner.getClass().getName()
             )
         ),

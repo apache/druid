@@ -737,6 +737,7 @@ public class OverlordResource
    * Queue early handoff for streaming tasks running on one Middle Manager.
    * {@code host} is the worker identity registered with the Overlord ({@code hostname:port}),
    * the same value used by {@link #enableWorker} and {@link #disableWorker}.
+   * This API requires a worker-based task runner, such as {@code httpRemote} or {@code k8sAndWorker}.
    * This is a best-effort API; 202 means notices were queued, not that handoff finished.
    * {@link WorkerHandoffResponse#skipped()} lists seekable-stream tasks that were not queued.
    */
@@ -756,7 +757,8 @@ public class OverlordResource
                            .entity(ImmutableMap.of(
                                "error",
                                StringUtils.format(
-                                   "Task runner type[%s] does not support worker handoff",
+                                   "Task runner type[%s] does not support worker handoff. "
+                                   + "This API requires a worker-based task runner, such as 'httpRemote' or 'k8sAndWorker'.",
                                    taskRunner.getClass().getName()
                                )
                            ))
