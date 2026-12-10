@@ -267,14 +267,17 @@ public final class IndexedUtf8RegexMatchIndexes<TDictionary extends Indexed<Byte
     return false;
   }
 
+  /**
+   * True if {@code needleLowerUtf8} matches the value's bytes starting at {@code start}, ignoring case as
+   * {@link #containsIgnoreCase} does, without reading at or past {@code end}.
+   */
   private static boolean matchesIgnoreCaseAt(ByteBuffer value, int start, int end, byte[] needleLowerUtf8)
   {
-    // Under UNICODE_CASE, a LITERAL pattern matches one value character per needle character, and an ASCII character
-    // matches only its ASCII case variants and the non-ASCII characters in nonAsciiCaseVariantLength (those whose
-    // upper or lower case is an ASCII letter). Matching raw bytes is safe: ASCII bytes never occur inside a multi-byte
-    // character, and each of those non-ASCII characters is matched whole, from its first byte.
-    // IndexedUtf8RegexMatchIndexesTest checks this in testContainsIgnoreCaseEveryAsciiPair,
-    // testNonAsciiCharactersThatCaseMapToAscii, and testContainsIgnoreCaseExhaustive.
+    // Java's case-insensitive matching compares one character at a time. An ASCII needle character matches its
+    // upper and lower case, plus the few non-ASCII characters in nonAsciiCaseVariantLength.
+    // Comparing bytes is safe because, in UTF-8, an ASCII byte is always a whole character.
+    // Tested by testContainsIgnoreCaseEveryAsciiPair, testNonAsciiCharactersThatCaseMapToAscii and
+    // testContainsIgnoreCaseExhaustive.
     int index = start;
     for (byte needleByte : needleLowerUtf8) {
       if (index >= end) {
