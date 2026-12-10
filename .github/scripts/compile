@@ -24,3 +24,5 @@ OPTS+=" -P skip-static-checks -Dweb.console.skip=true -Dtest=StringUtilsTest -Ds
 
 # Plugins that no lifecycle phase loads, such as rewrite, are resolved here so that the saved cache holds them.
 ./mvnw -B $OPTS dependency:resolve-plugins
+
+./mvnw -B com.github.eirslett:frontend-maven-plugin:install-node-and-npm@install-node-and-npm -pl web-console/
