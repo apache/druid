@@ -21,6 +21,8 @@ package org.apache.druid.indexing.common.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseConfig;
+import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -41,5 +43,37 @@ class TaskConfigTest
     final TaskConfig config =
         jsonMapper.readValue("{\"virtualStoragePartialDownloadsEnabled\": false}", TaskConfig.class);
     Assertions.assertFalse(config.isVirtualStoragePartialDownloadsEnabled());
+  }
+
+  @Test
+  void testSwappedIndexReleaseDefaults() throws Exception
+  {
+    final TaskConfig config = jsonMapper.readValue("{}", TaskConfig.class);
+    Assertions.assertEquals(SwappedIndexReleaseConfig.DEFAULT, config.getSwappedIndexRelease());
+    Assertions.assertTrue(config.getSwappedIndexRelease().isEnabled());
+    Assertions.assertEquals(Period.minutes(5), config.getSwappedIndexRelease().getTimeout());
+    Assertions.assertEquals(
+        SwappedIndexReleaseConfig.TimeoutAction.ALERT,
+        config.getSwappedIndexRelease().getOnTimeout()
+    );
+  }
+
+  @Test
+  void testSwappedIndexReleaseFromJson() throws Exception
+  {
+    final TaskConfig config = jsonMapper.readValue(
+        "{\"swappedIndexRelease\": {\"enabled\": false, \"timeout\": \"PT1M\", \"onTimeout\": \"FAIL\","
+        + " \"pollPeriod\": \"PT0.5S\"}}",
+        TaskConfig.class
+    );
+    Assertions.assertEquals(
+        new SwappedIndexReleaseConfig(
+            false,
+            Period.minutes(1),
+            SwappedIndexReleaseConfig.TimeoutAction.FAIL,
+            Period.millis(500)
+        ),
+        config.getSwappedIndexRelease()
+    );
   }
 }
