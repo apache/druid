@@ -22,6 +22,7 @@ package org.apache.druid.query.scan;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Iterators;
 import com.google.common.collect.Lists;
+import com.google.common.math.LongMath;
 import com.google.inject.Inject;
 import org.apache.druid.collections.StableLimitingSorter;
 import org.apache.druid.error.DruidException;
@@ -94,7 +95,10 @@ public class ScanQueryRunnerFactory implements QueryRunnerFactory<ScanResultValu
 
       // Note: this variable is effective only when queryContext has a timeout.
       // See the comment of ResponseContext.Key.TIMEOUT_AT.
-      final long timeoutAt = System.currentTimeMillis() + queryPlus.getQuery().context().getTimeout();
+      final long timeoutAt = LongMath.saturatedAdd(
+          System.currentTimeMillis(),
+          query.context().getTimeout()
+      );
       responseContext.putTimeoutTime(timeoutAt);
 
       if (query.getTimeOrder().equals(Order.NONE)) {

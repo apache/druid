@@ -25,10 +25,10 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.UOE;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
+import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryPlus;
@@ -349,7 +349,7 @@ public class ScanQueryRunnerFactoryTest
     public void testMergeRunnersGuardrailsExceeded()
     {
       final QueryRunner<ScanResultValue> runner = FACTORY.mergeRunners(
-          Execs.directExecutor(),
+          DirectQueryProcessingPool.INSTANCE,
           IntStream.range(0, CONFIG.getMaxSegmentPartitionsOrderedInMemory() + 1)
                    .mapToObj(i -> (QueryRunner<ScanResultValue>) (queryPlus, responseContext) -> Sequences.empty())
                    .collect(Collectors.toList())
@@ -667,7 +667,7 @@ public class ScanQueryRunnerFactoryTest
                 .limit(limit)
                 .build();
 
-      return FACTORY.mergeRunners(Execs.directExecutor(), runners)
+      return FACTORY.mergeRunners(DirectQueryProcessingPool.INSTANCE, runners)
                     .run(QueryPlus.wrap(query), ResponseContext.createEmpty())
                     .toList()
                     .stream()

@@ -35,10 +35,12 @@ import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.offheap.OffheapBufferGenerator;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.PerSegmentOptimizingQueryRunner;
 import org.apache.druid.query.PerSegmentQueryOptimizationContext;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
@@ -356,9 +358,10 @@ public class TimeCompareBenchmark
       );
     }
 
+    final QueryProcessingPool topNPool = new ForwardingQueryProcessingPool(executorService);
     topNRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(topNFactory.mergeRunners(executorService, singleSegmentRunners)),
+            toolChest.mergeResults(topNFactory.mergeRunners(topNPool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -382,9 +385,10 @@ public class TimeCompareBenchmark
       );
     }
 
+    final QueryProcessingPool timeseriesPool = new ForwardingQueryProcessingPool(executorService);
     timeseriesRunner = toolChestT.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChestT.mergeResults(timeseriesFactory.mergeRunners(executorService, singleSegmentRunnersT)),
+            toolChestT.mergeResults(timeseriesFactory.mergeRunners(timeseriesPool, singleSegmentRunnersT)),
             toolChestT
         )
     );
