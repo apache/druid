@@ -62,14 +62,16 @@ class TaskConfigTest
   void testSwappedIndexReleaseFromJson() throws Exception
   {
     final TaskConfig config = jsonMapper.readValue(
-        "{\"swappedIndexRelease\": {\"enabled\": false, \"timeout\": \"PT1M\", \"onTimeout\": \"FAIL\"}}",
+        "{\"swappedIndexRelease\": {\"enabled\": false, \"timeout\": \"PT1M\", \"onTimeout\": \"FAIL\","
+        + " \"pollPeriod\": \"PT0.5S\"}}",
         TaskConfig.class
     );
     Assertions.assertEquals(
         new SwappedIndexReleaseConfig(
             false,
             Period.minutes(1),
-            SwappedIndexReleaseConfig.TimeoutAction.FAIL
+            SwappedIndexReleaseConfig.TimeoutAction.FAIL,
+            Period.millis(500)
         ),
         config.getSwappedIndexRelease()
     );
