@@ -121,7 +121,8 @@ public class StreamAppenderatorTester implements AutoCloseable
       final boolean releaseLocksOnHandoff,
       final TaskIntervalUnlocker taskIntervalUnlocker,
       final SegmentGenerationMetrics segmentGenerationMetrics,
-      final Runnable beforePersist
+      final Runnable beforePersist,
+      final int numPersistThreads
   )
   {
     objectMapper = new DefaultObjectMapper();
@@ -157,7 +158,14 @@ public class StreamAppenderatorTester implements AutoCloseable
         IndexMerger.UNLIMITED_MAX_COLUMNS_TO_MERGE,
         basePersistDirectory,
         releaseLocksOnHandoff
-    );
+    )
+    {
+      @Override
+      public int getNumPersistThreads()
+      {
+        return numPersistThreads;
+      }
+    };
 
     metrics = segmentGenerationMetrics == null ? new SegmentGenerationMetrics() : segmentGenerationMetrics;
     queryExecutor = Execs.singleThreaded("queryExecutor(%d)");
@@ -358,6 +366,7 @@ public class StreamAppenderatorTester implements AutoCloseable
     private TaskIntervalUnlocker taskIntervalUnlocker = interval -> {};
     private SegmentGenerationMetrics segmentGenerationMetrics;
     private Runnable beforePersist = () -> {};
+    private int numPersistThreads = AppenderatorConfig.DEFAULT_NUM_PERSIST_THREADS;
 
     public Builder maxRowsInMemory(final int maxRowsInMemory)
     {
@@ -441,6 +450,12 @@ public class StreamAppenderatorTester implements AutoCloseable
       return this;
     }
 
+    public Builder numPersistThreads(final int numPersistThreads)
+    {
+      this.numPersistThreads = numPersistThreads;
+      return this;
+    }
+
     public StreamAppenderatorTester build()
     {
       return new StreamAppenderatorTester(
@@ -458,7 +473,8 @@ public class StreamAppenderatorTester implements AutoCloseable
           releaseLocksOnHandoff,
           taskIntervalUnlocker,
           segmentGenerationMetrics,
-          beforePersist
+          beforePersist,
+          numPersistThreads
       );
     }
 
@@ -482,7 +498,8 @@ public class StreamAppenderatorTester implements AutoCloseable
           releaseLocksOnHandoff,
           taskIntervalUnlocker,
           segmentGenerationMetrics,
-          beforePersist
+          beforePersist,
+          numPersistThreads
       );
     }
   }

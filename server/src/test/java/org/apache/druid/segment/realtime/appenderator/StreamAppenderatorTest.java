@@ -563,6 +563,46 @@ public class StreamAppenderatorTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testSwappedIndexReleaseGateBudgetGrowsWithNumPersistThreads() throws Exception
+  {
+    try (
+        final StreamAppenderatorTester tester =
+            new StreamAppenderatorTester.Builder().maxRowsInMemory(100)
+                                                  .numPersistThreads(2)
+                                                  .basePersistDirectory(temporaryFolder.newFolder())
+                                                  .build()) {
+      final StreamAppenderator appenderator = (StreamAppenderator) tester.getAppenderator();
+      final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+      appenderator.startJob();
+
+      // With maxPendingPersists of 0, the budget has room for one persist held by queries per persist thread.
+      appenderator.add(IDENTIFIERS.get(0), ir("2000", "foo", 1), Suppliers.ofInstance(Committers.nil()));
+      final Sequence<Result<TimeseriesResultValue>> holdingFirst =
+          QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
+      appenderator.persistAll(null).get();
+      Assertions.assertTrue(gate.isWithinLimit());
+
+      appenderator.add(IDENTIFIERS.get(1), ir("2000", "bar", 1), Suppliers.ofInstance(Committers.nil()));
+      final Sequence<Result<TimeseriesResultValue>> holdingSecond =
+          QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
+      appenderator.persistAll(null).get();
+      Assertions.assertTrue(gate.isWithinLimit());
+
+      appenderator.add(IDENTIFIERS.get(1), ir("2000", "baz", 1), Suppliers.ofInstance(Committers.nil()));
+      final Sequence<Result<TimeseriesResultValue>> holdingThird =
+          QueryPlus.wrap(countQuery()).run(appenderator, ResponseContext.createEmpty());
+      appenderator.persistAll(null).get();
+      Assertions.assertFalse(gate.isWithinLimit());
+
+      Assertions.assertEquals(countResult(1L), holdingFirst.toList());
+      Assertions.assertTrue(gate.isWithinLimit());
+      Assertions.assertEquals(countResult(2L), holdingSecond.toList());
+      Assertions.assertEquals(countResult(3L), holdingThird.toList());
+      appenderator.close();
+    }
+  }
+
+  @Test
   @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
   public void testGateStaysOpenWhileOnePersistCoversManySinks() throws Exception
   {
