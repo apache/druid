@@ -71,6 +71,14 @@ public class SwappedIndexReleaseConfig
         new Period(QueryContextParameters.DEFAULT_TIMEOUT.getLiteralDefault().longValue())
     );
     this.timeoutNanos = toNanos(this.timeout);
+    if (this.timeoutNanos <= 0) {
+      throw DruidException.forPersona(DruidException.Persona.OPERATOR)
+                          .ofCategory(DruidException.Category.INVALID_INPUT)
+                          .build(
+                              "druid.indexer.task.swappedIndexRelease.timeout[%s] must be positive",
+                              this.timeout
+                          );
+    }
     this.onTimeout = Configs.valueOrDefault(onTimeout, TimeoutAction.ALERT);
     this.pollPeriod = Configs.valueOrDefault(pollPeriod, Period.millis(100));
     this.pollNanos = toNanos(this.pollPeriod);

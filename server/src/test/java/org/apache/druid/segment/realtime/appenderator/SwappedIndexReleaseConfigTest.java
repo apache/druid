@@ -19,6 +19,7 @@
 
 package org.apache.druid.segment.realtime.appenderator;
 
+import com.google.common.collect.ImmutableList;
 import nl.jqno.equalsverifier.EqualsVerifier;
 import org.apache.druid.error.DruidException;
 import org.joda.time.Period;
@@ -67,6 +68,18 @@ public class SwappedIndexReleaseConfigTest
         () -> new SwappedIndexReleaseConfig(null, null, null, Period.ZERO)
     );
     Assertions.assertTrue(e.getMessage().contains("must be positive"), e.getMessage());
+  }
+
+  @Test
+  public void testNonPositiveTimeoutIsRejected()
+  {
+    for (final Period timeout : ImmutableList.of(Period.ZERO, Period.seconds(-1))) {
+      final DruidException e = Assertions.assertThrows(
+          DruidException.class,
+          () -> new SwappedIndexReleaseConfig(null, timeout, null, null)
+      );
+      Assertions.assertTrue(e.getMessage().contains("must be positive"), e.getMessage());
+    }
   }
 
   @Test
