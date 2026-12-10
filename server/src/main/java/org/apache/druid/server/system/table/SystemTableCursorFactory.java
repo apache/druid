@@ -103,9 +103,11 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   public CursorHolder makeCursorHolder(final CursorBuildSpec spec)
   {
     final List<Filter> pushdownFilters = getPushdownFilters(spec);
-    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(rowSignature,
-                                                                             spec.getPhysicalColumns(),
-                                                                             authorizationColumns);
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(
+        rowSignature,
+        spec.getPhysicalColumns(),
+        authorizationColumns
+    );
     final Closer closer = Closer.create();
     // Each kind of cursor asks the provider for its own row groups, only once the cursor is made.
     return new CursorHolder()

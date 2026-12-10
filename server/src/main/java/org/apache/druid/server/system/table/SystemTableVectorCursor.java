@@ -91,7 +91,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
         columns,
         spec.getQueryContext().getVectorSize()
     );
-    this.selectorFactory = new BatchVectorColumnSelectorFactory(offset, signature, spec.getVirtualColumns());
+    this.selectorFactory = new BatchVectorColumnSelectorFactory(offset, columns, spec.getVirtualColumns());
   }
 
   /**
@@ -310,7 +310,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
               maxVectorSize
           );
         }
-        removeRowsCallerMayNotRead(rowGroup);
+        removeUnauthorizedRows(rowGroup);
         // A batch without rows ends the cursor, so row groups whose rows were all removed are skipped.
         if (rowGroup.size() > 0) {
           batch = rowGroup;
@@ -322,7 +322,11 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
       close();
     }
 
-    private void removeRowsCallerMayNotRead(final SystemTableRowGroup rowGroup)
+    /**
+     * Removes the rows the caller isn't authorized to read, by moving the remaining rows to the front of the group.
+     * Only the authorization columns are read to decide, and only the filled columns are moved.
+     */
+    private void removeUnauthorizedRows(final SystemTableRowGroup rowGroup)
     {
       if (rowPredicate == null) {
         return;
@@ -385,10 +389,11 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
      * System table rows have no column holders.
      * Virtual columns read their inputs through this factory instead.
      */
-    private static final ColumnSelector NO_COLUMN_HOLDERS = column -> null;
+    private static final ColumnSelector NO_COLUMN_HOLDERS = _ -> null;
 
     private final BatchOffset offset;
     private final RowSignature signature;
+    private final SystemTableColumnSelection columns;
     private final VirtualColumns virtualColumns;
     private final Map<DimensionSpec, SingleValueDimensionVectorSelector> dimensionSelectors = new HashMap<>();
     private final Map<String, VectorValueSelector> valueSelectors = new HashMap<>();
@@ -396,12 +401,13 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
 
     BatchVectorColumnSelectorFactory(
         final BatchOffset offset,
-        final RowSignature signature,
+        final SystemTableColumnSelection columns,
         final VirtualColumns virtualColumns
     )
     {
       this.offset = offset;
-      this.signature = signature;
+      this.signature = columns.getRowSignature();
+      this.columns = columns;
       this.virtualColumns = virtualColumns;
     }
 
@@ -419,7 +425,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
         if (virtualColumns.exists(dimensionSpec.getDimension())) {
           selector = virtualColumns.makeSingleValueDimensionVectorSelector(dimensionSpec, this, NO_COLUMN_HOLDERS, offset);
         } else {
-          final int column = signature.indexOf(dimensionSpec.getDimension());
+          final int column = readColumn(dimensionSpec.getDimension());
           if (column < 0) {
             selector = NilVectorSelector.create(offset);
           } else if (!isString(column)) {
@@ -450,7 +456,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
         if (virtualColumns.exists(column)) {
           selector = virtualColumns.makeVectorValueSelector(column, this, NO_COLUMN_HOLDERS, offset);
         } else {
-          final int columnNumber = signature.indexOf(column);
+          final int columnNumber = readColumn(column);
           if (columnNumber < 0) {
             selector = NilVectorSelector.create(offset);
           } else if (isString(columnNumber)) {
@@ -472,7 +478,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
         if (virtualColumns.exists(column)) {
           selector = virtualColumns.makeVectorObjectSelector(column, this, NO_COLUMN_HOLDERS, offset);
         } else {
-          final int columnNumber = signature.indexOf(column);
+          final int columnNumber = readColumn(column);
           if (columnNumber < 0) {
             selector = NilVectorSelector.create(offset);
           } else if (!isString(columnNumber)) {
@@ -491,6 +497,17 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     public ColumnCapabilities getColumnCapabilities(final String column)
     {
       return virtualColumns.getColumnCapabilitiesWithFallback(new CapabilitiesInspector(signature), column);
+    }
+
+    /**
+     * Returns the position of a column the provider fills, or -1 for any other column, which reads as null.
+     * Only the filled columns stay aligned with the rows that are kept when unauthorized rows are removed, so a column
+     * the provider happens to fill without being asked must not be read.
+     */
+    private int readColumn(final String column)
+    {
+      final int position = signature.indexOf(column);
+      return position >= 0 && columns.isRead(position) ? position : -1;
     }
 
     private boolean isString(final int column)
@@ -567,17 +584,8 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     }
   }
 
-  private static class BatchObjectVectorSelector implements VectorObjectSelector
+  private record BatchObjectVectorSelector(BatchOffset offset, int column) implements VectorObjectSelector
   {
-    private final BatchOffset offset;
-    private final int column;
-
-    BatchObjectVectorSelector(final BatchOffset offset, final int column)
-    {
-      this.offset = offset;
-      this.column = column;
-    }
-
     @Override
     public Object[] getObjectVector()
     {
@@ -675,15 +683,8 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     }
   }
 
-  private static class CapabilitiesInspector implements ColumnInspector
+  private record CapabilitiesInspector(RowSignature signature) implements ColumnInspector
   {
-    private final RowSignature signature;
-
-    CapabilitiesInspector(final RowSignature signature)
-    {
-      this.signature = signature;
-    }
-
     @Nullable
     @Override
     public ColumnCapabilities getColumnCapabilities(final String column)

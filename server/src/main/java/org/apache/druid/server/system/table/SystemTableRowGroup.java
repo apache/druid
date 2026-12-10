@@ -37,7 +37,9 @@ import java.util.stream.IntStream;
  * A {@link SystemTableDataProvider} returns a table's rows as row groups, which vectorized queries read directly.
  *
  * <p>A {@code LONG} column is a {@code long[]} with a {@code boolean[]} of null flags,
- * and a {@code STRING} column is an {@code Object[]} of {@link String}s.
+ * a {@code STRING} column is an {@code Object[]} of {@link String}s,
+ * and a column of any other type is an {@code Object[]} of values as a row of the table holds them.
+ * Only {@code LONG} and {@code STRING} columns can be read by vectorized queries.
  * A provider may refill the same row group for each group of a pass over the rows, so whoever fills a row must set
  * every column it fills, nulls included.
  * Columns that nobody fills read as null.</p>
@@ -56,6 +58,10 @@ public final class SystemTableRowGroup
   private final boolean[][] nullColumns;
 
   private final Object[][] objectColumns;
+  /**
+   * Whether each column is a {@code STRING} column, whose values must be strings.
+   */
+  private final boolean[] stringColumns;
   private int size;
 
   /**
@@ -70,8 +76,11 @@ public final class SystemTableRowGroup
     this.longColumns = new long[signature.size()][];
     this.nullColumns = new boolean[signature.size()][];
     this.objectColumns = new Object[signature.size()][];
+    this.stringColumns = new boolean[signature.size()];
     for (int column = 0; column < signature.size(); column++) {
-      if (ColumnType.LONG.equals(signature.getColumnType(column).orElse(null))) {
+      final ColumnType type = signature.getColumnType(column).orElse(null);
+      stringColumns[column] = ColumnType.STRING.equals(type);
+      if (ColumnType.LONG.equals(type)) {
         longColumns[column] = new long[capacity];
         nullColumns[column] = new boolean[capacity];
         Arrays.fill(nullColumns[column], true);
@@ -242,7 +251,21 @@ public final class SystemTableRowGroup
   }
 
   /**
-   * Sets a value of a column of either type to null.
+   * Sets a value of a column that is neither {@code LONG} nor {@code STRING}, as a row of the table holds it.
+   */
+  public void setObject(final int column, final int row, @Nullable final Object value)
+  {
+    if (objectColumns[column] == null || stringColumns[column]) {
+      throw DruidException.defensive(
+          "Column[%d] is a LONG or STRING column, so its values can't be set as objects",
+          column
+      );
+    }
+    objectColumns[column][row] = value;
+  }
+
+  /**
+   * Sets a value of a column of any type to null.
    */
   public void setNull(final int column, final int row)
   {
@@ -255,7 +278,8 @@ public final class SystemTableRowGroup
   }
 
   /**
-   * Returns a value as a row of the table holds it: a {@link Long}, a {@link String} or null.
+   * Returns a value as a row of the table holds it: a {@link Long} for a {@code LONG} column, a {@link String} for a
+   * {@code STRING} column, the value as it was set for a column of another type, or null.
    */
   @Nullable
   public Object get(final int column, final int row)
@@ -315,11 +339,13 @@ public final class SystemTableRowGroup
           throw invalidValue(signature, column, value);
         }
         setLong(column, row, ((Number) value).longValue());
-      } else {
+      } else if (stringColumns[column]) {
         if (!(value instanceof String)) {
           throw invalidValue(signature, column, value);
         }
         setString(column, row, (String) value);
+      } else {
+        setObject(column, row, value);
       }
     }
   }

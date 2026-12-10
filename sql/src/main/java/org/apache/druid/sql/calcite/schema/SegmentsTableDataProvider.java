@@ -62,38 +62,20 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   private static final long IS_ACTIVE_TRUE = 1L;
   private static final long IS_PUBLISHED_FALSE = 0L;
   private static final long IS_PUBLISHED_TRUE = 1L;
+  private static final long IS_AVAILABLE_FALSE = 0L;
   private static final long IS_AVAILABLE_TRUE = 1L;
   private static final long IS_OVERSHADOWED_FALSE = 0L;
   private static final long IS_OVERSHADOWED_TRUE = 1L;
 
   private static final int COLUMN_COUNT = SegmentsTableDescriptor.ROW_SIGNATURE.size();
-  private static final int COL_IDX_SEGMENT_ID = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("segment_id");
-  private static final int COL_IDX_DATASOURCE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("datasource");
-  private static final int COL_IDX_START = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("start");
-  private static final int COL_IDX_END = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("end");
-  private static final int COL_IDX_SIZE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("size");
-  private static final int COL_IDX_VERSION = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("version");
-  private static final int COL_IDX_PARTITION_NUM = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("partition_num");
-  private static final int COL_IDX_NUM_REPLICAS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("num_replicas");
-  private static final int COL_IDX_NUM_ROWS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("num_rows");
-  private static final int COL_IDX_IS_ACTIVE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_active");
-  private static final int COL_IDX_IS_PUBLISHED = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_published");
-  private static final int COL_IDX_IS_AVAILABLE = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_available");
-  private static final int COL_IDX_IS_REALTIME = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_realtime");
-  private static final int COL_IDX_IS_OVERSHADOWED = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("is_overshadowed");
-  private static final int COL_IDX_SHARD_SPEC = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("shard_spec");
-  private static final int COL_IDX_DIMENSIONS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("dimensions");
-  private static final int COL_IDX_METRICS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("metrics");
-  private static final int COL_IDX_PROJECTIONS = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("projections");
-  private static final int COL_IDX_LAST_COMPACTION_STATE =
-      SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("last_compaction_state");
-  private static final int COL_IDX_REPLICATION_FACTOR =
-      SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("replication_factor");
-  private static final int COL_IDX_BINARY_VERSION = SegmentsTableDescriptor.ROW_SIGNATURE.indexOf("binary_version");
-
   private static final int[] PROJECT_ALL = IntStream.range(0, COLUMN_COUNT).toArray();
-  private static final Set<String> JSON_COLUMN_NAMES =
-      Set.of("shard_spec", "dimensions", "metrics", "projections", "last_compaction_state");
+  private static final Set<String> JSON_COLUMN_NAMES = Set.of(
+      SegmentsTableDescriptor.COL_SHARD_SPEC.name,
+      SegmentsTableDescriptor.COL_DIMENSIONS.name,
+      SegmentsTableDescriptor.COL_METRICS.name,
+      SegmentsTableDescriptor.COL_PROJECTIONS.name,
+      SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.name
+  );
   /**
    * Whether each column is declared as a string, so its raw value is converted to a string when read.
    */
@@ -114,11 +96,24 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   /**
    * Columns read from the Broker's segment metadata cache for published segments.
    */
-  private static final Set<String> AVAILABILITY_COLUMNS = Set.of("num_replicas",
-                                                                 "is_available",
-                                                                 "num_rows",
-                                                                 "is_realtime",
-                                                                 "is_active");
+  private static final Set<String> AVAILABILITY_COLUMNS = Set.of(
+      SegmentsTableDescriptor.COL_NUM_REPLICAS.name,
+      SegmentsTableDescriptor.COL_IS_AVAILABLE.name,
+      SegmentsTableDescriptor.COL_NUM_ROWS.name,
+      SegmentsTableDescriptor.COL_IS_REALTIME.name,
+      SegmentsTableDescriptor.COL_IS_ACTIVE.name
+  );
+
+  /**
+   * Columns whose filters select the segments to read.
+   */
+  private static final Set<String> PUSHDOWN_COLUMNS = Set.of(
+      SegmentsTableDescriptor.COL_DATASOURCE.name,
+      SegmentsTableDescriptor.COL_SEGMENT_ID.name,
+      SegmentsTableDescriptor.COL_START.name,
+      SegmentsTableDescriptor.COL_END.name,
+      SegmentsTableDescriptor.COL_VERSION.name
+  );
 
   private final Provider<BrokerSegmentMetadataCache> segmentMetadataCacheProvider;
   private final MetadataSegmentView metadataView;
@@ -139,7 +134,7 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   @Override
   public Set<String> getPushdownColumns()
   {
-    return Set.of("datasource", "segment_id", "start", "end", "version");
+    return PUSHDOWN_COLUMNS;
   }
 
   /**
@@ -165,7 +160,7 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
         new SegmentRows(
             segmentMetadataCacheProvider.get(),
             metadataView,
-            stringValues.get("datasource"),
+            stringValues.get(SegmentsTableDescriptor.COL_DATASOURCE.name),
             makeSegmentFilter(stringValues),
             AVAILABILITY_COLUMNS.stream().anyMatch(columns::isRead),
             columns
@@ -262,11 +257,31 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
   private static Predicate<DataSegment> makeSegmentFilter(final Map<String, Set<String>> stringValues)
   {
     Predicate<DataSegment> filter = _ -> true;
-    filter = and(filter, stringValues.get("datasource"), DataSegment::getDataSource);
-    filter = and(filter, stringValues.get("segment_id"), segment -> segment.getId().toString());
-    filter = and(filter, stringValues.get("start"), segment -> segment.getInterval().getStart().toString());
-    filter = and(filter, stringValues.get("end"), segment -> segment.getInterval().getEnd().toString());
-    return and(filter, stringValues.get("version"), DataSegment::getVersion);
+    filter = and(
+        filter,
+        stringValues.get(SegmentsTableDescriptor.COL_DATASOURCE.name),
+        DataSegment::getDataSource
+    );
+    filter = and(
+        filter,
+        stringValues.get(SegmentsTableDescriptor.COL_SEGMENT_ID.name),
+        segment -> segment.getId().toString()
+    );
+    filter = and(
+        filter,
+        stringValues.get(SegmentsTableDescriptor.COL_START.name),
+        segment -> segment.getInterval().getStart().toString()
+    );
+    filter = and(
+        filter,
+        stringValues.get(SegmentsTableDescriptor.COL_END.name),
+        segment -> segment.getInterval().getEnd().toString()
+    );
+    return and(
+        filter,
+        stringValues.get(SegmentsTableDescriptor.COL_VERSION.name),
+        DataSegment::getVersion
+    );
   }
 
   private static Predicate<DataSegment> and(
@@ -554,7 +569,7 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
       long isAvailable = 0L;
       if (availableSegmentMetadata != null) {
         numReplicas = availableSegmentMetadata.getNumReplicas();
-        isAvailable = availableSegmentMetadata.getNumReplicas() > 0 ? IS_AVAILABLE_TRUE : IS_ACTIVE_FALSE;
+        isAvailable = availableSegmentMetadata.getNumReplicas() > 0 ? IS_AVAILABLE_TRUE : IS_AVAILABLE_FALSE;
       }
 
       final long numRows;
@@ -587,19 +602,27 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
       final boolean isActive = (isPublished && !val.isOvershadowed()) || isRealtime == 1;
 
       writeSegmentColumns(segment, writer);
-      setLong(writer, COL_IDX_NUM_REPLICAS, numReplicas);
-      setLong(writer, COL_IDX_NUM_ROWS, numRows);
-      setLong(writer, COL_IDX_IS_ACTIVE, isActive ? IS_ACTIVE_TRUE : IS_ACTIVE_FALSE);
-      setLong(writer, COL_IDX_IS_PUBLISHED, isPublished ? IS_PUBLISHED_TRUE : IS_PUBLISHED_FALSE);
-      setLong(writer, COL_IDX_IS_AVAILABLE, isAvailable);
-      setLong(writer, COL_IDX_IS_REALTIME, isRealtime);
-      setLong(writer, COL_IDX_IS_OVERSHADOWED, val.isOvershadowed() ? IS_OVERSHADOWED_TRUE : IS_OVERSHADOWED_FALSE);
-      if (isRead(COL_IDX_LAST_COMPACTION_STATE)) {
-        writer.setObject(COL_IDX_LAST_COMPACTION_STATE, segment.getLastCompactionState());
+      setLong(writer, SegmentsTableDescriptor.COL_NUM_REPLICAS.index, numReplicas);
+      setLong(writer, SegmentsTableDescriptor.COL_NUM_ROWS.index, numRows);
+      setLong(writer, SegmentsTableDescriptor.COL_IS_ACTIVE.index, isActive ? IS_ACTIVE_TRUE : IS_ACTIVE_FALSE);
+      setLong(
+          writer,
+          SegmentsTableDescriptor.COL_IS_PUBLISHED.index,
+          isPublished ? IS_PUBLISHED_TRUE : IS_PUBLISHED_FALSE
+      );
+      setLong(writer, SegmentsTableDescriptor.COL_IS_AVAILABLE.index, isAvailable);
+      setLong(writer, SegmentsTableDescriptor.COL_IS_REALTIME.index, isRealtime);
+      setLong(
+          writer,
+          SegmentsTableDescriptor.COL_IS_OVERSHADOWED.index,
+          val.isOvershadowed() ? IS_OVERSHADOWED_TRUE : IS_OVERSHADOWED_FALSE
+      );
+      if (isRead(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index, segment.getLastCompactionState());
       }
       setLong(
           writer,
-          COL_IDX_REPLICATION_FACTOR,
+          SegmentsTableDescriptor.COL_REPLICATION_FACTOR.index,
           val.getReplicationFactor() == null ? REPLICATION_FACTOR_UNKNOWN : (long) val.getReplicationFactor()
       );
     }
@@ -608,22 +631,22 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
     {
       final DataSegment segment = val.getSegment();
       writeSegmentColumns(segment, writer);
-      setLong(writer, COL_IDX_NUM_REPLICAS, val.getNumReplicas());
-      if (isRead(COL_IDX_NUM_ROWS)) {
+      setLong(writer, SegmentsTableDescriptor.COL_NUM_REPLICAS.index, val.getNumReplicas());
+      if (isRead(SegmentsTableDescriptor.COL_NUM_ROWS.index)) {
         writer.setLong(
-            COL_IDX_NUM_ROWS,
+            SegmentsTableDescriptor.COL_NUM_ROWS.index,
             segment.getTotalRows() != null ? segment.getTotalRows().longValue() : getNumRowsFromMetadata(val)
         );
       }
-      setLong(writer, COL_IDX_IS_ACTIVE, val.isRealtime());
-      setLong(writer, COL_IDX_IS_PUBLISHED, IS_PUBLISHED_FALSE);
-      setLong(writer, COL_IDX_IS_AVAILABLE, IS_AVAILABLE_TRUE);
-      setLong(writer, COL_IDX_IS_REALTIME, val.isRealtime());
-      setLong(writer, COL_IDX_IS_OVERSHADOWED, IS_OVERSHADOWED_FALSE);
-      if (isRead(COL_IDX_LAST_COMPACTION_STATE)) {
-        writer.setNull(COL_IDX_LAST_COMPACTION_STATE);
+      setLong(writer, SegmentsTableDescriptor.COL_IS_ACTIVE.index, val.isRealtime());
+      setLong(writer, SegmentsTableDescriptor.COL_IS_PUBLISHED.index, IS_PUBLISHED_FALSE);
+      setLong(writer, SegmentsTableDescriptor.COL_IS_AVAILABLE.index, IS_AVAILABLE_TRUE);
+      setLong(writer, SegmentsTableDescriptor.COL_IS_REALTIME.index, val.isRealtime());
+      setLong(writer, SegmentsTableDescriptor.COL_IS_OVERSHADOWED.index, IS_OVERSHADOWED_FALSE);
+      if (isRead(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index)) {
+        writer.setNull(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index);
       }
-      setLong(writer, COL_IDX_REPLICATION_FACTOR, REPLICATION_FACTOR_UNKNOWN);
+      setLong(writer, SegmentsTableDescriptor.COL_REPLICATION_FACTOR.index, REPLICATION_FACTOR_UNKNOWN);
     }
 
     /**
@@ -631,52 +654,52 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
      */
     private void writeSegmentColumns(final DataSegment segment, final RowWriter writer)
     {
-      if (isRead(COL_IDX_SEGMENT_ID)) {
-        writer.setObject(COL_IDX_SEGMENT_ID, segment.getId());
+      if (isRead(SegmentsTableDescriptor.COL_SEGMENT_ID.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_SEGMENT_ID.index, segment.getId());
       }
 
-      if (isRead(COL_IDX_DATASOURCE)) {
-        writer.setObject(COL_IDX_DATASOURCE, segment.getDataSource());
+      if (isRead(SegmentsTableDescriptor.COL_DATASOURCE.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_DATASOURCE.index, segment.getDataSource());
       }
 
-      if (isRead(COL_IDX_START)) {
-        writer.setObject(COL_IDX_START, segment.getInterval().getStart());
+      if (isRead(SegmentsTableDescriptor.COL_START.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_START.index, segment.getInterval().getStart());
       }
 
-      if (isRead(COL_IDX_END)) {
-        writer.setObject(COL_IDX_END, segment.getInterval().getEnd());
+      if (isRead(SegmentsTableDescriptor.COL_END.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_END.index, segment.getInterval().getEnd());
       }
 
-      setLong(writer, COL_IDX_SIZE, segment.getSize());
+      setLong(writer, SegmentsTableDescriptor.COL_SIZE.index, segment.getSize());
 
-      if (isRead(COL_IDX_VERSION)) {
-        writer.setObject(COL_IDX_VERSION, segment.getVersion());
+      if (isRead(SegmentsTableDescriptor.COL_VERSION.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_VERSION.index, segment.getVersion());
       }
 
-      setLong(writer, COL_IDX_PARTITION_NUM, segment.getShardSpec().getPartitionNum());
+      setLong(writer, SegmentsTableDescriptor.COL_PARTITION_NUM.index, segment.getShardSpec().getPartitionNum());
 
-      if (isRead(COL_IDX_SHARD_SPEC)) {
-        writer.setObject(COL_IDX_SHARD_SPEC, segment.getShardSpec());
+      if (isRead(SegmentsTableDescriptor.COL_SHARD_SPEC.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_SHARD_SPEC.index, segment.getShardSpec());
       }
 
-      if (isRead(COL_IDX_DIMENSIONS)) {
-        writer.setObject(COL_IDX_DIMENSIONS, segment.getDimensions());
+      if (isRead(SegmentsTableDescriptor.COL_DIMENSIONS.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_DIMENSIONS.index, segment.getDimensions());
       }
 
-      if (isRead(COL_IDX_METRICS)) {
-        writer.setObject(COL_IDX_METRICS, segment.getMetrics());
+      if (isRead(SegmentsTableDescriptor.COL_METRICS.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_METRICS.index, segment.getMetrics());
       }
 
-      if (isRead(COL_IDX_PROJECTIONS)) {
-        writer.setObject(COL_IDX_PROJECTIONS, segment.getProjections());
+      if (isRead(SegmentsTableDescriptor.COL_PROJECTIONS.index)) {
+        writer.setObject(SegmentsTableDescriptor.COL_PROJECTIONS.index, segment.getProjections());
       }
 
-      if (isRead(COL_IDX_BINARY_VERSION)) {
+      if (isRead(SegmentsTableDescriptor.COL_BINARY_VERSION.index)) {
         final Long binaryVersion = getBinaryVersion(segment);
         if (binaryVersion == null) {
-          writer.setNull(COL_IDX_BINARY_VERSION);
+          writer.setNull(SegmentsTableDescriptor.COL_BINARY_VERSION.index);
         } else {
-          writer.setLong(COL_IDX_BINARY_VERSION, binaryVersion);
+          writer.setLong(SegmentsTableDescriptor.COL_BINARY_VERSION.index, binaryVersion);
         }
       }
     }

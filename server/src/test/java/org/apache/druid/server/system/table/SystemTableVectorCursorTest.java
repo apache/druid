@@ -131,7 +131,7 @@ public class SystemTableVectorCursorTest
       final VectorValueSelector size = cursor.getColumnSelectorFactory().makeValueSelector("size");
 
       Assertions.assertEquals(4, cursor.getCurrentVectorSize());
-      Assertions.assertArrayEquals(new Object[4], datasource.getObjectVector());
+      Assertions.assertArrayEquals(new Object[4], Arrays.copyOf(datasource.getObjectVector(), 4));
       Assertions.assertEquals(2L, size.getLongVector()[1]);
     }
   }
@@ -304,6 +304,64 @@ public class SystemTableVectorCursorTest
         Set.of(),
         access
     );
+  }
+
+  /**
+   * A column the provider fills without the query reading it reads as null.
+   * Only the columns the query reads are moved when unauthorized rows are removed, so the other columns no longer line
+   * up with the kept rows, and reading them could return values of removed rows.
+   */
+  @Test
+  public void testColumnsTheQueryDoesNotReadAreNullEvenIfFilled()
+  {
+    final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]));
+    // The provider fills every column, whatever the query reads.
+    final SystemTableCursorFactory cursorFactory = new SystemTableCursorFactory(
+        (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+            ROWS,
+            SystemTableColumnSelection.all(SIGNATURE),
+            maxRows
+        ),
+        SIGNATURE,
+        Set.of("datasource"),
+        access
+    );
+
+    try (CursorHolder holder = cursorFactory.makeCursorHolder(spec(4, Set.of("datasource")))) {
+      final VectorCursor cursor = holder.asVectorCursor();
+      final VectorValueSelector size = cursor.getColumnSelectorFactory().makeValueSelector("size");
+
+      Assertions.assertEquals(3, cursor.getCurrentVectorSize());
+      for (int i = 0; i < cursor.getCurrentVectorSize(); i++) {
+        Assertions.assertTrue(size.getNullVector()[i]);
+      }
+    }
+  }
+
+  /**
+   * Resetting the cursor after it advanced closes the provider's rows it was reading before reading them again.
+   */
+  @Test
+  public void testResetClosesProviderIteratorItWasReading()
+  {
+    final AtomicInteger closes = new AtomicInteger();
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        () -> CloseableIterators.wrap(ROWS.iterator(), closes::incrementAndGet),
+        columns,
+        maxRows
+    );
+
+    try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
+        .makeCursorHolder(spec(1, null))) {
+      final VectorCursor cursor = holder.asVectorCursor();
+      cursor.advance();
+      Assertions.assertEquals(0, closes.get());
+
+      cursor.reset();
+      Assertions.assertEquals(1, closes.get());
+      Assertions.assertFalse(cursor.isDone());
+    }
+    Assertions.assertEquals(2, closes.get());
   }
 
   private static CursorBuildSpec spec(final int vectorSize, @Nullable final Set<String> physicalColumns)

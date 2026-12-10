@@ -25,11 +25,20 @@ import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.SystemTableAccess;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.filter.Filter;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.CursorHolder;
 import org.apache.druid.segment.filter.SelectorFilter;
 import org.apache.druid.segment.metadata.AvailableSegmentMetadata;
+import org.apache.druid.segment.vector.VectorCursor;
+import org.apache.druid.segment.vector.VectorObjectSelector;
+import org.apache.druid.segment.vector.VectorValueSelector;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableColumnSelection;
+import org.apache.druid.server.system.table.SystemTableCursorFactory;
 import org.apache.druid.server.system.table.SystemTableRowGroup;
 import org.apache.druid.timeline.CompactionState;
 import org.apache.druid.timeline.DataSegment;
@@ -49,6 +58,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SegmentsTableDataProviderTest
 {
+  private static final DataSegment FOO_1 =
+      DataSegment.builder(SegmentId.of("foo", Intervals.of("2000/2001"), "v1", null)).build();
+  private static final DataSegment FOO_2 =
+      DataSegment.builder(SegmentId.of("foo", Intervals.of("2001/2002"), "v1", null)).build();
+  private static final DataSegment FOO_3 =
+      DataSegment.builder(SegmentId.of("foo", Intervals.of("2002/2003"), "v1", null)).build();
+  private static final DataSegment BAR_1 =
+      DataSegment.builder(SegmentId.of("bar", Intervals.of("2000/2001"), "v1", null)).build();
+  private static final DataSegment BAZ_1 =
+      DataSegment.builder(SegmentId.of("baz", Intervals.of("2000/2001"), "v1", null)).build();
+
   private static final SystemTableColumnSelection ALL_COLUMNS =
       SystemTableColumnSelection.all(SegmentsTableDescriptor.ROW_SIGNATURE);
 
@@ -280,6 +300,10 @@ public class SegmentsTableDataProviderTest
     final DataSegment realtimeSegment = DataSegment.builder(
         SegmentId.of("bar", Intervals.of("2002/2003"), "v2", null)
     ).binaryVersion(9).build();
+    // Follows the realtime segment, so a row group refilled with it must set binary_version back to null.
+    final DataSegment realtimeSegmentWithoutBinaryVersion = DataSegment.builder(
+        SegmentId.of("bar", Intervals.of("2003/2004"), "v2", null)
+    ).build();
     final BrokerSegmentMetadataCache metadataCache = Mockito.mock(BrokerSegmentMetadataCache.class);
     final MetadataSegmentView metadataView = Mockito.mock(MetadataSegmentView.class);
     Mockito.when(metadataView.getSegments((Set<String>) null)).thenAnswer(
@@ -297,10 +321,11 @@ public class SegmentsTableDataProviderTest
     Mockito.when(metadataCache.iterateSegmentMetadata(null)).thenAnswer(
         ignored -> List.of(
             publishedAndAvailable,
-            AvailableSegmentMetadata.builder(realtimeSegment, 1, Set.of(), null, 3).build()
+            AvailableSegmentMetadata.builder(realtimeSegment, 1, Set.of(), null, 3).build(),
+            AvailableSegmentMetadata.builder(realtimeSegmentWithoutBinaryVersion, 1, Set.of(), null, 4).build()
         ).iterator()
     );
-    Mockito.when(metadataCache.getTotalSegments()).thenReturn(3);
+    Mockito.when(metadataCache.getTotalSegments()).thenReturn(4);
     final ObjectMapper mapper = new DefaultObjectMapper();
     final SegmentsTableDataProvider provider = new SegmentsTableDataProvider(() -> metadataCache, metadataView, mapper);
 
@@ -317,7 +342,7 @@ public class SegmentsTableDataProviderTest
       SegmentsTableDataProvider.getRawRows(metadataCache, metadataView, null, closer)
                                .forEach(row -> bindableRows.add(SegmentsTableDataProvider.projectRow(row, null, mapper)));
     }
-    Assertions.assertEquals(3, bindableRows.size());
+    Assertions.assertEquals(4, bindableRows.size());
 
     for (final SystemTableColumnSelection columns : columnSelections) {
       final List<Object[]> expectedRows = new ArrayList<>();
@@ -328,7 +353,7 @@ public class SegmentsTableDataProviderTest
         }
         expectedRows.add(expectedRow);
       }
-      for (final int maxRows : new int[]{1, 2, 10}) {
+      for (final int maxRows : new int[]{1, 2, 3, 10}) {
         final List<Object[]> rows = toRows(
             SystemTableRowGroup.toRows(provider.getRowGroups(List.of(), columns, maxRows), columns)
         );
@@ -338,6 +363,122 @@ public class SegmentsTableDataProviderTest
         }
       }
     }
+  }
+
+  /**
+   * Available segments that are also published aren't repeated, whatever order the published segments' datasources
+   * come in, and available segments that aren't published are written, including those of a datasource without
+   * published segments.
+   */
+  @Test
+  public void testAvailableSegmentsThatArePublishedAreNotRepeated()
+  {
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(
+        SegmentsTableDescriptor.ROW_SIGNATURE,
+        Set.of("segment_id", "is_published"),
+        Set.of()
+    );
+    final int segmentId = SegmentsTableDescriptor.COL_SEGMENT_ID.index;
+    final int isPublished = SegmentsTableDescriptor.COL_IS_PUBLISHED.index;
+
+    final List<Object[]> rows = toRows(rows(interleavedSegmentsProvider(), List.of(), columns));
+
+    final List<List<Object>> idsAndPublished = new ArrayList<>();
+    for (final Object[] row : rows) {
+      idsAndPublished.add(List.of(row[segmentId], row[isPublished]));
+    }
+    Assertions.assertEquals(
+        List.of(
+            List.of(FOO_1.getId().toString(), 1L),
+            List.of(BAR_1.getId().toString(), 1L),
+            List.of(FOO_2.getId().toString(), 1L),
+            List.of(FOO_3.getId().toString(), 0L),
+            List.of(BAZ_1.getId().toString(), 0L)
+        ),
+        idsAndPublished
+    );
+  }
+
+  /**
+   * A vectorized query reads the provider's refilled row groups without the rows the caller may not read, and reads
+   * them all again after a reset.
+   */
+  @Test
+  public void testVectorizedQueryReadsAuthorizedRowsOfRefilledRowGroups()
+  {
+    final SystemTableCursorFactory cursorFactory = new SystemTableCursorFactory(
+        interleavedSegmentsProvider(),
+        SegmentsTableDescriptor.ROW_SIGNATURE,
+        new SegmentsTableDescriptor().getAuthorizationColumns(),
+        new SystemTableAccess(row -> !"bar".equals(row[SegmentsTableDescriptor.COL_DATASOURCE.index]))
+    );
+    final CursorBuildSpec spec = CursorBuildSpec
+        .builder()
+        .setPhysicalColumns(Set.of("segment_id", "is_published"))
+        .setQueryContext(QueryContext.of(QueryContext.ofMap(QueryContextParameters.VECTOR_SIZE, 2)))
+        .build();
+    final List<List<Object>> expected = List.of(
+        List.of(FOO_1.getId().toString(), 1L),
+        List.of(FOO_2.getId().toString(), 1L),
+        List.of(FOO_3.getId().toString(), 0L),
+        List.of(BAZ_1.getId().toString(), 0L)
+    );
+
+    try (CursorHolder holder = cursorFactory.makeCursorHolder(spec)) {
+      Assertions.assertTrue(holder.canVectorize());
+      final VectorCursor cursor = holder.asVectorCursor();
+      final VectorObjectSelector segmentId = cursor.getColumnSelectorFactory().makeObjectSelector("segment_id");
+      final VectorValueSelector isPublished = cursor.getColumnSelectorFactory().makeValueSelector("is_published");
+
+      // The provider's groups are [foo1, bar1], [foo2, foo3] and [baz1], and bar1 is removed from the first.
+      final List<Integer> batchSizes = new ArrayList<>();
+      final List<List<Object>> rows = new ArrayList<>();
+      while (!cursor.isDone()) {
+        batchSizes.add(cursor.getCurrentVectorSize());
+        for (int i = 0; i < cursor.getCurrentVectorSize(); i++) {
+          rows.add(List.of(segmentId.getObjectVector()[i], isPublished.getLongVector()[i]));
+        }
+        cursor.advance();
+      }
+      Assertions.assertEquals(List.of(1, 2, 1), batchSizes);
+      Assertions.assertEquals(expected, rows);
+
+      cursor.reset();
+      final List<List<Object>> rowsAfterReset = new ArrayList<>();
+      while (!cursor.isDone()) {
+        for (int i = 0; i < cursor.getCurrentVectorSize(); i++) {
+          rowsAfterReset.add(List.of(segmentId.getObjectVector()[i], isPublished.getLongVector()[i]));
+        }
+        cursor.advance();
+      }
+      Assertions.assertEquals(expected, rowsAfterReset);
+    }
+  }
+
+  /**
+   * Returns a provider of foo1, bar1 and foo2, published in that order with their datasources interleaved, and of foo1,
+   * foo2, foo3, bar1 and baz1, available in that order.
+   */
+  private static SegmentsTableDataProvider interleavedSegmentsProvider()
+  {
+    final BrokerSegmentMetadataCache metadataCache = Mockito.mock(BrokerSegmentMetadataCache.class);
+    final MetadataSegmentView metadataView = Mockito.mock(MetadataSegmentView.class);
+    // The published segments' datasources are interleaved.
+    Mockito.when(metadataView.getSegments((Set<String>) null)).thenAnswer(
+        ignored -> CloseableIterators.withEmptyBaggage(
+            List.of(FOO_1, BAR_1, FOO_2).stream()
+                .map(segment -> new SegmentStatusInCluster(segment, false, 1, 10L, false, true))
+                .iterator()
+        )
+    );
+    // Copies of the published segments' ids, as the Broker's cache holds its own.
+    Mockito.when(metadataCache.iterateSegmentMetadata(null)).thenAnswer(
+        ignored -> List.of(FOO_1, FOO_2, FOO_3, BAR_1, BAZ_1).stream()
+                       .map(segment -> segment.withVersion(segment.getVersion()))
+                       .map(segment -> AvailableSegmentMetadata.builder(segment, 1, Set.of(), null, 10).build())
+                       .iterator()
+    );
+    return new SegmentsTableDataProvider(() -> metadataCache, metadataView, new DefaultObjectMapper());
   }
 
   private static Iterable<Object[]> rows(
