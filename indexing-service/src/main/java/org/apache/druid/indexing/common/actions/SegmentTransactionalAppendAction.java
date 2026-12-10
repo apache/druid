@@ -62,6 +62,8 @@ import java.util.stream.Collectors;
  */
 public class SegmentTransactionalAppendAction implements TaskAction<SegmentPublishResult>
 {
+  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final Set<DataSegment> segments;
   @Nullable
   private final DataSourceMetadata startMetadata;
@@ -148,7 +150,7 @@ public class SegmentTransactionalAppendAction implements TaskAction<SegmentPubli
   @Override
   public TypeReference<SegmentPublishResult> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

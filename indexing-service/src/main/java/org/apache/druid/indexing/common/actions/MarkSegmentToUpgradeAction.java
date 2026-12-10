@@ -44,6 +44,8 @@ import java.util.Set;
  */
 public class MarkSegmentToUpgradeAction implements TaskAction<Integer>
 {
+  private static final TypeReference<Integer> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String dataSource;
   private final Set<DataSegment> upgradeSegments;
 
@@ -76,9 +78,7 @@ public class MarkSegmentToUpgradeAction implements TaskAction<Integer>
   @Override
   public TypeReference<Integer> getReturnTypeReference()
   {
-    return new TypeReference<>()
-    {
-    };
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

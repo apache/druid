@@ -27,6 +27,8 @@ import org.joda.time.Interval;
 
 public class MarkSegmentsAsUnusedAction implements TaskAction<Integer>
 {
+  private static final TypeReference<Integer> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String dataSource;
   private final Interval interval;
 
@@ -55,7 +57,7 @@ public class MarkSegmentsAsUnusedAction implements TaskAction<Integer>
   @Override
   public TypeReference<Integer> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

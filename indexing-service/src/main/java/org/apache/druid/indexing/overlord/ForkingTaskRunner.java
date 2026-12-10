@@ -100,6 +100,7 @@ public class ForkingTaskRunner
 {
   private static final EmittingLogger LOGGER = new EmittingLogger(ForkingTaskRunner.class);
   private static final String CHILD_PROPERTY_PREFIX = "druid.indexer.fork.property.";
+  private static final TypeReference<List<String>> TYPE_REFERENCE_LIST_STRING = new TypeReference<>() {};
 
   private static final String RUN_JAVA_COMMAND = "bin/run-java";
   /**
@@ -278,7 +279,7 @@ public class ForkingTaskRunner
                         try {
                           List<String> taskJavaOptsArray = jsonMapper.convertValue(
                               task.getContextValue(ForkingTaskRunnerConfig.JAVA_OPTS_ARRAY_PROPERTY),
-                              new TypeReference<>() {}
+                              TYPE_REFERENCE_LIST_STRING
                           );
                           if (taskJavaOptsArray != null) {
                             command.addAll(taskJavaOptsArray);

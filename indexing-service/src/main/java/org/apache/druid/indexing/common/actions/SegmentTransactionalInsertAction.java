@@ -56,6 +56,8 @@ import java.util.stream.Collectors;
  */
 public class SegmentTransactionalInsertAction implements TaskAction<SegmentPublishResult>
 {
+  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   /**
    * Set of segments that was fully overshadowed by new segments, {@link SegmentTransactionalInsertAction#segments}
    */
@@ -189,7 +191,7 @@ public class SegmentTransactionalInsertAction implements TaskAction<SegmentPubli
   @Override
   public TypeReference<SegmentPublishResult> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   /**
