@@ -20,6 +20,12 @@ set -x
 
 OPTS+=" -P skip-static-checks -Dweb.console.skip=true -Dtest=StringUtilsTest -Dsurefire.failIfNoSpecifiedTests=false"
 
+# Recording checksums makes Maven read every jar it resolves, so that prune_manifest keeps the jars that are resolved but never opened.
+OPTS+=" -Daether.trustedChecksumsSource.sparseDirectory=true"
+OPTS+=" -Daether.trustedChecksumsSource.sparseDirectory.basedir=${RUNNER_TEMP:-/tmp}/recorded-checksums"
+OPTS+=" -Daether.artifactResolver.postProcessor.trustedChecksums=true"
+OPTS+=" -Daether.artifactResolver.postProcessor.trustedChecksums.record=true"
+
 ./mvnw -B $OPTS install "$@"
 
 # Plugins that no lifecycle phase loads, such as rewrite, are resolved here so that the saved cache holds them.
