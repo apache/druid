@@ -1763,11 +1763,11 @@
                         <sourceDirectory>${project.build.sourceDirectory}</sourceDirectory>
                     </sourceDirectories>
                     <includeTestSourceDirectory>true</includeTestSourceDirectory>
-                    <configLocation>codestyle/checkstyle.xml</configLocation>
-                    <suppressionsLocation>codestyle/checkstyle-suppressions.xml</suppressionsLocation>
+                    <configLocation>${maven.multiModuleProjectDirectory}/codestyle/checkstyle.xml</configLocation>
+                    <suppressionsLocation>${maven.multiModuleProjectDirectory}/codestyle/checkstyle-suppressions.xml</suppressionsLocation>
                     <suppressionsFileExpression>checkstyle.suppressions.file</suppressionsFileExpression>
                     <inputEncoding>UTF-8</inputEncoding>
-                    <headerLocation>codestyle/LICENSE.txt</headerLocation>
+                    <headerLocation>${maven.multiModuleProjectDirectory}/codestyle/LICENSE.txt</headerLocation>
                     <consoleOutput>true</consoleOutput>
                     <failsOnError>true</failsOnError>
                     <excludes>
