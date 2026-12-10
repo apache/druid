@@ -32,6 +32,7 @@ import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.context.QueryContextParameter;
 import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizerMapper;
@@ -46,9 +47,9 @@ import org.apache.druid.sql.calcite.table.RowSignatures;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import java.util.stream.IntStream;
 
 /**
  * System table {@code sys.query_context_parameters}, listing the query context parameters declared in
@@ -66,19 +67,15 @@ public class SystemQueryContextParametersTable extends AbstractTable
 
   static final RowSignature ROW_SIGNATURE = QueryContextParametersTableDescriptor.ROW_SIGNATURE;
 
-  private static final int[] ARRAY_COLUMNS = {
-      QueryContextParametersTableDescriptor.COL_QUERY_LANGUAGES.index,
-      QueryContextParametersTableDescriptor.COL_ENGINES.index,
-      QueryContextParametersTableDescriptor.COL_NATIVE_QUERY_TYPES.index,
-      QueryContextParametersTableDescriptor.COL_STATEMENT_TYPES.index
-  };
+  private static final int[] ARRAY_COLUMNS =
+      IntStream.range(0, ROW_SIGNATURE.size())
+               .filter(column -> ColumnType.STRING_ARRAY.equals(ROW_SIGNATURE.getColumnType(column).orElse(null)))
+               .toArray();
 
   private static final SystemTableRowAuthorizer ROW_AUTHORIZER =
       new QueryContextParametersTableDescriptor().getRowAuthorizer();
 
-  private final ObjectMapper jsonMapper;
-  private final QueryConfigProvider queryConfigProvider;
-  private final Properties properties;
+  private final QueryContextParametersTableDataProvider provider;
   private final AuthorizerMapper authorizerMapper;
   private final AuthenticationResult authenticationResult;
   private final boolean enableDruidEngineForSystemTables;
@@ -92,9 +89,7 @@ public class SystemQueryContextParametersTable extends AbstractTable
       final boolean enableDruidEngineForSystemTables
   )
   {
-    this.jsonMapper = jsonMapper;
-    this.queryConfigProvider = queryConfigProvider;
-    this.properties = properties;
+    this.provider = new QueryContextParametersTableDataProvider(jsonMapper, queryConfigProvider, properties);
     this.authorizerMapper = authorizerMapper;
     this.authenticationResult = authenticationResult;
     this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
@@ -126,8 +121,7 @@ public class SystemQueryContextParametersTable extends AbstractTable
     final List<Object[]> rows = new ArrayList<>();
     final SystemTableColumnSelection allColumns = SystemTableColumnSelection.all(ROW_SIGNATURE);
     final Iterable<SystemTableRowGroup> rowGroups =
-        new QueryContextParametersTableDataProvider(jsonMapper, queryConfigProvider, properties)
-            .getRowGroups(List.of(), allColumns, SystemTableCursorFactory.ROW_GROUP_SIZE);
+        provider.getRowGroups(List.of(), allColumns, SystemTableCursorFactory.ROW_GROUP_SIZE);
     for (final Object[] row : access.apply(SystemTableRowGroup.toRows(rowGroups, allColumns))) {
       for (final int column : ARRAY_COLUMNS) {
         if (row[column] != null) {
@@ -149,7 +143,9 @@ public class SystemQueryContextParametersTable extends AbstractTable
     private static SortableStringList of(final Object[] values)
     {
       final SortableStringList list = new SortableStringList();
-      Arrays.stream(values).map(value -> (String) value).forEach(list::add);
+      for (final Object value : values) {
+        list.add((String) value);
+      }
       return list;
     }
 

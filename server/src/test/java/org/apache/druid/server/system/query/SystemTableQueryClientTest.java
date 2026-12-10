@@ -76,6 +76,7 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
@@ -278,6 +279,39 @@ public class SystemTableQueryClientTest
         e.getMessage()
     );
     Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
+  }
+
+  /**
+   * A local-only table whose access masks values is read on this Broker, so the guard against gathering masked tables
+   * doesn't reject it.
+   * SQL plans every system table with the cluster scope, so this is how every masked query on the Druid engine runs.
+   */
+  @Test
+  public void testMaskedLocalOnlySystemTableIsReadLocally() throws IOException
+  {
+    final QueryContextParametersTableDescriptor descriptor = new QueryContextParametersTableDescriptor();
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        Mockito.mock(DirectDruidClientFactory.class),
+        Mockito.mock(QueryScheduler.class),
+        Map.of(descriptor.getTableName(), descriptor),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, UnaryOperator.identity());
+    final ScanQuery query = Druids.ScanQueryBuilder
+        .copy(query(descriptor, Collections.emptyMap()))
+        .dataSource(clusterTable(descriptor).withAccess(maskingAccess))
+        .build();
+
+    final SystemTableQueryClient.ResolvedQuery<ScanResultValue> resolved = client.resolve(query);
+    resolved.closer().close();
+
+    final SystemTableDataSource dataSource =
+        Assertions.assertInstanceOf(SystemTableDataSource.class, resolved.query().getDataSource());
+    Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, dataSource.getScope());
+    Assertions.assertSame(maskingAccess, dataSource.getAccess());
+    Mockito.verifyNoInteractions(nodeLocator);
   }
 
   /**

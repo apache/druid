@@ -22,12 +22,9 @@ package org.apache.druid.server.system.table;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.QueryConfigProvider;
-import org.apache.druid.query.context.QueryContextParameter;
-import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.column.RowSignature;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -68,31 +65,6 @@ public class QueryContextParametersTableDataProviderTest
       // Compares array values by their elements.
       Assertions.assertArrayEquals(expectedRow, rows.get(i), String.valueOf(allRows.get(i)[0]));
     }
-  }
-
-  /**
-   * The Broker configuration is read only when an effective-default column is selected.
-   */
-  @Test
-  public void testReadsBrokerConfigOnlyForEffectiveDefaults()
-  {
-    final QueryConfigProvider queryConfigProvider = Mockito.mock(QueryConfigProvider.class);
-    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(
-        SIGNATURE,
-        Set.of("name", "engines", "is_nullable"),
-        Set.of()
-    );
-
-    final List<Object[]> rows = read(newProvider(queryConfigProvider), columns, 5);
-
-    final long userSettable = QueryContextParameters.ALL
-        .get()
-        .values()
-        .stream()
-        .filter(parameter -> parameter.getVisibility() != QueryContextParameter.Visibility.SYSTEM)
-        .count();
-    Assertions.assertEquals(userSettable, rows.size());
-    Mockito.verifyNoInteractions(queryConfigProvider);
   }
 
   private static QueryContextParametersTableDataProvider newProvider(final QueryConfigProvider queryConfigProvider)

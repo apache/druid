@@ -99,6 +99,8 @@ public class NativeSysQueryContextParametersTest extends EmbeddedClusterTestBase
    * The Druid engine returns arrays as JSON strings unless {@code sqlStringifyArrays} is false, as it does for every
    * table, while the Bindable implementation always returns them as arrays.
    * So the rows are compared as JSON, with arrays returned as arrays.
+   * A filter on an array column also runs on the Druid engine: {@code vectorize} applies to the native engine only,
+   * and the other two parameters to every engine.
    */
   @Test
   public void testDruidEngineMatchesBindable()
@@ -112,52 +114,35 @@ public class NativeSysQueryContextParametersTest extends EmbeddedClusterTestBase
 
     Assertions.assertTrue(druidEngineRows.contains("\"vectorize\""), druidEngineRows);
     Assertions.assertEquals(bindableRows, druidEngineRows);
-  }
 
-  /**
-   * A filter on an array column, and an ORDER BY, run on the Druid engine.
-   * {@code vectorize} applies to the native engine only, and the other two to every engine.
-   */
-  @Test
-  public void testArrayFilterAndOrderBy()
-  {
-    final String sql = """
+    final String arrayFilterSql = """
         SELECT name FROM sys.query_context_parameters
         WHERE ARRAY_CONTAINS(engines, 'DART')
           AND name IN ('vectorize', 'sqlFinalizeOuterSketches', 'useNativeQueryExplain')
         ORDER BY name DESC
         """;
-    Assertions.assertEquals("useNativeQueryExplain\nsqlFinalizeOuterSketches", sql(adminClient, sql, true));
+    Assertions.assertEquals("useNativeQueryExplain\nsqlFinalizeOuterSketches", sql(adminClient, arrayFilterSql, true));
   }
 
   /**
-   * A user with CONFIG READ sees the effective defaults of the Broker that runs the query.
+   * A user with CONFIG READ sees the effective defaults of the Broker that runs the query, with SQL on the Druid engine
+   * or with a native query.
+   * A user without it reads every parameter, but no effective default, and filters run on the masked values, so they
+   * can't find rows by their effective defaults.
    */
   @Test
-  public void testEffectiveDefaultsShownWithConfigRead()
+  public void testEffectiveDefaultsRequireConfigRead()
   {
-    Assertions.assertEquals("7,DEFAULT_CONTEXT_PROPERTY", sql(configReader, PRIORITY_SQL, true));
-    Assertions.assertEquals("7,DEFAULT_CONTEXT_PROPERTY", sql(configReader, PRIORITY_SQL, false));
-    Assertions.assertTrue(nativeScan(configReader).contains("DEFAULT_CONTEXT_PROPERTY"));
-  }
-
-  /**
-   * A user without CONFIG READ reads every parameter, but no effective default, with SQL on either engine or with a
-   * native query.
-   */
-  @Test
-  public void testEffectiveDefaultsHiddenWithoutConfigRead()
-  {
-    final String count = sql(adminClient, "SELECT COUNT(*) FROM sys.query_context_parameters", true);
-    final String expected = count + ",0," + count;
-    Assertions.assertEquals(expected, sql(noPermissionUser, EFFECTIVE_DEFAULTS_SQL, true));
-    Assertions.assertEquals(expected, sql(noPermissionUser, EFFECTIVE_DEFAULTS_SQL, false));
-    // Filters run on the masked values, so they can't find rows by their effective defaults.
     final String configuredSql =
         "SELECT COUNT(*) FROM sys.query_context_parameters WHERE effective_source = 'DEFAULT_CONTEXT_PROPERTY'";
-    Assertions.assertEquals("1", sql(adminClient, configuredSql, true));
-    Assertions.assertEquals("0", sql(noPermissionUser, configuredSql, true));
 
+    Assertions.assertEquals("7,DEFAULT_CONTEXT_PROPERTY", sql(configReader, PRIORITY_SQL, true));
+    Assertions.assertEquals("1", sql(configReader, configuredSql, true));
+    Assertions.assertTrue(nativeScan(configReader).contains("DEFAULT_CONTEXT_PROPERTY"));
+
+    final String count = sql(adminClient, "SELECT COUNT(*) FROM sys.query_context_parameters", true);
+    Assertions.assertEquals(count + ",0," + count, sql(noPermissionUser, EFFECTIVE_DEFAULTS_SQL, true));
+    Assertions.assertEquals("0", sql(noPermissionUser, configuredSql, true));
     final String rows = nativeScan(noPermissionUser);
     Assertions.assertTrue(rows.contains("UNAUTHORIZED"), rows);
     Assertions.assertFalse(rows.contains("DEFAULT_CONTEXT_PROPERTY"), rows);

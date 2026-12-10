@@ -130,8 +130,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       public boolean canVectorize()
       {
         // Values the caller may not read are replaced in rows, so a table whose access does that is read row by row.
-        // A query that forces vectorization then fails for a caller whose values are masked, even where it succeeds
-        // for a caller who may read every value.
+        // On such a table, a query that forces vectorization fails for callers whose values are masked.
         return access.rowMask() == null && SystemTableVectorCursor.canVectorize(spec, rowSignature);
       }
 
@@ -230,21 +229,24 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
    */
   private List<Filter> getPushdownFilters(final CursorBuildSpec spec)
   {
-    return getPushdownFilters(dataProvider, spec.getFilter(), spec.getVirtualColumns());
+    return getPushdownFilters(dataProvider, access, spec.getFilter(), spec.getVirtualColumns());
   }
 
   /**
    * Returns the conjuncts of a filter that read only the provider's pushdown columns. A column that a virtual column
    * of the query replaces isn't the provider's column, so filters on it aren't pushed down.
+   * Nothing is pushed down when the access masks values: the provider would filter on values before they're masked,
+   * and the rows it returns would reveal them.
    */
   static List<Filter> getPushdownFilters(
       final SystemTableDataProvider provider,
+      final SystemTableAccess access,
       @Nullable final Filter filter,
       final VirtualColumns virtualColumns
   )
   {
     final Set<String> pushdownColumns = provider.getPushdownColumns();
-    if (pushdownColumns.isEmpty() || filter == null) {
+    if (pushdownColumns.isEmpty() || filter == null || access.rowMask() != null) {
       return List.of();
     }
 

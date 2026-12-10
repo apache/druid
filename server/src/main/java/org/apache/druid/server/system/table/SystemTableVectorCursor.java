@@ -231,9 +231,6 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     )
     {
       this.rowGroups = rowGroups;
-      if (access.rowMask() != null) {
-        throw DruidException.defensive("A system table whose access replaces values can't be read in vectors");
-      }
       this.rowPredicate = access.rowPredicate();
       this.authorizationColumns = authorizationColumns;
       this.filledColumns = SystemTableRowGroup.selectedColumns(columns);

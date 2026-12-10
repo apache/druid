@@ -31,10 +31,9 @@ import org.apache.druid.server.security.ForbiddenException;
  * their filters before the Broker applies it. A table whose access hides rows must therefore not reveal them through
  * those filters, for example through an error from evaluating a filter on a hidden value.</p>
  *
- * <p>A table whose access masks values must be {@link SystemTableDescriptor#isLocalOnly() local-only}, and its
- * provider must not push down filters on masked columns.
- * Otherwise a filter on a masked column would run on the values before they're masked, and the rows it returns would
- * reveal them.</p>
+ * <p>A table whose access masks values must be {@link SystemTableDescriptor#isLocalOnly() local-only}, since node scans
+ * would filter on the values before the Broker masks them, and the rows they return would reveal them.
+ * The Broker refuses to gather such a table, and filters aren't pushed down to its provider.</p>
  */
 public interface SystemTableRowAuthorizer
 {

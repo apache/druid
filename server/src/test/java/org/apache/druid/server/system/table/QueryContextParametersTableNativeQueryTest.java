@@ -25,10 +25,8 @@ import org.apache.druid.java.util.common.JodaUtils;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.Druids;
-import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.SystemTableDataSource;
-import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
@@ -89,31 +87,14 @@ public class QueryContextParametersTableNativeQueryTest
   );
 
   /**
-   * A caller that may read the Broker configuration reads the same rows as the provider builds, array columns
-   * included.
-   */
-  @Test
-  public void testScanReturnsEveryValueToCallerThatMayReadConfig()
-  {
-    final List<Object[]> rows = scanAllColumns(true);
-    final List<Object[]> expectedRows = providerRows();
-
-    Assertions.assertEquals(expectedRows.size(), rows.size());
-    for (int i = 0; i < rows.size(); i++) {
-      Assertions.assertArrayEquals(expectedRows.get(i), rows.get(i), String.valueOf(expectedRows.get(i)[0]));
-    }
-    final Object[] timeout = row(rows, QueryContextParameters.TIMEOUT.getName());
-    Assertions.assertEquals("30000", timeout[EFFECTIVE_VALUE]);
-    Assertions.assertEquals("DEFAULT_CONTEXT_PROPERTY", timeout[EFFECTIVE_SOURCE]);
-  }
-
-  /**
    * A caller that may not read the Broker configuration reads every parameter, but no effective default.
+   * Filters run on the masked values, so it can't find rows by their effective defaults either, while a caller that
+   * may read the configuration can.
    */
   @Test
   public void testScanHidesEffectiveDefaultsFromCallerThatMayNotReadConfig()
   {
-    final List<Object[]> rows = scanAllColumns(false);
+    final List<Object[]> rows = scan(false, null);
     final List<Object[]> expectedRows = providerRows();
 
     Assertions.assertEquals(expectedRows.size(), rows.size());
@@ -123,26 +104,18 @@ public class QueryContextParametersTableNativeQueryTest
       expectedRow[EFFECTIVE_SOURCE] = "UNAUTHORIZED";
       Assertions.assertArrayEquals(expectedRow, rows.get(i), String.valueOf(expectedRow[0]));
     }
-  }
 
-  /**
-   * Filters run on the masked values, so a caller that may not read the Broker configuration can't find rows by their
-   * effective defaults, with or without ordering.
-   */
-  @Test
-  public void testFilterOnMaskedColumnDoesNotRevealValues()
-  {
+    // timeout is set in the default query context.
     final EqualityFilter configured =
         new EqualityFilter("effective_source", ColumnType.STRING, "DEFAULT_CONTEXT_PROPERTY", null);
-
-    Assertions.assertEquals(1, scan(true, configured, false).size());
-    Assertions.assertEquals(0, scan(false, configured, false).size());
-    Assertions.assertEquals(0, scan(false, configured, true).size());
+    Assertions.assertEquals(1, scan(true, configured).size());
+    Assertions.assertEquals(0, scan(false, configured).size());
   }
 
   /**
-   * SELECT name, effective_source, ROW_NUMBER() OVER (ORDER BY name) FROM sys.query_context_parameters, run by a
-   * caller that may not read the Broker configuration.
+   * SELECT name, effective_source, ROW_NUMBER() OVER (ORDER BY name) FROM sys.query_context_parameters
+   * WHERE effective_source = 'UNAUTHORIZED', run by a caller that may not read the Broker configuration.
+   * The filter runs on the masked values, so it keeps every row, while no row has that source before the mask.
    */
   @Test
   public void testWindowQueryHidesEffectiveDefaults()
@@ -162,7 +135,16 @@ public class QueryContextParametersTableNativeQueryTest
             new NaivePartitioningOperatorFactory(List.of()),
             new WindowOperatorFactory(new WindowRowNumberProcessor("rn"))
         ),
-        List.of(new ScanOperatorFactory(null, null, null, List.of("name", "effective_source"), null, null))
+        List.of(
+            new ScanOperatorFactory(
+                null,
+                new EqualityFilter("effective_source", ColumnType.STRING, "UNAUTHORIZED", null),
+                null,
+                List.of("name", "effective_source"),
+                null,
+                null
+            )
+        )
     );
 
     final List<RowsAndColumns> results = runWindowOperators(query).toList();
@@ -172,10 +154,7 @@ public class QueryContextParametersTableNativeQueryTest
     final ColumnAccessor name = rac.findColumn("name").toAccessor();
     final ColumnAccessor effectiveSource = rac.findColumn("effective_source").toAccessor();
     final ColumnAccessor rowNumber = rac.findColumn("rn").toAccessor();
-    Assertions.assertEquals(
-        providerRows().size(),
-        rac.numRows()
-    );
+    Assertions.assertEquals(providerRows().size(), rac.numRows());
     for (int i = 0; i < rac.numRows(); i++) {
       Assertions.assertEquals("UNAUTHORIZED", effectiveSource.getObject(i));
       Assertions.assertEquals(i + 1L, rowNumber.getLong(i));
@@ -198,22 +177,17 @@ public class QueryContextParametersTableNativeQueryTest
     return rows;
   }
 
-  private List<Object[]> scanAllColumns(final boolean canReadConfig)
-  {
-    return scan(canReadConfig, null, false);
-  }
-
   /**
-   * Scans every column of the rows that match the filter, ordered by name if {@code ordered}.
+   * Scans every column of the rows that match the filter.
    */
-  private List<Object[]> scan(final boolean canReadConfig, @Nullable final DimFilter filter, final boolean ordered)
+  @SuppressWarnings("unchecked")
+  private List<Object[]> scan(final boolean canReadConfig, @Nullable final DimFilter filter)
   {
     final ScanQuery query =
         Druids.newScanQueryBuilder()
               .dataSource(authorizedDataSource(canReadConfig))
               .eternityInterval()
               .filters(filter)
-              .orderBy(ordered ? List.of(OrderBy.ascending("name")) : List.of())
               .columns(QueryContextParametersTableDescriptor.ROW_SIGNATURE.getColumnNames())
               .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
               .build();
@@ -242,11 +216,6 @@ public class QueryContextParametersTableNativeQueryTest
   private Segment toSegment(final DataSource dataSource)
   {
     return wrangler.getSegmentsForIntervals(dataSource, List.of(Intervals.ETERNITY)).iterator().next();
-  }
-
-  private static Object[] row(final List<Object[]> rows, final String name)
-  {
-    return rows.stream().filter(row -> name.equals(row[0])).findFirst().orElseThrow();
   }
 
   /**

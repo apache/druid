@@ -203,7 +203,7 @@ public class SystemTableRowsAndColumns implements RowsAndColumns, CloseableShape
     Sequence<Object[]> tableRows = SystemTableCursorFactory.makeAuthorizedRowSequence(
         SystemTableRowGroup.toRows(
             provider.getRowGroups(
-                SystemTableCursorFactory.getPushdownFilters(provider, filter, VirtualColumns.EMPTY),
+                SystemTableCursorFactory.getPushdownFilters(provider, access, filter, VirtualColumns.EMPTY),
                 columns,
                 SystemTableCursorFactory.ROW_GROUP_SIZE
             ),

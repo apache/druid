@@ -349,7 +349,8 @@ public class QueryContextParametersTableDataProvider implements SystemTableDataP
       return jsonMapper.writeValueAsString(json);
     }
     catch (JsonProcessingException e) {
-      throw DruidException.defensive(e, "Cannot serialize query context value[%s]", value);
+      // The value isn't in the message: it may be an effective default that the caller may not read.
+      throw DruidException.defensive(e, "Cannot serialize a query context value of type[%s]", value.getClass().getName());
     }
   }
 }

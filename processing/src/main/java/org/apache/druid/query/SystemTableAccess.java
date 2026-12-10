@@ -27,16 +27,17 @@ import java.util.function.UnaryOperator;
 
 /**
  * The rows of a system table that a caller may read, and the values in them it may not, decided when the query is
- * authorized. It is attached to a {@link SystemTableDataSource} on the server that authorized the query and is never
- * serialized, so a client can't supply one.
+ * authorized.
+ * It is attached to a {@link SystemTableDataSource} on the server that authorized the query and is never serialized,
+ * so a client can't supply one.
  *
  * @param rowPredicate rows the caller may read, given in the table's row-signature order, or null if the caller may
  *                     read every row
  * @param rowMask      replaces the values of a readable row that the caller may not read, such as with null, and
  *                     returns the row, or is null if the caller may read every value.
  *                     It's given a row in the table's row-signature order, and may change and return that row.
- *                     Filters run on values after they're masked, except on the paths that a table with a mask
- *                     must not use: see {@code SystemTableRowAuthorizer}.
+ *                     Filters run on values after they're masked.
+ *                     A table whose access has a mask must be local-only: see {@code SystemTableRowAuthorizer}.
  */
 public record SystemTableAccess(@Nullable Predicate<Object[]> rowPredicate, @Nullable UnaryOperator<Object[]> rowMask)
 {
