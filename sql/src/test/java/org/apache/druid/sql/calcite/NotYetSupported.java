@@ -111,6 +111,7 @@ public @interface NotYetSupported
     UNION_TIME_ORDERED_LIMIT(Scope.DECOUPLED, Exception.class, "Time-ordering on scan queries is only supported for queries with segment specs"),
     UNION_INPUT_WITH_UNPROJECTED_SORT_COLUMN(Scope.DECOUPLED, ArrayIndexOutOfBoundsException.class, "Index 1 out of bounds"),
     TIME_ORDERED_SCALAR_SUBQUERY(Scope.DECOUPLED, Exception.class, "Time-ordering on scan queries is only supported for queries with segment specs"),
+    WINDOW_ON_TABLE(Scope.DECOUPLED, DruidException.class, "Cannot convert query parts into an actual query"),
 
     DD_RESTRICTED_DATASOURCE_SUPPORT(Scope.DECOUPLED_DART, DruidException.class, "ForbiddenException: Unauthorized"),
     DD_RESTRICTED_DATASOURCE_SUPPORT2(Scope.DECOUPLED_DART, AssertionError.class, "Unauthorized"),
