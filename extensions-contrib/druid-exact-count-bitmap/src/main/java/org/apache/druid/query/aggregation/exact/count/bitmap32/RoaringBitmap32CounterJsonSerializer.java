@@ -17,20 +17,25 @@
  * under the License.
  */
 
-package org.apache.druid.guice;
+package org.apache.druid.query.aggregation.exact.count.bitmap32;
 
-import com.google.inject.Binder;
-import org.apache.druid.initialization.DruidModule;
-import org.apache.druid.server.QueryResource;
-import org.apache.druid.server.metrics.QueryCountStatsProvider;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.SerializerProvider;
 
-public class QueryablePeonModule implements DruidModule
+import java.io.IOException;
+import java.nio.ByteBuffer;
+
+public class RoaringBitmap32CounterJsonSerializer extends JsonSerializer<RoaringBitmap32Counter>
 {
   @Override
-  public void configure(Binder binder)
+  public void serialize(
+      final RoaringBitmap32Counter bitmap32Counter,
+      final JsonGenerator jgen,
+      final SerializerProvider provider
+  ) throws IOException
   {
-    binder.bind(QueryCountStatsProvider.class).to(QueryResource.class);
-    Jerseys.addResource(binder, QueryResource.class);
-    LifecycleModule.register(binder, QueryResource.class);
+    ByteBuffer buffer = bitmap32Counter.toByteBuffer();
+    jgen.writeBinary(buffer.array(), buffer.arrayOffset(), buffer.limit());
   }
 }

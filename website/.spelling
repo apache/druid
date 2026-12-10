@@ -574,6 +574,7 @@ rsync
 runtime
 schemas
 schemaless
+schemaRegistryWireFormat
 searchable
 secondaryPartitionPruning
 seekable
@@ -598,6 +599,7 @@ stdout
 storages
 stringDictionaryEncoding
 stringified
+Struct
 structs
 sub-conditions
 subarray
@@ -648,6 +650,7 @@ unnesting
 unnests
 unparseable
 unparsed
+unpooled
 unsets
 unsetting
 untrusted
@@ -683,6 +686,8 @@ xml
 XOR
 znode
 znodes
+zlib
+zstd
 APPROX_COUNT_DISTINCT
 APPROX_QUANTILE
 ARRAY_AGG

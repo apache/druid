@@ -51,6 +51,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -146,7 +147,8 @@ public class KafkaInputFormatTest
         "kafka.newts.timestamp",
         "kafka.newtopic.topic",
         "kafka.new.partition",
-        "kafka.new.offset"
+        "kafka.new.offset",
+        null
     );
   }
 
@@ -187,7 +189,8 @@ public class KafkaInputFormatTest
         "kafka.newts.timestamp",
         "kafka.newtopic.topic",
         "kafka.new.partition",
-        "kafka.new.offset"
+        "kafka.new.offset",
+        null
     );
     Assertions.assertEquals(format, kif);
 
@@ -424,7 +427,8 @@ public class KafkaInputFormatTest
             false
         ),
         "kafka.newheader.", "kafka.newkey.", "kafka.newts.", "kafka.newtopic.",
-        "kafka.new.partition", "kafka.new.offset"
+        "kafka.new.partition", "kafka.new.offset",
+        null
     );
 
     final InputEntityReader reader = localFormat.createReader(
@@ -723,7 +727,8 @@ public class KafkaInputFormatTest
         "kafka.newts.timestamp",
         "kafka.newtopic.topic",
         "kafka.new.partition",
-        "kafka.new.offset"
+        "kafka.new.offset",
+        null
     );
 
     Headers headers = new RecordHeaders(SAMPLE_HEADERS);
@@ -823,7 +828,8 @@ public class KafkaInputFormatTest
         "kafka.newts.timestamp",
         "kafka.newtopic.topic",
         "kafka.new.partition",
-        "kafka.new.offset"
+        "kafka.new.offset",
+        null
     );
 
     Headers headers = new RecordHeaders(SAMPLE_HEADERS);
@@ -962,6 +968,122 @@ public class KafkaInputFormatTest
 
       Assertions.assertEquals(numExpectedIterations, numActualIterations);
     }
+  }
+
+  @Test
+  public void testSerdeWithSchemaIdColumnName() throws JsonProcessingException
+  {
+    final ObjectMapper mapper = new ObjectMapper();
+    final KafkaInputFormat withSchemaId = makeCsvValueFormat("kafka.schemaId");
+    final KafkaInputFormat withoutSchemaId = makeCsvValueFormat(null);
+
+    final String json = mapper.writeValueAsString(withSchemaId);
+    Assertions.assertTrue(json.contains("\"schemaIdColumnName\":\"kafka.schemaId\""), json);
+    Assertions.assertFalse(mapper.writeValueAsString(withoutSchemaId).contains("schemaIdColumnName"));
+    Assertions.assertNotEquals(withSchemaId, withoutSchemaId);
+    Assertions.assertNotEquals(withSchemaId.hashCode(), withoutSchemaId.hashCode());
+    Assertions.assertEquals("kafka.schemaId", withSchemaId.getSchemaIdColumnName());
+    Assertions.assertNull(withoutSchemaId.getSchemaIdColumnName());
+  }
+
+  @Test
+  public void testSchemaIdColumn() throws IOException
+  {
+    // Schema ID 0x01020304, chosen so that no header byte is a CSV delimiter or line break
+    final byte[] header = new byte[]{0x00, 0x01, 0x02, 0x03, 0x04};
+    final InputRow row = readSingleRow(
+        makeCsvValueFormat("kafka.schemaId"),
+        makeInputEntity(null, concat(header, StringUtils.toUtf8(",2021-06-25,x")), new RecordHeaders())
+    );
+
+    Assertions.assertEquals(0x01020304, row.getRaw("kafka.schemaId"));
+    Assertions.assertEquals("x", Iterables.getOnlyElement(row.getDimension("foo")));
+  }
+
+  @Test
+  public void testSchemaIdColumnWithoutWireFormat() throws IOException
+  {
+    final InputRow row = readSingleRow(
+        makeCsvValueFormat("kafka.schemaId"),
+        makeInputEntity(null, StringUtils.toUtf8("prefix,2021-06-25,x"), new RecordHeaders())
+    );
+
+    Assertions.assertNull(row.getRaw("kafka.schemaId"));
+    Assertions.assertFalse(row.getDimensions().contains("kafka.schemaId"));
+    Assertions.assertEquals("x", Iterables.getOnlyElement(row.getDimension("foo")));
+  }
+
+  @Test
+  public void testSchemaIdColumnNotSet() throws IOException
+  {
+    final byte[] header = new byte[]{0x00, 0x01, 0x02, 0x03, 0x04};
+    final InputRow row = readSingleRow(
+        makeCsvValueFormat(null),
+        makeInputEntity(null, concat(header, StringUtils.toUtf8(",2021-06-25,x")), new RecordHeaders())
+    );
+
+    Assertions.assertNull(row.getRaw("kafka.schemaId"));
+    Assertions.assertFalse(row.getDimensions().contains("kafka.schemaId"));
+  }
+
+  @Test
+  public void testGetSchemaRegistrySchemaId()
+  {
+    Assertions.assertNull(KafkaInputReader.getSchemaRegistrySchemaId(null));
+    Assertions.assertNull(KafkaInputReader.getSchemaRegistrySchemaId(new byte[0]));
+    Assertions.assertNull(KafkaInputReader.getSchemaRegistrySchemaId(new byte[]{0x00, 0x00, 0x00, 0x01}));
+    Assertions.assertNull(KafkaInputReader.getSchemaRegistrySchemaId(StringUtils.toUtf8("{\"a\":1}")));
+    Assertions.assertNull(KafkaInputReader.getSchemaRegistrySchemaId(new byte[]{0x01, 0x00, 0x00, 0x00, 0x01}));
+    Assertions.assertEquals(1, KafkaInputReader.getSchemaRegistrySchemaId(new byte[]{0x00, 0x00, 0x00, 0x00, 0x01}));
+    Assertions.assertEquals(
+        0x7FFFFFFF,
+        KafkaInputReader.getSchemaRegistrySchemaId(new byte[]{0x00, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, '{'})
+    );
+  }
+
+  /**
+   * Kafka input format whose value is CSV with a throwaway first column, which absorbs the Schema Registry header.
+   */
+  private static KafkaInputFormat makeCsvValueFormat(@Nullable final String schemaIdColumnName)
+  {
+    return new KafkaInputFormat(
+        null,
+        null,
+        new CsvInputFormat(Arrays.asList("prefix", "timestamp", "foo"), null, false, false, 0, null),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        schemaIdColumnName
+    );
+  }
+
+  private InputRow readSingleRow(final KafkaInputFormat inputFormat, final KafkaRecordEntity entity) throws IOException
+  {
+    final InputEntityReader reader = inputFormat.createReader(
+        new InputRowSchema(
+            new TimestampSpec("timestamp", "iso", null),
+            DimensionsSpec.builder().useSchemaDiscovery(true).build(),
+            ColumnsFilter.all()
+        ),
+        newSettableByteEntity(entity),
+        null
+    );
+
+    try (CloseableIterator<InputRow> iterator = reader.read()) {
+      final InputRow row = iterator.next();
+      Assertions.assertFalse(iterator.hasNext());
+      return row;
+    }
+  }
+
+  private static byte[] concat(final byte[] a, final byte[] b)
+  {
+    final byte[] result = Arrays.copyOf(a, a.length + b.length);
+    System.arraycopy(b, 0, result, a.length, b.length);
+    return result;
   }
 
   private KafkaRecordEntity makeInputEntity(byte[] key, byte[] payload, Headers headers)

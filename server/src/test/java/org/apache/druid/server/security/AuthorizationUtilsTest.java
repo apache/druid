@@ -23,6 +23,9 @@ import com.google.common.base.Function;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.UnionDataSource;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.policy.NoRestrictionPolicy;
 import org.apache.druid.query.policy.RowFilterPolicy;
@@ -42,9 +45,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 public class AuthorizationUtilsTest
 {
+  /**
+   * A system table is a SYSTEM_TABLE resource named after the table. Its {@code sys.}-prefixed table name is never a
+   * datasource resource, so it can't collide with a real datasource of that name.
+   */
+  @Test
+  public void testGetDataSourceResourcesForSystemTables()
+  {
+    Assertions.assertEquals(
+        Set.of(new Resource("tasks", ResourceType.SYSTEM_TABLE)),
+        AuthorizationUtils.getDataSourceResources(new SystemTableDataSource("tasks"))
+    );
+    Assertions.assertEquals(
+        Set.of(new Resource("sys.tasks", ResourceType.DATASOURCE), new Resource("tasks", ResourceType.SYSTEM_TABLE)),
+        AuthorizationUtils.getDataSourceResources(
+            new UnionDataSource(List.of(new TableDataSource("sys.tasks"), new SystemTableDataSource("tasks")))
+        )
+    );
+  }
+
 
   @Test
   public void testFilterResourcesWithAllowAllAuthorizer()
@@ -253,6 +276,40 @@ public class AuthorizationUtilsTest
     Assertions.assertEquals("myDatasource", dims.get("resourceName"));
     Assertions.assertEquals(ResourceType.DATASOURCE, dims.get("resourceType"));
     Assertions.assertEquals(Action.READ.toString(), dims.get("action"));
+  }
+
+  @Test
+  public void testAuthorizeAllResourceActions_denyMessageDoesNotNameResourceButRecordsIt()
+  {
+    final String authorizerName = "testAuthorizer";
+    final AuthenticationResult authenticationResult = new AuthenticationResult(
+        "someUser",
+        authorizerName,
+        "authenticator",
+        null
+    );
+    final Authorizer denyExternal = (authResult, resource, action) ->
+        ResourceType.EXTERNAL.equals(resource.getType()) ? Access.deny("role has no input source grant") : Access.OK;
+
+    final Map<String, Authorizer> authorizerMap = new HashMap<>();
+    authorizerMap.put(authorizerName, denyExternal);
+    final AuthorizerMapper mapper = new AuthorizerMapper(authorizerMap);
+
+    final AuthorizationResult result = AuthorizationUtils.authorizeAllResourceActions(
+        authenticationResult,
+        List.of(
+            new ResourceAction(new Resource("dst", ResourceType.DATASOURCE), Action.WRITE),
+            new ResourceAction(new Resource("http", ResourceType.EXTERNAL), Action.READ)
+        ),
+        mapper
+    );
+
+    Assertions.assertFalse(result.allowBasicAccess());
+    Assertions.assertEquals("Unauthorized, role has no input source grant", result.getErrorMessage());
+    Assertions.assertEquals(
+        Optional.of(new ResourceAction(new Resource("http", ResourceType.EXTERNAL), Action.READ)),
+        result.getDeniedResourceAction()
+    );
   }
 
   @Test

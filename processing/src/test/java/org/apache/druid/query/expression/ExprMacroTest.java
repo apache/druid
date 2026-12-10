@@ -69,6 +69,9 @@ public class ExprMacroTest
     assertExpr("like(x, 'b__')", 0L);
     assertExpr("like(x, '%x%')", 0L);
     assertExpr("like(x, '')", 0L);
+    assertExpr("like('foo\\n', 'foo')", 0L);
+    assertExpr("like('foo\\n', '%o')", 0L);
+    assertExpr("like('foo\\n', 'foo%')", 1L);
   }
 
   @Test

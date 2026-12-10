@@ -19,6 +19,7 @@
 
 package org.apache.druid.frame.processor.manager;
 
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Iterators;
 import org.apache.druid.frame.processor.FrameProcessor;
 import org.apache.druid.java.util.common.guava.Sequence;
@@ -46,6 +47,9 @@ public class ProcessorManagers
 
   /**
    * Manager with processors derived from a {@link Sequence}. Returns the number of processors run.
+   * Processors not returned from {@link ProcessorManager#next()} before {@link ProcessorManager#close()} are not
+   * cleaned up. If processors hold resources, create them lazily (for example, with {@link Sequence#map}), with no
+   * operations such as filtering applied after the one that creates them.
    */
   public static <T> ProcessorManager<T, Long> of(final Sequence<? extends FrameProcessor<T>> processors)
   {
@@ -54,6 +58,9 @@ public class ProcessorManagers
 
   /**
    * Manager with processors derived from an {@link Iterable}. Returns the number of processors run.
+   * Processors not returned from {@link ProcessorManager#next()} before {@link ProcessorManager#close()} are not
+   * cleaned up. If processors hold resources, create them lazily (for example, with {@link Iterables#transform}),
+   * with no operations such as filtering applied after the one that creates them.
    */
   public static <T> ProcessorManager<T, Long> of(final Iterable<? extends FrameProcessor<T>> processors)
   {

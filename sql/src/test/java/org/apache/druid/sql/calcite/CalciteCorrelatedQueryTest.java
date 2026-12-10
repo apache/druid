@@ -43,6 +43,7 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.join.JoinType;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.sql.calcite.DecoupledTestConfig.IgnoreQueriesReason;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -147,8 +148,8 @@ public class CalciteCorrelatedQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("country"),
-                                    makeColumnExpression("j0._d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "country"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0._d0")
                                 ),
                                 JoinType.LEFT
                             )
@@ -237,8 +238,8 @@ public class CalciteCorrelatedQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("country"),
-                                    makeColumnExpression("j0._d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "country"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0._d0")
                                 ),
                                 JoinType.LEFT,
                                 equality("city", "B", ColumnType.STRING)
@@ -336,8 +337,8 @@ public class CalciteCorrelatedQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("country"),
-                                    makeColumnExpression("j0._d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "country"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0._d0")
                                 ),
                                 JoinType.LEFT
                             )
@@ -430,8 +431,8 @@ public class CalciteCorrelatedQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("country"),
-                                    makeColumnExpression("j0._d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "country"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0._d0")
                                 ),
                                 JoinType.LEFT,
                                 equality("city", "B", ColumnType.STRING)
@@ -524,8 +525,8 @@ public class CalciteCorrelatedQueryTest extends BaseCalciteQueryTest
                                 ),
                                 "j0.",
                                 equalsCondition(
-                                    makeColumnExpression("country"),
-                                    makeColumnExpression("j0._d0")
+                                    DruidExpression.ofColumn(ColumnType.STRING, "country"),
+                                    DruidExpression.ofColumn(ColumnType.STRING, "j0._d0")
                                 ),
                                 JoinType.LEFT,
                                 equality("city", "B", ColumnType.STRING)

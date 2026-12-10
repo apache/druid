@@ -175,6 +175,7 @@ public class NativeSqlEngineRunningQueriesTest
         NoopPolicyEnforcer.instance(),
         CalciteTests.TEST_AUTHORIZER_MAPPER,
         new DefaultQueryConfig(Map.of()),
+        Map.of(),
         null,
         registry
     );

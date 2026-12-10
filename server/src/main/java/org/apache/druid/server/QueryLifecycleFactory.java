@@ -33,8 +33,10 @@ import org.apache.druid.server.broker.QueryConfigSnapshot;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthorizerMapper;
+import org.apache.druid.server.system.table.SystemTableDescriptor;
 
 import javax.annotation.Nullable;
+import java.util.Map;
 
 @LazySingleton
 public class QueryLifecycleFactory
@@ -49,6 +51,7 @@ public class QueryLifecycleFactory
   private final AuthConfig authConfig;
   private final PolicyEnforcer policyEnforcer;
   private final BrokerViewOfBrokerConfig brokerViewOfBrokerConfig;
+  private final Map<String, SystemTableDescriptor> systemTableDescriptors;
   private final RunningQueryRegistry runningQueryRegistry;
 
   @Inject
@@ -62,6 +65,7 @@ public class QueryLifecycleFactory
       final PolicyEnforcer policyEnforcer,
       final AuthorizerMapper authorizerMapper,
       final QueryConfigProvider queryConfigProvider,
+      final Map<String, SystemTableDescriptor> systemTableDescriptors,
       @Nullable final BrokerViewOfBrokerConfig brokerViewOfBrokerConfig,
       final RunningQueryRegistry runningQueryRegistry
   )
@@ -73,6 +77,7 @@ public class QueryLifecycleFactory
     this.requestLogger = requestLogger;
     this.authorizerMapper = authorizerMapper;
     this.queryConfigProvider = queryConfigProvider;
+    this.systemTableDescriptors = systemTableDescriptors;
     this.authConfig = authConfig;
     this.policyEnforcer = policyEnforcer;
     this.brokerViewOfBrokerConfig = brokerViewOfBrokerConfig;
@@ -93,6 +98,7 @@ public class QueryLifecycleFactory
       final PolicyEnforcer policyEnforcer,
       final AuthorizerMapper authorizerMapper,
       final QueryConfigProvider queryConfigProvider,
+      final Map<String, SystemTableDescriptor> systemTableDescriptors,
       @Nullable final BrokerViewOfBrokerConfig brokerViewOfBrokerConfig
   )
   {
@@ -106,6 +112,7 @@ public class QueryLifecycleFactory
         policyEnforcer,
         authorizerMapper,
         queryConfigProvider,
+        systemTableDescriptors,
         brokerViewOfBrokerConfig,
         new RunningQueryRegistry()
     );
@@ -129,6 +136,7 @@ public class QueryLifecycleFactory
         authConfig,
         policyEnforcer,
         configSnapshot,
+        systemTableDescriptors,
         runningQueryRegistry,
         System.currentTimeMillis(),
         System.nanoTime()

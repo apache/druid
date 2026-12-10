@@ -35,6 +35,7 @@ import org.apache.druid.guice.annotations.NativeQuery;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.server.QueryScheduler;
+import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.sql.SqlLifecycleManager;
 import org.apache.druid.sql.SqlStatementFactory;
@@ -180,7 +181,8 @@ public class SqlModule implements DruidModule
         final ServiceEmitter emitter,
         final RequestLogger requestLogger,
         final QueryScheduler queryScheduler,
-        final SqlLifecycleManager sqlLifecycleManager
+        final SqlLifecycleManager sqlLifecycleManager,
+        final ServerConfig serverConfig
     )
     {
       return new SqlToolbox(
@@ -189,7 +191,8 @@ public class SqlModule implements DruidModule
           emitter,
           requestLogger,
           queryScheduler,
-          sqlLifecycleManager
+          sqlLifecycleManager,
+          serverConfig.getErrorResponseTransformStrategy()
       );
     }
 

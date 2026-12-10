@@ -393,7 +393,7 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
   @Override
   public List<Interval> getUnusedSegmentIntervals(
       String dataSource,
-      @Nullable DateTime minStartTime,
+      @Nullable DateTime minEndTime,
       DateTime maxEndTime,
       int limit,
       DateTime maxUsedStatusLastUpdatedTime
@@ -402,7 +402,7 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
     return inReadOnlyTransaction(
         sql -> sql.retrieveUnusedSegmentIntervals(
             dataSource,
-            minStartTime,
+            minEndTime,
             maxEndTime,
             limit,
             maxUsedStatusLastUpdatedTime
