@@ -23,7 +23,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.ArenaMemoryAllocatorFactory;
+import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.write.FrameWriter;
 import org.apache.druid.frame.write.FrameWriterFactory;
 import org.apache.druid.frame.write.FrameWriters;
@@ -110,7 +110,7 @@ public class CursorFactoryRowsAndColumns implements CloseableShapeshifter, RowsA
       final ColumnSelectorFactory columnSelectorFactory = cursor.getColumnSelectorFactory();
 
       final FrameWriterFactory frameWriterFactory = FrameWriters.makeColumnBasedFrameWriterFactory(
-          new ArenaMemoryAllocatorFactory(allocatorCapacity),
+          new HeapMemoryAllocatorFactory(allocatorCapacity),
           rowSignature,
           Collections.emptyList()
       );
