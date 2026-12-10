@@ -37,7 +37,10 @@ import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.system.table.QueryContextParametersTableDataProvider;
 import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableColumnSelection;
+import org.apache.druid.server.system.table.SystemTableCursorFactory;
 import org.apache.druid.server.system.table.SystemTableRowAuthorizer;
+import org.apache.druid.server.system.table.SystemTableRowGroup;
 import org.apache.druid.sql.calcite.table.DruidTable;
 import org.apache.druid.sql.calcite.table.RowSignatures;
 
@@ -121,9 +124,11 @@ public class SystemQueryContextParametersTable extends AbstractTable
   {
     final SystemTableAccess access = ROW_AUTHORIZER.authorize(authenticationResult, authorizerMapper);
     final List<Object[]> rows = new ArrayList<>();
-    for (final Object[] row : access.apply(
-        QueryContextParametersTableDataProvider.getRows(jsonMapper, queryConfigProvider, properties)
-    )) {
+    final SystemTableColumnSelection allColumns = SystemTableColumnSelection.all(ROW_SIGNATURE);
+    final Iterable<SystemTableRowGroup> rowGroups =
+        new QueryContextParametersTableDataProvider(jsonMapper, queryConfigProvider, properties)
+            .getRowGroups(List.of(), allColumns, SystemTableCursorFactory.ROW_GROUP_SIZE);
+    for (final Object[] row : access.apply(SystemTableRowGroup.toRows(rowGroups, allColumns))) {
       for (final int column : ARRAY_COLUMNS) {
         if (row[column] != null) {
           row[column] = SortableStringList.of((Object[]) row[column]);

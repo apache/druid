@@ -67,7 +67,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   /**
    * The number of rows that a row group holds at most when the rows are read one at a time.
    */
-  static final int ROW_GROUP_SIZE = 512;
+  public static final int ROW_GROUP_SIZE = 512;
 
   private final SystemTableDataProvider dataProvider;
   private final RowSignature rowSignature;

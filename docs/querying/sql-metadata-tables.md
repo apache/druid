@@ -190,9 +190,10 @@ support continues to use the Broker's SQL interpreter, even when `useDruidEngine
 For `sys.server_properties`, the Broker gathers the rows of the table from every service that serves it. For
 `sys.segments` and `sys.query_context_parameters`, it reads its own rows. A native query sent to the `/druid/v2/`
 endpoint of a service that serves the table, with a `systemTable` datasource, reads only the rows of that service. Only
-Brokers serve `sys.segments` and `sys.query_context_parameters`. The Router, Coordinator, Overlord, and Middle Manager accept only Scan queries on a system table they serve. The Router
-forwards to a Broker the queries on a system table that the Router doesn't serve, and the queries that read a system
-table through a subquery or a join. The Broker then reads its own rows.
+Brokers serve `sys.segments` and `sys.query_context_parameters`. The Router, Coordinator, Overlord, and Middle Manager
+accept only Scan queries on a system table they serve. The Router forwards to a Broker the queries on a system table
+that the Router doesn't serve, and the queries that read a system table through a subquery or a join. The Broker then
+reads its own rows.
 
 The parameter defaults to `false`. During a rolling upgrade, leave the server property and the parameter disabled
 until all services have been upgraded. After the upgrade, you can enable it by query or set

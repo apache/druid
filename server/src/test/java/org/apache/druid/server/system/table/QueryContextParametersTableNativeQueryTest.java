@@ -81,8 +81,10 @@ public class QueryContextParametersTableNativeQueryTest
   private final DefaultObjectMapper jsonMapper = new DefaultObjectMapper();
   private final DefaultQueryConfig queryConfig = new DefaultQueryConfig(Map.of("timeout", 30000));
   private final Properties properties = new Properties();
+  private final QueryContextParametersTableDataProvider provider =
+      new QueryContextParametersTableDataProvider(jsonMapper, queryConfig, properties);
   private final SystemTableSegmentWrangler wrangler = new SystemTableSegmentWrangler(
-      Map.of(TABLE, new QueryContextParametersTableDataProvider(jsonMapper, queryConfig, properties)),
+      Map.of(TABLE, provider),
       Map.of(TABLE, new QueryContextParametersTableDescriptor())
   );
 
@@ -94,8 +96,7 @@ public class QueryContextParametersTableNativeQueryTest
   public void testScanReturnsEveryValueToCallerThatMayReadConfig()
   {
     final List<Object[]> rows = scanAllColumns(true);
-    final List<Object[]> expectedRows =
-        QueryContextParametersTableDataProvider.getRows(jsonMapper, queryConfig, properties);
+    final List<Object[]> expectedRows = providerRows();
 
     Assertions.assertEquals(expectedRows.size(), rows.size());
     for (int i = 0; i < rows.size(); i++) {
@@ -113,8 +114,7 @@ public class QueryContextParametersTableNativeQueryTest
   public void testScanHidesEffectiveDefaultsFromCallerThatMayNotReadConfig()
   {
     final List<Object[]> rows = scanAllColumns(false);
-    final List<Object[]> expectedRows =
-        QueryContextParametersTableDataProvider.getRows(jsonMapper, queryConfig, properties);
+    final List<Object[]> expectedRows = providerRows();
 
     Assertions.assertEquals(expectedRows.size(), rows.size());
     for (int i = 0; i < rows.size(); i++) {
@@ -173,7 +173,7 @@ public class QueryContextParametersTableNativeQueryTest
     final ColumnAccessor effectiveSource = rac.findColumn("effective_source").toAccessor();
     final ColumnAccessor rowNumber = rac.findColumn("rn").toAccessor();
     Assertions.assertEquals(
-        QueryContextParametersTableDataProvider.getRows(jsonMapper, queryConfig, properties).size(),
+        providerRows().size(),
         rac.numRows()
     );
     for (int i = 0; i < rac.numRows(); i++) {
@@ -183,6 +183,19 @@ public class QueryContextParametersTableNativeQueryTest
         Assertions.assertTrue(((String) name.getObject(i - 1)).compareTo((String) name.getObject(i)) < 0);
       }
     }
+  }
+
+  /**
+   * Returns every row of the provider with every column, read in small row groups so that the provider refills its row
+   * group several times.
+   */
+  private List<Object[]> providerRows()
+  {
+    final SystemTableColumnSelection allColumns =
+        SystemTableColumnSelection.all(QueryContextParametersTableDescriptor.ROW_SIGNATURE);
+    final List<Object[]> rows = new ArrayList<>();
+    SystemTableRowGroup.toRows(provider.getRowGroups(List.of(), allColumns, 7), allColumns).forEach(rows::add);
+    return rows;
   }
 
   private List<Object[]> scanAllColumns(final boolean canReadConfig)
