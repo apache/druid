@@ -27,8 +27,8 @@ import com.google.common.collect.Lists;
 import org.apache.druid.collections.CloseableDefaultBlockingPool;
 import org.apache.druid.collections.CloseableStupidPool;
 import org.apache.druid.collections.ReferenceCountingResourceHolder;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryDataSource;
@@ -181,7 +181,7 @@ public class GroupByQueryMergeBufferTest extends InitializedNullHandlingTest
 
   public GroupByQueryMergeBufferTest(QueryRunner<ResultRow> runner)
   {
-    this.runner = FACTORY.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+    this.runner = FACTORY.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
   }
 
   @BeforeEach
