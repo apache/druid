@@ -186,6 +186,9 @@ To disable automated metadata cleanup
 set the following properties in the `coordinator/runtime.properties` file:
 
 ```properties
+# Keep unused segments
+druid.coordinator.kill.on=false
+
 # Keep audit records
 druid.coordinator.kill.audit.on=false
 
