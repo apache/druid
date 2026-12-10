@@ -41,7 +41,6 @@ module.exports={
   },
   "onBrokenLinks": "log",
   markdown: {
-    mermaid: true,
     hooks: {
       onBrokenMarkdownLinks: "throw"
     }
@@ -75,8 +74,7 @@ module.exports={
         "redirects": Redirects
       }
     ],
-    "docusaurus-lunr-search",
-    "@docusaurus/theme-mermaid"
+    "docusaurus-lunr-search"
   ],
   "themeConfig": {
     colorMode: {
