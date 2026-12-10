@@ -19,7 +19,9 @@
 
 package org.apache.druid.security.basic;
 
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.SettableFuture;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscovery;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
@@ -33,6 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.mockito.ArgumentCaptor;
 
 import java.net.URI;
 import java.util.Collections;
@@ -41,7 +44,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class CommonCacheNotifierTest
@@ -156,5 +161,60 @@ class CommonCacheNotifierTest
     // Thread.currentThread().interrupt(). The while(!Thread.interrupted()) then exits.
     notifier.stop();
     Thread.sleep(500);
+  }
+
+  @Test
+  @Timeout(10)
+  void testSuccessfulNotificationSendsHttpRequests() throws Exception
+  {
+    DruidNode druidNode = mock(DruidNode.class);
+    when(druidNode.getUriToUse()).thenReturn(URI.create("http://localhost:8080"));
+
+    DiscoveryDruidNode discoveryNode = mock(DiscoveryDruidNode.class);
+    when(discoveryNode.getDruidNode()).thenReturn(druidNode);
+
+    DruidNodeDiscovery nodeDiscovery = mock(DruidNodeDiscovery.class);
+    when(nodeDiscovery.getAllNodes()).thenReturn(Collections.singletonList(discoveryNode));
+    when(discoveryProvider.getForNodeRole(any())).thenReturn(nodeDiscovery);
+
+    CountDownLatch httpGoReached = new CountDownLatch(1);
+
+    StatusResponseHolder okResponse = mock(StatusResponseHolder.class);
+    when(okResponse.getStatus()).thenReturn(HttpResponseStatus.OK);
+
+    when(httpClient.go(any(Request.class), any(HttpResponseHandler.class), any(Duration.class)))
+        .thenAnswer(invocation -> {
+          httpGoReached.countDown();
+          return Futures.immediateFuture(okResponse);
+        });
+
+    notifier = createNotifier(true, 5000);
+    notifier.start();
+
+    notifier.addUpdate(ITEM_NAME, new byte[]{1, 2, 3});
+
+    assertTrue(httpGoReached.await(5, TimeUnit.SECONDS), "httpClient.go() should have been called");
+
+    // Allow the response processing loop to complete
+    Thread.sleep(500);
+
+    verify(httpClient, atLeastOnce()).go(any(Request.class), any(HttpResponseHandler.class), any(Duration.class));
+  }
+
+  @Test
+  @Timeout(10)
+  void testNotificationsDisabledSkipsHttpCalls() throws Exception
+  {
+    notifier = createNotifier(false, 5000);
+    notifier.start();
+
+    notifier.addUpdate(ITEM_NAME, new byte[]{1, 2, 3});
+
+    // Allow time for the update to be dequeued and the enableCacheNotifications check to run
+    Thread.sleep(500);
+
+    // httpClient.go() should never be called because notifications are disabled
+    verify(httpClient, org.mockito.Mockito.never())
+        .go(any(Request.class), any(HttpResponseHandler.class), any(Duration.class));
   }
 }
