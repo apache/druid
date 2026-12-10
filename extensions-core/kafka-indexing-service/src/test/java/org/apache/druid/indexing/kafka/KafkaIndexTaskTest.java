@@ -2401,6 +2401,68 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
   public void testPauseWhileQueryHoldsPersistedIndexes() throws Exception
   {
+    final HeldBackTask heldBack = runTaskHeldBackByQueries();
+    final KafkaIndexTask task = heldBack.task;
+    final SegmentGenerationMetrics metrics = task.getRunner().getSegmentGenerationMetrics();
+
+    final Response pauseResponse = task.getRunner().pause();
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), pauseResponse.getStatus());
+    Assertions.assertEquals(Status.PAUSED, task.getRunner().getStatus());
+    final Map<KafkaTopicPartition, Long> pausedOffsets = OBJECT_MAPPER.readValue(
+        pauseResponse.getEntity().toString(),
+        new TypeReference<>() {}
+    );
+    Assertions.assertEquals(ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 7L), pausedOffsets);
+
+    task.getRunner().resume();
+    Assertions.assertThrows(TimeoutException.class, () -> heldBack.future.get(2, TimeUnit.SECONDS));
+    Assertions.assertEquals(4, task.getRunner().getRowIngestionMeters().getProcessed());
+    Assertions.assertTrue(metrics.releaseBackPressureMillis() >= 1000);
+
+    Assertions.assertEquals(1, countRows(heldBack.heldByFirstQuery));
+    Assertions.assertEquals(3, countRows(heldBack.heldBySecondQuery));
+    Assertions.assertEquals(TaskState.SUCCESS, heldBack.future.get().getStatusCode());
+    verifyTaskMetrics(task, RowMeters.with().bytes(getTotalSizeOfRecords(0, 5)).totalProcessed(5));
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
+  public void testStopGracefullyWhileQueryHoldsPersistedIndexes() throws Exception
+  {
+    final HeldBackTask heldBack = runTaskHeldBackByQueries();
+
+    heldBack.task.getRunner().stopGracefully();
+
+    Assertions.assertEquals(TaskState.SUCCESS, heldBack.future.get().getStatusCode());
+  }
+
+  private static class HeldBackTask
+  {
+    private final KafkaIndexTask task;
+    private final ListenableFuture<TaskStatus> future;
+    private final Sequence<Result<TimeseriesResultValue>> heldByFirstQuery;
+    private final Sequence<Result<TimeseriesResultValue>> heldBySecondQuery;
+
+    private HeldBackTask(
+        final KafkaIndexTask task,
+        final ListenableFuture<TaskStatus> future,
+        final Sequence<Result<TimeseriesResultValue>> heldByFirstQuery,
+        final Sequence<Result<TimeseriesResultValue>> heldBySecondQuery
+    )
+    {
+      this.task = task;
+      this.future = future;
+      this.heldByFirstQuery = heldByFirstQuery;
+      this.heldBySecondQuery = heldBySecondQuery;
+    }
+  }
+
+  /**
+   * Runs a task that, after four of five records, holds back reading because queries keep the indexes of two persists
+   * open. Returns once the task has been held back for a while. The queries hold their indexes until consumed.
+   */
+  private HeldBackTask runTaskHeldBackByQueries() throws Exception
+  {
     // With maxPendingPersists of 0, the heap budget has room for one persist whose indexes queries still hold.
     maxRowsInMemory = 2;
     // Each insertData() commits a transaction, whose marker takes an offset: the records land at 0, 2, 4, 6 and 8.
@@ -2446,25 +2508,10 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
       Thread.sleep(25);
     }
     insertData(records.subList(4, 5));
-
-    final Response pauseResponse = task.getRunner().pause();
-    Assertions.assertEquals(Response.Status.OK.getStatusCode(), pauseResponse.getStatus());
-    Assertions.assertEquals(Status.PAUSED, task.getRunner().getStatus());
-    final Map<KafkaTopicPartition, Long> pausedOffsets = OBJECT_MAPPER.readValue(
-        pauseResponse.getEntity().toString(),
-        new TypeReference<>() {}
-    );
-    Assertions.assertEquals(ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 7L), pausedOffsets);
-
-    task.getRunner().resume();
-    Assertions.assertThrows(TimeoutException.class, () -> future.get(2, TimeUnit.SECONDS));
-    Assertions.assertEquals(4, task.getRunner().getRowIngestionMeters().getProcessed());
-    Assertions.assertTrue(metrics.releaseBackPressureMillis() >= 1000);
-
-    Assertions.assertEquals(1, countRows(heldByFirstQuery));
-    Assertions.assertEquals(3, countRows(heldBySecondQuery));
-    Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
-    verifyTaskMetrics(task, RowMeters.with().bytes(getTotalSizeOfRecords(0, 5)).totalProcessed(5));
+    while (metrics.releaseBackPressureMillis() < 200) {
+      Thread.sleep(25);
+    }
+    return new HeldBackTask(task, future, heldByFirstQuery, heldBySecondQuery);
   }
 
   @Test

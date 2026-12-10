@@ -803,6 +803,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
                       {
                         log.error("Persist failed, dying");
                         backgroundThreadException = t;
+                        wakeAwaitReadyToRead();
                       }
                     },
                     MoreExecutors.directExecutor()
@@ -1621,7 +1622,6 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     try {
       waitResult = gate.awaitWithinLimit(
           releaseConfig.getTimeoutNanos(),
-          releaseConfig.getPollNanos(),
           () -> pauseRequested || stopRequested.get() || backgroundThreadException != null
       );
     }
@@ -1645,6 +1645,18 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     log.makeAlert(message).addData("dataSource", task.getDataSource()).emit();
     gate.untrackAll();
     return true;
+  }
+
+  /**
+   * Makes {@link #awaitReadyToRead()} evaluate the pause, stop and failure state again. Call it after changing that
+   * state from a thread other than the run thread.
+   */
+  private void wakeAwaitReadyToRead()
+  {
+    final Appenderator currentAppenderator = appenderator;
+    if (currentAppenderator != null) {
+      currentAppenderator.getSwappedIndexReleaseGate().wake();
+    }
   }
 
   private boolean isPaused()
@@ -1764,6 +1776,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   {
     log.info("Stopping gracefully (status: [%s])", status);
     stopRequested.set(true);
+    wakeAwaitReadyToRead();
 
     synchronized (statusLock) {
       if (status == Status.PUBLISHING) {
@@ -2200,6 +2213,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
       catch (Exception e) {
         log.error(e, "Failed to set end offsets.");
         backgroundThreadException = e;
+        wakeAwaitReadyToRead();
         // should resume to immediately finish kafka index task as failed
         resume();
         return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
@@ -2281,6 +2295,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     pauseLock.lockInterruptibly();
     try {
       pauseRequested = true;
+      wakeAwaitReadyToRead();
 
       pollRetryLock.lockInterruptibly();
       try {

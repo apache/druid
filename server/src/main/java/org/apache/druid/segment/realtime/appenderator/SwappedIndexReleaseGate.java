@@ -90,11 +90,11 @@ public class SwappedIndexReleaseGate
    * Waits until no more tracked groups are open than the limit allows, the timeout elapses or {@code cancelled} turns
    * true.
    * <p>
-   * {@code cancelled} is evaluated at least every {@code pollNanos}, while the gate is locked: it must not block.
+   * {@code cancelled} is evaluated while the gate is locked: it must not block. Whoever makes it turn true must call
+   * {@link #wake()} afterwards.
    */
   public synchronized WaitResult awaitWithinLimit(
       final long timeoutNanos,
-      final long pollNanos,
       final BooleanSupplier cancelled
   ) throws InterruptedException
   {
@@ -107,10 +107,18 @@ public class SwappedIndexReleaseGate
         return WaitResult.TIMED_OUT;
       }
       final long startNanos = System.nanoTime();
-      TimeUnit.NANOSECONDS.timedWait(this, Math.min(remainingNanos, pollNanos));
+      TimeUnit.NANOSECONDS.timedWait(this, remainingNanos);
       remainingNanos -= System.nanoTime() - startNanos;
     }
     return WaitResult.WITHIN_LIMIT;
+  }
+
+  /**
+   * Makes a thread that waits in {@link #awaitWithinLimit} evaluate its cancel check again.
+   */
+  public synchronized void wake()
+  {
+    notifyAll();
   }
 
   /**

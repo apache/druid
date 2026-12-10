@@ -38,11 +38,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
 {
-  private static final long SHORT_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
   private static final long LONG_NANOS = TimeUnit.HOURS.toNanos(1);
 
   @Test
@@ -173,7 +172,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(1);
     gate.trackGroup(ImmutableList.of(newHydrant()));
-    Assertions.assertEquals(WaitResult.WITHIN_LIMIT, gate.awaitWithinLimit(0L, SHORT_NANOS, () -> true));
+    Assertions.assertEquals(WaitResult.WITHIN_LIMIT, gate.awaitWithinLimit(0L, () -> true));
   }
 
   @Test
@@ -183,22 +182,44 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     gate.trackGroup(ImmutableList.of(newHydrant()));
     Assertions.assertEquals(
         WaitResult.TIMED_OUT,
-        gate.awaitWithinLimit(TimeUnit.MILLISECONDS.toNanos(50), SHORT_NANOS, () -> false)
+        gate.awaitWithinLimit(TimeUnit.MILLISECONDS.toNanos(50), () -> false)
     );
   }
 
   @Test
-  public void testAwaitChecksCancelledEveryPollUntilCancelled() throws InterruptedException
+  @Timeout(value = 30, unit = TimeUnit.SECONDS)
+  public void testAwaitReturnsAtOnceWhenAlreadyCancelled() throws InterruptedException
   {
     final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
     gate.trackGroup(ImmutableList.of(newHydrant()));
-    final AtomicInteger checks = new AtomicInteger();
+    Assertions.assertEquals(WaitResult.CANCELLED, gate.awaitWithinLimit(LONG_NANOS, () -> true));
+  }
 
-    Assertions.assertEquals(
-        WaitResult.CANCELLED,
-        gate.awaitWithinLimit(LONG_NANOS, SHORT_NANOS, () -> checks.incrementAndGet() == 3)
-    );
-    Assertions.assertEquals(3, checks.get());
+  @Test
+  @Timeout(value = 30, unit = TimeUnit.SECONDS)
+  public void testAwaitWakesUpOnceWokenAfterCancel() throws Exception
+  {
+    final SwappedIndexReleaseGate gate = new SwappedIndexReleaseGate(0);
+    gate.trackGroup(ImmutableList.of(newHydrant()));
+    final AtomicBoolean cancelled = new AtomicBoolean();
+
+    final CountDownLatch waiting = new CountDownLatch(1);
+    final ExecutorService executor = Execs.singleThreaded("gate-await");
+    try {
+      final Future<WaitResult> waitResult = executor.submit(
+          () -> gate.awaitWithinLimit(LONG_NANOS, () -> {
+            waiting.countDown();
+            return cancelled.get();
+          })
+      );
+      waiting.await();
+      cancelled.set(true);
+      gate.wake();
+      Assertions.assertEquals(WaitResult.CANCELLED, waitResult.get());
+    }
+    finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test
@@ -215,7 +236,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     final ExecutorService executor = Execs.singleThreaded("gate-await");
     try {
       final Future<WaitResult> waitResult = executor.submit(
-          () -> gate.awaitWithinLimit(LONG_NANOS, LONG_NANOS, () -> {
+          () -> gate.awaitWithinLimit(LONG_NANOS, () -> {
             waiting.countDown();
             return false;
           })
@@ -240,7 +261,7 @@ public class SwappedIndexReleaseGateTest extends InitializedNullHandlingTest
     final ExecutorService executor = Execs.singleThreaded("gate-await");
     try {
       final Future<WaitResult> waitResult = executor.submit(
-          () -> gate.awaitWithinLimit(LONG_NANOS, LONG_NANOS, () -> {
+          () -> gate.awaitWithinLimit(LONG_NANOS, () -> {
             waiting.countDown();
             return false;
           })

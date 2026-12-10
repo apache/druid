@@ -33,7 +33,7 @@ public class SwappedIndexReleaseConfigTest
   @Test
   public void testTimeoutNanos()
   {
-    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, Period.seconds(5), null, null);
+    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, Period.seconds(5), null);
     Assertions.assertEquals(TimeUnit.SECONDS.toNanos(5), config.getTimeoutNanos());
   }
 
@@ -44,39 +44,12 @@ public class SwappedIndexReleaseConfigTest
   }
 
   @Test
-  public void testPollNanos()
-  {
-    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, null, null, Period.seconds(2));
-    Assertions.assertEquals(TimeUnit.SECONDS.toNanos(2), config.getPollNanos());
-  }
-
-  @Test
-  public void testDefaultPollNanos()
-  {
-    Assertions.assertEquals(TimeUnit.MILLISECONDS.toNanos(100), SwappedIndexReleaseConfig.DEFAULT.getPollNanos());
-    Assertions.assertEquals(
-        SwappedIndexReleaseConfig.DEFAULT.getPollPeriod().toStandardDuration(),
-        Period.parse("PT0.1S").toStandardDuration()
-    );
-  }
-
-  @Test
-  public void testNonPositivePollPeriodIsRejected()
-  {
-    final DruidException e = Assertions.assertThrows(
-        DruidException.class,
-        () -> new SwappedIndexReleaseConfig(null, null, null, Period.ZERO)
-    );
-    Assertions.assertTrue(e.getMessage().contains("must be positive"), e.getMessage());
-  }
-
-  @Test
   public void testNonPositiveTimeoutIsRejected()
   {
     for (final Period timeout : ImmutableList.of(Period.ZERO, Period.seconds(-1))) {
       final DruidException e = Assertions.assertThrows(
           DruidException.class,
-          () -> new SwappedIndexReleaseConfig(null, timeout, null, null)
+          () -> new SwappedIndexReleaseConfig(null, timeout, null)
       );
       Assertions.assertTrue(e.getMessage().contains("must be positive"), e.getMessage());
     }
@@ -86,7 +59,7 @@ public class SwappedIndexReleaseConfigTest
   public void testEquals()
   {
     EqualsVerifier.forClass(SwappedIndexReleaseConfig.class)
-                  .withIgnoredFields("timeoutNanos", "pollNanos")
+                  .withIgnoredFields("timeoutNanos")
                   .usingGetClass()
                   .verify();
   }
