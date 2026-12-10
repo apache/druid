@@ -36,6 +36,8 @@ import java.util.concurrent.TimeUnit;
  */
 public class SwappedIndexReleaseConfig
 {
+  private static final Period MAX_POLL_PERIOD = Period.seconds(1);
+
   public static final SwappedIndexReleaseConfig DEFAULT = new SwappedIndexReleaseConfig(null, null, null, null);
 
   public enum TimeoutAction
@@ -82,12 +84,13 @@ public class SwappedIndexReleaseConfig
     this.onTimeout = Configs.valueOrDefault(onTimeout, TimeoutAction.ALERT);
     this.pollPeriod = Configs.valueOrDefault(pollPeriod, Period.millis(100));
     this.pollNanos = toNanos(this.pollPeriod);
-    if (this.pollNanos <= 0) {
+    if (this.pollNanos <= 0 || this.pollNanos > toNanos(MAX_POLL_PERIOD)) {
       throw DruidException.forPersona(DruidException.Persona.OPERATOR)
                           .ofCategory(DruidException.Category.INVALID_INPUT)
                           .build(
-                              "druid.indexer.task.swappedIndexRelease.pollPeriod[%s] must be positive",
-                              this.pollPeriod
+                              "druid.indexer.task.swappedIndexRelease.pollPeriod[%s] must be positive and must not exceed [%s]",
+                              this.pollPeriod,
+                              MAX_POLL_PERIOD
                           );
     }
   }

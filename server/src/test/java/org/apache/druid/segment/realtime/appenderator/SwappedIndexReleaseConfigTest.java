@@ -46,8 +46,8 @@ public class SwappedIndexReleaseConfigTest
   @Test
   public void testPollNanos()
   {
-    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, null, null, Period.seconds(2));
-    Assertions.assertEquals(TimeUnit.SECONDS.toNanos(2), config.getPollNanos());
+    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, null, null, Period.millis(500));
+    Assertions.assertEquals(TimeUnit.MILLISECONDS.toNanos(500), config.getPollNanos());
   }
 
   @Test
@@ -68,6 +68,23 @@ public class SwappedIndexReleaseConfigTest
         () -> new SwappedIndexReleaseConfig(null, null, null, Period.ZERO)
     );
     Assertions.assertTrue(e.getMessage().contains("must be positive"), e.getMessage());
+  }
+
+  @Test
+  public void testPollPeriodAboveOneSecondIsRejected()
+  {
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> new SwappedIndexReleaseConfig(null, null, null, Period.millis(1001))
+    );
+    Assertions.assertTrue(e.getMessage().contains("must not exceed"), e.getMessage());
+  }
+
+  @Test
+  public void testPollPeriodOfOneSecondIsAccepted()
+  {
+    final SwappedIndexReleaseConfig config = new SwappedIndexReleaseConfig(null, null, null, Period.seconds(1));
+    Assertions.assertEquals(TimeUnit.SECONDS.toNanos(1), config.getPollNanos());
   }
 
   @Test
