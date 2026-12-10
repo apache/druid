@@ -63,7 +63,7 @@ import java.util.stream.Stream;
  */
 @ParameterizedClass
 @MethodSource("constructorFeeder")
-public class ExtractionDimFilterTest extends InitializedNullHandlingTest
+public class ExtractionFilterTest extends InitializedNullHandlingTest
 {
   private static final Map<String, String> EXTRACTION_VALUES = ImmutableMap.of(
       "foo1", "extractDimVal"
