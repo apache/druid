@@ -106,6 +106,7 @@ public class IndexerControllerContext implements ControllerContext
       QueryContextParameters.MAX_THREADS.getName(),
       QueryContextParameters.VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED.getName(),
       QueryContextParameters.STORE_EMPTY_COLUMNS.getName(),
+      QueryContextParameters.BUILD_V10.getName(),
       QueryContextParameters.QUERY_ID.getName(),
       QueryContextParameters.SQL_QUERY_ID.getName(),
       QueryContextParameters.DEBUG.getName()

@@ -2405,6 +2405,19 @@ public final class QueryContextParameters
           .visibility(Visibility.HIDDEN)
           .build();
 
+  public static final QueryContextParameter<Boolean> BUILD_V10 =
+      booleanParameter("buildV10")
+          .since("40.0.0").query(Query.SQL).engine(Engine.MSQ)
+          .description(
+              """
+              Whether worker tasks write segments in the V10 segment format. When unset, `druid.indexer.task.buildV10`
+              applies.
+              """
+          )
+          .statement(StatementType.INSERT, StatementType.REPLACE)
+          .visibility(Visibility.HIDDEN)
+          .build();
+
   // endregion
 
   // region Other query context parameters

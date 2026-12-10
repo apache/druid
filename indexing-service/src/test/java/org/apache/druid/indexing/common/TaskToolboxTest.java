@@ -43,6 +43,8 @@ import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.rpc.indexing.NoopOverlordClient;
 import org.apache.druid.segment.IndexIO;
+import org.apache.druid.segment.IndexMergerV10;
+import org.apache.druid.segment.IndexMergerV10Factory;
 import org.apache.druid.segment.IndexMergerV9;
 import org.apache.druid.segment.IndexMergerV9Factory;
 import org.apache.druid.segment.handoff.SegmentHandoffNotifierFactory;
@@ -57,6 +59,7 @@ import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.apache.druid.segment.realtime.ChatHandlerProvider;
 import org.apache.druid.segment.realtime.appenderator.AppenderatorsManager;
 import org.apache.druid.segment.realtime.appenderator.UnifiedIndexerAppenderatorsManager;
+import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
 import org.apache.druid.server.security.AuthTestUtils;
@@ -71,6 +74,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mockito;
 
 import java.io.IOException;
+import java.util.Map;
 
 @SuppressWarnings("DoNotMock")
 public class TaskToolboxTest
@@ -145,7 +149,7 @@ public class TaskToolboxTest
         mockCacheConfig,
         new CachePopulatorStats(),
         mockIndexMergerV9,
-        null,
+        new IndexMergerV10Factory(ObjectMapper, mockIndexIO, OffHeapMemorySegmentWriteOutMediumFactory.instance()),
         null,
         null,
         null,
@@ -243,6 +247,40 @@ public class TaskToolboxTest
   }
 
   @Test
+  public void testIndexMergerDefaultsToV9()
+  {
+    Assertions.assertInstanceOf(IndexMergerV9.class, taskToolbox.build(task).getIndexMerger());
+  }
+
+  @Test
+  public void testIndexMergerFollowsTaskConfigBuildV10()
+  {
+    Assertions.assertInstanceOf(
+        IndexMergerV10.class,
+        taskToolbox.build(makeTaskConfig(true), task).getIndexMerger()
+    );
+  }
+
+  @Test
+  public void testBuildV10ContextEnablesV10()
+  {
+    // A string value, as a client can send it through the MSQ query context, is parsed rather than unboxed.
+    Assertions.assertInstanceOf(
+        IndexMergerV10.class,
+        taskToolbox.build(makeTaskConfig(false), makeTask(Map.of(Tasks.BUILD_V10_KEY, "true"))).getIndexMerger()
+    );
+  }
+
+  @Test
+  public void testBuildV10ContextDisablesV10()
+  {
+    Assertions.assertInstanceOf(
+        IndexMergerV9.class,
+        taskToolbox.build(makeTaskConfig(true), makeTask(Map.of(Tasks.BUILD_V10_KEY, false))).getIndexMerger()
+    );
+  }
+
+  @Test
   public void testCreateAdjustedRuntimeInfoForMiddleManager()
   {
     final AppenderatorsManager appenderatorsManager = Mockito.mock(AppenderatorsManager.class);
@@ -308,5 +346,24 @@ public class TaskToolboxTest
 
     Mockito.verify(appenderatorsManager).getWorkerConfig();
     Mockito.verifyNoMoreInteractions(appenderatorsManager);
+  }
+
+  private TaskConfig makeTaskConfig(boolean buildV10)
+  {
+    return new TaskConfigBuilder()
+        .setBaseDir(temporaryFolder.getRoot().toString())
+        .setBuildV10(buildV10)
+        .build();
+  }
+
+  private static Task makeTask(Map<String, Object> context)
+  {
+    final Task contextTask = EasyMock.createMock(Task.class);
+    EasyMock.expect(contextTask.getId()).andReturn("context_task_id").anyTimes();
+    EasyMock.expect(contextTask.getDataSource()).andReturn("task_ds").anyTimes();
+    EasyMock.expect(contextTask.getContext()).andReturn(context).anyTimes();
+    EasyMock.expect(contextTask.getContextValue(Tasks.STORE_EMPTY_COLUMNS_KEY, true)).andReturn(true).anyTimes();
+    EasyMock.replay(contextTask);
+    return contextTask;
   }
 }
