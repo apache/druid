@@ -110,11 +110,11 @@ public class ExposedAsBrokerQueryComponentSupplierWrapper extends QueryComponent
   @Override
   public void gatherProperties(Properties properties)
   {
-    properties.put("druid.enableTlsPort", "false");
-    properties.put("druid.zk.service.enabled", "false");
-    properties.put("druid.plaintextPort", "12345");
-    properties.put("druid.host", "localhost");
-    properties.put("druid.broker.segment.awaitInitializationOnStart", "false");
+    properties.setProperty("druid.enableTlsPort", "false");
+    properties.setProperty("druid.zk.service.enabled", "false");
+    properties.setProperty("druid.plaintextPort", "12345");
+    properties.setProperty("druid.host", "localhost");
+    properties.setProperty("druid.broker.segment.awaitInitializationOnStart", "false");
   }
 
   @Override

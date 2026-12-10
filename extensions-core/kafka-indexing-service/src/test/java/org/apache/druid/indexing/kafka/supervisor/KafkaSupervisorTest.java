@@ -6580,6 +6580,8 @@ public class KafkaSupervisorTest extends EasyMockSupport
       consumerConfigs.put("metadata.max.age.ms", "1");
       final Properties props = new Properties();
       KafkaRecordSupplier.addConsumerPropertiesFromConfig(props, sortingMapper, consumerProperties);
+      // Kafka config values are not necessarily Strings, so Properties is intentionally used as a Map<String, Object> here.
+      //noinspection UseOfPropertiesAsHashtable
       props.putAll(consumerConfigs);
       Deserializer keyDeserializerObject = new ByteArrayDeserializer();
       Deserializer valueDeserializerObject = new ByteArrayDeserializer();

@@ -206,7 +206,7 @@ public class ForkingTaskRunnerConfigTest
   private ForkingTaskRunnerConfig buildFromProperties(String key, String value)
   {
     final Properties properties = new Properties();
-    properties.put(key, value);
+    properties.setProperty(key, value);
     return CONFIGURATOR.configurate(
         properties,
         IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX,

@@ -111,7 +111,7 @@ public class ThetaSketchSqlAggregatorTest extends BaseCalciteQueryTest
       super.gatherProperties(properties);
 
       // Use APPROX_COUNT_DISTINCT_DS_THETA as APPROX_COUNT_DISTINCT impl for these tests.
-      properties.put(
+      properties.setProperty(
           SqlModule.PROPERTY_SQL_APPROX_COUNT_DISTINCT_CHOICE,
           ThetaSketchApproxCountDistinctSqlAggregator.NAME
       );

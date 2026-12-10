@@ -32,7 +32,7 @@ public class HttpEmitterConfigTest
   public void testDefaults()
   {
     final Properties props = new Properties();
-    props.put("org.apache.druid.java.util.emitter.recipientBaseUrl", "http://example.com/");
+    props.setProperty("org.apache.druid.java.util.emitter.recipientBaseUrl", "http://example.com/");
 
     final ObjectMapper objectMapper = new ObjectMapper();
     final HttpEmitterConfig config = objectMapper.convertValue(
@@ -56,7 +56,7 @@ public class HttpEmitterConfigTest
   public void testDefaultsLegacy()
   {
     final Properties props = new Properties();
-    props.put("org.apache.druid.java.util.emitter.http.url", "http://example.com/");
+    props.setProperty("org.apache.druid.java.util.emitter.http.url", "http://example.com/");
 
     final ObjectMapper objectMapper = new ObjectMapper();
     final HttpEmitterConfig config = objectMapper.convertValue(Emitters.makeHttpMap(props), HttpEmitterConfig.class);

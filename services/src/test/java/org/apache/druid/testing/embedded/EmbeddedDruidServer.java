@@ -223,7 +223,7 @@ public abstract class EmbeddedDruidServer<T extends EmbeddedDruidServer<T>> impl
   final Properties getStartupProperties()
   {
     final Properties serverProperties = new Properties();
-    serverProperties.putAll(this.serverProperties);
+    this.serverProperties.forEach(serverProperties::setProperty);
     return serverProperties;
   }
 

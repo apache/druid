@@ -466,6 +466,8 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
     );
     props.putIfAbsent("isolation.level", "read_committed");
     props.putIfAbsent("group.id", StringUtils.format("kafka-supervisor-%s", IdUtils.getRandomId()));
+    // Kafka config values are not necessarily Strings, so Properties is intentionally used as a Map<String, Object> here.
+    //noinspection UseOfPropertiesAsHashtable
     props.putAll(consumerConfigs);
 
     ClassLoader currCtxCl = Thread.currentThread().getContextClassLoader();

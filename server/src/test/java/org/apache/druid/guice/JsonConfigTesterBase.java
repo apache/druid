@@ -141,8 +141,9 @@ public abstract class JsonConfigTesterBase<T>
         }
       }
     }
-    testProperties.putAll(System.getProperties());
-    testProperties.putAll(propertyValues);
+    final Properties systemProperties = System.getProperties();
+    systemProperties.stringPropertyNames().forEach(propertyName -> testProperties.setProperty(propertyName, systemProperties.getProperty(propertyName)));
+    propertyValues.forEach(testProperties::setProperty);
     injector = Initialization.makeInjectorWithModules(
         GuiceInjectors.makeStartupInjector(),
         ImmutableList.of(simpleJsonConfigModule)

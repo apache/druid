@@ -471,7 +471,7 @@ public class KafkaLookupExtractorFactory implements LookupExtractorFactory
   private Properties getConsumerProperties()
   {
     final Properties properties = new Properties();
-    properties.putAll(kafkaProperties);
+    kafkaProperties.forEach(properties::setProperty);
     // Set the consumer to consume everything and never commit offsets
     properties.setProperty(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
     properties.setProperty(ConsumerConfig.GROUP_ID_CONFIG, factoryId);

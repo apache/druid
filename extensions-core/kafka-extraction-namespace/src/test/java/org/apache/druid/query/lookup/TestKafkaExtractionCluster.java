@@ -170,11 +170,11 @@ public class TestKafkaExtractionCluster
   private Properties makeProducerProperties()
   {
     final Properties kafkaProducerProperties = new Properties();
-    kafkaProducerProperties.putAll(KAFKA_PROPERTIES);
-    kafkaProducerProperties.put("bootstrap.servers", kafkaServer.getBootstrapServers());
-    kafkaProducerProperties.put("key.serializer", ByteArraySerializer.class.getName());
-    kafkaProducerProperties.put("value.serializer", ByteArraySerializer.class.getName());
-    kafkaProducerProperties.put("acks", "all");
+    KAFKA_PROPERTIES.forEach(kafkaProducerProperties::setProperty);
+    kafkaProducerProperties.setProperty("bootstrap.servers", kafkaServer.getBootstrapServers());
+    kafkaProducerProperties.setProperty("key.serializer", ByteArraySerializer.class.getName());
+    kafkaProducerProperties.setProperty("value.serializer", ByteArraySerializer.class.getName());
+    kafkaProducerProperties.setProperty("acks", "all");
     KAFKA_PROPERTIES.put("request.required.acks", "1");
     return kafkaProducerProperties;
   }
