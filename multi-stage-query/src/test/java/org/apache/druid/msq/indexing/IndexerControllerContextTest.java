@@ -112,6 +112,43 @@ public class IndexerControllerContextTest
   }
 
   @Test
+  public void test_makeTaskContext_forwardsKubernetesPodKeys()
+  {
+    final LegacyMSQSpec querySpec = makeQuerySpec(Map.of());
+    final ControllerQueryKernelConfig queryKernelConfig =
+        ControllerQueryKernelConfig.builder()
+                                   .maxRetainedPartitionSketchBytes(1)
+                                   .destination(querySpec.getDestination())
+                                   .build();
+
+    final Map<String, Object> taskContext = IndexerControllerContext.makeTaskContext(
+        querySpec,
+        queryKernelConfig,
+        Map.of(Tasks.POD_TEMPLATE_SELECTION_KEY, "compaction", Tasks.MIN_POD_IMAGE_TAG_KEY, "36.0.0")
+    );
+
+    Assertions.assertEquals("compaction", taskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY));
+    Assertions.assertEquals("36.0.0", taskContext.get(Tasks.MIN_POD_IMAGE_TAG_KEY));
+  }
+
+  @Test
+  public void test_makeTaskContext_noKubernetesPodKeys()
+  {
+    final LegacyMSQSpec querySpec = makeQuerySpec(Map.of());
+    final ControllerQueryKernelConfig queryKernelConfig =
+        ControllerQueryKernelConfig.builder()
+                                   .maxRetainedPartitionSketchBytes(1)
+                                   .destination(querySpec.getDestination())
+                                   .build();
+
+    final Map<String, Object> taskContext =
+        IndexerControllerContext.makeTaskContext(querySpec, queryKernelConfig, Map.of());
+
+    Assertions.assertFalse(taskContext.containsKey(Tasks.POD_TEMPLATE_SELECTION_KEY));
+    Assertions.assertFalse(taskContext.containsKey(Tasks.MIN_POD_IMAGE_TAG_KEY));
+  }
+
+  @Test
   public void test_makeMetricBuilder_startsFromTaskMetricBuilder()
   {
     final Map<String, Object> tags = Map.of("tag", "value");
