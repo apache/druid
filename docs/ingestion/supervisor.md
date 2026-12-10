@@ -462,7 +462,7 @@ For the Kafka indexing service, Druid may report the consumer lag per partition 
 
 For the Kafka indexing service, the status report also contains the following properties, computed from the same offsets as `latestOffsets` and `minimumLag`:
 
-- `missingTaskPartitions`: partitions present in the Kafka topic that have no ingested offset, either from a running task or from the metadata store. This is expected for a short while after partitions are added to the topic, or before any data has been ingested from a partition. The lag of such a partition is reported as its latest offset.
+- `missingTaskPartitions`: partitions present in the Kafka topic that have no ingested offset, either from a running task or from the metadata store. This is expected for a short while after partitions are added to the topic, and while the supervisor is suspended or idle for partitions that have no offset committed to the metadata store. The lag of such a partition is reported as its latest offset.
 - `missingStreamPartitions`: partitions that have an ingested offset but are no longer present in the Kafka topic, for example, after a topic matching a multi-topic pattern is deleted. Lag is not reported for these partitions.
 
 These properties are omitted until the supervisor has fetched the latest offsets from Kafka.
