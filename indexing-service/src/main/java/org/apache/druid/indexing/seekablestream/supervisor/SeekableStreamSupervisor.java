@@ -4373,9 +4373,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                 Sets.difference(taskGroup.taskIds(), publishingTaskIds)
             );
 
-            // Publishing tasks may commit offsets beyond endOffsets, so make checkTaskDuration refetch from metadata.
-            final Map<PartitionIdType, SequenceOffsetType> groupEndOffsets =
-                publishingTaskIds.isEmpty() ? endOffsets : withEndOfPartitionMarkers(endOffsets, taskGroup);
+            // Publishing tasks may commit offsets beyond endOffsets, so on final rollover make checkTaskDuration
+            // refetch from metadata. Intermediate checkpoints keep the actual offsets, which the group records.
+            final Map<PartitionIdType, SequenceOffsetType> groupEndOffsets = finalize && !publishingTaskIds.isEmpty()
+                ? withEndOfPartitionMarkers(endOffsets, taskGroup)
+                : endOffsets;
 
             if (setEndOffsetTaskIds.isEmpty()) {
               if (!publishingTaskIds.isEmpty()) {
