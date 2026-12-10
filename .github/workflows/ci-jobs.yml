@@ -67,7 +67,7 @@ jobs:
       artifact_prefix: "unit-test-reports-jdk${{ matrix.jdk }}"
       jdk: ${{ matrix.jdk }}
       key: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
-      execute: ${{ matrix.jdk == '25' || github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'test-jdk21') }}
+      execute: ${{ matrix.jdk == '25' || github.event_name == 'push' }}
 
   coverage-jacoco:
     needs: [unit-tests, quidem-tests]
