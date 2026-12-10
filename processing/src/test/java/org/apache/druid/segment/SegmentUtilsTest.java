@@ -79,7 +79,7 @@ public class SegmentUtilsTest
   {
     final File v9Dir = temporaryFolder.newFolder();
     FileUtils.writeByteArrayToFile(new File(v9Dir, "version.bin"), Ints.toByteArray(IndexIO.V9_VERSION));
-    Assertions.assertTrue(SegmentUtils.supportsExternalCompression(v9Dir));
+    Assertions.assertTrue(SegmentUtils.supportsExternalCompression(SegmentUtils.getVersionFromDir(v9Dir)));
 
     // a real V10 segment rather than a hand-made file, so this follows whatever layout IndexMergerV10 writes
     final File v10Dir = IndexBuilder.create()
@@ -93,7 +93,7 @@ public class SegmentUtilsTest
                                         )
                                     ))
                                     .buildMMappedIndexFile();
-    Assertions.assertFalse(SegmentUtils.supportsExternalCompression(v10Dir));
+    Assertions.assertFalse(SegmentUtils.supportsExternalCompression(SegmentUtils.getVersionFromDir(v10Dir)));
   }
 
   @Test

@@ -108,15 +108,6 @@ public class SegmentUtils
   }
 
   /**
-   * {@link #supportsExternalCompression(int)} for the segment in {@code inDir}, whose version is read with
-   * {@link #getVersionFromDir(File)}.
-   */
-  public static boolean supportsExternalCompression(File inDir) throws IOException
-  {
-    return supportsExternalCompression(getVersionFromDir(inDir));
-  }
-
-  /**
    * Returns an object whose toString() returns a String with identifiers of the given segments, comma-separated. Useful
    * for log messages. Not useful for anything else, because this doesn't take special effort to escape commas that
    * occur in identifiers (not common, but could potentially occur in a datasource name).

@@ -131,7 +131,8 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     // For HDFS, useUniquePath does not affect the directory tree but instead affects the filename, which is of the form
     // '{partitionNum}_index.zip' without unique paths and '{partitionNum}_{UUID}_index.zip' with unique paths.
     final String storageDir = this.getStorageDir(segment, false);
-    final CompressionUtils.Format format = getCompressionFormat(inDir);
+    final int binaryVersion = SegmentUtils.getVersionFromDir(inDir);
+    final CompressionUtils.Format format = getCompressionFormat(binaryVersion);
 
     final String uniquePrefix = useUniquePath ? DataSegmentPusher.generateUniquePath() + "_" : "";
     final String outIndexFilePath = StringUtils.format(
@@ -143,13 +144,14 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         format.getSuffix()
     );
 
-    return pushToFilePathWithRetry(inDir, segment, outIndexFilePath, format);
+    return pushToFilePathWithRetry(inDir, segment.withBinaryVersion(binaryVersion), outIndexFilePath, format);
   }
 
   @Override
   public DataSegment pushToPath(File inDir, DataSegment segment, String storageDirSuffix) throws IOException
   {
-    final CompressionUtils.Format format = getCompressionFormat(inDir);
+    final int binaryVersion = SegmentUtils.getVersionFromDir(inDir);
+    final CompressionUtils.Format format = getCompressionFormat(binaryVersion);
     final String outIndexFilePath;
 
     if (storageDirSuffix.endsWith("index.zip") || storageDirSuffix.endsWith("index.lz4")) {
@@ -166,16 +168,16 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       );
     }
 
-    return pushToFilePathWithRetry(inDir, segment, outIndexFilePath, format);
+    return pushToFilePathWithRetry(inDir, segment.withBinaryVersion(binaryVersion), outIndexFilePath, format);
   }
 
   /**
-   * The format to push the segment in {@code inDir} with: the configured one, unless the segment's version does not
+   * The format to push a segment of {@code binaryVersion} with: the configured one, unless that version does not
    * accept external compression, in which case {@link CompressionUtils.Format#NONE}.
    */
-  private CompressionUtils.Format getCompressionFormat(File inDir) throws IOException
+  private CompressionUtils.Format getCompressionFormat(int binaryVersion)
   {
-    return SegmentUtils.supportsExternalCompression(inDir) ? compressionFormat : CompressionUtils.Format.NONE;
+    return SegmentUtils.supportsExternalCompression(binaryVersion) ? compressionFormat : CompressionUtils.Format.NONE;
   }
 
   private DataSegment pushToFilePathWithRetry(
@@ -260,8 +262,7 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
 
         final Path outIndexPath = new Path(outIndexFilePath);
         dataSegment = segment.withLoadSpec(makeLoadSpec(outIndexPath.toUri()))
-                             .withSize(size)
-                             .withBinaryVersion(SegmentUtils.getVersionFromDir(inDir));
+                             .withSize(size);
 
         // Create parent if it does not exist, recreation is not an error.
         fs.mkdirs(outIndexPath.getParent());
