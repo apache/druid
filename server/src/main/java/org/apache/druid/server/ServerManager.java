@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import com.google.common.util.concurrent.MoreExecutors;
 import com.google.inject.Inject;
 import org.apache.druid.client.CachingQueryRunner;
 import org.apache.druid.client.cache.Cache;
@@ -59,7 +60,11 @@ import org.apache.druid.query.QuerySegmentWalker;
 import org.apache.druid.query.QueryToolChest;
 import org.apache.druid.query.QueryUnsupportedException;
 import org.apache.druid.query.SegmentDescriptor;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.filter.FilterSegmentPruner;
+import org.apache.druid.query.groupby.GroupByQueryRunnerFactory;
+import org.apache.druid.query.groupby.GroupingEngine;
 import org.apache.druid.query.metadata.metadata.SegmentMetadataQuery;
 import org.apache.druid.query.planning.ExecutionVertex;
 import org.apache.druid.query.policy.PolicyEnforcer;
@@ -76,6 +81,7 @@ import org.apache.druid.segment.loading.AcquireSegmentResult;
 import org.apache.druid.segment.loading.VirtualPlaceholderSegment;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
@@ -90,7 +96,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * Query handler for Historical processes (see CliHistorical).
@@ -428,7 +436,8 @@ public class ServerManager implements QuerySegmentWalker
       final QueryRunnerFactory<T, Query<T>> factory,
       final QueryToolChest<T, Query<T>> toolChest,
       final AtomicLong cpuTimeAccumulator,
-      final Optional<byte[]> cacheKeyPrefix
+      final Optional<byte[]> cacheKeyPrefix,
+      @Nullable final HistoricalBloomPruner bloomPruner
   )
   {
     final Map<SegmentDescriptor, SegmentReference> referencesByDescriptor = new HashMap<>();
@@ -454,7 +463,8 @@ public class ServerManager implements QuerySegmentWalker
                                      factory,
                                      toolChest,
                                      cpuTimeAccumulator,
-                                     cacheKeyPrefix
+                                     cacheKeyPrefix,
+                                     bloomPruner == null ? null : bloomPruner.forSegment(spec, segment)
                                  )
                         ).orElseThrow(
                             () -> DruidException.defensive("Unexpected missing segment[%s]", ref.getSegmentDescriptor())
@@ -469,12 +479,19 @@ public class ServerManager implements QuerySegmentWalker
       final QueryRunnerFactory<T, Query<T>> factory,
       final QueryToolChest<T, Query<T>> toolChest,
       final AtomicLong cpuTimeAccumulator,
-      Optional<byte[]> cacheKeyPrefix
+      final Optional<byte[]> cacheKeyPrefix,
+      @Nullable final BooleanSupplier skipSegment
   )
   {
     if (segment.isTombstone()) {
       return new NoopQueryRunner<>();
     }
+
+    @SuppressWarnings("unchecked")
+    final QueryRunner<T> segmentRunner =
+        skipSegment != null && (QueryRunnerFactory<?, ?>) factory instanceof GroupByQueryRunnerFactory groupByFactory
+        ? (QueryRunner<T>) groupByFactory.createRunner(segment, skipSegment)
+        : factory.createRunner(segment);
 
     final SegmentId segmentId = segment.getId();
     final Interval segmentInterval = segment.getDataInterval();
@@ -484,7 +501,7 @@ public class ServerManager implements QuerySegmentWalker
     final MetricsEmittingQueryRunner<T> metricsEmittingQueryRunnerInner = new MetricsEmittingQueryRunner<>(
         emitter,
         toolChest,
-        factory.createRunner(segment),
+        segmentRunner,
         QueryMetrics::reportSegmentTime,
         queryMetrics -> queryMetrics.segment(segmentIdString)
     );
@@ -631,13 +648,15 @@ public class ServerManager implements QuerySegmentWalker
         closer.registerAll(segmentReferences);
         queryPlus.getQueryMetrics().reportQueriedSegmentCount(segmentReferences.size()).emit(emitter);
 
+        final HistoricalBloomPruner bloomPruner = makeBloomPruner(query);
         final FunctionalIterable<QueryRunner<T>> queryRunners = getQueryRunnersForSegments(
             specs,
             segmentReferences,
             factory,
             toolChest,
             cpuTimeAccumulator,
-            cacheKeyPrefix
+            cacheKeyPrefix,
+            bloomPruner
         );
         final QueryRunner<T> queryRunner = CPUTimeMetricQueryRunner.safeBuild(
             new FinalizeResultsQueryRunner<>(
@@ -649,18 +668,106 @@ public class ServerManager implements QuerySegmentWalker
             cpuTimeAccumulator,
             true
         );
-        return queryRunner.run(queryPlus, responseContext).withBaggage(closer);
+        final Sequence<T> results = queryRunner.run(queryPlus, responseContext).withBaggage(closer);
+        if (bloomPruner == null) {
+          return results;
+        }
+        final QueryPlus<T> metricsQuery = queryPlus.withoutThreadUnsafeState();
+        return results.withEffect(
+            () -> {
+              final int pruned = bloomPruner.prunedCount.get();
+              if (pruned > 0) {
+                metricsQuery.withQueryMetrics(toolChest)
+                            .getQueryMetrics()
+                            .reportBloomPrunedSegmentCount(pruned)
+                            .emit(emitter);
+              }
+            },
+            MoreExecutors.directExecutor()
+        );
       }
       catch (Throwable t) {
         throw CloseableUtils.closeAndWrapInCatch(t, closer);
       }
     }
 
+    @Nullable
+    private HistoricalBloomPruner makeBloomPruner(Query<T> query)
+    {
+      final Object hint = query.context().get(QueryContextParameters.SEGMENT_BLOOM_CACHE_MISSES);
+      if (!(hint instanceof List<?> positions)
+          || positions.isEmpty()
+          || positions.size() > QueryContextParameters.MAX_SEGMENT_BLOOM_CACHE_MISSES
+          || segmentManager.canLoadSegmentsOnDemand()
+          || !GroupingEngine.canPruneSegmentsWithBloom(query)
+          || !(ev.getSegmentPruner() instanceof FilterSegmentPruner pruner)
+          || !pruner.hasBloomFilterPredicate()) {
+        return null;
+      }
+
+      final Map<SegmentDescriptor, String> fingerprints = new HashMap<>();
+      for (Object position : positions) {
+        if (!(position instanceof Integer ordinal) || ordinal < 0 || ordinal >= specs.size()) {
+          return null;
+        }
+        final SegmentDescriptor spec = specs.get(ordinal);
+        final PartitionChunk<DataSegment> chunk = timeline.findChunk(
+            spec.getInterval(),
+            spec.getVersion(),
+            spec.getPartitionNumber()
+        );
+        if (chunk != null && chunk.getObject().getBloomFilterFingerprint() != null) {
+          fingerprints.put(spec, chunk.getObject().getBloomFilterFingerprint());
+        }
+      }
+      return fingerprints.isEmpty() ? null : new HistoricalBloomPruner(pruner, fingerprints);
+    }
 
     @VisibleForTesting
     protected LeafSegmentsBundle getLeafSegmentsBundle(Query<T> query, SegmentMapFunction segmentMapFunction)
     {
       return ServerManager.this.getSegmentsBundle(timeline, specs, segmentMapFunction);
+    }
+  }
+
+  private static class HistoricalBloomPruner
+  {
+    private final FilterSegmentPruner pruner;
+    private final Map<SegmentDescriptor, String> fingerprints;
+    private final AtomicInteger prunedCount = new AtomicInteger();
+
+    HistoricalBloomPruner(FilterSegmentPruner pruner, Map<SegmentDescriptor, String> fingerprints)
+    {
+      this.pruner = pruner;
+      this.fingerprints = fingerprints;
+    }
+
+    @Nullable
+    BooleanSupplier forSegment(SegmentDescriptor descriptor, Segment segment)
+    {
+      final String fingerprint = fingerprints.get(descriptor);
+      return fingerprint == null ? null : () -> prune(segment, fingerprint);
+    }
+
+    private boolean prune(Segment segment, String fingerprint)
+    {
+      try {
+        // Verify the same acquired index that would serve the query.
+        final Map<String, SegmentBloomFilter> filters = SegmentManager.readVerifiedBloomFilters(segment, fingerprint);
+        if (filters != null) {
+          // GroupBy workers share the literal hashes and probe budget.
+          synchronized (pruner) {
+            if (!pruner.includeBloomFilters(filters)) {
+              prunedCount.incrementAndGet();
+              return true;
+            }
+          }
+        }
+      }
+      catch (RuntimeException e) {
+        log.debug(e, "Could not check Bloom summaries for segment[%s]", segment.getId());
+      }
+      return false;
     }
   }
 

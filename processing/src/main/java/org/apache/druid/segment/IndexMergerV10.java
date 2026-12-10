@@ -48,6 +48,7 @@ import org.apache.druid.segment.projections.TableClusterGroupSpec;
 import org.apache.druid.segment.serde.NullColumnPartSerde;
 import org.apache.druid.segment.writeout.SegmentWriteOutMedium;
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.utils.CloseableUtils;
 import org.apache.druid.utils.CollectionUtils;
 import org.joda.time.DateTime;
@@ -239,7 +240,13 @@ public class IndexMergerV10 extends IndexMergerBase
       /************* Setup Dim Conversions **************/
       progress.progress();
       startTime = System.currentTimeMillis();
-      writeDimValuesAndSetupDimConversion(adapters, progress, mergedDimensions, mergers);
+      final Map<String, SegmentBloomFilter> segmentBloomFilters = writeDimValuesAndSetupDimConversion(
+          adapters,
+          progress,
+          mergedDimensions,
+          mergers,
+          indexSpec
+      );
       log.debug("Completed dim conversions in %,d millis.", System.currentTimeMillis() - startTime);
 
       /************* Walk through data sets, merge them, and write merged columns *************/
@@ -268,6 +275,7 @@ public class IndexMergerV10 extends IndexMergerBase
       /************ Create Inverted Indexes and Finalize Build Columns *************/
       final String section = "build inverted index and columns";
       progress.startSection(section);
+      writeSegmentBloomFilters(v10Smoosher, segmentBloomFilters);
       v10Smoosher.startFileBundle(Projections.BASE_TABLE_PROJECTION_NAME);
       makeTimeColumn(v10Smoosher, progress, timeWriter, indexSpec, basePrefix + ColumnHolder.TIME_COLUMN_NAME);
       makeMetricsColumns(
@@ -457,7 +465,8 @@ public class IndexMergerV10 extends IndexMergerBase
         }
 
         progress.progress();
-        writeDimValuesAndSetupDimConversion(groupAdapters, progress, groupDims, mergers);
+        // A group's dictionary cannot summarize the whole segment.
+        writeDimValuesAndSetupDimConversion(groupAdapters, progress, groupDims, mergers, null);
 
         progress.progress();
         final TimeAndDimsIterator timeAndDimsIterator = makeMergedTimeAndDimsIterator(

@@ -62,6 +62,35 @@ public class IndexSpecTest
   }
 
   @Test
+  public void testSegmentBloomFilterConfigSerdeAndValidation() throws Exception
+  {
+    final ObjectMapper objectMapper = new DefaultObjectMapper();
+    final String json = "{\"segmentBloomFilterColumns\":[\"deal_id\"],"
+                        + "\"segmentBloomFilterBytesPerColumn\":2048}";
+    final IndexSpec spec = objectMapper.readValue(json, IndexSpec.class);
+
+    Assertions.assertEquals(java.util.List.of("deal_id"), spec.getSegmentBloomFilterColumns());
+    Assertions.assertEquals(2048, spec.getSegmentBloomFilterBytesPerColumn());
+    Assertions.assertEquals(spec, objectMapper.readValue(objectMapper.writeValueAsBytes(spec), IndexSpec.class));
+    Assertions.assertEquals(spec.getSegmentBloomFilterColumns(), spec.getEffectiveSpec().getSegmentBloomFilterColumns());
+    Assertions.assertEquals(
+        spec.getSegmentBloomFilterBytesPerColumn(),
+        spec.getEffectiveSpec().getSegmentBloomFilterBytesPerColumn()
+    );
+    Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> IndexSpec.builder().withSegmentBloomFilterColumns(java.util.List.of("deal_id")).build()
+    );
+    Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> IndexSpec.builder()
+                       .withSegmentBloomFilterColumns(java.util.List.of("deal_id", "ad_id"))
+                       .withSegmentBloomFilterBytesPerColumn(40 * 1024)
+                       .build()
+    );
+  }
+
+  @Test
   public void testDefaults()
   {
     final IndexSpec spec = IndexSpec.getDefault().getEffectiveSpec();

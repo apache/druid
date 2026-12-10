@@ -38,6 +38,7 @@ import org.apache.druid.java.util.http.client.pool.ChannelResourceFactory;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
 import org.apache.druid.java.util.http.client.pool.ResourcePoolConfig;
 
+import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.FileInputStream;
@@ -65,6 +66,15 @@ public class HttpClientInit
 
   public static NettyHttpClient createNettyClient(HttpClientConfig config, Lifecycle lifecycle)
   {
+    return createNettyClient(config, lifecycle, null);
+  }
+
+  public static NettyHttpClient createNettyClient(
+      HttpClientConfig config,
+      Lifecycle lifecycle,
+      @Nullable Integer maxPoolKeys
+  )
+  {
     try {
       return lifecycle.addMaybeStartManagedInstance(
           new NettyHttpClient(
@@ -85,7 +95,8 @@ public class HttpClientInit
                       config.getUnusedConnectionTimeoutDuration().toMillis(),
                       config.getPoolImplementation()
                   ),
-                  config.isEagerInitialization()
+                  config.isEagerInitialization(),
+                  maxPoolKeys
               ),
               config.getReadTimeout(),
               config.getCompressionCodec() == null

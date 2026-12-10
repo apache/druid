@@ -36,6 +36,7 @@ import org.apache.druid.client.cache.CachePopulator;
 import org.apache.druid.client.cache.CachePopulatorStats;
 import org.apache.druid.client.cache.ForegroundCachePopulator;
 import org.apache.druid.client.cache.LocalCacheProvider;
+import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.jackson.DefaultObjectMapper;
@@ -53,6 +54,7 @@ import org.apache.druid.java.util.common.guava.YieldingSequenceBase;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.query.BySegmentResultValue;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.DefaultQueryMetrics;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
@@ -74,9 +76,17 @@ import org.apache.druid.query.RestrictedDataSource;
 import org.apache.druid.query.Result;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.MetricManipulationFn;
 import org.apache.druid.query.context.DefaultResponseContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.groupby.GroupByQuery;
+import org.apache.druid.query.groupby.GroupByQueryConfig;
+import org.apache.druid.query.groupby.GroupByQueryRunnerTestHelper;
+import org.apache.druid.query.groupby.ResultRow;
 import org.apache.druid.query.planning.ExecutionVertex;
 import org.apache.druid.query.policy.NoRestrictionPolicy;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
@@ -85,6 +95,10 @@ import org.apache.druid.query.policy.RestrictAllTablesPolicyEnforcer;
 import org.apache.druid.query.search.SearchQuery;
 import org.apache.druid.query.search.SearchResultValue;
 import org.apache.druid.query.spec.MultipleSpecificSegmentSpec;
+import org.apache.druid.segment.IndexBuilder;
+import org.apache.druid.segment.IndexSpec;
+import org.apache.druid.segment.QueryableIndex;
+import org.apache.druid.segment.QueryableIndexSegment;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.TestSegmentUtils;
@@ -95,7 +109,9 @@ import org.apache.druid.server.ServerManager;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.test.utils.TestSegmentCacheManager;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.TimelineObjectHolder;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
@@ -104,12 +120,14 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -159,6 +177,9 @@ public class ServerManagerTest
 
   private MyQueryRunnerFactory factory;
   private ExecutorService serverManagerExec;
+
+  @RegisterExtension
+  public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
 
   @Inject
   private ServerManager serverManager;
@@ -504,6 +525,119 @@ public class ServerManagerTest
 
     stubServiceEmitter.verifyEmitted(DefaultQueryMetrics.QUERY_SEGMENTS_COUNT, 1);
     stubServiceEmitter.verifyValue(DefaultQueryMetrics.QUERY_SEGMENTS_COUNT, 2L);
+  }
+
+  @Test
+  public void testLoadAnnouncementOmitsBloomSummaryWhenSameIdReusesDifferentIndex() throws Exception
+  {
+    final TestSegmentCacheManager bloomCache = new TestSegmentCacheManager();
+    final SegmentManager manager = new SegmentManager(bloomCache);
+    final DataSegment segment = DATA_SEGMENTS.iterator().next().withLoadSpec(Map.of("type", "local", "path", "/first"));
+    final DataSegment alternate = segment.withLoadSpec(Map.of("type", "local", "path", "/second"));
+    try (final Segment original = buildBloomSegment(segment, "old-value");
+         final Segment replacement = buildBloomSegment(alternate, "new-value")) {
+      final var originalFilters = original.as(QueryableIndex.class).getSegmentBloomFilters();
+      final var replacementFilters = replacement.as(QueryableIndex.class).getSegmentBloomFilters();
+      final DataSegment published = segment.toBuilder()
+                                          .bloomFilterFingerprint(SegmentBloomFilter.fingerprint(originalFilters))
+                                          .build();
+      final DataSegment alternatePublished = alternate.toBuilder()
+          .bloomFilterFingerprint(SegmentBloomFilter.fingerprint(replacementFilters))
+          .build();
+      bloomCache.registerSegment(segment, original);
+      final DataSegment verified = manager.loadSegment(published);
+      final String fingerprint = verified.getBloomFilterFingerprint();
+      Assertions.assertEquals(
+          Map.of("dim", originalFilters.get("dim").maxUsefulInValues()),
+          verified.getBloomFilterMaxInValues()
+      );
+      Assertions.assertEquals(SegmentBloomFilter.fingerprint(originalFilters), fingerprint);
+      Assertions.assertEquals(originalFilters, manager.readVerifiedBloomFilters(published.getId(), fingerprint));
+      Assertions.assertNull(manager.loadSegment(alternatePublished).getBloomFilterFingerprint());
+    }
+  }
+
+  @Test
+  public void testGroupByBloomCacheMissPrunesOnlyWithVerifiedLocalSummary() throws Exception
+  {
+    final StubServiceEmitter emitter = StubServiceEmitter.createStarted();
+    serviceEmitter = emitter;
+    final TestSegmentCacheManager bloomCache = new TestSegmentCacheManager();
+    segmentManager = new SegmentManager(bloomCache);
+    conglomerate = DefaultQueryRunnerFactoryConglomerate.buildFromQueryRunnerFactories(Map.of(
+        GroupByQuery.class,
+        GroupByQueryRunnerTestHelper.makeQueryRunnerFactory(new GroupByQueryConfig())
+    ));
+    serverManager = Guice.createInjector(BoundFieldModule.of(this)).getInstance(ServerManager.class);
+
+    final DataSegment segment = DATA_SEGMENTS.iterator().next();
+    final SegmentDescriptor descriptor = segment.getId().toDescriptor();
+    final SegmentDescriptor missing = new SegmentDescriptor(descriptor.getInterval(), "missing", 0);
+    final List<SegmentDescriptor> specs = List.of(descriptor, missing);
+    final GroupByQuery query = GroupByQuery.builder()
+                                           .setDataSource(segment.getDataSource())
+                                           .setQuerySegmentSpec(new MultipleSpecificSegmentSpec(specs))
+                                           .setGranularity(Granularities.ALL)
+                                           .setDimensions(new DefaultDimensionSpec("dim", "dim"))
+                                           .setDimFilter(new InDimFilter("dim", List.of("new-value", "other-value"), null))
+                                           .setAggregatorSpecs(new CountAggregatorFactory("rows"))
+                                           .build()
+                                           .withOverriddenContext(Map.of(
+                                               QueryContextParameters.SEGMENT_BLOOM_CACHE_MISSES.getName(), List.of(0, 1)
+                                           ));
+
+    try (final Segment original = buildBloomSegment(segment, "old-value");
+         final Segment replacement = buildBloomSegment(segment, "new-value")) {
+      final DataSegment published = segment.toBuilder()
+                                          .bloomFilterFingerprint(SegmentBloomFilter.fingerprint(
+                                              original.as(QueryableIndex.class).getSegmentBloomFilters()
+                                          ))
+                                          .build();
+      bloomCache.registerSegment(published, original);
+      segmentManager.loadSegment(published);
+
+      // Broker cache population uses an empty bySegment response even when the Historical can skip aggregation.
+      final Query<ResultRow> bySegment = query.withOverriddenContext(QueryContextParameters.BY_SEGMENT, true);
+      final DefaultResponseContext responseContext = DefaultResponseContext.createEmpty();
+      final List<?> results = serverManager.getQueryRunnerForSegments(bySegment, specs)
+                                           .run(QueryPlus.wrap(bySegment), responseContext)
+                                           .toList();
+      Assertions.assertEquals(1, results.size());
+      final Result<?> result = Assertions.assertInstanceOf(Result.class, results.getFirst());
+      final BySegmentResultValue<?> value = Assertions.assertInstanceOf(BySegmentResultValue.class, result.getValue());
+      Assertions.assertEquals(segment.getId().toString(), value.getSegmentId());
+      Assertions.assertTrue(value.getResults().isEmpty());
+      Assertions.assertEquals(List.of(missing), responseContext.getMissingSegments());
+      emitter.verifyValue(DefaultQueryMetrics.QUERY_SEGMENTS_BLOOM_PRUNED, 1L);
+
+      // A changed artifact must take the regular path even if the old descriptor would rule out the query.
+      emitter.flush();
+      bloomCache.registerSegment(published, replacement);
+      Assertions.assertEquals(
+          List.of(ResultRow.of("new-value", 1L)),
+          serverManager.getQueryRunnerForSegments(query, specs).run(QueryPlus.wrap(query)).toList()
+      );
+      emitter.verifyEmitted(DefaultQueryMetrics.QUERY_SEGMENTS_BLOOM_PRUNED, 0);
+    }
+  }
+
+  private Segment buildBloomSegment(DataSegment segment, String value) throws IOException
+  {
+    return new QueryableIndexSegment(
+        IndexBuilder.create()
+                    .rows(List.of(new MapBasedInputRow(
+                        segment.getInterval().getStart(),
+                        List.of("dim"),
+                        Map.of("dim", value)
+                    )))
+                    .tmpDir(temporaryFolder.newFolder())
+                    .indexSpec(IndexSpec.builder()
+                                        .withSegmentBloomFilterColumns(List.of("dim"))
+                                        .withSegmentBloomFilterBytesPerColumn(256)
+                                        .build())
+                    .buildMMappedIndex(segment.getInterval()),
+        segment.getId()
+    );
   }
 
   @Test

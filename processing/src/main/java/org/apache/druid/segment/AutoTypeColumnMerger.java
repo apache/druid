@@ -45,6 +45,7 @@ import org.apache.druid.segment.nested.SortedValueDictionary;
 import org.apache.druid.segment.nested.VariantColumnSerializer;
 import org.apache.druid.segment.serde.NestedCommonFormatColumnPartSerde;
 import org.apache.druid.segment.writeout.SegmentWriteOutMedium;
+import org.apache.druid.timeline.SegmentBloomFilter;
 
 import javax.annotation.Nullable;
 import java.io.File;
@@ -81,6 +82,9 @@ public class AutoTypeColumnMerger implements DimensionMergerV9
   private final SegmentWriteOutMedium segmentWriteOutMedium;
   private final Closer closer;
   private NestedCommonFormatColumnSerializer serializer;
+  private int segmentBloomFilterBytes;
+  @Nullable
+  private SegmentBloomFilter segmentBloomFilter;
 
   private ColumnType logicalType;
   @Nullable
@@ -121,6 +125,19 @@ public class AutoTypeColumnMerger implements DimensionMergerV9
     this.segmentWriteOutMedium = segmentWriteOutMedium;
     this.segmentBaseDir = segmentBaseDir;
     this.closer = closer;
+  }
+
+  @Override
+  public void enableSegmentBloomFilter(int maxBytes)
+  {
+    segmentBloomFilterBytes = maxBytes;
+  }
+
+  @Nullable
+  @Override
+  public SegmentBloomFilter getSegmentBloomFilter()
+  {
+    return segmentBloomFilter;
   }
 
   @Override
@@ -277,7 +294,7 @@ public class AutoTypeColumnMerger implements DimensionMergerV9
       int doubleCardinality;
       int arrayCardinality;
       if (numMergeIndex == 1) {
-        serializer.serializeDictionaries(
+        serializeDictionaries(
             sortedLookup.getSortedStrings(),
             sortedLookup.getSortedLongs(),
             sortedLookup.getSortedDoubles(),
@@ -307,7 +324,7 @@ public class AutoTypeColumnMerger implements DimensionMergerV9
             sortedArrayLookups,
             serializer.getDictionaryIdLookup()
         );
-        serializer.serializeDictionaries(
+        serializeDictionaries(
             () -> stringIterator,
             () -> longIterator,
             () -> doubleIterator,
@@ -337,6 +354,23 @@ public class AutoTypeColumnMerger implements DimensionMergerV9
       log.error(ioe, "Failed to merge dictionary for column [%s]", name);
       throw ioe;
     }
+  }
+
+  private void serializeDictionaries(
+      Iterable<String> strings,
+      Iterable<Long> longs,
+      Iterable<Double> doubles,
+      Iterable<int[]> arrays
+  ) throws IOException
+  {
+    if (segmentBloomFilterBytes == 0 || !(serializer instanceof ScalarStringColumnSerializer)) {
+      serializer.serializeDictionaries(strings, longs, doubles, arrays);
+      return;
+    }
+
+    final SegmentBloomFilter.Builder builder = new SegmentBloomFilter.Builder(name, segmentBloomFilterBytes);
+    serializer.serializeDictionaries(builder.addDictionaryValues(strings), longs, doubles, arrays);
+    segmentBloomFilter = builder.buildIfUseful();
   }
 
   @Override

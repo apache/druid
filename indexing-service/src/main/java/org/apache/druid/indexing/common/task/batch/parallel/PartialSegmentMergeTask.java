@@ -384,7 +384,7 @@ abstract class PartialSegmentMergeTask<S extends ShardSpec> extends PerfectRollu
               dataSchema.getAggregators(),
               dataSchema.getDimensionsSpec(),
               outDir,
-              tuningConfig.getIndexSpec(),
+              tuningConfig.getIndexSpec().withoutSegmentBloomFilters(),
               tuningConfig.getIndexSpecForIntermediatePersists(),
               new BaseProgressIndicator(),
               tuningConfig.getSegmentWriteOutMediumFactory(),

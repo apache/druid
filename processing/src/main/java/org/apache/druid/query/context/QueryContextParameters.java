@@ -493,8 +493,8 @@ public final class QueryContextParameters
           .defaultValue(true)
           .description(
               """
-              Enable secondary partition pruning on the Broker.
-              The Broker will always prune unnecessary segments from the input scan based on a filter on time intervals, but if the data is further partitioned with hash or range partitioning, this option will enable additional pruning based on a filter on secondary partition dimensions.
+              Enable secondary partition pruning.
+              The Broker always prunes segments based on query time intervals. This option also enables pruning based on hash and range partitioning. Eligible queries use available Bloom summaries when this option and `segmentBloomPruning` are both enabled.
               """
           )
           .build();
@@ -1249,6 +1249,23 @@ public final class QueryContextParameters
   // region GroupBy query parameters
   //
   // These descriptors are read by the groupBy engine. Public ones are documented in groupbyquery.md.
+  public static final QueryContextParameter<Boolean> SEGMENT_BLOOM_PRUNING =
+      booleanParameter("segmentBloomPruning")
+          .since("40.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .defaultValue(true)
+          .description("Use segment Bloom summaries on Brokers and Historicals when `secondaryPartitionPruning` is enabled.")
+          .queryType(QueryType.GROUP_BY)
+          .build();
+
+  public static final int MAX_SEGMENT_BLOOM_CACHE_MISSES = 64;
+  public static final QueryContextParameter<Object> SEGMENT_BLOOM_CACHE_MISSES =
+      objectParameter("segmentBloomCacheMisses")
+          .since("40.0.0").query(Query.JSON).engine(Engine.NATIVE)
+          .description("Positions of segments in the downstream request whose Bloom summaries were unavailable on the Broker.")
+          .queryType(QueryType.GROUP_BY)
+          .visibility(Visibility.SYSTEM)
+          .build();
+
   public static final QueryContextParameter<Long> MAX_ON_DISK_STORAGE =
       longParameter("maxOnDiskStorage")
           .since("0.9.2").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)

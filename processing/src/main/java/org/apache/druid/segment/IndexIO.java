@@ -40,6 +40,7 @@ import org.apache.druid.collections.bitmap.ImmutableBitmap;
 import org.apache.druid.collections.spatial.ImmutableRTree;
 import org.apache.druid.common.utils.SerializerUtils;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.io.ByteBufferInputStream;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.IOE;
 import org.apache.druid.java.util.common.ISE;
@@ -85,6 +86,7 @@ import org.apache.druid.segment.serde.LongNumericColumnSupplier;
 import org.apache.druid.segment.serde.NullColumnPartSerde;
 import org.apache.druid.segment.serde.StringUtf8ColumnIndexSupplier;
 import org.apache.druid.segment.serde.StringUtf8DictionaryEncodedColumnSupplier;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
@@ -112,6 +114,8 @@ public class IndexIO
   public static final byte V10_VERSION = 0xA;
   public static final int CURRENT_VERSION_ID = V9_VERSION;
   public static final BitmapSerdeFactory LEGACY_FACTORY = new BitmapSerde.LegacyBitmapSerdeFactory();
+
+  static final String SEGMENT_BLOOM_FILTER_FILE = "__druid_segment_bloom_filters";
 
   public static final String V10_FILE_NAME = "druid.segment";
 
@@ -709,6 +713,8 @@ public class IndexIO
           }
         }
 
+        // V9 maps chunks lazily. Map this byte range before concurrent readers can request the summary.
+        final ByteBuffer bloomFilterBytes = mapSegmentBloomFilters(smooshedFiles);
         final QueryableIndex index = new SimpleQueryableIndex(
             dataInterval,
             finalDims,
@@ -726,6 +732,13 @@ public class IndexIO
           public Metadata getMetadata()
           {
             return getMetdata(smooshedFiles, mapper, inDir);
+          }
+
+          @Nullable
+          @Override
+          public Map<String, SegmentBloomFilter> getSegmentBloomFilters()
+          {
+            return readSegmentBloomFilters(bloomFilterBytes, mapper);
           }
         };
 
@@ -1134,6 +1147,13 @@ public class IndexIO
           {
             return reconstructedMetadata;
           }
+
+          @Nullable
+          @Override
+          public Map<String, SegmentBloomFilter> getSegmentBloomFilters()
+          {
+            return readSegmentBloomFilters(mapSegmentBloomFilters(fileMapper), mapper);
+          }
         };
         return result;
       }
@@ -1296,6 +1316,39 @@ public class IndexIO
       } else {
         columns.put(columnName, columnDescriptor.read(colBuffer, columnConfig, segmentFileMapper, parentColumn));
       }
+    }
+  }
+
+  @Nullable
+  private static ByteBuffer mapSegmentBloomFilters(SegmentFileMapper fileMapper)
+  {
+    try {
+      final ByteBuffer buffer = fileMapper.mapFile(SEGMENT_BLOOM_FILTER_FILE);
+      return buffer == null || buffer.remaining() > SegmentBloomFilter.MAX_SERIALIZED_BYTES ? null : buffer;
+    }
+    catch (IOException | RuntimeException e) {
+      log.debug(e, "Could not map optional segment Bloom summaries");
+      return null;
+    }
+  }
+
+  @Nullable
+  private static Map<String, SegmentBloomFilter> readSegmentBloomFilters(
+      @Nullable ByteBuffer buffer,
+      ObjectMapper mapper
+  )
+  {
+    if (buffer == null) {
+      return null;
+    }
+
+    try (final ByteBufferInputStream inputStream = new ByteBufferInputStream(buffer.duplicate())) {
+      final SegmentBloomFilter.Summaries summaries = mapper.readValue(inputStream, SegmentBloomFilter.Summaries.class);
+      return summaries == null ? null : summaries.filters();
+    }
+    catch (IOException | RuntimeException e) {
+      log.debug(e, "Could not read optional segment Bloom summaries");
+      return null;
     }
   }
 

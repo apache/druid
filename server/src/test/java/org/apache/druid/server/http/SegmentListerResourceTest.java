@@ -23,6 +23,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.google.common.util.concurrent.Futures;
 import org.apache.druid.segment.TestDataSource;
 import org.apache.druid.segment.TestHelper;
+import org.apache.druid.server.SegmentManager;
 import org.apache.druid.server.coordination.BatchDataSegmentAnnouncer;
 import org.apache.druid.server.coordination.ChangeRequestHistory;
 import org.apache.druid.server.coordination.ChangeRequestsSnapshot;
@@ -34,14 +35,20 @@ import org.apache.druid.server.mocks.MockAsyncContext;
 import org.apache.druid.server.mocks.MockHttpServletRequest;
 import org.apache.druid.server.mocks.MockHttpServletResponse;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.ws.rs.core.Response;
+import javax.ws.rs.core.StreamingOutput;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 public class SegmentListerResourceTest
@@ -53,17 +60,20 @@ public class SegmentListerResourceTest
 
   private SegmentListerResource segmentListerResource;
   private BatchDataSegmentAnnouncer segmentAnnouncer;
+  private SegmentManager segmentManager;
 
   @BeforeEach
   public void setup()
   {
     final SegmentLoadDropHandler loadDropHandler = Mockito.mock(SegmentLoadDropHandler.class);
     this.segmentAnnouncer = Mockito.mock(BatchDataSegmentAnnouncer.class);
+    this.segmentManager = Mockito.mock(SegmentManager.class);
     this.segmentListerResource = new SegmentListerResource(
         TestHelper.JSON_MAPPER,
         TestHelper.makeSmileMapper(),
         segmentAnnouncer,
-        loadDropHandler
+        loadDropHandler,
+        segmentManager
     );
   }
 
@@ -108,6 +118,45 @@ public class SegmentListerResourceTest
         response.baos.toByteArray(),
         new TypeReference<>() {}
     );
+  }
+
+  @Test
+  public void testBloomFetchRequiresCurrentAnnouncementAndBoundsBatch() throws Exception
+  {
+    final Map<String, SegmentBloomFilter> filters = Map.of(
+        "deal_id",
+        SegmentBloomFilter.fromValues("deal_id", List.of("present"), 256)
+    );
+    final String fingerprint = SegmentBloomFilter.fingerprint(filters);
+    final DataSegment segment = SEGMENTS.get(0).toBuilder().bloomFilterFingerprint(fingerprint).build();
+    final SegmentListerResource.BloomFilterRequest request = new SegmentListerResource.BloomFilterRequest(
+        segment.getDataSource(), segment.toDescriptor(), fingerprint
+    );
+
+    final MockHttpServletRequest httpRequest =
+        (MockHttpServletRequest) createMockRequest(new MockHttpServletResponse());
+    Assertions.assertEquals(Map.of(), readBloomResponse(segmentListerResource.getBloomFilters(List.of(request), httpRequest)));
+    Mockito.verifyNoInteractions(segmentManager);
+    Mockito.when(segmentAnnouncer.getAnnouncedSegment(segment.getId())).thenReturn(segment);
+    Mockito.when(segmentManager.readVerifiedBloomFilters(segment.getId(), fingerprint)).thenReturn(filters);
+    Assertions.assertEquals(
+        Map.of(fingerprint, new SegmentBloomFilter.Summaries(filters)),
+        readBloomResponse(segmentListerResource.getBloomFilters(List.of(request, request), httpRequest))
+    );
+    Mockito.verify(segmentManager).readVerifiedBloomFilters(segment.getId(), fingerprint);
+    Assertions.assertEquals(
+        Response.Status.BAD_REQUEST.getStatusCode(),
+        segmentListerResource.getBloomFilters(
+            Collections.nCopies(SegmentListerResource.MAX_BLOOM_REQUEST_SEGMENTS + 1, request), httpRequest
+        ).getStatus()
+    );
+  }
+
+  private static Map<String, SegmentBloomFilter.Summaries> readBloomResponse(Response response) throws IOException
+  {
+    final ByteArrayOutputStream body = new ByteArrayOutputStream();
+    ((StreamingOutput) response.getEntity()).write(body);
+    return TestHelper.JSON_MAPPER.readValue(body.toByteArray(), new TypeReference<>() {});
   }
 
   private HttpServletRequest createMockRequest(MockHttpServletResponse response)

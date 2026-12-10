@@ -59,6 +59,8 @@ public class AuthConfig
       QueryContextParameters.SQL_STRINGIFY_ARRAYS.getName(),
       // Set in DartSqlEngine
       QueryContextParameters.DART_QUERY_ID.getName(),
+      // Set by the Broker. The Historical verifies local summaries before using this advisory hint.
+      QueryContextParameters.SEGMENT_BLOOM_CACHE_MISSES.getName(),
       // Set by the Router
       QueryContextParameters.SQL_QUERY_ID.getName()
   );

@@ -20,7 +20,9 @@
 package org.apache.druid.segment;
 
 import org.apache.druid.segment.column.ColumnDescriptor;
+import org.apache.druid.timeline.SegmentBloomFilter;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.List;
 
@@ -31,6 +33,18 @@ import java.util.List;
  */
 public interface DimensionMergerV9 extends DimensionMerger
 {
+  /** Enables Bloom filter construction while writing the dictionary of a physical base column. */
+  default void enableSegmentBloomFilter(int maxBytes)
+  {
+  }
+
+  /** Returns a per-column value summary when segment Bloom filters are enabled for this dimension. */
+  @Nullable
+  default SegmentBloomFilter getSegmentBloomFilter()
+  {
+    return null;
+  }
+
   /**
    * Return a ColumnDescriptor containing ColumnPartSerde objects appropriate for
    * this DimensionMerger's value metadata, sequence of row values, and index structures.

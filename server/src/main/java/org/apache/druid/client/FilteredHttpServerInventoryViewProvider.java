@@ -22,8 +22,10 @@ package org.apache.druid.client;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Predicates;
+import com.google.inject.Provider;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
+import org.apache.druid.guice.ServerViewModule.BloomFilterHttpClient;
 import org.apache.druid.guice.annotations.EscalatedClient;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
@@ -38,6 +40,11 @@ public class FilteredHttpServerInventoryViewProvider implements FilteredServerIn
   @NotNull
   @EscalatedClient
   HttpClient httpClient;
+
+  @JacksonInject
+  @NotNull
+  @BloomFilterHttpClient
+  private Provider<HttpClient> bloomHttpClient;
 
   @JacksonInject
   @NotNull
@@ -71,7 +78,8 @@ public class FilteredHttpServerInventoryViewProvider implements FilteredServerIn
         config,
         serviceEmitter,
         executorFactory,
-        "FilteredHttpServerInventoryView"
+        "FilteredHttpServerInventoryView",
+        config.getSegmentBloomFilterCacheBytes() == 0 ? null : bloomHttpClient.get()
     );
   }
 }

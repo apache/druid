@@ -28,13 +28,16 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.timeline.ClusterGroupTuples;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentDetail;
 import org.apache.druid.timeline.partition.ShardSpec;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,11 +52,20 @@ import java.util.Set;
   */
 public class FilterSegmentPruner implements SegmentPruner
 {
+  // Hash each literal once. Give the cheaper bit probes a separate budget across predicates and segments.
+  private static final int MAX_BLOOM_HASH_WORK = 1 << 16;
+  private static final int MAX_BLOOM_PROBE_WORK = 1 << 22;
+  private static final long[] NO_BLOOM_HASHES = new long[0];
+
   private final DimFilter filter;
   private final Set<String> filterFields;
   private final VirtualColumns virtualColumns;
   private final Map<String, Optional<RangeSet<String>>> rangeCache;
   private final Map<VirtualColumns.Node, Optional<VirtualColumn>> virtualColumnEquivalenceCache;
+  @Nullable
+  private Map<DimFilter, long[]> bloomValueHashesCache;
+  private int remainingBloomHashWork = MAX_BLOOM_HASH_WORK;
+  private int remainingBloomProbeWork = MAX_BLOOM_PROBE_WORK;
 
   public FilterSegmentPruner(
       DimFilter filter,
@@ -70,7 +82,7 @@ public class FilterSegmentPruner implements SegmentPruner
 
 
   /**
-   * Returns false if the {@link DataSegment} does not fit in {@link DimFilter#getDimensionRangeSet(String)}.
+   * Returns false if shard ranges or cluster groups exclude the segment.
    * <p>
    * {@link #rangeCache} stores the RangeSets of different dimensions for the filter, so it can be re-used between
    * calls to save redundant evaluation of {@link DimFilter#getDimensionRangeSet(String)} on the same columns.
@@ -96,6 +108,172 @@ public class FilterSegmentPruner implements SegmentPruner
     }
 
     return true;
+  }
+
+  /** Whether a query can make use of any Bloom summaries. Called once before choosing segments. */
+  public boolean hasBloomFilterPredicate()
+  {
+    return hasBloomFilterPredicate(filter, null);
+  }
+
+  /** Checks coverage and list sizes before fetching a summary. Shares the query's work budget with Bloom probes. */
+  public boolean canUseBloomSummary(Map<String, Integer> limits)
+  {
+    return !limits.isEmpty() && hasBloomFilterPredicate(filter, limits);
+  }
+
+  private boolean hasBloomFilterPredicate(DimFilter candidate, @Nullable Map<String, Integer> limits)
+  {
+    if (limits != null) {
+      if (remainingBloomProbeWork == 0) {
+        return false;
+      }
+      remainingBloomProbeWork--;
+    }
+    return switch (candidate) {
+      case InDimFilter in -> in.getExtractionFn() == null
+                             && canUseBloomFilter(in.getDimension(), in.getValues().size(), limits);
+      case TypedInFilter in -> ColumnType.STRING.equals(in.getMatchValueType())
+                               && canUseBloomFilter(in.getColumn(), in.getValueCountUpperBound(), limits);
+      case AndDimFilter and -> and.getFields().stream().anyMatch(field -> hasBloomFilterPredicate(field, limits));
+      case OrDimFilter or -> !or.getFields().isEmpty()
+                             && or.getFields().stream().allMatch(field -> hasBloomFilterPredicate(field, limits));
+      default -> false;
+    };
+  }
+
+  private boolean canUseBloomFilter(String column, int valueCount, @Nullable Map<String, Integer> limits)
+  {
+    return valueCount > 0
+           && valueCount <= MAX_BLOOM_HASH_WORK
+           && (limits == null || valueCount <= limits.getOrDefault(column, 0))
+           && filterFields.contains(column)
+           && virtualColumns.getNode(column) == null;
+  }
+
+  /** Returns whether the query can match rows in the index that supplied these summaries. */
+  public boolean includeBloomFilters(Map<String, SegmentBloomFilter> bloomFilters)
+  {
+    return remainingBloomProbeWork == 0
+           || bloomFilters.isEmpty()
+           || !isDefinitelyExcludedByBloom(filter, bloomFilters);
+  }
+
+  /**
+   * Uses positive string IN predicates. For AND, one definitely absent conjunct excludes the
+   * segment. For OR, every branch must be definitely absent. Unsupported shapes and missing summaries fail open.
+   */
+  private boolean isDefinitelyExcludedByBloom(
+      DimFilter candidate,
+      Map<String, SegmentBloomFilter> bloomFilters
+  )
+  {
+    if (remainingBloomProbeWork == 0) {
+      return false;
+    }
+    remainingBloomProbeWork--;
+    if (candidate instanceof InDimFilter in && in.getExtractionFn() == null) {
+      return isDefinitelyExcludedByBloomValues(candidate, in.getDimension(), bloomFilters);
+    }
+    if (candidate instanceof TypedInFilter in && ColumnType.STRING.equals(in.getMatchValueType())) {
+      return isDefinitelyExcludedByBloomValues(candidate, in.getColumn(), bloomFilters);
+    }
+
+    if (candidate instanceof AndDimFilter) {
+      for (DimFilter field : ((AndDimFilter) candidate).getFields()) {
+        if (isDefinitelyExcludedByBloom(field, bloomFilters)) {
+          return true;
+        }
+        if (remainingBloomProbeWork == 0) {
+          break;
+        }
+      }
+      return false;
+    }
+
+    if (candidate instanceof OrDimFilter) {
+      final List<DimFilter> fields = ((OrDimFilter) candidate).getFields();
+      if (fields.isEmpty()) {
+        return false;
+      }
+      for (DimFilter field : fields) {
+        if (!isDefinitelyExcludedByBloom(field, bloomFilters)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  private boolean isDefinitelyExcludedByBloomValues(
+      DimFilter candidate,
+      String column,
+      Map<String, SegmentBloomFilter> bloomFilters
+  )
+  {
+    final SegmentBloomFilter bloomFilter = bloomFilters.get(column);
+    if (remainingBloomProbeWork == 0
+        || bloomFilter == null
+        || !bloomFilter.isUsableForColumn(column)
+        || !filterFields.contains(column)
+        || virtualColumns.getNode(column) != null) {
+      return false;
+    }
+    final int valueCount = switch (candidate) {
+      case InDimFilter in -> in.getValues().size();
+      case TypedInFilter in -> in.getValueCountUpperBound();
+      default -> 0;
+    };
+    if (!bloomFilter.isUsefulForInValues(valueCount)) {
+      return false;
+    }
+    if (bloomValueHashesCache == null) {
+      bloomValueHashesCache = new IdentityHashMap<>();
+    }
+    final long[] valueHashes = bloomValueHashesCache.computeIfAbsent(candidate, this::hashBloomValues);
+    for (int i = 1; i < valueHashes.length; i += 2) {
+      if (remainingBloomProbeWork == 0) {
+        return false;
+      }
+      remainingBloomProbeWork--;
+      if (bloomFilter.mightContainHashes(valueHashes[i - 1], valueHashes[i])) {
+        return false;
+      }
+    }
+    return valueHashes.length >= 2;
+  }
+
+  private long[] hashBloomValues(DimFilter candidate)
+  {
+    final int maxValues = Math.min(remainingBloomHashWork, remainingBloomProbeWork);
+    final Collection<?> values = switch (candidate) {
+      case InDimFilter in -> in.getValues();
+      case TypedInFilter in -> in.getValueCountUpperBound() <= maxValues ? in.getSortedValues() : List.of();
+      default -> List.of();
+    };
+    if (values.isEmpty() || values.size() > maxValues) {
+      return NO_BLOOM_HASHES;
+    }
+    final long[] hashes = new long[values.size() * 2];
+    int offset = 0;
+    for (Object value : values) {
+      // Typed IN values normally arrive normalized. An unexpected literal representation must fail open.
+      if (value != null && !(value instanceof String)) {
+        return NO_BLOOM_HASHES;
+      }
+      final String stringValue = (String) value;
+      final int work = 1 + (stringValue == null ? 0 : stringValue.length() / 64);
+      if (work > remainingBloomHashWork) {
+        return NO_BLOOM_HASHES;
+      }
+      remainingBloomHashWork -= work;
+      final long[] valueHash = SegmentBloomFilter.hashValue(stringValue);
+      hashes[offset++] = valueHash[0];
+      hashes[offset++] = valueHash[1];
+    }
+    return hashes;
   }
 
   private boolean possibleInClusterGroups(ClusterGroupTuples clusterGroups)

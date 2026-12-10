@@ -57,7 +57,9 @@ public class LoadableDataSegment extends DataSegment
       @JsonProperty("binaryVersion") Integer binaryVersion,
       @JsonProperty("size") long size,
       @JsonProperty("totalRows") Integer totalRows,
-      @JsonProperty("indexingStateFingerprint") String indexingStateFingerprint
+      @JsonProperty("indexingStateFingerprint") String indexingStateFingerprint,
+      @JsonProperty("bloomFilterFingerprint") @Nullable String bloomFilterFingerprint,
+      @JsonProperty("bloomFilterMaxInValues") @Nullable Map<String, Integer> bloomFilterMaxInValues
   )
   {
     super(
@@ -75,6 +77,8 @@ public class LoadableDataSegment extends DataSegment
         size,
         totalRows,
         indexingStateFingerprint,
+        bloomFilterFingerprint,
+        bloomFilterMaxInValues,
         PruneSpecsHolder.DEFAULT
     );
   }

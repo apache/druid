@@ -40,6 +40,7 @@ import javax.annotation.Nullable;
 
 import java.nio.ByteBuffer;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /**
  *
@@ -65,7 +66,12 @@ public class GroupByQueryRunnerFactory implements QueryRunnerFactory<ResultRow, 
   @Override
   public QueryRunner<ResultRow> createRunner(final Segment segment)
   {
-    return new GroupByQueryRunner(segment, groupingEngine, processingBufferPool);
+    return createRunner(segment, null);
+  }
+
+  public QueryRunner<ResultRow> createRunner(final Segment segment, @Nullable final BooleanSupplier skipSegment)
+  {
+    return new GroupByQueryRunner(segment, groupingEngine, processingBufferPool, skipSegment);
   }
 
   /**
@@ -96,17 +102,21 @@ public class GroupByQueryRunnerFactory implements QueryRunnerFactory<ResultRow, 
     private final TimeBoundaryInspector timeBoundaryInspector;
     private final GroupingEngine groupingEngine;
     private final NonBlockingPool<ByteBuffer> processingBufferPool;
+    @Nullable
+    private final BooleanSupplier skipSegment;
 
     public GroupByQueryRunner(
         Segment segment,
         final GroupingEngine groupingEngine,
-        final NonBlockingPool<ByteBuffer> processingBufferPool
+        final NonBlockingPool<ByteBuffer> processingBufferPool,
+        @Nullable final BooleanSupplier skipSegment
     )
     {
       this.cursorFactory = Objects.requireNonNull(segment.as(CursorFactory.class));
       this.timeBoundaryInspector = segment.as(TimeBoundaryInspector.class);
       this.groupingEngine = groupingEngine;
       this.processingBufferPool = processingBufferPool;
+      this.skipSegment = skipSegment;
     }
 
     @Override
@@ -122,7 +132,8 @@ public class GroupByQueryRunnerFactory implements QueryRunnerFactory<ResultRow, 
           cursorFactory,
           timeBoundaryInspector,
           processingBufferPool,
-          (GroupByQueryMetrics) queryPlus.getQueryMetrics()
+          (GroupByQueryMetrics) queryPlus.getQueryMetrics(),
+          skipSegment
       );
     }
   }

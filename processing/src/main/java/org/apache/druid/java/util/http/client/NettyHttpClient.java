@@ -58,7 +58,9 @@ import org.joda.time.Duration;
 import java.net.URL;
 import java.util.Collection;
 import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -165,6 +167,7 @@ public class NettyHttpClient extends AbstractHttpClient
     channel = channelFuture.channel();
 
     final long readTimeout = getReadTimeout(requestReadTimeout);
+    final Duration responseTimeout = request.getResponseTimeout();
     final SettableFuture<Final> retVal = SettableFuture.create();
 
     // Pipeline can hand us chunks even after exceptionCaught is called. This has the potential to confuse
@@ -222,8 +225,7 @@ public class NettyHttpClient extends AbstractHttpClient
         readTimeoutHandlerAdded = true;
       }
 
-      channel.pipeline().addLast(
-          LAST_HANDLER_NAME,
+      final var requestHandler =
           new SimpleChannelInboundHandler<HttpObject>()
         {
           // Single-threaded access: all reads and writes happen on the channel's EventLoop thread
@@ -241,6 +243,30 @@ public class NettyHttpClient extends AbstractHttpClient
           private long suspendWatermark = -1;
           private long resumeWatermark = -1;
           private boolean returnedToPool = false;
+          private ScheduledFuture<?> responseTimeoutTask;
+
+          @Override
+          public void handlerAdded(ChannelHandlerContext ctx)
+          {
+            if (responseTimeout != null) {
+              responseTimeoutTask = ctx.executor().schedule(
+                  () -> handleExceptionAndCloseChannel(
+                      new TimeoutException("HTTP response timed out for request[" + requestDesc + "]"),
+                      true
+                  ),
+                  responseTimeout.getMillis(),
+                  TimeUnit.MILLISECONDS
+              );
+            }
+          }
+
+          @Override
+          public void handlerRemoved(ChannelHandlerContext ctx)
+          {
+            if (responseTimeoutTask != null) {
+              responseTimeoutTask.cancel(false);
+            }
+          }
 
           @Override
           protected void channelRead0(ChannelHandlerContext ctx, HttpObject msg)
@@ -349,18 +375,7 @@ public class NettyHttpClient extends AbstractHttpClient
             }
             catch (Exception ex) {
               log.warn(ex, "[%s] Exception thrown while processing message, closing channel.", requestDesc);
-
-              if (!retVal.isDone()) {
-                // Propagate the real cause: a handler that throws (a byte-limit check, a query-timeout,
-                // a deserialization failure) needs the caller's future.get() to raise the exception, not
-                // return null. The subsequent throw goes to exceptionCaught → handleExceptionAndCloseChannel,
-                // which is a no-op once the future is already done.
-                retVal.setException(ex);
-              }
-              channel.close();
-              channelResourceContainer.returnResource();
-
-              throw ex;
+              handleExceptionAndCloseChannel(ex, true);
             }
           }
 
@@ -441,8 +456,8 @@ public class NettyHttpClient extends AbstractHttpClient
               log.debug(t, "[%s] Caught exception", requestDesc);
             }
 
-            // Only process the first exception encountered.
-            if (!didEncounterException.compareAndSet(false, true)) {
+            // A late write failure must not close a connection already returned to the pool.
+            if (returnedToPool || !didEncounterException.compareAndSet(false, true)) {
               return;
             }
 
@@ -450,20 +465,27 @@ public class NettyHttpClient extends AbstractHttpClient
               retVal.setException(t);
             }
 
-            // response is non-null if we received initial chunk and then exception occurs
-            if (response != null) {
-              handler.exceptionCaught(response, t);
-            }
             try {
-              if (closeIfNotOpen || channel.isOpen()) {
-                channel.close();
+              // response is non-null if we received initial chunk and then exception occurs
+              if (response != null) {
+                handler.exceptionCaught(response, t);
               }
             }
-            catch (Exception e) {
-              log.warn(e, "[%s] Error while closing channel", requestDesc);
+            catch (RuntimeException e) {
+              log.warn(e, "[%s] Response handler threw while handling failure", requestDesc);
             }
             finally {
-              channelResourceContainer.returnResource();
+              try {
+                if (closeIfNotOpen || channel.isOpen()) {
+                  channel.close();
+                }
+              }
+              catch (Exception e) {
+                log.warn(e, "[%s] Error while closing channel", requestDesc);
+              }
+              finally {
+                channelResourceContainer.returnResource();
+              }
             }
           }
 
@@ -474,8 +496,8 @@ public class NettyHttpClient extends AbstractHttpClient
             }
             channel.pipeline().remove(LAST_HANDLER_NAME);
           }
-        }
-      );
+        };
+      channel.pipeline().addLast(LAST_HANDLER_NAME, requestHandler);
       lastHandlerAdded = true;
 
       channel.writeAndFlush(httpRequest).addListener(
@@ -485,16 +507,13 @@ public class NettyHttpClient extends AbstractHttpClient
             public void operationComplete(ChannelFuture future)
             {
               if (!future.isSuccess()) {
-                channel.close();
-                channelResourceContainer.returnResource();
-                if (!retVal.isDone()) {
-                  retVal.setException(
-                      new ChannelException(
-                          StringUtils.format("[%s] Failed to write request to channel", requestDesc),
-                          future.cause()
-                      )
-                  );
-                }
+                requestHandler.handleExceptionAndCloseChannel(
+                    new ChannelException(
+                        StringUtils.format("[%s] Failed to write request to channel", requestDesc),
+                        future.cause()
+                    ),
+                    true
+                );
               }
             }
           }

@@ -81,6 +81,7 @@ import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.segment.realtime.sink.Sink;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.utils.JvmUtils;
 import org.joda.time.Interval;
@@ -942,6 +943,7 @@ public class StreamAppenderator implements Appenderator
 
       final File mergedFile;
       final DataSegment mergedSegment;
+      final Map<String, SegmentBloomFilter> publishedBloomFilters;
       final Stopwatch mergeStopwatch = Stopwatch.createStarted();
       final long mergeTimeNanos;
       final long startMergeCpuNanos = JvmUtils.safeGetThreadCpuTime();
@@ -962,7 +964,7 @@ public class StreamAppenderator implements Appenderator
             schema.getAggregators(),
             schema.getDimensionsSpec(),
             mergedTarget,
-            tuningConfig.getIndexSpec(),
+            useUniquePath ? tuningConfig.getIndexSpec() : tuningConfig.getIndexSpec().withoutSegmentBloomFilters(),
             tuningConfig.getIndexSpecForIntermediatePersists(),
             new BaseProgressIndicator(),
             tuningConfig.getSegmentWriteOutMediumFactory(),
@@ -976,6 +978,9 @@ public class StreamAppenderator implements Appenderator
         log.debug("Segment[%s] built in %,dms.", identifier, TimeUnit.NANOSECONDS.toMillis(mergeTimeNanos));
         QueryableIndex index = indexIO.loadIndex(mergedFile);
         closer.register(index);
+        publishedBloomFilters = useUniquePath && !tuningConfig.getIndexSpec().getSegmentBloomFilterColumns().isEmpty()
+                                ? index.getSegmentBloomFilters()
+                                : null;
         // Clustered segments have no top-level columns (getAvailableDimensions() is empty); their logical
         // dimensions live on the cluster summary and are identical across all groups, so source the published
         // dimensions list from there.
@@ -1000,7 +1005,12 @@ public class StreamAppenderator implements Appenderator
 
       final Stopwatch pushStopwatch = Stopwatch.createStarted();
       // dataSegmentPusher retries internally when appropriate; no need for retries here.
-      final DataSegment segment = dataSegmentPusher.push(mergedFile, mergedSegment, useUniquePath);
+      final DataSegment pushed = dataSegmentPusher.push(mergedFile, mergedSegment, useUniquePath);
+      final DataSegment segment = publishedBloomFilters == null || publishedBloomFilters.isEmpty()
+                                  ? pushed
+                                  : pushed.toBuilder()
+                                          .bloomFilterFingerprint(SegmentBloomFilter.fingerprint(publishedBloomFilters))
+                                          .build();
 
       final long pushTimeMillis = pushStopwatch.millisElapsed();
       objectMapper.writeValue(descriptorFile, segment);
@@ -1741,7 +1751,7 @@ public class StreamAppenderator implements Appenderator
             indexToPersist.getIndex(),
             identifier.getInterval(),
             new File(persistDir, String.valueOf(indexToPersist.getCount())),
-            tuningConfig.getIndexSpecForIntermediatePersists(),
+            tuningConfig.getIndexSpecForIntermediatePersists().withoutSegmentBloomFilters(),
             tuningConfig.getSegmentWriteOutMediumFactory()
         );
 

@@ -26,6 +26,7 @@ import com.google.common.base.Throwables;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
+import com.google.common.cache.RemovalNotification;
 import com.google.common.util.concurrent.RateLimiter;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
@@ -61,33 +62,92 @@ public class ResourcePool<K, V> implements Closeable
   private static final Logger log = new Logger(ResourcePool.class);
   private final LoadingCache<K, PooledResources<V>> pool;
   private final AtomicBoolean closed = new AtomicBoolean(false);
+  @Nullable
+  private final Counters aggregateCounters;
+  private final AtomicInteger aggregateUsed = new AtomicInteger();
 
   public ResourcePool(final ResourceFactory<K, V> factory, final ResourcePoolConfig config,
                       final boolean eagerInitialization)
   {
-    this.pool = CacheBuilder.newBuilder().build(
-        new CacheLoader<>()
+    this(factory, config, eagerInitialization, null);
+  }
+
+  /**
+   * Optionally bounds the number of cached keys. Eviction closes idle resources for the key immediately and
+   * closes lent resources when they are returned.
+   */
+  public ResourcePool(
+      final ResourceFactory<K, V> factory,
+      final ResourcePoolConfig config,
+      final boolean eagerInitialization,
+      @Nullable final Integer maxKeys
+  )
+  {
+    // Keep event counts independent of evictable keys, including events from lent resources returned after eviction.
+    this.aggregateCounters = maxKeys == null ? null : new Counters();
+    final CacheBuilder<? super K, ? super PooledResources<V>> builder;
+    if (maxKeys != null) {
+      Preconditions.checkArgument(maxKeys > 0, "maxKeys must be positive");
+      builder = CacheBuilder.newBuilder()
+                            .concurrencyLevel(1)
+                            .maximumSize(maxKeys)
+                            .removalListener((RemovalNotification<K, PooledResources<V>> removal) -> {
+                              if (removal.wasEvicted()) {
+                                removal.getValue().close();
+                              }
+                            });
+    } else {
+      builder = CacheBuilder.newBuilder();
+    }
+    this.pool = builder.build(
+        new CacheLoader<K, PooledResources<V>>()
         {
           @Override
           public PooledResources<V> load(K input)
           {
-            return config.getPoolImplementation().create(config, input, factory, eagerInitialization);
+            return config.getPoolImplementation().create(
+                config,
+                input,
+                factory,
+                eagerInitialization,
+                aggregateCounters == null ? new Counters() : aggregateCounters
+            );
           }
         }
     );
   }
 
   /**
-   * The {@link Stats} of every key this pool has resources for, resetting the counted events as it reads them, so
-   * that each call reports what happened since the previous one. Meant for a single caller.
+   * Drains per-key stats. Pools with bounded keys report through {@link #drainAggregateStats()}.
+   * Meant for a single caller.
    */
   public Map<K, Stats> drainStats()
   {
+    if (aggregateCounters != null) {
+      return Map.of();
+    }
     final Map<K, Stats> stats = new HashMap<>();
     for (Map.Entry<K, PooledResources<V>> e : pool.asMap().entrySet()) {
       stats.put(e.getKey(), e.getValue().drainStats());
     }
     return stats;
+  }
+
+  /**
+   * Drains pool-wide stats when keys can be evicted, including events for keys already evicted.
+   * Returns null for pools that report per-key stats. Meant for a single caller.
+   */
+  @Nullable
+  public Stats drainAggregateStats()
+  {
+    if (aggregateCounters == null) {
+      return null;
+    }
+    int idle = 0;
+    for (PooledResources<V> holder : pool.asMap().values()) {
+      idle += holder.getIdleCount();
+    }
+    return aggregateCounters.drain(aggregateUsed.get(), idle);
   }
 
   /**
@@ -113,6 +173,9 @@ public class ResourcePool<K, V> implements Closeable
       return null;
     }
     holder.counters.taken.incrementAndGet();
+    if (aggregateCounters != null) {
+      aggregateUsed.incrementAndGet();
+    }
 
     return new ResourceContainer<>()
     {
@@ -132,6 +195,9 @@ public class ResourcePool<K, V> implements Closeable
           log.warn("Resource at key[%s] was returned multiple times?", key);
         } else {
           holder.counters.returned.incrementAndGet();
+          if (aggregateCounters != null) {
+            aggregateUsed.decrementAndGet();
+          }
           holder.giveBack(value);
         }
       }
@@ -175,8 +241,7 @@ public class ResourcePool<K, V> implements Closeable
   }
 
   /**
-   * What happened to the resources of one key since the previous {@link #drainStats()}, and what the key holds right
-   * now.
+   * Events since the previous stats drain and the current connection counts, for one key or the entire pool.
    *
    * @param errored  calls into the {@link ResourceFactory} that threw
    * @param timedOut resources discarded for going {@link ResourcePoolConfig#getUnusedConnectionTimeoutMillis()} unused
@@ -199,7 +264,7 @@ public class ResourcePool<K, V> implements Closeable
   }
 
   /**
-   * The counted events of one key, drained on read.
+   * Counted events, drained on read.
    */
   private static class Counters
   {
@@ -297,14 +362,16 @@ public class ResourcePool<K, V> implements Closeable
           ResourcePoolConfig config,
           K key,
           ResourceFactory<K, V> factory,
-          boolean eagerInitialization
+          boolean eagerInitialization,
+          Counters counters
       )
       {
         final AdaptiveResourceHolderPerKey<K, V> resources = new AdaptiveResourceHolderPerKey<>(
             config.getMaxPerKey(),
             config.getUnusedConnectionTimeoutMillis(),
             key,
-            factory
+            factory,
+            counters
         );
         if (eagerInitialization) {
           resources.preload();
@@ -324,7 +391,8 @@ public class ResourcePool<K, V> implements Closeable
           ResourcePoolConfig config,
           K key,
           ResourceFactory<K, V> factory,
-          boolean eagerInitialization
+          boolean eagerInitialization,
+          Counters counters
       )
       {
         if (eagerInitialization) {
@@ -332,14 +400,16 @@ public class ResourcePool<K, V> implements Closeable
               config.getMaxPerKey(),
               config.getUnusedConnectionTimeoutMillis(),
               key,
-              factory
+              factory,
+              counters
           );
         }
         return new LazyCreationResourceHolder<>(
             config.getMaxPerKey(),
             config.getUnusedConnectionTimeoutMillis(),
             key,
-            factory
+            factory,
+            counters
         );
       }
     };
@@ -348,7 +418,8 @@ public class ResourcePool<K, V> implements Closeable
         ResourcePoolConfig config,
         K key,
         ResourceFactory<K, V> factory,
-        boolean eagerInitialization
+        boolean eagerInitialization,
+        Counters counters
     );
 
     @JsonValue
@@ -370,7 +441,12 @@ public class ResourcePool<K, V> implements Closeable
    */
   private abstract static class PooledResources<V> implements Closeable
   {
-    final Counters counters = new Counters();
+    final Counters counters;
+
+    PooledResources(Counters counters)
+    {
+      this.counters = counters;
+    }
 
     /**
      * Takes a resource, blocking until one is free. Null if closed or interrupted.
@@ -413,10 +489,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        Counters counters
     )
     {
-      super(maxSize, unusedResourceTimeoutMillis, key, factory);
+      super(maxSize, unusedResourceTimeoutMillis, key, factory, counters);
       // Eagerly Instantiate
       for (int i = 0; i < maxSize; i++) {
         resourceHolderList.add(
@@ -438,10 +515,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        Counters counters
     )
     {
-      super(maxSize, unusedResourceTimeoutMillis, key, factory);
+      super(maxSize, unusedResourceTimeoutMillis, key, factory, counters);
     }
   }
 
@@ -461,9 +539,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        Counters counters
     )
     {
+      super(counters);
       this.maxSize = maxSize;
       this.key = key;
       this.factory = new CountingResourceFactory<>(factory, counters);
@@ -628,9 +708,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        Counters counters
     )
     {
+      super(counters);
       this.maxSize = maxSize;
       this.key = key;
       this.factory = new CountingResourceFactory<>(factory, counters);

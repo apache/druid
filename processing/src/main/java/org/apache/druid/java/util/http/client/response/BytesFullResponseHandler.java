@@ -22,6 +22,7 @@ package org.apache.druid.java.util.http.client.response;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpResponse;
+import org.apache.druid.java.util.common.ISE;
 
 /**
  * {@link HttpResponseHandler} for stream data of byte array type.
@@ -29,6 +30,18 @@ import io.netty.handler.codec.http.HttpResponse;
  */
 public class BytesFullResponseHandler implements HttpResponseHandler<BytesFullResponseHolder, BytesFullResponseHolder>
 {
+  private final int maxResponseBytes;
+
+  public BytesFullResponseHandler()
+  {
+    this(Integer.MAX_VALUE);
+  }
+
+  public BytesFullResponseHandler(int maxResponseBytes)
+  {
+    this.maxResponseBytes = maxResponseBytes;
+  }
+
   @Override
   public ClientResponse<BytesFullResponseHolder> handleResponse(HttpResponse response, TrafficCop trafficCop)
   {
@@ -48,7 +61,11 @@ public class BytesFullResponseHandler implements HttpResponseHandler<BytesFullRe
       return ClientResponse.finished(null);
     }
 
-    holder.addChunk(getContentBytes(chunk.content()));
+    final ByteBuf content = chunk.content();
+    if (content.readableBytes() > maxResponseBytes - holder.getContentSize()) {
+      throw new ISE("HTTP response exceeds the limit of [%,d] bytes", maxResponseBytes);
+    }
+    holder.addChunk(getContentBytes(content));
     return response;
   }
 

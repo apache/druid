@@ -46,6 +46,7 @@ import org.apache.druid.segment.loading.SegmentizerFactory;
 import org.apache.druid.segment.serde.NullColumnPartSerde;
 import org.apache.druid.segment.writeout.SegmentWriteOutMedium;
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
+import org.apache.druid.timeline.SegmentBloomFilter;
 import org.apache.druid.utils.CloseableUtils;
 import org.apache.druid.utils.CollectionUtils;
 import org.joda.time.DateTime;
@@ -210,7 +211,13 @@ public class IndexMergerV9 extends IndexMergerBase
       /************* Setup Dim Conversions **************/
       progress.progress();
       startTime = System.currentTimeMillis();
-      writeDimValuesAndSetupDimConversion(adapters, progress, mergedDimensions, mergers);
+      final Map<String, SegmentBloomFilter> segmentBloomFilters = writeDimValuesAndSetupDimConversion(
+          adapters,
+          progress,
+          mergedDimensions,
+          mergers,
+          indexSpec
+      );
       log.debug("Completed dim conversions in %,d millis.", System.currentTimeMillis() - startTime);
 
       /************* Walk through data sets, merge them, and write merged columns *************/
@@ -302,6 +309,11 @@ public class IndexMergerV9 extends IndexMergerBase
           dimensionsSpecInspector
       );
       makeMetadataBinary(v9Smoosher, progress, finalMetadata);
+      // V9 uses raw column names for internal files.
+      if (!mergedDimensions.contains(IndexIO.SEGMENT_BLOOM_FILTER_FILE)
+          && !mergedMetrics.contains(IndexIO.SEGMENT_BLOOM_FILTER_FILE)) {
+        writeSegmentBloomFilters(v9Smoosher, segmentBloomFilters);
+      }
 
       v9Smoosher.close();
       progress.stop();

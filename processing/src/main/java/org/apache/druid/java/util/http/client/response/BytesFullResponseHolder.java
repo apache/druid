@@ -31,6 +31,7 @@ import java.util.List;
 public class BytesFullResponseHolder extends FullResponseHolder<byte[]>
 {
   private final List<byte[]> chunks;
+  private int contentSize;
 
   public BytesFullResponseHolder(HttpResponse response)
   {
@@ -40,18 +41,20 @@ public class BytesFullResponseHolder extends FullResponseHolder<byte[]>
 
   public BytesFullResponseHolder addChunk(byte[] chunk)
   {
+    contentSize = Math.addExact(contentSize, chunk.length);
     chunks.add(chunk);
     return this;
+  }
+
+  int getContentSize()
+  {
+    return contentSize;
   }
 
   @Override
   public byte[] getContent()
   {
-    int size = 0;
-    for (byte[] chunk : chunks) {
-      size += chunk.length;
-    }
-    ByteBuffer buf = ByteBuffer.wrap(new byte[size]);
+    final ByteBuffer buf = ByteBuffer.wrap(new byte[contentSize]);
 
     for (byte[] chunk : chunks) {
       buf.put(chunk);
