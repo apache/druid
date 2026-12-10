@@ -838,10 +838,43 @@ public class BrokerServerViewTest
     Assertions.assertEquals(2, recordingClients.size());
     Assertions.assertTrue(removedServerTasks.hasPendingTasks());
 
-    removedServerTasks.finishAllPendingTasks();
+    Assertions.assertEquals(1, removedServerTasks.finishNextPendingTask());
 
+    Assertions.assertFalse(removedServerTasks.hasPendingTasks(), "A client without open requests needs no check");
     Assertions.assertEquals(0, recordingClients.get(0).getFailCount());
     Assertions.assertEquals(0, recordingClients.get(1).getFailCount());
+  }
+
+  @Test
+  public void testReplacedClientFailsItsRequestsWhenServerIsRemovedAgain() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    serverAddedLatch = new CountDownLatch(1);
+    serverRemovedLatch = new CountDownLatch(1);
+    setupViewsFailingRemovedServerRequests(Period.seconds(60));
+
+    final DruidServer druidServer = setupHistoricalServer("default_tier", "localhost:1234", 0);
+    Assertions.assertTrue(awaitLatch(serverAddedLatch));
+    recordingClients.get(0).setOpenRequests(true);
+    baseView.removeServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverRemovedLatch));
+    serverAddedLatch = new CountDownLatch(1);
+    baseView.addServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverAddedLatch));
+
+    Assertions.assertEquals(1, removedServerTasks.finishNextPendingTask());
+
+    Assertions.assertEquals(0, recordingClients.get(0).getFailCount());
+    Assertions.assertTrue(removedServerTasks.hasPendingTasks(), "A client with open requests needs another check");
+    Assertions.assertEquals(Arrays.asList(60_000L, 60_000L), removedServerDelaysMillis);
+
+    serverRemovedLatch = new CountDownLatch(1);
+    baseView.removeServer(druidServer);
+    Assertions.assertTrue(awaitLatch(serverRemovedLatch));
+    removedServerTasks.finishAllPendingTasks();
+
+    Assertions.assertEquals(1, recordingClients.get(0).getFailCount());
+    Assertions.assertEquals(1, recordingClients.get(1).getFailCount());
   }
 
   @Test
@@ -1077,6 +1110,7 @@ public class BrokerServerViewTest
   private static class RecordingDirectDruidClient extends DirectDruidClient<Object>
   {
     private int failCount;
+    private boolean openRequests;
 
     RecordingDirectDruidClient(DruidServer server, ObjectMapper smileMapper)
     {
@@ -1086,6 +1120,17 @@ public class BrokerServerViewTest
     int getFailCount()
     {
       return failCount;
+    }
+
+    void setOpenRequests(boolean openRequests)
+    {
+      this.openRequests = openRequests;
+    }
+
+    @Override
+    public boolean hasOpenRequests()
+    {
+      return openRequests;
     }
 
     @Override

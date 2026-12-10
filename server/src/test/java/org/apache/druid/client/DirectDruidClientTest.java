@@ -927,7 +927,9 @@ public class DirectDruidClientTest
     try {
       final Future<List> result = consumer.submit(() -> results.toList());
 
+      Assertions.assertTrue(client.hasOpenRequests());
       Assertions.assertEquals(1, client.failOpenRequests("server removed"));
+      Assertions.assertFalse(client.hasOpenRequests());
 
       final ExecutionException e = Assertions.assertThrows(
           ExecutionException.class,
@@ -982,6 +984,8 @@ public class DirectDruidClientTest
     );
     Assertions.assertThrows(RE.class, () -> failedClient.run(getQueryPlus(), responseContext).toList());
 
+    Assertions.assertFalse(completedClient.hasOpenRequests());
+    Assertions.assertFalse(failedClient.hasOpenRequests());
     Assertions.assertEquals(0, completedClient.failOpenRequests("server removed"));
     Assertions.assertEquals(0, failedClient.failOpenRequests("server removed"));
   }

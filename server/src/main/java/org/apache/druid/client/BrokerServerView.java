@@ -292,17 +292,25 @@ public class BrokerServerView implements TimelineServerView
     }
     final String serverName = removed.getServer().getName();
     final DirectDruidClient<?> client = (DirectDruidClient<?>) removed.getQueryRunner();
+    scheduleFailRequestsWhenServerGone(serverName, client, delayMillis);
+  }
+
+  private void scheduleFailRequestsWhenServerGone(String serverName, DirectDruidClient<?> client, long delayMillis)
+  {
     removedServerExecutor.schedule(
-        () -> failRequestsUnlessServerReturned(serverName, client, delayMillis),
+        () -> failRequestsWhenServerGone(serverName, client, delayMillis),
         delayMillis,
         TimeUnit.MILLISECONDS
     );
   }
 
-  private void failRequestsUnlessServerReturned(String serverName, DirectDruidClient<?> client, long delayMillis)
+  private void failRequestsWhenServerGone(String serverName, DirectDruidClient<?> client, long delayMillis)
   {
     try {
       if (clients.containsKey(serverName)) {
+        if (client.hasOpenRequests()) {
+          scheduleFailRequestsWhenServerGone(serverName, client, delayMillis);
+        }
         return;
       }
       final int failed = client.failOpenRequests("server removed from the broker view");

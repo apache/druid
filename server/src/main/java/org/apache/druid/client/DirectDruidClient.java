@@ -171,6 +171,11 @@ public class DirectDruidClient<T> implements QueryRunner<T>
     return openConnections.get();
   }
 
+  public boolean hasOpenRequests()
+  {
+    return !openRequests.isEmpty();
+  }
+
   /**
    * Fails the requests of this client that are still open and closes their connections, so that no consumer waits for
    * them any longer.
