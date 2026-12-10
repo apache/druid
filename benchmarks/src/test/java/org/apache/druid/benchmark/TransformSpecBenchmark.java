@@ -175,6 +175,10 @@ public class TransformSpecBenchmark extends InitializedNullHandlingTest
   @Param({"5"})
   private int unnestArraySize;
 
+  /** Event fields per row. 3 is the narrow fixture; 100 matches the earlier wide-row run. */
+  @Param({"3", "100"})
+  private int numColumns;
+
   private BaseTransformer transformer;
   private List<InputRow> rows;
 
@@ -187,12 +191,25 @@ public class TransformSpecBenchmark extends InitializedNullHandlingTest
     for (int i = 0; i < unnestArraySize; i++) {
       tags.add("tag" + i);
     }
+    final List<String> dimensionNames = new ArrayList<>();
+    dimensionNames.add("user");
+    dimensionNames.add("tags");
+    dimensionNames.add("bytes_sent");
+    final List<String> extraValues = new ArrayList<>();
+    for (int c = dimensionNames.size(); c < numColumns; c++) {
+      dimensionNames.add("c" + c);
+      extraValues.add("v" + c);
+    }
+    final List<String> dimensions = ImmutableList.copyOf(dimensionNames);
     for (int i = 0; i < NUM_ROWS; i++) {
       final Map<String, Object> event = new LinkedHashMap<>();
       event.put("user", "user" + (i % 100));
       event.put("tags", tags);
       event.put("bytes_sent", (long) (i & 0xff));
-      rows.add(new MapBasedInputRow(TIMESTAMP, ImmutableList.of("user", "tags", "bytes_sent"), event));
+      for (int c = 0; c < extraValues.size(); c++) {
+        event.put(dimensionNames.get(c + 3), extraValues.get(c));
+      }
+      rows.add(new MapBasedInputRow(TIMESTAMP, dimensions, event));
     }
   }
 
@@ -201,14 +218,13 @@ public class TransformSpecBenchmark extends InitializedNullHandlingTest
   {
     if (transformer.hasMultiRowTransform()) {
       for (int i = 0; i < NUM_ROWS; i++) {
-        final List<InputRow> out = transformer.transformToList(rows.get(i));
-        for (int j = 0; j < out.size(); j++) {
-          blackhole.consume(out.get(j));
+        for (final InputRow output : transformer.transformToList(rows.get(i))) {
+          blackhole.consume(output.getRaw("upper_user"));
         }
       }
     } else {
       for (int i = 0; i < NUM_ROWS; i++) {
-        blackhole.consume(transformer.transform(rows.get(i)));
+        blackhole.consume(transformer.transform(rows.get(i)).getRaw("upper_user"));
       }
     }
   }
