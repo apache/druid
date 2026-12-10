@@ -30,6 +30,7 @@ import org.apache.druid.query.QueryException;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.server.QueryResponse;
+import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.sql.SqlLifecycleManager.Cancelable;
 import org.apache.druid.sql.calcite.planner.DruidPlanner;
@@ -128,6 +129,12 @@ public class DirectStatement extends AbstractStatement implements Cancelable
     public Set<ResourceAction> resources()
     {
       return DirectStatement.this.resources();
+    }
+
+    @Override
+    public AuthenticationResult owner()
+    {
+      return DirectStatement.this.owner();
     }
 
     @Override
@@ -364,6 +371,12 @@ public class DirectStatement extends AbstractStatement implements Cancelable
       );
     }
     state = newState;
+  }
+
+  @Override
+  public AuthenticationResult owner()
+  {
+    return queryPlus.authResult();
   }
 
   @Override

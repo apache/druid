@@ -22,7 +22,10 @@ package org.apache.druid.sql;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import org.apache.druid.guice.LazySingleton;
+import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.ResourceAction;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,7 +55,21 @@ public class SqlLifecycleManager
 {
   public interface Cancelable
   {
+    /**
+     * Resources that a user other than {@link #owner()} needs unrestricted access to in order to cancel this query.
+     */
     Set<ResourceAction> resources();
+
+    /**
+     * The user who submitted this query, who may cancel it without access to {@link #resources()}, or null if no user
+     * may cancel it that way.
+     */
+    @Nullable
+    default AuthenticationResult owner()
+    {
+      return null;
+    }
+
     void cancel();
   }
 

@@ -79,11 +79,14 @@ import org.apache.druid.server.mocks.MockHttpServletRequest;
 import org.apache.druid.server.mocks.MockHttpServletResponse;
 import org.apache.druid.server.scheduling.HiLoQueryLaningStrategy;
 import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
+import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
 import org.apache.druid.server.security.ForbiddenException;
+import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
+import org.apache.druid.server.security.ResourceType;
 import org.apache.druid.sql.DirectStatement;
 import org.apache.druid.sql.HttpStatement;
 import org.apache.druid.sql.PreparedStatement;
@@ -136,6 +139,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -153,6 +157,8 @@ public class SqlResourceTest extends CalciteTestBase
   private static final String DUMMY_SQL_QUERY_ID = "dummy";
   // Timeout to allow (rapid) debugging, while not blocking tests with errors.
   private static final int WAIT_TIMEOUT_SECS = 60;
+  private static final AuthenticationResult RESTRICTED_USER_AUTH_RESULT =
+      new AuthenticationResult("restrictedUser", AuthConfig.ALLOW_ALL_NAME, AuthConfig.ALLOW_ALL_NAME, null);
   private static final Consumer<DirectStatement> NULL_ACTION = s -> {
   };
 
@@ -2309,6 +2315,136 @@ public class SqlResourceTest extends CalciteTestBase
   }
 
   @Test
+  public void testCancelOwnQueryOnRestrictedDatasource() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<Response> future = executorService.submit(
+        () -> postForSyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.RESTRICTED_DATASOURCE),
+            makeExpectedReq(RESTRICTED_USER_AUTH_RESULT)
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final MockHttpServletRequest cancelReq = makeExpectedReq(RESTRICTED_USER_AUTH_RESULT);
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, cancelReq);
+    execLatch.countDown();
+    Assertions.assertEquals(Status.ACCEPTED.getStatusCode(), cancelResponse.getStatus());
+    Assertions.assertEquals(true, cancelReq.getAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED));
+
+    Assertions.assertTrue(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    final Response queryResponse = future.get();
+    assertStatusAndCommonHeaders(queryResponse, Status.INTERNAL_SERVER_ERROR.getStatusCode());
+  }
+
+  @Test
+  public void testCancelOtherUsersQueryOnRestrictedDatasourceForbidden() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<MockHttpServletResponse> future = executorService.submit(
+        () -> postForAsyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.RESTRICTED_DATASOURCE),
+            makeExpectedReq(
+                new AuthenticationResult("otherUser", AuthConfig.ALLOW_ALL_NAME, AuthConfig.ALLOW_ALL_NAME, null)
+            )
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, makeExpectedReq(RESTRICTED_USER_AUTH_RESULT));
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    execLatch.countDown();
+    final MockHttpServletResponse queryResponse = future.get();
+    Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
+  public void testCancelSameIdentityFromOtherAuthenticatorOnRestrictedDatasourceForbidden() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<MockHttpServletResponse> future = executorService.submit(
+        () -> postForAsyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.RESTRICTED_DATASOURCE),
+            makeExpectedReq(RESTRICTED_USER_AUTH_RESULT)
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final Response cancelResponse = resource.cancelQuery(
+        sqlQueryId,
+        makeExpectedReq(
+            new AuthenticationResult(RESTRICTED_USER_AUTH_RESULT.getIdentity(), AuthConfig.ALLOW_ALL_NAME, "other", null)
+        )
+    );
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    execLatch.countDown();
+    final MockHttpServletResponse queryResponse = future.get();
+    Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
+  public void testCancelQueryIdSharedWithOtherUsersQueryForbidden()
+  {
+    final String sqlQueryId = "sharedId";
+    final TestCancelable ownQuery = new TestCancelable(RESTRICTED_USER_AUTH_RESULT);
+    final TestCancelable otherUsersQuery = new TestCancelable(
+        new AuthenticationResult("otherUser", AuthConfig.ALLOW_ALL_NAME, AuthConfig.ALLOW_ALL_NAME, null)
+    );
+    lifecycleManager.add(sqlQueryId, ownQuery);
+    lifecycleManager.add(sqlQueryId, otherUsersQuery);
+
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, makeExpectedReq(RESTRICTED_USER_AUTH_RESULT));
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(ownQuery.canceled.get());
+    Assertions.assertFalse(otherUsersQuery.canceled.get());
+    Assertions.assertEquals(2, lifecycleManager.getAll(sqlQueryId).size());
+  }
+
+  @Test
+  public void testCancelSameIdentityWithoutAuthenticatorOnRestrictedDatasourceForbidden() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final AuthenticationResult unauthenticatedUser =
+        new AuthenticationResult(RESTRICTED_USER_AUTH_RESULT.getIdentity(), AuthConfig.ALLOW_ALL_NAME, null, null);
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<MockHttpServletResponse> future = executorService.submit(
+        () -> postForAsyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.RESTRICTED_DATASOURCE),
+            makeExpectedReq(unauthenticatedUser)
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, makeExpectedReq(unauthenticatedUser));
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    execLatch.countDown();
+    final MockHttpServletResponse queryResponse = future.get();
+    Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
   public void testQueryContextException() throws Exception
   {
     final String sqlQueryId = "badQueryContextTimeout";
@@ -2614,6 +2750,37 @@ public class SqlResourceTest extends CalciteTestBase
             }
           });
     };
+  }
+
+  private static class TestCancelable implements SqlLifecycleManager.Cancelable
+  {
+    private final AuthenticationResult owner;
+    private final AtomicBoolean canceled = new AtomicBoolean();
+
+    private TestCancelable(final AuthenticationResult owner)
+    {
+      this.owner = owner;
+    }
+
+    @Override
+    public Set<ResourceAction> resources()
+    {
+      return Set.of(
+          new ResourceAction(new Resource(CalciteTests.RESTRICTED_DATASOURCE, ResourceType.DATASOURCE), Action.READ)
+      );
+    }
+
+    @Override
+    public AuthenticationResult owner()
+    {
+      return owner;
+    }
+
+    @Override
+    public void cancel()
+    {
+      canceled.set(true);
+    }
   }
 
   private static class TestHttpStatement extends HttpStatement
