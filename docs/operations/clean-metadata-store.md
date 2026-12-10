@@ -41,7 +41,7 @@ If you have a high datasource churn rate, meaning you frequently create and dele
 To maintain metadata store performance, you can configure Apache Druid to automatically remove records associated with deleted entities from the metadata store.
 
 By default, Druid automatically cleans up metadata older than 90 days.
-This applies to all metadata entities in this topic except compaction configuration records and indexer task logs, for which cleanup is disabled by default.
+This applies to all metadata entities in this topic except segment records, compaction configuration records and indexer task logs, for which cleanup is disabled by default.
 You can configure the retention period for each metadata type, when available, through the record's `durationToRetain` property.
 Certain records may require additional conditions be satisfied before clean up occurs.
 
@@ -63,7 +63,7 @@ You can configure cleanup for each entity separately, as described in this secti
 Unless otherwise specified, define the properties in the `coordinator/runtime.properties` file.
 
 The cleanup of one entity may depend on the cleanup of another entity as follows:
-- You have to configure a [kill task for segment records](#segment-records-and-segments-in-deep-storage-kill-task) before you can configure automated cleanup for [rules](#rules-records) or [compaction configuration](#compaction-configuration-records).
+- You have to configure [auto-kill of segment records](#segment-records-and-segments-in-deep-storage-kill-task) before you can configure automated cleanup for [rules](#rules-records) or [compaction configuration](#compaction-configuration-records).
 - You have to schedule the metadata management tasks to run at the same or higher frequency as your most frequent cleanup job. For example, if your most frequent cleanup job is every hour, set the metadata store management period to one hour or less: `druid.coordinator.period.metadataStoreManagementPeriod=P1H`.
 
 For details on configuration properties, see [Metadata management](../configuration/index.md#metadata-management).
@@ -75,12 +75,11 @@ If you want to skip the details, check out the [example](#example-configuration-
  The kill task is the only configuration in this topic that affects actual data in deep storage and not simply metadata or logs.
 :::
 
-Segment records and segments in deep storage become eligible for deletion when both of the following conditions hold:
+Segment records and segments in deep storage become eligible for deletion once they have been unused for longer than the configured buffer period.
 
-- When they meet the eligibility requirement of kill task datasource configuration according to `killDataSourceWhitelist` set in the Coordinator dynamic configuration. See [Dynamic configuration](../configuration/index.md#dynamic-configuration).
-- When the `durationToRetain` time has passed since their creation.
-
-Refer to [Data Management on Coordinator](../configuration/index.md#data-management) to configure auto-kill of unused segments on the Coordinator.
+Refer to [Auto-kill data on the Overlord](../data-management/delete.md#auto-kill-data-on-the-overlord) for details,
+and to [Auto-kill unused segments](../configuration/index.md#auto-kill-unused-segments) to configure auto-kill of unused segments on the Overlord.
+Set these properties in the `overlord/runtime.properties` file.
 
 ### Audit records
 
@@ -205,13 +204,16 @@ druid.coordinator.kill.datasource.on=false
 set the following properties in the `overlord/runtime.properties` file:
 
 ```properties
+# Keep unused segments
+druid.manager.segments.killUnused.enabled=false
+
 # Keep indexing state records
 druid.overlord.kill.indexingStates.on=false
 ```
 
 ## Example configuration for automated metadata cleanup
 
-Consider a scenario where you have scripts to create and delete hundreds of datasources and related entities a day. You do not want to fill your metadata store with leftover records. The datasources and related entities tend to persist for only one or two days. Therefore, you want to run a cleanup job that identifies and removes leftover records that are at least four days old after a seven day buffer period in case you want to recover the data. The exception is for audit logs, which you need to retain for 30 days:
+Consider a scenario where you have scripts to create and delete hundreds of datasources and related entities a day. You do not want to fill your metadata store with leftover records. The datasources and related entities tend to persist for only one or two days. Therefore, you want to run a cleanup job that identifies and removes leftover records that are at least four days old, and permanently deletes unused segments after a seven day buffer period in case you want to recover the data. The exception is for audit logs, which you need to retain for 30 days:
 
 Coordinator configuration (`coordinator/runtime.properties`):
 
@@ -219,18 +221,6 @@ Coordinator configuration (`coordinator/runtime.properties`):
 ...
 # Schedule the metadata management store task for every hour:
 druid.coordinator.period.metadataStoreManagementPeriod=PT1H
-
-# Set a kill task to poll every day to delete segment records and segments
-# in deep storage > 4 days old after a 7-day buffer period. When druid.coordinator.kill.on is set to true,
-# you can set killDataSourceWhitelist in the dynamic configuration to limit
-# the datasources that can be killed.
-# Required also for automated cleanup of rules and compaction configuration.
-
-druid.coordinator.kill.on=true
-druid.coordinator.kill.period=P1D
-druid.coordinator.kill.durationToRetain=P4D
-druid.coordinator.kill.bufferPeriod=P7D
-druid.coordinator.kill.maxSegments=1000
 
 # Poll every day to delete audit records > 30 days old
 druid.coordinator.kill.audit.on=true
@@ -258,10 +248,17 @@ druid.coordinator.kill.datasource.durationToRetain=P4D
 ...
 ```
 
-Overlord configuration - if using automatic compaction supervisors (`overlord/runtime.properties`):
+Overlord configuration (`overlord/runtime.properties`):
 
 ```properties
 ...
+# Delete segment records and segments in deep storage after they have been unused for 7 days.
+# Requires segment metadata caching to be enabled on the Overlord (enabled by default).
+# Required also for automated cleanup of rules and compaction configuration.
+druid.manager.segments.killUnused.enabled=true
+druid.manager.segments.killUnused.bufferPeriod=P7D
+
+# Only if using automatic compaction supervisors:
 # Poll every day to delete pending or unreferenced indexing state records > 4 days old
 druid.overlord.kill.indexingStates.on=true
 druid.overlord.kill.indexingStates.period=P1D

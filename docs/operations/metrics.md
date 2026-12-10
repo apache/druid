@@ -321,6 +321,8 @@ batch ingestion emit the following metrics. These metrics are deltas for each em
 |`ingest/merge/cpu`|CPU time in Nanoseconds spent on merging intermediate segments.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Depends on the configuration. Generally a few minutes at most.|
 |`ingest/handoff/count`|Number of handoffs that happened.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Varies. Generally greater than 0 once every segment granular period if cluster operating normally.|
 |`ingest/sink/count`|Number of sinks not handed off.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|1~3|
+|`ingest/persists/unreleasedBytes`|Estimated heap bytes of in-memory indexes that have already been persisted but are not yet freed, because queries that started before the persist are still reading them. These bytes are not counted towards `maxBytesInMemory`.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|0|
+|`ingest/persists/releaseBackPressure`|Milliseconds that reading was held back, because queries still hold persisted in-memory indexes that exceed the limit.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|0|
 |`ingest/events/messageGap`|Time gap in milliseconds between the latest ingested event timestamp and the current system timestamp of metrics emission. If the value is increasing but lag is low, Druid may not be receiving new data. This metric is reset as new tasks spawn up.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Greater than 0, depends on the time carried in event.|
 |`ingest/events/maxMessageGap`|Maximum seen time gap in milliseconds between each ingested event timestamp and the current system timestamp of metrics emission. This metric is reset every emission period.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Greater than 0, depends on the time carried in event.|
 |`ingest/events/minMessageGap`|Minimum seen time gap in milliseconds between each ingested event timestamp and the current system timestamp of metrics emission. This metric is reset every emission period.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Greater than 0, depends on the time carried in event.|
@@ -424,7 +426,7 @@ The following metrics are emitted only when [segment metadata caching](../config
 
 ### Auto-kill unused segments
 
-These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord-experimental) is enabled on the Overlord.
+These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord) is enabled on the Overlord.
 
 |Metric|Description|Dimensions|
 |------|-----------|----------|

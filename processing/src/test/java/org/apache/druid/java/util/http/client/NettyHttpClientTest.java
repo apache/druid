@@ -21,6 +21,7 @@ package org.apache.druid.java.util.http.client;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
+import io.netty.channel.ChannelException;
 import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponse;
@@ -38,6 +39,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -211,6 +213,99 @@ public class NettyHttpClientTest
       serverSocket.close();
       lifecycle.stop();
     }
+  }
+
+  private static class StartRecordingHandler implements HttpResponseHandler<Object, Object>
+  {
+    private final SettableFuture<TrafficCop> started = SettableFuture.create();
+
+    @Override
+    public void requestStarted(TrafficCop trafficCop)
+    {
+      started.set(trafficCop);
+    }
+
+    @Override
+    public ClientResponse<Object> handleResponse(HttpResponse response, TrafficCop trafficCop)
+    {
+      return ClientResponse.finished("initial");
+    }
+
+    @Override
+    public ClientResponse<Object> handleChunk(ClientResponse<Object> clientResponse, HttpContent chunk, long chunkNum)
+    {
+      return clientResponse;
+    }
+
+    @Override
+    public ClientResponse<Object> done(ClientResponse<Object> clientResponse)
+    {
+      return ClientResponse.finished(clientResponse.getObj());
+    }
+
+    @Override
+    public void exceptionCaught(ClientResponse<Object> clientResponse, Throwable e)
+    {
+      // Nothing to do.
+    }
+  }
+
+  @Test
+  public void testAbortWhileWaitingForResponseFailsFuture() throws Exception
+  {
+    final ExecutorService exec = Executors.newSingleThreadExecutor();
+    final ServerSocket serverSocket = new ServerSocket(0);
+    final CountDownLatch release = new CountDownLatch(1);
+    serveSilently(exec, serverSocket, release);
+
+    final Lifecycle lifecycle = new Lifecycle();
+    try {
+      final HttpClientConfig config = HttpClientConfig.builder().build();
+      final HttpClient client = HttpClientInit.createClient(config, lifecycle);
+
+      final StartRecordingHandler handler = new StartRecordingHandler();
+      final ListenableFuture<Object> future = client.go(
+          new Request(
+              HttpMethod.GET,
+              URI.create(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort())).toURL()
+          ),
+          handler
+      );
+
+      final HttpResponseHandler.TrafficCop trafficCop = handler.started.get(10, TimeUnit.SECONDS);
+      Assertions.assertFalse(future.isDone());
+
+      trafficCop.abort();
+
+      final ExecutionException e = Assertions.assertThrows(
+          ExecutionException.class,
+          () -> future.get(10, TimeUnit.SECONDS)
+      );
+      Assertions.assertInstanceOf(ChannelException.class, e.getCause());
+    }
+    finally {
+      release.countDown();
+      exec.shutdownNow();
+      serverSocket.close();
+      lifecycle.stop();
+    }
+  }
+
+  /**
+   * Accepts one connection on {@code serverSocket} and keeps it open without any answer until {@code release} opens.
+   */
+  private static void serveSilently(ExecutorService exec, ServerSocket serverSocket, CountDownLatch release)
+  {
+    exec.submit(
+        () -> {
+          try (Socket clientSocket = serverSocket.accept()) {
+            release.await();
+          }
+          catch (Exception e) {
+            // Suppress
+          }
+        }
+    );
   }
 
   /**

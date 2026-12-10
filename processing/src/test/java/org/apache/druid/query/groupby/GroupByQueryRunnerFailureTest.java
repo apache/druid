@@ -32,6 +32,7 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Sequences;
+import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.QueryContext;
@@ -187,7 +188,7 @@ public class GroupByQueryRunnerFailureTest
 
   public GroupByQueryRunnerFailureTest(QueryRunner<ResultRow> runner)
   {
-    this.runner = FACTORY.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+    this.runner = FACTORY.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
   }
 
   @Test
@@ -476,7 +477,10 @@ public class GroupByQueryRunnerFailureTest
       return Sequences.empty();
     };
 
-    QueryRunner<ResultRow> mergeRunners = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner, mockRunner));
+    final QueryRunner<ResultRow> mergeRunners = factory.mergeRunners(
+        DirectQueryProcessingPool.INSTANCE,
+        ImmutableList.of(runner, mockRunner)
+    );
 
     QueryTimeoutException ex = Assertions.assertThrows(
         QueryTimeoutException.class,
@@ -571,7 +575,7 @@ public class GroupByQueryRunnerFailureTest
     };
 
     QueryRunner<ResultRow> mergeRunners = factory.mergeRunners(
-        Execs.directExecutor(),
+        DirectQueryProcessingPool.INSTANCE,
         List.of(runner, mockRunner)
     );
 

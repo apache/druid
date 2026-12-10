@@ -51,6 +51,8 @@
   "ingest/persists/cpu" : { "dimensions" : ["dataSource"], "type" : "timer" },
   "ingest/persists/backPressure" : { "dimensions" : ["dataSource"], "type" : "gauge" },
   "ingest/persists/failed" : { "dimensions" : ["dataSource"], "type" : "count" },
+  "ingest/persists/releaseBackPressure" : { "dimensions" : ["dataSource"], "type" : "gauge" },
+  "ingest/persists/unreleasedBytes" : { "dimensions" : ["dataSource"], "type" : "gauge" },
   "ingest/handoff/failed" : { "dimensions" : ["dataSource"], "type" : "count" },
   "ingest/handoff/time": { "dimensions" : ["dataSource"], "type" : "timer" },
   "ingest/merge/time" : { "dimensions" : ["dataSource"], "type" : "timer" },

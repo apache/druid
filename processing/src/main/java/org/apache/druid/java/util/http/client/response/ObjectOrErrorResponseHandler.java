@@ -42,6 +42,12 @@ public class ObjectOrErrorResponseHandler<IntermediateType, FinalType>
   }
 
   @Override
+  public void requestStarted(final TrafficCop trafficCop)
+  {
+    okHandler.requestStarted(trafficCop);
+  }
+
+  @Override
   public ClientResponse<Either<StringFullResponseHolder, IntermediateType>> handleResponse(
       final HttpResponse response,
       final TrafficCop trafficCop
