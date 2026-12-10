@@ -90,6 +90,12 @@
   "ingest/persists/failed": [
     "dataSource"
   ],
+  "ingest/persists/releaseBackPressure": [
+    "dataSource"
+  ],
+  "ingest/persists/unreleasedBytes": [
+    "dataSource"
+  ],
   "ingest/handoff/failed": [
     "dataSource"
   ],

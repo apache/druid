@@ -125,7 +125,8 @@ public class TaskConfigBuilder
         enableTaskLevelLogPush,
         tmpStorageBytesPerTask,
         buildV10,
-        virtualStoragePartialDownloadsEnabled
+        virtualStoragePartialDownloadsEnabled,
+        null
     );
   }
 }
