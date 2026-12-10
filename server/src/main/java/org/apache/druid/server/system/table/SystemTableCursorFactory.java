@@ -129,7 +129,10 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       @Override
       public boolean canVectorize()
       {
-        return SystemTableVectorCursor.canVectorize(spec, rowSignature);
+        // Values the caller may not read are replaced in rows, so a table whose access does that is read row by row.
+        // A query that forces vectorization then fails for a caller whose values are masked, even where it succeeds
+        // for a caller who may read every value.
+        return access.rowMask() == null && SystemTableVectorCursor.canVectorize(spec, rowSignature);
       }
 
       @Override
@@ -167,8 +170,9 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   }
 
   /**
-   * Returns the provider's rows that the caller may read, as a sequence that closes the rows' iterator, if it's
-   * {@link Closeable}, once the sequence is closed or fully read, even if reading stopped early or failed.
+   * Returns the provider's rows that the caller may read, with the values it may not read replaced.
+   * The sequence closes the rows' iterator, if it's {@link Closeable}, once the sequence is closed or fully read, even
+   * if reading stopped early or failed.
    */
   static Sequence<Object[]> makeAuthorizedRowSequence(final Iterable<Object[]> rows, final SystemTableAccess access)
   {
@@ -190,7 +194,9 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
           }
         }
     );
-    return access.rowPredicate() == null ? rowSequence : rowSequence.filter(access.rowPredicate()::test);
+    final Sequence<Object[]> readableRows =
+        access.rowPredicate() == null ? rowSequence : rowSequence.filter(access.rowPredicate()::test);
+    return access.rowMask() == null ? readableRows : readableRows.map(access.rowMask());
   }
 
   /**

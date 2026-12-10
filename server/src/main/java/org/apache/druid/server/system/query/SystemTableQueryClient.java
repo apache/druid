@@ -255,6 +255,14 @@ public class SystemTableQueryClient
     if (access == null) {
       throw DruidException.defensive("System table[%s] was not authorized before execution", dataSource.getTable());
     }
+    if (access.rowMask() != null) {
+      // Node scans filter rows before the Broker masks them, so a filter on a masked value could reveal it.
+      // Tables whose access masks values are read on the Broker that receives the query.
+      throw DruidException.defensive(
+          "System table[%s] masks values, so its rows can't be gathered from other services",
+          dataSource.getTable()
+      );
+    }
     final ScanQuery nodeQuery = makeNodeQuery(dataSource, descriptor, owningQuery);
     final List<QueryRunner<ScanResultValue>> nodeRunners = makeNodeRunners(
         nodeQuery,
@@ -283,7 +291,7 @@ public class SystemTableQueryClient
     // queries can read it as RowsAndColumns. The node scans' scatter-gather limit bounds the rows held here, per
     // table, and the Broker's own rows aren't counted against it.
     final ArrayList<Object[]> rows = new ArrayList<>();
-    access.filter(nodeRows).forEach(rows::add);
+    access.apply(nodeRows).forEach(rows::add);
     return InlineDataSource.fromIterable(rows, descriptor.getRowSignature());
   }
 

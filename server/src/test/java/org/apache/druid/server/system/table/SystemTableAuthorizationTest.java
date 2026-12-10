@@ -59,7 +59,7 @@ public class SystemTableAuthorizationTest
                                                              .authorize(AUTHENTICATION_RESULT, mapper(authorizer));
 
     final List<Object> segmentIds = new ArrayList<>();
-    access.filter(rows).forEach(row -> segmentIds.add(row[0]));
+    access.apply(rows).forEach(row -> segmentIds.add(row[0]));
     Assertions.assertEquals(List.of("s1", "s3"), segmentIds);
     Assertions.assertEquals(List.of("allowed", "denied"), authorizedDataSources);
   }

@@ -178,16 +178,19 @@ execution:
 |Table|Source of rows|
 |-----|--------------|
 |[`sys.segments`](#segments-table)|The Broker that receives the SQL query, from its segment metadata cache and its Coordinator metadata view. Other Brokers aren't queried. Exact equality and `IN` filters on `datasource`, `segment_id`, `start`, `end`, and `version` let the Broker skip building rows for segments that don't match.|
+|[`sys.query_context_parameters`](#query_context_parameters-table)|The Broker that receives the SQL query. Other Brokers aren't queried.|
 |[`sys.server_properties`](#server_properties-table)|The Druid server processes discovered in the cluster. Every server is queried, and filters on `server` and `service_name` let a server that doesn't match return no rows.|
 
 After Druid retrieves the system-table rows, the native engine applies the remaining filters, expressions,
-aggregations, sorting, and result processing. A system table that doesn't advertise native query support continues to
-use the Broker's SQL interpreter, even when `useDruidEngineForSystemTables` is `true`.
+aggregations, sorting, and result processing. As for other tables, the native engine returns `ARRAY` columns, such as
+those of `sys.query_context_parameters`, as JSON strings unless [`sqlStringifyArrays`](sql-query-context.md) is
+`false`. The Broker's SQL interpreter returns them as arrays. A system table that doesn't advertise native query
+support continues to use the Broker's SQL interpreter, even when `useDruidEngineForSystemTables` is `true`.
 
 For `sys.server_properties`, the Broker gathers the rows of the table from every service that serves it. For
-`sys.segments`, it reads its own rows. A native query sent to the `/druid/v2/` endpoint of a service that serves the
-table, with a `systemTable` datasource, reads only the rows of that service. Only Brokers serve `sys.segments`. The
-Router, Coordinator, Overlord, and Middle Manager accept only Scan queries on a system table they serve. The Router
+`sys.segments` and `sys.query_context_parameters`, it reads its own rows. A native query sent to the `/druid/v2/`
+endpoint of a service that serves the table, with a `systemTable` datasource, reads only the rows of that service. Only
+Brokers serve `sys.segments` and `sys.query_context_parameters`. The Router, Coordinator, Overlord, and Middle Manager accept only Scan queries on a system table they serve. The Router
 forwards to a Broker the queries on a system table that the Router doesn't serve, and the queries that read a system
 table through a subquery or a join. The Broker then reads its own rows.
 

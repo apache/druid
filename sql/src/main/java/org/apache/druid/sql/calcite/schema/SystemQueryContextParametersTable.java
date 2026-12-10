@@ -19,7 +19,6 @@
 
 package org.apache.druid.sql.calcite.schema;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.Enumerable;
@@ -29,95 +28,65 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.Schema;
 import org.apache.calcite.schema.impl.AbstractTable;
-import org.apache.druid.error.DruidException;
-import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.QueryConfigProvider;
-import org.apache.druid.query.QueryContext;
-import org.apache.druid.query.context.DefaultValue;
+import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.context.QueryContextParameter;
 import org.apache.druid.query.context.QueryContextParameters;
-import org.apache.druid.query.context.constraint.ParameterConstraint;
-import org.apache.druid.query.context.constraint.Range;
-import org.apache.druid.query.context.docs.ParameterDocumentation;
-import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
-import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AuthenticationResult;
-import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
-import org.apache.druid.server.security.Resource;
-import org.apache.druid.server.security.ResourceAction;
-import org.apache.druid.server.security.ResourceType;
+import org.apache.druid.server.system.table.QueryContextParametersTableDataProvider;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableRowAuthorizer;
+import org.apache.druid.sql.calcite.table.DruidTable;
 import org.apache.druid.sql.calcite.table.RowSignatures;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
-import java.util.stream.Collectors;
 
 /**
  * System table {@code sys.query_context_parameters}, listing the query context parameters declared in
  * {@link QueryContextParameters#ALL} that users can set, together with their type, default, applicability and
  * documentation. {@link QueryContextParameter.Visibility#SYSTEM} parameters, which only Druid sets, are excluded.
+ *
+ * <p>Its rows come from {@link QueryContextParametersTableDataProvider}, and the access of
+ * {@link QueryContextParametersTableDescriptor} decides which of their values the user may read, as on the Druid
+ * engine.</p>
  */
-public class SystemQueryContextParametersTable extends AbstractTable implements ScannableTable
+public class SystemQueryContextParametersTable extends AbstractTable
+    implements ScannableTable, SystemTableDataSourceTable
 {
-  public static final String TABLE_NAME = "query_context_parameters";
+  public static final String TABLE_NAME = QueryContextParametersTableDescriptor.TABLE_NAME;
 
-  static final RowSignature ROW_SIGNATURE = RowSignature
-      .builder()
-      .add("name", ColumnType.STRING)
-      .add("type", ColumnType.STRING)
-      .add("value_range", ColumnType.STRING)
-      .add("default_value", ColumnType.STRING)
-      .add("effective_value", ColumnType.STRING)
-      .add("effective_source", ColumnType.STRING)
-      .add("default_description", ColumnType.STRING)
-      .add("description", ColumnType.STRING)
-      .add("visibility", ColumnType.STRING)
-      .add("query_languages", ColumnType.STRING_ARRAY)
-      .add("engines", ColumnType.STRING_ARRAY)
-      .add("native_query_types", ColumnType.STRING_ARRAY)
-      .add("statement_types", ColumnType.STRING_ARRAY)
-      .add("since", ColumnType.STRING)
-      .add("is_nullable", ColumnType.LONG)
-      .add("deprecation", ColumnType.STRING)
-      .build();
+  static final RowSignature ROW_SIGNATURE = QueryContextParametersTableDescriptor.ROW_SIGNATURE;
 
-  /**
-   * Where the effective default of a parameter comes from, in increasing precedence
-   */
-  enum EffectiveSource
-  {
-    /** The default declared with the parameter */
-    BUILT_IN,
-    /** The runtime property that is the default of the parameter, as set on this Broker */
-    RUNTIME_PROPERTY,
-    /** A {@code druid.query.default.context.<name>} runtime property */
-    DEFAULT_CONTEXT_PROPERTY,
-    /** The {@code queryContext} of the Broker dynamic configuration */
-    BROKER_DYNAMIC_CONFIG,
-    /** The user may not read the Broker configuration, so the effective default is not shown */
-    UNAUTHORIZED
-  }
+  private static final int[] ARRAY_COLUMNS = {
+      QueryContextParametersTableDescriptor.COL_QUERY_LANGUAGES.index,
+      QueryContextParametersTableDescriptor.COL_ENGINES.index,
+      QueryContextParametersTableDescriptor.COL_NATIVE_QUERY_TYPES.index,
+      QueryContextParametersTableDescriptor.COL_STATEMENT_TYPES.index
+  };
 
-  private static final Resource CONFIG_RESOURCE = new Resource("CONFIG", ResourceType.CONFIG);
+  private static final SystemTableRowAuthorizer ROW_AUTHORIZER =
+      new QueryContextParametersTableDescriptor().getRowAuthorizer();
 
   private final ObjectMapper jsonMapper;
   private final QueryConfigProvider queryConfigProvider;
   private final Properties properties;
   private final AuthorizerMapper authorizerMapper;
   private final AuthenticationResult authenticationResult;
+  private final boolean enableDruidEngineForSystemTables;
 
   public SystemQueryContextParametersTable(
       final ObjectMapper jsonMapper,
       final QueryConfigProvider queryConfigProvider,
       final Properties properties,
       final AuthorizerMapper authorizerMapper,
-      final AuthenticationResult authenticationResult
+      final AuthenticationResult authenticationResult,
+      final boolean enableDruidEngineForSystemTables
   )
   {
     this.jsonMapper = jsonMapper;
@@ -125,6 +94,7 @@ public class SystemQueryContextParametersTable extends AbstractTable implements 
     this.properties = properties;
     this.authorizerMapper = authorizerMapper;
     this.authenticationResult = authenticationResult;
+    this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
   }
 
   @Override
@@ -140,129 +110,28 @@ public class SystemQueryContextParametersTable extends AbstractTable implements 
   }
 
   @Override
+  @Nullable
+  public DruidTable asDataSourceTable()
+  {
+    return enableDruidEngineForSystemTables ? new QueryContextParametersDataSourceTable() : null;
+  }
+
+  @Override
   public Enumerable<Object[]> scan(final DataContext root)
   {
-    final boolean canReadConfig = canReadConfig();
-
-    // Read once per scan, so that a Broker dynamic configuration change shows up on the next query
-    final QueryConfigProvider.ContextWithOverrides contextWithOverrides = queryConfigProvider.getContextWithOverrides();
-    final QueryContext effectiveContext = contextWithOverrides.context();
-    final QueryContext dynamicContext = contextWithOverrides.dynamicOverrides();
+    final SystemTableAccess access = ROW_AUTHORIZER.authorize(authenticationResult, authorizerMapper);
     final List<Object[]> rows = new ArrayList<>();
-    for (final QueryContextParameter<?> parameter : QueryContextParameters.ALL.get().values()) {
-      if (parameter.getVisibility() != QueryContextParameter.Visibility.SYSTEM) {
-        rows.add(toRow(parameter, canReadConfig, effectiveContext, dynamicContext));
+    for (final Object[] row : access.apply(
+        QueryContextParametersTableDataProvider.getRows(jsonMapper, queryConfigProvider, properties)
+    )) {
+      for (final int column : ARRAY_COLUMNS) {
+        if (row[column] != null) {
+          row[column] = SortableStringList.of((Object[]) row[column]);
+        }
       }
+      rows.add(row);
     }
     return Linq4j.asEnumerable(rows);
-  }
-
-  /**
-   * The parameter catalog is public, but the effective defaults come from the Broker configuration, so showing them
-   * requires the same permission as reading that configuration through the API.
-   */
-  private boolean canReadConfig()
-  {
-    return AuthorizationUtils.authorizeAllResourceActions(
-        authenticationResult,
-        Collections.singletonList(new ResourceAction(CONFIG_RESOURCE, Action.READ)),
-        authorizerMapper
-    ).allowAccessWithNoRestriction();
-  }
-
-  /**
-   * @param canReadConfig    whether the user may see the effective default, see {@link #canReadConfig()}
-   * @param effectiveContext the default query context that queries get, the runtime properties merged with the
-   *                         Broker dynamic configuration
-   * @param dynamicContext   the Broker dynamic configuration part of it, to tell where a value comes from
-   */
-  private Object[] toRow(
-      final QueryContextParameter<?> parameter,
-      final boolean canReadConfig,
-      final QueryContext effectiveContext,
-      final QueryContext dynamicContext
-  )
-  {
-    final Object contextValue = effectiveContext.get(parameter.getName());
-    final Object builtInValue = parameter.getLiteralDefault();
-    final String defaultProperty = defaultProperty(parameter);
-    final String propertyValue = defaultProperty == null ? null : properties.getProperty(defaultProperty);
-    final Object effectiveValue;
-    final EffectiveSource effectiveSource;
-    if (!canReadConfig) {
-      // Same for every row, so that the user can't tell which parameters the operator has configured
-      effectiveValue = null;
-      effectiveSource = EffectiveSource.UNAUTHORIZED;
-    } else if (contextValue != null) {
-      effectiveValue = parseOrRaw(parameter, contextValue);
-      effectiveSource = dynamicContext.get(parameter.getName()) != null
-                        ? EffectiveSource.BROKER_DYNAMIC_CONFIG
-                        : EffectiveSource.DEFAULT_CONTEXT_PROPERTY;
-    } else if (propertyValue != null) {
-      effectiveValue = parseOrRaw(parameter, propertyValue);
-      effectiveSource = EffectiveSource.RUNTIME_PROPERTY;
-    } else if (builtInValue != null) {
-      effectiveValue = builtInValue;
-      effectiveSource = EffectiveSource.BUILT_IN;
-    } else {
-      effectiveValue = null;
-      effectiveSource = null;
-    }
-
-    final ParameterDocumentation docs = parameter.getDocumentation();
-    return new Object[]{
-        parameter.getName(),
-        parameter.getType().getDisplayName(),
-        valueRange(parameter),
-        defaultValue(parameter),
-        effectiveValue == null ? null : toJsonForm(effectiveValue),
-        effectiveSource == null ? null : effectiveSource.name(),
-        docs.getDefaultDescription().orElse(null),
-        docs.getDescription(),
-        parameter.getVisibility().name(),
-        names(docs.getQueries()),
-        names(docs.getEngines()),
-        docs.getEngines().contains(ParameterDocumentation.Engine.NATIVE) ? values(docs.getQueryTypes()) : null,
-        docs.getQueries().contains(ParameterDocumentation.Query.SQL) ? names(docs.getStatementTypes()) : null,
-        parameter.getSince(),
-        parameter.isNullable() ? 1L : 0L,
-        parameter.getDeprecationMessage()
-    };
-  }
-
-  @Nullable
-  private static String valueRange(final QueryContextParameter<?> parameter)
-  {
-    for (final ParameterConstraint<?> constraint : parameter.getConstraints()) {
-      if (constraint instanceof Range.Constraint<?> range) {
-        return "[" + range.getLowerBound() + ", " + range.getUpperBound() + "]";
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Returns a configured value as the parameter reads it, so that it is shown in the same form as
-   * {@code default_value}. A value the parameter rejects is shown as configured.
-   */
-  private static Object parseOrRaw(final QueryContextParameter<?> parameter, final Object value)
-  {
-    try {
-      return parameter.parse(value);
-    }
-    catch (BadQueryContextException e) {
-      return value;
-    }
-  }
-
-  private static List<String> names(final Collection<? extends Enum<?>> values)
-  {
-    return values.stream().sorted().map(Enum::name).collect(Collectors.toCollection(SortableStringList::new));
-  }
-
-  private static List<String> values(final Collection<? extends Enum<?>> values)
-  {
-    return values.stream().sorted().map(Enum::toString).collect(Collectors.toCollection(SortableStringList::new));
   }
 
   /**
@@ -272,6 +141,13 @@ public class SystemQueryContextParametersTable extends AbstractTable implements 
    */
   static final class SortableStringList extends ArrayList<String> implements Comparable<SortableStringList>
   {
+    private static SortableStringList of(final Object[] values)
+    {
+      final SortableStringList list = new SortableStringList();
+      Arrays.stream(values).map(value -> (String) value).forEach(list::add);
+      return list;
+    }
+
     @Override
     public int compareTo(final SortableStringList other)
     {
@@ -283,48 +159,6 @@ public class SystemQueryContextParametersTable extends AbstractTable implements 
         }
       }
       return Integer.compare(size(), other.size());
-    }
-  }
-
-  /**
-   * The default_value column: a literal default in its JSON form, or {@code ${property}} for a default that is the
-   * value of a runtime property.
-   */
-  @Nullable
-  private String defaultValue(final QueryContextParameter<?> parameter)
-  {
-    return switch (parameter.getDefaultValue()) {
-      case DefaultValue.Literal<?> literal -> toJsonForm(literal.value());
-      case DefaultValue.FromProperty<?> fromProperty -> "${" + fromProperty.property() + "}";
-      case DefaultValue.None<?> _ -> null;
-    };
-  }
-
-  /**
-   * The runtime property that is the default of the parameter, if any.
-   */
-  @Nullable
-  private static String defaultProperty(final QueryContextParameter<?> parameter)
-  {
-    return parameter.getDefaultValue() instanceof DefaultValue.FromProperty<?> fromProperty
-           ? fromProperty.property()
-           : null;
-  }
-
-  /**
-   * Returns the value as it appears in a JSON query context: strings as is, other values as JSON text.
-   */
-  private String toJsonForm(final Object value)
-  {
-    final Object json = jsonMapper.convertValue(value, Object.class);
-    if (json instanceof String) {
-      return (String) json;
-    }
-    try {
-      return jsonMapper.writeValueAsString(json);
-    }
-    catch (JsonProcessingException e) {
-      throw DruidException.defensive(e, "Cannot serialize query context value[%s]", value);
     }
   }
 }

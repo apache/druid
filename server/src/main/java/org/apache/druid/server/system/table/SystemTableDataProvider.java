@@ -26,7 +26,7 @@ import java.util.Set;
 
 /**
  * Supplies this server's rows of one system table. Authorization isn't applied here: the caller's
- * {@link org.apache.druid.query.SystemTableAccess} filters the rows wherever they are read.
+ * {@link org.apache.druid.query.SystemTableAccess} filters and masks the rows wherever they are read.
  *
  * <p>The provider is bound on the services that serve the table. For example, the provider of
  * {@code sys.server_properties} is bound on every service.</p>

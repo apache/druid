@@ -71,7 +71,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
 
   /**
    * @param rowGroups            starts a pass over the provider's row groups, of at most the query's vector size
-   * @param access               the rows the caller may read
+   * @param access               the rows the caller may read, which must not mask values
    * @param authorizationColumns the columns the caller's access reads
    * @param columns              the columns the provider fills
    */
@@ -231,6 +231,9 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     )
     {
       this.rowGroups = rowGroups;
+      if (access.rowMask() != null) {
+        throw DruidException.defensive("A system table whose access replaces values can't be read in vectors");
+      }
       this.rowPredicate = access.rowPredicate();
       this.authorizationColumns = authorizationColumns;
       this.filledColumns = SystemTableRowGroup.selectedColumns(columns);

@@ -25,6 +25,7 @@ import com.google.inject.multibindings.MapBinder;
 import org.apache.druid.guice.DruidBinders;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
 import org.apache.druid.server.system.table.ServerPropertiesTableDataProvider;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
@@ -69,6 +70,9 @@ public class SystemTableModule implements Module
     // Only Brokers bind the provider of the segments table, which reads the Broker's segment views.
     descriptorBinder.addBinding(SegmentsTableDescriptor.TABLE_NAME)
                     .toInstance(new SegmentsTableDescriptor());
+    // Only Brokers bind the provider of the query context parameters table, whose effective defaults are a Broker's.
+    descriptorBinder.addBinding(QueryContextParametersTableDescriptor.TABLE_NAME)
+                    .toInstance(new QueryContextParametersTableDescriptor());
     final MapBinder<String, SystemTableDataProvider> dataProviderBinder =
         MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
     dataProviderBinder.addBinding(ServerPropertiesTableDescriptor.TABLE_NAME)

@@ -312,7 +312,8 @@ public class SystemSchema extends AbstractTableSchema
           queryConfigProvider,
           properties,
           authorizerMapper,
-          authenticationResult
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
       );
       case QUERIES_TABLE -> new QueriesTable(
           sqlEngineRegistryProvider,
@@ -424,7 +425,7 @@ public class SystemSchema extends AbstractTableSchema
       // Segments from the Coordinator are fetched on first read, so a scan that is never read holds no response.
       final Closer closer = Closer.create();
       final SystemTableAccess access = SEGMENTS_ROW_AUTHORIZER.authorize(authenticationResult, authorizerMapper);
-      final Iterable<Object[]> authorizedRows = access.filter(
+      final Iterable<Object[]> authorizedRows = access.apply(
           Iterables.filter(
               SegmentsTableDataProvider.getRawRows(segmentMetadataCache, metadataView, dataSourceFilter, closer),
               Objects::nonNull

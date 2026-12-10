@@ -106,6 +106,29 @@ public class SystemTableCursorFactoryTest
     Assertions.assertEquals(List.of("task1"), taskIds);
   }
 
+  /**
+   * Values the caller may not read are replaced in the rows it reads, after rows are authorized.
+   * Such a table is read row by row, since vectors aren't masked.
+   */
+  @Test
+  public void testRowMaskReplacesValuesAndDisablesVectorization()
+  {
+    final SystemTableAccess access = new SystemTableAccess(
+        row -> "allowed".equals(row[0]),
+        row -> {
+          row[1] = "hidden";
+          return row;
+        }
+    );
+    final SystemTableCursorFactory cursorFactory =
+        new SystemTableCursorFactory(new RecordingProvider(), SIGNATURE, Set.of("datasource"), access);
+
+    Assertions.assertEquals(List.of("hidden"), readTaskIds(cursorFactory, CursorBuildSpec.FULL_SCAN));
+    try (CursorHolder holder = cursorFactory.makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+      Assertions.assertFalse(holder.canVectorize());
+    }
+  }
+
   @Test
   public void testPassesQueriedColumnsToProvider()
   {

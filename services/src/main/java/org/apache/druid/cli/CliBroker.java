@@ -85,6 +85,8 @@ import org.apache.druid.server.router.TieredBrokerConfig;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.query.SystemTableGatheringQuerySegmentWalker;
 import org.apache.druid.server.system.query.SystemTableQuerySegmentWalker;
+import org.apache.druid.server.system.table.QueryContextParametersTableDataProvider;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.sql.calcite.schema.MetadataSegmentView;
@@ -139,6 +141,9 @@ public class CliBroker extends ServerRunnable
                 MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
             dataProviderBinder.addBinding(SegmentsTableDescriptor.TABLE_NAME)
                               .to(SegmentsTableDataProvider.class)
+                              .in(LazySingleton.class);
+            dataProviderBinder.addBinding(QueryContextParametersTableDescriptor.TABLE_NAME)
+                              .to(QueryContextParametersTableDataProvider.class)
                               .in(LazySingleton.class);
           }
 

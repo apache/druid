@@ -109,6 +109,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 public class SystemTableQueryClientTest
@@ -239,6 +240,41 @@ public class SystemTableQueryClientTest
     Assertions.assertEquals(DruidException.Category.DEFENSIVE, e.getCategory());
     Assertions.assertEquals(
         "System table[server_properties] was not authorized before execution",
+        e.getMessage()
+    );
+    Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
+  }
+
+  /**
+   * Node scans filter rows before the Broker masks them, so an access that masks values can't gather rows, and no
+   * node is queried.
+   */
+  @Test
+  public void testMaskedSystemTableIsNotGathered()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    final DirectDruidClientFactory directClientFactory = Mockito.mock(DirectDruidClientFactory.class);
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        directClientFactory,
+        Mockito.mock(QueryScheduler.class),
+        Map.of(descriptor.getTableName(), descriptor),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, UnaryOperator.identity());
+    final ScanQuery query = Druids.ScanQueryBuilder
+        .copy(query(descriptor, Collections.emptyMap()))
+        .dataSource(
+            new SystemTableDataSource(descriptor.getTableName()).withScope(SystemTableDataSource.Scope.CLUSTER)
+                                                                .withAccess(maskingAccess)
+        )
+        .build();
+
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> client.resolve(query));
+    Assertions.assertEquals(DruidException.Category.DEFENSIVE, e.getCategory());
+    Assertions.assertEquals(
+        "System table[server_properties] masks values, so its rows can't be gathered from other services",
         e.getMessage()
     );
     Mockito.verifyNoInteractions(nodeLocator, directClientFactory);

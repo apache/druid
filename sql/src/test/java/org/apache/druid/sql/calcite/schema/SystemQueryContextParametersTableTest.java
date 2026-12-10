@@ -259,7 +259,8 @@ public class SystemQueryContextParametersTableTest
         queryConfigProvider,
         properties,
         CalciteTests.TEST_AUTHORIZER_MAPPER,
-        authenticationResult
+        authenticationResult,
+        false
     );
   }
 
