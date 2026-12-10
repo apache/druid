@@ -426,7 +426,7 @@ The following metrics are emitted only when [segment metadata caching](../config
 
 ### Auto-kill unused segments
 
-These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord-experimental) is enabled on the Overlord.
+These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord) is enabled on the Overlord.
 
 |Metric|Description|Dimensions|
 |------|-----------|----------|
