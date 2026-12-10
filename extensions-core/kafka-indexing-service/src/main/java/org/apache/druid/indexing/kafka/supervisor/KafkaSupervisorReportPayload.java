@@ -34,7 +34,7 @@ import java.util.Set;
 public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReportPayload<KafkaTopicPartition, Long>
 {
   @Nullable
-  private final Set<KafkaTopicPartition> missingKafkaPartitions;
+  private final Set<KafkaTopicPartition> missingStreamPartitions;
   @Nullable
   private final Set<KafkaTopicPartition> missingTaskPartitions;
 
@@ -56,7 +56,7 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
       @JsonProperty("ignored1") SupervisorStateManager.State state, // No serializer for State class
       @JsonProperty("ignored2") SupervisorStateManager.State detailedState,
       @JsonProperty("recentErrors") List<SupervisorStateManager.ExceptionEvent> recentErrors,
-      @JsonProperty("missingKafkaPartitions") @Nullable Set<KafkaTopicPartition> missingKafkaPartitions,
+      @JsonProperty("missingStreamPartitions") @Nullable Set<KafkaTopicPartition> missingStreamPartitions,
       @JsonProperty("missingTaskPartitions") @Nullable Set<KafkaTopicPartition> missingTaskPartitions
   )
   {
@@ -79,7 +79,7 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
         detailedState,
         recentErrors
     );
-    this.missingKafkaPartitions = missingKafkaPartitions;
+    this.missingStreamPartitions = missingStreamPartitions;
     this.missingTaskPartitions = missingTaskPartitions;
   }
 
@@ -89,9 +89,9 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
    */
   @Nullable
   @JsonProperty
-  public Set<KafkaTopicPartition> getMissingKafkaPartitions()
+  public Set<KafkaTopicPartition> getMissingStreamPartitions()
   {
-    return missingKafkaPartitions;
+    return missingStreamPartitions;
   }
 
   /**
@@ -120,7 +120,7 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
            (getLatestOffsets() != null ? ", latestOffsets=" + getLatestOffsets() : "") +
            (getMinimumLag() != null ? ", minimumLag=" + getMinimumLag() : "") +
            (getAggregateLag() != null ? ", aggregateLag=" + getAggregateLag() : "") +
-           (missingKafkaPartitions != null ? ", missingKafkaPartitions=" + missingKafkaPartitions : "") +
+           (missingStreamPartitions != null ? ", missingStreamPartitions=" + missingStreamPartitions : "") +
            (missingTaskPartitions != null ? ", missingTaskPartitions=" + missingTaskPartitions : "") +
            (getOffsetsLastUpdated() != null ? ", sequenceLastUpdated=" + getOffsetsLastUpdated() : "") +
            ", suspended=" + isSuspended() +

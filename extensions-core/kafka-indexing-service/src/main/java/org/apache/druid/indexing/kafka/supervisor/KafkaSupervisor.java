@@ -359,17 +359,18 @@ public class KafkaSupervisor extends SeekableStreamSupervisor<KafkaTopicPartitio
       return null;
     }
 
-    final Set<KafkaTopicPartition> missingKafkaPartitions = offsetSnapshot.getMissingStreamPartitions();
+    final Set<KafkaTopicPartition> missingStreamPartitions = offsetSnapshot.getMissingStreamPartitions();
     final Set<KafkaTopicPartition> missingTaskPartitions = offsetSnapshot.getMissingTaskPartitions();
-    if (!missingKafkaPartitions.isEmpty()) {
+    if (!missingStreamPartitions.isEmpty()) {
       log.warn(
-          "Mismatched kafka and task partitions for supervisor[%s]: missingTaskPartitions[%s], missingKafkaPartitions[%s]",
-          spec.getId(), missingTaskPartitions, missingKafkaPartitions
+          "Supervisor[%s] has ingested offsets for partitions[%s] which are missing from the Kafka topic.",
+          spec.getId(), missingStreamPartitions
       );
-    } else if (!missingTaskPartitions.isEmpty()) {
+    }
+    if (!missingTaskPartitions.isEmpty()) {
       log.debug(
-          "Mismatched kafka and task partitions for supervisor[%s]: missingTaskPartitions[%s], missingKafkaPartitions[%s]",
-          spec.getId(), missingTaskPartitions, missingKafkaPartitions
+          "Supervisor[%s] has no ingested offsets for partitions[%s] present in the Kafka topic.",
+          spec.getId(), missingTaskPartitions
       );
     }
 
