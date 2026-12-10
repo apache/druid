@@ -81,6 +81,7 @@ import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskRunner;
 import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskTuningConfig;
 import org.apache.druid.indexing.seekablestream.SeekableStreamSequenceNumbers;
 import org.apache.druid.indexing.seekablestream.SeekableStreamStartSequenceNumbers;
+import org.apache.druid.indexing.seekablestream.TaskPublishingException;
 import org.apache.druid.indexing.seekablestream.common.OrderedSequenceNumber;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.indexing.seekablestream.common.StreamException;
@@ -4329,10 +4330,16 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           {
             // 3) Build a map of the highest sequence read by any task in the group for each partition
             final Map<PartitionIdType, SequenceOffsetType> endOffsets = new HashMap<>();
+            final Set<String> publishingTaskIds = new HashSet<>();
             for (int i = 0; i < input.size(); i++) {
               final String taskId = pauseTaskIds.get(i);
 
-              if (input.get(i).isError()) {
+              if (input.get(i).isError() && input.get(i).error() instanceof TaskPublishingException) {
+                // The task finished reading on its own (e.g. all its shards were closed) and is publishing. Killing it
+                // would interrupt the publish, so leave it to complete like any task in pendingCompletionTaskGroups.
+                log.info("Task[%s] in taskGroup[%d] is already publishing, letting it finish.", taskId, taskGroup.groupId);
+                publishingTaskIds.add(taskId);
+              } else if (input.get(i).isError()) {
                 // Get the exception
                 final Throwable pauseException = input.get(i).error();
                 stateManager.recordThrowableEvent(pauseException);
@@ -4362,9 +4369,18 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
             // 4) Set the end sequences for each task to the values from step 3 and resume the tasks. All the tasks should
             //    finish reading and start publishing within a short period, depending on how in sync the tasks were.
             final List<ListenableFuture<Boolean>> setEndOffsetFutures = new ArrayList<>();
-            final List<String> setEndOffsetTaskIds = ImmutableList.copyOf(taskGroup.taskIds());
+            final List<String> setEndOffsetTaskIds = ImmutableList.copyOf(
+                Sets.difference(taskGroup.taskIds(), publishingTaskIds)
+            );
+
+            // Publishing tasks may commit offsets beyond endOffsets, so make checkTaskDuration refetch from metadata.
+            final Map<PartitionIdType, SequenceOffsetType> groupEndOffsets =
+                publishingTaskIds.isEmpty() ? endOffsets : withEndOfPartitionMarkers(endOffsets, taskGroup);
 
             if (setEndOffsetTaskIds.isEmpty()) {
+              if (!publishingTaskIds.isEmpty()) {
+                return Futures.immediateFuture(groupEndOffsets);
+              }
               log.info("All tasks in taskGroup [%d] have failed, tasks will be re-created", taskGroup.groupId);
               return Futures.immediateFuture(null);
             }
@@ -4410,7 +4426,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                     return null;
                   }
 
-                  return endOffsets;
+                  return groupEndOffsets;
                 },
                 workerExec
             );
@@ -4418,6 +4434,22 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         },
         workerExec
     );
+  }
+
+  /**
+   * Marks every partition of the group with the end-of-partition marker, so that {@link #checkTaskDuration} refetches
+   * the next start offsets from metadata once the publishing task has committed, instead of using stale offsets.
+   */
+  private Map<PartitionIdType, SequenceOffsetType> withEndOfPartitionMarkers(
+      Map<PartitionIdType, SequenceOffsetType> endOffsets,
+      TaskGroup taskGroup
+  )
+  {
+    final Map<PartitionIdType, SequenceOffsetType> result = new HashMap<>(endOffsets);
+    for (PartitionIdType partition : taskGroup.startingSequences.keySet()) {
+      result.put(partition, getEndOfPartitionMarker());
+    }
+    return result;
   }
 
   private ListenableFuture<Void> stopTasksInGroup(
