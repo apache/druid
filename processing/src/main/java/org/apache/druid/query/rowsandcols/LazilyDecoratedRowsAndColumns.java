@@ -23,7 +23,7 @@ import com.google.common.collect.ImmutableList;
 import org.apache.druid.common.semantic.SemanticCreator;
 import org.apache.druid.common.semantic.SemanticUtils;
 import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.ArenaMemoryAllocatorFactory;
+import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.key.KeyColumn;
 import org.apache.druid.frame.key.KeyOrder;
 import org.apache.druid.frame.write.FrameWriter;
@@ -272,7 +272,7 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
       }
 
       final FrameWriterFactory frameWriterFactory = FrameWriters.makeColumnBasedFrameWriterFactory(
-          new ArenaMemoryAllocatorFactory(allocatorCapacity),
+          new HeapMemoryAllocatorFactory(allocatorCapacity),
           signature,
           sortColumns
       );
@@ -367,7 +367,7 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     // is being left as an exercise for the future.
 
     final RowSignature.Builder sigBob = RowSignature.builder();
-    final ArenaMemoryAllocatorFactory memFactory = new ArenaMemoryAllocatorFactory(allocatorCapacity);
+    final HeapMemoryAllocatorFactory memFactory = new HeapMemoryAllocatorFactory(allocatorCapacity);
 
     for (String column : columnsToGenerate) {
       final Column racColumn = rac.findColumn(column);
