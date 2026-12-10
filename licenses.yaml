@@ -3602,7 +3602,7 @@ name: JCodings
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 1.0.65
+version: 1.0.67
 copyright: JRuby Team
 license_file_path: licenses/bin/jcodings.MIT
 libraries:
