@@ -188,6 +188,22 @@ public class SupervisorManager implements SupervisorStatsProvider
     return true;
   }
 
+  public boolean handoffTasksEarly(String id, Set<String> taskIds)
+  {
+    Pair<Supervisor, SupervisorSpec> supervisor = supervisors.get(id);
+    if (supervisor == null || supervisor.lhs == null) {
+      return false;
+    }
+    final SeekableStreamSupervisor<?, ?, ?> streamSupervisor = getSupervisorOfType(
+        id,
+        SeekableStreamSupervisor.class,
+        SupervisorSpec.class,
+        "handoff"
+    ).lhs;
+    streamSupervisor.handoffTasksEarly(taskIds);
+    return true;
+  }
+
   public WorkerHandoffResult submitHandoffNotices(
       Collection<String> runningTaskIds,
       Function<String, Optional<Task>> taskLookup
@@ -234,7 +250,7 @@ public class SupervisorManager implements SupervisorStatsProvider
       final String supervisorId = entry.getKey();
       final List<Integer> taskGroupIds = new ArrayList<>(entry.getValue());
       try {
-        if (handoffTaskGroupsEarly(supervisorId, taskGroupIds)) {
+        if (handoffTasksEarly(supervisorId, new HashSet<>(taskIdsBySupervisor.get(supervisorId)))) {
           accepted.put(supervisorId, taskGroupIds);
         } else {
           log.info(

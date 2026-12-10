@@ -22,6 +22,7 @@ package org.apache.druid.indexing.overlord.supervisor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import org.apache.druid.indexing.common.task.NoopTask;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTask;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 
 public class SupervisorManagerSubmitHandoffNoticesTest
@@ -43,8 +45,8 @@ public class SupervisorManagerSubmitHandoffNoticesTest
     final Task primary = streamTask("index_kafka", "KubeState", "KubeState", 0);
     final Task haCopy = streamTask("index_kafka", "KubeState_gcp_moncevents", "KubeState", 1);
     final SupervisorManager manager = mockManager();
-    EasyMock.expect(manager.handoffTaskGroupsEarly("KubeState", ImmutableList.of(0))).andReturn(true);
-    EasyMock.expect(manager.handoffTaskGroupsEarly("KubeState_gcp_moncevents", ImmutableList.of(1))).andReturn(true);
+    EasyMock.expect(manager.handoffTasksEarly("KubeState", ImmutableSet.of("primary"))).andReturn(true);
+    EasyMock.expect(manager.handoffTasksEarly("KubeState_gcp_moncevents", ImmutableSet.of("ha"))).andReturn(true);
     EasyMock.replay(manager);
 
     final WorkerHandoffResult result = manager.submitHandoffNotices(
@@ -64,7 +66,7 @@ public class SupervisorManagerSubmitHandoffNoticesTest
   {
     final Task rabbit = streamTask("index_rabbit", "orders", "orders", 2);
     final SupervisorManager manager = mockManager();
-    EasyMock.expect(manager.handoffTaskGroupsEarly("orders", ImmutableList.of(2))).andReturn(true);
+    EasyMock.expect(manager.handoffTasksEarly("orders", ImmutableSet.of("r1"))).andReturn(true);
     EasyMock.replay(manager);
 
     final WorkerHandoffResult result = manager.submitHandoffNotices(
@@ -186,7 +188,7 @@ public class SupervisorManagerSubmitHandoffNoticesTest
   {
     final Task task = streamTask("index_kafka", "gone", "gone", 0);
     final SupervisorManager manager = mockManager();
-    EasyMock.expect(manager.handoffTaskGroupsEarly("gone", ImmutableList.of(0))).andReturn(false);
+    EasyMock.expect(manager.handoffTasksEarly("gone", ImmutableSet.of("t1"))).andReturn(false);
     EasyMock.replay(manager);
 
     final WorkerHandoffResult result = manager.submitHandoffNotices(
@@ -206,7 +208,7 @@ public class SupervisorManagerSubmitHandoffNoticesTest
   {
     final Task task = streamTask("index_kafka", "batch", "batch", 0);
     final SupervisorManager manager = mockManager();
-    EasyMock.expect(manager.handoffTaskGroupsEarly("batch", ImmutableList.of(0)))
+    EasyMock.expect(manager.handoffTasksEarly("batch", ImmutableSet.of("t1")))
             .andThrow(new UnsupportedOperationException("no early handoff"));
     EasyMock.replay(manager);
 
@@ -227,7 +229,7 @@ public class SupervisorManagerSubmitHandoffNoticesTest
     return EasyMock.partialMockBuilder(SupervisorManager.class)
                    .withConstructor(ObjectMapper.class, MetadataSupervisorManager.class)
                    .withArgs(new ObjectMapper(), EasyMock.createNiceMock(MetadataSupervisorManager.class))
-                   .addMockedMethod("handoffTaskGroupsEarly", String.class, List.class)
+                   .addMockedMethod("handoffTasksEarly", String.class, Set.class)
                    .createMock();
   }
 
