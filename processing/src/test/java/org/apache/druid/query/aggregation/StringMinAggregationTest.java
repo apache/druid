@@ -146,13 +146,39 @@ public class StringMinAggregationTest extends InitializedNullHandlingTest
     final AggregatorFactory combining = factory.getCombiningFactory();
     Assertions.assertEquals(new StringMinAggregatorFactory("minCol", "minCol", 64), combining);
 
-    final AggregatorFactory merging = factory.getMergingFactory(new StringMinAggregatorFactory("minCol", "other", 128));
+    final AggregatorFactory merging = factory.getMergingFactory(new StringMinAggregatorFactory("minCol", "other", 64));
     Assertions.assertEquals(combining, merging);
 
+    // Default maxStringBytes (1024) and explicitly configured 1024 must be mergeable and equal
+    final StringMinAggregatorFactory defaultMaxBytesFactory = new StringMinAggregatorFactory("minCol", "col");
+    final StringMinAggregatorFactory explicitDefaultMaxBytesFactory = new StringMinAggregatorFactory(
+        "minCol",
+        "col",
+        SimpleStringAggregatorFactory.DEFAULT_MAX_STRING_SIZE
+    );
+    Assertions.assertEquals(defaultMaxBytesFactory, explicitDefaultMaxBytesFactory);
+    Assertions.assertEquals(defaultMaxBytesFactory.hashCode(), explicitDefaultMaxBytesFactory.hashCode());
+    Assertions.assertEquals(
+        defaultMaxBytesFactory.getCombiningFactory(),
+        defaultMaxBytesFactory.getMergingFactory(explicitDefaultMaxBytesFactory)
+    );
+
+    // Different maxStringBytes must be rejected
+    Assertions.assertThrows(
+        AggregatorFactoryNotMergeableException.class,
+        () -> factory.getMergingFactory(new StringMinAggregatorFactory("minCol", "col", 128))
+    );
+    Assertions.assertThrows(
+        AggregatorFactoryNotMergeableException.class,
+        () -> defaultMaxBytesFactory.getMergingFactory(factory)
+    );
+
+    // Different aggregator names must be rejected
     Assertions.assertThrows(
         AggregatorFactoryNotMergeableException.class,
         () -> factory.getMergingFactory(new StringMinAggregatorFactory("otherName", "col", 64))
     );
+    // Different concrete aggregator classes must be rejected
     Assertions.assertThrows(
         AggregatorFactoryNotMergeableException.class,
         () -> factory.getMergingFactory(new LongMinAggregatorFactory("minCol", "col"))
@@ -167,7 +193,28 @@ public class StringMinAggregationTest extends InitializedNullHandlingTest
 
     Assertions.assertEquals("abc", factory.finalizeComputation("abc"));
     Assertions.assertNull(factory.finalizeComputation(null));
-    Assertions.assertEquals("abc", factory.deserialize("abc"));
+  }
+
+  @Test
+  public void testDeserializeNullAndNonNull()
+  {
+    final StringMinAggregatorFactory stringMin = new StringMinAggregatorFactory("minCol", "col");
+    Assertions.assertNull(stringMin.deserialize(null));
+    Assertions.assertEquals("abc", stringMin.deserialize("abc"));
+    Assertions.assertEquals("", stringMin.deserialize(""));
+    Assertions.assertEquals("123", stringMin.deserialize(123));
+
+    final LongMinAggregatorFactory longMin = new LongMinAggregatorFactory("minLong", "col");
+    Assertions.assertNull(longMin.deserialize(null));
+    Assertions.assertEquals(42L, longMin.deserialize(42L));
+
+    final FloatMinAggregatorFactory floatMin = new FloatMinAggregatorFactory("minFloat", "col");
+    Assertions.assertNull(floatMin.deserialize(null));
+    Assertions.assertEquals(1.5f, floatMin.deserialize(1.5f));
+
+    final DoubleMinAggregatorFactory doubleMin = new DoubleMinAggregatorFactory("minDouble", "col");
+    Assertions.assertNull(doubleMin.deserialize(null));
+    Assertions.assertEquals(2.5d, doubleMin.deserialize(2.5d));
   }
 
   @Test

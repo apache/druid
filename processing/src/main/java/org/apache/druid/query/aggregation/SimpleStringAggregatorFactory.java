@@ -184,9 +184,10 @@ public abstract class SimpleStringAggregatorFactory extends AggregatorFactory
   }
 
   @Override
+  @Nullable
   public Object deserialize(@Nullable final Object object)
   {
-    return Objects.requireNonNull(DimensionHandlerUtils.convertObjectToString(object));
+    return DimensionHandlerUtils.convertObjectToString(object);
   }
 
   @Override
@@ -226,7 +227,9 @@ public abstract class SimpleStringAggregatorFactory extends AggregatorFactory
   public AggregatorFactory getMergingFactory(final AggregatorFactory other)
       throws AggregatorFactoryNotMergeableException
   {
-    if (other.getName().equals(this.getName()) && this.getClass() == other.getClass()) {
+    if (other.getName().equals(this.getName())
+        && this.getClass() == other.getClass()
+        && this.maxStringBytes == ((SimpleStringAggregatorFactory) other).maxStringBytes) {
       return getCombiningFactory();
     } else {
       throw new AggregatorFactoryNotMergeableException(this, other);
