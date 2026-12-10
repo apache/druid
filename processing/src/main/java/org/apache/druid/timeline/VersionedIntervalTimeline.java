@@ -819,13 +819,19 @@ public class VersionedIntervalTimeline<VersionType, ObjectType extends Overshado
             }
           });
     } else {
-      for (Entry<Interval, TimelineEntry> entry : timeline.entrySet()) {
+      final Interval startKey = timeline.floorKey(new Interval(interval.getStart(), DateTimes.MAX));
+      final NavigableMap<Interval, TimelineEntry> subTimeline =
+          startKey == null ? timeline : timeline.tailMap(startKey, startKey.overlaps(interval));
+      for (Entry<Interval, TimelineEntry> entry : subTimeline.entrySet()) {
         Interval timelineInterval = entry.getKey();
+        if (timelineInterval.getStartMillis() >= interval.getEndMillis()) {
+          break;
+        }
         TimelineEntry val = entry.getValue();
 
         // exclude empty partition holders (i.e. tombstones) since they do not add value
         // for higher level code...they have no data rows...
-        if ((!skipObjectsWithNoData || val.partitionHolder.hasData()) && timelineInterval.overlaps(interval)) {
+        if (!skipObjectsWithNoData || val.partitionHolder.hasData()) {
           retVal.add(
                   new TimelineObjectHolder<>(
                           timelineInterval,
