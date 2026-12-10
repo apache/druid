@@ -19,7 +19,9 @@
 
 package org.apache.druid.sql.calcite.aggregation.builtin;
 
+import com.google.common.collect.Iterables;
 import org.apache.calcite.rel.core.AggregateCall;
+import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.druid.math.expr.ExprMacroTable;
@@ -27,9 +29,19 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleMinAggregatorFactory;
 import org.apache.druid.query.aggregation.FloatMinAggregatorFactory;
 import org.apache.druid.query.aggregation.LongMinAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.sql.calcite.aggregation.Aggregation;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
+import org.apache.druid.sql.calcite.expression.Expressions;
 import org.apache.druid.sql.calcite.planner.Calcites;
+import org.apache.druid.sql.calcite.planner.PlannerContext;
+import org.apache.druid.sql.calcite.rel.InputAccessor;
+import org.apache.druid.sql.calcite.rel.VirtualColumnRegistry;
+
+import javax.annotation.Nullable;
+import java.util.List;
 
 public class MinSqlAggregator extends SimpleSqlAggregator
 {
@@ -37,6 +49,53 @@ public class MinSqlAggregator extends SimpleSqlAggregator
   public SqlAggFunction calciteFunction()
   {
     return SqlStdOperatorTable.MIN;
+  }
+
+  @Nullable
+  @Override
+  public Aggregation toDruidAggregation(
+      final PlannerContext plannerContext,
+      final VirtualColumnRegistry virtualColumnRegistry,
+      final String name,
+      final AggregateCall aggregateCall,
+      final InputAccessor inputAccessor,
+      final List<Aggregation> existingAggregations,
+      final boolean finalizeAggregations
+  )
+  {
+    final ColumnType valueType = Calcites.getColumnTypeForRelDataType(aggregateCall.getType());
+    if (valueType != null && valueType.is(ValueType.STRING)) {
+      if (aggregateCall.isDistinct() || aggregateCall.getArgList().size() != 1) {
+        return null;
+      }
+      final RexNode rexNode = inputAccessor.getField(Iterables.getOnlyElement(aggregateCall.getArgList()));
+      final DruidExpression arg = Expressions.toDruidExpression(
+          plannerContext,
+          inputAccessor.getInputRowSignature(),
+          rexNode
+      );
+      if (arg == null) {
+        return null;
+      }
+      final String fieldName;
+      if (arg.isDirectColumnAccess()) {
+        fieldName = arg.getDirectColumn();
+      } else {
+        fieldName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(arg, aggregateCall.getType());
+      }
+      final ExprMacroTable macroTable = plannerContext.getPlannerToolbox().exprMacroTable();
+      return Aggregation.create(new StringMinAggregatorFactory(name, fieldName, null, null, macroTable));
+    }
+
+    return super.toDruidAggregation(
+        plannerContext,
+        virtualColumnRegistry,
+        name,
+        aggregateCall,
+        inputAccessor,
+        existingAggregations,
+        finalizeAggregations
+    );
   }
 
   @Override
@@ -65,6 +124,8 @@ public class MinSqlAggregator extends SimpleSqlAggregator
         return new FloatMinAggregatorFactory(name, fieldName, null, macroTable);
       case DOUBLE:
         return new DoubleMinAggregatorFactory(name, fieldName, null, macroTable);
+      case STRING:
+        return new StringMinAggregatorFactory(name, fieldName, null, null, macroTable);
       default:
         throw SimpleSqlAggregator.badTypeException(fieldName, "MIN", aggregationType);
     }
