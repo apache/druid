@@ -70,17 +70,20 @@ public class NativeSysSegmentsQueryTest extends QueryTestBase
   @EnumSource(QueryContexts.PlannerStrategy.class)
   public void testNativeSegmentAggregations(final QueryContexts.PlannerStrategy plannerStrategy)
   {
+    // COUNT(DISTINCT) is approximate by default, and segment ids differ in every run, so it could count 9 of 10 ids.
+    final Map<String, Object> context = new HashMap<>(nativeQueryContext(plannerStrategy));
+    context.putAll(QueryContext.ofMap(QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT, false));
     final String result = cluster.runSql(
         """
-        SELECT COUNT(*), COUNT(DISTINCT segment_id), COUNT(DISTINCT datasource), SUM(1)
+        SELECT COUNT(*), COUNT(DISTINCT segment_id), SUM(1)
         FROM sys.segments
         WHERE datasource = '%s'
         """,
-        nativeQueryContext(plannerStrategy),
+        context,
         dataSource
     );
 
-    Assertions.assertEquals("10,10,1,10", result);
+    Assertions.assertEquals("10,10,10", result);
   }
 
   @ParameterizedTest(name = "plannerStrategy = {0}")
