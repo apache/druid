@@ -1498,13 +1498,13 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
 ### Handoff streaming tasks on a worker early
 
-Queues early handoff for every streaming ingestion task running on one Middle Manager (`index_kafka`, `index_kinesis`, `index_rabbit`). `{host}` is the worker identity registered with the Overlord (`hostname:port`), the same value used by worker enable and disable. Compact, kill, and batch index tasks are skipped; they have no early-handoff path. To hand off a subset of task groups, use [handoff task groups for a supervisor early](supervisor-api.md#handoff-task-groups-for-a-supervisor-early).
+Queues early handoff for every streaming ingestion task running on one Middle Manager (`index_kafka`, `index_kinesis`, `index_rabbit`). `{host}` is `MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT`, the worker identity registered with the Overlord, the same value used by worker enable and disable. Compact, kill, and batch index tasks are skipped; they have no early-handoff path. To hand off a subset of task groups, use [handoff task groups for a supervisor early](supervisor-api.md#handoff-task-groups-for-a-supervisor-early).
 
 This is a best-effort API. It does not shut down the worker, kill tasks, or terminate supervisors. To move streaming work off this worker, [disable the Middle Manager](service-status-api.md#disable-middle-manager) first; otherwise the supervisor may assign the replacement tasks back to it. Handoff uses the same supervisor notice path as supervisor task-group handoff: pause, persist, publish, then wait for Historicals. Only task groups that have a running task on this worker are queued. Other groups of the same supervisor on other workers are left running. Replicas of a selected task group on another worker still publish, which is existing task-group handoff behavior.
 
 #### URL
 
-`POST` `/druid/indexer/v1/worker/{host}/handoff`
+`POST` `/druid/indexer/v1/worker/MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT/handoff`
 
 #### Responses
 
@@ -1535,7 +1535,7 @@ This is a best-effort API. It does not shut down the worker, kill tasks, or term
 
 #### Sample request
 
-The following example hands off streaming tasks on worker `mm-0.druid.default.svc.cluster.local:8091`.
+The following example hands off streaming tasks on worker `MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT`.
 
 <Tabs>
 
@@ -1543,7 +1543,7 @@ The following example hands off streaming tasks on worker `mm-0.druid.default.sv
 
 
 ```shell
-curl --request POST "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/worker/mm-0.druid.default.svc.cluster.local:8091/handoff"
+curl --request POST "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/worker/MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT/handoff"
 ```
 
 </TabItem>
@@ -1551,7 +1551,7 @@ curl --request POST "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/worker/mm-0.d
 
 
 ```HTTP
-POST /druid/indexer/v1/worker/mm-0.druid.default.svc.cluster.local:8091/handoff HTTP/1.1
+POST /druid/indexer/v1/worker/MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT/handoff HTTP/1.1
 Host: http://ROUTER_IP:ROUTER_PORT
 ```
 
