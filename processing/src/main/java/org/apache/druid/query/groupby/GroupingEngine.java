@@ -1000,15 +1000,16 @@ public class GroupingEngine
         final DimensionSpec dimension = dimensions.get(i);
         final ColumnCapabilities capabilities = columnInspector.getColumnCapabilities(dimension.getDimension());
         final int dimensionCardinality = groupingSelectors.get(i).getValueCardinality();
-        if (dimension.getClass() != DefaultDimensionSpec.class
-            || !ColumnType.STRING.equals(dimension.getOutputType())
-            || query.getVirtualColumns().exists(dimension.getDimension())
-            || !Types.is(capabilities, ValueType.STRING)
-            || !capabilities.isDictionaryEncoded().isTrue()
-            || !capabilities.areDictionaryValuesUnique().isTrue()
-            || !capabilities.hasMultipleValues().isFalse()
-            || dimensionCardinality <= 0
-            || cardinalityProduct > maxCardinality / ((long) dimensionCardinality + 1)) {
+        final boolean canUseArrayAggregation = dimension.getClass() == DefaultDimensionSpec.class
+                                               && ColumnType.STRING.equals(dimension.getOutputType())
+                                               && !query.getVirtualColumns().exists(dimension.getDimension())
+                                               && Types.is(capabilities, ValueType.STRING)
+                                               && capabilities.isDictionaryEncoded().isTrue()
+                                               && capabilities.areDictionaryValuesUnique().isTrue()
+                                               && capabilities.hasMultipleValues().isFalse()
+                                               && dimensionCardinality > 0
+                                               && cardinalityProduct <= maxCardinality / ((long) dimensionCardinality + 1);
+        if (!canUseArrayAggregation) {
           return -1;
         }
         // Include the missing-value slot for each dimension in the mixed-radix key.

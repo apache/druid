@@ -34,6 +34,7 @@ import org.apache.druid.collections.StupidPool;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.HumanReadableBytes;
+import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
@@ -42,6 +43,7 @@ import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.guava.Yielders;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.offheap.OffheapBufferGenerator;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
@@ -82,8 +84,10 @@ import org.apache.druid.segment.QueryableIndexSegment;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.column.ColumnConfig;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.generator.DataGenerator;
 import org.apache.druid.segment.generator.GeneratorBasicSchemas;
+import org.apache.druid.segment.generator.GeneratorColumnSchema;
 import org.apache.druid.segment.generator.GeneratorSchemaInfo;
 import org.apache.druid.segment.incremental.AppendableIndexSpec;
 import org.apache.druid.segment.incremental.IncrementalIndex;
@@ -146,6 +150,7 @@ public class GroupByBenchmark
 
   private static final Logger log = new Logger(GroupByBenchmark.class);
   private static final int RNG_SEED = 9999;
+  private static final GeneratorSchemaInfo MULTI_DIMENSION_SCHEMA = makeMultiDimensionSchema();
   private static final IndexMergerV9 INDEX_MERGER_V9;
   private static final IndexIO INDEX_IO;
   public static final ObjectMapper JSON_MAPPER;
@@ -172,6 +177,25 @@ public class GroupByBenchmark
   }
 
   private static final Map<String, Map<String, GroupByQuery>> SCHEMA_QUERY_MAP = new LinkedHashMap<>();
+
+  /**
+   * Five independent string dimensions with seven values each. The first four fit the default array limit
+   * (8^4 = 4096, including missing-value slots), while grouping on all five requires hash aggregation.
+   */
+  private static GeneratorSchemaInfo makeMultiDimensionSchema()
+  {
+    final List<GeneratorColumnSchema> columns = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      columns.add(GeneratorColumnSchema.makeDiscreteUniform("d" + i, ValueType.STRING, false, 1, null, 0, 7));
+    }
+    columns.add(GeneratorColumnSchema.makeDiscreteUniform("value", ValueType.LONG, true, 1, null, 0, 100));
+    return new GeneratorSchemaInfo(
+        columns,
+        List.of(new LongSumAggregatorFactory("sum", "value")),
+        Intervals.of("2000-01-01/2000-01-02"),
+        false
+    );
+  }
 
   private void setupQueries()
   {
@@ -224,6 +248,24 @@ public class GroupByBenchmark
 
       basicQueries.put("sorted", queryA);
     }
+
+    final Map<String, GroupByQuery> multiDimensionQueries = new LinkedHashMap<>();
+    final List<DefaultDimensionSpec> dimensions = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      dimensions.add(new DefaultDimensionSpec("d" + i, "d" + i));
+      multiDimensionQueries.put(
+          "d" + (i + 1),
+          GroupByQuery.builder()
+              .setDataSource("multiDimension")
+              .setInterval(MULTI_DIMENSION_SCHEMA.getDataInterval())
+              .setDimensions(new ArrayList<>(dimensions))
+              .setAggregatorSpecs(new CountAggregatorFactory("count"), new LongSumAggregatorFactory("sum", "sum"))
+              .setGranularity(Granularity.fromString(queryGranularity))
+              .setContext(ImmutableMap.of("vectorize", vectorize))
+              .build()
+      );
+    }
+    SCHEMA_QUERY_MAP.put("multiDimension", multiDimensionQueries);
 
     { // basic.nested
       QuerySegmentSpec intervalSpec = new MultipleIntervalSegmentSpec(Collections.singletonList(basicSchema.getDataInterval()));
@@ -423,13 +465,16 @@ public class GroupByBenchmark
 
     ComplexMetrics.registerSerde(HyperUniquesSerde.TYPE_NAME, new HyperUniquesSerde());
 
+    ExpressionProcessing.initializeForTests();
     setupQueries();
 
     String[] schemaQuery = schemaAndQuery.split("\\.");
     String schemaName = schemaQuery[0];
     String queryName = schemaQuery[1];
 
-    schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get(schemaName);
+    schemaInfo = "multiDimension".equals(schemaName)
+                 ? MULTI_DIMENSION_SCHEMA
+                 : GeneratorBasicSchemas.SCHEMA_MAP.get(schemaName);
     query = (GroupByQuery) ResourceIdPopulatingQueryRunner.populateResourceId(SCHEMA_QUERY_MAP.get(schemaName)
                                                                                               .get(queryName));
 

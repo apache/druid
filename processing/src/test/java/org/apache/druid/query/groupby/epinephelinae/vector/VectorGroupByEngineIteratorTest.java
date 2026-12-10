@@ -106,12 +106,12 @@ public class VectorGroupByEngineIteratorTest extends InitializedNullHandlingTest
       VectorGrouper makeGrouper()
       {
         grouperCaptor.setValue(Mockito.spy(super.makeGrouper()));
-        return grouperCaptor.getValue();
+        return grouperCaptor.get();
       }
     };
-    Assertions.assertInstanceOf(BufferArrayGrouper.class, grouperCaptor.getValue());
+    Assertions.assertInstanceOf(BufferArrayGrouper.class, grouperCaptor.get());
     iterator.close();
-    Mockito.verify(grouperCaptor.getValue()).close();
+    Mockito.verify(grouperCaptor.get()).close();
     cursorHolder.close();
   }
 }
