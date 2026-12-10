@@ -372,9 +372,10 @@ public class SegmentAllocateAction implements TaskAction<SegmentIdWithShardSpec>
       }
     } else {
       final String msg = StringUtils.format(
-          "Could not acquire lock for rowInterval[%s], segmentInterval[%s].",
+          "Could not acquire lock for rowInterval[%s], segmentInterval[%s]. Reason[%s]",
           rowInterval,
-          tryInterval
+          tryInterval,
+          lockResult.getFailureReason()
       );
       if (logOnFail) {
         log.error(msg);
