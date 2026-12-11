@@ -40,8 +40,9 @@ import java.util.NoSuchElementException;
 
 /**
  * Adapts batches to a reusable row cursor: {@link #next()} returns the same object, moved to the next row.
- * A returned row is valid only until the next {@link #hasNext()} or {@link #next()} call. Once the iterator moves
- * to another batch, reading an old row throws instead of returning data from the new batch.
+ * A returned row is valid only until the next {@link #hasNext()} or {@link #next()} call, so callers must not
+ * retain or buffer rows. The detach check only catches reads between a batch-crossing {@link #hasNext()} and the
+ * following {@link #next()}, or after {@link #close()}.
  */
 @UnstableApi
 public class BatchToInputRowIterator implements CloseableIterator<InputRow>
