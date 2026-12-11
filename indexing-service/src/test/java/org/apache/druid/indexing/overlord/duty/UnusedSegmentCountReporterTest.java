@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.Map;
+import java.util.Set;
 
 public class UnusedSegmentCountReporterTest
 {
@@ -33,8 +34,10 @@ public class UnusedSegmentCountReporterTest
   public void test_run_emitsUnusedSegmentCountForEachDatasource()
   {
     final IndexerMetadataStorageCoordinator storageCoordinator = Mockito.mock(IndexerMetadataStorageCoordinator.class);
-    Mockito.when(storageCoordinator.retrieveUnusedSegmentCountPerDatasource())
-           .thenReturn(Map.of("wiki", 10L, "koala", 3L));
+    Mockito.when(storageCoordinator.retrieveAllDatasourceNames()).thenReturn(Set.of("wiki", "koala", "noUnused"));
+    Mockito.when(storageCoordinator.retrieveUnusedSegmentCount("wiki")).thenReturn(10L);
+    Mockito.when(storageCoordinator.retrieveUnusedSegmentCount("koala")).thenReturn(3L);
+    Mockito.when(storageCoordinator.retrieveUnusedSegmentCount("noUnused")).thenReturn(0L);
 
     final StubServiceEmitter emitter = new StubServiceEmitter();
     new UnusedSegmentCountReporter(storageCoordinator, emitter).run();
@@ -42,5 +45,7 @@ public class UnusedSegmentCountReporterTest
     final String metric = UnusedSegmentCountReporter.UNUSED_SEGMENT_COUNT_METRIC;
     emitter.verifyValue(metric, Map.of(DruidMetrics.DATASOURCE, "wiki"), 10L);
     emitter.verifyValue(metric, Map.of(DruidMetrics.DATASOURCE, "koala"), 3L);
+    emitter.verifyEmitted(metric, 2);
+    emitter.verifyEmitted(UnusedSegmentCountReporter.RUN_TIME_METRIC, 1);
   }
 }

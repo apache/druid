@@ -21,12 +21,14 @@ package org.apache.druid.indexing.overlord.duty;
 
 import com.google.inject.Inject;
 import org.apache.druid.indexing.overlord.IndexerMetadataStorageCoordinator;
+import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.query.DruidMetrics;
 import org.joda.time.Duration;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -39,10 +41,12 @@ public class UnusedSegmentCountReporter implements OverlordDuty
   private static final Logger log = new Logger(UnusedSegmentCountReporter.class);
 
   public static final String UNUSED_SEGMENT_COUNT_METRIC = "segment/unused/count";
+  public static final String RUN_TIME_METRIC = "segment/unused/scan/time";
 
   private static final Duration PERIOD = Duration.standardDays(7);
 
-  private static final Duration INITIAL_DELAY = Duration.standardMinutes(1);
+
+  private static final Duration INITIAL_DELAY = Duration.standardHours(2);
 
   private static final int NUM_DATASOURCES_TO_LOG = 10;
 
@@ -68,16 +72,22 @@ public class UnusedSegmentCountReporter implements OverlordDuty
   @Override
   public void run()
   {
-    final Map<String, Long> dataSourceToUnusedCount = storageCoordinator.retrieveUnusedSegmentCountPerDatasource();
+    final Stopwatch runTime = Stopwatch.createStarted();
 
+    // Query each datasource separately to keep each transaction small
+    final Map<String, Long> dataSourceToUnusedCount = new HashMap<>();
     long totalUnusedCount = 0;
-    for (Map.Entry<String, Long> entry : dataSourceToUnusedCount.entrySet()) {
-      totalUnusedCount += entry.getValue();
-      emitter.emit(
-          ServiceMetricEvent.builder()
-                            .setDimension(DruidMetrics.DATASOURCE, entry.getKey())
-                            .setMetric(UNUSED_SEGMENT_COUNT_METRIC, entry.getValue())
-      );
+    for (String dataSource : storageCoordinator.retrieveAllDatasourceNames()) {
+      final long unusedCount = storageCoordinator.retrieveUnusedSegmentCount(dataSource);
+      if (unusedCount > 0) {
+        dataSourceToUnusedCount.put(dataSource, unusedCount);
+        totalUnusedCount += unusedCount;
+        emitter.emit(
+            ServiceMetricEvent.builder()
+                              .setDimension(DruidMetrics.DATASOURCE, dataSource)
+                              .setMetric(UNUSED_SEGMENT_COUNT_METRIC, unusedCount)
+        );
+      }
     }
 
     final Map<String, Long> topDataSources =
@@ -96,6 +106,10 @@ public class UnusedSegmentCountReporter implements OverlordDuty
         "Found [%,d] unused segments across [%d] datasources. Top [%d] datasources: %s",
         totalUnusedCount, dataSourceToUnusedCount.size(), topDataSources.size(), topDataSources
     );
+
+    final long runTimeMillis = runTime.millisElapsed();
+    log.info("Finished counting unused segments in [%,d] millis.", runTimeMillis);
+    emitter.emit(ServiceMetricEvent.builder().setMetric(RUN_TIME_METRIC, runTimeMillis));
   }
 
   @Override

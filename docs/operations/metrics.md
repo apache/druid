@@ -426,11 +426,12 @@ The following metrics are emitted only when [segment metadata caching](../config
 
 ### Unused segments
 
-The Overlord leader emits this metric once a week, and also shortly after it becomes leader.
+The Overlord leader emits these metrics once a week, and also 2 hours after it becomes leader.
 
 |Metric|Description|Dimensions|
 |------|-----------|----------|
 |`segment/unused/count`|Total number of unused segments in the metadata store for a given datasource. Not emitted for a datasource that has no unused segments.|`dataSource`|
+|`segment/unused/scan/time`|Time taken in milliseconds to count the unused segments of all datasources.||
 
 ### Auto-kill unused segments
 

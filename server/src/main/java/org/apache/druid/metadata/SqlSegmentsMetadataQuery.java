@@ -62,6 +62,7 @@ import org.skife.jdbi.v2.Query;
 import org.skife.jdbi.v2.ResultIterator;
 import org.skife.jdbi.v2.SQLStatement;
 import org.skife.jdbi.v2.Update;
+import org.skife.jdbi.v2.util.LongMapper;
 import org.skife.jdbi.v2.util.StringMapper;
 
 import javax.annotation.Nullable;
@@ -1246,21 +1247,19 @@ public class SqlSegmentsMetadataQuery
   }
 
   /**
-   * Returns the number of unused segments of each datasource. Datasources
-   * without any unused segment are not included in the result.
+   * Returns the number of unused segments of the given datasource.
    */
-  public Map<String, Long> retrieveUnusedSegmentCountPerDatasource()
+  public long retrieveUnusedSegmentCount(String dataSource)
   {
     final String sql = StringUtils.format(
-        "SELECT dataSource, COUNT(*) AS unusedCount FROM %s WHERE used = false GROUP BY dataSource",
+        "SELECT COUNT(*) FROM %s WHERE dataSource = :dataSource AND used = false",
         dbTables.getSegmentsTable()
     );
 
     return handle.createQuery(sql)
-                 .map((index, r, ctx) -> Pair.of(r.getString("dataSource"), r.getLong("unusedCount")))
-                 .list()
-                 .stream()
-                 .collect(Collectors.toMap(pair -> pair.lhs, pair -> pair.rhs));
+                 .bind("dataSource", dataSource)
+                 .map(LongMapper.FIRST)
+                 .first();
   }
 
   /**

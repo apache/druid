@@ -87,9 +87,9 @@ public class TestIndexerMetadataStorageCoordinator implements IndexerMetadataSto
   }
 
   @Override
-  public Map<String, Long> retrieveUnusedSegmentCountPerDatasource()
+  public long retrieveUnusedSegmentCount(String dataSource)
   {
-    return Map.of();
+    return 0;
   }
 
   @Override
