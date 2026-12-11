@@ -46,23 +46,16 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
   public static final SystemTableColumn COL_NAME = new SystemTableColumn("name", ColumnType.STRING, 0);
   public static final SystemTableColumn COL_TYPE = new SystemTableColumn("type", ColumnType.STRING, 1);
   public static final SystemTableColumn COL_VALUE_RANGE = new SystemTableColumn("value_range", ColumnType.STRING, 2);
-  public static final SystemTableColumn COL_DEFAULT_VALUE =
-      new SystemTableColumn("default_value", ColumnType.STRING, 3);
-  public static final SystemTableColumn COL_EFFECTIVE_VALUE =
-      new SystemTableColumn("effective_value", ColumnType.STRING, 4);
-  public static final SystemTableColumn COL_EFFECTIVE_SOURCE =
-      new SystemTableColumn("effective_source", ColumnType.STRING, 5);
-  public static final SystemTableColumn COL_DEFAULT_DESCRIPTION =
-      new SystemTableColumn("default_description", ColumnType.STRING, 6);
+  public static final SystemTableColumn COL_DEFAULT_VALUE = new SystemTableColumn("default_value", ColumnType.STRING, 3);
+  public static final SystemTableColumn COL_EFFECTIVE_VALUE = new SystemTableColumn("effective_value", ColumnType.STRING, 4);
+  public static final SystemTableColumn COL_EFFECTIVE_SOURCE = new SystemTableColumn("effective_source", ColumnType.STRING, 5);
+  public static final SystemTableColumn COL_DEFAULT_DESCRIPTION = new SystemTableColumn("default_description", ColumnType.STRING, 6);
   public static final SystemTableColumn COL_DESCRIPTION = new SystemTableColumn("description", ColumnType.STRING, 7);
   public static final SystemTableColumn COL_VISIBILITY = new SystemTableColumn("visibility", ColumnType.STRING, 8);
-  public static final SystemTableColumn COL_QUERY_LANGUAGES =
-      new SystemTableColumn("query_languages", ColumnType.STRING_ARRAY, 9);
+  public static final SystemTableColumn COL_QUERY_LANGUAGES = new SystemTableColumn("query_languages", ColumnType.STRING_ARRAY, 9);
   public static final SystemTableColumn COL_ENGINES = new SystemTableColumn("engines", ColumnType.STRING_ARRAY, 10);
-  public static final SystemTableColumn COL_NATIVE_QUERY_TYPES =
-      new SystemTableColumn("native_query_types", ColumnType.STRING_ARRAY, 11);
-  public static final SystemTableColumn COL_STATEMENT_TYPES =
-      new SystemTableColumn("statement_types", ColumnType.STRING_ARRAY, 12);
+  public static final SystemTableColumn COL_NATIVE_QUERY_TYPES = new SystemTableColumn("native_query_types", ColumnType.STRING_ARRAY, 11);
+  public static final SystemTableColumn COL_STATEMENT_TYPES = new SystemTableColumn("statement_types", ColumnType.STRING_ARRAY, 12);
   public static final SystemTableColumn COL_SINCE = new SystemTableColumn("since", ColumnType.STRING, 13);
   public static final SystemTableColumn COL_IS_NULLABLE = new SystemTableColumn("is_nullable", ColumnType.LONG, 14);
   public static final SystemTableColumn COL_DEPRECATION = new SystemTableColumn("deprecation", ColumnType.STRING, 15);
