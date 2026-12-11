@@ -27,11 +27,34 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Driver;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Properties;
 
 public class BasicDataSourceExtTest
 {
+  @Test
+  public void testCreateConnectionFactoryFromDriverClass() throws Exception
+  {
+    try (final BasicDataSourceExt dataSource = new BasicDataSourceExt(new MetadataStorageConnectorConfig())) {
+      dataSource.setDriverClassName("org.apache.derby.iapi.jdbc.AutoloadedDriver");
+      dataSource.setUrl("jdbc:derby:memory:driverInstantiationTest;create=true");
+
+      Assertions.assertNotNull(dataSource.createConnectionFactory());
+    }
+  }
+
+  @Test
+  public void testDriverConstructorExceptionRemainsSqlExceptionCause() throws Exception
+  {
+    try (final BasicDataSourceExt dataSource = new BasicDataSourceExt(new MetadataStorageConnectorConfig())) {
+      dataSource.setDriverClassName(ThrowingDriver.class.getName());
+
+      final SQLException exception = Assertions.assertThrows(SQLException.class, dataSource::createConnectionFactory);
+      Assertions.assertSame(ThrowingDriver.FAILURE, exception.getCause());
+    }
+  }
+
   @Test
   public void testCreateConnectionFactory() throws Exception
   {
@@ -109,5 +132,15 @@ public class BasicDataSourceExtTest
     Assertions.assertEquals(expectedProps, basicDataSourceExt.getConnectionProperties());
 
 
+  }
+
+  public static class ThrowingDriver
+  {
+    private static final IllegalStateException FAILURE = new IllegalStateException("Driver constructor failed");
+
+    public ThrowingDriver()
+    {
+      throw FAILURE;
+    }
   }
 }

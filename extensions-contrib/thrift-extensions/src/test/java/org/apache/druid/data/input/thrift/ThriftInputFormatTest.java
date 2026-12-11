@@ -37,6 +37,8 @@ import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldType;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
+import org.apache.druid.java.util.common.parsers.ParseException;
+import org.apache.thrift.TException;
 import org.apache.thrift.TSerializer;
 import org.apache.thrift.protocol.TBinaryProtocol;
 import org.apache.thrift.protocol.TCompactProtocol;
@@ -44,8 +46,13 @@ import org.apache.thrift.protocol.TJSONProtocol;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
+import java.sql.SQLException;
+import java.util.stream.Stream;
 
 public class ThriftInputFormatTest
 {
@@ -119,6 +126,108 @@ public class ThriftInputFormatTest
   }
 
   @Test
+  public void testThriftClassWithoutDefaultConstructor()
+  {
+    final ThriftReader reader = new ThriftReader(
+        schema,
+        new ByteEntity(new byte[0]),
+        null,
+        BookWithoutDefaultConstructor.class.getName(),
+        flattenSpec
+    );
+
+    final ParseException exception = Assertions.assertThrows(ParseException.class, () -> reader.toMap(new byte[0]));
+    Assertions.assertInstanceOf(NoSuchMethodException.class, exception.getCause());
+    Assertions.assertTrue(exception.getMessage().contains("Failed to instantiate Thrift class"));
+  }
+
+  @Test
+  public void testThriftConstructorRuntimeExceptionIsPreserved()
+  {
+    final ThriftReader reader = new ThriftReader(
+        schema,
+        new ByteEntity(new byte[0]),
+        null,
+        BookWithThrowingConstructor.class.getName(),
+        flattenSpec
+    );
+
+    final IllegalStateException exception = Assertions.assertThrows(
+        IllegalStateException.class,
+        () -> reader.toMap(new byte[0])
+    );
+    Assertions.assertSame(BookWithThrowingConstructor.FAILURE, exception);
+  }
+
+  @Test
+  public void testUnexpectedCheckedConstructorFailureIsFatal()
+  {
+    final ThriftInputFormat format = new ThriftInputFormat(
+        flattenSpec,
+        null,
+        BookWithUnexpectedCheckedFailure.class.getName()
+    );
+
+    final RuntimeException exception = Assertions.assertThrowsExactly(
+        RuntimeException.class,
+        () -> readSingleRow(format, new byte[0])
+    );
+    Assertions.assertSame(BookWithUnexpectedCheckedFailure.FAILURE, exception.getCause());
+  }
+
+  @ParameterizedTest
+  @MethodSource("constructorParseFailures")
+  public void testConstructorParseFailureIsPreserved(
+      final Class<? extends Book> thriftClass,
+      final Exception expectedCause,
+      final String expectedMessage
+  )
+  {
+    final ThriftReader reader = new ThriftReader(
+        schema,
+        new ByteEntity(new byte[0]),
+        null,
+        thriftClass.getName(),
+        flattenSpec
+    );
+
+    final ParseException exception = Assertions.assertThrows(ParseException.class, () -> reader.toMap(new byte[0]));
+    Assertions.assertSame(expectedCause, exception.getCause());
+    Assertions.assertEquals(expectedMessage, exception.getMessage());
+  }
+
+  public static Stream<Arguments> constructorParseFailures()
+  {
+    return Stream.of(
+        Arguments.of(
+            BookWithIoFailure.class,
+            BookWithIoFailure.FAILURE,
+            "Failed to deserialize Thrift data"
+        ),
+        Arguments.of(
+            BookWithThriftFailure.class,
+            BookWithThriftFailure.FAILURE,
+            "Failed to deserialize Thrift data"
+        ),
+        Arguments.of(
+            BookWithClassNotFoundFailure.class,
+            BookWithClassNotFoundFailure.FAILURE,
+            "Thrift class [" + BookWithClassNotFoundFailure.class.getName() + "] not found"
+        ),
+        Arguments.of(
+            BookWithInstantiationFailure.class,
+            BookWithInstantiationFailure.FAILURE,
+            "Failed to instantiate Thrift class [" + BookWithInstantiationFailure.class.getName() + "]"
+        ),
+        Arguments.of(
+            BookWithIllegalAccessFailure.class,
+            BookWithIllegalAccessFailure.FAILURE,
+            "Failed to instantiate Thrift class [" + BookWithIllegalAccessFailure.class.getName() + "]"
+        )
+    );
+  }
+
+  @Test
   public void testSerde() throws Exception
   {
     ObjectMapper mapper = new DefaultObjectMapper();
@@ -162,6 +271,84 @@ public class ThriftInputFormatTest
       InputRow row = iterator.next();
       Assertions.assertFalse(iterator.hasNext());
       return row;
+    }
+  }
+
+  public static class BookWithoutDefaultConstructor extends Book
+  {
+    public BookWithoutDefaultConstructor(String title)
+    {
+      setTitle(title);
+    }
+  }
+
+  public static class BookWithThrowingConstructor extends Book
+  {
+    private static final IllegalStateException FAILURE = new IllegalStateException("Thrift constructor failed");
+
+    public BookWithThrowingConstructor()
+    {
+      throw FAILURE;
+    }
+  }
+
+  public static class BookWithUnexpectedCheckedFailure extends Book
+  {
+    private static final SQLException FAILURE = new SQLException("Thrift constructor failed");
+
+    public BookWithUnexpectedCheckedFailure() throws SQLException
+    {
+      throw FAILURE;
+    }
+  }
+
+  public static class BookWithIoFailure extends Book
+  {
+    private static final IOException FAILURE = new IOException("Thrift constructor failed");
+
+    public BookWithIoFailure() throws IOException
+    {
+      throw FAILURE;
+    }
+  }
+
+  public static class BookWithThriftFailure extends Book
+  {
+    private static final TException FAILURE = new TException("Thrift constructor failed");
+
+    public BookWithThriftFailure() throws TException
+    {
+      throw FAILURE;
+    }
+  }
+
+  public static class BookWithClassNotFoundFailure extends Book
+  {
+    private static final ClassNotFoundException FAILURE = new ClassNotFoundException("Thrift constructor failed");
+
+    public BookWithClassNotFoundFailure() throws ClassNotFoundException
+    {
+      throw FAILURE;
+    }
+  }
+
+  public static class BookWithInstantiationFailure extends Book
+  {
+    private static final InstantiationException FAILURE = new InstantiationException("Thrift constructor failed");
+
+    public BookWithInstantiationFailure() throws InstantiationException
+    {
+      throw FAILURE;
+    }
+  }
+
+  public static class BookWithIllegalAccessFailure extends Book
+  {
+    private static final IllegalAccessException FAILURE = new IllegalAccessException("Thrift constructor failed");
+
+    public BookWithIllegalAccessFailure() throws IllegalAccessException
+    {
+      throw FAILURE;
     }
   }
 }

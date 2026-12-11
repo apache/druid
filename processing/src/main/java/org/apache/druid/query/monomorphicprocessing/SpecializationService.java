@@ -19,6 +19,7 @@
 
 package org.apache.druid.query.monomorphicprocessing;
 
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.io.ByteStreams;
 import org.apache.druid.java.util.common.DefineClassUtils;
@@ -33,6 +34,7 @@ import org.objectweb.asm.commons.SimpleRemapper;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -175,9 +177,14 @@ public final class SpecializationService
             specializedClassName
         );
         SPECIALIZED_CLASS_COUNTER.incrementAndGet();
-        return specializedClass.newInstance();
+        return specializedClass.getDeclaredConstructor().newInstance();
       }
-      catch (InstantiationException | IllegalAccessException | IOException e) {
+      catch (InvocationTargetException e) {
+        final Throwable cause = e.getCause();
+        Throwables.throwIfUnchecked(cause);
+        throw new RuntimeException(cause);
+      }
+      catch (ReflectiveOperationException | IOException e) {
         throw new RuntimeException(e);
       }
     }
@@ -328,7 +335,7 @@ public final class SpecializationService
           // The "better" approach is probably to implement some kind of cache eviction from
           // PerPrototypeClassState.specializationStates. But it might be that nobody ever hits even the current
           // maxSpecializations limit, so implementing cache eviction is an unnecessary complexity.
-          specialized = perPrototypeClassState.prototypeClass.newInstance();
+          specialized = perPrototypeClassState.prototypeClass.getDeclaredConstructor().newInstance();
           if (!MAX_SPECIALIZATIONS_WARNING_EMITTED.get() && MAX_SPECIALIZATIONS_WARNING_EMITTED.compareAndSet(false, true)) {
             LOG.warn(
                 "SpecializationService couldn't make more than [%d] specializations. " +
@@ -340,7 +347,7 @@ public final class SpecializationService
             );
           }
         } else if (FAKE_SPECIALIZE) {
-          specialized = perPrototypeClassState.prototypeClass.newInstance();
+          specialized = perPrototypeClassState.prototypeClass.getDeclaredConstructor().newInstance();
           LOG.info(
               "Not specializing prototype class[%s] for runtime shape[%s] and class remapping[%s] because "
               + "fakeSpecialize=true, using the prototype class instead",
@@ -360,8 +367,10 @@ public final class SpecializationService
         perPrototypeClassState.specializationStates.put(specializationId, new Specialized<>(specialized));
       }
       catch (Exception e) {
+        final Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
+        Throwables.throwIfInstanceOf(cause, Error.class);
         LOG.error(
-            e,
+            cause,
             "Error specializing prototype class[%s] for runtime shape[%s] and class remapping[%s]",
             perPrototypeClassState.prototypeClass,
             specializationId.runtimeShape,
