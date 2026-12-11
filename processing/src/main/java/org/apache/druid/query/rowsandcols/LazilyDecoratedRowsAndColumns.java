@@ -79,11 +79,6 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
    * The most bytes that all the frames of the materialized rows take.
    */
   private final long maxMaterializedBytes;
-  /**
-   * The frames that hold the materialized rows, once the rows are materialized into frames.
-   */
-  @Nullable
-  private List<ColumnBasedFrameRowsAndColumns> frames;
 
   public LazilyDecoratedRowsAndColumns(
       RowsAndColumns base,
@@ -182,7 +177,6 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
 
   /**
    * Returns the rows as a single frame, or null if they aren't in one frame, such as when they don't fit in one.
-   * Use {@link #toFrames()} to get the rows as frames whatever their size.
    */
   @SuppressWarnings("unused")
   @SemanticCreator
@@ -192,27 +186,10 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     return base.as(FrameRowsAndColumns.class);
   }
 
-  /**
-   * Returns the rows as frames, of which there is more than one if the rows don't fit in one, or as the single
-   * {@link RowsAndColumns} that {@link #toFrameRowsAndColumns()} returns if they weren't written into frames.
-   */
-  public List<RowsAndColumns> toFrames()
-  {
-    maybeMaterialize();
-    if (frames != null && frames.size() > 1) {
-      return List.copyOf(frames);
-    }
-    if (frames == null && base instanceof LazilyDecoratedRowsAndColumns decorated) {
-      // These rows only restrict the columns of rows decorated before, which may be materialized into several frames.
-      return decorated.toFrames();
-    }
-    return Collections.singletonList(base.as(FrameRowsAndColumns.class));
-  }
-
   private void maybeMaterialize()
   {
     if (needsMaterialization()) {
-      frames = materialize();
+      final List<ColumnBasedFrameRowsAndColumns> frames = materialize();
       reset(frames == null ? new EmptyRowsAndColumns() : MultipleFrameWriter.concat(frames));
     }
   }

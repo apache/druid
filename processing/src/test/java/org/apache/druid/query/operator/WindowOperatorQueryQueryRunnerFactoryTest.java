@@ -27,11 +27,12 @@ import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.operator.window.WindowOperatorFactory;
+import org.apache.druid.query.operator.window.ranking.WindowRowNumberProcessor;
 import org.apache.druid.query.rowsandcols.LazilyDecoratedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.MapOfColumnsRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
-import org.apache.druid.query.rowsandcols.concrete.ColumnBasedFrameRowsAndColumns;
-import org.apache.druid.query.rowsandcols.concrete.FrameRowsAndColumns;
+import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.spec.LegacySegmentSpec;
 import org.apache.druid.segment.column.ColumnType;
@@ -45,11 +46,12 @@ import java.util.List;
 public class WindowOperatorQueryQueryRunnerFactoryTest
 {
   /**
-   * The merged results return materialized rows as their frames, which are several if the rows don't fit in one, in
-   * order, so each frame can be sent on its own.
+   * The merged results keep materialized rows that don't fit in one frame as one {@link RowsAndColumns}.
+   * Window operators partition each {@link RowsAndColumns} on their own, so a window over all the rows, such as
+   * {@code ROW_NUMBER() OVER ()}, would otherwise restart at each frame.
    */
   @Test
-  public void testMergedResultsReturnRowsAsTheirFrames()
+  public void testMergedResultsKeepRowsInSeveralFramesTogether()
   {
     final Object[][] values = new Object[1_000][];
     for (int i = 0; i < values.length; i++) {
@@ -68,16 +70,17 @@ public class WindowOperatorQueryQueryRunnerFactoryTest
     );
     final List<RowsAndColumns> results =
         factory.mergeRunners(null, List.of(runner)).run(QueryPlus.wrap(query())).toList();
+    Assertions.assertNull(decorated.toFrameRowsAndColumns(), "the rows should take several frames");
+    Assertions.assertEquals(1, results.size());
 
-    Assertions.assertTrue(results.size() > 1, "frames: " + results.size());
-    int numRows = 0;
-    for (final RowsAndColumns result : results) {
-      Assertions.assertInstanceOf(ColumnBasedFrameRowsAndColumns.class, result);
-      Assertions.assertNotNull(result.as(FrameRowsAndColumns.class));
-      Assertions.assertEquals("value" + numRows, result.findColumn("value").toAccessor().getObject(0));
-      numRows += result.numRows();
-    }
-    Assertions.assertEquals(900, numRows);
+    final Operator window = new WindowOperatorFactory(new WindowRowNumberProcessor("rowNumber")).wrap(
+        new NaivePartitioningOperatorFactory(List.of()).wrap(new SequenceOperator(Sequences.simple(results)))
+    );
+    final List<RowsAndColumns> windowed = new OperatorSequence(() -> window).toList();
+    Assertions.assertEquals(1, windowed.size());
+    final ColumnAccessor rowNumbers = windowed.get(0).findColumn("rowNumber").toAccessor();
+    Assertions.assertEquals(900, rowNumbers.numRows());
+    Assertions.assertEquals(900, rowNumbers.getInt(899));
   }
 
   private static WindowOperatorQuery query()

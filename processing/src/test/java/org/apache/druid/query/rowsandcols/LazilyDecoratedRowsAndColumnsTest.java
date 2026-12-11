@@ -42,7 +42,6 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 
 public class LazilyDecoratedRowsAndColumnsTest
@@ -129,31 +128,6 @@ public class LazilyDecoratedRowsAndColumnsTest
   }
 
   /**
-   * Rows that only restrict the columns of rows materialized into several frames are returned as those frames.
-   */
-  @Test
-  public void testRestrictedRowsAreReturnedAsTheFramesOfTheRowsTheyRestrict()
-  {
-    final MapOfColumnsRowsAndColumns rows = MapOfColumnsRowsAndColumns.fromRowObjects(rows(1_000), SIGNATURE);
-    final LazilyDecoratedRowsAndColumns inner =
-        new LazilyDecoratedRowsAndColumns(rows, null, null, null, OffsetLimit.limit(900), null, null, 4_096L);
-    final LazilyDecoratedRowsAndColumns outer = new LazilyDecoratedRowsAndColumns(
-        inner,
-        null,
-        null,
-        null,
-        OffsetLimit.NONE,
-        null,
-        new LinkedHashSet<>(List.of("value")),
-        4_096L
-    );
-
-    final List<RowsAndColumns> frames = outer.toFrames();
-    Assertions.assertTrue(frames.size() > 1, "frames: " + frames.size());
-    Assertions.assertEquals(900, frames.stream().mapToInt(RowsAndColumns::numRows).sum());
-  }
-
-  /**
    * Rows that don't fit in one frame are written into several, whether or not the rows have a cursor factory.
    * The offset, filter and virtual columns apply across those frames.
    * The rows used to fail once one frame was full, which a window query hit when its leaf scan matched many rows.
@@ -173,7 +147,7 @@ public class LazilyDecoratedRowsAndColumnsTest
 
     final LazilyDecoratedRowsAndColumns withoutCursorFactory = decorate(rows, filter, VirtualColumns.EMPTY);
     Assertions.assertEquals(expected, values(withoutCursorFactory, "value"));
-    Assertions.assertTrue(withoutCursorFactory.toFrames().size() > 1);
+    Assertions.assertNull(withoutCursorFactory.toFrameRowsAndColumns());
     try (final ColumnBasedFrameRowsAndColumns frame = ColumnBasedFrameRowsAndColumnsTest.buildFrame(rows)) {
       final VirtualColumns virtualColumns = VirtualColumns.create(
           new ExpressionVirtualColumn("upper_value", "upper(value)", ColumnType.STRING, TestExprMacroTable.INSTANCE)
@@ -182,7 +156,7 @@ public class LazilyDecoratedRowsAndColumnsTest
       Assertions.assertEquals(expected, values(decorated, "value"));
       Assertions.assertEquals("VALUE5", decorated.findColumn("upper_value").toAccessor().getObject(0));
       Assertions.assertEquals("VALUE805", decorated.findColumn("upper_value").toAccessor().getObject(799));
-      Assertions.assertTrue(decorated.toFrames().size() > 1);
+      Assertions.assertNull(decorated.toFrameRowsAndColumns());
     }
   }
 
@@ -196,14 +170,12 @@ public class LazilyDecoratedRowsAndColumnsTest
 
     final LazilyDecoratedRowsAndColumns few =
         new LazilyDecoratedRowsAndColumns(rows, null, null, null, OffsetLimit.limit(5), null, null, null);
-    Assertions.assertEquals(List.of(few.toFrameRowsAndColumns()), few.toFrames());
-    Assertions.assertEquals(5, few.toFrames().get(0).numRows());
+    Assertions.assertEquals(5, few.toFrameRowsAndColumns().numRows());
 
     final Filter none = new EqualityFilter("value", ColumnType.STRING, "missing", null).toFilter();
     final LazilyDecoratedRowsAndColumns empty =
         new LazilyDecoratedRowsAndColumns(rows, null, none, null, OffsetLimit.NONE, null, null, null);
-    Assertions.assertEquals(1, empty.toFrames().size());
-    Assertions.assertEquals(0, empty.toFrames().get(0).numRows());
+    Assertions.assertEquals(0, empty.toFrameRowsAndColumns().numRows());
   }
 
   private static LazilyDecoratedRowsAndColumns decorate(
