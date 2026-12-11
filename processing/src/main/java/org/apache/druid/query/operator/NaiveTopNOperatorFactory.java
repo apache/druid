@@ -27,7 +27,9 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Makes a {@link NaiveTopNOperator}, which sorts its input like {@link NaiveSortOperatorFactory}, and returns only the rows of the sorted data that an offset and a limit select, as for {@code ORDER BY ... LIMIT ... OFFSET ...}.
+ * Makes a {@link NaiveTopNOperator}, which sorts its input like {@link NaiveSortOperatorFactory}.
+ * It returns only the rows of the sorted data that an offset and a limit select.
+ * The planner uses it for {@code ORDER BY ... LIMIT ... OFFSET ...}.
  */
 public class NaiveTopNOperatorFactory extends AbstractSortOperatorFactory
 {

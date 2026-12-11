@@ -91,7 +91,8 @@ public class NaiveTopNOperatorTest
   }
 
   /**
-   * For any limit, the rows returned are the first rows of a stable sort of all the rows, on two sort columns with many equal values.
+   * For any limit, the rows returned are the first rows of a stable sort of all the rows.
+   * The two sort columns have many equal values.
    */
   @Test
   public void testSortWithLimitMatchesSortWithoutLimit()
@@ -147,7 +148,9 @@ public class NaiveTopNOperatorTest
   }
 
   /**
-   * With nulls, rows equal on the sort column across batches, and a sort column that doesn't exist, the rows returned are those of a sort without a limit, both when they're kept in a heap and when every row is sorted.
+   * The rows returned are those of a sort without a limit, with nulls and a sort column that doesn't exist.
+   * Some rows in different batches are equal on the sort column.
+   * That holds both when the rows are kept in a heap and when every row is sorted.
    */
   @Test
   public void testSortWithLimitMatchesSortWithoutLimitWithNullsAndMissingColumn()

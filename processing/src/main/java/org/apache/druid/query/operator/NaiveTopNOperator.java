@@ -25,8 +25,7 @@ import org.apache.druid.query.rowsandcols.ConcatRowsAndColumns;
 import org.apache.druid.query.rowsandcols.LimitedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RearrangedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
-import org.apache.druid.query.rowsandcols.column.Column;
-import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
+import org.apache.druid.query.rowsandcols.semantic.DefaultNaiveSortMaker;
 import org.apache.druid.query.rowsandcols.semantic.NaiveSortMaker;
 
 import java.io.Closeable;
@@ -34,9 +33,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Sorts a stream of data like {@link NaiveSortOperator}, and returns only the rows of the sorted data that an offset and a limit select.
+ * Sorts a stream of data like {@link NaiveSortOperator}.
+ * It returns only the rows of the sorted data that an offset and a limit select.
  * It has to accumulate all of the data of its child operator first, but it needn't sort the rows it doesn't return.
- * When the rows up to the end of the limit are a small part of the data, it finds them with a bounded heap rather than sorting every row.
+ * When the rows up to the end of the limit are a small part of the data, it finds them with a bounded heap.
+ * That's faster than sorting every row.
  */
 public class NaiveTopNOperator extends AbstractSortOperator
 {
@@ -125,39 +126,26 @@ public class NaiveTopNOperator extends AbstractSortOperator
 
   /**
    * Returns the positions of the first {@code numTopRows} rows of a stable sort of the given rows, in sorted order.
-   * A bounded heap holds the rows that are first so far, so this takes O(n log numTopRows) comparisons rather than O(n log n).
+   * A bounded heap holds the rows that are first so far.
+   * So this takes O(n log numTopRows) comparisons rather than O(n log n).
    */
   private int[] sortTopRows(final RowsAndColumns rac, final int numTopRows)
   {
-    final ColumnAccessor[] accessors = new ColumnAccessor[sortColumns.size()];
-    final int[] directions = new int[sortColumns.size()];
-    int numSortColumns = 0;
-    for (final ColumnWithDirection sortColumn : sortColumns) {
-      final Column column = rac.findColumn(sortColumn.getColumn());
-      // A column that doesn't exist is null in every row, so it doesn't change the order.
-      if (column != null) {
-        accessors[numSortColumns] = column.toAccessor();
-        directions[numSortColumns] = sortColumn.getDirection().getDirectionInt();
-        numSortColumns++;
-      }
-    }
-    final int numColumnsToCompare = numSortColumns;
+    final IntComparator sortOrder = DefaultNaiveSortMaker.makeRowComparator(rac, sortColumns);
 
     // Rows that are equal on the sort columns keep their order, as in a stable sort.
     final IntComparator rowOrder = (row1, row2) -> {
-      for (int i = 0; i < numColumnsToCompare; i++) {
-        final int comparison = accessors[i].compareRows(row1, row2);
-        if (comparison != 0) {
-          return comparison * directions[i];
-        }
-      }
-      return Integer.compare(row1, row2);
+      final int comparison = sortOrder.compare(row1, row2);
+      return comparison != 0 ? comparison : Integer.compare(row1, row2);
     };
 
     final int numRows = rac.numRows();
 
     // The head of the heap is the last of the rows kept so far, which the next row replaces if it comes before it.
-    final IntHeapPriorityQueue lastRowFirst = new IntHeapPriorityQueue(numTopRows, (row1, row2) -> rowOrder.compare(row2, row1));
+    final IntHeapPriorityQueue lastRowFirst = new IntHeapPriorityQueue(
+        numTopRows,
+        (row1, row2) -> rowOrder.compare(row2, row1)
+    );
     for (int row = 0; row < numRows; row++) {
       if (lastRowFirst.size() < numTopRows) {
         lastRowFirst.enqueue(row);

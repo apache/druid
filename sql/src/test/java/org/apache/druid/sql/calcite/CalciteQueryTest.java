@@ -17039,7 +17039,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   /**
-   * A limit that's a small part of the rows keeps the rows up to the end of the limit in a heap, rather than sorting every row.
+   * With a limit that's a small part of the rows, the rows up to the end of the limit are kept in a heap.
+   * It doesn't sort every row.
    */
   @Test
   public void testScanAndSortWithSmallLimit()
@@ -17061,7 +17062,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   /**
-   * When the outer query selects fewer columns than the subquery, the top-N sort still applies the limit, and no operator after it applies the limit again.
+   * When the outer query selects fewer columns than the subquery, the top-N sort still applies the limit.
+   * No operator after it applies the limit again.
    */
   @Test
   public void testScanAndSortWithLimitAndProjection()

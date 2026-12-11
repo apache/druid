@@ -317,8 +317,8 @@ public class WindowOperatorQueryKit implements QueryKit<WindowOperatorQuery>
       if (op instanceof NaiveTopNOperatorFactory) {
         // This is only a guard, because the SQL planner never gives MSQ a naiveTopN.
         // MSQ sorts with a scan query instead, so it doesn't plan a window query with a sort operator for ORDER BY.
-        // If a naiveTopN did get here, the next branch would turn it into a PartitionSortOperatorFactory without its offset and limit,
-        // and the query would return every row.
+        // If a naiveTopN did get here, the next branch would turn it into a PartitionSortOperatorFactory.
+        // That would drop its offset and limit, and the query would return every row.
         throw DruidException.defensive("Unexpected operatorFactory[%s] in MSQ window stage", op);
       } else if (op instanceof AbstractSortOperatorFactory) {
         this.sortOperatorFactory = (AbstractSortOperatorFactory) op;
