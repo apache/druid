@@ -31,6 +31,7 @@ import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.indexing.common.TaskLockType;
 import org.apache.druid.indexing.common.TaskToolbox;
 import org.apache.druid.indexing.common.actions.TaskActionClient;
+import org.apache.druid.indexing.common.task.Tasks;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -105,6 +106,7 @@ public class IndexerControllerContext implements ControllerContext
       QueryContextParameters.MAX_THREADS.getName(),
       QueryContextParameters.VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED.getName(),
       QueryContextParameters.STORE_EMPTY_COLUMNS.getName(),
+      QueryContextParameters.BUILD_V10.getName(),
       QueryContextParameters.QUERY_ID.getName(),
       QueryContextParameters.SQL_QUERY_ID.getName(),
       QueryContextParameters.DEBUG.getName()
@@ -465,6 +467,20 @@ public class IndexerControllerContext implements ControllerContext
     Map<String, Object> tags = (Map<String, Object>) controllerTaskContext.get(DruidMetrics.TAGS);
     if (tags != null) {
       taskContext.put(DruidMetrics.TAGS, tags);
+    }
+
+    // Propagate the controller's Kubernetes pod settings so that workers run on the same pod template and image.
+    if (controllerTaskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY) != null) {
+      taskContext.put(
+          Tasks.POD_TEMPLATE_SELECTION_KEY,
+          controllerTaskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY)
+      );
+    }
+    if (controllerTaskContext.get(Tasks.MIN_POD_IMAGE_TAG_KEY) != null) {
+      taskContext.put(
+          Tasks.MIN_POD_IMAGE_TAG_KEY,
+          controllerTaskContext.get(Tasks.MIN_POD_IMAGE_TAG_KEY)
+      );
     }
 
     return ImmutableMap.copyOf(taskContext);

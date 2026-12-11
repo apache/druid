@@ -22,7 +22,6 @@ package org.apache.druid.data.input.impl;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MappingIterator;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,6 +32,7 @@ import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.IntermediateRowParsingReader;
 import org.apache.druid.java.util.common.CloseableIterators;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONFlattenerMaker;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
@@ -164,7 +164,7 @@ public class JsonNodeReader extends IntermediateRowParsingReader<JsonNode>
       throw ((ParseExceptionMarkerJsonNode) intermediateRow).getParseException();
     }
     return Collections.singletonList(
-        mapper.readValue(intermediateRow.toString(), new TypeReference<>() {})
+        mapper.readValue(intermediateRow.toString(), JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT)
     );
   }
 

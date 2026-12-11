@@ -51,10 +51,19 @@ jobs:
               - '!web-console/**'
               - '!website/**'
 
+  compile:
+    uses: ./.github/workflows/worker.yml
+    with:
+      script: .github/scripts/compile
+      artifact_prefix: "compile"
+      key: "compile"
+      build_output: upload
+      save_cache: true
+
   unit-tests:
     # A matrix job's name must use the matrix, or GitHub appends every matrix value to it.
     name: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
-    needs: changes
+    needs: [changes, compile]
     if: ${{ needs.changes.outputs.java == 'true' }}
     strategy:
       fail-fast: false
@@ -65,9 +74,10 @@ jobs:
     with:
       script: .github/scripts/run_unit-tests -Dtest=!QTest,'${{ matrix.pattern }}' -Dmaven.test.failure.ignore=true
       artifact_prefix: "unit-test-reports-jdk${{ matrix.jdk }}"
+      build_output: download
       jdk: ${{ matrix.jdk }}
       key: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
-      execute: ${{ matrix.jdk == '25' || github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'test-jdk21') }}
+      execute: ${{ matrix.jdk == '25' || github.event_name == 'push' }}
 
   coverage-jacoco:
     needs: [unit-tests, quidem-tests]
@@ -76,11 +86,12 @@ jobs:
     with:
       script: .github/scripts/create-jacoco-coverage-report.sh
       artifacts_to_download: "unit-test-reports-jdk25*"
+      build_output: download
       key: "coverage-jacoco"
 
   quidem-tests:
     name: ${{ matrix.name }}
-    needs: changes
+    needs: [changes, compile]
     if: ${{ needs.changes.outputs.java == 'true' }}
     strategy:
       fail-fast: false
@@ -99,6 +110,7 @@ jobs:
       script: .github/scripts/run_unit-tests ${{ matrix.args }} -Dmaven.test.failure.ignore=true
       key: ${{ matrix.name }}
       artifact_prefix: "unit-test-reports-jdk25"
+      build_output: download
 
   failed-tests:
     needs: [unit-tests, quidem-tests, docker-tests]
@@ -130,12 +142,13 @@ jobs:
           skip_annotations: true
 
   static-checks-maven:
-    needs: changes
+    needs: [changes, compile]
     if: ${{ needs.changes.outputs.java == 'true' }}
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/static-checks-maven.sh
       key: "static-checks-maven"
+      build_output: download
 
   strict-compilation:
     needs: changes

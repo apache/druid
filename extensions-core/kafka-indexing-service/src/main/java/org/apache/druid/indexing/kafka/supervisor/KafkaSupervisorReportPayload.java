@@ -29,9 +29,15 @@ import org.joda.time.DateTime;
 import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReportPayload<KafkaTopicPartition, Long>
 {
+  @Nullable
+  private final Set<KafkaTopicPartition> missingStreamPartitions;
+  @Nullable
+  private final Set<KafkaTopicPartition> missingTaskPartitions;
+
   @JsonCreator
   public KafkaSupervisorReportPayload(
       @JsonProperty("id") String id,
@@ -49,7 +55,9 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
       @JsonProperty("healthy") boolean healthy,
       @JsonProperty("ignored1") SupervisorStateManager.State state, // No serializer for State class
       @JsonProperty("ignored2") SupervisorStateManager.State detailedState,
-      @JsonProperty("recentErrors") List<SupervisorStateManager.ExceptionEvent> recentErrors
+      @JsonProperty("recentErrors") List<SupervisorStateManager.ExceptionEvent> recentErrors,
+      @JsonProperty("missingStreamPartitions") @Nullable Set<KafkaTopicPartition> missingStreamPartitions,
+      @JsonProperty("missingTaskPartitions") @Nullable Set<KafkaTopicPartition> missingTaskPartitions
   )
   {
     super(
@@ -71,6 +79,30 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
         detailedState,
         recentErrors
     );
+    this.missingStreamPartitions = missingStreamPartitions;
+    this.missingTaskPartitions = missingTaskPartitions;
+  }
+
+  /**
+   * Partitions for which tasks or the metadata store have offsets, but which are not present in the Kafka topic,
+   * as of the last offset snapshot. Null if offsets are not included in the report or not fetched yet.
+   */
+  @Nullable
+  @JsonProperty
+  public Set<KafkaTopicPartition> getMissingStreamPartitions()
+  {
+    return missingStreamPartitions;
+  }
+
+  /**
+   * Partitions present in the Kafka topic, for which neither tasks nor the metadata store have offsets,
+   * as of the last offset snapshot. Null if offsets are not included in the report or not fetched yet.
+   */
+  @Nullable
+  @JsonProperty
+  public Set<KafkaTopicPartition> getMissingTaskPartitions()
+  {
+    return missingTaskPartitions;
   }
 
   @Override
@@ -88,6 +120,8 @@ public class KafkaSupervisorReportPayload extends SeekableStreamSupervisorReport
            (getLatestOffsets() != null ? ", latestOffsets=" + getLatestOffsets() : "") +
            (getMinimumLag() != null ? ", minimumLag=" + getMinimumLag() : "") +
            (getAggregateLag() != null ? ", aggregateLag=" + getAggregateLag() : "") +
+           (missingStreamPartitions != null ? ", missingStreamPartitions=" + missingStreamPartitions : "") +
+           (missingTaskPartitions != null ? ", missingTaskPartitions=" + missingTaskPartitions : "") +
            (getOffsetsLastUpdated() != null ? ", sequenceLastUpdated=" + getOffsetsLastUpdated() : "") +
            ", suspended=" + isSuspended() +
            ", healthy=" + isHealthy() +

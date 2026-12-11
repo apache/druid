@@ -38,6 +38,15 @@ on:
         required: false
         type: string
         description: "Artifacts to download. For example: 'unit-test-reports-*'"
+      build_output:
+        required: false
+        type: string
+        description: "'upload' or 'download' the compiled module output"
+      save_cache:
+        required: false
+        type: boolean
+        default: false
+        description: "Save the .m2 cache on a miss; other jobs only restore"
       timeout_minutes:
         required: false
         type: number
@@ -51,6 +60,7 @@ on:
 
 env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
+  M2_REPOSITORY: /home/runner/.m2/repository
   INPUTS_JDK: ${{ inputs.jdk }}
   INPUTS_KEY: ${{ inputs.key }}
   GITHUB_RUN_ID: ${{ github.run_id }}
@@ -75,15 +85,28 @@ jobs:
           fetch-depth: 500
 
       - name: ☕ JDK ${{ inputs.jdk }} + .m2 cache
+        id: java
         uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: ${{ inputs.jdk }}
           cache: 'maven'
+          cache-path: ${{ env.M2_REPOSITORY }}
+          cache-read-only: ${{ !inputs.save_cache }}
+
+      - name: ♻️ .m2 restore nearest
+        id: m2
+        if: ${{ steps.java.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.M2_REPOSITORY }}
+          # no cache has this key: setup-java already missed its own key, so only restore-keys can match
+          key: m2-nearest-restore-only
+          restore-keys: setup-java-${{ runner.os }}-
 
       - name: 📸 .m2 snapshot
         run: |
-          ./.github/scripts/dir_manifest ~/.m2/repository target/ci-debug/m2-before.txt
+          ./.github/scripts/dir_manifest "$M2_REPOSITORY" target/ci-debug/m2-before.txt
           touch "$RUNNER_TEMP/m2-marker"
 
       - name: 📦 fetch artifacts
@@ -92,6 +115,10 @@ jobs:
         with:
           pattern: ${{ inputs.artifacts_to_download }}
           merge-multiple: true
+
+      - name: 🏗️ build output ← compile
+        if: ${{ inputs.build_output == 'download' }}
+        uses: ./.github/actions/build-output/download
 
       - name: ⚙️ env + JVM diagnostics
         run: |
@@ -103,6 +130,10 @@ jobs:
       - name: '⚡ ${{ inputs.script }}'
         run: ${{ inputs.script }}
         timeout-minutes: ${{ inputs.timeout_minutes }}
+
+      - name: 🏗️ build output → children
+        if: ${{ inputs.build_output == 'upload' }}
+        uses: ./.github/actions/build-output/upload
 
       - name: 🧾 test report
         if: ${{ hashFiles('**/TEST-*.xml') != '' }}
@@ -120,15 +151,19 @@ jobs:
 
       - name: 📊 .m2 diff ← build
         if: ${{ always() }}
-        run: ./.github/scripts/dir_manifest -a "$RUNNER_TEMP/m2-marker" ~/.m2/repository target/ci-debug/m2-build.txt target/ci-debug/m2-before.txt
+        run: ./.github/scripts/dir_manifest -a "$RUNNER_TEMP/m2-marker" "$M2_REPOSITORY" target/ci-debug/m2-build.txt target/ci-debug/m2-before.txt
 
       - name: 🗑️ .m2 purge org/apache/druid
         if: ${{ always() }}
-        run: rm -rf ~/.m2/repository/org/apache/druid
+        run: rm -rf "$M2_REPOSITORY/org/apache/druid"
+
+      - name: 💤 .m2 prune dormant
+        if: ${{ inputs.save_cache }}
+        run: ./.github/scripts/prune_manifest "$M2_REPOSITORY" target/ci-debug/m2-build-dormant.txt
 
       - name: 📊 .m2 diff ← cache
         if: ${{ always() }}
-        run: ./.github/scripts/dir_manifest ~/.m2/repository target/ci-debug/m2-after.txt target/ci-debug/m2-before.txt
+        run: ./.github/scripts/dir_manifest "$M2_REPOSITORY" target/ci-debug/m2-after.txt target/ci-debug/m2-before.txt
 
       - name: 📤 upload artifact
         uses: actions/upload-artifact@v7
