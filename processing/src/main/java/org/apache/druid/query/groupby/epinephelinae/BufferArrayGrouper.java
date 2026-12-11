@@ -144,7 +144,8 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
       // Slice up the buffer.
       buffer.position(0);
       buffer.limit(usedFlagBufferEnd);
-      usedFlagMemory = WritableMemory.writableWrap(buffer.slice(), ByteOrder.nativeOrder());
+      // Slot bits run from low to high within each byte, so read bitmap words in little-endian order.
+      usedFlagMemory = WritableMemory.writableWrap(buffer.slice(), ByteOrder.LITTLE_ENDIAN);
 
       buffer.position(usedFlagBufferEnd);
       buffer.limit(buffer.capacity());
@@ -255,15 +256,6 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
     }
   }
 
-  private boolean isUsedSlot(int dimIndex)
-  {
-    final int index = dimIndex / Byte.SIZE;
-    final int extraIndex = dimIndex % Byte.SIZE;
-    final int usedFlagMask = 1 << extraIndex;
-
-    return (usedFlagMemory.getByte(index) & usedFlagMask) != 0;
-  }
-
   @Override
   public void reset()
   {
@@ -366,13 +358,23 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
 
       private int findNext(int current)
       {
-        // shift by +1 since we're looking for the next used slot after the current position
-        for (int i = current + 1; i < cardinalityWithMissingValue; i++) {
-          if (isUsedSlot(i)) {
-            return i;
+        final int nextSlot = current + 1;
+        long byteOffset = nextSlot / Byte.SIZE;
+        int bitOffset = nextSlot % Byte.SIZE;
+        while (byteOffset < usedFlagMemory.getCapacity()) {
+          // Skip 64 empty slots at a time. Read the final partial word one byte at a time.
+          final boolean fullWord = usedFlagMemory.getCapacity() - byteOffset >= Long.BYTES;
+          final long usedBits = fullWord
+                                ? usedFlagMemory.getLong(byteOffset)
+                                : usedFlagMemory.getByte(byteOffset) & 0xffL;
+          // Exclude slots already returned from the first byte.
+          final long remainingBits = usedBits & (-1L << bitOffset);
+          if (remainingBits != 0) {
+            return (int) (byteOffset * Byte.SIZE + Long.numberOfTrailingZeros(remainingBits));
           }
+          byteOffset += fullWord ? Long.BYTES : 1;
+          bitOffset = 0;
         }
-        // no more slots
         return -1;
       }
     };
