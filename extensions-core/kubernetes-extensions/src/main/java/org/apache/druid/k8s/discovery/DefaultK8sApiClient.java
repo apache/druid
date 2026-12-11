@@ -52,6 +52,8 @@ import java.util.Map;
 public class DefaultK8sApiClient implements K8sApiClient
 {
   private static final Logger LOGGER = new Logger(DefaultK8sApiClient.class);
+  private static final TypeReference<Watch.Response<V1Pod>> WATCH_POD_RESPONSE_TYPE_REFERENCE =
+      new TypeReference<>() {};
 
   private final ApiClient realK8sClient;
   private final CoreV1Api coreV1Api;
@@ -185,9 +187,7 @@ public class DefaultK8sApiClient implements K8sApiClient
                   true,
                   null
               ),
-              new TypeReference<Watch.Response<V1Pod>>()
-              {
-              }.getType()
+              WATCH_POD_RESPONSE_TYPE_REFERENCE.getType()
           );
 
       return new WatchResult()
