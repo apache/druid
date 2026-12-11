@@ -321,7 +321,7 @@ public class IcebergArrowInputSourceReader implements BatchInputSourceReader
         event.put(field.name(), extractValue(column, field.type(), rowIdx));
       }
     }
-    final long timestamp = schema.getTimestampSpec().extractTimestamp(event).getMillis();
+    final long timestamp = MapInputRowParser.parseTimestamp(schema.getTimestampSpec(), event).getMillis();
     return new MapBasedInputRow(timestamp, dimensions, event);
   }
 
