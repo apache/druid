@@ -149,7 +149,7 @@ public class ServerPropertiesTableDataProviderTest
     );
     Assertions.assertFalse(
         toRows(
-            rows(supplier, 
+            rows(supplier,
                 List.of(new EqualityFilter("server", ColumnType.STRING, "localhost:8080", null)),
                 ALL_COLUMNS
             )
