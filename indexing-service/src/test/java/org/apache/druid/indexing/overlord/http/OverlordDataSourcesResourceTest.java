@@ -391,6 +391,32 @@ public class OverlordDataSourcesResourceTest
     );
     Assertions.assertEquals(400, response.getStatus());
     Assertions.assertEquals(expectedErrorMessage, response.getEntity());
+
+    // versions are specified without interval or segmentIds
+    response = dataSourcesResource.markNonOvershadowedSegmentsAsUsed(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(null, null, Collections.singletonList("v1"))
+    );
+    Assertions.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(expectedErrorMessage, response.getEntity());
+
+    // versions is empty and neither interval nor segmentIds is specified
+    response = dataSourcesResource.markNonOvershadowedSegmentsAsUsed(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(null, null, Collections.emptyList())
+    );
+    Assertions.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(expectedErrorMessage, response.getEntity());
+
+    // interval, segmentIds, and versions are all specified
+    response = dataSourcesResource.markNonOvershadowedSegmentsAsUsed(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(
+            Intervals.of("1000/2000"), Collections.singleton(segmentId), Collections.singletonList("v1")
+        )
+    );
+    Assertions.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(expectedErrorMessage, response.getEntity());
   }
 
   @Test
