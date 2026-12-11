@@ -35,11 +35,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.mockito.ArgumentCaptor;
 
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -78,6 +79,13 @@ class CommonCacheNotifierTest
     Thread.interrupted();
   }
 
+  private static ExecutorService getExec(CommonCacheNotifier notifier) throws Exception
+  {
+    Field f = CommonCacheNotifier.class.getDeclaredField("exec");
+    f.setAccessible(true);
+    return (ExecutorService) f.get(notifier);
+  }
+
   private CommonCacheNotifier createNotifier(boolean enableNotifications, long timeoutMs)
   {
     BasicAuthDBConfig config = new BasicAuthDBConfig(
@@ -109,12 +117,12 @@ class CommonCacheNotifierTest
     // The outer catch (InterruptedException) should restore the flag and exit the loop.
     notifier.stop();
 
-    // Give time for shutdown
-    Thread.sleep(500);
-
-    // If we reach here without timeout, the loop exited correctly.
-    // The notifier thread received InterruptedException from take(), restored the flag,
-    // and Thread.interrupted() returned true, breaking the while loop.
+    // The worker must actually terminate: if interrupt restoration is removed, the worker
+    // loops back into updateQueue.take() and the executor never finishes.
+    assertTrue(
+        getExec(notifier).awaitTermination(5, TimeUnit.SECONDS),
+        "Worker thread must terminate after stop(); interrupt flag was not restored"
+    );
   }
 
   @Test
@@ -160,7 +168,11 @@ class CommonCacheNotifierTest
     // The inner catch checks instanceof InterruptedException and restores the flag via
     // Thread.currentThread().interrupt(). The while(!Thread.interrupted()) then exits.
     notifier.stop();
-    Thread.sleep(500);
+
+    assertTrue(
+        getExec(notifier).awaitTermination(5, TimeUnit.SECONDS),
+        "Worker thread must terminate after stop(); interrupt flag was not restored"
+    );
   }
 
   @Test
