@@ -27,6 +27,7 @@ import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
@@ -61,6 +62,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -71,6 +75,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 public class IcebergArrowInputSourceReaderTest
 {
@@ -479,6 +484,57 @@ public class IcebergArrowInputSourceReaderTest
     );
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("parityDimensionsSpecs")
+  public void testRowAndBatchPathsReturnSameRows(final String mode, final DimensionsSpec dimensionsSpec)
+      throws IOException
+  {
+    final Schema schema = new Schema(
+        Types.NestedField.required(1, "ts", Types.LongType.get()),
+        Types.NestedField.optional(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "value", Types.DoubleType.get()),
+        Types.NestedField.optional(4, "count", Types.LongType.get())
+    );
+    final Table table = catalog.retrieveCatalog().createTable(tableId, schema);
+    writeRows(
+        table,
+        schema,
+        record(schema, "ts", 1_000L, "name", "alice", "value", 1.5, "count", 10L),
+        record(schema, "ts", 2_000L, "name", null, "value", 2.5, "count", null),
+        record(schema, "ts", 3_000L, "name", "carol", "value", null, "count", 30L)
+    );
+    final InputRowSchema inputRowSchema =
+        new InputRowSchema(new TimestampSpec("ts", "millis", null), dimensionsSpec, ColumnsFilter.all());
+    // Batch size 2 so the three rows span two batches.
+    final IcebergArrowInputSourceReader reader =
+        new IcebergArrowInputSourceReader(table, null, null, true, inputRowSchema, 2);
+
+    Assertions.assertEquals(
+        describeRows(reader.read(new NoopInputStats())),
+        describeRows(new BatchToInputRowIterator(reader.readBatches(new NoopInputStats()), inputRowSchema)),
+        mode
+    );
+  }
+
+  private static Stream<Arguments> parityDimensionsSpecs()
+  {
+    final DimensionsSpec explicit = DimensionsSpec.builder()
+                                                  .setDimensions(ImmutableList.of(
+                                                      new StringDimensionSchema("name"),
+                                                      new LongDimensionSchema("count")
+                                                  ))
+                                                  .build();
+    final DimensionsSpec includeAll = DimensionsSpec.builder()
+                                                    .setDimensions(ImmutableList.of(new StringDimensionSchema("name")))
+                                                    .setIncludeAllDimensions(true)
+                                                    .build();
+    return Stream.of(
+        Arguments.of("explicit", explicit),
+        Arguments.of("includeAllDimensions", includeAll),
+        Arguments.of("schemaless", DimensionsSpec.EMPTY)
+    );
+  }
+
   @Test
   public void testSnapshotTime() throws IOException, InterruptedException
   {
@@ -787,6 +843,24 @@ public class IcebergArrowInputSourceReaderTest
         catch (ParseException e) {
           result.add("ParseException");
         }
+      }
+    }
+    return result;
+  }
+
+  private static List<String> describeRows(final CloseableIterator<InputRow> rows) throws IOException
+  {
+    final List<String> result = new ArrayList<>();
+    try (rows) {
+      while (rows.hasNext()) {
+        final InputRow row = rows.next();
+        result.add(
+            row.getTimestampFromEpoch()
+            + " dims=" + row.getDimensions()
+            + " name=" + row.getDimension("name") + "/" + row.getRaw("name")
+            + " value=" + row.getRaw("value") + "/" + row.getMetric("value")
+            + " count=" + row.getRaw("count") + "/" + row.getMetric("count")
+        );
       }
     }
     return result;
