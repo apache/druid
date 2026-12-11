@@ -34,7 +34,6 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.iceberg.filter.IcebergEqualsFilter;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
-import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
@@ -75,7 +74,6 @@ import java.util.UUID;
 
 public class IcebergArrowInputSourceReaderTest
 {
-  private static final Logger LOG = new Logger(IcebergArrowInputSourceReaderTest.class);
   private static final String NAMESPACE = "default";
   private static final String TABLE = "arrowTestTable";
 
@@ -436,33 +434,10 @@ public class IcebergArrowInputSourceReaderTest
         IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
     );
 
-    for (int i = 0; i < 2; i++) {
-      timeRead(reader, false, count, expectedChecksum);
-      timeRead(reader, true, count, expectedChecksum);
-    }
-
-    final int measuredReads = 4;
-    long materializedElapsedNanos = 0;
-    long batchElapsedNanos = 0;
-    for (int i = 0; i < measuredReads; i++) {
-      if (i % 2 == 0) {
-        materializedElapsedNanos += timeRead(reader, false, count, expectedChecksum);
-        batchElapsedNanos += timeRead(reader, true, count, expectedChecksum);
-      } else {
-        batchElapsedNanos += timeRead(reader, true, count, expectedChecksum);
-        materializedElapsedNanos += timeRead(reader, false, count, expectedChecksum);
-      }
-    }
-    LOG.info(
-        "Iceberg Arrow reader diagnostic timing: rows [%,d], columns [%d], batchSize [%d], measuredReadsPerPath [%d], "
-        + "materializedRowsMeanMs [%.2f], batchBackedRowsMeanMs [%.2f], materializedToBatchRatio [%.2f]",
-        count,
-        SCHEMA.columns().size(),
-        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE,
-        measuredReads,
-        materializedElapsedNanos / (measuredReads * 1_000_000D),
-        batchElapsedNanos / (measuredReads * 1_000_000D),
-        (double) materializedElapsedNanos / batchElapsedNanos
+    Assertions.assertEquals(expectedChecksum, readChecksum(reader.read(new NoopInputStats()), count));
+    Assertions.assertEquals(
+        expectedChecksum,
+        readChecksum(new BatchToInputRowIterator(reader.readBatches(new NoopInputStats()), INPUT_SCHEMA), count)
     );
   }
 
@@ -772,26 +747,6 @@ public class IcebergArrowInputSourceReaderTest
       }
     }
     return result;
-  }
-
-  private static long timeRead(
-      final IcebergArrowInputSourceReader reader,
-      final boolean batchBacked,
-      final int expectedRowCount,
-      final long expectedChecksum
-  ) throws IOException
-  {
-    final long startNanos = System.nanoTime();
-    final CloseableIterator<InputRow> rows = batchBacked
-                                            ? new BatchToInputRowIterator(
-                                                reader.readBatches(new NoopInputStats()),
-                                                INPUT_SCHEMA
-                                            )
-                                            : reader.read(new NoopInputStats());
-    final long checksum = readChecksum(rows, expectedRowCount);
-    final long elapsedNanos = System.nanoTime() - startNanos;
-    Assertions.assertEquals(expectedChecksum, checksum);
-    return elapsedNanos;
   }
 
   private static long readChecksum(final CloseableIterator<InputRow> rows, final int expectedRowCount)
