@@ -148,7 +148,7 @@ public interface HistoricalStartupCacheLoadStrategy
 
     /**
      * @throws DruidException if {@code period} is null, i.e. {@code druid.segmentCache.startupLoadStrategy.period}
-     *                        is not configured
+     *                        is not configured, or if it is not positive
      */
     @JsonCreator
     public Recent(@JsonProperty("period") @Nullable final Period period)
@@ -167,8 +167,20 @@ public interface HistoricalStartupCacheLoadStrategy
                                 + "startup strategy[recent]."
                             );
       }
+      final DateTime eagerFrom = now.minus(period);
+      // A zero or negative period, such as P-7D, would start the window at or after now.
+      // Ordinary segments would then all load lazily, silently reversing what the operator asked for.
+      if (!eagerFrom.isBefore(now)) {
+        throw DruidException.forPersona(DruidException.Persona.OPERATOR)
+                            .ofCategory(DruidException.Category.INVALID_INPUT)
+                            .build(
+                                "druid.segmentCache.startupLoadStrategy.period[%s] must be positive for Historical "
+                                + "startup strategy[recent].",
+                                period
+                            );
+      }
       this.period = period;
-      this.eagerLoadingInterval = new Interval(now.minus(period), DateTimes.MAX);
+      this.eagerLoadingInterval = new Interval(eagerFrom, DateTimes.MAX);
     }
 
     @JsonProperty

@@ -37,6 +37,7 @@ import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.segment.TestSegmentUtils;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.timeline.DataSegment;
@@ -46,6 +47,8 @@ import org.joda.time.Interval;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Properties;
 
@@ -181,6 +184,36 @@ class HistoricalStartupCacheLoadStrategyTest
     Assertions.assertEquals(
         "druid.segmentCache.startupLoadStrategy.period must be configured for Historical startup "
         + "strategy[recent].",
+        rootCause.getMessage()
+    );
+  }
+
+  /**
+   * A period that is not positive would move the start of the eager window to or past startup, making ordinary
+   * segments lazy instead of eager.
+   * Mixed-sign periods are rejected when they add up to no time at all.
+   */
+  @ParameterizedTest
+  @CsvSource({"P-7D,P-7D", "P0D,PT0S", "P1DT-24H,P1DT-24H"})
+  void testRecentRejectsNonPositivePeriod(final String period, final String normalizedPeriod)
+  {
+    final JsonMappingException e = Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> readConfig(StringUtils.format(
+            """
+            {"startupLoadStrategy": {"type": "recent", "period": "%s"}}
+            """,
+            period
+        ))
+    );
+    final Throwable rootCause = Throwables.getRootCause(e);
+    Assertions.assertInstanceOf(DruidException.class, rootCause);
+    Assertions.assertEquals(
+        StringUtils.format(
+            "druid.segmentCache.startupLoadStrategy.period[%s] must be positive for Historical startup "
+            + "strategy[recent].",
+            normalizedPeriod
+        ),
         rootCause.getMessage()
     );
   }
