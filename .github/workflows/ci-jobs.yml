@@ -158,9 +158,35 @@ jobs:
       key: "strict-compilation"
 
   docker-tests:
+    needs: [changes, compile]
+    if: ${{ needs.changes.outputs.java == 'true' }}
+    uses: ./.github/workflows/worker.yml
+    with:
+      script: .github/scripts/docker-tests build-image && .github/scripts/docker-tests test
+      key: "docker-tests"
+      artifact_prefix: "docker-test-reports"
+      build_output: download
+
+  # JavaScript and Python are analyzed from source, without a build: they run for every change.
+  codeql:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+    with:
+      languages: '["javascript", "python"]'
+
+  codeql-java:
     needs: changes
     if: ${{ needs.changes.outputs.java == 'true' }}
-    uses: ./.github/workflows/docker-tests.yml
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+    with:
+      languages: '["java"]'
 
   packaging-check:
     name: "packaging-check-jdk${{ matrix.jdk }}"

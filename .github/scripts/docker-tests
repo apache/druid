@@ -1,0 +1,60 @@
+#!/bin/bash
+
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Docker tests on top of the build output.
+#
+# Usage: docker-tests build-image
+#          Builds the Druid distribution and its Docker image.
+#        docker-tests test [<maven arg>...]
+#          Runs the Docker tests against the image. When they fail, the Druid service logs
+#          and the Docker container logs are moved to target/ci-debug.
+
+set -e
+set -x
+set -o pipefail
+
+DRUID_IMAGE_NAME="${DRUID_IMAGE_NAME:-apache/druid:docker-tests}"
+
+DRUID_IMAGE_SYS_PROPERTY="druid.testing.docker.image"
+
+case "$1" in
+  build-image)
+    ./mvnw -B package -pl distribution -Pdist,bundle-contrib-exts,skip-static-checks,skip-tests
+
+    {
+      cat distribution/docker/Dockerfile
+      printf '\nENV JAVA_TOOL_OPTIONS="-XX:+UseCompactObjectHeaders"\n'
+    } | DOCKER_BUILDKIT=1 docker build \
+      --build-arg BUILD_FROM_SOURCE=false \
+      -t "$DRUID_IMAGE_NAME" \
+      -f - .
+    ;;
+  test)
+    shift
+    OPTS+=" -nsu"
+    if ! ./mvnw -B -pl embedded-tests $OPTS verify -Pdocker-tests,skip-static-checks -DskipUTs -D$DRUID_IMAGE_SYS_PROPERTY=$DRUID_IMAGE_NAME "-DjfrProfilerArgLine=$JFR_PROFILER_ARG_LINE" "$@"; then
+      mv embedded-tests/druid-container-logs target/ci-debug/
+      mkdir target/ci-debug/docker-logs
+      docker ps -a --format '{{.Names}}' | xargs -r -I{} sh -c 'docker logs {} > target/ci-debug/docker-logs/{}.log 2>&1'
+      exit 1
+    fi
+    ;;
+  *)
+    echo "usage: $0 build-image | test [<maven arg>...]" >&2
+    exit 1
+    ;;
+esac
