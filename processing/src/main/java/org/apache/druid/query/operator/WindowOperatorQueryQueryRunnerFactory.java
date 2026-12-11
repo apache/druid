@@ -31,11 +31,11 @@ import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
 import org.apache.druid.query.rowsandcols.LazilyDecoratedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
-import org.apache.druid.query.rowsandcols.concrete.FrameRowsAndColumns;
 import org.apache.druid.segment.Segment;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
+import java.util.Collections;
 import java.util.List;
 
 public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory<RowsAndColumns, WindowOperatorQuery>
@@ -65,7 +65,11 @@ public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory
             op = new LimitTimeIntervalOperator(op, interval);
           }
 
-          for (OperatorFactory leaf : ((WindowOperatorQuery) queryPlus.getQuery()).getLeafOperators()) {
+          final WindowOperatorQuery query = (WindowOperatorQuery) queryPlus.getQuery();
+          for (OperatorFactory leaf : ScanOperatorFactory.withMaxMaterializedBytes(
+              query.getLeafOperators(),
+              query.context()
+          )) {
             op = leaf.wrap(op);
           }
 
@@ -96,20 +100,15 @@ public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory
                   @Nullable QueryRunner<RowsAndColumns> input
               )
               {
-                return Sequences.map(
-                    input.run(queryPlus, responseContext),
-                    new Function<>()
-                    {
-                      @Nullable
-                      @Override
-                      public RowsAndColumns apply(@Nullable RowsAndColumns input)
-                      {
-                        if (input instanceof LazilyDecoratedRowsAndColumns) {
-                          return input.as(FrameRowsAndColumns.class);
-                        }
-                        return input;
-                      }
-                    }
+                // Rows that are materialized into frames are returned as those frames, which are several if they
+                // don't fit in one.
+                return Sequences.concat(
+                    Sequences.map(
+                        input.run(queryPlus, responseContext),
+                        rac -> rac instanceof LazilyDecoratedRowsAndColumns
+                               ? Sequences.simple(((LazilyDecoratedRowsAndColumns) rac).toFrames())
+                               : Sequences.simple(Collections.singletonList(rac))
+                    )
                 );
 
               }

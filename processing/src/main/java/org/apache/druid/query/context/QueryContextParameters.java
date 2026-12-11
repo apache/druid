@@ -2227,6 +2227,22 @@ public final class QueryContextParameters
           .statement(StatementType.SELECT, StatementType.INSERT, StatementType.REPLACE)
           .build();
 
+  public static final QueryContextParameter<Long> MAX_BYTES_MATERIALIZED_IN_WINDOW =
+      longParameter("maxBytesMaterializedInWindow")
+          .since("40.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .defaultValue(1L << 30)
+          .defaultDescription("`1073741824` (1 GiB)")
+          .constraint(Range.closedRange(1L, Long.MAX_VALUE))
+          .description(
+              """
+              Maximum number of bytes that a window query can materialize for the rows of one scan, such as the rows of a segment that match the scan's filter, with the columns that it reads.
+              The rows are materialized into frames of at most 200 MiB each.
+              If they take more bytes than this limit, the query fails with a resource limit error.
+              Accepts a number of bytes, or a human-readable size such as `512 MiB`.
+              """
+          )
+          .build();
+
   public static final QueryContextParameter<Integer> SEGMENT_LOAD_AHEAD_COUNT =
       integerParameter("segmentLoadAheadCount")
           .since("37.0.0").query(Query.SQL).engine(Engine.MSQ, Engine.DART)

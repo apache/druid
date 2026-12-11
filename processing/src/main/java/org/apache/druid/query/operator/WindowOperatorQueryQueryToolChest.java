@@ -69,7 +69,8 @@ public class WindowOperatorQueryQueryToolChest extends QueryToolChest<RowsAndCol
     return new RowsAndColumnsSerializingQueryRunner(
         (queryPlus, responseContext) -> {
           final WindowOperatorQuery query = (WindowOperatorQuery) queryPlus.getQuery();
-          final List<OperatorFactory> opFactories = query.getOperators();
+          final List<OperatorFactory> opFactories =
+              ScanOperatorFactory.withMaxMaterializedBytes(query.getOperators(), query.context());
           if (opFactories.isEmpty()) {
             return runner.run(queryPlus, responseContext);
           }

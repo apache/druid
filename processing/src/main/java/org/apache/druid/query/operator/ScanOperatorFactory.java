@@ -20,10 +20,13 @@
 package org.apache.druid.query.operator;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.segment.VirtualColumns;
 import org.joda.time.Interval;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -35,6 +38,11 @@ public class ScanOperatorFactory implements OperatorFactory
   private final List<String> projectedColumns;
   private final VirtualColumns virtualColumns;
   private final List<ColumnWithDirection> ordering;
+  /**
+   * The most bytes that the scanned rows may take if they're materialized.
+   * It comes from the query context rather than the plan, so it isn't serialized.
+   */
+  private final long maxMaterializedBytes;
 
   public ScanOperatorFactory(
       @JsonProperty("timeRange") final Interval timeRange,
@@ -51,6 +59,42 @@ public class ScanOperatorFactory implements OperatorFactory
     this.projectedColumns = projectedColumns;
     this.virtualColumns = virtualColumns;
     this.ordering = ordering;
+    this.maxMaterializedBytes = Long.MAX_VALUE;
+  }
+
+  private ScanOperatorFactory(final ScanOperatorFactory factory, final long maxMaterializedBytes)
+  {
+    this.timeRange = factory.timeRange;
+    this.filter = factory.filter;
+    this.offsetLimit = factory.offsetLimit;
+    this.projectedColumns = factory.projectedColumns;
+    this.virtualColumns = factory.virtualColumns;
+    this.ordering = factory.ordering;
+    this.maxMaterializedBytes = maxMaterializedBytes;
+  }
+
+  /**
+   * Returns operator factories that limit the bytes that scans may materialize to the query's
+   * {@link QueryContextParameters#MAX_BYTES_MATERIALIZED_IN_WINDOW}.
+   */
+  public static List<OperatorFactory> withMaxMaterializedBytes(
+      final List<OperatorFactory> factories,
+      final QueryContext context
+  )
+  {
+    final long maxMaterializedBytes = context.getOrDefault(QueryContextParameters.MAX_BYTES_MATERIALIZED_IN_WINDOW);
+    final List<OperatorFactory> limited = new ArrayList<>(factories.size());
+    for (final OperatorFactory factory : factories) {
+      limited.add(
+          factory instanceof ScanOperatorFactory scan ? new ScanOperatorFactory(scan, maxMaterializedBytes) : factory
+      );
+    }
+    return limited;
+  }
+
+  long getMaxMaterializedBytes()
+  {
+    return maxMaterializedBytes;
   }
 
   @JsonProperty
@@ -99,7 +143,8 @@ public class ScanOperatorFactory implements OperatorFactory
         timeRange,
         filter == null ? null : filter.toFilter(),
         ordering,
-        offsetLimit
+        offsetLimit,
+        maxMaterializedBytes
     );
   }
 

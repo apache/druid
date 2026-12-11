@@ -22,14 +22,7 @@ package org.apache.druid.query.rowsandcols;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
-import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
-import org.apache.druid.frame.write.FrameWriter;
-import org.apache.druid.frame.write.FrameWriterFactory;
-import org.apache.druid.frame.write.FrameWriters;
-import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.rowsandcols.column.Column;
-import org.apache.druid.query.rowsandcols.concrete.ColumnBasedFrameRowsAndColumns;
 import org.apache.druid.segment.CloseableShapeshifter;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.Cursor;
@@ -52,7 +45,7 @@ public class CursorFactoryRowsAndColumns implements CloseableShapeshifter, RowsA
 
   public CursorFactoryRowsAndColumns(CursorFactory cursorFactory)
   {
-    // All rows are written into a single frame of 200 MiB. Materialization fails if they don't fit.
+    // The rows are written into frames of at most 200 MiB each.
     this(cursorFactory, 200 << 20);
   }
 
@@ -109,25 +102,17 @@ public class CursorFactoryRowsAndColumns implements CloseableShapeshifter, RowsA
 
       final ColumnSelectorFactory columnSelectorFactory = cursor.getColumnSelectorFactory();
 
-      final FrameWriterFactory frameWriterFactory = FrameWriters.makeColumnBasedFrameWriterFactory(
-          new HeapMemoryAllocatorFactory(allocatorCapacity),
-          rowSignature,
-          Collections.emptyList()
-      );
-
-      try (final FrameWriter writer = frameWriterFactory.newFrameWriter(columnSelectorFactory)) {
+      try (final MultipleFrameWriter writer = new MultipleFrameWriter(columnSelectorFactory,
+                                                                      rowSignature,
+                                                                      Collections.emptyList(),
+                                                                      allocatorCapacity,
+                                                                      Long.MAX_VALUE)) {
         while (!cursor.isDoneOrInterrupted()) {
-          if (!writer.addSelection()) {
-            throw ResourceLimitExceededException.withMessage(
-                "RowsAndColumns materialization exceeded the configured frame capacity of [%,d] bytes",
-                allocatorCapacity
-            );
-          }
+          writer.addSelection();
           cursor.advance();
         }
 
-        final byte[] bytes = writer.toByteArray();
-        return new ColumnBasedFrameRowsAndColumns(Frame.wrap(bytes), rowSignature);
+        return writer.toRowsAndColumns();
       }
     }
   }

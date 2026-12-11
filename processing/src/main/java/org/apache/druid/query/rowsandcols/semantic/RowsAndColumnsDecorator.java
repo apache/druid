@@ -66,6 +66,14 @@ public interface RowsAndColumnsDecorator
 
   void setOrdering(List<ColumnWithDirection> ordering);
 
+  /**
+   * Sets the most bytes that the decorated rows may take if they're materialized, such as into frames.
+   * Implementations that don't materialize the rows, or that bound their memory otherwise, may ignore it.
+   */
+  default void setMaxMaterializedBytes(long maxMaterializedBytes)
+  {
+  }
+
   RowsAndColumns restrictColumns(List<String> columns);
 
   RowsAndColumns toRowsAndColumns();
