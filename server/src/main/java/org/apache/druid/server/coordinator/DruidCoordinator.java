@@ -169,7 +169,11 @@ public class DruidCoordinator
    */
   private volatile Set<DataSegment> broadcastSegments = null;
 
-  private final UpdateQueryableSegmentIds updateQueryableSegmentIds = new UpdateQueryableSegmentIds();
+  /**
+   * IDs of the used segments that overshadow a segment which is still being served,
+   * determined in the latest coordinator run of the {@link UpdateQueryableSegmentIds} duty.
+   */
+  private volatile Set<SegmentId> segmentIdsOvershadowingServedSegments = Set.of();
 
   private static final String HISTORICAL_MANAGEMENT_DUTIES_DUTY_GROUP = "HistoricalManagementDuties";
   private static final String METADATA_STORE_MANAGEMENT_DUTIES_DUTY_GROUP = "MetadataStoreManagementDuties";
@@ -443,7 +447,7 @@ public class DruidCoordinator
       return Collections.emptyMap();
     } else {
       final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
-          ? updateQueryableSegmentIds.getSegmentIdsOvershadowingServedSegments()
+          ? segmentIdsOvershadowingServedSegments
           : Set.of();
       return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
           dataSegments,
@@ -587,7 +591,7 @@ public class DruidCoordinator
         new CollectSegmentStats(),
         new UnloadUnusedSegments(loadQueueManager),
         new MarkOvershadowedSegmentsAsUnused(deleteSegments),
-        updateQueryableSegmentIds,
+        new UpdateQueryableSegmentIds(segmentIds -> segmentIdsOvershadowingServedSegments = segmentIds),
         new MarkEternityTombstonesAsUnused(deleteSegments),
         new BalanceSegments(config.getCoordinatorPeriod()),
         new CloneHistoricals(loadQueueManager, cloneStatusManager),

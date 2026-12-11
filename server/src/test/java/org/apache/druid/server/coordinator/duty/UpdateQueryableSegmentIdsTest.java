@@ -39,6 +39,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 public class UpdateQueryableSegmentIdsTest
@@ -52,15 +53,15 @@ public class UpdateQueryableSegmentIdsTest
   {
     final DataSegment v1 = createSegment(WIKI, "2024-01-01/P1D", "v1", 0);
     final DataSegment v2 = createSegment(WIKI, "2024-01-01/P1D", "v2", 0);
-    final UpdateQueryableSegmentIds duty = new UpdateQueryableSegmentIds();
-    Assertions.assertEquals(Set.of(), duty.getSegmentIdsOvershadowingServedSegments());
+    final AtomicReference<Set<SegmentId>> result = new AtomicReference<>();
+    final UpdateQueryableSegmentIds duty = new UpdateQueryableSegmentIds(result::set);
 
     duty.run(createParams(Set.of(v1, v2), Set.of(v1)));
-    Assertions.assertEquals(Set.of(v2.getId()), duty.getSegmentIdsOvershadowingServedSegments());
+    Assertions.assertEquals(Set.of(v2.getId()), result.get());
 
     // v1 is no longer served
     duty.run(createParams(Set.of(v1, v2), Set.of()));
-    Assertions.assertEquals(Set.of(), duty.getSegmentIdsOvershadowingServedSegments());
+    Assertions.assertEquals(Set.of(), result.get());
   }
 
   @Test
@@ -161,9 +162,9 @@ public class UpdateQueryableSegmentIdsTest
       Set<DataSegment> overshadowedButServedSegments
   )
   {
-    final UpdateQueryableSegmentIds duty = new UpdateQueryableSegmentIds();
-    duty.run(createParams(usedSegments, overshadowedButServedSegments));
-    return duty.getSegmentIdsOvershadowingServedSegments();
+    final AtomicReference<Set<SegmentId>> result = new AtomicReference<>();
+    new UpdateQueryableSegmentIds(result::set).run(createParams(usedSegments, overshadowedButServedSegments));
+    return result.get();
   }
 
   private static DruidCoordinatorRuntimeParams createParams(

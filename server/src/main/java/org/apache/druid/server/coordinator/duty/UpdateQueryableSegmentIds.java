@@ -32,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -43,25 +44,20 @@ import java.util.stream.Collectors;
  */
 public class UpdateQueryableSegmentIds implements CoordinatorDuty
 {
-  /**
-   * IDs of the used segments that overshadow a segment which is still being served,
-   * determined in the latest coordinator run.
-   */
-  private volatile Set<SegmentId> segmentIdsOvershadowingServedSegments = Set.of();
+  private final Consumer<Set<SegmentId>> segmentIdsOvershadowingServedSegmentsHandler;
+
+  public UpdateQueryableSegmentIds(Consumer<Set<SegmentId>> segmentIdsOvershadowingServedSegmentsHandler)
+  {
+    this.segmentIdsOvershadowingServedSegmentsHandler = segmentIdsOvershadowingServedSegmentsHandler;
+  }
 
   @Override
   public DruidCoordinatorRuntimeParams run(DruidCoordinatorRuntimeParams params)
   {
-    segmentIdsOvershadowingServedSegments = findIdsOfSegmentsOvershadowing(
-        params.getDataSourcesSnapshot(),
-        params.getOvershadowedButServedSegments()
+    segmentIdsOvershadowingServedSegmentsHandler.accept(
+        findIdsOfSegmentsOvershadowing(params.getDataSourcesSnapshot(), params.getOvershadowedButServedSegments())
     );
     return params;
-  }
-
-  public Set<SegmentId> getSegmentIdsOvershadowingServedSegments()
-  {
-    return segmentIdsOvershadowingServedSegments;
   }
 
   /**

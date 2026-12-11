@@ -71,7 +71,7 @@ public class UpdateQueryableSegmentIdsBenchmark
   private int numDays;
 
   /** Segments in each interval, for v1 and v2. */
-  @Param({"1", "10"})
+  @Param({"1", "10", "100"})
   private int partitionsPerInterval;
 
   /** Most recent days that compaction replaced with v2 segments. 365 is a replace of the full datasource. */
@@ -84,6 +84,7 @@ public class UpdateQueryableSegmentIdsBenchmark
 
   private UpdateQueryableSegmentIds duty;
   private DruidCoordinatorRuntimeParams params;
+  private Set<SegmentId> result;
 
   @Setup(Level.Trial)
   public void setup()
@@ -118,7 +119,7 @@ public class UpdateQueryableSegmentIdsBenchmark
         .withDataSourcesSnapshot(DataSourcesSnapshot.fromUsedSegments(usedSegments))
         .withOvershadowedButServedSegments(overshadowedButServedSegments)
         .build();
-    duty = new UpdateQueryableSegmentIds();
+    duty = new UpdateQueryableSegmentIds(segmentIds -> result = segmentIds);
 
     // Make sure that the benchmark measures the intended work
     final int numFound = run().size();
@@ -131,7 +132,7 @@ public class UpdateQueryableSegmentIdsBenchmark
   public Set<SegmentId> run()
   {
     duty.run(params);
-    return duty.getSegmentIdsOvershadowingServedSegments();
+    return result;
   }
 
   private static DataSegment createSegment(Interval interval, String version, int partitionNum)
