@@ -1246,6 +1246,24 @@ public class SqlSegmentsMetadataQuery
   }
 
   /**
+   * Returns the number of unused segments of each datasource. Datasources
+   * without any unused segment are not included in the result.
+   */
+  public Map<String, Long> retrieveUnusedSegmentCountPerDatasource()
+  {
+    final String sql = StringUtils.format(
+        "SELECT dataSource, COUNT(*) AS unusedCount FROM %s WHERE used = false GROUP BY dataSource",
+        dbTables.getSegmentsTable()
+    );
+
+    return handle.createQuery(sql)
+                 .map((index, r, ctx) -> Pair.of(r.getString("dataSource"), r.getLong("unusedCount")))
+                 .list()
+                 .stream()
+                 .collect(Collectors.toMap(pair -> pair.lhs, pair -> pair.rhs));
+  }
+
+  /**
    * Retrieves unused segments that exactly match the given interval.
    *
    * @param interval       Returned segments must exactly match this interval.
