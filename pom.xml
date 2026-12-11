@@ -467,7 +467,7 @@
             </dependency>
 
             <!-- transitive dependency of kafka-clients and kubernetes client
-            this should get resolved with the update of above depdendencies -->
+            this should get resolved with the update of above dependencies -->
             <dependency>
                 <groupId>org.bitbucket.b_c</groupId>
                 <artifactId>jose4j</artifactId>
@@ -475,7 +475,7 @@
             </dependency>
             <!-- transitive dependency of kafka-clientorg.apache.calcite:calcite-testkit
             and kafka-protobuf-provider
-            this should get resolved with the update of above depdendencies -->
+            this should get resolved with the update of above dependencies -->
             <dependency>
                 <groupId>org.jetbrains.kotlin</groupId>
                 <artifactId>kotlin-stdlib</artifactId>

@@ -70,6 +70,7 @@ jobs:
         distribution: 'zulu'
         java-version: '25'
         cache: 'maven'
+        cache-read-only: true
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
