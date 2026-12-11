@@ -125,7 +125,6 @@ public class DirectStatement extends AbstractStatement implements Cancelable
       return reporter;
     }
 
-    @Override
     public Set<ResourceAction> resources()
     {
       return DirectStatement.this.resources();

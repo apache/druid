@@ -329,32 +329,34 @@ public class SqlResource
     }
   }
 
+  /**
+   * Whether the requester may cancel all of {@code cancelables}: it must have submitted every one of them, or have
+   * WRITE access to the STATE resource.
+   */
   private boolean canCancelAll(final HttpServletRequest req, final List<Cancelable> cancelables)
   {
     if (req.getAttribute(AuthConfig.DRUID_ALLOW_UNSECURED_PATH) != null) {
       return true;
     }
     final AuthenticationResult requester = AuthorizationUtils.authenticationResultFromRequest(req);
-    final boolean allowed = cancelables.stream().allMatch(lifecycle -> canCancel(requester, lifecycle));
+    final boolean allowed =
+        cancelables.stream().allMatch(cancelable -> isOwner(requester, cancelable.owner()))
+        || AuthorizationUtils.authorizeAllResourceActions(
+            requester,
+            Collections.singletonList(new ResourceAction(Resource.STATE_RESOURCE, Action.WRITE)),
+            authorizerMapper
+        ).allowAccessWithNoRestriction();
     req.setAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED, allowed);
     return allowed;
   }
 
-  /**
-   * The owner of {@code cancelable} may cancel it. Anyone else needs unrestricted access to its resources.
-   */
-  private boolean canCancel(final AuthenticationResult requester, final Cancelable cancelable)
+  private static boolean isOwner(final AuthenticationResult requester, @Nullable final AuthenticationResult owner)
   {
-    final AuthenticationResult owner = cancelable.owner();
-    if (owner != null
-        && requester.getIdentity() != null
-        && requester.getAuthenticatedBy() != null
-        && Objects.equals(requester.getIdentity(), owner.getIdentity())
-        && Objects.equals(requester.getAuthenticatedBy(), owner.getAuthenticatedBy())) {
-      return true;
-    }
-    return AuthorizationUtils.authorizeAllResourceActions(requester, cancelable.resources(), authorizerMapper)
-                             .allowAccessWithNoRestriction();
+    return owner != null
+           && requester.getIdentity() != null
+           && requester.getAuthenticatedBy() != null
+           && Objects.equals(requester.getIdentity(), owner.getIdentity())
+           && Objects.equals(requester.getAuthenticatedBy(), owner.getAuthenticatedBy());
   }
 
   /**
