@@ -22,35 +22,6 @@ permissions:
   contents: read
 
 jobs:
-  changes:
-    runs-on: ubuntu-slim
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      java: ${{ steps.filter.outputs.java }}
-    steps:
-      # Pull requests are read through the API; only push events need the repository.
-      - uses: actions/checkout@v7
-        if: ${{ github.event_name == 'push' }}
-      - id: filter
-        # Third-party actions must be pinned to a SHA on the ASF allowlist
-        # https://github.com/apache/infrastructure-actions/blob/main/approved_patterns.yml
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        with:
-          base: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          predicate-quantifier: every
-          filters: |
-            java:
-              - '**'
-              - '!**/*.md'
-              - '!dev/**'
-              - '!distribution/bin/**'
-              - '!docs/**'
-              - '!examples/**/jupyter-notebooks/**'
-              - '!web-console/**'
-              - '!website/**'
-
   compile:
     uses: ./.github/workflows/worker.yml
     with:
@@ -63,8 +34,8 @@ jobs:
   unit-tests:
     # A matrix job's name must use the matrix, or GitHub appends every matrix value to it.
     name: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
-    needs: [changes, compile]
-    if: ${{ needs.changes.outputs.java == 'true' }}
+    needs: compile
+    if: ${{ fromJSON(needs.compile.outputs.exports).affected_reactor != 'none' }}
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +43,7 @@ jobs:
         pattern: [ "C*", "S*", "K*,U*,Z*,Y*,X*", "N*,Q*", "I*,L*,J*", "M*,A*,V*,W*", "E*,G*,F*", "R*,B*,P*", "H*,D*,T*,O*" ]
     uses: ./.github/workflows/worker.yml
     with:
-      script: .github/scripts/run_unit-tests -Dtest=!QTest,'${{ matrix.pattern }}' -Dmaven.test.failure.ignore=true
+      script: .github/scripts/run_unit-tests ${{ fromJSON(needs.compile.outputs.exports).affected_reactor }} -Dtest=!QTest,'${{ matrix.pattern }}' -Dmaven.test.failure.ignore=true
       artifact_prefix: "unit-test-reports-jdk${{ matrix.jdk }}"
       build_output: download
       jdk: ${{ matrix.jdk }}
@@ -90,8 +61,8 @@ jobs:
 
   quidem-tests:
     name: ${{ matrix.name }}
-    needs: [changes, compile]
-    if: ${{ needs.changes.outputs.java == 'true' }}
+    needs: compile
+    if: ${{ fromJSON(needs.compile.outputs.exports).affected_reactor != 'none' }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +77,7 @@ jobs:
             args: "-Dtest=QTest -Dquidem.split=3/4"
     uses: ./.github/workflows/worker.yml
     with:
-      script: .github/scripts/run_unit-tests ${{ matrix.args }} -Dmaven.test.failure.ignore=true
+      script: .github/scripts/run_unit-tests ${{ fromJSON(needs.compile.outputs.exports).affected_reactor }} ${{ matrix.args }} -Dmaven.test.failure.ignore=true
       key: ${{ matrix.name }}
       artifact_prefix: "unit-test-reports-jdk25"
       build_output: download
@@ -141,8 +112,8 @@ jobs:
           skip_annotations: true
 
   static-checks-maven:
-    needs: [changes, compile]
-    if: ${{ needs.changes.outputs.java == 'true' }}
+    needs: compile
+    if: ${{ fromJSON(needs.compile.outputs.exports).affected_reactor != 'none' }}
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/static-checks-maven.sh
@@ -150,16 +121,16 @@ jobs:
       build_output: download
 
   strict-compilation:
-    needs: changes
-    if: ${{ needs.changes.outputs.java == 'true' }}
+    needs: compile
+    if: ${{ fromJSON(needs.compile.outputs.exports).affected_reactor != 'none' }}
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/strict-compilation.sh
       key: "strict-compilation"
 
   docker-tests:
-    needs: [changes, compile]
-    if: ${{ needs.changes.outputs.java == 'true' }}
+    needs: compile
+    if: ${{ fromJSON(needs.compile.outputs.exports).affected_reactor != 'none' }}
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/docker-tests build-image && .github/scripts/docker-tests test
@@ -178,8 +149,8 @@ jobs:
       languages: '["javascript", "python"]'
 
   codeql-java:
-    needs: changes
-    if: ${{ needs.changes.outputs.java == 'true' }}
+    needs: compile
+    if: ${{ fromJSON(needs.compile.outputs.exports).affected_reactor != 'none' }}
     permissions:
       actions: read
       contents: read

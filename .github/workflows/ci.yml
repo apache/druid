@@ -43,7 +43,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      pull-requests: read
       security-events: write
     uses: ./.github/workflows/ci-jobs.yml
 

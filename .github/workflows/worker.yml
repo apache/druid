@@ -52,6 +52,10 @@ on:
         type: number
         default: 60
         description: "Timeout in minutes for the script step"
+    outputs:
+      exports:
+        description: "What the script wrote to $GITHUB_OUTPUT, as a JSON object"
+        value: ${{ jobs.execute.outputs.exports }}
 
 env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
@@ -72,6 +76,8 @@ jobs:
   execute:
     name: "${{ inputs.key }}"
     runs-on: ubuntu-24.04
+    outputs:
+      exports: ${{ toJSON(steps.script.outputs) }}
     steps:
       - name: 📥 checkout
         uses: actions/checkout@v7
@@ -122,8 +128,14 @@ jobs:
           ./.github/scripts/collect_jvm_diagnostics &
 
       - name: '⚡ ${{ inputs.script }}'
+        id: script
         run: ${{ inputs.script }}
         timeout-minutes: ${{ inputs.timeout_minutes }}
+
+      - name: 📤 exports
+        env:
+          EXPORTS: ${{ toJSON(steps.script.outputs) }}
+        run: if [ "$(jq length <<< "$EXPORTS")" -gt 0 ]; then jq . <<< "$EXPORTS"; fi
 
       - name: 🏗️ build output → children
         if: ${{ inputs.build_output == 'upload' }}

@@ -18,6 +18,10 @@
 set -e
 set -x
 
+# The test jobs read it from the exports of this job.
+AFFECTED_REACTOR=$(.github/scripts/affected_reactor)
+echo "affected_reactor=$AFFECTED_REACTOR" >> "$GITHUB_OUTPUT"
+
 OPTS+=" -P skip-static-checks -Dweb.console.skip=true -Dtest=StringUtilsTest -Dsurefire.failIfNoSpecifiedTests=false"
 
 # Recording checksums makes Maven read every jar it resolves, so that prune_manifest keeps the jars that are resolved but never opened.
