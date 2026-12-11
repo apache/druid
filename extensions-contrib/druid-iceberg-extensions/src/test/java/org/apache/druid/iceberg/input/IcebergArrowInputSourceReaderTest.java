@@ -37,6 +37,7 @@ import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
+import org.apache.druid.query.rowsandcols.column.Column;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
@@ -254,9 +255,12 @@ public class IcebergArrowInputSourceReaderTest
           batches.next(),
           new IcebergArrowRowsAndColumns.Layout(SCHEMA)
       );
-      Assertions.assertNotNull(rowsAndColumns.findColumn("name"));
+      final Column nameColumn = rowsAndColumns.findColumn("name");
+      Assertions.assertNotNull(nameColumn);
       Assertions.assertNull(rowsAndColumns.findColumn("value"));
       Assertions.assertNull(rowsAndColumns.findColumn("missing"));
+      Assertions.assertThrows(UnsupportedOperationException.class, () -> nameColumn.toAccessor().getType());
+      Assertions.assertThrows(UnsupportedOperationException.class, () -> nameColumn.toAccessor().compareRows(0, 0));
     }
   }
 

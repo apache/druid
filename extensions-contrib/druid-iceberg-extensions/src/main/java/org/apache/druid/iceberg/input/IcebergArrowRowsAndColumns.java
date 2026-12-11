@@ -32,8 +32,6 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 
 import javax.annotation.Nullable;
-import java.math.BigDecimal;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -106,7 +104,6 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
   {
     private final ColumnVector vector;
     private final Type icebergType;
-    private final ColumnType columnType;
     private final int numRows;
 
     IcebergArrowColumnAccessor(
@@ -117,14 +114,13 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
     {
       this.vector = vector;
       this.icebergType = icebergType;
-      this.columnType = toColumnType(icebergType);
       this.numRows = numRows;
     }
 
     @Override
     public ColumnType getType()
     {
-      return columnType;
+      throw new UnsupportedOperationException("Iceberg Arrow batch columns only support reading values by row");
     }
 
     @Override
@@ -174,50 +170,10 @@ final class IcebergArrowRowsAndColumns implements RowsAndColumns
       return value instanceof Number ? ((Number) value).intValue() : 0;
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     @Override
     public int compareRows(final int lhsRowNum, final int rhsRowNum)
     {
-      final Object lhs = getObject(lhsRowNum);
-      final Object rhs = getObject(rhsRowNum);
-      if (lhs == null) {
-        return rhs == null ? 0 : -1;
-      }
-      if (rhs == null) {
-        return 1;
-      }
-      if (lhs instanceof byte[] && rhs instanceof byte[]) {
-        return Arrays.compareUnsigned((byte[]) lhs, (byte[]) rhs);
-      }
-      if (lhs instanceof Number && rhs instanceof Number) {
-        return new BigDecimal(lhs.toString()).compareTo(new BigDecimal(rhs.toString()));
-      }
-      return ((Comparable) lhs).compareTo(rhs);
-    }
-
-    private static ColumnType toColumnType(final Type type)
-    {
-      switch (type.typeId()) {
-        case INTEGER:
-        case LONG:
-        case DATE:
-        case TIME:
-        case TIMESTAMP:
-        case TIMESTAMP_NANO:
-          return ColumnType.LONG;
-        case FLOAT:
-        case DOUBLE:
-        case DECIMAL:
-          return ColumnType.DOUBLE;
-        case BOOLEAN:
-        case STRING:
-        case BINARY:
-        case FIXED:
-        case UUID:
-          return ColumnType.STRING;
-        default:
-          return ColumnType.NESTED_DATA;
-      }
+      throw new UnsupportedOperationException("Iceberg Arrow batch columns only support reading values by row");
     }
   }
 }
