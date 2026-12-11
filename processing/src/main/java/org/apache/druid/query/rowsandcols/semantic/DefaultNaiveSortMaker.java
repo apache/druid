@@ -61,9 +61,9 @@ public class DefaultNaiveSortMaker implements NaiveSortMaker
     int index = 0;
     final int[] direction = new int[ordering.size()];
     final ColumnAccessor[] accessors = new ColumnAccessor[ordering.size()];
-    for (ColumnWithDirection orderByColumnSpec : ordering) {
+    for (final ColumnWithDirection orderByColumnSpec : ordering) {
       final Column col = rac.findColumn(orderByColumnSpec.getColumn());
-      // Null columns are all the same value: null.  Therefore, it is already sorted, so just ignore
+      // A column that doesn't exist is null in every row, so it doesn't change the order.
       if (col != null) {
         accessors[index] = col.toAccessor();
         direction[index] = orderByColumnSpec.getDirection().getDirectionInt();

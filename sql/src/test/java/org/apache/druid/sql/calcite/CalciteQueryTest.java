@@ -17040,7 +17040,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
   /**
    * With a limit that's a small part of the rows, the rows up to the end of the limit are kept in a heap.
-   * It doesn't sort every row.
+   * The query doesn't sort every row.
    */
   @Test
   public void testScanAndSortWithSmallLimit()
