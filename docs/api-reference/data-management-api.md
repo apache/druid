@@ -323,7 +323,9 @@ within the specified interval that match the optional list of versions; partiall
 `POST` `/druid/indexer/v1/datasources/{datasource}/markUsed`
 
 The deprecated Coordinator endpoint `POST /druid/coordinator/v1/datasources/{datasource}/markUsed` has been removed.
-Use this Overlord endpoint with the same request body.
+Use this Overlord endpoint with the same request body. Clients that previously sent requests directly to the Coordinator
+must change both the host and path. Send the request to the Overlord or to a Router with
+`druid.router.managementProxy.enabled=true`.
 
 #### Request body
 

@@ -286,7 +286,11 @@ public class OverlordDataSourcesResourceTest
   @Test
   public void testMarkNonOvershadowedSegmentsAsUsed_byIntervalWithEmptyVersions()
   {
-    dataSourcesResource.markAllSegmentsAsUnused(TestDataSource.WIKI, createHttpServletRequest());
+    final Response markUnusedResponse = dataSourcesResource.markAllSegmentsAsUnused(
+        TestDataSource.WIKI,
+        createHttpServletRequest()
+    );
+    verifyNumSegmentsUpdated(10, markUnusedResponse);
 
     final Response response = dataSourcesResource.markNonOvershadowedSegmentsAsUsed(
         TestDataSource.WIKI,
