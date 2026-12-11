@@ -48,7 +48,8 @@ public class AutoCompactionUpgradeTest extends EmbeddedClusterTestBase
 {
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator()
-      .addProperty("druid.manager.segments.useIncrementalCache", "always");
+      .addProperty("druid.manager.segments.useIncrementalCache", "always")
+      .addProperty("druid.coordinator.kill.compaction.on", "false");
 
   protected CompactionResourceTestClient compactionResource;
 

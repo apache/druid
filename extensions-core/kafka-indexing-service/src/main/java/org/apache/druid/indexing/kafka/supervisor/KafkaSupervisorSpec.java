@@ -111,7 +111,7 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   public String getSource()
   {
-    return getIoConfig() != null ? getIoConfig().getStream() : null;
+    return getSpec().getIOConfig() != null ? getSpec().getIOConfig().getStream() : null;
   }
 
   @Override
@@ -129,19 +129,21 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KafkaSupervisorTuningConfig getTuningConfig()
   {
-    return (KafkaSupervisorTuningConfig) super.getTuningConfig();
+    return getSpec().getTuningConfig();
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KafkaSupervisorIOConfig getIoConfig()
   {
-    return (KafkaSupervisorIOConfig) super.getIoConfig();
+    return getSpec().getIOConfig();
   }
 
   @Override
@@ -157,9 +159,9 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
     return new KafkaSupervisorSpec(
         getId(),
         getSpec(),
-        getDataSchema(),
-        getTuningConfig(),
-        getIoConfig(),
+        getSpec().getDataSchema(),
+        getSpec().getTuningConfig(),
+        getSpec().getIOConfig(),
         getContext(),
         suspend,
         taskStorage,
@@ -262,9 +264,9 @@ public class KafkaSupervisorSpec extends SeekableStreamSupervisorSpec
   public String toString()
   {
     return "KafkaSupervisorSpec{" +
-           "dataSchema=" + getDataSchema() +
-           ", tuningConfig=" + getTuningConfig() +
-           ", ioConfig=" + getIoConfig() +
+           "dataSchema=" + getSpec().getDataSchema() +
+           ", tuningConfig=" + getSpec().getTuningConfig() +
+           ", ioConfig=" + getSpec().getIOConfig() +
            ", context=" + getContext() +
            ", suspend=" + isSuspended() +
            '}';

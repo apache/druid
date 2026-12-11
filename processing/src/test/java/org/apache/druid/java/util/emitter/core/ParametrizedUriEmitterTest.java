@@ -205,18 +205,19 @@ public class ParametrizedUriEmitterTest
 
     httpClient.setGoHandler(GoHandlers.failingHandler());
 
-    try {
-      emitter.emit(event);
-      emitter.flush();
-    }
-    catch (IllegalArgumentException e) {
-      Assertions.assertEquals(
-          e.getMessage(),
-          StringUtils.format(
-              "ParametrizedUriExtractor with pattern http://example.com/{keyNotSetInEvents} requires keyNotSetInEvents to be set in event, but found %s",
-              event.toMap()
-          )
-      );
-    }
+    IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> {
+          emitter.emit(event);
+          emitter.flush();
+        }
+    );
+    Assertions.assertEquals(
+        StringUtils.format(
+            "ParametrizedUriExtractor with pattern http://example.com/{keyNotSetInEvents} requires keyNotSetInEvents to be set in event, but found %s",
+            event.toMap()
+        ),
+        e.getMessage()
+    );
   }
 }

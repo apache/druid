@@ -2317,7 +2317,7 @@ name: AsyncHttpClient asynchttpclient
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.0.14
+version: 3.0.15
 libraries:
   - org.asynchttpclient: async-http-client
 
@@ -2576,11 +2576,21 @@ license_file_path: licenses/bin/oshi.MIT
 
 ---
 
+name: Hibernate Accessor
+license_category: binary
+module: java-core
+license_name: Apache License version 2.0
+version: 0.1.0
+libraries:
+  - org.hibernate.accessor: hibernate-accessor
+
+---
+
 name: Hibernate Validator
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 9.1.5.Final
+version: 9.2.0.Final
 libraries:
   - org.hibernate.validator: hibernate-validator
 
@@ -3592,7 +3602,7 @@ name: JCodings
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 1.0.65
+version: 1.0.67
 copyright: JRuby Team
 license_file_path: licenses/bin/jcodings.MIT
 libraries:
@@ -3604,7 +3614,7 @@ name: Joni
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 2.2.10
+version: 2.2.12
 copyright: JRuby Team
 license_file_path: licenses/bin/joni.MIT
 libraries:
@@ -3767,7 +3777,7 @@ name: PostgreSQL JDBC Driver
 license_category: binary
 module: extensions/druid-lookups-cached-single
 license_name: BSD-2-Clause License
-version: 42.7.14
+version: 42.7.15
 copyright: PostgreSQL Global Development Group
 license_file_path: licenses/bin/postgresql.BSD2
 libraries:
@@ -3779,7 +3789,7 @@ name: PostgreSQL JDBC Driver
 license_category: binary
 module: extensions/druid-lookups-cached-global
 license_name: BSD-2-Clause License
-version: 42.7.14
+version: 42.7.15
 copyright: PostgreSQL Global Development Group
 license_file_path: licenses/bin/postgresql.BSD2
 libraries:
@@ -3791,7 +3801,7 @@ name: PostgreSQL JDBC Driver
 license_category: binary
 module: extensions/postgresql-metadata-storage
 license_name: BSD-2-Clause License
-version: 42.7.14
+version: 42.7.15
 copyright: PostgreSQL Global Development Group
 license_file_path: licenses/bin/postgresql.BSD2
 libraries:
@@ -5444,7 +5454,7 @@ name: RE2/J
 license_category: binary
 module: java-core
 license_name: The Go license
-version: 1.8
+version: 1.9
 license_file_path: licenses/bin/re2j.GO
 libraries:
   - com.google.re2j: re2j
@@ -5491,7 +5501,7 @@ name: GraalVM
 license_category: binary
 license_name: Universal Permissive License, Version 1.0
 license_file_path: licenses/bin/graal.UPL
-version: 25.4.4.1.1
+version: 25.6.5.1
 module: java-core
 libraries:
   - org.graalvm.js: js
@@ -5513,7 +5523,7 @@ libraries:
 name: GraalVM Shadowed ICU4J
 license_category: binary
 license_name: Unicode/ICU License
-version: 25.4.4.1.1
+version: 25.6.5.1
 copyright: Unicode, Inc.
 license_file_path: licenses/bin/icu4j.ICU
 module: java-core

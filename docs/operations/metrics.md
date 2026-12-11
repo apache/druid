@@ -74,7 +74,7 @@ Native queries always have a `queryId`, since Druid generates one if it is not s
 |`query/segments/count`|This metric is not enabled by default. Number of segments that will be touched by the query. The Broker makes a plan to distribute the query to realtime tasks and historicals based on a snapshot of segment distribution state. If there are some segments moved after this snapshot is created, certain historicals and realtime tasks can report those segments as missing to the Broker. The Broker will resend the query to the new servers that serve those segments after move. In this case, those segments can be counted more than once in this metric. For Dart queries, the number of segments read by all stages.|<p>Dart: `engine` is `msq-dart`. `type` is the native query's type, or `msq` if planning used no native query.</p>|Varies|
 |`query/priority`|Assigned lane and priority, only if Laning strategy is enabled. Refer to [Laning strategies](../configuration/index.md#laning-strategies)|`lane`, `dataSource`, `type`|0|
 |`sqlQuery/time`|Milliseconds taken to complete a SQL query.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`, `statusCode`|< 1s|
-|`sqlQuery/planningTimeMs`|Milliseconds taken to plan a SQL to native query.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
+|`sqlQuery/planningTimeMs`|Milliseconds taken to plan a SQL to native query. For a query that fails while planning, including one aborted by `maxPlanningTimeMs`, this is the time spent planning before the failure.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
 |`sqlQuery/bytes`|Number of bytes returned in the SQL query response.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
 |`serverview/init/time`|Time taken to initialize the broker server view. Useful to detect if brokers are taking too long to start.||Depends on the number of segments.|
 |`metadatacache/init/time`|Time taken to initialize the broker segment metadata cache. Useful to detect if brokers are taking too long to start||Depends on the number of segments.|
@@ -226,7 +226,7 @@ If SQL is enabled, the Broker will emit the following metrics for SQL.
 |Metric|Description|Dimensions|Normal value|
 |------|-----------|----------|------------|
 |`sqlQuery/time`|Milliseconds taken to complete a SQL.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`, `statusCode`|< 1s|
-|`sqlQuery/planningTimeMs`|Milliseconds taken to plan a SQL to native query.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
+|`sqlQuery/planningTimeMs`|Milliseconds taken to plan a SQL to native query. For a query that fails while planning, including one aborted by `maxPlanningTimeMs`, this is the time spent planning before the failure.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
 |`sqlQuery/bytes`|number of bytes returned in SQL response.|`id`, `queryId`, `nativeQueryIds`, `dataSource`, `remoteAddress`, `success`, `engine`| |
 
 ## Ingestion metrics
@@ -321,6 +321,8 @@ batch ingestion emit the following metrics. These metrics are deltas for each em
 |`ingest/merge/cpu`|CPU time in Nanoseconds spent on merging intermediate segments.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Depends on the configuration. Generally a few minutes at most.|
 |`ingest/handoff/count`|Number of handoffs that happened.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Varies. Generally greater than 0 once every segment granular period if cluster operating normally.|
 |`ingest/sink/count`|Number of sinks not handed off.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|1~3|
+|`ingest/persists/unreleasedBytes`|Estimated heap bytes of in-memory indexes that have already been persisted but are not yet freed, because queries that started before the persist are still reading them. These bytes are not counted towards `maxBytesInMemory`.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|0|
+|`ingest/persists/releaseBackPressure`|Milliseconds that reading was held back, because queries still hold persisted in-memory indexes that exceed the limit.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|0|
 |`ingest/events/messageGap`|Time gap in milliseconds between the latest ingested event timestamp and the current system timestamp of metrics emission. If the value is increasing but lag is low, Druid may not be receiving new data. This metric is reset as new tasks spawn up.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Greater than 0, depends on the time carried in event.|
 |`ingest/events/maxMessageGap`|Maximum seen time gap in milliseconds between each ingested event timestamp and the current system timestamp of metrics emission. This metric is reset every emission period.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Greater than 0, depends on the time carried in event.|
 |`ingest/events/minMessageGap`|Minimum seen time gap in milliseconds between each ingested event timestamp and the current system timestamp of metrics emission. This metric is reset every emission period.|`dataSource`, `taskId`, `taskType`, `groupId`, `tags`|Greater than 0, depends on the time carried in event.|
@@ -422,9 +424,18 @@ The following metrics are emitted only when [segment metadata caching](../config
 |`segment/metadataCache/indexingState/added`|Number of segment indexing states added to the cache during the latest sync.||
 |`segment/metadataCache/indexingState/deleted`|Number of segment indexing states deleted from the cache during the latest sync.||
 
+### Unused segments
+
+The Overlord leader emits these metrics once a week, and also 2 hours after it becomes leader.
+
+|Metric|Description|Dimensions|
+|------|-----------|----------|
+|`segment/unused/count`|Total number of unused segments in the metadata store for a given datasource. Not emitted for a datasource that has no unused segments.|`dataSource`|
+|`segment/unused/scan/time`|Time taken in milliseconds to count the unused segments of all datasources.||
+
 ### Auto-kill unused segments
 
-These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord-experimental) is enabled on the Overlord.
+These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord) is enabled on the Overlord.
 
 |Metric|Description|Dimensions|
 |------|-----------|----------|
@@ -604,6 +615,26 @@ For more information, see [Enabling Metrics](../configuration/index.md#metrics-m
 |`jvm/mem/committed`|Committed memory|`memKind`, `jvmVersion`|Close to max memory|
 |`jvm/gc/count`|Garbage collection count|`gcName` (cms/g1/parallel/etc.), `gcGen` (old/young), `jvmVersion`|Varies|
 |`jvm/gc/cpu`|Count of CPU time in Nanoseconds spent on garbage collection. Note: `jvm/gc/cpu` represents the total time over multiple GC cycles; divide by `jvm/gc/count` to get the mean GC time per cycle.|`gcName`, `gcGen`, `jvmVersion`|Sum of `jvm/gc/cpu` should be within 10-30% of sum of `jvm/cpu/total`, depending on the GC algorithm used (reported by [`JvmCpuMonitor`](../configuration/index.md#metrics-monitors)). |
+
+### Netty memory
+
+These metrics are only available if the `NettyMemoryMonitor` module is included in `druid.monitoring.monitors`.
+Netty allocates the chunks of its pooled and adaptive allocators outside the JVM buffer pools. These chunks do not show in
+the `jvm/bufferpool/*` metrics of `JvmMonitor`.
+
+The `allocator` dimension names the Netty allocator:
+
+- `druid-http-client`: the adaptive allocator of the Druid HTTP clients. The clients use it when their `allocator` property, for example `druid.global.http.allocator`, is `adaptive`, the default.
+- `pooled`: the shared pooled allocator. The Druid HTTP clients use it when their `allocator` is `pooled`.
+- `unpooled`: the shared unpooled allocator. The Druid HTTP clients use it when their `allocator` is `unpooled`.
+- `default`: the Netty default allocator, which other Netty users of the process use, such as the AWS SDK Netty client. The system property `io.netty.allocator.type` selects it. When it is the pooled or the unpooled allocator, the monitor reports it only under `pooled` or `unpooled`.
+
+|Metric|Description|Dimensions|Normal value|
+|------|-----------|----------|------------|
+|`netty/directMemory/used`|Bytes of direct memory that Netty counts for its buffers, which covers the chunks of the pooled and adaptive allocators. Direct buffers of the `unpooled` allocator are not counted here: they show in `jvm/bufferpool/*` and in `netty/allocator/directMemory/used`. Not emitted when `-Dio.netty.maxDirectMemory=0`, because Netty does not count it then.| |< `netty/directMemory/max`|
+|`netty/directMemory/max`|Maximum bytes of direct memory that Netty allocates for buffers. Set by `-Dio.netty.maxDirectMemory`, or else equal to the maximum direct memory of the JVM.| |Varies|
+|`netty/allocator/directMemory/used`|Bytes of direct memory that the allocator holds, including the memory it keeps for reuse. Not emitted for a pooled allocator without direct arenas.|`allocator`|Varies|
+|`netty/allocator/heapMemory/used`|Bytes of heap memory that the allocator holds, including the memory it keeps for reuse. Not emitted for a pooled allocator without heap arenas.|`allocator`|Varies|
 
 ### ZooKeeper
 

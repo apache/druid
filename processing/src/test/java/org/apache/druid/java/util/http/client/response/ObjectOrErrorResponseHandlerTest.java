@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class ObjectOrErrorResponseHandlerTest
 {
@@ -118,5 +119,39 @@ public class ObjectOrErrorResponseHandlerTest
         clientResp.getObj().error().getResponse().status().code()
     );
     Assertions.assertEquals("abcdefg", clientResp.getObj().error().getContent());
+  }
+
+  @Test
+  public void testRequestStartedIsForwardedToOkHandler()
+  {
+    final AtomicReference<HttpResponseHandler.TrafficCop> started = new AtomicReference<>();
+    final HttpResponseHandler.TrafficCop trafficCop = new HttpResponseHandler.TrafficCop()
+    {
+      @Override
+      public long resume(long chunkNum)
+      {
+        return 0;
+      }
+
+      @Override
+      public void abort()
+      {
+      }
+    };
+    final ObjectOrErrorResponseHandler<InputStreamFullResponseHolder, InputStreamFullResponseHolder> responseHandler =
+        new ObjectOrErrorResponseHandler<>(
+            new InputStreamFullResponseHandler()
+            {
+              @Override
+              public void requestStarted(TrafficCop trafficCop)
+              {
+                started.set(trafficCop);
+              }
+            }
+        );
+
+    responseHandler.requestStarted(trafficCop);
+
+    Assertions.assertSame(trafficCop, started.get());
   }
 }

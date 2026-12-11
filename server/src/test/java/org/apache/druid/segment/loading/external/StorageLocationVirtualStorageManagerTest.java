@@ -37,6 +37,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -1140,5 +1141,49 @@ public class StorageLocationVirtualStorageManagerTest
         cachedFile.close();
       }
     });
+  }
+
+  @Test
+  public void testPopulatedEntryDoesNotRetainPopulator() throws Exception
+  {
+    final String identifier = "written-file";
+    final WeakReference<byte[]> payloadRef = new WeakReference<>(populateWithCapturedPayload(identifier));
+
+    try (CachedFile cachedFile = manager.get(identifier)) {
+      Assertions.assertNotNull(cachedFile);
+      for (int i = 0; i < 6000 && payloadRef.get() != null; i++) {
+        System.gc();
+        @SuppressWarnings("unused")
+        byte[] garbage = new byte[10_000_000];
+        Thread.sleep(10);
+      }
+      Assertions.assertNull(payloadRef.get());
+      Assertions.assertEquals(
+          "written-content",
+          Files.readString(cachedFile.getFile().toPath(), StandardCharsets.UTF_8)
+      );
+    }
+  }
+
+  @Test
+  public void testRemountAfterUnmountFailsInsteadOfRepopulating()
+  {
+    final DownloadableCacheEntry entry = new DownloadableCacheEntry(
+        new StringCacheEntryIdentifier("remounted-file"),
+        4,
+        file -> Files.write(file.toPath(), "data".getBytes(StandardCharsets.UTF_8)),
+        location.getPath()
+    );
+    entry.mount(location);
+    entry.unmount();
+
+    Assertions.assertThrows(DruidException.class, () -> entry.mount(location));
+  }
+
+  private byte[] populateWithCapturedPayload(String identifier)
+  {
+    final byte[] payload = "written-content".getBytes(StandardCharsets.UTF_8);
+    manager.reserveAndPopulate(identifier, () -> payload.length, file -> Files.write(file.toPath(), payload)).close();
+    return payload;
   }
 }

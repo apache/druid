@@ -22,8 +22,8 @@ package org.apache.druid.sql.calcite.rule;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.LinkedHashMultiset;
 import com.google.common.collect.Multiset;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.rules.SubstitutionRule;
 import org.apache.calcite.rex.RexBuilder;
@@ -36,6 +36,7 @@ import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -46,11 +47,17 @@ import java.util.regex.Pattern;
 /**
  * Transform calls like [CONCAT(x, '-', y) = 'a-b'] => [x = 'a' AND y = 'b'].
  */
-public class FilterDecomposeConcatRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class FilterDecomposeConcatRule extends RelRule<FilterDecomposeConcatRule.Config> implements SubstitutionRule
 {
   public FilterDecomposeConcatRule()
   {
-    super(operand(Filter.class, any()));
+    this(ImmutableFilterDecomposeConcatRule.Config.builder().build());
+  }
+
+  protected FilterDecomposeConcatRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -144,7 +151,8 @@ public class FilterDecomposeConcatRule extends RelOptRule implements Substitutio
   }
 
   /**
-   * Convert [CONCAT(x, '-', y) = 'a-b'] => [x = 'a' AND y = 'b'].
+   * Convert [CONCAT(x, '-', y) = 'a-b'] => [(x = 'a' AND y = 'b') OR (x IS NULL AND UNKNOWN) OR (y IS NULL AND UNKNOWN)].
+   * The extra terms keep the result UNKNOWN when any argument is null, as it is for the original CONCAT comparison.
    *
    * @param concatCall   the call to concat, i.e. CONCAT(x, '-', y)
    * @param matchRexNode the literal being matched, i.e. 'a-b'
@@ -227,7 +235,17 @@ public class FilterDecomposeConcatRule extends RelOptRule implements Substitutio
         );
       }
 
-      return RexUtil.composeConjunction(rexBuilder, conditions);
+      // CONCAT returns NULL if any argument is NULL, so the original comparison is UNKNOWN in that case. The
+      // conjunction alone would be FALSE when another argument mismatches, which differs from UNKNOWN once the
+      // result is negated, e.g. by <>, NOT IN, or an enclosing NOT. OR it with the impossibleMatch expression,
+      // which is UNKNOWN if any argument is null and FALSE otherwise, to keep the original three-valued result.
+      return RexUtil.composeDisjunction(
+          rexBuilder,
+          List.of(
+              RexUtil.composeConjunction(rexBuilder, conditions),
+              impossibleMatch(nonLiterals, rexBuilder)
+          )
+      );
     } else {
       return impossibleMatch(nonLiterals, rexBuilder);
     }
@@ -302,5 +320,23 @@ public class FilterDecomposeConcatRule extends RelOptRule implements Substitutio
     }
 
     return count;
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Filter.class).anyInputs();
+    }
+
+    @Override
+    default FilterDecomposeConcatRule toRule()
+    {
+      return new FilterDecomposeConcatRule(this);
+    }
   }
 }

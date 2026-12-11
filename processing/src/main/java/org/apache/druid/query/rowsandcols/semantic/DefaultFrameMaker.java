@@ -20,7 +20,7 @@
 package org.apache.druid.query.rowsandcols.semantic;
 
 import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.ArenaMemoryAllocatorFactory;
+import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.write.FrameWriter;
 import org.apache.druid.frame.write.FrameWriters;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
@@ -63,7 +63,7 @@ public class DefaultFrameMaker implements FrameMaker
     final ColumnSelectorFactoryMaker csfm = ColumnSelectorFactoryMaker.fromRAC(rac);
     final ColumnSelectorFactory selectorFactory = csfm.make(rowId);
 
-    final ArenaMemoryAllocatorFactory memFactory = new ArenaMemoryAllocatorFactory(200 << 20); // 200 MB
+    final HeapMemoryAllocatorFactory memFactory = new HeapMemoryAllocatorFactory(200 << 20); // 200 MB at most
 
     final FrameWriter frameWriter = FrameWriters.makeColumnBasedFrameWriterFactory(
         memFactory,

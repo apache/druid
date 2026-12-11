@@ -42,6 +42,7 @@ import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.discovery.DataNodeService;
+import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeAnnouncer;
 import org.apache.druid.discovery.LookupNodeService;
 import org.apache.druid.error.DruidException;
@@ -78,6 +79,7 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Comparators;
+import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.java.util.emitter.EmittingLogger;
@@ -475,7 +477,9 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
     catch (DruidException e) {
       log.noStackTrace().info(e, "Suppressing exception while inserting task [%s]", task.getId());
     }
-    taskLockbox.syncFromStorage();
+    // Add rather than re-sync: syncFromStorage() briefly drops all lockboxes, failing lock and allocate actions of
+    // tasks that are already running.
+    taskLockbox.add(task);
     final TaskToolbox toolbox = toolboxFactory.build(task);
     synchronized (runningTasks) {
       runningTasks.add(task);
@@ -500,6 +504,21 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
 
   protected long countEvents(final Task task)
   {
+    return countRows(runRowCountQuery(task));
+  }
+
+  protected static long countRows(final Sequence<Result<TimeseriesResultValue>> rowCountQuery)
+  {
+    List<Result<TimeseriesResultValue>> results = rowCountQuery.toList();
+
+    return results.isEmpty() ? 0L : DimensionHandlerUtils.nullToZero(results.get(0).getValue().getLongMetric("rows"));
+  }
+
+  /**
+   * Starts a query counting the ingested rows. It holds the segments it reads until the returned sequence is consumed.
+   */
+  protected Sequence<Result<TimeseriesResultValue>> runRowCountQuery(final Task task)
+  {
     // Do a query.
     TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
                                   .dataSource(DATA_SCHEMA.getDataSource())
@@ -511,9 +530,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
                                   .intervals(Intervals.ONLY_ETERNITY)
                                   .build();
 
-    List<Result<TimeseriesResultValue>> results = task.getQueryRunner(query).run(QueryPlus.wrap(query)).toList();
-
-    return results.isEmpty() ? 0L : DimensionHandlerUtils.nullToZero(results.get(0).getValue().getLongMetric("rows"));
+    return task.getQueryRunner(query).run(QueryPlus.wrap(query));
   }
 
   protected void unlockAppenderatorBasePersistDirForTask(SeekableStreamIndexTask task)
@@ -606,6 +623,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         new HeapMemoryIndexingStateStorage()
     );
     taskLockbox = new GlobalTaskLockbox(taskStorage, metadataStorageCoordinator);
+    taskLockbox.syncFromStorage();
     final TaskActionToolbox taskActionToolbox = new TaskActionToolbox(
         taskLockbox,
         taskStorage,
@@ -704,7 +722,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         new CachePopulatorStats(),
         testUtils.getIndexMergerV9Factory(),
         testUtils.getIndexMergerV10Factory(),
-        EasyMock.createNiceMock(DruidNodeAnnouncer.class),
+        new NoopDruidNodeAnnouncer(),
         EasyMock.createNiceMock(DruidNode.class),
         new LookupNodeService("tier"),
         new DataNodeService("tier", 1, null, ServerType.INDEXER_EXECUTOR, 0),
@@ -723,6 +741,25 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         CentralizedDatasourceSchemaConfig.create(),
         JvmUtils.getRuntimeInfo()
     );
+  }
+
+  /**
+   * Announcer that does nothing. Unlike an EasyMock mock that is never replayed, it is safe to call from several
+   * concurrently running tasks.
+   */
+  private static class NoopDruidNodeAnnouncer implements DruidNodeAnnouncer
+  {
+    @Override
+    public void announce(DiscoveryDruidNode discoveryDruidNode)
+    {
+      // Do nothing.
+    }
+
+    @Override
+    public void unannounce(DiscoveryDruidNode discoveryDruidNode)
+    {
+      // Do nothing.
+    }
   }
 
   protected class SegmentDescriptorAndExpectedDim1Values

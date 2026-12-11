@@ -141,6 +141,22 @@ public class LoggingEmitterTest
   }
 
   /**
+   * The swapped index release metrics must be present in the bundled default allowlist so they are not silently
+   * dropped by the LoggingEmitter's default-filtered configuration.
+   */
+  @Test
+  public void testDefaultResourceAllowsSwappedIndexReleaseMetrics()
+  {
+    createEmitter(true, null);
+
+    emitter.emit(ServiceMetricEvent.builder().setMetric("ingest/persists/unreleasedBytes", 4).build("test", "localhost"));
+    emitter.emit(ServiceMetricEvent.builder().setMetric("ingest/persists/releaseBackPressure", 5).build("test", "localhost"));
+    emitter.emit(ServiceMetricEvent.builder().setMetric("some/unlisted/metric", 1).build("test", "localhost"));
+
+    Assertions.assertEquals(2, serializedObjects.size(), "Both release metrics should be allowed by the default list");
+  }
+
+  /**
    * With filtering enabled and a custom file path, only metrics from that file are emitted.
    */
   @Test

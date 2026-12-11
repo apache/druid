@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.SettableFuture;
 import org.apache.druid.common.guava.FutureUtils;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.function.TriConsumer;
@@ -95,27 +96,17 @@ public class WorkerSketchFetcher implements AutoCloseable
   {
 
     for (String taskId : taskIds) {
-      try {
-        int workerNumber = workerManager.getWorkerNumber(taskId);
-        executorService.submit(() -> {
-          fetchStatsFromWorker(
+      final int workerNumber = workerManager.getWorkerNumber(taskId);
+      submitFetch(
+          () -> fetchStatsFromWorker(
               kernelActions,
               () -> workerClient.fetchClusterByStatisticsSnapshot(taskId, stageId, sketchEncoding),
               taskId,
               (kernel, snapshot) ->
                   kernel.mergeClusterByStatisticsCollectorForAllTimeChunks(stageId, workerNumber, snapshot),
               retryOperation
-          );
-        });
-      }
-      catch (RejectedExecutionException rejectedExecutionException) {
-        if (isError.get() == null) {
-          throw rejectedExecutionException;
-        } else {
-          // throw worker error exception
-          throw new ISE("Unable to fetch partitions %s", isError.get());
-        }
-      }
+          )
+      );
     }
   }
 
@@ -251,26 +242,25 @@ public class WorkerSketchFetcher implements AutoCloseable
         int workerNumber = workerManager.getWorkerNumber(taskId);
         if (wks.contains(workerNumber)) {
           noBoundaries.remove(taskId);
-          executorService.submit(() -> {
-            fetchStatsFromWorker(
-                kernelActions,
-                () -> workerClient.fetchClusterByStatisticsSnapshotForTimeChunk(
-                    taskId,
-                    new StageId(stageId.getQueryId(), stageId.getStageNumber()),
-                    timeChunk,
-                    sketchEncoding
-                ),
-                taskId,
-                (kernel, snapshot) -> kernel.mergeClusterByStatisticsCollectorForTimeChunk(
-                    stageId,
-                    workerNumber,
-                    timeChunk,
-                    snapshot
-                ),
-                retryOperation
-            );
-
-          });
+          submitFetch(
+              () -> fetchStatsFromWorker(
+                  kernelActions,
+                  () -> workerClient.fetchClusterByStatisticsSnapshotForTimeChunk(
+                      taskId,
+                      new StageId(stageId.getQueryId(), stageId.getStageNumber()),
+                      timeChunk,
+                      sketchEncoding
+                  ),
+                  taskId,
+                  (kernel, snapshot) -> kernel.mergeClusterByStatisticsCollectorForTimeChunk(
+                      stageId,
+                      workerNumber,
+                      timeChunk,
+                      snapshot
+                  ),
+                  retryOperation
+              )
+          );
         }
       }
     });
@@ -307,6 +297,27 @@ public class WorkerSketchFetcher implements AutoCloseable
     }
     catch (Throwable suppressed) {
       log.warn(suppressed, "Error while shutting down WorkerSketchFetcher");
+    }
+  }
+
+  /**
+   * Submits a fetch to {@link #executorService}. If the executor has already been shut down because an earlier fetch
+   * failed, throws an exception which includes that failure as a cause.
+   */
+  private void submitFetch(final Runnable fetch)
+  {
+    try {
+      executorService.submit(fetch);
+    }
+    catch (RejectedExecutionException ree) {
+      if (isError.get() == null) {
+        throw ree;
+      } else {
+        final Throwable e = isError.get();
+        throw DruidException.forPersona(DruidException.Persona.OPERATOR)
+                            .ofCategory(DruidException.Category.RUNTIME_FAILURE)
+                            .build(e, "Unable to fetch partitions: %s", e);
+      }
     }
   }
 }
