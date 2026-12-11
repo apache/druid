@@ -19,7 +19,6 @@
 
 package org.apache.druid.indexing.worker.shuffle;
 
-import com.google.common.base.Throwables;
 import com.google.common.io.ByteSource;
 import com.google.common.io.Files;
 import com.google.inject.Inject;
@@ -174,7 +173,7 @@ public class LocalIntermediaryDataManager implements IntermediaryDataManager
         supervisorTaskChecker.awaitTermination(10, TimeUnit.SECONDS);
       }
       catch (InterruptedException e) {
-        Throwables.propagate(e);
+        throw new RuntimeException(e);
       }
     }
     supervisorTaskCheckTimes.clear();

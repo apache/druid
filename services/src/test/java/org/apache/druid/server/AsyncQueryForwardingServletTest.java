@@ -31,6 +31,7 @@ import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Module;
 import com.google.inject.servlet.GuiceFilter;
+import com.sun.jersey.guice.spi.container.servlet.GuiceContainer;
 import org.apache.calcite.avatica.Meta;
 import org.apache.calcite.avatica.remote.Service;
 import org.apache.commons.io.IOUtils;
@@ -47,6 +48,7 @@ import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.initialization.Initialization;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
@@ -59,8 +61,10 @@ import org.apache.druid.query.GenericQueryMetricsFactory;
 import org.apache.druid.query.MapQueryToolChestWarehouse;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryException;
 import org.apache.druid.query.QueryMetrics;
+import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.any.StringAnyAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
@@ -72,6 +76,7 @@ import org.apache.druid.query.lookup.RegisteredLookupExtractionFn;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.server.initialization.BaseJettyTest;
+import org.apache.druid.server.initialization.HttpServerCompression;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.initialization.jetty.JettyServerInitUtils;
 import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
@@ -86,6 +91,7 @@ import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
+import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.sql.http.ResultFormat;
 import org.apache.druid.sql.http.SqlQuery;
 import org.easymock.EasyMock;
@@ -98,6 +104,7 @@ import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee8.servlet.ServletHolder;
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpFields;
+import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.io.EofException;
 import org.eclipse.jetty.server.Handler;
@@ -136,8 +143,8 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.zip.Deflater;
 
 public class AsyncQueryForwardingServletTest extends BaseJettyTest
 {
@@ -204,7 +211,7 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
   @Test
   public void testProxyGzipCompression() throws Exception
   {
-    final URL url = new URL("http://localhost:" + port + "/proxy/default");
+    final URL url = URIs.toURL("http://localhost:" + port + "/proxy/default");
 
     final HttpURLConnection get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty("Accept-Encoding", "gzip");
@@ -241,13 +248,336 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
     makeTestDeleteServer(port1, latch).start();
     makeTestDeleteServer(port2, latch).start();
 
-    final URL url = new URL("http://localhost:" + port + "/druid/v2/abc123");
+    final URL url = URIs.toURL("http://localhost:" + port + "/druid/v2/abc123");
     final HttpURLConnection post = (HttpURLConnection) url.openConnection();
     post.setRequestMethod("DELETE");
     int code = post.getResponseCode();
     Assertions.assertEquals(200, code);
 
     latch.await();
+  }
+
+  /**
+   * Cancelling a node query that a Broker sent to this Router while gathering system-table rows dispatches the
+   * cancellation to the Router-local query resource, where the query runs.
+   */
+  @Test
+  public void testNodeQueryCancellationIsDispatchedLocally() throws Exception
+  {
+    assertDelete("/druid/v2/" + SystemTableDataSource.NODE_QUERY_ID_PREFIX + "query-id", true, true);
+  }
+
+  /**
+   * Node query cancellations are forwarded like any other unless the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testNodeQueryCancellationIsForwardedWhenDruidEngineForSystemTablesIsDisabled() throws Exception
+  {
+    assertDelete("/druid/v2/" + SystemTableDataSource.NODE_QUERY_ID_PREFIX + "query-id", false, false);
+  }
+
+  /**
+   * Other cancellations are forwarded to the Brokers.
+   */
+  @Test
+  public void testOtherCancellationIsForwarded() throws Exception
+  {
+    assertDelete("/druid/v2/query-id", true, false);
+  }
+
+  /**
+   * The Router answers native system-table queries with its own rows.
+   * A Router-local system table query reports the length of its reserialized body, not the original request body.
+   * The original body is padded with whitespace, so the two lengths differ.
+   */
+  @Test
+  public void testLocalSystemTableQueryUsesReserializedBodyLength() throws Exception
+  {
+    final byte[] originalBody = paddedSystemTableQueryBody();
+    final HttpServletRequest request = systemTableQueryRequest(originalBody);
+    Mockito.when(request.getContentLength()).thenReturn(originalBody.length);
+    Mockito.when(request.getContentLengthLong()).thenReturn((long) originalBody.length);
+    Mockito.when(request.getHeader(HttpHeader.CONTENT_LENGTH.asString()))
+           .thenReturn(String.valueOf(originalBody.length));
+
+    final HttpServletRequest reserializedRequest = serviceLocalSystemTableQuery(request);
+
+    final byte[] reserializedBody = IOUtils.toByteArray(reserializedRequest.getInputStream());
+    Assertions.assertNotEquals(originalBody.length, reserializedBody.length);
+    Assertions.assertEquals(reserializedBody.length, reserializedRequest.getContentLength());
+    Assertions.assertEquals(reserializedBody.length, reserializedRequest.getContentLengthLong());
+    Assertions.assertEquals(
+        String.valueOf(reserializedBody.length),
+        reserializedRequest.getHeader(HttpHeader.CONTENT_LENGTH.asString())
+    );
+    Assertions.assertEquals(
+        Collections.singletonList(String.valueOf(reserializedBody.length)),
+        Collections.list(reserializedRequest.getHeaders(HttpHeader.CONTENT_LENGTH.asString()))
+    );
+    Assertions.assertEquals(
+        reserializedBody.length,
+        reserializedRequest.getIntHeader(HttpHeader.CONTENT_LENGTH.asString())
+    );
+  }
+
+  /**
+   * A Router-local system table query keeps the caller's identity and isn't marked as authorized, so the Router's
+   * local {@code QueryResource} authorizes the caller as any other node would.
+   */
+  @Test
+  public void testLocalSystemTableQueryKeepsCallerIdentityAndIsNotMarkedAuthorized() throws Exception
+  {
+    final HttpServletRequest request = systemTableQueryRequest(paddedSystemTableQueryBody());
+    final AuthenticationResult caller = new AuthenticationResult("caller", "basic", "basic", null);
+    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT)).thenReturn(caller);
+
+    final HttpServletRequest localRequest = serviceLocalSystemTableQuery(request);
+
+    Assertions.assertSame(caller, localRequest.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT));
+    // The request is a mock, so getAttribute returns the stub even after a setAttribute: verify no call replaces it.
+    Mockito.verify(request, Mockito.never())
+           .setAttribute(Mockito.eq(AuthConfig.DRUID_AUTHENTICATION_RESULT), Mockito.any());
+    Mockito.verify(request, Mockito.never())
+           .setAttribute(Mockito.eq(AuthConfig.DRUID_AUTHORIZATION_CHECKED), Mockito.any());
+  }
+
+  /**
+   * Returns a native Scan on {@code sys.server_properties}, padded with whitespace.
+   */
+  private static byte[] paddedSystemTableQueryBody() throws IOException
+  {
+    final Query<?> query = Druids.newScanQueryBuilder()
+                                  .dataSource(new SystemTableDataSource("server_properties"))
+                                  .eternityInterval()
+                                  .build();
+    return StringUtils.toUtf8("  " + TestHelper.makeJsonMapper().writeValueAsString(query) + "  ");
+  }
+
+  /**
+   * Returns a mocked POST to {@code /druid/v2} with the given JSON body, authenticated as {@code caller}.
+   */
+  private static HttpServletRequest systemTableQueryRequest(final byte[] body) throws IOException
+  {
+    final ByteArrayInputStream input = new ByteArrayInputStream(body);
+    final ServletInputStream requestInputStream = new ServletInputStream()
+    {
+      @Override
+      public boolean isFinished()
+      {
+        return input.available() == 0;
+      }
+
+      @Override
+      public boolean isReady()
+      {
+        return true;
+      }
+
+      @Override
+      public void setReadListener(final ReadListener readListener)
+      {
+        // Synchronous in-memory request body.
+      }
+
+      @Override
+      public int read()
+      {
+        return input.read();
+      }
+    };
+    final HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+    Mockito.when(request.getContentType()).thenReturn(MediaType.APPLICATION_JSON);
+    Mockito.when(request.getRequestURI()).thenReturn("/druid/v2");
+    Mockito.when(request.getMethod()).thenReturn("POST");
+    Mockito.when(request.getInputStream()).thenReturn(requestInputStream);
+    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
+           .thenReturn(new AuthenticationResult("caller", "basic", "basic", null));
+    return request;
+  }
+
+  /**
+   * Services the request with a Router that runs native system-table queries itself, and returns the request that the
+   * Router passed to its local query resource.
+   */
+  private static HttpServletRequest serviceLocalSystemTableQuery(final HttpServletRequest request) throws Exception
+  {
+    final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
+    final AsyncQueryForwardingServlet servlet = new AsyncQueryForwardingServlet(
+        new MapQueryToolChestWarehouse(ImmutableMap.of()),
+        objectMapper,
+        TestHelper.makeSmileMapper(),
+        Mockito.mock(QueryHostFinder.class),
+        null,
+        null,
+        NoopServiceEmitter.instance(),
+        NoopRequestLogger.instance(),
+        new DefaultGenericQueryMetricsFactory(),
+        new AuthenticatorMapper(ImmutableMap.of()),
+        enableDruidEngineForSystemTablesProperties(true),
+        new ServerConfig()
+    );
+    final GuiceContainer localQueryContainer = Mockito.mock(GuiceContainer.class);
+    servlet.setLocalQueryContainer(localQueryContainer);
+    final HttpServletResponse response = Mockito.mock(HttpServletResponse.class);
+
+    servlet.service(request, response);
+
+    final ArgumentCaptor<HttpServletRequest> localRequest = ArgumentCaptor.forClass(HttpServletRequest.class);
+    Mockito.verify(localQueryContainer).service(localRequest.capture(), Mockito.same(response));
+    return localRequest.getValue();
+  }
+
+  /**
+   * A query that the Router can't run by itself, such as a query on a subquery of a system table, goes to a Broker,
+   * which runs the subquery.
+   */
+  @Test
+  public void testSystemTableSubqueryIsForwarded() throws Exception
+  {
+    final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
+    final Query<?> query = Druids.newScanQueryBuilder()
+                                  .dataSource(
+                                      new QueryDataSource(
+                                          Druids.newScanQueryBuilder()
+                                                .dataSource(new SystemTableDataSource("server_properties"))
+                                                .eternityInterval()
+                                                .build()
+                                      )
+                                  )
+                                  .eternityInterval()
+                                  .build();
+    final byte[] body = objectMapper.writeValueAsBytes(query);
+    final ByteArrayInputStream input = new ByteArrayInputStream(body);
+    final ServletInputStream requestInputStream = new ServletInputStream()
+    {
+      @Override
+      public boolean isFinished()
+      {
+        return input.available() == 0;
+      }
+
+      @Override
+      public boolean isReady()
+      {
+        return true;
+      }
+
+      @Override
+      public void setReadListener(final ReadListener readListener)
+      {
+        // Synchronous in-memory request body.
+      }
+
+      @Override
+      public int read()
+      {
+        return input.read();
+      }
+    };
+    final QueryHostFinder hostFinder = Mockito.mock(QueryHostFinder.class);
+    Mockito.when(hostFinder.pickServer(Mockito.any())).thenReturn(new TestServer("http", "localhost", 8082));
+    final AtomicInteger proxyCalls = new AtomicInteger();
+    final AsyncQueryForwardingServlet servlet = new AsyncQueryForwardingServlet(
+        new MapQueryToolChestWarehouse(ImmutableMap.of()),
+        objectMapper,
+        TestHelper.makeSmileMapper(),
+        hostFinder,
+        null,
+        null,
+        NoopServiceEmitter.instance(),
+        NoopRequestLogger.instance(),
+        new DefaultGenericQueryMetricsFactory(),
+        new AuthenticatorMapper(ImmutableMap.of()),
+        enableDruidEngineForSystemTablesProperties(true),
+        new ServerConfig()
+    )
+    {
+      @Override
+      protected void doService(final HttpServletRequest request, final HttpServletResponse response)
+      {
+        proxyCalls.incrementAndGet();
+      }
+    };
+    final GuiceContainer localQueryContainer = Mockito.mock(GuiceContainer.class);
+    servlet.setLocalQueryContainer(localQueryContainer);
+
+    final HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+    Mockito.when(request.getContentType()).thenReturn(MediaType.APPLICATION_JSON);
+    Mockito.when(request.getRequestURI()).thenReturn("/druid/v2/");
+    Mockito.when(request.getMethod()).thenReturn("POST");
+    Mockito.when(request.getInputStream()).thenReturn(requestInputStream);
+    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
+           .thenReturn(new AuthenticationResult("caller", "basic", "basic", null));
+
+    servlet.service(request, Mockito.mock(HttpServletResponse.class));
+
+    Mockito.verifyNoInteractions(localQueryContainer);
+    Assertions.assertEquals(1, proxyCalls.get());
+  }
+
+  private static Properties enableDruidEngineForSystemTablesProperties(final boolean enabled)
+  {
+    final Properties properties = new Properties();
+    properties.setProperty(SystemTableModule.ENABLE_DRUID_ENGINE_FOR_SYSTEM_TABLES_PROPERTY, String.valueOf(enabled));
+    return properties;
+  }
+
+  private void assertDelete(
+      final String requestURI,
+      final boolean enableDruidEngineForSystemTables,
+      final boolean expectedLocal
+  ) throws Exception
+  {
+    final QueryHostFinder hostFinder = Mockito.mock(QueryHostFinder.class);
+    final org.apache.druid.client.selector.Server defaultServer =
+        new TestServer("http", "localhost", 8082);
+    Mockito.when(hostFinder.pickDefaultServer()).thenReturn(defaultServer);
+    Mockito.when(hostFinder.getAllServers()).thenReturn(List.of(defaultServer));
+
+    final AtomicInteger proxyCalls = new AtomicInteger();
+    final AsyncQueryForwardingServlet servlet = new AsyncQueryForwardingServlet(
+        new MapQueryToolChestWarehouse(ImmutableMap.of()),
+        TestHelper.makeJsonMapper(),
+        TestHelper.makeSmileMapper(),
+        hostFinder,
+        null,
+        null,
+        NoopServiceEmitter.instance(),
+        NoopRequestLogger.instance(),
+        new DefaultGenericQueryMetricsFactory(),
+        new AuthenticatorMapper(ImmutableMap.of()),
+        enableDruidEngineForSystemTablesProperties(enableDruidEngineForSystemTables),
+        new ServerConfig()
+    )
+    {
+      @Override
+      protected void doService(final HttpServletRequest request, final HttpServletResponse response)
+      {
+        proxyCalls.incrementAndGet();
+      }
+    };
+    final GuiceContainer localQueryContainer = Mockito.mock(GuiceContainer.class);
+    servlet.setLocalQueryContainer(localQueryContainer);
+
+    final HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+    final HttpServletResponse response = Mockito.mock(HttpServletResponse.class);
+    Mockito.when(request.getContentType()).thenReturn(MediaType.APPLICATION_JSON);
+    Mockito.when(request.getRequestURI()).thenReturn(requestURI);
+    Mockito.when(request.getMethod()).thenReturn("DELETE");
+    Mockito.when(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
+           .thenReturn(new AuthenticationResult("alice", "allow", "external", null));
+
+    servlet.service(request, response);
+
+    if (expectedLocal) {
+      final ArgumentCaptor<HttpServletRequest> localRequest = ArgumentCaptor.forClass(HttpServletRequest.class);
+      Mockito.verify(localQueryContainer).service(localRequest.capture(), Mockito.same(response));
+      Assertions.assertEquals("", localRequest.getValue().getServletPath());
+      Assertions.assertEquals(request.getRequestURI(), localRequest.getValue().getPathInfo());
+    } else {
+      Mockito.verifyNoInteractions(localQueryContainer);
+    }
+    Assertions.assertEquals(expectedLocal ? 0 : 1, proxyCalls.get());
   }
 
   @Test
@@ -1171,10 +1501,10 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
 
       final Handler.Sequence handlerList = new Handler.Sequence();
       handlerList.setHandlers(
-          JettyServerInitUtils.wrapWithDefaultGzipHandler(
+          JettyServerInitUtils.wrapWithCompressionHandler(
               root,
-              ServerConfig.DEFAULT_GZIP_INFLATE_BUFFER_SIZE,
-              Deflater.DEFAULT_COMPRESSION
+              HttpServerCompression.DEFAULT,
+              List.of()
           )
       );
       server.setHandler(handlerList);

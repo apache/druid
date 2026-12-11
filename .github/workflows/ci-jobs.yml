@@ -18,9 +18,15 @@ name: "CI jobs"
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   changes:
     runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       java: ${{ steps.filter.outputs.java }}
     steps:
@@ -45,8 +51,9 @@ jobs:
               - '!web-console/**'
               - '!website/**'
 
-  run-unit-tests:
-    name: "unit tests(main)"
+  unit-tests:
+    # A matrix job's name must use the matrix, or GitHub appends every matrix value to it.
+    name: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
     needs: changes
     if: ${{ needs.changes.outputs.java == 'true' }}
     strategy:
@@ -59,12 +66,11 @@ jobs:
       script: .github/scripts/run_unit-tests -Dtest=!QTest,'${{ matrix.pattern }}' -Dmaven.test.failure.ignore=true
       artifact_prefix: "unit-test-reports-jdk${{ matrix.jdk }}"
       jdk: ${{ matrix.jdk }}
-      key: "test-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
+      key: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
       execute: ${{ matrix.jdk == '25' || github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'test-jdk21') }}
 
-  reporting-jacoco-coverage-failures:
-    name: "coverage-jacoco"
-    needs: [run-unit-tests, run-separated-tests]
+  coverage-jacoco:
+    needs: [unit-tests, quidem-tests]
     uses: ./.github/workflows/worker.yml
     if: ${{ success() && !contains( github.event.pull_request.labels.*.name, 'jacoco:skip') && github.event_name != 'push' }}
     with:
@@ -72,26 +78,56 @@ jobs:
       artifacts_to_download: "unit-test-reports-jdk25*"
       key: "coverage-jacoco"
 
-  run-separated-tests:
+  quidem-tests:
+    name: ${{ matrix.name }}
     needs: changes
     if: ${{ needs.changes.outputs.java == 'true' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: "QTest 0/4"
+          - name: "quidem-tests-[0/4]"
             args: "-Dtest=QTest -Dquidem.split=0/4"
-          - name: "QTest 1/4"
+          - name: "quidem-tests-[1/4]"
             args: "-Dtest=QTest -Dquidem.split=1/4"
-          - name: "QTest 2/4"
+          - name: "quidem-tests-[2/4]"
             args: "-Dtest=QTest -Dquidem.split=2/4"
-          - name: "QTest 3/4"
+          - name: "quidem-tests-[3/4]"
             args: "-Dtest=QTest -Dquidem.split=3/4"
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/run_unit-tests ${{ matrix.args }} -Dmaven.test.failure.ignore=true
       key: ${{ matrix.name }}
       artifact_prefix: "unit-test-reports-jdk25"
+
+  failed-tests:
+    needs: [unit-tests, quidem-tests, docker-tests]
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-slim
+    steps:
+      - name: 📦 fetch test reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: '*test-reports*'
+
+      # The report action writes a summary card even when no test failed.
+      - name: 🔍 failed tests
+        id: failed-tests
+        run: |
+          if grep -rqE --include='TEST-*.xml' '<(failure|error)[ />]' .; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 🧾 test report
+        if: ${{ steps.failed-tests.outputs.found == 'true' }}
+        uses: mikepenz/action-junit-report@v6
+        with:
+          annotate_only: true
+          check_retries: true
+          detailed_summary: true
+          flaky_summary: true
+          report_paths: '**/TEST-*.xml'
+          skip_annotations: true
 
   static-checks-maven:
     needs: changes
@@ -115,6 +151,7 @@ jobs:
     uses: ./.github/workflows/docker-tests.yml
 
   packaging-check:
+    name: "packaging-check-jdk${{ matrix.jdk }}"
     strategy:
       fail-fast: false
       matrix:
@@ -131,3 +168,5 @@ jobs:
       script: .github/scripts/web-checks.sh
       key: "web-checks"
       artifact_prefix: "web-checks-logs"
+      # Ran in about 18 minutes when #20872 was filed: fail a hang with logs before the runner is lost
+      timeout_minutes: 45

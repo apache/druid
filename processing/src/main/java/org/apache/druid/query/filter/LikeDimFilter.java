@@ -329,10 +329,11 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
         }
       }
 
+      // \z rather than $, which also matches before a final line terminator
       if (likePattern.isEmpty()) {
-        pattern.add(Pattern.compile("^$"));
+        pattern.add(Pattern.compile("^\\z"));
       } else if (regex.length() > 0) {
-        regex.append('$');
+        regex.append("\\z");
         pattern.add(Pattern.compile(regex.toString(), Pattern.DOTALL));
       }
 
@@ -360,7 +361,7 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
       }
 
       if (pattern.size() == 1) {
-        // Most common case is a single pattern: a% => ^a, %z => z$, %m% => m
+        // Most common case is a single pattern: a% => ^a, %z => z\z, %m% => m
         return DruidPredicateMatch.of(pattern.get(0).matcher(s).find());
       }
 

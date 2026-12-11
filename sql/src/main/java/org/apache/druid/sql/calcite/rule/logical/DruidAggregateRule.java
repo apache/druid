@@ -51,7 +51,7 @@ public class DruidAggregateRule extends ConverterRule
       PlannerContext plannerContext
   )
   {
-    super(clazz, in, out, descriptionPrefix);
+    super(Config.INSTANCE.withConversion(clazz, in, out, descriptionPrefix));
     this.plannerContext = plannerContext;
   }
 

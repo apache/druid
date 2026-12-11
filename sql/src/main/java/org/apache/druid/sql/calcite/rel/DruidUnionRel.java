@@ -27,6 +27,7 @@ import org.apache.calcite.plan.RelOptCost;
 import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelTraitSet;
+import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelWriter;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
@@ -90,7 +91,7 @@ public class DruidUnionRel extends DruidRel<DruidUnionRel>
 
     return new DruidUnionRel(
         rels.get(0).getCluster(),
-        rels.get(0).getTraitSet(),
+        rels.get(0).getTraitSet().replace(RelCollations.EMPTY),
         plannerContext,
         rowType,
         new ArrayList<>(rels),

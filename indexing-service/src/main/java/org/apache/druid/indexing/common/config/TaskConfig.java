@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.segment.loading.StorageLocationConfig;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseConfig;
 import org.apache.druid.segment.realtime.appenderator.TaskDirectory;
 import org.joda.time.Period;
 
@@ -83,6 +84,9 @@ public class TaskConfig implements TaskDirectory
   @JsonProperty
   private final boolean virtualStoragePartialDownloadsEnabled;
 
+  @JsonProperty
+  private final SwappedIndexReleaseConfig swappedIndexRelease;
+
   @JsonCreator
   public TaskConfig(
       @JsonProperty("baseDir") String baseDir,
@@ -96,7 +100,8 @@ public class TaskConfig implements TaskDirectory
       @JsonProperty("encapsulatedTask") boolean enableTaskLevelLogPush,
       @JsonProperty("tmpStorageBytesPerTask") @Nullable Long tmpStorageBytesPerTask,
       @JsonProperty("buildV10") boolean buildV10,
-      @JsonProperty("virtualStoragePartialDownloadsEnabled") @Nullable Boolean virtualStoragePartialDownloadsEnabled
+      @JsonProperty("virtualStoragePartialDownloadsEnabled") @Nullable Boolean virtualStoragePartialDownloadsEnabled,
+      @JsonProperty("swappedIndexRelease") @Nullable SwappedIndexReleaseConfig swappedIndexRelease
   )
   {
     this.baseDir = Configs.valueOrDefault(baseDir, System.getProperty("java.io.tmpdir"));
@@ -127,6 +132,7 @@ public class TaskConfig implements TaskDirectory
         virtualStoragePartialDownloadsEnabled,
         DEFAULT_VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED
     );
+    this.swappedIndexRelease = Configs.valueOrDefault(swappedIndexRelease, SwappedIndexReleaseConfig.DEFAULT);
   }
 
   private TaskConfig(
@@ -141,7 +147,8 @@ public class TaskConfig implements TaskDirectory
       boolean encapsulatedTask,
       long tmpStorageBytesPerTask,
       boolean buildV10,
-      boolean virtualStoragePartialDownloadsEnabled
+      boolean virtualStoragePartialDownloadsEnabled,
+      SwappedIndexReleaseConfig swappedIndexRelease
   )
   {
     this.baseDir = baseDir;
@@ -156,6 +163,7 @@ public class TaskConfig implements TaskDirectory
     this.tmpStorageBytesPerTask = tmpStorageBytesPerTask;
     this.buildV10 = buildV10;
     this.virtualStoragePartialDownloadsEnabled = virtualStoragePartialDownloadsEnabled;
+    this.swappedIndexRelease = swappedIndexRelease;
   }
 
   @JsonProperty
@@ -260,6 +268,12 @@ public class TaskConfig implements TaskDirectory
     return virtualStoragePartialDownloadsEnabled;
   }
 
+  @JsonProperty
+  public SwappedIndexReleaseConfig getSwappedIndexRelease()
+  {
+    return swappedIndexRelease;
+  }
+
   private String defaultDir(@Nullable String configParameter, final String defaultVal)
   {
     if (configParameter == null) {
@@ -283,7 +297,8 @@ public class TaskConfig implements TaskDirectory
         encapsulatedTask,
         tmpStorageBytesPerTask,
         buildV10,
-        virtualStoragePartialDownloadsEnabled
+        virtualStoragePartialDownloadsEnabled,
+        swappedIndexRelease
     );
   }
 
@@ -301,7 +316,8 @@ public class TaskConfig implements TaskDirectory
         encapsulatedTask,
         tmpStorageBytesPerTask,
         buildV10,
-        virtualStoragePartialDownloadsEnabled
+        virtualStoragePartialDownloadsEnabled,
+        swappedIndexRelease
     );
   }
 }

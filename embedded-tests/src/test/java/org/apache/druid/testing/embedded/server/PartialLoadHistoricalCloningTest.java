@@ -116,7 +116,6 @@ public class PartialLoadHistoricalCloningTest extends EmbeddedClusterTestBase
         .useDefaultTimeoutForLatchableEmitter(60)
         .addCommonProperty("druid.indexer.task.buildV10", "true")
         .addCommonProperty("druid.storage.type", "local")
-        .addCommonProperty("druid.storage.zip", "false")
         .addServer(coordinator)
         .addServer(overlord)
         .addServer(indexer)

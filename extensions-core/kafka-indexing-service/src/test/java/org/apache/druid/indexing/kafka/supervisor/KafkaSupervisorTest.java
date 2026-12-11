@@ -2622,6 +2622,8 @@ public class KafkaSupervisorTest extends EasyMockSupport
     Assertions.assertEquals(singlePartitionMap(topic, 0, 3L, 1, 2L, 2, 1L), payload.getMinimumLag());
     Assertions.assertEquals(6L, (long) payload.getAggregateLag());
     Assertions.assertTrue(payload.getOffsetsLastUpdated().plusMinutes(1).isAfterNow());
+    Assertions.assertEquals(Set.of(), payload.getMissingStreamPartitions());
+    Assertions.assertEquals(Set.of(), payload.getMissingTaskPartitions());
   }
 
   @Test
@@ -6570,7 +6572,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
           spec,
           rowIngestionMetersFactory
       );
-      this.consumerProperties = spec.getIoConfig().getConsumerProperties();
+      this.consumerProperties = spec.getSpec().getIOConfig().getConsumerProperties();
     }
 
     @Override

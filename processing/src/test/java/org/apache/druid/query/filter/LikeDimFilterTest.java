@@ -152,25 +152,25 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
   @Test
   public void testPatternCompilation()
   {
-    assertCompilation("", ":[^$]");
-    assertCompilation("a", "a:[^a$]");
-    assertCompilation("abc", "abc:[^abc$]");
+    assertCompilation("", ":[^\\z]");
+    assertCompilation("a", "a:[^a\\z]");
+    assertCompilation("abc", "abc:[^abc\\z]");
     assertCompilation("a%", "a:[^a]");
-    assertCompilation("%a", ":[a$]");
+    assertCompilation("%a", ":[a\\z]");
     assertCompilation("%a%", ":[a]");
-    assertCompilation("%_a", ":[.a$]");
-    assertCompilation("_%a", ":[^., a$]");
-    assertCompilation("_%_a", ":[^., .a$]");
+    assertCompilation("%_a", ":[.a\\z]");
+    assertCompilation("_%a", ":[^., a\\z]");
+    assertCompilation("_%_a", ":[^., .a\\z]");
     assertCompilation("abc%", "abc:[^abc]");
-    assertCompilation("a%b", "a:[^a, b$]");
-    assertCompilation("abc%x", "abc:[^abc, x$]");
-    assertCompilation("abc%xyz", "abc:[^abc, xyz$]");
-    assertCompilation("____", ":[^....$]");
+    assertCompilation("a%b", "a:[^a, b\\z]");
+    assertCompilation("abc%x", "abc:[^abc, x\\z]");
+    assertCompilation("abc%xyz", "abc:[^abc, xyz\\z]");
+    assertCompilation("____", ":[^....\\z]");
     assertCompilation("%%%%", ":[]");
-    assertCompilation("%_%_%%__", ":[., ., ..$]");
-    assertCompilation("%_%a_%bc%_d_", ":[., a., bc, .d.$]");
-    assertCompilation("%1 _ 5%6", ":[1 . 5, 6$]");
-    assertCompilation("\\%_%a_\\%b\\\\c\\___%_%_d_w%x_y_z", "%:[^\\u0025., a.\\u0025b\\u005Cc_.., ., .d.w, x.y.z$]");
+    assertCompilation("%_%_%%__", ":[., ., ..\\z]");
+    assertCompilation("%_%a_%bc%_d_", ":[., a., bc, .d.\\z]");
+    assertCompilation("%1 _ 5%6", ":[1 . 5, 6\\z]");
+    assertCompilation("\\%_%a_\\%b\\\\c\\___%_%_d_w%x_y_z", "%:[^\\u0025., a.\\u0025b\\u005Cc_.., ., .d.w, x.y.z\\z]");
   }
 
   @Test
@@ -322,6 +322,22 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     assertMatch("%xy%yz", "xyyz", DruidPredicateMatch.TRUE);
     assertMatch("%1 _ 5%6", "1 2 3 1 4 5 6", DruidPredicateMatch.TRUE);
     assertMatch("1 _ 5%6", "1 2 3 1 4 5 6", DruidPredicateMatch.FALSE);
+  }
+
+  @Test
+  public void testPatternEndAnchorDoesNotMatchTrailingLineTerminator()
+  {
+    for (final String terminator : Arrays.asList("\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029")) {
+      final DruidPredicateMatch oneCharacter = DruidPredicateMatch.of(terminator.length() == 1);
+      assertMatch("abc", "abc" + terminator, DruidPredicateMatch.FALSE);
+      assertMatch("%abc", "xabc" + terminator, DruidPredicateMatch.FALSE);
+      assertMatch("a%c", "abc" + terminator, DruidPredicateMatch.FALSE);
+      assertMatch("", terminator, DruidPredicateMatch.FALSE);
+      assertMatch("abc_", "abc" + terminator, oneCharacter);
+      assertMatch("abc%", "abc" + terminator, DruidPredicateMatch.TRUE);
+    }
+    assertMatch("%b%", "a\nb\nc", DruidPredicateMatch.TRUE);
+    assertMatch("a%c", "a\nb\nc", DruidPredicateMatch.TRUE);
   }
 
   @Test

@@ -213,11 +213,11 @@ The cost-based autoscaler uses aggregate lag, which is the sum of the lag across
 |`scaleActionPeriodMillis`|How often, in milliseconds, Druid evaluates whether to scale.|No| `120000` (2 min)          |
 |`lagWeight`|How much weight to give the lag cost relative to the idle cost. Higher values make the autoscaler more aggressive about adding tasks to drain backlog.|No| `0.4`                     |
 |`idleWeight`|How much weight to give the idle cost relative to the lag cost. Higher values make the autoscaler more aggressive about removing over-provisioned tasks.|No| `0.6`                     |
-|`useTaskCountBoundariesOnScaleUp`|Limits scale-up to a small step relative to the current task count, preventing large jumps. Disable to allow the autoscaler to jump directly to any task count.|No| `false`                   |
+|`useTaskCountBoundariesOnScaleUp`|Limits scale-up to a small step relative to the current task count, preventing large jumps. Disable to allow the autoscaler to jump directly to any task count.|No| `true`                    |
 |`useTaskCountBoundariesOnScaleDown`|Limits scale-down to a small step relative to the current task count, preventing large drops. Disable to allow the autoscaler to drop directly to any task count.|No| `true`                    |
-|`minScaleUpDelay`|Minimum cooldown after a scale-up before the next scale-up is allowed. Specified as an ISO-8601 duration.|No| `PT15M`                   |
+|`minScaleUpDelay`|Minimum cooldown after a scale-up before the next scale-up is allowed. Specified as an ISO-8601 duration.|No| `PT30M`                   |
 |`minScaleDownDelay`|Minimum cooldown after a scale-down before the next scale-down is allowed. Specified as an ISO-8601 duration.|No| `PT30M`                   |
-|`scaleDownDuringTaskRolloverOnly`|If `true`, scale-down actions are deferred until the next task rollover. This avoids disrupting in-progress ingestion.|No| `false`                   |
+|`scaleDownDuringTaskRolloverOnly`|If `true`, scale-down actions are deferred until the next task rollover. This avoids disrupting in-progress ingestion.|No| `true`                    |
 |`criticalLagThreshold`|Sets the aggregate-lag threshold for the high-lag and critical-lag controls. At 75%, the autoscaler uses `highLagCostFactor` and bypasses the scale-up task-count boundary. At 100%, it skips cost minimization and jumps to `taskCountMax`. Must be greater than 0 when set. The threshold uses aggregate lag units: records for Kafka and Rabbit, and milliseconds for Kinesis.|No|`null` (disabled)|
 |`highLagCostFactor`|Cost factor applied when aggregate lag reaches 75% of `criticalLagThreshold`. Higher values increase the lag cost during high lag. Must be greater than or equal to 0. This property has no effect when `criticalLagThreshold` is `null`.|No|`6.0`|
 
@@ -324,7 +324,7 @@ For configuration properties specific to Kafka and Kinesis, see [Kafka tuning co
 |`maxTotalRows`|Long|The number of rows to aggregate across all segments; this number is post-aggregation rows. Handoff happens either if `maxRowsPerSegment` or `maxTotalRows` is reached or every `intermediateHandoffPeriod`, whichever happens earlier.|No|20000000|
 |`intermediateHandoffPeriod`|ISO 8601 period|The period that determines how often tasks hand off segments. Handoff occurs if `maxRowsPerSegment` or `maxTotalRows` is reached or every `intermediateHandoffPeriod`, whichever happens first.|No|`P2147483647D`|
 |`intermediatePersistPeriod`|ISO 8601 period|The period that determines the rate at which intermediate persists occur.|No|`PT10M`|
-|`maxPendingPersists`|Integer|Maximum number of persists that can be pending but not started. If a new intermediate persist exceeds this limit, Druid blocks ingestion until the currently running persist finishes. One persist can be running concurrently with ingestion, and none can be queued up. The maximum heap memory usage for indexing scales is `maxRowsInMemory * (2 + maxPendingPersists)`.|No|0|
+|`maxPendingPersists`|Integer|Maximum number of persists that can be pending but not started. If a new intermediate persist exceeds this limit, Druid blocks ingestion until the currently running persist finishes. One persist can be running concurrently with ingestion, and none can be queued up. A finished persist still counts as running until queries that started before it stop reading its in-memory data. See `druid.indexer.task.swappedIndexRelease.enabled`. The maximum heap memory usage for indexing scales is `maxRowsInMemory * (2 + maxPendingPersists)`.|No|0|
 |`indexSpec`|Object|Defines segment storage format options to use at indexing time. See [IndexSpec](../ingestion/ingestion-spec.md#indexspec) for more information.|No||
 |`indexSpecForIntermediatePersists`|Object|Defines segment storage format options to use at indexing time for intermediate persisted temporary segments. You can use `indexSpecForIntermediatePersists` to disable dimension/metric compression on intermediate segments to reduce memory required for final merging. However, disabling compression on intermediate segments might increase page cache use while they are used before getting merged into final segment published.|No||
 |`reportParseExceptions`|Boolean|DEPRECATED. If `true`, Druid throws exceptions encountered during parsing causing ingestion to halt. If `false`, Druid skips unparseable rows and fields. Setting `reportParseExceptions` to `true` overrides existing configurations for `maxParseExceptions` and `maxSavedParseExceptions`, setting `maxParseExceptions` to 0 and limiting `maxSavedParseExceptions` to not more than 1.|No|`false`|
@@ -407,6 +407,8 @@ The following example shows the status of a supervisor with the name `social_med
   },
   "aggregateLag": 0,
   "offsetsLastUpdated": "2024-01-30T22:13:19.335Z",
+  "missingStreamPartitions": [],
+  "missingTaskPartitions": [],
   "suspended": false,
   "healthy": true,
   "state": "RUNNING",
@@ -457,6 +459,13 @@ state until it is stopped, suspended, or hits a failure threshold and transition
 :::info
 For the Kafka indexing service, Druid may report the consumer lag per partition as a negative value if the supervisor hasn't received the latest offset response from Kafka. The aggregate lag value is always >= 0.
 :::
+
+For the Kafka indexing service, the status report also contains the following properties, computed from the same offsets as `latestOffsets` and `minimumLag`:
+
+- `missingTaskPartitions`: partitions present in the Kafka topic that have no ingested offset, either from a running task or from the metadata store. This is expected for a short while after partitions are added to the topic, and while the supervisor is suspended or idle for partitions that have no offset committed to the metadata store. The lag of such a partition is reported as its latest offset.
+- `missingStreamPartitions`: partitions that have an ingested offset but are no longer present in the Kafka topic, for example, after a topic matching a multi-topic pattern is deleted. Lag is not reported for these partitions.
+
+These properties are omitted until the supervisor has fetched the latest offsets from Kafka.
 
 ## SUPERVISORS system table
 

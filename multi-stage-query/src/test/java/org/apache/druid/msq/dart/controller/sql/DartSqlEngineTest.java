@@ -53,6 +53,24 @@ public class DartSqlEngineTest
         context.get(QueryContextParameters.TIMEOUT.getName())
     );
     Assertions.assertNotNull(context.get(QueryContextParameters.DART_QUERY_ID));
+    Assertions.assertEquals(
+        context.get(QueryContextParameters.DART_QUERY_ID),
+        context.get(QueryContextParameters.QUERY_ID)
+    );
+  }
+
+  @Test
+  public void testInitContextKeepsUserQueryId()
+  {
+    final DartSqlEngine engine = makeEngine(Map.of());
+    final QueryContext userContext =
+        QueryContext.of(Map.of(QueryContextParameters.QUERY_ID.getName(), "user-query-id"));
+
+    final QueryContext context = engine.initContext(userContext);
+
+    Assertions.assertEquals("user-query-id", context.get(QueryContextParameters.QUERY_ID));
+    Assertions.assertNotNull(context.get(QueryContextParameters.DART_QUERY_ID));
+    Assertions.assertNotEquals("user-query-id", context.get(QueryContextParameters.DART_QUERY_ID));
   }
 
   @Test

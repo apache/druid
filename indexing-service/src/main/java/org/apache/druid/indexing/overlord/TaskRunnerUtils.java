@@ -153,7 +153,11 @@ public class TaskRunnerUtils
       throw new RuntimeException(e);
     }
     catch (ExecutionException e) {
-      Throwables.propagateIfPossible(e.getCause(), IOException.class);
+      final Throwable cause = e.getCause();
+      if (cause != null) {
+        Throwables.throwIfInstanceOf(cause, IOException.class);
+        Throwables.throwIfUnchecked(cause);
+      }
       throw new RuntimeException(e);
     }
   }

@@ -134,7 +134,7 @@ The following runtime properties apply:
 |--------|-----------|-------|
 |`druid.query.search.searchStrategy`|Default search query strategy.|useIndexes|
 
-## Query context parameters {#query-context}
+## Query context parameters {/* #query-context */}
 
 The following query context parameters apply:
 

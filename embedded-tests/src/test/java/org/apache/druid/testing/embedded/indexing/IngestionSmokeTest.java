@@ -19,11 +19,20 @@
 
 package org.apache.druid.testing.embedded.indexing;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.google.common.base.Optional;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.TimestampSpec;
+import org.apache.druid.discovery.DiscoveryDruidNode;
+import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.indexer.TaskStatusPlus;
+import org.apache.druid.indexer.granularity.UniformGranularitySpec;
+import org.apache.druid.indexing.common.TaskLock;
+import org.apache.druid.indexing.common.TaskLockType;
+import org.apache.druid.indexing.common.actions.TaskActionHolder;
+import org.apache.druid.indexing.common.actions.TimeChunkLockTryAcquireAction;
 import org.apache.druid.indexing.common.task.CompactionTask;
 import org.apache.druid.indexing.common.task.IndexTask;
 import org.apache.druid.indexing.common.task.NoopTask;
@@ -40,9 +49,12 @@ import org.apache.druid.indexing.overlord.supervisor.SupervisorStatus;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.metadata.storage.postgresql.PostgreSQLMetadataStorageModule;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.http.SqlTaskStatus;
+import org.apache.druid.rpc.RequestBuilder;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.metadata.Metric;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
@@ -72,6 +84,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -462,6 +475,91 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
     Assertions.assertTrue(logs.contains(expectedLogLine), "Actual logs are: " + logs);
   }
 
+  @Test
+  public void test_waitingTask_showsConflictingLockInErrorMessage()
+  {
+    final Interval interval = Intervals.of("2025-06-01/2025-06-02");
+
+    // Start a high priority task
+    final String lockHolderTaskId = IdUtils.getRandomId();
+    final NoopTask lockHolderTask = new NoopTask(
+        lockHolderTaskId,
+        null,
+        dataSource,
+        300_000L,
+        0L,
+        Map.of("priority", 100)
+    );
+    cluster.callApi().onLeaderOverlord(o -> o.runTask(lockHolderTaskId, lockHolderTask));
+    eventCollector.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName(NoopTask.EVENT_STARTED)
+                      .hasDimension(DruidMetrics.TASK_ID, lockHolderTaskId)
+    );
+
+    // Acquire a lock for the task
+    final Map<String, TaskLock> responsePayload = cluster.callApi().serviceClient().onLeaderOverlord(
+        mapper -> new RequestBuilder(HttpMethod.POST, "/druid/indexer/v1/action")
+            .jsonContent(
+                mapper,
+                new TaskActionHolder(
+                    lockHolderTask,
+                    new TimeChunkLockTryAcquireAction(TaskLockType.EXCLUSIVE, interval)
+                )
+            ),
+        new TypeReference<>(){}
+    );
+    Assertions.assertNotNull(responsePayload);
+
+    final TaskLock lockResult = responsePayload.get("result");
+    Assertions.assertNotNull(lockResult);
+    Assertions.assertEquals(lockHolderTask.getGroupId(), lockResult.getGroupId());
+
+    // Submit an index task of lower priority which needs a lock on the same interval
+    final String waitingTaskId = IdUtils.getRandomId();
+    final IndexTask waitingTask = MoreResources.Task.BASIC_INDEX
+        .get()
+        .granularitySpec(new UniformGranularitySpec(Granularities.DAY, null, List.of(interval)))
+        .dataSource(dataSource)
+        .withId(waitingTaskId);
+    cluster.callApi().onLeaderOverlord(o -> o.runTask(waitingTaskId, waitingTask));
+
+    // Verify that the WAITING task reports the conflicting lock
+    final List<TaskStatusPlus> waitingTasks = cluster.callApi().waitForResult(
+        () -> cluster.callApi().getTasks(dataSource, "waiting"),
+        tasks -> tasks.size() == 1 && tasks.get(0).getErrorMsg() != null
+    ).go();
+
+    final TaskStatusPlus waitingTaskStatus = waitingTasks.get(0);
+    Assertions.assertEquals(waitingTaskId, waitingTaskStatus.getId());
+    Assertions.assertEquals(
+        StringUtils.format(
+            "Last lock attempt failed: Requested lock of type[EXCLUSIVE] on interval[%1$s] with priority[50]"
+            + " conflicts with [1] existing lock(s) of same or higher priority:"
+            + " [Lock of type[EXCLUSIVE] on interval[%1$s] with priority[100] held by tasks[%2$s]]",
+            interval, lockHolderTaskId
+        ),
+        waitingTaskStatus.getErrorMsg()
+    );
+
+    // Verify that the message is also available in sys.tasks
+    final String sysTasksErrorMsg = cluster.runSql(
+        "SELECT error_msg FROM sys.tasks WHERE task_id = '%s' AND runner_status = 'WAITING'",
+        waitingTaskId
+    );
+    Assertions.assertTrue(
+        sysTasksErrorMsg.contains(StringUtils.format("held by tasks[%s]", lockHolderTaskId)),
+        "Actual error_msg in sys.tasks: " + sysTasksErrorMsg
+    );
+
+    // Cancel the waiting task while the lock is still held so that it never
+    // starts running on a worker
+    cluster.callApi().onLeaderOverlord(o -> o.cancelTask(waitingTaskId));
+    cluster.callApi().waitForResult(
+        () -> cluster.callApi().getTaskStatus(waitingTaskId),
+        status -> status.isComplete()
+    ).go();
+  }
+
   private KafkaSupervisorSpec createKafkaSupervisor(String topic)
   {
     return createKafkaSupervisor(topic, Period.millis(500));
@@ -541,12 +639,25 @@ public class IngestionSmokeTest extends EmbeddedClusterTestBase
     );
   }
 
+  /**
+   * Waits, for each Broker, for a metadata cache sync that began after this method was called, since a SQL query
+   * may be served by any of them. Earlier syncs are skipped because the HTTP emitter can deliver their events late.
+   */
   protected void waitForNextBrokerCacheSync()
   {
-    eventCollector.latchableEmitter().waitForNextEvent(
-        event -> event.hasMetricName("segment/metadataCache/sync/time")
-                      .hasService("druid/broker")
-    );
+    final DateTime waitStart = DateTimes.nowUtc();
+    final Collection<DiscoveryDruidNode> brokers =
+        broker.bindings().nodeDiscovery().getForNodeRole(NodeRole.BROKER).getAllNodes();
+    for (final DiscoveryDruidNode brokerNode : brokers) {
+      ServiceMetricEvent syncEvent;
+      do {
+        syncEvent = eventCollector.latchableEmitter().waitForNextEvent(
+            event -> event.hasMetricName("segment/metadataCache/sync/time")
+                          .hasService("druid/broker")
+                          .hasHost(brokerNode.getDruidNode().getHostAndPortToUse())
+        );
+      } while (!syncEvent.getCreatedTime().minus(syncEvent.getValue().longValue()).isAfter(waitStart));
+    }
   }
 
   /**
