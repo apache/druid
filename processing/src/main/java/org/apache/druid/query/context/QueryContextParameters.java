@@ -2410,12 +2410,13 @@ public final class QueryContextParameters
           .since("40.0.0").query(Query.SQL).engine(Engine.MSQ)
           .description(
               """
-              Whether worker tasks write segments in the V10 segment format. When unset, `druid.indexer.task.buildV10`
-              applies.
+              Whether worker tasks write segments in the [v10 segment format](../design/segments.md#v10-segment-file)
+              instead of v9.
               """
           )
+          .defaultDescription("The value of `druid.indexer.task.buildV10` on the worker, which defaults to `false`")
           .statement(StatementType.INSERT, StatementType.REPLACE)
-          .visibility(Visibility.HIDDEN)
+          .visibility(Visibility.PUBLIC)
           .build();
 
   // endregion

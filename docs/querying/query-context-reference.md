@@ -1215,6 +1215,18 @@ The following parameters apply to [SQL-based ingestion](../multi-stage-query/ind
 |**Statement**|SELECT, INSERT, REPLACE|
 |**Since**|38.0.0|
 
+### `buildV10`
+
+| | |
+|---|---|
+|**Description**|Whether worker tasks write segments in the [v10 segment format](../design/segments.md#v10-segment-file) instead of v9.|
+|**Type**|Boolean|
+|**Default**|The value of `druid.indexer.task.buildV10` on the worker, which defaults to `false`|
+|**Query**|SQL|
+|**Engine**|MSQ|
+|**Statement**|INSERT, REPLACE|
+|**Since**|40.0.0|
+
 ### `catalogValidationEnabled`
 
 | | |
