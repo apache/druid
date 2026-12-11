@@ -271,6 +271,31 @@ public class OverlordDataSourcesResourceTest
   }
 
   @Test
+  public void testMarkNonOvershadowedSegmentsAsUsed_byIntervalWithEmptySegmentIds()
+  {
+    dataSourcesResource.markAllSegmentsAsUnused(TestDataSource.WIKI, createHttpServletRequest());
+
+    final Interval interval = Intervals.of(WIKI_SEGMENTS_START + "/P3D");
+    final Response response = dataSourcesResource.markNonOvershadowedSegmentsAsUsed(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(interval, Collections.emptySet(), null)
+    );
+    verifyNumSegmentsUpdated(3, response);
+  }
+
+  @Test
+  public void testMarkNonOvershadowedSegmentsAsUsed_byIntervalWithEmptyVersions()
+  {
+    dataSourcesResource.markAllSegmentsAsUnused(TestDataSource.WIKI, createHttpServletRequest());
+
+    final Response response = dataSourcesResource.markNonOvershadowedSegmentsAsUsed(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(Intervals.ETERNITY, null, Collections.emptyList())
+    );
+    verifyNumSegmentsUpdated(0, response);
+  }
+
+  @Test
   public void testMarkNonOvershadowedSegmentsAsUsed_byIntervalAndVersion()
   {
     dataSourcesResource.markAllSegmentsAsUnused(TestDataSource.WIKI, createHttpServletRequest());

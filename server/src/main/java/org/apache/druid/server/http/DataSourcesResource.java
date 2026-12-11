@@ -211,31 +211,6 @@ public class DataSourcesResource
   }
 
   /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markNonOvershadowedSegmentsAsUsed} instead.
-   */
-  @Deprecated
-  @POST
-  @Path("/{dataSourceName}/markUsed")
-  @Produces(MediaType.APPLICATION_JSON)
-  @ResourceFilters(DatasourceResourceFilter.class)
-  public Response markAsUsedNonOvershadowedSegments(
-      @PathParam("dataSourceName") final String dataSourceName,
-      final SegmentsToUpdateFilter payload
-  )
-  {
-    if (payload == null || !payload.isValid()) {
-      return Response
-          .status(Response.Status.BAD_REQUEST)
-          .entity(SegmentsToUpdateFilter.INVALID_PAYLOAD_ERROR_MESSAGE)
-          .build();
-    } else {
-      RemoteSegmentUpdateOperation remoteOperation
-          = () -> overlordClient.markNonOvershadowedSegmentsAsUsed(dataSourceName, payload);
-      return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-    }
-  }
-
-  /**
    * @deprecated Use {@code OverlordDataSourcesResource#markSegmentsAsUnused} instead.
    */
   @Deprecated

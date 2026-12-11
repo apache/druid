@@ -322,6 +322,9 @@ within the specified interval that match the optional list of versions; partiall
 
 `POST` `/druid/indexer/v1/datasources/{datasource}/markUsed`
 
+The deprecated Coordinator endpoint `POST /druid/coordinator/v1/datasources/{datasource}/markUsed` has been removed.
+Use this Overlord endpoint with the same request body.
+
 #### Request body
 
 The group of segments is sent as a JSON request payload that accepts the following properties:
