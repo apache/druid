@@ -16950,7 +16950,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     final String sql = """
         with t AS (
-          SELECT m2 as mo, COUNT(m1) as trend_score
+          SELECT
+            m2 as mo,
+            COUNT(m1) as trend_score
           FROM "foo"
           GROUP BY 1
           ORDER BY trend_score DESC
