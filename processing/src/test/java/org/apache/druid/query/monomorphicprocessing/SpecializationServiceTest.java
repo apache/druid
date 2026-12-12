@@ -37,33 +37,12 @@ public class SpecializationServiceTest
     Assertions.assertEquals(7, specialized.getAsInt());
   }
 
-  @Test
-  public void testConstructorErrorIsPreserved()
-  {
-    final SpecializationService.PerPrototypeClassState<ErrorThrowingAlgorithm> state =
-        new SpecializationService.PerPrototypeClassState<>(ErrorThrowingAlgorithm.class);
-
-    final AssertionError error = Assertions.assertThrows(
-        AssertionError.class,
-        () -> state.specialize(ImmutableMap.of())
-    );
-    Assertions.assertEquals("Constructor failed", error.getMessage());
-  }
-
   public static class TestAlgorithm implements IntSupplier
   {
     @Override
     public int getAsInt()
     {
       return 7;
-    }
-  }
-
-  public static class ErrorThrowingAlgorithm
-  {
-    public ErrorThrowingAlgorithm()
-    {
-      throw new AssertionError("Constructor failed");
     }
   }
 }

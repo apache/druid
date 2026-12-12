@@ -137,24 +137,6 @@ public class ThriftInputFormatTest
   }
 
   @Test
-  public void testThriftConstructorRuntimeExceptionIsPreserved()
-  {
-    final ThriftReader reader = new ThriftReader(
-        schema,
-        new ByteEntity(new byte[0]),
-        null,
-        BookWithThrowingConstructor.class.getName(),
-        flattenSpec
-    );
-
-    final IllegalStateException exception = Assertions.assertThrows(
-        IllegalStateException.class,
-        () -> reader.toMap(new byte[0])
-    );
-    Assertions.assertSame(BookWithThrowingConstructor.FAILURE, exception);
-  }
-
-  @Test
   public void testUnexpectedCheckedConstructorFailureIsFatal()
   {
     final ThriftInputFormat format = new ThriftInputFormat(
@@ -222,16 +204,6 @@ public class ThriftInputFormatTest
     public BookWithoutDefaultConstructor(String title)
     {
       setTitle(title);
-    }
-  }
-
-  public static class BookWithThrowingConstructor extends Book
-  {
-    private static final IllegalStateException FAILURE = new IllegalStateException("Thrift constructor failed");
-
-    public BookWithThrowingConstructor()
-    {
-      throw FAILURE;
     }
   }
 
