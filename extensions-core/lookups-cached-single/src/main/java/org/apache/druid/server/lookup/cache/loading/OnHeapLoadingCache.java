@@ -24,6 +24,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.google.common.util.concurrent.ExecutionError;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import org.apache.druid.java.util.common.logger.Logger;
 
 import java.util.Map;
@@ -131,8 +133,11 @@ public class OnHeapLoadingCache<K, V> implements LoadingCache<K, V>
             try {
               return valueLoader.call();
             }
-            catch (RuntimeException | Error e) {
-              throw e;
+            catch (RuntimeException e) {
+              throw new UncheckedExecutionException(e);
+            }
+            catch (Error e) {
+              throw new ExecutionError(e);
             }
             catch (Exception e) {
               throw new WrappedCallableException(e);
