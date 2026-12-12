@@ -21,11 +21,13 @@ package org.apache.druid.iceberg.input;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import org.apache.druid.data.input.BatchToInputRowIterator;
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
@@ -34,16 +36,24 @@ import org.apache.druid.iceberg.filter.IcebergEqualsFilter;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.java.util.common.parsers.ParseException;
+import org.apache.druid.query.rowsandcols.RowsAndColumns;
+import org.apache.druid.query.rowsandcols.column.Column;
+import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableScan;
+import org.apache.iceberg.arrow.vectorized.ArrowReader;
+import org.apache.iceberg.arrow.vectorized.ColumnarBatch;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.parquet.Parquet;
@@ -52,6 +62,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -60,7 +73,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 public class IcebergArrowInputSourceReaderTest
 {
@@ -129,6 +144,43 @@ public class IcebergArrowInputSourceReaderTest
   }
 
   @Test
+  public void testBatchReadUsesArrowBackedRowsAcrossBatches() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.1), row(2_000L, "bob", 2.2), row(3_000L, "alice", 3.3));
+
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        INPUT_SCHEMA,
+        2
+    );
+
+    try (BatchToInputRowIterator rows = new BatchToInputRowIterator(
+        reader.readBatches(new NoopInputStats()),
+        INPUT_SCHEMA
+    )) {
+      InputRow row = rows.next();
+      Assertions.assertEquals(1_000L, row.getTimestampFromEpoch());
+      Assertions.assertEquals("alice", row.getRaw("name"));
+      Assertions.assertEquals(1.1, row.getMetric("value").doubleValue());
+
+      row = rows.next();
+      Assertions.assertEquals(2_000L, row.getTimestampFromEpoch());
+      Assertions.assertEquals("bob", row.getRaw("name"));
+      Assertions.assertEquals(2.2, row.getMetric("value").doubleValue());
+
+      row = rows.next();
+      Assertions.assertEquals(3_000L, row.getTimestampFromEpoch());
+      Assertions.assertEquals("alice", row.getRaw("name"));
+      Assertions.assertEquals(3.3, row.getMetric("value").doubleValue());
+      Assertions.assertFalse(rows.hasNext());
+    }
+  }
+
+  @Test
   public void testHighPrecisionDecimalIsRejected() throws IOException
   {
     final Schema decimalSchema = new Schema(
@@ -158,6 +210,62 @@ public class IcebergArrowInputSourceReaderTest
 
     final DruidException exception = Assertions.assertThrows(DruidException.class, reader::read);
     Assertions.assertTrue(exception.getMessage().contains("precision greater than 18"));
+  }
+
+  @Test
+  public void testIteratorsCanBeClosedTwice() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.1), row(2_000L, "bob", 2.2));
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        INPUT_SCHEMA,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    // Native batch closes the reader iterator twice: once through its wrapper, once directly.
+    final CloseableIterator<InputRow> rows = reader.read(new NoopInputStats());
+    while (rows.hasNext()) {
+      rows.next();
+    }
+    rows.close();
+    Assertions.assertDoesNotThrow(rows::close);
+
+    final CloseableIterator<RowsAndColumns> batches = reader.readBatches(new NoopInputStats());
+    while (batches.hasNext()) {
+      batches.next();
+    }
+    batches.close();
+    Assertions.assertDoesNotThrow(batches::close);
+  }
+
+  @Test
+  public void testFindColumnReturnsNullForColumnsNotInBatch() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.1));
+    final TableScan scan = table.newScan().select("ts", "name");
+
+    try (
+        ArrowReader arrowReader = new ArrowReader(scan, IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE, false);
+        CloseableIterable<CombinedScanTask> tasks = scan.planTasks();
+        org.apache.iceberg.io.CloseableIterator<ColumnarBatch> batches = arrowReader.open(tasks)
+    ) {
+      // The layout lists "value", but the batch only has vectors for the projected "ts" and "name".
+      final IcebergArrowRowsAndColumns rowsAndColumns = new IcebergArrowRowsAndColumns(
+          batches.next(),
+          new IcebergArrowRowsAndColumns.Layout(SCHEMA)
+      );
+      final Column nameColumn = rowsAndColumns.findColumn("name");
+      Assertions.assertNotNull(nameColumn);
+      Assertions.assertNull(rowsAndColumns.findColumn("value"));
+      Assertions.assertNull(rowsAndColumns.findColumn("missing"));
+      Assertions.assertThrows(UnsupportedOperationException.class, () -> nameColumn.toAccessor().getType());
+      Assertions.assertThrows(UnsupportedOperationException.class, () -> nameColumn.toAccessor().compareRows(0, 0));
+    }
   }
 
   @Test
@@ -310,8 +418,15 @@ public class IcebergArrowInputSourceReaderTest
     final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
     final int count = 5_000;
     final GenericRecord[] data = new GenericRecord[count];
+    long expectedChecksum = 1;
     for (int i = 0; i < count; i++) {
-      data[i] = row((long) (i + 1) * 1000, "user" + i, i * 0.1);
+      final long timestamp = (long) (i + 1) * 1000;
+      final String name = "user" + i;
+      final double value = i * 0.1;
+      data[i] = row(timestamp, name, value);
+      expectedChecksum = 31 * expectedChecksum + timestamp;
+      expectedChecksum = 31 * expectedChecksum + name.hashCode();
+      expectedChecksum = 31 * expectedChecksum + Double.hashCode(value);
     }
     writeRows(table, data);
 
@@ -324,8 +439,100 @@ public class IcebergArrowInputSourceReaderTest
         IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
     );
 
-    final List<InputRow> rows = readAll(reader);
-    Assertions.assertEquals(count, rows.size());
+    Assertions.assertEquals(expectedChecksum, readChecksum(reader.read(new NoopInputStats()), count));
+    Assertions.assertEquals(
+        expectedChecksum,
+        readChecksum(new BatchToInputRowIterator(reader.readBatches(new NoopInputStats()), INPUT_SCHEMA), count)
+    );
+  }
+
+  @Test
+  public void testBadTimestampsAreParseErrorsOnBothPaths() throws IOException
+  {
+    final Schema schema = new Schema(
+        Types.NestedField.optional(1, "ts", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get())
+    );
+    final Table table = catalog.retrieveCatalog().createTable(tableId, schema);
+    writeRows(
+        table,
+        schema,
+        record(schema, "ts", "2024-01-01T00:00:00Z", "name", "first"),
+        record(schema, "ts", null, "name", "nullTimestamp"),
+        record(schema, "ts", "not-a-time", "name", "badTimestamp"),
+        record(schema, "ts", "2024-01-01T01:00:00Z", "name", "last")
+    );
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("ts", "iso", null),
+        DimensionsSpec.builder().setDimensions(ImmutableList.of(new StringDimensionSchema("name"))).build(),
+        ColumnsFilter.all()
+    );
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        inputRowSchema,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    final List<String> expected = ImmutableList.of("first", "ParseException", "ParseException", "last");
+    Assertions.assertEquals(expected, namesOrParseErrors(reader.read(new NoopInputStats())));
+    Assertions.assertEquals(
+        expected,
+        namesOrParseErrors(new BatchToInputRowIterator(reader.readBatches(new NoopInputStats()), inputRowSchema))
+    );
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("parityDimensionsSpecs")
+  public void testRowAndBatchPathsReturnSameRows(final String mode, final DimensionsSpec dimensionsSpec)
+      throws IOException
+  {
+    final Schema schema = new Schema(
+        Types.NestedField.required(1, "ts", Types.LongType.get()),
+        Types.NestedField.optional(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "value", Types.DoubleType.get()),
+        Types.NestedField.optional(4, "count", Types.LongType.get())
+    );
+    final Table table = catalog.retrieveCatalog().createTable(tableId, schema);
+    writeRows(
+        table,
+        schema,
+        record(schema, "ts", 1_000L, "name", "alice", "value", 1.5, "count", 10L),
+        record(schema, "ts", 2_000L, "name", null, "value", 2.5, "count", null),
+        record(schema, "ts", 3_000L, "name", "carol", "value", null, "count", 30L)
+    );
+    final InputRowSchema inputRowSchema =
+        new InputRowSchema(new TimestampSpec("ts", "millis", null), dimensionsSpec, ColumnsFilter.all());
+    // Batch size 2 so the three rows span two batches.
+    final IcebergArrowInputSourceReader reader =
+        new IcebergArrowInputSourceReader(table, null, null, true, inputRowSchema, 2);
+
+    Assertions.assertEquals(
+        describeRows(reader.read(new NoopInputStats())),
+        describeRows(new BatchToInputRowIterator(reader.readBatches(new NoopInputStats()), inputRowSchema)),
+        mode
+    );
+  }
+
+  private static Stream<Arguments> parityDimensionsSpecs()
+  {
+    final DimensionsSpec explicit = DimensionsSpec.builder()
+                                                  .setDimensions(ImmutableList.of(
+                                                      new StringDimensionSchema("name"),
+                                                      new LongDimensionSchema("count")
+                                                  ))
+                                                  .build();
+    final DimensionsSpec includeAll = DimensionsSpec.builder()
+                                                    .setDimensions(ImmutableList.of(new StringDimensionSchema("name")))
+                                                    .setIncludeAllDimensions(true)
+                                                    .build();
+    return Stream.of(
+        Arguments.of("explicit", explicit),
+        Arguments.of("includeAllDimensions", includeAll),
+        Arguments.of("schemaless", DimensionsSpec.EMPTY)
+    );
   }
 
   @Test
@@ -593,6 +800,67 @@ public class IcebergArrowInputSourceReaderTest
     try (CloseableIterator<InputRow> it = reader.read(new NoopInputStats())) {
       while (it.hasNext()) {
         result.add(it.next());
+      }
+    }
+    return result;
+  }
+
+  private static long readChecksum(final CloseableIterator<InputRow> rows, final int expectedRowCount)
+      throws IOException
+  {
+    long checksum = 1;
+    int rowCount = 0;
+    try (rows) {
+      while (rows.hasNext()) {
+        final InputRow row = rows.next();
+        checksum = 31 * checksum + row.getTimestampFromEpoch();
+        checksum = 31 * checksum + Objects.hashCode(row.getRaw("name"));
+        checksum = 31 * checksum + Objects.hashCode(row.getRaw("value"));
+        rowCount++;
+      }
+    }
+    Assertions.assertEquals(expectedRowCount, rowCount);
+    return checksum;
+  }
+
+  private static GenericRecord record(final Schema schema, final Object... fieldsAndValues)
+  {
+    final GenericRecord record = GenericRecord.create(schema);
+    for (int i = 0; i < fieldsAndValues.length; i += 2) {
+      record.setField((String) fieldsAndValues[i], fieldsAndValues[i + 1]);
+    }
+    return record;
+  }
+
+  private static List<String> namesOrParseErrors(final CloseableIterator<InputRow> rows) throws IOException
+  {
+    final List<String> result = new ArrayList<>();
+    try (rows) {
+      while (rows.hasNext()) {
+        try {
+          result.add((String) rows.next().getRaw("name"));
+        }
+        catch (ParseException e) {
+          result.add("ParseException");
+        }
+      }
+    }
+    return result;
+  }
+
+  private static List<String> describeRows(final CloseableIterator<InputRow> rows) throws IOException
+  {
+    final List<String> result = new ArrayList<>();
+    try (rows) {
+      while (rows.hasNext()) {
+        final InputRow row = rows.next();
+        result.add(
+            row.getTimestampFromEpoch()
+            + " dims=" + row.getDimensions()
+            + " name=" + row.getDimension("name") + "/" + row.getRaw("name")
+            + " value=" + row.getRaw("value") + "/" + row.getMetric("value")
+            + " count=" + row.getRaw("count") + "/" + row.getMetric("count")
+        );
       }
     }
     return result;
