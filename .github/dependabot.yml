@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "maven"
     directory: "/"
+    labels: ["Area - Dependencies"]
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 20
@@ -58,6 +59,7 @@ updates:
     directories:
       - "/website/"
       - "/web-console/"
+    labels: ["Area - Dependencies"]
     schedule:
       interval: "weekly"
     commit-message:
@@ -74,6 +76,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    labels: ["Area - GitHub Actions"]
     schedule:
       interval: "weekly"
     cooldown:

@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -164,8 +166,13 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
     verifyAll();
   }
 
-  @Test
-  public void testPushNoZipV10StampsRangeableTrue() throws Exception
+  /**
+   * V10 segments do not accept external compression, so with zip on they are pushed exactly as with zip off, keeping
+   * them range-readable for partial loads.
+   */
+  @ParameterizedTest(name = "zip={0}")
+  @ValueSource(booleans = {false, true})
+  public void testPushV10IsUncompressedAndStampsRangeableTrue(boolean zip) throws Exception
   {
     // A real V10 segment rather than a hand-made file, so the layout under test is whatever IndexMergerV10 actually
     // writes: one druid.segment whose leading byte is the version getVersionFromDir reads.
@@ -191,7 +198,7 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
     DataSegment segmentToPush = newSegmentToPush(segmentSize);
 
     GoogleDataSegmentPusher pusher = createMockBuilder(GoogleDataSegmentPusher.class)
-        .withConstructor(storage, googleAccountConfig, INPUT_DATA_CONFIG, NO_ZIP_CONFIG)
+        .withConstructor(storage, googleAccountConfig, INPUT_DATA_CONFIG, zip ? ZIP_CONFIG : NO_ZIP_CONFIG)
         .addMockedMethod("insert", File.class, String.class, String.class)
         .createMock();
 

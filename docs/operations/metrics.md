@@ -424,6 +424,15 @@ The following metrics are emitted only when [segment metadata caching](../config
 |`segment/metadataCache/indexingState/added`|Number of segment indexing states added to the cache during the latest sync.||
 |`segment/metadataCache/indexingState/deleted`|Number of segment indexing states deleted from the cache during the latest sync.||
 
+### Unused segments
+
+The Overlord leader emits these metrics once a week, and also 2 hours after it becomes leader.
+
+|Metric|Description|Dimensions|
+|------|-----------|----------|
+|`segment/unused/count`|Total number of unused segments in the metadata store for a given datasource. Not emitted for a datasource that has no unused segments.|`dataSource`|
+|`segment/unused/scan/time`|Time taken in milliseconds to count the unused segments of all datasources.||
+
 ### Auto-kill unused segments
 
 These metrics are emitted only if [auto-kill of unused segments](../data-management/delete.md#auto-kill-data-on-the-overlord) is enabled on the Overlord.
