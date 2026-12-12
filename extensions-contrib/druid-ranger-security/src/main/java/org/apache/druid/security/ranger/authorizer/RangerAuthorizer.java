@@ -115,10 +115,10 @@ public class RangerAuthorizer implements Authorizer
     }
 
     if (result != null && result.getIsAllowed()) {
-      return new Access(true);
+      return Access.OK;
     }
 
-    return new Access(false);
+    return Access.DENIED;
   }
 }
 
