@@ -46,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.sql.SQLException;
 
 public class ThriftInputFormatTest
 {
@@ -119,6 +120,22 @@ public class ThriftInputFormatTest
   }
 
   @Test
+  public void testUnexpectedCheckedConstructorFailureIsFatal()
+  {
+    final ThriftInputFormat format = new ThriftInputFormat(
+        flattenSpec,
+        null,
+        BookWithUnexpectedCheckedFailure.class.getName()
+    );
+
+    final RuntimeException exception = Assertions.assertThrowsExactly(
+        RuntimeException.class,
+        () -> readSingleRow(format, new byte[0])
+    );
+    Assertions.assertSame(BookWithUnexpectedCheckedFailure.FAILURE, exception.getCause());
+  }
+
+  @Test
   public void testSerde() throws Exception
   {
     ObjectMapper mapper = new DefaultObjectMapper();
@@ -162,6 +179,16 @@ public class ThriftInputFormatTest
       InputRow row = iterator.next();
       Assertions.assertFalse(iterator.hasNext());
       return row;
+    }
+  }
+
+  public static class BookWithUnexpectedCheckedFailure extends Book
+  {
+    private static final SQLException FAILURE = new SQLException("Thrift constructor failed");
+
+    public BookWithUnexpectedCheckedFailure() throws SQLException
+    {
+      throw FAILURE;
     }
   }
 }

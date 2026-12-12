@@ -63,9 +63,9 @@ public class BitmapCreationBenchmark
   final BitmapFactory factory;
 
   public BitmapCreationBenchmark(Class<? extends BitmapSerdeFactory> clazz)
-      throws IllegalAccessException, InstantiationException
+      throws ReflectiveOperationException
   {
-    BitmapSerdeFactory serdeFactory = clazz.newInstance();
+    final BitmapSerdeFactory serdeFactory = clazz.getDeclaredConstructor().newInstance();
     factory = serdeFactory.getBitmapFactory();
   }
 

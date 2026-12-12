@@ -39,6 +39,7 @@ java.lang.Byte#<init>(byte) @ Use primitive byte, or Byte.valueOf(byte) instead.
 java.lang.Byte#<init>(java.lang.String) @ Use parseByte(String) to convert a string to a byte primitive, or use valueOf(String) to convert a string to a Byte object.
 java.lang.Character#<init>(char) @ Use Character.valueOf(char) instead.
 java.lang.Class#getCanonicalName() @ Class.getCanonicalName can return null for anonymous types, use Class.getName instead.
+java.lang.Class#newInstance() @ Use getDeclaredConstructor().newInstance() and handle constructor failures wrapped in InvocationTargetException.
 java.lang.Double#<init>(double) @ Use primitive double, or Double.valueOf(double) instead.
 java.lang.Double#<init>(java.lang.String) @ Use parseDouble(String) to convert a string to a double primitive, or use valueOf(String) to convert a string to a Double object.
 java.lang.Float#<init>(double) @ Use primitive float, or Float.valueOf(float) instead.
