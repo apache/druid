@@ -181,8 +181,15 @@ type TableRow = Row<typeof features, any>;
 const EMPTY_ARRAY: any[] = [];
 const DEFAULT_PAGE_SIZE_OPTIONS = [5, 10, 20, 25, 50, 100];
 const DEFAULT_MIN_WIDTH = 100;
+const DEFAULT_INITIAL_VIEWPORT_WIDTH = 1600;
 const EXPANDER_WIDTH = 35;
 const MIN_RESIZE_WIDTH = 11;
+
+function getInitialViewportWidth(): number {
+  return typeof window !== 'undefined' && window.innerWidth > 0
+    ? window.innerWidth
+    : DEFAULT_INITIAL_VIEWPORT_WIDTH;
+}
 
 interface LeafColumn<T> {
   id: string;
@@ -582,7 +589,10 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
   // A click that ends a column resize should not also sort the column
   const suppressSortClick = useRef(false);
   const tableRef = useRef<HTMLDivElement>(null);
-  const [horizontalScroll, setHorizontalScroll] = useState({ scrollLeft: 0, viewportWidth: 0 });
+  const [horizontalScroll, setHorizontalScroll] = useState(() => ({
+    scrollLeft: 0,
+    viewportWidth: virtualizeColumns ? getInitialViewportWidth() : 0,
+  }));
   const shouldVirtualizeColumns = Boolean(virtualizeColumns && !hasHeaderGroups);
 
   useEffect(() => {
@@ -591,13 +601,14 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
     if (!el) return;
 
     const updateViewport = () => {
-      const viewportWidth = el.clientWidth;
+      const measuredWidth = el.clientWidth;
       const scrollLeft = el.scrollLeft;
-      setHorizontalScroll(prev =>
-        prev.viewportWidth === viewportWidth && prev.scrollLeft === scrollLeft
+      setHorizontalScroll(prev => {
+        const viewportWidth = measuredWidth > 0 ? measuredWidth : prev.viewportWidth;
+        return prev.viewportWidth === viewportWidth && prev.scrollLeft === scrollLeft
           ? prev
-          : { scrollLeft, viewportWidth },
-      );
+          : { scrollLeft, viewportWidth };
+      });
     };
 
     updateViewport();
@@ -962,12 +973,13 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
             ? e => {
                 const target = e.currentTarget;
                 const scrollLeft = target.scrollLeft;
-                const viewportWidth = target.clientWidth;
-                setHorizontalScroll(prev =>
-                  prev.scrollLeft === scrollLeft && prev.viewportWidth === viewportWidth
+                const measuredWidth = target.clientWidth;
+                setHorizontalScroll(prev => {
+                  const viewportWidth = measuredWidth > 0 ? measuredWidth : prev.viewportWidth;
+                  return prev.scrollLeft === scrollLeft && prev.viewportWidth === viewportWidth
                     ? prev
-                    : { scrollLeft, viewportWidth },
-                );
+                    : { scrollLeft, viewportWidth };
+                });
               }
             : undefined
         }

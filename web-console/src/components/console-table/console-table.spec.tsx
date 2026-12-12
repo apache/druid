@@ -462,6 +462,11 @@ describe('ConsoleTable', () => {
       />,
     );
 
+    // Initial render is already bounded before any scroll or ResizeObserver callback runs
+    const firstCommitHeaders = Array.from(container.querySelectorAll('.ct-thead.-header .ct-th'));
+    expect(firstCommitHeaders.length).toBeLessThan(200);
+    expect(container.querySelector('.ct-thead.-header .ct-virtual-spacer')).toBeTruthy();
+
     const tableEl = container.querySelector('.ct-table')!;
     Object.defineProperty(tableEl, 'clientWidth', { configurable: true, value: 300 });
     Object.defineProperty(tableEl, 'scrollLeft', { configurable: true, writable: true, value: 0 });
@@ -483,5 +488,52 @@ describe('ConsoleTable', () => {
     expect(scrolledHeaders).toHaveLength(7);
     expect(scrolledHeaders[0].textContent).toEqual('Col 48');
     expect(scrolledHeaders[scrolledHeaders.length - 1].textContent).toEqual('Col 54');
+  });
+
+  it('preserves pending filter edits when scrolling offscreen before debounce', () => {
+    const manyColumns: ConsoleTableColumn<Record<string, string>>[] = Array.from(
+      { length: 200 },
+      (_, i) => ({
+        Header: `Col ${i}`,
+        accessor: `c${i}`,
+        width: 100,
+      }),
+    );
+    const row: Record<string, string> = {};
+    for (let i = 0; i < 200; i++) row[`c${i}`] = `v${i}`;
+
+    const onFilteredChange = jest.fn();
+    const { container } = render(
+      <ConsoleTable
+        data={[row]}
+        columns={manyColumns}
+        filterable
+        onFilteredChange={onFilteredChange}
+        defaultPageSize={1}
+        showPagination={false}
+        virtualizeColumns
+      />,
+    );
+
+    const tableEl = container.querySelector('.ct-table')!;
+    Object.defineProperty(tableEl, 'clientWidth', { configurable: true, value: 300 });
+    Object.defineProperty(tableEl, 'scrollLeft', { configurable: true, writable: true, value: 0 });
+    fireEvent.scroll(tableEl);
+
+    const firstInput = container.querySelector('.ct-thead.-filters .ct-th input')!;
+    fireEvent.change(firstInput, { target: { value: 'v0' } });
+
+    // Scroll far right before the 1s filter debounce fires, unmounting column 0's filter input
+    tableEl.scrollLeft = 5000;
+    fireEvent.scroll(tableEl);
+    expect(onFilteredChange).toHaveBeenLastCalledWith([{ id: 'c0', value: '~v0' }]);
+
+    // Scrolling back restores the persisted filter value in column 0's input
+    tableEl.scrollLeft = 0;
+    fireEvent.scroll(tableEl);
+    const restoredInput = container.querySelector<HTMLInputElement>(
+      '.ct-thead.-filters .ct-th input',
+    )!;
+    expect(restoredInput.value).toEqual('v0');
   });
 });
