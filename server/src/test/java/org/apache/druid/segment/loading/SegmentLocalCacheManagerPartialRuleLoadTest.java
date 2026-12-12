@@ -49,6 +49,7 @@ import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.IndexIO;
 import org.apache.druid.segment.IndexSpec;
 import org.apache.druid.segment.PartialQueryableIndexSegment;
+import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentLazyLoadFailCallback;
 import org.apache.druid.segment.TestHelper;
@@ -94,6 +95,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Manager-level tests for the partial-load-rule {@link SegmentLocalCacheManager#load} path: a segment whose
@@ -350,13 +352,17 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     // The metadata entry now carries the rule state.
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertTrue(metadata.isRuleHeld(), "rule must be applied to the metadata entry");
-    Assertions.assertEquals(FINGERPRINT, metadata.getRuleFingerprint(), "fingerprint must be stored on the entry");
+    Assertions.assertEquals(
+        FINGERPRINT,
+        metadata.getRuleFingerprint(SEGMENT_ID),
+        "fingerprint must be stored on the entry"
+    );
     // Metadata + selected bundle + its base parent are weak-reserved on the location; NOT static.
     final SegmentCacheEntryIdentifier metaId = new SegmentCacheEntryIdentifier(SEGMENT_ID);
     final PartialSegmentBundleCacheEntryIdentifier aggId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
     final PartialSegmentBundleCacheEntryIdentifier baseId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     Assertions.assertTrue(location.isWeakReserved(metaId), "metadata entry should be weak-reserved");
     Assertions.assertTrue(location.isWeakReserved(aggId), "selected bundle should be weak-reserved");
     Assertions.assertTrue(location.isWeakReserved(baseId), "base dependency should be weak-reserved");
@@ -377,7 +383,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertTrue(metadata.isRuleHeld(), "rule must be applied to the metadata entry");
-    Assertions.assertEquals(PartialBaseTableLoadSpec.FINGERPRINT, metadata.getRuleFingerprint());
+    Assertions.assertEquals(PartialBaseTableLoadSpec.FINGERPRINT, metadata.getRuleFingerprint(SEGMENT_ID));
     Assertions.assertTrue(
         metadata.isBundleRuleHeld(Projections.BASE_TABLE_PROJECTION_NAME),
         "__base should be rule-held by a base-table load"
@@ -392,7 +398,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     for (String projectionBundle : List.of(AGG_BUNDLE, OTHER_AGG_BUNDLE)) {
       Assertions.assertFalse(
-          location.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, projectionBundle)),
+          location.isWeakReserved(bundleId(SEGMENT_ID, projectionBundle)),
           "projection bundle[" + projectionBundle + "] must not be reserved by a base-table load"
       );
     }
@@ -410,7 +416,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertTrue(metadata.isRuleHeld(), "rule must be applied to the metadata entry");
-    Assertions.assertEquals(PartialFullSegmentLoadSpec.FINGERPRINT, metadata.getRuleFingerprint());
+    Assertions.assertEquals(PartialFullSegmentLoadSpec.FINGERPRINT, metadata.getRuleFingerprint(SEGMENT_ID));
 
     final PartialSegmentFileMapperV10 mapper = metadata.getFileMapper();
     Assertions.assertNotNull(mapper, "metadata mount should produce a file mapper");
@@ -448,7 +454,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertTrue(metadata.isRuleHeld(), "rule must be applied to the metadata entry");
-    Assertions.assertEquals(compositeFingerprint, metadata.getRuleFingerprint());
+    Assertions.assertEquals(compositeFingerprint, metadata.getRuleFingerprint(SEGMENT_ID));
 
     // Every member's bundle is rule-held: the union, not just the first member's selection.
     for (String bundleName : List.of(AGG_BUNDLE, OTHER_AGG_BUNDLE)) {
@@ -464,7 +470,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     );
     for (String bundleName : List.of(AGG_BUNDLE, OTHER_AGG_BUNDLE, Projections.BASE_TABLE_PROJECTION_NAME)) {
       Assertions.assertTrue(
-          location.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, bundleName)),
+          location.isWeakReserved(bundleId(SEGMENT_ID, bundleName)),
           "bundle[" + bundleName + "] should be weak-reserved by the composite rule"
       );
     }
@@ -493,7 +499,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertTrue(metadata.isBundleRuleHeld(AGG_BUNDLE));
     Assertions.assertFalse(
-        location.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, OTHER_AGG_BUNDLE)),
+        location.isWeakReserved(bundleId(SEGMENT_ID, OTHER_AGG_BUNDLE)),
         "unselected bundle must not be reserved"
     );
   }
@@ -507,7 +513,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     manager.load(partialWrapperSegment(List.of(AGG_BUNDLE)));
 
     final PartialSegmentBundleCacheEntryIdentifier otherAggId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, OTHER_AGG_BUNDLE);
+        bundleId(SEGMENT_ID, OTHER_AGG_BUNDLE);
     Assertions.assertFalse(
         location.isWeakReserved(otherAggId),
         "non-selected bundle must not be reserved by loadPartial"
@@ -583,10 +589,10 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     // Sum the parts we expect: metadata + AGG_BUNDLE (rule-selected) + __base (transitive dep).
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
     final PartialSegmentBundleCacheEntry aggEntry = location.getCacheEntry(
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE)
+        bundleId(SEGMENT_ID, AGG_BUNDLE)
     );
     final PartialSegmentBundleCacheEntry baseEntry = location.getCacheEntry(
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
     );
     Assertions.assertNotNull(aggEntry, "rule-selected projection bundle should be present");
     Assertions.assertNotNull(baseEntry, "transitive __base dependency should be present");
@@ -618,7 +624,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     Assertions.assertTrue(baseBytes > 0, "base dependency must occupy real on-disk bytes");
 
-    final long realized = metadata.getRealizedBytes();
+    final long realized = metadata.getRealizedBytes(SEGMENT_ID);
 
     Assertions.assertEquals(
         metadataBytes + aggBytes + baseBytes,
@@ -649,7 +655,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     Assertions.assertEquals(
         metadataBytes + aggBytes + otherBytes + baseBytes,
-        metadata.getRealizedBytes(),
+        metadata.getRealizedBytes(SEGMENT_ID),
         "realizedBytes must include the shared __base exactly once across both dependent projections"
     );
   }
@@ -698,7 +704,11 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     manager.load(partialWrapperSegment(List.of(AGG_BUNDLE)));
     final PartialSegmentMetadataCacheEntry secondMeta = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertSame(firstMeta, secondMeta, "same-fingerprint re-issue must not create a new metadata entry");
-    Assertions.assertEquals(FINGERPRINT, secondMeta.getRuleFingerprint(), "fingerprint unchanged after re-issue");
+    Assertions.assertEquals(
+        FINGERPRINT,
+        secondMeta.getRuleFingerprint(SEGMENT_ID),
+        "fingerprint unchanged after re-issue"
+    );
   }
 
   @Test
@@ -711,17 +721,17 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     manager.load(partialWrapperSegment(List.of(AGG_BUNDLE), "v1:rule-original"));
     final PartialSegmentMetadataCacheEntry meta = weakReservedMetadata(location, SEGMENT_ID);
-    Assertions.assertEquals("v1:rule-original", meta.getRuleFingerprint());
+    Assertions.assertEquals("v1:rule-original", meta.getRuleFingerprint(SEGMENT_ID));
 
     manager.load(partialWrapperSegment(List.of(OTHER_AGG_BUNDLE), "v2:rule-updated"));
 
     // Metadata entry is the SAME instance across the swap.
     final PartialSegmentMetadataCacheEntry metaAfter = weakReservedMetadata(location, SEGMENT_ID);
     Assertions.assertSame(meta, metaAfter, "rule change must reuse the underlying metadata entry");
-    Assertions.assertEquals("v2:rule-updated", metaAfter.getRuleFingerprint(), "fingerprint must swap");
+    Assertions.assertEquals("v2:rule-updated", metaAfter.getRuleFingerprint(SEGMENT_ID), "fingerprint must swap");
     // New rule's bundle is rule-held.
     Assertions.assertTrue(
-        location.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, OTHER_AGG_BUNDLE)),
+        location.isWeakReserved(bundleId(SEGMENT_ID, OTHER_AGG_BUNDLE)),
         "new rule's bundle should be reserved"
     );
     Assertions.assertFalse(metaAfter.isBundleRuleHeld(AGG_BUNDLE));
@@ -961,7 +971,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
 
     manager.load(partialWrapperSegment(List.of(AGG_BUNDLE), "v1:rule-original"));
     final PartialSegmentMetadataCacheEntry meta = weakReservedMetadata(location, SEGMENT_ID);
-    Assertions.assertEquals("v1:rule-original", meta.getRuleFingerprint());
+    Assertions.assertEquals("v1:rule-original", meta.getRuleFingerprint(SEGMENT_ID));
     Assertions.assertTrue(meta.isBundleRuleHeld(AGG_BUNDLE));
 
     // Stopping the loading pool makes every eager download for the new rule's bundle fail to even be submitted.
@@ -982,7 +992,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
         "the prior rule's bundle must still be pinned after the failed reload"
     );
     Assertions.assertTrue(
-        location.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE)),
+        location.isWeakReserved(bundleId(SEGMENT_ID, AGG_BUNDLE)),
         "the prior rule's bundle must never have been unreserved during the attempt, so it was never evictable"
     );
     Assertions.assertFalse(
@@ -1047,7 +1057,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     );
     Assertions.assertTrue(
         manager.getLocations().get(0).isWeakReserved(
-            new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE)
+            bundleId(SEGMENT_ID, AGG_BUNDLE)
         ),
         "and pin that rule's bundle"
     );
@@ -1089,12 +1099,12 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       // up their rule-holds from the linkedBundles state).
       final StorageLocation loc = restarted.getLocations().get(0);
       Assertions.assertTrue(
-          loc.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE)),
+          loc.isWeakReserved(bundleId(SEGMENT_ID, AGG_BUNDLE)),
           "selected bundle must be reserved after bootstrap reapply"
       );
       Assertions.assertTrue(
           loc.isWeakReserved(
-              new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
+              bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
           ),
           "base dependency must be reserved after bootstrap reapply"
       );
@@ -1158,6 +1168,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     final File partialDir = new File(cacheRoot, SEGMENT_ID.toString());
     FileUtils.mkdirp(partialDir);
     final PartialSegmentMetadataCacheEntry preExisting = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         partialDir,
         IndexIO.V10_FILE_NAME,
@@ -1220,7 +1231,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     }
 
     Assertions.assertNull(
-        location.getCacheEntry(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE)),
+        location.getCacheEntry(bundleId(SEGMENT_ID, AGG_BUNDLE)),
         "the unselected projection must never be loaded"
     );
     Assertions.assertEquals(loadsAfterRule, location.getWeakStats().getLoadCount(), "nothing new was loaded");
@@ -1232,7 +1243,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
     manager = makeManager(true, true);
     final StorageLocation location = manager.getLocations().get(0);
     final PartialSegmentBundleCacheEntryIdentifier aggId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
 
     // mount the metadata the way an on-demand query would, then select a bundle that has not been loaded, as the rule
     // state looks while a rule's eager downloads are still running
@@ -1241,7 +1252,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       action.release().getSegment().orElseThrow().close();
     }
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
-    metadata.applyRule(FINGERPRINT, Set.of(AGG_BUNDLE));
+    metadata.applyRule(SEGMENT_ID, FINGERPRINT, Set.of(AGG_BUNDLE));
     Assertions.assertNull(location.getCacheEntry(aggId), "precondition: the selected bundle is not loaded yet");
 
     final Segment cached = manager.acquireCachedSegment(SEGMENT_ID, AcquireMode.PARTIAL_RULE_HELD).orElseThrow();
@@ -1250,6 +1261,55 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       Assertions.assertEquals(0, countRows(cached, CursorBuildSpec.FULL_SCAN), "the base table was not selected");
     }
     Assertions.assertTrue(location.isWeakReserved(aggId), "the selected bundle was loaded on demand");
+  }
+
+  @Test
+  void testRuleHeldReferenceServesTheRuleOfTheRequestedSegment() throws Exception
+  {
+    manager = makeManager(true, true);
+    final StorageLocation location = manager.getLocations().get(0);
+    // more segment ids for the entry of SEGMENT_ID to act on behalf of, as it would for copies of the segment that have
+    // the same files under a new version
+    final SegmentId secondId = SegmentId.of("test", Intervals.of("2025/2026"), "v2", 0);
+    final SegmentId idWithoutRule = SegmentId.of("test", Intervals.of("2025/2026"), "v3", 0);
+
+    try (AcquireSegmentAction action = manager.acquireSegment(plainSegment(), AcquireMode.PARTIAL)) {
+      action.await();
+      action.release().getSegment().orElseThrow().close();
+    }
+    final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
+    metadata.applyRule(SEGMENT_ID, FINGERPRINT, Set.of(AGG_BUNDLE));
+    metadata.applyRule(secondId, "v1:rule-of-second-segment", Set.of(OTHER_AGG_BUNDLE));
+    try {
+      // each reference reports the id it was requested for, and serves what the rule of that segment selects
+      try (Segment first = metadata.acquireRuleHeldReference(SEGMENT_ID, null).orElseThrow()) {
+        Assertions.assertEquals(SEGMENT_ID, first.getId());
+        Assertions.assertEquals(2, countRows(first, SUM_BY_DIM1));
+      }
+      try (Segment second = metadata.acquireRuleHeldReference(secondId, null).orElseThrow()) {
+        Assertions.assertEquals(secondId, second.getId());
+        Assertions.assertEquals(2, countRows(second, COUNT_BY_DIM1));
+        Assertions.assertEquals(0, countRows(second, SUM_BY_DIM1), "only the rule of the other segment selects the sum");
+      }
+      try (Segment none = metadata.acquireRuleHeldReference(idWithoutRule, null).orElseThrow()) {
+        Assertions.assertEquals(idWithoutRule, none.getId());
+        Assertions.assertEquals(0, countRows(none, COUNT_BY_DIM1));
+        Assertions.assertEquals(0, countRows(none, SUM_BY_DIM1));
+      }
+
+      // an unrestricted reference reports the requested id too, and is not limited by any rule
+      final AtomicInteger extraCloses = new AtomicInteger();
+      try (Segment unrestricted = metadata.acquireReference(idWithoutRule, extraCloses::incrementAndGet).orElseThrow()) {
+        Assertions.assertEquals(idWithoutRule, unrestricted.getId());
+        Assertions.assertInstanceOf(ReferenceCountedSegmentProvider.LeafReference.class, unrestricted);
+        Assertions.assertEquals(4, countRows(unrestricted, CursorBuildSpec.FULL_SCAN));
+      }
+      Assertions.assertEquals(1, extraCloses.get());
+    }
+    finally {
+      // the rule of SEGMENT_ID is cleared when the test drops the segment
+      metadata.clearRule(secondId);
+    }
   }
 
   @Test
@@ -1316,7 +1376,10 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
         PartialSegmentBundleCacheEntry.bundleNames(mapper),
         "test setup: the segment must have only the root bundle"
     );
-    Assertions.assertEquals(Set.of(SegmentFileBuilder.ROOT_BUNDLE_NAME), metadata.getRuleSelectedBundleNames());
+    Assertions.assertEquals(
+        Set.of(SegmentFileBuilder.ROOT_BUNDLE_NAME),
+        metadata.getRuleSelectedBundleNames(SEGMENT_ID)
+    );
     Assertions.assertTrue(metadata.isBundleRuleHeld(SegmentFileBuilder.ROOT_BUNDLE_NAME));
     Assertions.assertTrue(mapper.isBundleFullyDownloaded(SegmentFileBuilder.ROOT_BUNDLE_NAME));
     final long loadsAfterRule = location.getWeakStats().getLoadCount();
@@ -1370,7 +1433,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       action.release().getSegment().orElseThrow().close();
     }
     final PartialSegmentMetadataCacheEntry metadata = weakReservedMetadata(location, SEGMENT_ID);
-    metadata.applyRule(FINGERPRINT, Set.of(SegmentFileBuilder.ROOT_BUNDLE_NAME));
+    metadata.applyRule(SEGMENT_ID, FINGERPRINT, Set.of(SegmentFileBuilder.ROOT_BUNDLE_NAME));
     final PartialSegmentFileMapperV10 mapper = metadata.getFileMapper();
     Assertions.assertNotNull(mapper);
     Assertions.assertFalse(mapper.isBundleFullyDownloaded(SegmentFileBuilder.ROOT_BUNDLE_NAME));
@@ -1409,7 +1472,7 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
   private static CacheEntry bundleEntry(StorageLocation location, String bundleName)
   {
     final CacheEntry entry =
-        location.getCacheEntry(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, bundleName));
+        location.getCacheEntry(bundleId(SEGMENT_ID, bundleName));
     Assertions.assertNotNull(entry, "bundle[" + bundleName + "] must be resident after load");
     return entry;
   }
@@ -1633,5 +1696,10 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
       {
       }
     };
+  }
+
+  private static PartialSegmentBundleCacheEntryIdentifier bundleId(SegmentId segmentId, String bundleName)
+  {
+    return new PartialSegmentBundleCacheEntryIdentifier(new SegmentCacheEntryIdentifier(segmentId), bundleName);
   }
 }
