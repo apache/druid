@@ -21,6 +21,7 @@ package org.apache.druid.sql.calcite.rel;
 
 import com.google.common.collect.ImmutableList;
 import org.apache.calcite.plan.RelOptCluster;
+import org.apache.calcite.plan.RelOptPredicateList;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelTraitSet;
 import org.apache.calcite.rel.RelNode;
@@ -29,8 +30,10 @@ import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Uncollect;
 import org.apache.calcite.rel.logical.LogicalValues;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
+import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.druid.java.util.common.ISE;
@@ -138,9 +141,29 @@ public class DruidUnnestRel extends DruidRel<DruidUnnestRel>
     throw new UnsupportedOperationException();
   }
 
+  /**
+   * Returns a new rel that also applies the given filter. If this rel already has a filter, the new rel's filter is
+   * the AND of both, since the given filter sits on top of this rel's output.
+   */
   public DruidUnnestRel withFilter(Filter f)
   {
-    return new DruidUnnestRel(getCluster(), getTraitSet(), inputRexNode, f, getPlannerContext());
+    final Filter newFilter;
+    if (unnestFilter == null) {
+      newFilter = f;
+    } else {
+      final RexNode condition = andConditions(getCluster().getRexBuilder(), unnestFilter.getCondition(), f.getCondition());
+      newFilter = f.copy(f.getTraitSet(), f.getInput(), condition);
+    }
+    return new DruidUnnestRel(getCluster(), getTraitSet(), inputRexNode, newFilter, getPlannerContext());
+  }
+
+  /**
+   * Returns the simplified AND of two filter conditions on the unnested column.
+   */
+  public static RexNode andConditions(final RexBuilder rexBuilder, final RexNode first, final RexNode second)
+  {
+    return new RexSimplify(rexBuilder, RelOptPredicateList.EMPTY, RexUtil.EXECUTOR)
+        .simplifyUnknownAsFalse(RexUtil.composeConjunction(rexBuilder, ImmutableList.of(first, second)));
   }
 
   /**

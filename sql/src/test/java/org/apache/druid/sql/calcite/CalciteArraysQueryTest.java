@@ -78,11 +78,13 @@ import org.apache.druid.sql.calcite.util.SqlTestFramework.StandardComponentSuppl
 import org.apache.druid.sql.http.SqlParameter;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Tests for array functions and array types
@@ -7559,6 +7561,112 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
                 new Object[]{"null", null, null, null}
             )
         )
+        .run();
+  }
+
+  /**
+   * Planning time must grow linearly with the number of unnest joins. With PROJECT_CORRELATE_TRANSPOSE among the
+   * unnest rules it grew about 9x per join: 7 joins took 9 seconds to plan, and 10 would take hours.
+   */
+  @Test
+  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  public void testUnnestTenTimesPlansQuickly()
+  {
+    skipVectorize();
+    final StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM druid.foo");
+    for (int i = 0; i < 10; i++) {
+      sql.append(" CROSS JOIN UNNEST(ARRAY[LOWER(dim1)]) AS u").append(i).append("(c").append(i).append(")");
+    }
+    testBuilder()
+        .sql(sql.toString())
+        .expectedResults(ImmutableList.of(new Object[]{6L}))
+        .run();
+  }
+
+  /**
+   * Two filters on the unnested column, in nested subqueries, must both apply. Expected rows as in DuckDB.
+   */
+  @Test
+  public void testUnnestWithStackedFilters()
+  {
+    skipVectorize();
+    final String values = "(VALUES (1,'a,b'),(3,'q,b')) AS t(id,k)";
+    final List<Object[]> expected = ImmutableList.of(new Object[]{1, "b"}, new Object[]{3, "b"});
+    testBuilder()
+        .sql(
+            "SELECT id, x FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT * FROM (SELECT * FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x) WHERE x > 'a') WHERE x < 'q') s"
+        )
+        .expectedResults(expected)
+        .run();
+    testBuilder()
+        .sql(
+            "SELECT id, x FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT * FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x) WHERE x > 'a') s WHERE x < 'q'"
+        )
+        .expectedResults(expected)
+        .run();
+    testBuilder()
+        .sql(
+            "SELECT d3 FROM druid.numfoo, LATERAL ("
+            + "SELECT * FROM (SELECT * FROM UNNEST(MV_TO_ARRAY(dim3)) AS u(d3) WHERE d3 > 'a') WHERE d3 < 'c')"
+        )
+        .expectedResults(ImmutableList.of(new Object[]{"b"}, new Object[]{"b"}))
+        .run();
+  }
+
+  /**
+   * A value-changing projection inside a lateral subquery over an unnest must be applied, not dropped.
+   * Expected rows as in DuckDB.
+   */
+  @Test
+  public void testUnnestLateralWithValueChangingProjection()
+  {
+    skipVectorize();
+    final String values = "(VALUES (1,'a,b'),(3,'q,b')) AS t(id,k)";
+    final List<Object[]> zz = ImmutableList.of(
+        new Object[]{1, "zz"},
+        new Object[]{1, "zz"},
+        new Object[]{3, "zz"},
+        new Object[]{3, "zz"}
+    );
+    // A cast literal used to be dropped, giving the elements instead of 'zz'.
+    testBuilder()
+        .sql(
+            "SELECT t.id, s.c FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT CAST('zz' AS VARCHAR) AS c FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x)) s"
+        )
+        .expectedResults(zz)
+        .run();
+    // An uncast literal used to fail planning.
+    testBuilder()
+        .sql(
+            "SELECT t.id, s.c FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT 'zz' AS c FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x)) s"
+        )
+        .expectedResults(zz)
+        .run();
+    // An expression of the element and a correlated column.
+    testBuilder()
+        .sql(
+            "SELECT s.c FROM " + values + " CROSS JOIN LATERAL ("
+            + "SELECT UPPER(x) || CAST(t.id AS VARCHAR) AS c FROM UNNEST(STRING_TO_ARRAY(t.k, ',')) AS u(x)) s"
+        )
+        .expectedResults(
+            ImmutableList.of(new Object[]{"A1"}, new Object[]{"B1"}, new Object[]{"Q3"}, new Object[]{"B3"})
+        )
+        .run();
+    // A cast numeric literal over a numeric array: one 7 per element, and arrayLong has 28 elements.
+    testBuilder()
+        .sql("SELECT COUNT(*) FROM druid.arrays CROSS JOIN UNNEST(arrayLong) AS u(x)")
+        .expectedResults(ImmutableList.of(new Object[]{28L}))
+        .run();
+    testBuilder()
+        .sql(
+            "SELECT COUNT(*), MIN(s.c), MAX(s.c) FROM druid.arrays CROSS JOIN LATERAL ("
+            + "SELECT CAST(7 AS BIGINT) AS c FROM UNNEST(arrayLong) AS u(x)) s"
+        )
+        .expectedResults(ImmutableList.of(new Object[]{28L, 7L, 7L}))
         .run();
   }
 }
