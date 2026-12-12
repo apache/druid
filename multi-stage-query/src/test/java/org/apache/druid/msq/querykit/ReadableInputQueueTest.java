@@ -29,6 +29,7 @@ import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.stage.ReadablePartitions;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.SegmentDescriptor;
+import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentReference;
 import org.apache.druid.segment.loading.AcquireMode;
@@ -49,8 +50,10 @@ import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -1792,6 +1795,493 @@ class ReadableInputQueueTest
     Assertions.assertEquals(1, acquiredFirst.closes.get());
   }
 
+  @Test
+  void testLoadaheadPrefetchIsFoldedIntoHandedOutSegment() throws Exception
+  {
+    final CountingSegment segment = new CountingSegment();
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+
+    // loadahead=1: start() loads the segment ahead, and the inline-ready load starts its prefetch right away.
+    final ReadableInputQueue queue = makeQueue(1, completedLoad(segment));
+    queue.start(prefetcher);
+    Assertions.assertEquals(1, prefetcher.calls.size());
+    final PrefetchCall call = prefetcher.calls.get(0);
+    Assertions.assertEquals(0, call.inputNumber());
+    Assertions.assertSame(segment, call.segment());
+    Assertions.assertEquals(DESCRIPTOR, call.descriptor());
+
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> future = queue.nextInput();
+    Assertions.assertNotNull(future);
+    Assertions.assertFalse(future.isDone(), "the input is not handed out while its prefetch is under way");
+    prefetcher.complete(DESCRIPTOR);
+    Assertions.assertTrue(future.isDone(), "the input is handed out once its prefetch is done");
+    final SegmentReferenceHolder holder = Futures.getUnchecked(future).input().getSegment();
+    final ListenableFuture<?> prefetchReady = holder.prefetchReadyFuture();
+    Assertions.assertNotNull(prefetchReady);
+    Assertions.assertTrue(prefetchReady.isDone());
+
+    final SegmentReference ref = holder.getSegmentReferenceOnce();
+    Assertions.assertNotNull(ref);
+    final PrefetchedSegment prefetched =
+        Assertions.assertInstanceOf(PrefetchedSegment.class, ref.getSegmentReference().orElseThrow());
+    Assertions.assertSame(segment, prefetched.getSegment());
+    Assertions.assertEquals(0, prefetcher.released.get());
+    ref.close();
+    Assertions.assertEquals(1, prefetcher.released.get(), "closing the segment releases its prefetch");
+    Assertions.assertEquals(0, prefetcher.canceled.get());
+    Assertions.assertEquals(1, segment.closes.get());
+
+    queue.close();
+    Assertions.assertEquals(1, segment.closes.get());
+    Assertions.assertEquals(1, prefetcher.released.get());
+  }
+
+  @Test
+  void testPrefetchDoneRightAwayIsHandedOutPrefetched() throws Exception
+  {
+    final CountingSegment segment = new CountingSegment();
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.READY);
+    final ReadableInputQueue queue = makeQueue(1, completedLoad(segment));
+    queue.start(prefetcher);
+
+    final SegmentReferenceHolder holder = Futures.getUnchecked(queue.nextInput()).input().getSegment();
+    final ListenableFuture<?> prefetchReady = holder.prefetchReadyFuture();
+    Assertions.assertNotNull(prefetchReady);
+    Assertions.assertTrue(prefetchReady.isDone());
+    closeReference(holder);
+    Assertions.assertEquals(1, prefetcher.released.get());
+    Assertions.assertEquals(1, segment.closes.get());
+    queue.close();
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = PrefetchBehavior.class, names = {"NONE", "THROW"})
+  void testInputWithoutPrefetchIsHandedOutWithoutOne(final PrefetchBehavior behavior) throws Exception
+  {
+    // Nothing to prefetch, or a prefetch that cannot be started: the bare segment is handed out, with no prefetch
+    // folded in, and load-ahead goes on as usual.
+    final CountingSegment segment = new CountingSegment();
+    final TestLoadableSegment second = new TestLoadableSegment(new AcquireSegmentAction(() -> {}));
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(behavior);
+    final ReadableInputQueue queue = makeQueue(1, completedLoad(segment), second);
+    queue.start(prefetcher);
+    Assertions.assertEquals(1, prefetcher.calls.size());
+
+    final SegmentReferenceHolder holder = Futures.getUnchecked(queue.nextInput()).input().getSegment();
+    Assertions.assertNull(holder.prefetchReadyFuture());
+    Assertions.assertEquals(1, second.countAcquires.get(), "load-ahead must go on after a prefetch comes to nothing");
+    final SegmentReference ref = holder.getSegmentReferenceOnce();
+    Assertions.assertNotNull(ref);
+    Assertions.assertSame(segment, ref.getSegmentReference().orElseThrow(), "the bare segment is handed out");
+    ref.close();
+    Assertions.assertEquals(1, segment.closes.get());
+    queue.close();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testFailedPrefetchIsHandedOutAsLoaded(final boolean failsLater) throws Exception
+  {
+    // A prefetch that fails for a reason other than a full segment cache does not fail the input, which is handed out
+    // and processed loading what it needs on demand; nor does it back load-ahead off.
+    final CountingSegment segment = new CountingSegment();
+    final TestLoadableSegment second = new TestLoadableSegment(new AcquireSegmentAction(() -> {}));
+    final RecordingPrefetcher prefetcher =
+        new RecordingPrefetcher(failsLater ? PrefetchBehavior.PENDING : PrefetchBehavior.FAILED);
+    final ReadableInputQueue queue = makeQueue(1, completedLoad(segment), second);
+    queue.start(prefetcher);
+    if (failsLater) {
+      prefetcher.fail(DESCRIPTOR, new IllegalStateException("prefetch went sideways"));
+    }
+
+    final SegmentReferenceHolder holder = Futures.getUnchecked(queue.nextInput()).input().getSegment();
+    final ListenableFuture<?> prefetchReady = holder.prefetchReadyFuture();
+    Assertions.assertNotNull(prefetchReady);
+    Assertions.assertTrue(prefetchReady.isDone(), "a failed prefetch is done, so the processor does not wait on it");
+    Assertions.assertEquals(1, second.countAcquires.get(), "a failed prefetch must not back load-ahead off");
+    closeReference(holder);
+    Assertions.assertEquals(1, segment.closes.get());
+    queue.close();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testPrefetchWithNoRoomBacksOffLoadahead(final boolean failsLater) throws Exception
+  {
+    final RecordingPrefetcher prefetcher =
+        new RecordingPrefetcher(failsLater ? PrefetchBehavior.PENDING : PrefetchBehavior.NO_ROOM);
+    final TestLoadableSegment a = completedLoadOnDay(1, new CountingSegment());
+    final TestLoadableSegment b = completedLoadOnDay(2, new CountingSegment());
+    final TestLoadableSegment c = completedLoadOnDay(3, new CountingSegment());
+    final ReadableInputQueue queue = makeQueue(1, a, b, c);
+
+    queue.start(prefetcher); // a is loaded ahead and prefetched, which finds no room
+    if (failsLater) {
+      prefetcher.fail(a.descriptor(), noRoom(a.descriptor()));
+    }
+    Assertions.assertEquals(1, a.countAcquires.get());
+    Assertions.assertEquals(0, b.countAcquires.get());
+
+    // Handing out a burns the cooldown: nothing is loaded ahead to replace it.
+    Assertions.assertEquals(a.descriptor(), takeReady(queue));
+    Assertions.assertEquals(0, b.countAcquires.get(), "load-ahead must back off after a prefetch found no room");
+
+    // Nothing is pending, so b is acquired on demand, and load-ahead resumes behind it with c.
+    Assertions.assertEquals(b.descriptor(), takeReady(queue));
+    Assertions.assertEquals(1, b.countAcquires.get());
+    Assertions.assertEquals(1, c.countAcquires.get());
+    Assertions.assertEquals(
+        List.of(a.descriptor(), c.descriptor()),
+        prefetcher.descriptorsPrefetched(),
+        "on-demand inputs are never prefetched"
+    );
+    queue.close();
+  }
+
+  @Test
+  void testSuccessfulPrefetchResetsBackoff() throws Exception
+  {
+    // Load-ahead of 1 over six segments. The first prefetch finds no room; a later one succeeds, which resets the
+    // backoff, so the next prefetch that finds no room backs off for one input again rather than two.
+    final List<TestLoadableSegment> segments = new ArrayList<>();
+    for (int day = 1; day <= 6; day++) {
+      segments.add(completedLoadOnDay(day, new CountingSegment()));
+    }
+    final RecordingPrefetcher prefetcher =
+        new RecordingPrefetcher(PrefetchBehavior.READY)
+            .withBehavior(segments.get(0).descriptor(), PrefetchBehavior.NO_ROOM)
+            .withBehavior(segments.get(3).descriptor(), PrefetchBehavior.NO_ROOM);
+    final ReadableInputQueue queue = makeQueue(1, segments);
+
+    queue.start(prefetcher); // day 1 loaded ahead; its prefetch finds no room: cooldown 1
+    takeReady(queue); // day 1; burns the cooldown
+    takeReady(queue); // day 2 on demand; load-ahead resumes: day 3 loaded ahead and prefetched, resetting the backoff
+    Assertions.assertEquals(1, segments.get(2).countAcquires.get());
+    takeReady(queue); // day 3; day 4 loaded ahead, its prefetch finds no room: cooldown 1 again (2 without the reset)
+    Assertions.assertEquals(1, segments.get(3).countAcquires.get());
+    takeReady(queue); // day 4; burns the cooldown
+    Assertions.assertEquals(0, segments.get(4).countAcquires.get());
+    takeReady(queue); // day 5 on demand; load-ahead resumes: day 6 loaded ahead
+    Assertions.assertEquals(1, segments.get(5).countAcquires.get(), "backoff must reset after a successful prefetch");
+    Assertions.assertEquals(descriptorsOf(segments.subList(5, 6)), drainDescriptors(queue));
+    queue.close();
+  }
+
+  @Test
+  void testOnDemandInputsAreNotPrefetched() throws Exception
+  {
+    // Load-ahead of 0: cached segments are not prefetched, as there is no load-ahead budget for them to count toward,
+    // and segments acquired on demand never are.
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.READY);
+    final ReadableInputQueue queue = makeQueue(0, cachedSegmentOnDay(1), completedLoadOnDay(2, new CountingSegment()));
+    queue.start(prefetcher);
+    Assertions.assertEquals(2, drainDescriptors(queue).size());
+    Assertions.assertTrue(prefetcher.calls.isEmpty());
+    queue.close();
+  }
+
+  @Test
+  void testInputClaimedWhileLoadingIsNotPrefetched() throws Exception
+  {
+    // The load-ahead was handed out before its load completed, so a processor is waiting for it: it is delivered as
+    // soon as it is loaded, without a prefetch, which would only delay it.
+    final TestSegmentCache cache = new TestSegmentCache(1);
+    final CacheBackedLoadableSegment segment = new CacheBackedLoadableSegment(0, cache, NoRoomStyle.FAIL_ACTION, true);
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.READY);
+    final ReadableInputQueue queue = makeQueue(1, List.of(segment));
+    queue.start(prefetcher);
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> future = queue.nextInput();
+    Assertions.assertNotNull(future);
+    Assertions.assertFalse(future.isDone());
+    segment.completeLoad();
+    final SegmentReferenceHolder holder = future.get(10, TimeUnit.SECONDS).input().getSegment();
+    Assertions.assertNull(holder.prefetchReadyFuture());
+    Assertions.assertTrue(prefetcher.calls.isEmpty());
+    closeReference(holder);
+    queue.close();
+  }
+
+  @Test
+  void testCachedInputsArePrefetchedWithinLoadaheadBudget() throws Exception
+  {
+    // Three cached segments, load-ahead of 1: one prefetch at a time. Each counts as a load-ahead once its prefetch
+    // starts, and handing it out frees the budget for the next.
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue =
+        makeQueue(1, cachedSegmentOnDay(1), cachedSegmentOnDay(2), cachedSegmentOnDay(3));
+    queue.start(prefetcher);
+    Assertions.assertEquals(List.of(descriptorOnDay(1, 0)), prefetcher.descriptorsPrefetched());
+    Assertions.assertEquals(3, queue.remaining());
+
+    // A ready input goes before one whose prefetch is under way, which stays pending and keeps the budget.
+    Assertions.assertEquals(descriptorOnDay(2, 0), takeReady(queue));
+    Assertions.assertEquals(List.of(descriptorOnDay(1, 0)), prefetcher.descriptorsPrefetched());
+
+    // Once its prefetch is done, the first input goes before the remaining ready one, and handing it out frees the
+    // budget for the next prefetch.
+    prefetcher.complete(descriptorOnDay(1, 0));
+    Assertions.assertEquals(descriptorOnDay(1, 0), takeReady(queue));
+    Assertions.assertEquals(1, prefetcher.released.get(), "closing a prefetched segment releases its prefetch");
+    Assertions.assertEquals(List.of(descriptorOnDay(1, 0), descriptorOnDay(3, 0)), prefetcher.descriptorsPrefetched());
+
+    // Nothing else is ready, so the caller waits for the last input's prefetch.
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> last = queue.nextInput();
+    Assertions.assertNotNull(last);
+    Assertions.assertFalse(last.isDone());
+    prefetcher.complete(descriptorOnDay(3, 0));
+    Assertions.assertTrue(last.isDone());
+    Assertions.assertEquals(descriptorOnDay(3, 0), Futures.getUnchecked(last).input().getSegment().getDescriptor());
+    closeHandedOut(last);
+    Assertions.assertEquals(2, prefetcher.released.get());
+    Assertions.assertNull(queue.nextInput());
+    queue.close();
+  }
+
+  @Test
+  void testHandOutPrefersInputWhosePrefetchIsDone() throws Exception
+  {
+    // Three cached segments, load-ahead of 2: the first two are prefetched. The second one's prefetch completes
+    // first, so in NONE order it is handed out first, ahead of the third, which is ready but was not prefetched.
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue =
+        makeQueue(2, cachedSegmentOnDay(1), cachedSegmentOnDay(2), cachedSegmentOnDay(3));
+    queue.start(prefetcher);
+    Assertions.assertEquals(List.of(descriptorOnDay(1, 0), descriptorOnDay(2, 0)), prefetcher.descriptorsPrefetched());
+
+    prefetcher.complete(descriptorOnDay(2, 0));
+    Assertions.assertEquals(descriptorOnDay(2, 0), takeReady(queue));
+
+    // The third input's prefetch starts in the second's place, so nothing is ready: the caller waits for the head.
+    Assertions.assertEquals(
+        List.of(descriptorOnDay(1, 0), descriptorOnDay(2, 0), descriptorOnDay(3, 0)),
+        prefetcher.descriptorsPrefetched()
+    );
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> first = queue.nextInput();
+    Assertions.assertNotNull(first);
+    Assertions.assertFalse(first.isDone());
+    prefetcher.complete(descriptorOnDay(1, 0));
+    Assertions.assertTrue(first.isDone());
+    Assertions.assertEquals(descriptorOnDay(1, 0), Futures.getUnchecked(first).input().getSegment().getDescriptor());
+    closeHandedOut(first);
+
+    prefetcher.complete(descriptorOnDay(3, 0));
+    Assertions.assertEquals(descriptorOnDay(3, 0), takeReady(queue));
+    Assertions.assertNull(queue.nextInput());
+    queue.close();
+  }
+
+  @Test
+  void testHandOutPrefersTheEarlierOfTwoPrefetchedInputs() throws Exception
+  {
+    // Three cached segments, load-ahead of 2: the first two are prefetched. The second one's prefetch completes
+    // first, then the first one's: both are ready and prefetched, so the first goes first.
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue =
+        makeQueue(2, cachedSegmentOnDay(1), cachedSegmentOnDay(2), cachedSegmentOnDay(3));
+    queue.start(prefetcher);
+    prefetcher.complete(descriptorOnDay(2, 0));
+    prefetcher.complete(descriptorOnDay(1, 0));
+    Assertions.assertEquals(descriptorOnDay(1, 0), takeReady(queue));
+    Assertions.assertEquals(descriptorOnDay(2, 0), takeReady(queue));
+    prefetcher.complete(descriptorOnDay(3, 0));
+    Assertions.assertEquals(descriptorOnDay(3, 0), takeReady(queue));
+    Assertions.assertNull(queue.nextInput());
+    queue.close();
+  }
+
+  @Test
+  void testCachedInputsArePrefetchedWithinLoadaheadReach() throws Exception
+  {
+    // Four cached segments, load-ahead of 2, nothing to prefetch for the first two. Only the first two inputs to be
+    // handed out are within reach of a prefetch, so the last two are prefetched once hand-outs bring them within
+    // reach, not up front: with nothing to prefetch for the first two, the budget alone would allow it.
+    final RecordingPrefetcher prefetcher =
+        new RecordingPrefetcher(PrefetchBehavior.PENDING)
+            .withBehavior(descriptorOnDay(1, 0), PrefetchBehavior.NONE)
+            .withBehavior(descriptorOnDay(2, 0), PrefetchBehavior.NONE);
+    final ReadableInputQueue queue = makeQueue(
+        2,
+        cachedSegmentOnDay(1),
+        cachedSegmentOnDay(2),
+        cachedSegmentOnDay(3),
+        cachedSegmentOnDay(4)
+    );
+    queue.start(prefetcher);
+    Assertions.assertEquals(List.of(descriptorOnDay(1, 0), descriptorOnDay(2, 0)), prefetcher.descriptorsPrefetched());
+
+    Assertions.assertEquals(descriptorOnDay(1, 0), takeReady(queue));
+    Assertions.assertEquals(
+        List.of(descriptorOnDay(1, 0), descriptorOnDay(2, 0), descriptorOnDay(3, 0)),
+        prefetcher.descriptorsPrefetched()
+    );
+
+    Assertions.assertEquals(descriptorOnDay(2, 0), takeReady(queue));
+    Assertions.assertEquals(
+        List.of(descriptorOnDay(1, 0), descriptorOnDay(2, 0), descriptorOnDay(3, 0), descriptorOnDay(4, 0)),
+        prefetcher.descriptorsPrefetched()
+    );
+
+    prefetcher.complete(descriptorOnDay(3, 0));
+    prefetcher.complete(descriptorOnDay(4, 0));
+    Assertions.assertEquals(descriptorOnDay(3, 0), takeReady(queue));
+    Assertions.assertEquals(descriptorOnDay(4, 0), takeReady(queue));
+    Assertions.assertNull(queue.nextInput());
+    queue.close();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testCloseWhileWaitingForPrefetchFailsTheFuture(final boolean cached)
+  {
+    // The only pending input is being prefetched, so the caller gets a future that waits for the prefetch. Closing
+    // the queue cancels the prefetch and fails the future, for a loaded segment and for a cached one alike.
+    final CountingSegment segment = new CountingSegment();
+    final TestLoadableSegment loadable = cached
+                                        ? new TestLoadableSegment(new AcquireSegmentAction(), Optional.of(segment))
+                                        : completedLoad(segment);
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue = makeQueue(1, loadable);
+    queue.start(prefetcher);
+    Assertions.assertEquals(1, prefetcher.calls.size());
+
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> future = queue.nextInput();
+    Assertions.assertNotNull(future);
+    Assertions.assertFalse(future.isDone());
+    queue.close();
+    final ExecutionException e = Assertions.assertThrows(
+        ExecutionException.class,
+        () -> future.get(10, TimeUnit.SECONDS)
+    );
+    Assertions.assertTrue(e.getCause().getMessage().contains("Input queue closed"), e.getCause().getMessage());
+    Assertions.assertEquals(1, prefetcher.canceled.get());
+    Assertions.assertEquals(1, segment.closes.get());
+    Assertions.assertEquals(0, loadable.countHandedOutCalls.get(), "a failed input must not be counted as read");
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Order.class, names = {"ASCENDING", "DESCENDING"})
+  void testTimeOrderPrefetchPreferenceStaysWithinIntervalGroup(final Order order) throws Exception
+  {
+    // The first interval group has one cached segment, with nothing to prefetch; the next group's cached segment is
+    // acquired by load-ahead and prefetched. In time order, the first group's segment is still handed out first.
+    final TestLoadableSegment first = cachedSegmentOnDay(order == Order.DESCENDING ? 2 : 1);
+    final TestLoadableSegment second = cachedSegmentOnDay(order == Order.DESCENDING ? 1 : 2);
+    final RecordingPrefetcher prefetcher =
+        new RecordingPrefetcher(PrefetchBehavior.READY).withBehavior(first.descriptor(), PrefetchBehavior.NONE);
+    final ReadableInputQueue queue = makeQueue(1, timeOrderedPruner(order, interval -> false), second, first);
+    queue.start(prefetcher);
+    Assertions.assertEquals(List.of(first.descriptor(), second.descriptor()), prefetcher.descriptorsPrefetched());
+    Assertions.assertEquals(List.of(first.descriptor(), second.descriptor()), drainInOrder(queue));
+    queue.close();
+  }
+
+  @Test
+  void testCloseCancelsPrefetchOfInputNotHandedOut()
+  {
+    final CountingSegment segment = new CountingSegment();
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue = makeQueue(1, completedLoad(segment));
+    queue.start(prefetcher);
+    Assertions.assertEquals(1, prefetcher.calls.size());
+    queue.close();
+    Assertions.assertEquals(1, prefetcher.canceled.get());
+    Assertions.assertEquals(0, prefetcher.released.get());
+    Assertions.assertEquals(1, segment.closes.get());
+  }
+
+  @Test
+  void testSkippedInputsPrefetchIsCanceled()
+  {
+    final CountingSegment segment = new CountingSegment();
+    final AtomicBoolean skipAll = new AtomicBoolean(false);
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue = makeQueue(1, interval -> skipAll.get(), completedLoad(segment));
+    queue.start(prefetcher);
+    Assertions.assertEquals(1, prefetcher.calls.size());
+    skipAll.set(true);
+    Assertions.assertNull(queue.nextInput());
+    Assertions.assertEquals(1, prefetcher.canceled.get(), "skipping an input cancels its prefetch");
+    Assertions.assertEquals(1, segment.closes.get());
+    queue.close();
+    Assertions.assertEquals(1, prefetcher.canceled.get());
+  }
+
+  @Test
+  void testMissingSegmentIsNotPrefetched() throws Exception
+  {
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.READY);
+    final ReadableInputQueue queue = makeQueue(1, new TestLoadableSegment(AcquireSegmentAction.missingSegment()));
+    queue.start(prefetcher);
+    final SegmentReferenceHolder holder = Futures.getUnchecked(queue.nextInput()).input().getSegment();
+    Assertions.assertNull(holder.prefetchReadyFuture());
+    Assertions.assertTrue(prefetcher.calls.isEmpty());
+    closeReference(holder);
+    queue.close();
+  }
+
+  @Test
+  void testLoadaheadCacheHitIsPrefetched()
+  {
+    // In time order, a cached segment of a later interval group is acquired by load-ahead, as a cache hit, rather
+    // than up front with the first group. It is prefetched like a loaded one.
+    final TestLoadableSegment loading = loadingSegmentOnDay(3, 0);
+    final TestLoadableSegment cached = cachedSegmentOnDay(2);
+    final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
+    final ReadableInputQueue queue =
+        makeQueue(2, timeOrderedPruner(Order.DESCENDING, interval -> false), loading, cached);
+    queue.start(prefetcher);
+    Assertions.assertEquals(1, cached.countAcquires.get());
+    Assertions.assertEquals(List.of(cached.descriptor()), prefetcher.descriptorsPrefetched());
+    queue.close();
+    Assertions.assertEquals(1, prefetcher.canceled.get());
+  }
+
+  @Test
+  void testFailedLoadIsHandedOutBeforeReadyInputs()
+  {
+    // A load-ahead that fails, behind a cached input that is ready, is handed out first in NONE order, so that the
+    // failure surfaces at once rather than after the cached input is processed.
+    final TestLoadableSegment cached = cachedSegmentOnDay(1);
+    final AcquireSegmentAction failed = new AcquireSegmentAction();
+    failed.setException(new IllegalStateException("load went sideways"));
+    final TestLoadableSegment failing = new TestLoadableSegment(failed, Optional.empty(), false, descriptorOnDay(2, 0));
+    final ReadableInputQueue queue = makeQueue(1, cached, failing);
+    queue.start();
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> future = queue.nextInput();
+    Assertions.assertNotNull(future);
+    final ExecutionException e = Assertions.assertThrows(
+        ExecutionException.class,
+        () -> future.get(10, TimeUnit.SECONDS)
+    );
+    Assertions.assertTrue(e.getCause().getMessage().contains("load went sideways"), e.getCause().getMessage());
+    queue.close();
+  }
+
+  private static TestLoadableSegment completedLoad(final CountingSegment segment)
+  {
+    return new TestLoadableSegment(AcquireSegmentAction.completed(AcquireSegmentResult.of(Optional.of(segment))));
+  }
+
+  private static TestLoadableSegment completedLoadOnDay(final int day, final CountingSegment segment)
+  {
+    return new TestLoadableSegment(
+        AcquireSegmentAction.completed(AcquireSegmentResult.of(Optional.of(segment))),
+        Optional.empty(),
+        false,
+        descriptorOnDay(day, 0)
+    );
+  }
+
+  /**
+   * Takes the reference from a holder that was handed out and closes it.
+   */
+  private static void closeReference(final SegmentReferenceHolder holder) throws IOException
+  {
+    final SegmentReference ref = holder.getSegmentReferenceOnce();
+    Assertions.assertNotNull(ref);
+    ref.close();
+  }
+
   private static Interval day(final int day)
   {
     return Intervals.of("2026-01-%02d/2026-01-%02d", day, day + 1);
@@ -2112,6 +2602,116 @@ class ReadableInputQueueTest
     {
       beforeAddReadyCallback.run();
       super.addReadyCallback(callback);
+    }
+  }
+
+  /**
+   * How a {@link RecordingPrefetcher} answers a request to prefetch a segment.
+   */
+  private enum PrefetchBehavior
+  {
+    /**
+     * A prefetch that is done right away.
+     */
+    READY,
+
+    /**
+     * A prefetch that stays under way until {@link RecordingPrefetcher#complete} or {@link RecordingPrefetcher#fail}.
+     */
+    PENDING,
+
+    /**
+     * A prefetch that failed right away, for a reason other than a full segment cache.
+     */
+    FAILED,
+
+    /**
+     * A prefetch that found no room in the segment cache right away.
+     */
+    NO_ROOM,
+
+    /**
+     * Nothing to prefetch.
+     */
+    NONE,
+
+    /**
+     * The prefetch cannot be started.
+     */
+    THROW
+  }
+
+  private record PrefetchCall(int inputNumber, Segment segment, SegmentDescriptor descriptor)
+  {
+  }
+
+  /**
+   * {@link SegmentPrefetcher} that records its calls and answers them per {@link PrefetchBehavior}, counting the
+   * prefetches it handed out that were closed before they were done ({@link #canceled}) and after ({@link #released}).
+   */
+  private static class RecordingPrefetcher implements SegmentPrefetcher
+  {
+    private final PrefetchBehavior defaultBehavior;
+    private final Map<SegmentDescriptor, PrefetchBehavior> behaviors = new HashMap<>();
+    private final Map<SegmentDescriptor, CursorPrefetch> pending = new HashMap<>();
+    final List<PrefetchCall> calls = new ArrayList<>();
+    final AtomicInteger canceled = new AtomicInteger();
+    final AtomicInteger released = new AtomicInteger();
+
+    RecordingPrefetcher(final PrefetchBehavior defaultBehavior)
+    {
+      this.defaultBehavior = defaultBehavior;
+    }
+
+    RecordingPrefetcher withBehavior(final SegmentDescriptor descriptor, final PrefetchBehavior behavior)
+    {
+      behaviors.put(descriptor, behavior);
+      return this;
+    }
+
+    @Nullable
+    @Override
+    public CursorPrefetch prefetch(final int inputNumber, final Segment segment, final SegmentDescriptor descriptor)
+    {
+      calls.add(new PrefetchCall(inputNumber, segment, descriptor));
+      return switch (behaviors.getOrDefault(descriptor, defaultBehavior)) {
+        case NONE -> null;
+        case THROW -> throw new IllegalStateException("prefetch cannot start");
+        case FAILED -> CursorPrefetch.failed(new IllegalStateException("prefetch failed"));
+        case NO_ROOM -> CursorPrefetch.failed(noRoom(descriptor));
+        case READY -> {
+          final CursorPrefetch prefetch = new CursorPrefetch(canceled::incrementAndGet);
+          prefetch.set(CursorPrefetch.Stats.NONE, released::incrementAndGet);
+          yield prefetch;
+        }
+        case PENDING -> {
+          final CursorPrefetch prefetch = new CursorPrefetch(canceled::incrementAndGet);
+          pending.put(descriptor, prefetch);
+          yield prefetch;
+        }
+      };
+    }
+
+    List<SegmentDescriptor> descriptorsPrefetched()
+    {
+      final List<SegmentDescriptor> descriptors = new ArrayList<>();
+      for (final PrefetchCall call : calls) {
+        descriptors.add(call.descriptor());
+      }
+      return descriptors;
+    }
+
+    void complete(final SegmentDescriptor descriptor)
+    {
+      final CursorPrefetch prefetch = Objects.requireNonNull(pending.remove(descriptor), "no pending prefetch");
+      if (!prefetch.set(CursorPrefetch.Stats.NONE, released::incrementAndGet)) {
+        throw new IllegalStateException("prefetch was closed before it completed");
+      }
+    }
+
+    void fail(final SegmentDescriptor descriptor, final Throwable failure)
+    {
+      Objects.requireNonNull(pending.remove(descriptor), "no pending prefetch").setException(failure);
     }
   }
 }
