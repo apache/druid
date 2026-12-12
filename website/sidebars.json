@@ -8,6 +8,7 @@
       "id": "tutorials/index"
     },
     "items":[
+      "tutorials/tutorials-overview",
       "operations/single-server",
       "tutorials/docker",
       "tutorials/cluster",
@@ -22,16 +23,6 @@
         "tutorials/tutorial-msq-convert-spec"
               ]},
       {"type": "category",
-       "label": "Data management tutorials",
-       "items": [
-        "tutorials/tutorial-retention",
-        "tutorials/tutorial-append-data",
-        "tutorials/tutorial-update-data",
-        "tutorials/tutorial-compaction",
-        "tutorials/tutorial-delete-data",
-        "tutorials/tutorial-latest-by"]
-       },
-      {"type": "category",
         "label": "Querying tutorials",
         "items": [  
           "tutorials/tutorial-query",
@@ -41,6 +32,16 @@
           "tutorials/tutorial-latest-by",
           "tutorials/tutorial-extern"]
       },
+      {"type": "category",
+       "label": "Data management tutorials",
+       "items": [
+        "tutorials/tutorial-retention",
+        "tutorials/tutorial-append-data",
+        "tutorials/tutorial-update-data",
+        "tutorials/tutorial-compaction",
+        "tutorials/tutorial-delete-data",
+        "tutorials/tutorial-latest-by"]
+       },
     "tutorials/tutorial-sketches-theta",
     "tutorials/tutorial-jdbc",
     {"type": "category",
