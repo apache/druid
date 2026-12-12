@@ -31,3 +31,7 @@ runs:
       run: |
         mkdir -p "${M2_REPOSITORY:?}"
         cp -a target/generated-jars/. "$M2_REPOSITORY/"
+
+    # The build output is already compiled, the incremental check would recompile it anyway.
+    - shell: bash
+      run: echo "MAVEN_ARGS=${MAVEN_ARGS:+$MAVEN_ARGS }-Dmaven.compiler.useIncrementalCompilation=false" >> "$GITHUB_ENV"

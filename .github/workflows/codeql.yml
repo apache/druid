@@ -1,45 +1,12 @@
 name: "CodeQL"
 
 on:
-  push:
-    paths-ignore:
-      - '**/*.md'
-      - 'dev/**'
-      - 'docs/**'
-      # PR automation that the build and tests do not use
-      - '.github/dependabot.yml'
-      - '.github/labeler.yml'
-      - '.github/scripts/auto-add-milestone.sh'
-      - '.github/scripts/backport-pr.sh'
-      - '.github/workflows/backport.yml'
-      - '.github/workflows/labeler.yml'
-      - '.github/workflows/pr-checks.yml'
-      - '.github/workflows/pr-merged.yml'
-      - '.github/workflows/stale.yml'
-    branches: [ 'master', '0.6.x', '0.7.x', '0.7.1.x', '0.7.2.x', '0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.9.0', '0.9.1' ]
-  pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'dev/**'
-      - 'docs/**'
-      # PR automation that the build and tests do not use
-      - '.github/dependabot.yml'
-      - '.github/labeler.yml'
-      - '.github/scripts/auto-add-milestone.sh'
-      - '.github/scripts/backport-pr.sh'
-      - '.github/workflows/backport.yml'
-      - '.github/workflows/labeler.yml'
-      - '.github/workflows/pr-checks.yml'
-      - '.github/workflows/pr-merged.yml'
-      - '.github/workflows/stale.yml'
-    # The branches below must be a subset of the branches above
-    branches: [ 'master' ]
-  schedule:
-    - cron: '18 15 * * 4'
-
-concurrency:
-  group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.run_id }}' # group workflows only on pull_requests and not on branch commits
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      languages:
+        required: true
+        type: string
+        description: "JSON list of the CodeQL languages to analyze, one job each"
 
 jobs:
   analyze:
@@ -53,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [ 'java', 'javascript', 'python' ]
+        language: ${{ fromJSON(inputs.languages) }}
         # CodeQL supports [ 'cpp', 'csharp', 'go', 'java', 'javascript', 'python', 'ruby' ]
         # Learn more about CodeQL language support at https://aka.ms/codeql-docs/language-support
 
