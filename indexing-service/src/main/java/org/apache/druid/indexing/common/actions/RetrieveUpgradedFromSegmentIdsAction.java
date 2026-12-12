@@ -32,6 +32,8 @@ import java.util.Set;
  */
 public class RetrieveUpgradedFromSegmentIdsAction implements TaskAction<UpgradedFromSegmentsResponse>
 {
+  private static final TypeReference<UpgradedFromSegmentsResponse> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String dataSource;
   private final Set<String> segmentIds;
 
@@ -62,7 +64,7 @@ public class RetrieveUpgradedFromSegmentIdsAction implements TaskAction<Upgraded
   @Override
   public TypeReference<UpgradedFromSegmentsResponse> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

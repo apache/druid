@@ -73,6 +73,8 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class SegmentAllocateAction implements TaskAction<SegmentIdWithShardSpec>
 {
+  private static final TypeReference<SegmentIdWithShardSpec> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   public static final String TYPE = "segmentAllocate";
 
   private static final Logger log = new Logger(SegmentAllocateAction.class);
@@ -184,7 +186,7 @@ public class SegmentAllocateAction implements TaskAction<SegmentIdWithShardSpec>
   @Override
   public TypeReference<SegmentIdWithShardSpec> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override
