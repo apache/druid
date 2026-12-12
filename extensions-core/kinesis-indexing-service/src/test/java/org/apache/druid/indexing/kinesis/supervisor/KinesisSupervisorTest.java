@@ -21,6 +21,7 @@ package org.apache.druid.indexing.kinesis.supervisor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Optional;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.Futures;
@@ -63,6 +64,7 @@ import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskClient;
 import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskRunner;
 import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskTuningConfig;
 import org.apache.druid.indexing.seekablestream.SeekableStreamStartSequenceNumbers;
+import org.apache.druid.indexing.seekablestream.TaskPublishingException;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.indexing.seekablestream.common.StreamPartition;
 import org.apache.druid.indexing.seekablestream.supervisor.BoundedStreamConfig;
@@ -2281,6 +2283,209 @@ public class KinesisSupervisorTest extends EasyMockSupport
           taskConfig.getStartSequenceNumbers().getPartitionSequenceNumberMap().get(SHARD_ID0)
       );
     }
+  }
+
+  @Test
+  public void testDoNotKillTasksThatStartedPublishingWhilePausing() throws Exception
+  {
+    final TaskLocation location = TaskLocation.create("testHost", 1234, -1);
+
+    supervisor = getTestableSupervisor(2, 2, true, "PT1M", null, null);
+    supervisorRecordSupplier.assign(EasyMock.anyObject());
+    EasyMock.expectLastCall().anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getPartitionIds(STREAM))
+            .andReturn(ImmutableSet.of(SHARD_ID1, SHARD_ID0))
+            .anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getAssignment())
+            .andReturn(ImmutableSet.of(SHARD1_PARTITION, SHARD0_PARTITION))
+            .anyTimes();
+    supervisorRecordSupplier.seekToLatest(EasyMock.anyObject());
+    EasyMock.expectLastCall().anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getEarliestSequenceNumber(EasyMock.anyObject())).andReturn("0").anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getLatestSequenceNumber(SHARD1_PARTITION)).andReturn("12").anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getLatestSequenceNumber(SHARD0_PARTITION)).andReturn("1").anyTimes();
+    supervisorRecordSupplier.seek(EasyMock.anyObject(), EasyMock.anyString());
+    EasyMock.expectLastCall().anyTimes();
+
+    Capture<Task> captured = Capture.newInstance(CaptureType.ALL);
+    EasyMock.expect(taskMaster.getTaskQueue()).andReturn(Optional.of(taskQueue)).anyTimes();
+    EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.of(taskRunner)).anyTimes();
+    EasyMock.expect(taskRunner.getRunningTasks()).andReturn(Collections.emptyList()).anyTimes();
+    EasyMock.expect(taskRunner.getTaskLocation(EasyMock.anyString())).andReturn(TaskLocation.unknown()).anyTimes();
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(Map.of()).anyTimes();
+    EasyMock.expect(indexerMetadataStorageCoordinator.retrieveDataSourceMetadata(DATASOURCE)).andReturn(
+        new KinesisDataSourceMetadata(
+            null
+        )
+    ).anyTimes();
+    EasyMock.expect(taskQueue.add(EasyMock.capture(captured))).andReturn(true).times(4);
+    taskRunner.registerListener(EasyMock.anyObject(TaskRunnerListener.class), EasyMock.anyObject(Executor.class));
+    replayAll();
+
+    supervisor.start();
+    supervisor.runInternal();
+    verifyAll();
+
+    List<Task> tasks = captured.getValues();
+    Collection workItems = new ArrayList<>();
+    for (Task task : tasks) {
+      workItems.add(new TestTaskRunnerWorkItem(task, null, location));
+    }
+
+    EasyMock.reset(taskStorage, taskRunner, taskClient, taskQueue);
+
+    TreeMap<Integer, Map<String, String>> checkpoints1 = new TreeMap<>();
+    checkpoints1.put(0, ImmutableMap.of(
+        SHARD_ID1,
+        "0"
+    ));
+    TreeMap<Integer, Map<String, String>> checkpoints2 = new TreeMap<>();
+    checkpoints2.put(0, ImmutableMap.of(SHARD_ID0, "0"));
+    EasyMock.expect(taskClient.getCheckpointsAsync(EasyMock.contains("sequenceName-0"), EasyMock.anyBoolean()))
+            .andReturn(Futures.immediateFuture(checkpoints1))
+            .times(2);
+    EasyMock.expect(taskClient.getCheckpointsAsync(EasyMock.contains("sequenceName-1"), EasyMock.anyBoolean()))
+            .andReturn(Futures.immediateFuture(checkpoints2))
+            .times(2);
+
+    captured = Capture.newInstance(CaptureType.ALL);
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(toMap(tasks)).anyTimes();
+    for (Task task : tasks) {
+      EasyMock.expect(taskStorage.getStatus(task.getId()))
+              .andReturn(Optional.of(TaskStatus.running(task.getId())))
+              .anyTimes();
+      EasyMock.expect(taskStorage.getTask(task.getId())).andReturn(Optional.of(task)).anyTimes();
+    }
+    EasyMock.expect(taskRunner.getRunningTasks()).andReturn(workItems).anyTimes();
+    EasyMock.expect(taskRunner.getTaskLocation(EasyMock.anyString())).andReturn(location).anyTimes();
+    EasyMock.expect(taskClient.getStatusAsync(EasyMock.anyString()))
+            .andReturn(Futures.immediateFuture(SeekableStreamIndexTaskRunner.Status.READING))
+            .anyTimes();
+    EasyMock.expect(taskClient.getStartTimeAsync(EasyMock.contains("sequenceName-0")))
+            .andReturn(Futures.immediateFuture(DateTimes.nowUtc().minusMinutes(2)))
+            .andReturn(Futures.immediateFuture(DateTimes.nowUtc()));
+    EasyMock.expect(taskClient.getStartTimeAsync(EasyMock.contains("sequenceName-1")))
+            .andReturn(Futures.immediateFuture(DateTimes.nowUtc()))
+            .times(2);
+    // Both replicas of group 0 finished reading their (closed) shards and started publishing on their own before the
+    // pause arrived. They must be left to finish publishing: no shutdown and no setEndOffsets for them.
+    EasyMock.expect(taskClient.pauseAsync(EasyMock.contains("sequenceName-0")))
+            .andAnswer(() -> Futures.immediateFailedFuture(new TaskPublishingException("sequenceName-0"))).times(2);
+    EasyMock.expect(taskQueue.add(EasyMock.capture(captured))).andReturn(true).anyTimes();
+
+    EasyMock.replay(taskStorage, taskRunner, taskClient, taskQueue);
+
+    supervisor.runInternal();
+    verifyAll();
+  }
+
+  @Test
+  public void testIntermediateCheckpointWithPublishingReplicaRecordsActualOffsets() throws Exception
+  {
+    supervisor = getTestableSupervisor(2, 1, true, "PT1H", null, null, false);
+    final Map<String, String> startOffsets = ImmutableMap.of(SHARD_ID1, "10", SHARD_ID0, "20");
+    final Map<String, String> firstCheckpoint = ImmutableMap.of(SHARD_ID1, "15", SHARD_ID0, "25");
+    final Map<String, String> secondCheckpoint = ImmutableMap.of(SHARD_ID1, "18", SHARD_ID0, "28");
+    final List<Task> replicas = new ArrayList<>();
+    for (String id : ImmutableList.of("id1", "id2")) {
+      replicas.add(createKinesisIndexTask(
+          id,
+          DATASOURCE,
+          0,
+          new SeekableStreamStartSequenceNumbers<>(STREAM, startOffsets, ImmutableSet.of(SHARD_ID0, SHARD_ID1)),
+          new SeekableStreamEndSequenceNumbers<>(
+              STREAM,
+              ImmutableMap.of(
+                  SHARD_ID1,
+                  KinesisSequenceNumber.NO_END_SEQUENCE_NUMBER,
+                  SHARD_ID0,
+                  KinesisSequenceNumber.NO_END_SEQUENCE_NUMBER
+              )
+          ),
+          null,
+          null
+      ));
+    }
+
+    final TaskLocation location = TaskLocation.create("testHost", 1234, -1);
+    Collection workItems = new ArrayList<>();
+    for (Task task : replicas) {
+      workItems.add(new TestTaskRunnerWorkItem(task, null, location));
+    }
+
+    supervisorRecordSupplier.assign(EasyMock.anyObject());
+    EasyMock.expectLastCall().anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getPartitionIds(STREAM))
+            .andReturn(ImmutableSet.of(SHARD_ID1, SHARD_ID0))
+            .anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getAssignment())
+            .andReturn(ImmutableSet.of(SHARD1_PARTITION, SHARD0_PARTITION))
+            .anyTimes();
+    supervisorRecordSupplier.seekToLatest(EasyMock.anyObject());
+    EasyMock.expectLastCall().anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getEarliestSequenceNumber(EasyMock.anyObject())).andReturn("0").anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getLatestSequenceNumber(SHARD1_PARTITION)).andReturn("30").anyTimes();
+    EasyMock.expect(supervisorRecordSupplier.getLatestSequenceNumber(SHARD0_PARTITION)).andReturn("30").anyTimes();
+    supervisorRecordSupplier.seek(EasyMock.anyObject(), EasyMock.anyString());
+    EasyMock.expectLastCall().anyTimes();
+
+    EasyMock.expect(taskRunner.getRunningTasks()).andReturn(workItems).anyTimes();
+    EasyMock.expect(taskRunner.getTaskLocation(EasyMock.anyString())).andReturn(location).anyTimes();
+    EasyMock.expect(taskMaster.getTaskQueue()).andReturn(Optional.of(taskQueue)).anyTimes();
+    EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.of(taskRunner)).anyTimes();
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(toMap(replicas)).anyTimes();
+    for (Task task : replicas) {
+      EasyMock.expect(taskStorage.getStatus(task.getId()))
+              .andReturn(Optional.of(TaskStatus.running(task.getId())))
+              .anyTimes();
+      EasyMock.expect(taskStorage.getTask(task.getId())).andReturn(Optional.of(task)).anyTimes();
+      EasyMock.expect(taskClient.getStatusAsync(task.getId()))
+              .andReturn(Futures.immediateFuture(SeekableStreamIndexTaskRunner.Status.READING))
+              .anyTimes();
+      EasyMock.expect(taskClient.getStartTimeAsync(task.getId()))
+              .andReturn(Futures.immediateFuture(DateTimes.nowUtc()))
+              .anyTimes();
+    }
+    EasyMock.expect(indexerMetadataStorageCoordinator.retrieveDataSourceMetadata(DATASOURCE))
+            .andReturn(new KinesisDataSourceMetadata(null))
+            .anyTimes();
+    final TreeMap<Integer, Map<String, String>> checkpoints = new TreeMap<>();
+    checkpoints.put(0, startOffsets);
+    EasyMock.expect(taskClient.getCheckpointsAsync(EasyMock.anyString(), EasyMock.anyBoolean()))
+            .andReturn(Futures.immediateFuture(checkpoints))
+            .anyTimes();
+
+    // id1 finished reading its shards on its own and is publishing; id2 is still reading and checkpoints twice.
+    EasyMock.expect(taskClient.pauseAsync("id1"))
+            .andAnswer(() -> Futures.immediateFailedFuture(new TaskPublishingException("id1")))
+            .anyTimes();
+    EasyMock.expect(taskClient.pauseAsync("id2"))
+            .andReturn(Futures.immediateFuture(firstCheckpoint))
+            .andReturn(Futures.immediateFuture(secondCheckpoint));
+    EasyMock.expect(taskClient.setEndOffsetsAsync("id2", firstCheckpoint, false))
+            .andReturn(Futures.immediateFuture(true));
+    EasyMock.expect(taskClient.setEndOffsetsAsync("id2", secondCheckpoint, false))
+            .andReturn(Futures.immediateFuture(true));
+
+    taskRunner.registerListener(EasyMock.anyObject(TaskRunnerListener.class), EasyMock.anyObject(Executor.class));
+    replayAll();
+
+    supervisor.start();
+    supervisor.runInternal();
+
+    // The second checkpoint names the first one as its previous checkpoint, so the first must be the real offsets.
+    for (Map<String, String> previous : ImmutableList.of(startOffsets, firstCheckpoint)) {
+      supervisor.checkpoint(
+          0,
+          new KinesisDataSourceMetadata(new SeekableStreamStartSequenceNumbers<>(STREAM, previous, previous.keySet()))
+      );
+      while (supervisor.getNoticesQueueSize() > 0) {
+        Thread.sleep(100);
+      }
+    }
+
+    verifyAll();
+    Assertions.assertTrue(serviceEmitter.getAlerts().isEmpty());
   }
 
   @Test

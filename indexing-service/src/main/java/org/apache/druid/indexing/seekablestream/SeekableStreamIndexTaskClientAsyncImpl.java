@@ -278,6 +278,10 @@ public abstract class SeekableStreamIndexTaskClientAsyncImpl<PartitionIdType, Se
                 );
               }
             })
+            // 409 means the task is not in a pausable state; the status loop below reports whether it is publishing.
+            .onHttpError(e -> HttpResponseStatus.CONFLICT.equals(e.getResponse().getStatus())
+                              ? Either.value(null)
+                              : Either.error(e))
             .onNotAvailable(e -> Either.value(Collections.emptyMap()))
             .go();
 
@@ -391,9 +395,7 @@ public abstract class SeekableStreamIndexTaskClientAsyncImpl<PartitionIdType, Se
             return getCurrentOffsetsAsync(taskId, true);
           } else if (status == SeekableStreamIndexTaskRunner.Status.PUBLISHING) {
             // Fail fast, since a publishing task never pauses.
-            return Futures.immediateFailedFuture(
-                new ISE("Task [%s] started publishing before it could pause, aborting", taskId)
-            );
+            return Futures.immediateFailedFuture(new TaskPublishingException(taskId));
           } else {
             final Duration delay;
 
