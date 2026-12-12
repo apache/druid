@@ -33,6 +33,7 @@ import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.io.Files;
 import org.apache.druid.jackson.GranularityModule;
+import org.apache.druid.jackson.ObjectMapperBuilder;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
@@ -384,13 +385,16 @@ public class HdfsDataSegmentPusherTest
   {
     public TestObjectMapper()
     {
-      configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-      configure(MapperFeature.AUTO_DETECT_GETTERS, false);
-      configure(MapperFeature.AUTO_DETECT_FIELDS, false);
-      configure(MapperFeature.AUTO_DETECT_IS_GETTERS, false);
-      configure(MapperFeature.AUTO_DETECT_SETTERS, false);
-      configure(SerializationFeature.INDENT_OUTPUT, false);
-      configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
+      new ObjectMapperBuilder<>(this)
+          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+          .disable(
+              MapperFeature.AUTO_DETECT_GETTERS,
+              MapperFeature.AUTO_DETECT_FIELDS,
+              MapperFeature.AUTO_DETECT_IS_GETTERS,
+              MapperFeature.AUTO_DETECT_SETTERS
+          )
+          .disable(SerializationFeature.INDENT_OUTPUT, SerializationFeature.FAIL_ON_EMPTY_BEANS)
+          .build();
       registerModule(new TestModule().registerSubtypes(new NamedType(NumberedShardSpec.class, "NumberedShardSpec")));
       registerModule(new GranularityModule());
     }

@@ -70,24 +70,27 @@ public class DefaultObjectMapper extends ObjectMapper
     registerModule(new SegmentizerModule());
     registerModule(new AppendableIndexModule());
 
-    configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-    configure(MapperFeature.AUTO_DETECT_GETTERS, false);
-    // See https://github.com/FasterXML/jackson-databind/issues/170
-    // configure(MapperFeature.AUTO_DETECT_CREATORS, false);
-    configure(MapperFeature.AUTO_DETECT_FIELDS, false);
-    configure(MapperFeature.AUTO_DETECT_IS_GETTERS, false);
-    configure(MapperFeature.AUTO_DETECT_SETTERS, false);
-    configure(MapperFeature.ALLOW_FINAL_FIELDS_AS_MUTATORS, false);
-    configure(SerializationFeature.INDENT_OUTPUT, false);
-    configure(SerializationFeature.FLUSH_AFTER_WRITE_VALUE, false);
+    new ObjectMapperBuilder<>(this)
+        .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        .disable(MapperFeature.AUTO_DETECT_GETTERS)
+        // See https://github.com/FasterXML/jackson-databind/issues/170
+        // configure(MapperFeature.AUTO_DETECT_CREATORS, false);
+        .disable(
+            MapperFeature.AUTO_DETECT_FIELDS,
+            MapperFeature.AUTO_DETECT_IS_GETTERS,
+            MapperFeature.AUTO_DETECT_SETTERS,
+            MapperFeature.ALLOW_FINAL_FIELDS_AS_MUTATORS
+        )
+        .disable(SerializationFeature.INDENT_OUTPUT, SerializationFeature.FLUSH_AFTER_WRITE_VALUE)
 
-    // Disable automatic JSON termination, so readers can detect truncated responses when a JsonGenerator is
-    // closed after an exception is thrown while writing.
-    configure(JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT, false);
+        // Disable automatic JSON termination, so readers can detect truncated responses when a JsonGenerator is
+        // closed after an exception is thrown while writing.
+        .disable(JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT)
 
-    // Bumping Jakarta version to 2.18.4 as part of https://github.com/apache/druid/pull/18013/ seems to fix IGNORE_DUPLICATE_MODULE_REGISTRATIONS.
-    // Disabling this feature in case multiple modules are registered with the same name.
-    configure(MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS, false);
+        // Bumping Jakarta version to 2.18.4 as part of https://github.com/apache/druid/pull/18013/ seems to fix IGNORE_DUPLICATE_MODULE_REGISTRATIONS.
+        // Disabling this feature in case multiple modules are registered with the same name.
+        .disable(MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS)
+        .build();
 
     addHandler(new DefaultDeserializationProblemHandler(serviceName));
   }
