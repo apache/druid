@@ -261,7 +261,8 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
   private InputRow batchRowToInputRow(
       final ColumnarBatch batch,
       final int rowIdx,
-      final Schema readSchema
+      final Schema readSchema,
+      final List<String> dimensions
   )
   {
     final int numCols = batch.numCols();
@@ -274,7 +275,6 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
       }
     }
     final long timestamp = schema.getTimestampSpec().extractTimestamp(event).getMillis();
-    final List<String> dimensions = resolveDimensions(readSchema);
     return new MapBasedInputRow(timestamp, dimensions, event);
   }
 
@@ -348,6 +348,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     private final InputStats inputStats;
     private final Schema readSchema;
     private final ClassLoader extensionClassLoader;
+    private final List<String> dimensions;
 
     private ColumnarBatch currentBatch = null;
     private int rowIndexInBatch = 0;
@@ -368,6 +369,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
       this.inputStats = inputStats;
       this.readSchema = readSchema;
       this.extensionClassLoader = extensionClassLoader;
+      this.dimensions = resolveDimensions(readSchema);
     }
 
     @Override
@@ -403,7 +405,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
         if (!hasNextInternal()) {
           throw new NoSuchElementException();
         }
-        return batchRowToInputRow(currentBatch, rowIndexInBatch++, readSchema);
+        return batchRowToInputRow(currentBatch, rowIndexInBatch++, readSchema, dimensions);
       }
       finally {
         Thread.currentThread().setContextClassLoader(originalClassLoader);
