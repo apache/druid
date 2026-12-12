@@ -82,6 +82,32 @@ See [druid-hdfs-storage extension documentation](../development/extensions-core/
 
 For additional deep storage options, please see our [extensions list](../configuration/extensions.md).
 
+## Segment files in deep storage
+
+Druid pushes each segment to deep storage either as a single archive, such as `index.zip`, or as the raw files without
+any external compression. The `druid.storage.compressionFormat` property chooses, and the formats offered and the
+default depend on the deep storage type. The older `druid.storage.zip` property is deprecated and maps onto it: `true` 
+means `zip` and `false` means `none`. Writing segments as uncompressed files requires permission to delete objects 
+under the segment path, so that a push can replace an earlier push of the same segment.
+
+The compression format applies to v9 segments only. A [v10 segment](segments.md#v10-segment-file) is written as a single
+file, so the deep storage types listed below always write it as one object named `druid.segment`, regardless of what 
+`druid.storage.compressionFormat` is set to. A Historical can read that object by byte range instead of downloading it 
+whole. When the deep storage type supports range reads, Druid records that in the segment's load spec as 
+`"rangeable": true` at push time. Range reads are what let a Historical in virtual storage mode load only the parts of 
+a segment that a query needs.
+
+|Deep storage|`druid.storage.compressionFormat` values|Default|Range reads of v10 segments|
+|------------|----------------------------------------|-------|---------------------------|
+|Local|`none`, `zip`|`none`|Yes|
+|Amazon S3|`zip`, `none`|`zip`|Yes|
+|Google Cloud Storage|`zip`, `none`|`zip`|Yes|
+|Azure Blob Storage|`zip`, `none`|`zip`|Yes|
+|HDFS|`zip`, `lz4`, `none`|`zip`|No|
+|Other extensions|Not configurable, always `zip`|`zip`|No|
+
+A segment keeps the form it was pushed in. Changing `druid.storage.compressionFormat` affects segments pushed from then on; to convert existing segments, reindex or compact them. The same applies to v10 segments that an earlier Druid version pushed as an archive: they cannot be read by byte range until they are rewritten.
+
 ## Querying from deep storage
 
 Although not as performant as querying segments stored on disk for Historical processes, you can query from deep storage to access segments that you may not need frequently or with the extreme low latency Druid queries traditionally provide. You trade some performance for a total lower storage cost because you can access more of your data without the need to increase the number or capacity of your Historical processes.

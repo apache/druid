@@ -967,6 +967,8 @@ Ke
 datasource_intervalStart_intervalEnd_version_partitionNum
 partitionNum
 v9
+v10
+metadata_v10
 3.x
 4.x
 8u92
@@ -1228,6 +1230,7 @@ UNABLE_TO_CONNECT_TO_STREAM
 UNHEALTHY_SUPERVISOR
 UNHEALTHY_TASKS
 dimensionCompression
+metadataCompression
 earlyMessageRejectionPeriod
 indexSpec
 intermediateHandoffPeriod

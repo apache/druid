@@ -396,6 +396,7 @@ The following context parameters apply to the MSQ task engine. See the [query co
 |---|---|---|---|
 |[`arrayIngestMode`](../querying/query-context-reference.md#arrayingestmode)|INSERT, REPLACE|Controls how ARRAY type values are stored in Druid segments.|`array`|
 |[`backgroundFetchExternalFiles`](../querying/query-context-reference.md#backgroundfetchexternalfiles)|SELECT, INSERT, REPLACE|Controls how workers read cloud storage files (e.g. `s3`, `gs`, `azure`) referenced by [`EXTERN`](../multi-stage-query/reference.md#extern-function).|`true`|
+|[`buildV10`](../querying/query-context-reference.md#buildv10)|INSERT, REPLACE|Whether worker tasks write segments in the [v10 segment format](../design/segments.md#v10-segment-file) instead of v9.|The value of `druid.indexer.task.buildV10` on the worker, which defaults to `false`|
 |[`catalogValidationEnabled`](../querying/query-context-reference.md#catalogvalidationenabled)|INSERT, REPLACE|If false, Druid skips the catalog-specific validation of `INSERT` and `REPLACE` statements that write to tables defined in the Druid catalog.|`true`|
 |[`durableShuffleStorage`](../querying/query-context-reference.md#durableshufflestorage)|SELECT, INSERT, REPLACE|Whether to use durable storage for shuffle mesh.|`false`|
 |[`executionMode`](../querying/query-context-reference.md#executionmode)||Determines how the [SQL statements API](../api-reference/sql-api.md#query-from-deep-storage) fetches query results.|N/A|

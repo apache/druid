@@ -90,12 +90,12 @@ Druid segments for the same datasource may have different schemas. If a string c
 
 ## Column format
 
-Each column is stored as two parts:
+Each column has two parts:
 
-- A Jackson-serialized `ColumnDescriptor`.
+- A column descriptor: a JSON document that records metadata about the column, such as its type and whether it is multi-value, and lists the serialization logic that can read the column's binary data. Druid uses Jackson's polymorphic deserialization for the descriptor, so new ways of serializing a column can be added with little impact on the rest of the code.
 - The binary data for the column.
 
-A `ColumnDescriptor` is  Jackson-serialized instance of the internal Druid `ColumnDescriptor` class . It allows the use of Jackson's polymorphic deserialization to add new and interesting methods of serialization with minimal impact to the code. It consists of some metadata about the column (for example: type, whether it's multi-value) and a list of serialization/deserialization logic that can deserialize the rest of the binary.
+Where the two parts live depends on the [segment format](#segment-components). In a v9 segment, the descriptor is written at the start of the column's internal file, followed by the binary data. In a v10 segment, the descriptors of all columns are collected in the segment's header, and each column's internal files, which the header also lists, hold only binary data.
 
 ### Multi-value columns
 
@@ -175,7 +175,18 @@ For example, if a real-time ingestion creates three segments that were sharded w
 
 ## Segment components
 
-A segment contains several files:
+Druid writes segments in one of two file formats. Both store the column data structures described above and differ only in how the files that make up a segment are packaged:
+
+- **v9** is the default format. Every ingestion method writes it unless you enable v10.
+- **v10** packages the whole segment into one file organized into named bundles, so that Historicals can download and cache parts of a segment independently. It is not yet the default; you enable it per service or per task. See [v10 segment file](#v10-segment-file).
+
+Whichever format a segment uses, Druid strives to keep every segment it has ever written readable by later versions, including segments written with experimental features, so that upgrading never strands data.
+
+To tell which format a segment uses, look at its files: a v9 segment has a `version.bin` file, while a v10 segment is a single file named `druid.segment`. Each published segment also records its format in the `binaryVersion` field of its metadata store entry.
+
+### v9 segment files
+
+A v9 segment contains several files:
 
 * `version.bin`
 
@@ -192,7 +203,47 @@ A segment contains several files:
     - Individual files for each column in the data, including one for the `__time` column that refers to the timestamp of the segment. 
     - An `index.drd` file that contains additional segment metadata.
 
-In the codebase, segments have an internal format version. The current segment format version is `v9`.
+### v10 segment file
+
+:::info
+
+Druid 36.0.0 and later can read v10 segments; earlier versions cannot load them. Segments you write in v10 today stay readable by later versions of Druid, but downgrading after writing them is not supported, because an earlier version may not understand everything a later one writes.
+
+:::
+
+A v10 segment is a single file named `druid.segment`. If the segment was written with a custom `segmentLoader` in its [`indexSpec`](../ingestion/ingestion-spec.md#indexspec), a `factory.json` file sits beside it. Otherwise it is the only file.
+
+The file is a header followed by one or more containers:
+
+```
+| version | header compression | header length | header JSON | container 0 | ... | container N |
+```
+
+- The first byte is the format version, `0x0A` (10).
+- The second byte identifies the compression applied to the header, chosen by the `metadataCompression` property of the `indexSpec`. Druid leaves the header uncompressed when compressing would not make it smaller.
+- The header is a JSON document that describes everything after it: the position and size of each container, the position and size of every internal file within the containers, a descriptor for each column that says how to read it, the list of internal files each column needs, the segment's interval, the bitmap encoding, and the projections stored in the segment. The first projection is always the base table spec, which records the segment's [table layout](../development/extensions-core/catalog.md#the-base-table): plain, rollup, or clustered.
+- Each container is a concatenation of internal files. A container is at most 2 GB so that it can be memory mapped as a single buffer, which is the same limit smoosh files observe.
+
+The internal files hold the same column data structures as a v9 segment. Because the whole segment is one file, deep storage stores it as it is, as one object, regardless of the `druid.storage.compressionFormat` setting, and Historicals can read it by byte range to load parts of a segment on demand. See [Segment files in deep storage](deep-storage.md#segment-files-in-deep-storage).
+
+### Bundles
+
+The internal files of a v10 segment are grouped into named bundles. Each container holds files from exactly one bundle, and a bundle whose files exceed the container limit spans several containers. Bundles are the unit in which a Historical can download, cache, and evict parts of a segment independently of the rest, which is the basis of partial loading on Historicals in virtual storage mode.
+
+| Bundle | Contents |
+|--------|----------|
+| `__base` | The base table: the segment's own rows, with one internal file per column, named `__base/<column>`. |
+| `<projection name>` | An aggregate [projection](../querying/projections.md), with files named `<projection name>/<column>`. Projection names cannot start with `__`, which is reserved for bundles Druid names itself. |
+| `__base$<ids>` | One cluster group of a clustered table, holding that group's rows with files named `__base$<ids>/<column>`. The ids identify the group's clustering values, which are stored in the header rather than in the group. In a clustered segment the `__base` bundle holds no column files; all of its rows live in the group bundles. |
+| `__root__` | Files written outside any named bundle. Segments written by early v10 builds, before bundles existed, load as a single `__root__` bundle. |
+
+In v10, the base table is itself stored as a projection: the header's projection list begins with the base table, followed by any aggregate projections. This is what makes the format projection first, and why the name `__base` appears wherever Druid refers to the base table, such as the `PROJECTION __base` declaration in the [catalog](../development/extensions-core/catalog.md#the-base-table). An aggregate projection in a segment that is not clustered shares its value dictionaries with the base table, so reading a projection column can also read that column's `__base` files.
+
+### Produce and inspect v10 segments
+
+To write v10 segments, set `druid.indexer.task.buildV10=true` in the runtime properties of the services that run tasks: Middle Managers, whose Peons inherit the setting, and Indexers. It applies to every task that writes segments on that service, including streaming, batch, compaction, and SQL-based ingestion tasks. See [Additional Peon configuration](../configuration/index.md#additional-peon-configuration) and [Indexer general configuration](../configuration/index.md#indexer-general-configuration). To override it for one task, set `buildV10` in the [task context](../ingestion/tasks.md#context-parameters); for SQL-based ingestion, set it in the [query context](../querying/query-context-reference.md#buildv10) and it is passed on to the worker tasks. Because v10 segments always store empty columns, the `storeEmptyColumns` setting has no effect on them.
+
+To inspect the header of a v10 segment, run the [dump-segment tool](../operations/dump-segment.md) with `--dump metadata_v10`.
 
 ## Implications of updating segments
 
