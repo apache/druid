@@ -25,9 +25,12 @@ import org.apache.druid.query.aggregation.Aggregator;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
+import org.apache.druid.query.aggregation.VectorAggregator;
+import org.apache.druid.segment.ColumnInspector;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.vector.VectorColumnSelectorFactory;
 
 public class Bitmap32ExactCountMergeAggregatorFactory extends Bitmap32ExactCountAggregatorFactory
 {
@@ -66,6 +69,18 @@ public class Bitmap32ExactCountMergeAggregatorFactory extends Bitmap32ExactCount
   {
     final ColumnValueSelector<Bitmap32> selector = metricFactory.makeColumnValueSelector(fieldName);
     return new Bitmap32ExactCountMergeBufferAggregator(selector);
+  }
+
+  @Override
+  public boolean canVectorize(ColumnInspector columnInspector)
+  {
+    return true;
+  }
+
+  @Override
+  public VectorAggregator factorizeVector(VectorColumnSelectorFactory selectorFactory)
+  {
+    return new Bitmap32ExactCountMergeVectorAggregator(selectorFactory.makeObjectSelector(fieldName));
   }
 
   @Override
