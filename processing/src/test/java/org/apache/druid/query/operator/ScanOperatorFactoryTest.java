@@ -28,6 +28,8 @@ import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.DimFilters;
@@ -54,7 +56,43 @@ public class ScanOperatorFactoryTest
   @Test
   public void testEquals()
   {
-    EqualsVerifier.forClass(ScanOperatorFactory.class).usingGetClass().verify();
+    // The limit on materialized bytes comes from the query context, not the plan, so equal plans are equal without it.
+    EqualsVerifier.forClass(ScanOperatorFactory.class)
+                  .usingGetClass()
+                  .withIgnoredFields("maxMaterializedBytes")
+                  .verify();
+  }
+
+  /**
+   * Scans take the limit on the bytes that they materialize from the query's {@code maxBytesMaterializedInWindow},
+   * which isn't part of the plan, so the plan's JSON and equality don't change.
+   */
+  @Test
+  public void testScansLimitMaterializedBytesToQueryContext() throws JsonProcessingException
+  {
+    final ScanOperatorFactory scan = new ScanOperatorFactory(
+        null,
+        DimFilters.not(DimFilters.dimEquals("value", "missing")),
+        null,
+        List.of("value"),
+        null,
+        null
+    );
+    final NaiveSortOperatorFactory sort = new NaiveSortOperatorFactory(List.of(ColumnWithDirection.ascending("value")));
+
+    final List<OperatorFactory> limited = ScanOperatorFactory.withMaxMaterializedBytes(
+        List.of(scan, sort),
+        QueryContext.of(QueryContextParameters.MAX_BYTES_MATERIALIZED_IN_WINDOW, 10_000L)
+    );
+    Assertions.assertSame(sort, limited.get(1));
+    Assertions.assertEquals(scan, limited.get(0));
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    Assertions.assertEquals(mapper.writeValueAsString(scan), mapper.writeValueAsString(limited.get(0)));
+
+    Assertions.assertEquals(
+        10_000L,
+        ((ScanOperatorFactory) limited.get(0)).getMaxMaterializedBytes()
+    );
   }
 
   @Test

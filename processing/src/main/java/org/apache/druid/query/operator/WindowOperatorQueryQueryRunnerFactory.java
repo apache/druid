@@ -65,7 +65,11 @@ public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory
             op = new LimitTimeIntervalOperator(op, interval);
           }
 
-          for (OperatorFactory leaf : ((WindowOperatorQuery) queryPlus.getQuery()).getLeafOperators()) {
+          final WindowOperatorQuery query = (WindowOperatorQuery) queryPlus.getQuery();
+          for (OperatorFactory leaf : ScanOperatorFactory.withMaxMaterializedBytes(
+              query.getLeafOperators(),
+              query.context()
+          )) {
             op = leaf.wrap(op);
           }
 
@@ -105,7 +109,11 @@ public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory
                       public RowsAndColumns apply(@Nullable RowsAndColumns input)
                       {
                         if (input instanceof LazilyDecoratedRowsAndColumns) {
-                          return input.as(FrameRowsAndColumns.class);
+                          // Rows that don't fit in one frame stay one RowsAndColumns rather than one per frame.
+                          // Window operators, such as NaivePartitioningOperator, partition each RowsAndColumns on its
+                          // own, so a window over these rows would otherwise restart at each frame.
+                          final FrameRowsAndColumns frame = input.as(FrameRowsAndColumns.class);
+                          return frame == null ? input : frame;
                         }
                         return input;
                       }
