@@ -2653,7 +2653,7 @@ public class SystemSchemaTest extends CalciteTestBase
                    || (action == Action.WRITE && username.equals(Users.DATASOURCE_WRITE))
                    || (resource.getName().equals(DATASOURCE_ALL_ACCESS))
                    ? Access.OK
-                   : Access.DENIED;
+                   : Access.DENIED_WITH_EMPTY_POLICY;
           }
 
           return Access.OK;

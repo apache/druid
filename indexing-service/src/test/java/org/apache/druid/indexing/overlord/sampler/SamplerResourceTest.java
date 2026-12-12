@@ -68,7 +68,7 @@ public class SamplerResourceTest
             case ResourceType.EXTERNAL:
               return action == Action.READ && Users.INPUT_SOURCE_ALLOWED.equals(username)
                      ? Access.OK
-                     : Access.DENIED;
+                     : Access.DENIED_WITH_EMPTY_POLICY;
             default:
               return Access.OK;
           }

@@ -39,6 +39,7 @@ public class Access
 
   public static final Access OK = allow();
   public static final Access DENIED = deny("");
+  public static final Access DENIED_WITH_EMPTY_POLICY = new Access(false, "", Optional.empty());
 
   private final boolean allowed;
   private final String message;

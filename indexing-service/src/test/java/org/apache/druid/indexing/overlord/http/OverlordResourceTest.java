@@ -168,12 +168,16 @@ public class OverlordResourceTest
                 return Access.OK;
               case Datasources.WIKIPEDIA:
                 // Only "Wiki Reader" can read "wikipedia"
-                return action == Action.READ && Users.WIKI_READER.equals(username) ? Access.OK : Access.DENIED;
+                return action == Action.READ && Users.WIKI_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED_WITH_EMPTY_POLICY;
               case Datasources.BUZZFEED:
                 // Only "Buzz Reader" can read "buzzfeed"
-                return action == Action.READ && Users.BUZZ_READER.equals(username) ? Access.OK : Access.DENIED;
+                return action == Action.READ && Users.BUZZ_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED_WITH_EMPTY_POLICY;
               default:
-                return Access.DENIED;
+                return Access.DENIED_WITH_EMPTY_POLICY;
             }
           }
 
