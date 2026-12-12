@@ -170,7 +170,6 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
                     case FAILED:
                       // We don't need reports from failed tasks
                       reportsMap.remove(taskId);
-                      incrementNumFailedTasks();
 
                       log.warn("task[%s] failed!", taskId);
                       if (monitorEntry.numTries() < maxRetry) {
@@ -182,6 +181,7 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
                         );
                         retry(specId, monitorEntry, taskStatus);
                       } else {
+                        incrementNumFailedTasks();
                         log.error(
                             "spec[%s] failed after [%d] tries",
                             monitorEntry.spec.getId(),
@@ -306,17 +306,28 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
   }
 
   /**
-   * Submit a retry task for a failed spec. This method should be called inside of the
-   * {@link java.util.concurrent.Callable} executed by {@link #taskStatusChecker}.
+   * Submit a retry task for a failed spec, or fail the spec if the retry cannot be submitted. This method should be
+   * called inside of the {@link java.util.concurrent.Callable} executed by {@link #taskStatusChecker}.
    */
   private void retry(String subTaskSpecId, MonitorEntry monitorEntry, TaskStatusPlus lastFailedTaskStatus)
   {
     synchronized (startStopLock) {
       if (running) {
         final SubTaskSpec<T> spec = monitorEntry.spec;
-        final T task = submitTask(spec, monitorEntry.taskHistory.size() + 1);
+        final T task;
+        try {
+          task = submitTask(spec, monitorEntry.taskHistory.size() + 1);
+        }
+        catch (Exception e) {
+          // Fail the spec, since the Overlord client already retries transient errors.
+          log.warn(e, "Failed to submit a retry task for spec[%s]", spec.getId());
+          incrementNumFailedTasks();
+          monitorEntry.setLastStatus(lastFailedTaskStatus);
+          runningTasks.remove(subTaskSpecId);
+          return;
+        }
         log.info("Submitted a new task[%s] for retrying spec[%s]", task.getId(), spec.getId());
-        incrementNumRunningTasks();
+        incrementNumFailedTasksWithRetry();
 
         final TaskStatusResponse statusResponse =
             FutureUtils.getUnchecked(overlordClient.taskStatus(task.getId()), true);
@@ -380,6 +391,16 @@ public class TaskMonitor<T extends Task, SubTaskReportType extends SubTaskReport
   {
     synchronized (taskCountLock) {
       numRunningTasks--;
+      numFailedTasks++;
+    }
+  }
+
+  /**
+   * Counts a failed task whose retry has taken its place in {@link #numRunningTasks}.
+   */
+  private void incrementNumFailedTasksWithRetry()
+  {
+    synchronized (taskCountLock) {
       numFailedTasks++;
     }
   }
