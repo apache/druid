@@ -109,7 +109,7 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
   {
     try {
       final Class<TBase> clazz = getThriftClass();
-      final TBase tbase = clazz.getDeclaredConstructor().newInstance();
+      final TBase tbase = instantiate(clazz);
       ThriftDeserialization.detectAndDeserialize(bytes, tbase);
       final String json = ThriftDeserialization.SERIALIZER_SIMPLE_JSON.get().toString(tbase);
       final JsonNode node = OBJECT_MAPPER.readTree(json);
@@ -117,20 +117,6 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
     }
     catch (TException | IOException e) {
       throw new ParseException(null, e, "Failed to deserialize Thrift data");
-    }
-    catch (InvocationTargetException e) {
-      final Throwable cause = e.getCause();
-      Throwables.throwIfUnchecked(cause);
-      if (cause instanceof TException || cause instanceof IOException) {
-        throw new ParseException(null, cause, "Failed to deserialize Thrift data");
-      }
-      if (cause instanceof ClassNotFoundException) {
-        throw new ParseException(null, cause, "Thrift class [%s] not found", thriftClassName);
-      }
-      if (cause instanceof InstantiationException || cause instanceof IllegalAccessException) {
-        throw new ParseException(null, cause, "Failed to instantiate Thrift class [%s]", thriftClassName);
-      }
-      throw new RuntimeException(cause);
     }
     catch (ClassNotFoundException e) {
       throw new ParseException(null, e, "Thrift class [%s] not found", thriftClassName);
@@ -141,7 +127,7 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
   }
 
   @SuppressWarnings({"unchecked", "ReturnValueIgnored"})
-  private Class<TBase> getThriftClass() throws IOException, ReflectiveOperationException
+  private Class<TBase> getThriftClass() throws IOException, ReflectiveOperationException, TException
   {
     if (thriftClass == null) {
       final Class<TBase> clazz;
@@ -156,9 +142,27 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
         clazz = (Class<TBase>) Class.forName(thriftClassName);
       }
       // Verify the class can be instantiated
-      clazz.getDeclaredConstructor().newInstance();
+      instantiate(clazz);
       thriftClass = clazz;
     }
     return thriftClass;
+  }
+
+  private static <T> T instantiate(final Class<T> clazz)
+      throws ReflectiveOperationException, TException, IOException
+  {
+    try {
+      return clazz.getDeclaredConstructor().newInstance();
+    }
+    catch (InvocationTargetException e) {
+      final Throwable cause = e.getCause();
+      Throwables.throwIfUnchecked(cause);
+      Throwables.throwIfInstanceOf(cause, TException.class);
+      Throwables.throwIfInstanceOf(cause, IOException.class);
+      Throwables.throwIfInstanceOf(cause, ClassNotFoundException.class);
+      Throwables.throwIfInstanceOf(cause, InstantiationException.class);
+      Throwables.throwIfInstanceOf(cause, IllegalAccessException.class);
+      throw new RuntimeException(cause);
+    }
   }
 }
