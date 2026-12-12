@@ -62,10 +62,13 @@ public class Parser
           final Function function = (Function) clazz.getDeclaredConstructor().newInstance();
           functionMap.put(StringUtils.toLowerCase(function.name()), function);
         }
-        catch (Exception e) {
-          final Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
+        catch (InvocationTargetException e) {
+          final Throwable cause = e.getCause();
           Throwables.throwIfInstanceOf(cause, Error.class);
           log.error(cause, "failed to instantiate %s.. ignoring", clazz.getName());
+        }
+        catch (Exception e) {
+          log.error(e, "failed to instantiate %s.. ignoring", clazz.getName());
         }
       }
     }
@@ -78,10 +81,13 @@ public class Parser
           final ApplyFunction function = (ApplyFunction) clazz.getDeclaredConstructor().newInstance();
           applyFunctionMap.put(StringUtils.toLowerCase(function.name()), function);
         }
-        catch (Exception e) {
-          final Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
+        catch (InvocationTargetException e) {
+          final Throwable cause = e.getCause();
           Throwables.throwIfInstanceOf(cause, Error.class);
           log.error(cause, "failed to instantiate %s.. ignoring", clazz.getName());
+        }
+        catch (Exception e) {
+          log.error(e, "failed to instantiate %s.. ignoring", clazz.getName());
         }
       }
     }

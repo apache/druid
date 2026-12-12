@@ -37,12 +37,65 @@ public class SpecializationServiceTest
     Assertions.assertEquals(7, specialized.getAsInt());
   }
 
+  @Test
+  public void testSpecializePropagatesConstructorRuntimeException()
+  {
+    final IllegalStateException exception = Assertions.assertThrows(
+        IllegalStateException.class,
+        () -> new SpecializationService.PerPrototypeClassState<>(ThrowingConstructorAlgorithm.class)
+            .specialize(ImmutableMap.of())
+    );
+
+    Assertions.assertEquals("constructor failed", exception.getMessage());
+  }
+
+  @Test
+  public void testSpecializeWrapsConstructorCheckedException()
+  {
+    final RuntimeException exception = Assertions.assertThrows(
+        RuntimeException.class,
+        () -> new SpecializationService.PerPrototypeClassState<>(CheckedThrowingConstructorAlgorithm.class)
+            .specialize(ImmutableMap.of())
+    );
+
+    Assertions.assertEquals(Exception.class, exception.getCause().getClass());
+    Assertions.assertEquals("constructor failed", exception.getCause().getMessage());
+  }
+
   public static class TestAlgorithm implements IntSupplier
   {
     @Override
     public int getAsInt()
     {
       return 7;
+    }
+  }
+
+  public static class ThrowingConstructorAlgorithm implements IntSupplier
+  {
+    public ThrowingConstructorAlgorithm()
+    {
+      throw new IllegalStateException("constructor failed");
+    }
+
+    @Override
+    public int getAsInt()
+    {
+      return 0;
+    }
+  }
+
+  public static class CheckedThrowingConstructorAlgorithm implements IntSupplier
+  {
+    public CheckedThrowingConstructorAlgorithm() throws Exception
+    {
+      throw new Exception("constructor failed");
+    }
+
+    @Override
+    public int getAsInt()
+    {
+      return 0;
     }
   }
 }

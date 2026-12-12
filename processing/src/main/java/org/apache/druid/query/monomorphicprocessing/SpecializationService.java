@@ -366,11 +366,20 @@ public final class SpecializationService
         }
         perPrototypeClassState.specializationStates.put(specializationId, new Specialized<>(specialized));
       }
-      catch (Exception e) {
-        final Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
+      catch (InvocationTargetException e) {
+        final Throwable cause = e.getCause();
         Throwables.throwIfInstanceOf(cause, Error.class);
         LOG.error(
             cause,
+            "Error specializing prototype class[%s] for runtime shape[%s] and class remapping[%s]",
+            perPrototypeClassState.prototypeClass,
+            specializationId.runtimeShape,
+            specializationId.classRemapping
+        );
+      }
+      catch (Exception e) {
+        LOG.error(
+            e,
             "Error specializing prototype class[%s] for runtime shape[%s] and class remapping[%s]",
             perPrototypeClassState.prototypeClass,
             specializationId.runtimeShape,
