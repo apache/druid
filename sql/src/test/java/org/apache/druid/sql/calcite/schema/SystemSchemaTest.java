@@ -2648,15 +2648,15 @@ public class SystemSchemaTest extends CalciteTestBase
           // - Super User or Datasource Write User requests Write access
           // - Super User or Datasource Read User requests Read access
           if (resource.getType().equals(ResourceType.DATASOURCE)) {
-            return new Access(
-                username.equals(Users.SUPER)
-                || (action == Action.READ && username.equals(Users.DATASOURCE_READ))
-                || (action == Action.WRITE && username.equals(Users.DATASOURCE_WRITE))
-                || (resource.getName().equals(DATASOURCE_ALL_ACCESS))
-            );
+            return username.equals(Users.SUPER)
+                   || (action == Action.READ && username.equals(Users.DATASOURCE_READ))
+                   || (action == Action.WRITE && username.equals(Users.DATASOURCE_WRITE))
+                   || (resource.getName().equals(DATASOURCE_ALL_ACCESS))
+                   ? Access.OK
+                   : Access.DENIED;
           }
 
-          return new Access(true);
+          return Access.OK;
         };
       }
     };

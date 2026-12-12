@@ -260,9 +260,9 @@ public class DataSourcesResourceTest
           public Access authorize(AuthenticationResult authenticationResult1, Resource resource, Action action)
           {
             if (resource.getName().equals(TestDataSource.WIKI)) {
-              return new Access(true);
+              return Access.OK;
             } else {
-              return new Access(false);
+              return Access.DENIED;
             }
           }
 

@@ -165,19 +165,15 @@ public class OverlordResourceTest
             final String username = authenticationResult.getIdentity();
             switch (resource.getName()) {
               case "allow":
-                return new Access(true);
+                return Access.OK;
               case Datasources.WIKIPEDIA:
                 // Only "Wiki Reader" can read "wikipedia"
-                return new Access(
-                    action == Action.READ && Users.WIKI_READER.equals(username)
-                );
+                return action == Action.READ && Users.WIKI_READER.equals(username) ? Access.OK : Access.DENIED;
               case Datasources.BUZZFEED:
                 // Only "Buzz Reader" can read "buzzfeed"
-                return new Access(
-                    action == Action.READ && Users.BUZZ_READER.equals(username)
-                );
+                return action == Action.READ && Users.BUZZ_READER.equals(username) ? Access.OK : Access.DENIED;
               default:
-                return new Access(false);
+                return Access.DENIED;
             }
           }
 
