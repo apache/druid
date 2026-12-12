@@ -62,6 +62,7 @@ import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.QueryUnsupportedException;
 import org.apache.druid.query.ResourceLimitExceededException;
+import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
@@ -72,6 +73,7 @@ import org.apache.druid.server.QueryResponse;
 import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.ResponseContextConfig;
+import org.apache.druid.server.RunningQueryRegistry;
 import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.TestRequestLogger;
@@ -112,6 +114,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -2558,6 +2561,138 @@ public class SqlResourceTest extends CalciteTestBase
         Assertions.assertEquals(explicitSqlQueryId, actualSqlQueryId);
       }
     }
+  }
+
+  @Test
+  public void testListRunningQueries()
+  {
+    final RunningQueryRegistry registry = new RunningQueryRegistry();
+
+    final Query<?> ownQuery = Mockito.mock(Query.class);
+    Mockito.when(ownQuery.getId()).thenReturn("query-1");
+    Mockito.when(ownQuery.getType()).thenReturn("timeseries");
+    Mockito.when(ownQuery.getSqlQueryId()).thenReturn("sql-1");
+    Mockito.when(ownQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    final AuthenticationResult regularUser =
+        new AuthenticationResult("regularUser", "testAuthorizer", "testAuthenticator", null);
+    registry.register(ownQuery, null, regularUser);
+
+    final Query<?> otherQuery = Mockito.mock(Query.class);
+    Mockito.when(otherQuery.getId()).thenReturn("query-2");
+    Mockito.when(otherQuery.getType()).thenReturn("groupBy");
+    Mockito.when(otherQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    registry.register(otherQuery, null, CalciteTests.SUPER_USER_AUTH_RESULT);
+
+    final NativeSqlEngine nativeEngine =
+        new NativeSqlEngine(null, JSON_MAPPER, (SqlStatementFactory) null, registry);
+    final SqlResource nativeResource = new SqlResource(
+        CalciteTests.TEST_AUTHORIZER_MAPPER,
+        lifecycleManager,
+        new SqlEngineRegistry(Set.of(nativeEngine)),
+        new SqlResourceQueryResultPusherFactory(
+            JSON_MAPPER,
+            new ServerConfig(),
+            TEST_RESPONSE_CONTEXT_CONFIG,
+            DUMMY_DRUID_NODE
+        ),
+        DefaultQueryConfig.NIL,
+        new ServerConfig(),
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+
+    // Users with STATE READ permission see all running queries.
+    final GetQueriesResponse superUserResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeSuperUserReq()).getEntity();
+    Assertions.assertEquals(2, superUserResult.getQueries().size());
+
+    // Other users see only their own running queries.
+    final GetQueriesResponse regularUserResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeExpectedReq(regularUser)).getEntity();
+    Assertions.assertEquals(1, regularUserResult.getQueries().size());
+    Assertions.assertEquals("query-1", regularUserResult.getQueries().get(0).executionId());
+
+    // The engine parameter limits the response to the engines that the caller asked for.
+    final GetQueriesResponse nativeOnlyResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(NativeSqlEngine.NAME, null, null, makeSuperUserReq())
+                                                                  .getEntity();
+    Assertions.assertEquals(2, nativeOnlyResult.getQueries().size());
+
+    final GetQueriesResponse dartOnlyResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries("msq-dart", null, null, makeSuperUserReq())
+                                                                  .getEntity();
+    Assertions.assertTrue(dartOnlyResult.getQueries().isEmpty());
+
+    // Requests from Brokers that predate the engine parameter (selfOnly without engine) only receive the Dart engine,
+    // because their parsers do not know the native query info.
+    final GetQueriesResponse legacyPeerResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, "true", null, makeSuperUserReq()).getEntity();
+    Assertions.assertTrue(legacyPeerResult.getQueries().isEmpty());
+  }
+
+  @Test
+  public void testGetRunningQueryReport() throws Exception
+  {
+    final RunningQueryRegistry registry = new RunningQueryRegistry();
+
+    final Query<?> ownQuery = Mockito.mock(Query.class);
+    Mockito.when(ownQuery.getId()).thenReturn("query-1");
+    Mockito.when(ownQuery.getType()).thenReturn("timeseries");
+    Mockito.when(ownQuery.getSqlQueryId()).thenReturn("sql-1");
+    Mockito.when(ownQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    final AuthenticationResult regularUser =
+        new AuthenticationResult("regularUser", "testAuthorizer", "testAuthenticator", null);
+    registry.register(ownQuery, "SELECT COUNT(*) AS c FROM foo", regularUser);
+
+    final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
+    Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
+
+    final NativeSqlEngine nativeEngine =
+        new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registry);
+    final SqlResource nativeResource = new SqlResource(
+        CalciteTests.TEST_AUTHORIZER_MAPPER,
+        lifecycleManager,
+        new SqlEngineRegistry(Set.of(nativeEngine)),
+        new SqlResourceQueryResultPusherFactory(
+            JSON_MAPPER,
+            new ServerConfig(),
+            TEST_RESPONSE_CONTEXT_CONFIG,
+            DUMMY_DRUID_NODE
+        ),
+        DefaultQueryConfig.NIL,
+        new ServerConfig(),
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+
+    // The list API does not include query text.
+    final GetQueriesResponse listResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeSuperUserReq()).getEntity();
+    Assertions.assertEquals(1, listResult.getQueries().size());
+    Assertions.assertNull(((NativeQueryInfo) listResult.getQueries().get(0)).getSql());
+
+    // The report API returns the query text for a known query ID.
+    final Response reportResponse =
+        nativeResource.doGetQueryReport("sql-1", NativeSqlEngine.NAME, null, makeSuperUserReq());
+    Assertions.assertEquals(200, reportResponse.getStatus());
+    final GetQueryReportResponse report = (GetQueryReportResponse) reportResponse.getEntity();
+    final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
+    Assertions.assertEquals("SELECT COUNT(*) AS c FROM foo", reportQuery.getSql());
+    Assertions.assertEquals("{\"queryType\":\"timeseries\"}", reportQuery.getNativeQuery());
+
+    // Unknown query IDs return 404.
+    Assertions.assertEquals(
+        404,
+        nativeResource.doGetQueryReport("unknown", NativeSqlEngine.NAME, null, makeSuperUserReq()).getStatus()
+    );
+
+    // Without an engine name, reports are only looked up in the Dart engine, because query IDs are not unique across
+    // engines. Callers that want a native report must name the engine.
+    Assertions.assertEquals(404, nativeResource.doGetQueryReport("sql-1", null, null, makeSuperUserReq()).getStatus());
+
+    // Requests from Brokers that predate the engine parameter (selfOnly without engine) only check the Dart engine.
+    Assertions.assertEquals(
+        404,
+        nativeResource.doGetQueryReport("sql-1", null, "true", makeSuperUserReq()).getStatus()
+    );
   }
 
   private MockHttpServletRequest makeSuperUserReq()

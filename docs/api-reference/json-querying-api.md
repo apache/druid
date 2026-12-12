@@ -295,6 +295,21 @@ Content-Length: 817
 ```
 </details>
 
+## Observe running queries
+
+While a native query is running, you can find it in the list of running queries, `GET /druid/v2/sql/queries`. The list
+is served by the Broker and covers every query that the Broker is executing, including the native queries submitted to
+`/druid/v2`. Native queries submitted to `/druid/v2` have `"engine": "native"` and a `queryId`, but no `sqlQueryId`;
+native queries that execute a SQL statement also carry the `sqlQueryId` of that statement.
+
+You can retrieve the text of a running query by its `queryId` from
+`GET /druid/v2/sql/queries/{queryId}/reports?engine=native`. The `engine` parameter is required for native queries,
+because query IDs are not unique across engines. The text is only returned to users that are allowed to see the query:
+users with READ permission on the `STATE` resource see every query, and other users see only their own queries.
+
+For the full API description, see [List running queries](sql-api.md#list-running-queries) and
+[Get running query details](sql-api.md#get-running-query-details).
+
 ## Get segment information for query
 
 Retrieves an array that contains objects with segment information, including the server locations associated with the query provided in the request body.
