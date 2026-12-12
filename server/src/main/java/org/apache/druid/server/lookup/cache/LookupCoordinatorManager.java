@@ -107,6 +107,10 @@ public class LookupCoordinatorManager
 
   private static final TypeReference<LookupsState<LookupExtractorFactoryMapContainer>> LOOKUPS_STATE_TYPE_REFERENCE =
       new TypeReference<>() {};
+  private static final TypeReference<Map<String, Map<String, LookupExtractorFactoryMapContainer>>>
+      LOOKUP_MAP_TYPE_REFERENCE = new TypeReference<>() {};
+  private static final TypeReference<Map<String, Map<String, Map<String, Object>>>>
+      OLD_LOOKUP_MAP_TYPE_REFERENCE = new TypeReference<>() {};
 
   private static final EmittingLogger LOG = new EmittingLogger(LookupCoordinatorManager.class);
 
@@ -504,7 +508,7 @@ public class LookupCoordinatorManager
     //Note: this call is idempotent, so multiple start() would not cause any problems.
     lookupMapConfigRef = configManager.watch(
         LOOKUP_CONFIG_KEY,
-        new TypeReference<>() {},
+        LOOKUP_MAP_TYPE_REFERENCE,
         null
     );
 
@@ -512,9 +516,7 @@ public class LookupCoordinatorManager
     if (lookupMapConfigRef.get() == null) {
       Map<String, Map<String, Map<String, Object>>> oldLookups = configManager.watch(
           OLD_LOOKUP_CONFIG_KEY,
-          new TypeReference<Map<String, Map<String, Map<String, Object>>>>()
-          {
-          },
+          OLD_LOOKUP_MAP_TYPE_REFERENCE,
           null
       ).get();
 

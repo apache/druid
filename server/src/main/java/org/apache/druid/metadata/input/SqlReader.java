@@ -19,7 +19,6 @@
 
 package org.apache.druid.metadata.input;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.data.input.InputEntity;
 import org.apache.druid.data.input.InputRow;
@@ -28,6 +27,7 @@ import org.apache.druid.data.input.IntermediateRowParsingReader;
 import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.data.input.impl.prefetch.JsonIterator;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.ParseException;
 
@@ -69,7 +69,8 @@ public class SqlReader extends IntermediateRowParsingReader<Map<String, Object>>
     //The results are fetched into local storage as this avoids having to keep a persistent database connection for a long time
     final InputEntity.CleanableFile resultFile = closer.register(source.fetch(temporaryDirectory, null));
     FileInputStream inputStream = new FileInputStream(resultFile.file());
-    JsonIterator<Map<String, Object>> jsonIterator = new JsonIterator<>(new TypeReference<>() {}, inputStream, closer, objectMapper);
+    JsonIterator<Map<String, Object>> jsonIterator =
+        new JsonIterator<>(JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT, inputStream, closer, objectMapper);
     return jsonIterator;
   }
 
