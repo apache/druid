@@ -29,13 +29,17 @@ import org.apache.druid.js.JavaScriptConfig;
 import org.apache.druid.query.extraction.ExtractionFn;
 import org.apache.druid.query.extraction.JavaScriptExtractionFn;
 import org.apache.druid.query.filter.Filter;
+import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.SearchQueryDimFilter;
 import org.apache.druid.query.search.ContainsSearchQuerySpec;
+import org.apache.druid.query.search.InsensitiveContainsSearchQuerySpec;
+import org.apache.druid.query.search.RegexSearchQuerySpec;
 import org.apache.druid.query.search.SearchQuerySpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.IndexBuilder;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -73,6 +77,79 @@ public class SearchQueryFilterTest extends BaseFilterTest
   private SearchQuerySpec specForValue(String value)
   {
     return new ContainsSearchQuerySpec(value, true);
+  }
+
+  @Test
+  public void testContainsAndNot()
+  {
+    // dim1 values by row: "", "10", "2", "1", "abdef", "abc"
+    assertFilterMatches(new SearchQueryDimFilter("dim1", specForValue("b"), null), ImmutableList.of("4", "5"));
+    assertFilterMatches(new SearchQueryDimFilter("dim1", specForValue("zz"), null), ImmutableList.of());
+    assertFilterMatches(
+        new NotDimFilter(new SearchQueryDimFilter("dim1", specForValue("b"), null)),
+        ImmutableList.of("0", "1", "2", "3")
+    );
+    // s0 values by row: "", "a", "b", null, "c", "a"
+    assertFilterMatches(new SearchQueryDimFilter("s0", specForValue("a"), null), ImmutableList.of("1", "5"));
+    assertFilterMatches(
+        new NotDimFilter(new SearchQueryDimFilter("s0", specForValue("a"), null)),
+        ImmutableList.of("0", "2", "4")
+    );
+    assertFilterMatches(
+        new SearchQueryDimFilter("s0", specForValue(""), null),
+        ImmutableList.of("0", "1", "2", "4", "5")
+    );
+    assertFilterMatches(new NotDimFilter(new SearchQueryDimFilter("s0", specForValue(""), null)), ImmutableList.of());
+  }
+
+  @Test
+  public void testCaseInsensitiveContains()
+  {
+    assertFilterMatches(
+        new SearchQueryDimFilter("dim1", new ContainsSearchQuerySpec("AB", false), null),
+        ImmutableList.of("4", "5")
+    );
+    assertFilterMatches(
+        new SearchQueryDimFilter("dim1", new InsensitiveContainsSearchQuerySpec("DeF"), null),
+        ImmutableList.of("4")
+    );
+    assertFilterMatches(
+        new NotDimFilter(new SearchQueryDimFilter("dim1", new ContainsSearchQuerySpec("AB", false), null)),
+        ImmutableList.of("0", "1", "2", "3")
+    );
+  }
+
+  @Test
+  public void testRegexSpec()
+  {
+    assertFilterMatches(
+        new SearchQueryDimFilter("dim1", new RegexSearchQuerySpec("^ab"), null),
+        ImmutableList.of("4", "5")
+    );
+    assertFilterMatches(
+        new SearchQueryDimFilter("dim1", new RegexSearchQuerySpec("^1\\z"), null),
+        ImmutableList.of("3")
+    );
+    assertFilterMatches(
+        new NotDimFilter(new SearchQueryDimFilter("dim1", new RegexSearchQuerySpec("b.*f"), null)),
+        ImmutableList.of("0", "1", "2", "3", "5")
+    );
+  }
+
+  @Test
+  public void testNestedStringField()
+  {
+    // nested.s0 values by row: "", "a", "b", null, "c", "a"
+    Assumptions.assumeTrue(canTestArrayColumns());
+    assertFilterMatches(new SearchQueryDimFilter("nested.s0", specForValue("a"), null), ImmutableList.of("1", "5"));
+    assertFilterMatches(
+        new SearchQueryDimFilter("nested.s0", new ContainsSearchQuerySpec("A", false), null),
+        ImmutableList.of("1", "5")
+    );
+    assertFilterMatches(
+        new NotDimFilter(new SearchQueryDimFilter("nested.s0", specForValue("a"), null)),
+        ImmutableList.of("0", "2", "4")
+    );
   }
   
   @Test
@@ -177,7 +254,7 @@ public class SearchQueryFilterTest extends BaseFilterTest
   public void testEqualsContract()
   {
     EqualsVerifier.forClass(SearchQueryFilter.class)
-                  .withIgnoredFields("predicateFactory")
+                  .withIgnoredFields("predicateFactory", "pattern")
                   .usingGetClass()
                   .verify();
   }
