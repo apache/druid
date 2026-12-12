@@ -93,6 +93,7 @@ jobs:
           cache: 'maven'
           cache-path: ${{ env.M2_REPOSITORY }}
           cache-read-only: ${{ !inputs.save_cache }}
+          mvn-mirrors: 'central:https://repo.maven.apache.org/maven2:maven-central'
 
       - name: ♻️ .m2 restore nearest
         id: m2
