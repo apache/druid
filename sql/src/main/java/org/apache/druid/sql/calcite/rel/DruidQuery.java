@@ -1570,12 +1570,12 @@ public class DruidQuery
   @Nullable
   private WindowOperatorQuery toScanAndSortQuery()
   {
-    if (sorting == null
-        || sorting.getOrderBys().isEmpty()
-        || (sorting.getProjection() != null && !sorting.getProjection().getVirtualColumns().isEmpty())) {
+    if (sorting == null || sorting.getOrderBys().isEmpty()) {
       return null;
     }
 
+    // The scan computes the virtual columns of the projection after the sort too, so that the sort and the projection
+    // after it read them as columns of the scanned rows.
     ScanQuery scan = toScanQuery(false);
     if (scan == null) {
       return null;
@@ -1601,9 +1601,10 @@ public class DruidQuery
 
     final Projection projection = sorting.getProjection();
 
-    final List<String> projectedColumns = projection == null
+    // Project the output columns if the scan returns more, such as sort columns that the query drops.
+    final List<String> projectedColumns = projection == null && scan.getColumns().equals(signature.getColumnNames())
         ? null
-        : projection.getOutputRowSignature().getColumnNames();
+        : signature.getColumnNames();
 
     if (projectedColumns != null) {
       operators.add(
@@ -1654,6 +1655,7 @@ public class DruidQuery
   /**
    * Return this query as a Scan query, or null if this query is not compatible with Scan.
    * @param considerSorting can be used to ignore the current sorting requirements {@link #toScanAndSortQuery()} uses it to produce the non-sorted part
+   *                        and then the scan also returns the sort columns, which the sort after it reads
    * @return query or null
    */
   @Nullable
@@ -1731,6 +1733,10 @@ public class DruidQuery
     // Deduplicate column list
     final Set<String> scanColumns = new LinkedHashSet<>(outputRowSignature.getColumnNames());
     orderByColumns.forEach(column -> scanColumns.add(column.getColumnName()));
+    if (!considerSorting && sorting != null) {
+      // toScanAndSortQuery sorts the scanned rows, so they must hold the sort columns even if the query drops them.
+      sorting.getOrderBys().forEach(orderBy -> scanColumns.add(orderBy.getDimension()));
+    }
 
     final ImmutableList<String> scanColumnsList = ImmutableList.copyOf(scanColumns);
 

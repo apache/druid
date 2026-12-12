@@ -17062,6 +17062,114 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   /**
+   * A subquery ordered by a non-time column is sorted by a window query, whose scan computes the expression columns.
+   * The query has the shape of the web console's segments query, which divides by a column that can be 0 or null.
+   * <p/>
+   * The coupled and decoupled plans differ only in the subquery's scan, so the decoupled planner checks results only.
+   * The coupled planner reads every column of numfoo, as expected below, and the decoupled planner reads only the
+   * columns the query uses.
+   */
+  @DecoupledTestConfig(ignoreExpectedQueriesReason = IgnoreQueriesReason.EQUIV_PLAN)
+  @Test
+  public void testScanAndSortWithExpressionColumn()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql(
+            """
+            WITH s AS (
+              SELECT "dim1", "dim4", "dim5", "m1", "l1",
+                CASE WHEN "l1" <> 0 THEN (1000000 / "l1") ELSE 0 END AS "r"
+              FROM (SELECT * FROM numfoo LIMIT 100)
+            )
+            SELECT * FROM s ORDER BY "dim4" DESC, "dim5" DESC LIMIT 5
+            """
+        )
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    newScanQueryBuilder()
+                        .dataSource(CalciteTests.DATASOURCE3)
+                        .intervals(querySegmentSpec(Filtration.eternity()))
+                        .columns(
+                            "__time", "dim1", "dim2", "dim3", "dim4", "dim5", "dim6", "dbl1", "dbl2", "f1", "f2",
+                            "l1", "l2", "cnt", "m1", "m2", "unique_dim1"
+                        )
+                        .columnTypes(
+                            ColumnType.LONG,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.DOUBLE,
+                            ColumnType.DOUBLE,
+                            ColumnType.FLOAT,
+                            ColumnType.FLOAT,
+                            ColumnType.LONG,
+                            ColumnType.LONG,
+                            ColumnType.LONG,
+                            ColumnType.FLOAT,
+                            ColumnType.DOUBLE,
+                            ColumnType.ofComplex("hyperUnique")
+                        )
+                        .limit(100)
+                        .build()
+                )
+                .setSignature(
+                    RowSignature.builder()
+                        .add("dim1", ColumnType.STRING)
+                        .add("dim4", ColumnType.STRING)
+                        .add("dim5", ColumnType.STRING)
+                        .add("m1", ColumnType.FLOAT)
+                        .add("l1", ColumnType.LONG)
+                        .add("v0", ColumnType.LONG)
+                        .build()
+                )
+                .setOperators(
+                    // Sort, keeping only the first 5 rows.
+                    new NaiveTopNOperatorFactory(
+                        List.of(
+                            new ColumnWithDirection("dim4", ColumnWithDirection.Direction.DESC),
+                            new ColumnWithDirection("dim5", ColumnWithDirection.Direction.DESC)
+                        ),
+                        new OffsetLimit(0, 5)
+                    ),
+                    // After the sort, project the output columns, including v0.
+                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
+                        .setProjectedColumns("dim1", "dim4", "dim5", "m1", "l1", "v0")
+                        .build()
+                )
+                .setLeafOperators(
+                    // Before the sort, read the subquery's rows and compute v0, the CASE expression, for every row.
+                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
+                        .setOffsetLimit(0, Long.MAX_VALUE)
+                        .setProjectedColumns("dim1", "dim4", "dim5", "m1", "l1", "v0")
+                        .setVirtualColumns(
+                            expressionVirtualColumn(
+                                "v0",
+                                "case_searched((\"l1\" != 0),(1000000 / \"l1\"),0)",
+                                ColumnType.LONG
+                            )
+                        )
+                        .build()
+                )
+                .build()
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", "b", "ad", 4.0f, null, 0L},
+                new Object[]{"abc", "b", "ab", 6.0f, null, 0L},
+                new Object[]{"def", "b", "aa", 5.0f, null, 0L},
+                new Object[]{"2", "a", "ba", 3.0f, 0L, 0L},
+                new Object[]{"10.1", "a", "ab", 2.0f, 325323L, 3L}
+            )
+        )
+        .run();
+  }
+
+  /**
    * When the outer query selects fewer columns than the subquery, the top-N sort still applies the limit.
    * No operator after it applies the limit again.
    */
@@ -17091,6 +17199,32 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             Assertions.assertNull(((ScanOperatorFactory) operator).getOffsetLimit());
           }
         })
+        .run();
+  }
+
+  /**
+   * The sort column is not in the output of the sorted subquery, but the sort must still read it.
+   */
+  @Test
+  public void testScanAndSortByColumnTheSubqueryDrops()
+  {
+    msqIncompatible();
+    // The GROUP BY over the window query cannot vectorize.
+    cannotVectorize();
+    testBuilder()
+        .sql(
+            """
+            SELECT d, COUNT(*) FROM (
+              SELECT dim1 AS d FROM (SELECT dim1, m1 FROM foo LIMIT 100) ORDER BY m1 DESC LIMIT 2 OFFSET 1
+            ) GROUP BY d
+            """
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 1L},
+                new Object[]{"def", 1L}
+            )
+        )
         .run();
   }
 
