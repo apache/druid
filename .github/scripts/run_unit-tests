@@ -21,7 +21,4 @@ set -x
 OPTS+=" -Dsurefire.failIfNoSpecifiedTests=false -P skip-static-checks -Dweb.console.skip=true"
 OPTS+=" -Djacoco.destFile=target/jacoco-${HASH}.exec"
 
-# The build output is already compiled, the incremental check would recompile it anyway.
-OPTS+=" -Dmaven.compiler.useIncrementalCompilation=false"
-
 ./mvnw -B $OPTS test "-DjfrProfilerArgLine=$JFR_PROFILER_ARG_LINE" "$@"
