@@ -82,11 +82,9 @@ public class DefaultObjectMapper extends ObjectMapper
             MapperFeature.ALLOW_FINAL_FIELDS_AS_MUTATORS
         )
         .disable(SerializationFeature.INDENT_OUTPUT, SerializationFeature.FLUSH_AFTER_WRITE_VALUE)
-
         // Disable automatic JSON termination, so readers can detect truncated responses when a JsonGenerator is
         // closed after an exception is thrown while writing.
         .disable(JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT)
-
         // Bumping Jakarta version to 2.18.4 as part of https://github.com/apache/druid/pull/18013/ seems to fix IGNORE_DUPLICATE_MODULE_REGISTRATIONS.
         // Disabling this feature in case multiple modules are registered with the same name.
         .disable(MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS)
