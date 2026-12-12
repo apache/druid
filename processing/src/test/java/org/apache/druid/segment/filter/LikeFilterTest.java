@@ -339,6 +339,36 @@ public class LikeFilterTest extends BaseFilterTest
   }
 
   @Test
+  public void testMultipleWildcards()
+  {
+    // dim1 values by row: "", "foo", "foobar", "bar", "foobarbaz", "foo%bar", "new\nline"
+    assertFilterMatches(new LikeDimFilter("dim1", "f%b%z", null, null), ImmutableList.of("4"));
+    assertFilterMatches(new LikeDimFilter("dim1", "%o%a%", null, null), ImmutableList.of("2", "4", "5"));
+    assertFilterMatches(new LikeDimFilter("dim1", "f%r", null, null), ImmutableList.of("2", "5"));
+    assertFilterMatches(new LikeDimFilter("dim1", "%a%", null, null), ImmutableList.of("2", "3", "4", "5"));
+    assertFilterMatches(new LikeDimFilter("dim1", "%b%b%", null, null), ImmutableList.of("4"));
+    assertFilterMatches(new LikeDimFilter("dim1", "%ba%ba%", null, null), ImmutableList.of("4"));
+    assertFilterMatches(new LikeDimFilter("dim1", "n%e", null, null), ImmutableList.of("6"));
+    assertFilterMatches(
+        NotDimFilter.of(new LikeDimFilter("dim1", "%o%a%", null, null)),
+        ImmutableList.of("0", "1", "3", "6")
+    );
+    // dim2 values by row: "", "aaa", "aab", null, "abb", "bbb", "bbz"
+    assertFilterMatches(new LikeDimFilter("dim2", "%b", null, null), ImmutableList.of("2", "4", "5"));
+    assertFilterMatches(NotDimFilter.of(new LikeDimFilter("dim2", "%b", null, null)), ImmutableList.of("0", "1", "6"));
+    assertFilterMatches(new LikeDimFilter("dim2", "a%b", null, null), ImmutableList.of("2", "4"));
+    assertFilterMatches(
+        NotDimFilter.of(new LikeDimFilter("dim2", "a%b", null, null)),
+        ImmutableList.of("0", "1", "5", "6")
+    );
+    assertFilterMatches(new LikeDimFilter("dim2", "%a%b", null, null), ImmutableList.of("2", "4"));
+    assertFilterMatches(
+        NotDimFilter.of(new LikeDimFilter("dim2", "%a%b", null, null)),
+        ImmutableList.of("0", "1", "5", "6")
+    );
+  }
+
+  @Test
   public void testNewlineMatch()
   {
     assertFilterMatches(

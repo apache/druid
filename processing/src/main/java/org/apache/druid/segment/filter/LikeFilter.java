@@ -84,6 +84,17 @@ public class LikeFilter implements Filter
         return valueIndexes.forValue(likeMatcher.getPrefix());
       }
     }
+    if (extractionFn == null) {
+      final BitmapColumnIndex regexIndex = Filters.makeRegexMatchIndex(
+          dimension,
+          selector,
+          likeMatcher.getPattern(),
+          value -> likeMatcher.matches(value) == DruidPredicateMatch.TRUE
+      );
+      if (regexIndex != null) {
+        return regexIndex;
+      }
+    }
     if (isSimplePrefix()) {
       final LexicographicalRangeIndexes rangeIndexes = indexSupplier.as(LexicographicalRangeIndexes.class);
       if (rangeIndexes != null) {
