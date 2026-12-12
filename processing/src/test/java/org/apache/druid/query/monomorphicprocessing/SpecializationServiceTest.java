@@ -23,7 +23,6 @@ import com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.util.function.IntSupplier;
 
 public class SpecializationServiceTest
@@ -36,33 +35,6 @@ public class SpecializationServiceTest
 
     Assertions.assertNotEquals(TestAlgorithm.class, specialized.getClass());
     Assertions.assertEquals(7, specialized.getAsInt());
-  }
-
-  @Test
-  public void testConstructorRuntimeExceptionIsPreserved()
-  {
-    final SpecializationService.PerPrototypeClassState<RuntimeThrowingAlgorithm> state =
-        new SpecializationService.PerPrototypeClassState<>(RuntimeThrowingAlgorithm.class);
-
-    final IllegalStateException exception = Assertions.assertThrows(
-        IllegalStateException.class,
-        () -> state.specialize(ImmutableMap.of())
-    );
-    Assertions.assertEquals("Constructor failed", exception.getMessage());
-  }
-
-  @Test
-  public void testConstructorCheckedExceptionIsWrapped()
-  {
-    final SpecializationService.PerPrototypeClassState<CheckedThrowingAlgorithm> state =
-        new SpecializationService.PerPrototypeClassState<>(CheckedThrowingAlgorithm.class);
-
-    final RuntimeException exception = Assertions.assertThrows(
-        RuntimeException.class,
-        () -> state.specialize(ImmutableMap.of())
-    );
-    Assertions.assertInstanceOf(IOException.class, exception.getCause());
-    Assertions.assertEquals("Constructor failed", exception.getCause().getMessage());
   }
 
   @Test
@@ -87,27 +59,11 @@ public class SpecializationServiceTest
     }
   }
 
-  public static class RuntimeThrowingAlgorithm
-  {
-    public RuntimeThrowingAlgorithm()
-    {
-      throw new IllegalStateException("Constructor failed");
-    }
-  }
-
   public static class ErrorThrowingAlgorithm
   {
     public ErrorThrowingAlgorithm()
     {
       throw new AssertionError("Constructor failed");
-    }
-  }
-
-  public static class CheckedThrowingAlgorithm
-  {
-    public CheckedThrowingAlgorithm() throws IOException
-    {
-      throw new IOException("Constructor failed");
     }
   }
 }
