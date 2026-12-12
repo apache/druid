@@ -131,6 +131,7 @@ public class TrustedDomainAuthenticatorTest
   @Test
   public void testForwardedForTrustedHostMultiProxy() throws IOException, ServletException
   {
+    // The rightmost entry is the one appended by the proxy closest to Druid; that is the one evaluated.
     Authenticator authenticator = new TrustedDomainAuthenticator(
         "test-authenticator",
         "test.com",
@@ -140,7 +141,7 @@ public class TrustedDomainAuthenticatorTest
     );
     HttpServletRequest req = EasyMock.createMock(HttpServletRequest.class);
     EasyMock.expect(req.getRemoteAddr()).andReturn("serverA.test2.com");
-    EasyMock.expect(req.getHeader("X-Forwarded-For")).andReturn("serverA.test.com,proxy-1,proxy-2");
+    EasyMock.expect(req.getHeader("X-Forwarded-For")).andReturn("client.other.com, proxy-1.other.com, proxy-2.test.com");
     req.setAttribute(
         AuthConfig.DRUID_AUTHENTICATION_RESULT,
         new AuthenticationResult("myUser", "my-auth", "test-authenticator", null)
@@ -162,4 +163,83 @@ public class TrustedDomainAuthenticatorTest
     EasyMock.verify(req, resp, filterChain);
   }
 
+  @Test
+  public void testForwardedForSpoofedLeftmostEntryIsIgnored() throws IOException, ServletException
+  {
+    // A client-supplied leftmost value must not be trusted when the proxy-appended entry is untrusted.
+    assertNotAuthenticated("test.com", true, "serverA.test2.com", "evil.test.com, proxy-1.other.com");
+  }
+
+  @Test
+  public void testForwardedForWhitespaceIsTrimmed() throws IOException, ServletException
+  {
+    assertAuthenticated("test.com", true, "serverA.test2.com", "client.other.com,  proxy.test.com ");
+  }
+
+  @Test
+  public void testDomainMatchRequiresLabelBoundary() throws IOException, ServletException
+  {
+    assertNotAuthenticated("test.com", false, "nottest.com", null);
+    assertNotAuthenticated("internal.example.com", false, "notinternal.example.com", null);
+  }
+
+  @Test
+  public void testForwardedForDomainMatchRequiresLabelBoundary() throws IOException, ServletException
+  {
+    assertNotAuthenticated("test.com", true, "serverA.test2.com", "nottest.com");
+  }
+
+  @Test
+  public void testExactDomainMatch() throws IOException, ServletException
+  {
+    assertAuthenticated("test.com", false, "test.com", null);
+  }
+
+  private static void assertAuthenticated(String domain, boolean useForwarded, String remoteAddr, String xff)
+      throws IOException, ServletException
+  {
+    runFilter(domain, useForwarded, remoteAddr, xff, true);
+  }
+
+  private static void assertNotAuthenticated(String domain, boolean useForwarded, String remoteAddr, String xff)
+      throws IOException, ServletException
+  {
+    runFilter(domain, useForwarded, remoteAddr, xff, false);
+  }
+
+  private static void runFilter(
+      String domain,
+      boolean useForwarded,
+      String remoteAddr,
+      String xff,
+      boolean expectAuthenticated
+  ) throws IOException, ServletException
+  {
+    Authenticator authenticator = new TrustedDomainAuthenticator("test-authenticator", domain, useForwarded, "my-auth", "myUser");
+    HttpServletRequest req = EasyMock.createMock(HttpServletRequest.class);
+    EasyMock.expect(req.getRemoteAddr()).andReturn(remoteAddr);
+    if (useForwarded) {
+      EasyMock.expect(req.getHeader("X-Forwarded-For")).andReturn(xff);
+    }
+    if (expectAuthenticated) {
+      req.setAttribute(
+          AuthConfig.DRUID_AUTHENTICATION_RESULT,
+          new AuthenticationResult("myUser", "my-auth", "test-authenticator", null)
+      );
+      EasyMock.expectLastCall().times(1);
+    }
+    EasyMock.replay(req);
+
+    HttpServletResponse resp = EasyMock.createMock(HttpServletResponse.class);
+    EasyMock.replay(resp);
+
+    FilterChain filterChain = EasyMock.createMock(FilterChain.class);
+    filterChain.doFilter(req, resp);
+    EasyMock.expectLastCall().times(1);
+    EasyMock.replay(filterChain);
+
+    authenticator.getFilter().doFilter(req, resp, filterChain);
+
+    EasyMock.verify(req, resp, filterChain);
+  }
 }
