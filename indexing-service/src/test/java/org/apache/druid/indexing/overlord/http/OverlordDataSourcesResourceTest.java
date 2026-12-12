@@ -92,11 +92,17 @@ public class OverlordDataSourcesResourceTest
   @Test
   public void testMarkSegmentAsUnused()
   {
-    Response response = dataSourcesResource.markSegmentAsUnused(
+    final Response response = dataSourcesResource.markSegmentAsUnused(
         TestDataSource.WIKI,
         WIKI_SEGMENTS_10X1D.get(0).getId().toString()
     );
     verifyNumSegmentsUpdated(1, response);
+
+    final Response repeatedResponse = dataSourcesResource.markSegmentAsUnused(
+        TestDataSource.WIKI,
+        WIKI_SEGMENTS_10X1D.get(0).getId().toString()
+    );
+    verifyNumSegmentsUpdated(0, repeatedResponse);
   }
 
   @Test
@@ -137,6 +143,41 @@ public class OverlordDataSourcesResourceTest
         createHttpServletRequest()
     );
     verifyNumSegmentsUpdated(2, response);
+  }
+
+  @Test
+  public void testMarkSegmentsAsUnused_byIntervalWithEmptySegmentIds()
+  {
+    final Response response = dataSourcesResource.markSegmentsAsUnused(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(Intervals.of(WIKI_SEGMENTS_START + "/P3D"), Collections.emptySet(), null),
+        createHttpServletRequest()
+    );
+    verifyNumSegmentsUpdated(3, response);
+  }
+
+  @Test
+  public void testMarkSegmentsAsUnused_withNullPayload_throwsBadRequestError()
+  {
+    final Response response = dataSourcesResource.markSegmentsAsUnused(
+        TestDataSource.WIKI,
+        null,
+        createHttpServletRequest()
+    );
+    Assertions.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(SegmentsToUpdateFilter.INVALID_PAYLOAD_ERROR_MESSAGE, response.getEntity());
+  }
+
+  @Test
+  public void testMarkSegmentsAsUnused_withInvalidPayload_throwsBadRequestError()
+  {
+    final Response response = dataSourcesResource.markSegmentsAsUnused(
+        TestDataSource.WIKI,
+        new SegmentsToUpdateFilter(null, null, null),
+        createHttpServletRequest()
+    );
+    Assertions.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(SegmentsToUpdateFilter.INVALID_PAYLOAD_ERROR_MESSAGE, response.getEntity());
   }
 
   @Test

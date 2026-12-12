@@ -48,10 +48,10 @@ When the load finishes, open [http://localhost:8888/unified-console.md#datasourc
 
 Permanent deletion of a Druid segment has two steps:
 
-1. The segment must first be marked as "unused". This occurs when a user manually disables a segment through the Coordinator API.
+1. The segment must first be marked as "unused". This occurs when a user manually disables a segment through the Overlord API.
 2. After segments have been marked as "unused", a Kill Task will delete any "unused" segments from Druid's metadata store as well as deep storage.
 
-Let's drop some segments now, by using the coordinator API to drop data by interval and segmentIds.
+Let's drop some segments now, by using the Overlord API to drop data by interval and segment IDs.
 
 ## Disable segments by interval
 
@@ -59,7 +59,7 @@ Let's disable segments in a specified interval. This will mark all segments in t
 Let's disable segments in interval `2015-09-12T18:00:00.000Z/2015-09-12T20:00:00.000Z` i.e. between hour 18 and 20.
 
 ```bash
-curl -X 'POST' -H 'Content-Type:application/json' -d '{ "interval" : "2015-09-12T18:00:00.000Z/2015-09-12T20:00:00.000Z" }' http://localhost:8081/druid/coordinator/v1/datasources/deletion-tutorial/markUnused
+curl -X 'POST' -H 'Content-Type:application/json' -d '{ "interval" : "2015-09-12T18:00:00.000Z/2015-09-12T20:00:00.000Z" }' http://localhost:8081/druid/indexer/v1/datasources/deletion-tutorial/markUnused
 ```
 
 When the request completes, the Segments view of the web console no longer displays the segments for hours 18 and 19.
@@ -105,7 +105,7 @@ In the [segments view](http://localhost:8888/unified-console.html#segments), cli
 
 The `identifier` field in the metadata dialog shows the full segment ID. For example, the hour 23 segment has segment ID `deletion-tutorial_2015-09-12T23:00:00.000Z_2015-09-13T00:00:00.000Z_2023-05-16T00:04:12.091Z`.
 
-Disable the last two segments, hour 22 and 23 segments, by sending a POST request to the Coordinator with the corresponding segment IDs.
+Disable the last two segments, hour 22 and 23 segments, by sending a POST request to the Overlord with the corresponding segment IDs.
 The following command queries the Coordinator for segment IDs and uses `jq` to parse and extract the IDs of the last two segments.
 The segment IDs are stored in an environment variable named `unusedSegmentIds`.
 ```bash
@@ -114,7 +114,7 @@ unusedSegmentIds=$(curl -X 'GET' -H 'Content-Type:application/json' http://local
 
 The following request marks the segments unused:
 ```bash
-curl -X 'POST' -H 'Content-Type:application/json' -d "{\"segmentIds\": $unusedSegmentIds}" http://localhost:8081/druid/coordinator/v1/datasources/deletion-tutorial/markUnused
+curl -X 'POST' -H 'Content-Type:application/json' -d "{\"segmentIds\": $unusedSegmentIds}" http://localhost:8081/druid/indexer/v1/datasources/deletion-tutorial/markUnused
 ```
 
 When the request completes, the Segments view of the web console no longer displays the segments for hours 22 and 23.

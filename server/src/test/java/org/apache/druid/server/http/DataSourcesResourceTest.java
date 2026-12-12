@@ -27,9 +27,6 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import com.google.common.util.concurrent.Futures;
-import io.netty.handler.codec.http.DefaultHttpResponse;
-import io.netty.handler.codec.http.HttpResponseStatus;
-import io.netty.handler.codec.http.HttpVersion;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.apache.druid.audit.AuditManager;
@@ -41,19 +38,15 @@ import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableSegmentLoadInfo;
 import org.apache.druid.client.SegmentLoadInfo;
 import org.apache.druid.error.DruidExceptionMatcher;
-import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
-import org.apache.druid.java.util.http.client.response.StringFullResponseHolder;
 import org.apache.druid.metadata.MetadataRuleManager;
 import org.apache.druid.metadata.MetadataRuleManagerConfig;
 import org.apache.druid.metadata.SegmentsMetadataManager;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TableDataSource;
-import org.apache.druid.rpc.HttpResponseException;
 import org.apache.druid.rpc.indexing.OverlordClient;
-import org.apache.druid.rpc.indexing.SegmentUpdateResponse;
 import org.apache.druid.segment.TestDataSource;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
@@ -92,7 +85,6 @@ import org.junit.jupiter.api.Test;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.core.Response;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -608,32 +600,11 @@ public class DataSourcesResourceTest
   }
 
   @Test
-  public void testMarkAsUnusedAllSegmentsInDataSourceBadRequest()
+  public void testKillSegmentsInIntervalWithInvalidInterval()
   {
     DruidExceptionMatcher.invalidInput().assertThrowsAndMatches(
-        () -> dataSourcesResource.markAsUnusedAllSegmentsOrKillUnusedSegmentsInInterval(
-            "datasource",
-            "true",
-            "???",
-            request
-        )
+        () -> dataSourcesResource.killUnusedSegmentsInInterval("datasource", "???", request)
     );
-  }
-
-  @Test
-  public void testMarkAsUnusedAllSegmentsInDataSource()
-  {
-    prepareRequestForAudit();
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-
-    EasyMock.replay(overlordClient, server);
-    Response response = dataSourcesResource
-        .markAsUnusedAllSegmentsOrKillUnusedSegmentsInInterval(TestDataSource.WIKI, null, null, request);
-    Assertions.assertEquals(200, response.getStatus());
-
-    EasyMock.verify(overlordClient, request);
   }
 
   @Test
@@ -941,61 +912,6 @@ public class DataSourcesResourceTest
   }
 
   @Test
-  public void testMarkSegmentAsUsed()
-  {
-    DataSegment segment = dataSegmentList.get(0);
-    EasyMock.expect(overlordClient.markSegmentAsUsed(segment.getId()))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(1))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentAsUsed(segment.getDataSource(), segment.getId().toString());
-    Assertions.assertEquals(200, response.getStatus());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkSegmentAsUsedWhenOverlordIsOnOldVersion()
-  {
-    DataSegment segment = dataSegmentList.get(0);
-
-    final StringFullResponseHolder responseHolder = new StringFullResponseHolder(
-        new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.NOT_FOUND),
-        StandardCharsets.UTF_8
-    );
-    EasyMock.expect(overlordClient.markSegmentAsUsed(segment.getId()))
-            .andThrow(new RuntimeException(new HttpResponseException(responseHolder))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentAsUsed(segment.getDataSource(), segment.getId().toString());
-    Assertions.assertEquals(404, response.getStatus());
-
-    final Object payload = response.getEntity();
-    Assertions.assertTrue(payload instanceof ErrorResponse);
-
-    final ErrorResponse errorResponse = (ErrorResponse) payload;
-    Assertions.assertEquals(
-        "Could not update segments since Overlord is on an older version.",
-        errorResponse.getAsMap().get("errorMessage")
-    );
-
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkSegmentAsUsedNoChange()
-  {
-    DataSegment segment = dataSegmentList.get(0);
-    EasyMock.expect(overlordClient.markSegmentAsUsed(segment.getId()))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentAsUsed(segment.getDataSource(), segment.getId().toString());
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
   public void testSegmentLoadChecksForVersion()
   {
     Interval interval = Intervals.of("2011-04-01/2011-04-02");
@@ -1126,204 +1042,6 @@ public class DataSourcesResourceTest
   }
 
   @Test
-  public void testMarkSegmentsAsUnused()
-  {
-    final DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
-    final Set<SegmentId> segmentIds =
-        dataSegmentList.stream()
-                       .filter(segment -> segment.getDataSource().equals(dataSource1.getName()))
-                       .map(DataSegment::getId)
-                       .collect(Collectors.toSet());
-
-    final SegmentsToUpdateFilter payload =
-        new SegmentsToUpdateFilter(
-            null,
-            segmentIds.stream()
-                      .map(SegmentId::toString)
-                      .collect(Collectors.toSet()),
-            null
-        );
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, payload))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(1))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, payload, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(1), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedNoChanges()
-  {
-    final DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
-    final Set<SegmentId> segmentIds =
-        dataSegmentList.stream()
-                       .filter(segment -> segment.getDataSource().equals(dataSource1.getName()))
-                       .map(DataSegment::getId)
-                       .collect(Collectors.toSet());
-
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(
-            null,
-            segmentIds.stream()
-                      .map(SegmentId::toString)
-                      .collect(Collectors.toSet()),
-            null
-        );
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedException()
-  {
-    final DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
-    final Set<SegmentId> segmentIds =
-        dataSegmentList.stream()
-                       .filter(segment -> segment.getDataSource().equals(dataSource1.getName()))
-                       .map(DataSegment::getId)
-                       .collect(Collectors.toSet());
-
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(
-            null,
-            segmentIds.stream()
-                      .map(SegmentId::toString)
-                      .collect(Collectors.toSet()),
-            null
-        );
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andThrow(new RuntimeException("Exception occurred"))
-            .once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(500, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInInterval()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(1))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(1), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalNoChanges()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalException()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andThrow(new RuntimeException("Exception occurred"))
-            .once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(500, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalNoDataSource()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalWithVersions()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, ImmutableList.of("v1"));
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(2))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(2), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalWithNonExistentVersion()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, ImmutableList.of("foo"));
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
   public void testSegmentsToUpdateFilterSerde() throws JsonProcessingException
   {
     final ObjectMapper mapper = new DefaultObjectMapper();
@@ -1336,49 +1054,6 @@ public class DataSourcesResourceTest
     Assertions.assertNull(obj.getSegmentIds());
 
     Assertions.assertEquals(payload, mapper.writeValueAsString(obj));
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedNullPayload()
-  {
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, null, request);
-    Assertions.assertEquals(400, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-    Assertions.assertEquals(
-        "Invalid request payload. Specify either 'interval' or 'segmentIds', but not both."
-        + " Optionally, include 'versions' only when 'interval' is provided.",
-        response.getEntity()
-    );
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedWithNullIntervalAndSegmentIdsAndVersions()
-  {
-    final SegmentsToUpdateFilter payload =
-        new SegmentsToUpdateFilter(null, null, null);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, payload, request);
-    Assertions.assertEquals(400, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedWithNonNullIntervalAndEmptySegmentIds()
-  {
-    prepareRequestForAudit();
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(Intervals.of("2010-01-01/P1D"), ImmutableSet.of(), null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-
-    EasyMock.verify(overlordClient);
   }
 
   @Test
