@@ -2228,6 +2228,69 @@ public class SeekableStreamSupervisorStateTest extends EasyMockSupport
   }
 
   @Test
+  public void test_handoffTasksEarly_ignoresPendingCompletionGroupWithSameId() throws InterruptedException
+  {
+    EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();
+    replayAll();
+
+    final CountDownLatch firstNotice = new CountDownLatch(1);
+    final CountDownLatch secondNotice = new CountDownLatch(1);
+    final SeekableStreamSupervisor supervisor = new TestSeekableStreamSupervisor()
+    {
+      @Override
+      protected void emitNoticeProcessTime(String noticeType, long timeInMillis)
+      {
+        super.emitNoticeProcessTime(noticeType, timeInMillis);
+        if ("handoff_task_group_notice".equals(noticeType)) {
+          if (firstNotice.getCount() > 0) {
+            firstNotice.countDown();
+          } else {
+            secondNotice.countDown();
+          }
+        }
+      }
+    };
+
+    supervisor.start();
+    final SeekableStreamSupervisor.TaskGroup pending = supervisor.addTaskGroupToPendingCompletionTaskGroup(
+        0,
+        ImmutableMap.of("0", "0"),
+        null,
+        null,
+        ImmutableSet.of("publishing-task"),
+        ImmutableSet.of(),
+        null
+    );
+    final SeekableStreamSupervisor.TaskGroup active = supervisor.addTaskGroupToActivelyReadingTaskGroup(
+        0,
+        ImmutableMap.of("0", "0"),
+        null,
+        null,
+        ImmutableSet.of("replacement-task"),
+        ImmutableSet.of(),
+        null
+    );
+
+    supervisor.handoffTasksEarly(ImmutableSet.of("publishing-task"));
+    Assertions.assertTrue(
+        firstNotice.await(5, TimeUnit.SECONDS),
+        "First handoff notice was not handled"
+    );
+    Assertions.assertFalse(active.getHandoffEarly());
+    Assertions.assertFalse(pending.getHandoffEarly());
+
+    supervisor.handoffTasksEarly(ImmutableSet.of("replacement-task"));
+    Assertions.assertTrue(
+        secondNotice.await(5, TimeUnit.SECONDS),
+        "Second handoff notice was not handled"
+    );
+    Assertions.assertTrue(active.getHandoffEarly());
+    Assertions.assertFalse(pending.getHandoffEarly());
+
+    verifyAll();
+  }
+
+  @Test
   public void testEmitBothLag() throws Exception
   {
     expectEmitterSupervisor(false);
