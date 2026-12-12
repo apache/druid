@@ -35,13 +35,24 @@ import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.RegexDimFilter;
 import org.apache.druid.query.filter.SearchQueryDimFilter;
 import org.apache.druid.query.search.ContainsSearchQuerySpec;
+import org.apache.druid.segment.column.ColumnConfig;
+import org.apache.druid.segment.column.ColumnIndexSupplier;
+import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.TypeStrategies;
+import org.apache.druid.segment.column.TypeStrategy;
 import org.apache.druid.segment.data.BitmapSerdeFactory;
+import org.apache.druid.segment.data.FixedIndexed;
+import org.apache.druid.segment.data.FixedIndexedWriter;
 import org.apache.druid.segment.data.FrontCodedIndexed;
 import org.apache.druid.segment.data.FrontCodedIndexedWriter;
 import org.apache.druid.segment.data.GenericIndexed;
 import org.apache.druid.segment.data.Indexed;
 import org.apache.druid.segment.data.RoaringBitmapSerdeFactory;
 import org.apache.druid.segment.index.BitmapColumnIndex;
+import org.apache.druid.segment.nested.CompressedNestedDataComplexColumn;
+import org.apache.druid.segment.nested.FieldTypeInfo;
+import org.apache.druid.segment.nested.NestedFieldColumnIndexSupplier;
+import org.apache.druid.segment.serde.Serializer;
 import org.apache.druid.segment.serde.StringUtf8ColumnIndexSupplier;
 import org.apache.druid.segment.writeout.OnHeapMemorySegmentWriteOutMedium;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -61,6 +72,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.WritableByteChannel;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -70,7 +82,8 @@ import java.util.function.Supplier;
 
 /**
  * Measures bitmap index computation for regex-style filters (REGEXP_LIKE, LIKE, CONTAINS_STRING, ICONTAINS_STRING) on a
- * string column with a path-like dictionary. Each dictionary value appears in exactly one row.
+ * string column or a single-type STRING nested field with a path-like dictionary. Each dictionary value appears in
+ * exactly one row.
  */
 @State(Scope.Benchmark)
 @Fork(value = 1)
@@ -113,6 +126,9 @@ public class RegexMatchIndexBenchmark
   @Param({"generic", "frontCoded"})
   String encoding;
 
+  @Param({"string", "nested"})
+  String column;
+
   @Param({
       "regexExact",
       "regexPrefix",
@@ -143,23 +159,6 @@ public class RegexMatchIndexBenchmark
     final BitmapSerdeFactory serdeFactory = RoaringBitmapSerdeFactory.getInstance();
     final List<String> values = generateSortedValues(cardinality);
 
-    final Supplier<Indexed<ByteBuffer>> dictionary;
-    switch (encoding) {
-      case "generic":
-        final GenericIndexed<ByteBuffer> genericIndexed = GenericIndexed.fromIterable(
-            () -> values.stream().map(StringUtils::toUtf8ByteBuffer).iterator(),
-            GenericIndexed.UTF8_STRATEGY
-        );
-        dictionary = genericIndexed::singleThreaded;
-        break;
-      case "frontCoded":
-        final FrontCodedIndexed frontCodedIndexed = makeFrontCoded(values).get();
-        dictionary = () -> frontCodedIndexed;
-        break;
-      default:
-        throw new IAE("unknown encoding[%s]", encoding);
-    }
-
     final List<ImmutableBitmap> bitmapList = new ArrayList<>(values.size());
     for (int i = 0; i < values.size(); i++) {
       final MutableBitmap mutableBitmap = bitmapFactory.makeEmptyMutableBitmap();
@@ -171,11 +170,20 @@ public class RegexMatchIndexBenchmark
         serdeFactory.getObjectStrategy()
     );
 
+    final ColumnIndexSupplier indexSupplier;
+    switch (column) {
+      case "string":
+        indexSupplier = new StringUtf8ColumnIndexSupplier<>(bitmapFactory, makeDictionary(values)::get, bitmaps, null);
+        break;
+      case "nested":
+        indexSupplier = makeNestedFieldIndexSupplier(bitmapFactory, values, bitmaps);
+        break;
+      default:
+        throw new IAE("unknown column[%s]", column);
+    }
+
     final int numRows = values.size();
-    selector = new MockColumnIndexSelector(
-        bitmapFactory,
-        new StringUtf8ColumnIndexSupplier<>(bitmapFactory, dictionary::get, bitmaps, null)
-    )
+    selector = new MockColumnIndexSelector(bitmapFactory, indexSupplier)
     {
       @Override
       public int getNumRows()
@@ -223,6 +231,71 @@ public class RegexMatchIndexBenchmark
     return new ArrayList<>(sorted);
   }
 
+  private Supplier<Indexed<ByteBuffer>> makeDictionary(List<String> sortedValues) throws IOException
+  {
+    switch (encoding) {
+      case "generic":
+        final GenericIndexed<ByteBuffer> genericIndexed = GenericIndexed.fromIterable(
+            () -> sortedValues.stream().map(StringUtils::toUtf8ByteBuffer).iterator(),
+            GenericIndexed.UTF8_STRATEGY
+        );
+        return genericIndexed::singleThreaded;
+      case "frontCoded":
+        final FrontCodedIndexed frontCodedIndexed = makeFrontCoded(sortedValues).get();
+        return () -> frontCodedIndexed;
+      default:
+        throw new IAE("unknown encoding[%s]", encoding);
+    }
+  }
+
+  /**
+   * Index supplier for a single-type STRING nested field holding {@code values}. Its global string dictionary also
+   * holds one value from another field after each of this field's values, so local ids map to every other global id.
+   */
+  private NestedFieldColumnIndexSupplier<?> makeNestedFieldIndexSupplier(
+      BitmapFactory bitmapFactory,
+      List<String> values,
+      GenericIndexed<ImmutableBitmap> bitmaps
+  ) throws IOException
+  {
+    final TreeSet<String> globalSorted = new TreeSet<>(values);
+    for (final String value : values) {
+      globalSorted.add(value + "!other");
+    }
+    final List<String> globalValues = new ArrayList<>(globalSorted);
+
+    final FixedIndexedWriter<Integer> localWriter = new FixedIndexedWriter<>(
+        new OnHeapMemorySegmentWriteOutMedium(),
+        CompressedNestedDataComplexColumn.INT_TYPE_STRATEGY,
+        ByteOrder.nativeOrder(),
+        Integer.BYTES,
+        true
+    );
+    localWriter.open();
+    for (final String value : values) {
+      localWriter.write(Collections.binarySearch(globalValues, value));
+    }
+
+    return new NestedFieldColumnIndexSupplier<>(
+        new FieldTypeInfo.TypeSet(new FieldTypeInfo.MutableTypeSet().add(ColumnType.STRING).getByteValue()),
+        bitmapFactory,
+        ColumnConfig.DEFAULT,
+        bitmaps,
+        FixedIndexed.read(
+            toBuffer(localWriter),
+            CompressedNestedDataComplexColumn.INT_TYPE_STRATEGY,
+            ByteOrder.nativeOrder(),
+            Integer.BYTES
+        ),
+        makeDictionary(globalValues)::get,
+        makeEmptyFixedIndexed(TypeStrategies.LONG, Long.BYTES)::get,
+        makeEmptyFixedIndexed(TypeStrategies.DOUBLE, Double.BYTES)::get,
+        null,
+        null,
+        null
+    );
+  }
+
   private static Supplier<FrontCodedIndexed> makeFrontCoded(List<String> sortedValues) throws IOException
   {
     final FrontCodedIndexedWriter writer = new FrontCodedIndexedWriter(
@@ -235,9 +308,28 @@ public class RegexMatchIndexBenchmark
     for (String value : sortedValues) {
       writer.write(StringUtils.toUtf8(value));
     }
-    final ByteBuffer buffer = ByteBuffer.allocate(Math.toIntExact(writer.getSerializedSize()))
+    return FrontCodedIndexed.read(toBuffer(writer), ByteOrder.nativeOrder());
+  }
+
+  private static <T> Supplier<FixedIndexed<T>> makeEmptyFixedIndexed(TypeStrategy<T> strategy, int width)
+      throws IOException
+  {
+    final FixedIndexedWriter<T> writer = new FixedIndexedWriter<>(
+        new OnHeapMemorySegmentWriteOutMedium(),
+        strategy,
+        ByteOrder.nativeOrder(),
+        width,
+        true
+    );
+    writer.open();
+    return FixedIndexed.read(toBuffer(writer), strategy, ByteOrder.nativeOrder(), width);
+  }
+
+  private static ByteBuffer toBuffer(Serializer serializer) throws IOException
+  {
+    final ByteBuffer buffer = ByteBuffer.allocate(Math.toIntExact(serializer.getSerializedSize()))
                                         .order(ByteOrder.nativeOrder());
-    writer.writeTo(
+    serializer.writeTo(
         new WritableByteChannel()
         {
           @Override
@@ -262,6 +354,6 @@ public class RegexMatchIndexBenchmark
         null
     );
     buffer.flip();
-    return FrontCodedIndexed.read(buffer, ByteOrder.nativeOrder());
+    return buffer;
   }
 }
