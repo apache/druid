@@ -59,7 +59,7 @@ public class OffHeapNamespaceExtractionCacheManagerTest
     );
     final Properties properties = injector.getInstance(Properties.class);
     properties.clear();
-    properties.put(NamespaceExtractionModule.TYPE_PREFIX, "offHeap");
+    properties.setProperty(NamespaceExtractionModule.TYPE_PREFIX, "offHeap");
     final NamespaceExtractionCacheManager manager = injector.getInstance(NamespaceExtractionCacheManager.class);
     Assertions.assertEquals(OffHeapNamespaceExtractionCacheManager.class, manager.getClass());
   }

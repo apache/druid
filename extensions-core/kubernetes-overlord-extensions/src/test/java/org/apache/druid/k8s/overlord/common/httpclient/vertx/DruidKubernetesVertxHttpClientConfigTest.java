@@ -42,9 +42,9 @@ class DruidKubernetesVertxHttpClientConfigTest
         DruidKubernetesVertxHttpClientConfig.class
     );
     final Properties properties = new Properties();
-    properties.put(PROPERTY_PREFIX + ".webClientOptions.maxPoolSize", "10");
-    properties.put(PROPERTY_PREFIX + ".webClientOptions.connectTimeout", "5000");
-    properties.put(PROPERTY_PREFIX + ".webClientOptions.idleTimeout", "120");
+    properties.setProperty(PROPERTY_PREFIX + ".webClientOptions.maxPoolSize", "10");
+    properties.setProperty(PROPERTY_PREFIX + ".webClientOptions.connectTimeout", "5000");
+    properties.setProperty(PROPERTY_PREFIX + ".webClientOptions.idleTimeout", "120");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final DruidKubernetesVertxHttpClientConfig config = provider.get();
     Assertions.assertNotNull(config.getWebClientOptions());

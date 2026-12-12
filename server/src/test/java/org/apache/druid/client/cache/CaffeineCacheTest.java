@@ -375,9 +375,9 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   {
     final String keyPrefix = "cache.config.prefix";
     final Properties properties = new Properties();
-    properties.put(keyPrefix + ".expireAfter", "10");
-    properties.put(keyPrefix + ".sizeInBytes", "100");
-    properties.put(keyPrefix + ".cacheExecutorFactory", "single_thread");
+    properties.setProperty(keyPrefix + ".expireAfter", "10");
+    properties.setProperty(keyPrefix + ".sizeInBytes", "100");
+    properties.setProperty(keyPrefix + ".cacheExecutorFactory", "single_thread");
     final Injector injector = Initialization.makeInjectorWithModules(
         GuiceInjectors.makeStartupInjector(),
         ImmutableList.of(
@@ -406,9 +406,9 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   {
     final String keyPrefix = "cache.config.prefix";
     final Properties properties = new Properties();
-    properties.put(keyPrefix + ".expireAfter", "10");
-    properties.put(keyPrefix + ".sizeInBytes", "100");
-    properties.put(keyPrefix + ".cacheExecutorFactory", "CoMmON_FjP");
+    properties.setProperty(keyPrefix + ".expireAfter", "10");
+    properties.setProperty(keyPrefix + ".sizeInBytes", "100");
+    properties.setProperty(keyPrefix + ".cacheExecutorFactory", "CoMmON_FjP");
     final Injector injector = Initialization.makeInjectorWithModules(
         GuiceInjectors.makeStartupInjector(),
         ImmutableList.of(

@@ -98,7 +98,7 @@ public class AuthenticatorMapperModule implements DruidModule
         if (adjustedProps.containsKey(nameProperty)) {
           throw new IAE("Name property [%s] is reserved.", nameProperty);
         } else {
-          adjustedProps.put(nameProperty, authenticatorName);
+          adjustedProps.setProperty(nameProperty, authenticatorName);
         }
         authenticatorProvider.inject(adjustedProps, configurator);
 

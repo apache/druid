@@ -68,21 +68,21 @@ public class BasicDataSourceExtTest
     ConnectionFactory connectionFactory = basicDataSourceExt.createConnectionFactory();
 
     Properties expectedProps = new Properties();
-    expectedProps.put("p1", "v1");
-    expectedProps.put("p2", "v2");
-    expectedProps.put("user", connectorConfig.getUser());
+    expectedProps.setProperty("p1", "v1");
+    expectedProps.setProperty("p2", "v2");
+    expectedProps.setProperty("user", connectorConfig.getUser());
 
 
     Assertions.assertNull(connectionFactory.createConnection());
     Assertions.assertEquals(connectorConfig.getConnectURI(), uriArg.getValue());
 
-    expectedProps.put("password", "pwd1");
+    expectedProps.setProperty("password", "pwd1");
     Assertions.assertEquals(expectedProps, propsArg.getValue());
 
     Assertions.assertNull(connectionFactory.createConnection());
     Assertions.assertEquals(connectorConfig.getConnectURI(), uriArg.getValue());
 
-    expectedProps.put("password", "pwd2");
+    expectedProps.setProperty("password", "pwd2");
     Assertions.assertEquals(expectedProps, propsArg.getValue());
   }
 
@@ -101,10 +101,10 @@ public class BasicDataSourceExtTest
     basicDataSourceExt.removeConnectionProperty("p2");
     basicDataSourceExt.removeConnectionProperty("p5");
 
-    expectedProps.put("p0", "");
-    expectedProps.put("p1", "v1");
-    expectedProps.put("p3", "v3");
-    expectedProps.put("p4", "v4");
+    expectedProps.setProperty("p0", "");
+    expectedProps.setProperty("p1", "v1");
+    expectedProps.setProperty("p3", "v3");
+    expectedProps.setProperty("p4", "v4");
 
     Assertions.assertEquals(expectedProps, basicDataSourceExt.getConnectionProperties());
 

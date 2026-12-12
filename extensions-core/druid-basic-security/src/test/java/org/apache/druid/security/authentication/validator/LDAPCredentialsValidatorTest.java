@@ -88,7 +88,7 @@ public class LDAPCredentialsValidatorTest
   public void testValidateCredentials()
   {
     Properties properties = new Properties();
-    properties.put(Context.INITIAL_CONTEXT_FACTORY, MockContextFactory.class.getName());
+    properties.setProperty(Context.INITIAL_CONTEXT_FACTORY, MockContextFactory.class.getName());
     LDAPCredentialsValidator validator = new LDAPCredentialsValidator(
         LDAP_CONFIG,
         new LDAPCredentialsValidator.LruBlockCache(
@@ -121,7 +121,7 @@ public class LDAPCredentialsValidatorTest
   public void testValidateCredentialsWithGroupSearch()
   {
     Properties properties = new Properties();
-    properties.put(Context.INITIAL_CONTEXT_FACTORY, MockGroupSearchContextFactory.class.getName());
+    properties.setProperty(Context.INITIAL_CONTEXT_FACTORY, MockGroupSearchContextFactory.class.getName());
     LDAPCredentialsValidator validator = new LDAPCredentialsValidator(
         LDAP_CONFIG_WITH_GROUP_SEARCH,
         new LDAPCredentialsValidator.LruBlockCache(

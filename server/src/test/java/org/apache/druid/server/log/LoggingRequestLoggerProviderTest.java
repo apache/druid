@@ -50,7 +50,7 @@ public class LoggingRequestLoggerProviderTest
   public void testDefaultConfigParsing()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "slf4j");
+    properties.setProperty(propertyPrefix + ".type", "slf4j");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final LoggingRequestLogger requestLogger = (LoggingRequestLogger) provider.get().get();
     Assertions.assertFalse(requestLogger.isSetContextMDC());
@@ -61,9 +61,9 @@ public class LoggingRequestLoggerProviderTest
   public void testConfigParsingFull()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "slf4j");
-    properties.put(propertyPrefix + ".setMDC", "true");
-    properties.put(propertyPrefix + ".setContextMDC", "true");
+    properties.setProperty(propertyPrefix + ".type", "slf4j");
+    properties.setProperty(propertyPrefix + ".setMDC", "true");
+    properties.setProperty(propertyPrefix + ".setContextMDC", "true");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final LoggingRequestLogger requestLogger = (LoggingRequestLogger) provider.get().get();
     Assertions.assertTrue(requestLogger.isSetContextMDC());
@@ -74,7 +74,7 @@ public class LoggingRequestLoggerProviderTest
   public void testNoopConfigParsing()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "noop");
+    properties.setProperty(propertyPrefix + ".type", "noop");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     Assertions.assertInstanceOf(NoopRequestLogger.class, provider.get().get());
   }

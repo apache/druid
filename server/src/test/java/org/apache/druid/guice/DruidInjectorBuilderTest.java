@@ -106,7 +106,7 @@ public class DruidInjectorBuilderTest
   public void testEmpty()
   {
     Properties props = new Properties();
-    props.put("foo", "bar");
+    props.setProperty("foo", "bar");
     Injector injector = new CoreInjectorBuilder(
         new StartupInjectorBuilder()
           .forTests()
@@ -126,7 +126,7 @@ public class DruidInjectorBuilderTest
   public void testAddInputModules() throws IOException
   {
     Properties props = new Properties();
-    props.put("foo", "bar");
+    props.setProperty("foo", "bar");
     MockGuiceModule guiceModule = new MockGuiceModule();
     MockDruidModule druidModule = new MockDruidModule();
     Injector injector = new CoreInjectorBuilder(
@@ -164,7 +164,7 @@ public class DruidInjectorBuilderTest
   public void testAddInputClasses() throws IOException
   {
     Properties props = new Properties();
-    props.put("foo", "bar");
+    props.setProperty("foo", "bar");
     Injector injector = new CoreInjectorBuilder(
         new StartupInjectorBuilder()
           .forTests()
@@ -242,7 +242,7 @@ public class DruidInjectorBuilderTest
   public void testExclude()
   {
     Properties props = new Properties();
-    props.put(ModulesConfig.PROPERTY_BASE + ".excludeList", "[\"" + MockDruidModule.class.getName() + "\"]");
+    props.setProperty(ModulesConfig.PROPERTY_BASE + ".excludeList", "[\"" + MockDruidModule.class.getName() + "\"]");
     Injector injector = new CoreInjectorBuilder(
         new StartupInjectorBuilder()
           .withExtensions()

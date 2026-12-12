@@ -251,7 +251,7 @@ public class HllSketchSqlAggregatorTest extends BaseCalciteQueryTest
       super.gatherProperties(properties);
 
       // Use APPROX_COUNT_DISTINCT_DS_HLL as APPROX_COUNT_DISTINCT impl for these tests.
-      properties.put(SqlModule.PROPERTY_SQL_APPROX_COUNT_DISTINCT_CHOICE, HllSketchApproxCountDistinctSqlAggregator.NAME);
+      properties.setProperty(SqlModule.PROPERTY_SQL_APPROX_COUNT_DISTINCT_CHOICE, HllSketchApproxCountDistinctSqlAggregator.NAME);
     }
 
     @Override
