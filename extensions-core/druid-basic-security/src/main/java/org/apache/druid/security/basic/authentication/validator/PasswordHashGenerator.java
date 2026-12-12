@@ -19,11 +19,10 @@
 
 package org.apache.druid.security.basic.authentication.validator;
 
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.CacheStats;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import com.google.common.hash.Hashing;
-import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -37,7 +36,6 @@ import java.security.spec.InvalidKeySpecException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
 
 /**
  * Generates a hash of passwords using the {@link #HASH_ALGORITHM}. Multiple
@@ -58,26 +56,21 @@ public class PasswordHashGenerator
    */
   private final byte[] shaSalt = BasicAuthUtils.generateSalt();
 
-  private final Cache<CacheKey, byte[]> cache = CacheBuilder.newBuilder()
-                                                            .maximumSize(1000)
-                                                            .recordStats()
-                                                            .expireAfterAccess(Duration.ofMinutes(60))
-                                                            .build();
+  private final Cache<CacheKey, byte[]> cache = Caffeine.newBuilder()
+                                                        .maximumSize(1000)
+                                                        .recordStats()
+                                                        .expireAfterAccess(Duration.ofMinutes(60))
+                                                        .build();
 
   /**
    * Hashes the given password using the {@link #HASH_ALGORITHM}.
    */
   public byte[] getOrComputePasswordHash(char[] password, byte[] salt, int numIterations)
   {
-    try {
-      return cache.get(
-          CacheKey.of(password, salt, numIterations, shaSalt),
-          () -> computePasswordHash(password, salt, numIterations)
-      );
-    }
-    catch (ExecutionException e) {
-      throw DruidException.defensive().build(e, "Could not compute hash of password");
-    }
+    return cache.get(
+        CacheKey.of(password, salt, numIterations, shaSalt),
+        key -> computePasswordHash(password, salt, numIterations)
+    );
   }
 
   public CacheStats getCacheStats()

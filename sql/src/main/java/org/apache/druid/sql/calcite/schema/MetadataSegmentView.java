@@ -19,9 +19,9 @@
 
 package org.apache.druid.sql.calcite.schema;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.base.Preconditions;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Iterators;
 import com.google.common.util.concurrent.Uninterruptibles;
@@ -114,9 +114,9 @@ public class MetadataSegmentView
     this.pollPeriodInMS = config.getMetadataSegmentPollPeriod();
     this.scheduledExec = Execs.scheduledSingleThreaded("MetadataSegmentView-Cache--%d");
     this.emitter = emitter;
-    this.segmentIdToReplicationFactor = CacheBuilder.newBuilder()
-                                                    .expireAfterAccess(10, TimeUnit.MINUTES)
-                                                    .build();
+    this.segmentIdToReplicationFactor = Caffeine.newBuilder()
+                                                .expireAfterAccess(10, TimeUnit.MINUTES)
+                                                .build();
   }
 
   @LifecycleStart

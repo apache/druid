@@ -19,12 +19,11 @@
 
 package org.apache.druid.sql.calcite;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.google.common.base.CaseFormat;
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
-import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.CacheLoader;
-import com.google.common.cache.LoadingCache;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import org.apache.druid.error.DruidException;
@@ -519,33 +518,28 @@ public class SqlTestFrameworkConfig
     public abstract T fromString(String str) throws Exception;
   }
 
-  static LoadingCache<String, Set<Class<? extends QueryComponentSupplier>>> componentSupplierClassCache = CacheBuilder
+  static LoadingCache<String, Set<Class<? extends QueryComponentSupplier>>> componentSupplierClassCache = Caffeine
       .newBuilder()
-      .build(new CacheLoader<>()
-      {
-        @Override
-        public Set<Class<? extends QueryComponentSupplier>> load(String pkg)
-        {
-          Configuration cfg = new ConfigurationBuilder()
-              .setScanners(Scanners.SubTypes)
-              .forPackage(pkg.isEmpty() ? "org.apache.druid" : pkg)
-              .filterInputsBy(s -> s.contains("ComponentSupplier"));
-          final Set<Class<? extends QueryComponentSupplier>> baseComponentClazzes =
-              new Reflections(cfg).getSubTypesOf(QueryComponentSupplier.class);
-          LinkedHashSet<Class<? extends QueryComponentSupplier>> retVal = new LinkedHashSet<>(baseComponentClazzes);
+      .build(pkg -> {
+        Configuration cfg = new ConfigurationBuilder()
+            .setScanners(Scanners.SubTypes)
+            .forPackage(pkg.isEmpty() ? "org.apache.druid" : pkg)
+            .filterInputsBy(s -> s.contains("ComponentSupplier"));
+        final Set<Class<? extends QueryComponentSupplier>> baseComponentClazzes =
+            new Reflections(cfg).getSubTypesOf(QueryComponentSupplier.class);
+        LinkedHashSet<Class<? extends QueryComponentSupplier>> retVal = new LinkedHashSet<>(baseComponentClazzes);
 
-          for (Class<? extends QueryComponentSupplier> baseClazz : baseComponentClazzes) {
-            if (MultiComponentSupplier.class.isAssignableFrom(baseClazz) && baseClazz != MultiComponentSupplier.class) {
-              final Class<? extends MultiComponentSupplier> multiClazz =
-                  (Class<? extends MultiComponentSupplier>) baseClazz;
+        for (Class<? extends QueryComponentSupplier> baseClazz : baseComponentClazzes) {
+          if (MultiComponentSupplier.class.isAssignableFrom(baseClazz) && baseClazz != MultiComponentSupplier.class) {
+            final Class<? extends MultiComponentSupplier> multiClazz =
+                (Class<? extends MultiComponentSupplier>) baseClazz;
 
-              MultiComponentSupplier.registerComponentSupplier(multiClazz);
-              retVal.addAll(MultiComponentSupplier.getSuppliers(multiClazz));
-            }
+            MultiComponentSupplier.registerComponentSupplier(multiClazz);
+            retVal.addAll(MultiComponentSupplier.getSuppliers(multiClazz));
           }
-
-          return retVal;
         }
+
+        return retVal;
       });
 
   @Nonnull

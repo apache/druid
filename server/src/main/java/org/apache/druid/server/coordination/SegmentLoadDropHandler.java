@@ -19,10 +19,10 @@
 
 package org.apache.druid.server.coordination;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Throwables;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Maps;
 import com.google.common.util.concurrent.AbstractFuture;
@@ -130,8 +130,7 @@ public class SegmentLoadDropHandler
     this.turboLoadExec.allowCoreThreadTimeOut(true);
 
     this.segmentDropLatches = new ConcurrentHashMap<>();
-    requestStatuses = CacheBuilder.newBuilder()
-        .concurrencyLevel(1)
+    requestStatuses = Caffeine.newBuilder()
         .maximumSize(config.getStatusQueueMaxSize())
         .initialCapacity(8)
         .build();
