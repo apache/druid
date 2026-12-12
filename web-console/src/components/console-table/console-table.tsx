@@ -45,7 +45,7 @@ import {
 } from '@tanstack/react-table';
 import classNames from 'classnames';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
-import React, { isValidElement, useMemo, useRef, useState } from 'react';
+import React, { isValidElement, useEffect, useMemo, useRef, useState } from 'react';
 
 import { countBy, deepGet } from '../../utils';
 import { TableFilter } from '../../utils/table-filters';
@@ -156,6 +156,9 @@ export interface ConsoleTableProps<T> {
   SubComponent?(rowInfo: ConsoleTableRowInfo<T>): ReactNode;
   /** Collapse the expanded rows when the data changes, defaults to true */
   collapseOnDataChange?: boolean;
+
+  /** Horizontally virtualize columns outside the visible scroll viewport */
+  virtualizeColumns?: boolean;
 }
 
 const features = tableFeatures({
@@ -309,6 +312,70 @@ function flexStyle(flex: number, width: number, maxWidth: number | undefined): C
   return { flex: `${flex} 0 auto`, width: asPx(width), maxWidth: asPx(maxWidth) };
 }
 
+export interface VisibleColumnRange {
+  startIndex: number;
+  endIndex: number;
+  leftSpacerWidth: number;
+  rightSpacerWidth: number;
+}
+
+export function computeVisibleColumnRange(
+  widths: readonly number[],
+  scrollLeft: number,
+  viewportWidth: number,
+  overscan = 2,
+): VisibleColumnRange {
+  if (viewportWidth <= 0 || widths.length === 0) {
+    return {
+      startIndex: 0,
+      endIndex: widths.length,
+      leftSpacerWidth: 0,
+      rightSpacerWidth: 0,
+    };
+  }
+
+  const clampedScrollLeft = Math.max(0, scrollLeft);
+  const viewportRight = clampedScrollLeft + viewportWidth;
+
+  let totalWidth = 0;
+  let firstVisible = widths.length;
+  let lastVisible = -1;
+
+  for (let i = 0; i < widths.length; i++) {
+    const width = widths[i];
+    const colStart = totalWidth;
+    const colEnd = colStart + width;
+    totalWidth = colEnd;
+
+    if (colEnd > clampedScrollLeft && colStart < viewportRight) {
+      if (firstVisible === widths.length) firstVisible = i;
+      lastVisible = i;
+    }
+  }
+
+  if (lastVisible === -1) {
+    const anchor = clampedScrollLeft >= totalWidth ? Math.max(0, widths.length - 1) : 0;
+    firstVisible = anchor;
+    lastVisible = anchor;
+  }
+
+  const startIndex = Math.max(0, firstVisible - overscan);
+  const endIndex = Math.min(widths.length, lastVisible + 1 + overscan);
+
+  let leftSpacerWidth = 0;
+  for (let i = 0; i < startIndex; i++) leftSpacerWidth += widths[i];
+
+  let rightSpacerWidth = 0;
+  for (let i = endIndex; i < widths.length; i++) rightSpacerWidth += widths[i];
+
+  return {
+    startIndex,
+    endIndex,
+    leftSpacerWidth,
+    rightSpacerWidth,
+  };
+}
+
 function Expander({ isExpanded }: { isExpanded: boolean }) {
   return <div className={classNames('ct-expander', isExpanded && '-open')}>•</div>;
 }
@@ -367,6 +434,7 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
     pivotBy = EMPTY_ARRAY,
     SubComponent,
     collapseOnDataChange = true,
+    virtualizeColumns = false,
   } = props;
 
   const [internalSorted, setInternalSorted] = useState<ColumnSort[]>(defaultSorted);
@@ -513,6 +581,63 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
 
   // A click that ends a column resize should not also sort the column
   const suppressSortClick = useRef(false);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const [horizontalScroll, setHorizontalScroll] = useState({ scrollLeft: 0, viewportWidth: 0 });
+  const shouldVirtualizeColumns = Boolean(virtualizeColumns && !hasHeaderGroups);
+
+  useEffect(() => {
+    if (!shouldVirtualizeColumns) return;
+    const el = tableRef.current;
+    if (!el) return;
+
+    const updateViewport = () => {
+      const viewportWidth = el.clientWidth;
+      const scrollLeft = el.scrollLeft;
+      setHorizontalScroll(prev =>
+        prev.viewportWidth === viewportWidth && prev.scrollLeft === scrollLeft
+          ? prev
+          : { scrollLeft, viewportWidth },
+      );
+    };
+
+    updateViewport();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateViewport);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    return undefined;
+  }, [shouldVirtualizeColumns]);
+
+  const visibleColumnRange = shouldVirtualizeColumns
+    ? computeVisibleColumnRange(
+        visibleLeaves.map(getWidth),
+        horizontalScroll.scrollLeft,
+        horizontalScroll.viewportWidth,
+      )
+    : {
+        startIndex: 0,
+        endIndex: visibleLeaves.length,
+        leftSpacerWidth: 0,
+        rightSpacerWidth: 0,
+      };
+  const renderedLeaves = visibleLeaves.slice(
+    visibleColumnRange.startIndex,
+    visibleColumnRange.endIndex,
+  );
+
+  function renderSpacer(width: number, key: string) {
+    if (width <= 0) return null;
+    return (
+      <div
+        key={key}
+        className="ct-virtual-spacer"
+        aria-hidden="true"
+        style={{ flex: '0 0 auto', width: `${width}px` }}
+      />
+    );
+  }
 
   function changePage(newPage: number) {
     setExpanded({});
@@ -635,7 +760,8 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
     return (
       <div className="ct-thead -header" style={{ minWidth: `${rowMinWidth}px` }}>
         <div className="ct-tr" role="row">
-          {visibleLeaves.map(leaf => {
+          {renderSpacer(visibleColumnRange.leftSpacerWidth, 'left-spacer')}
+          {renderedLeaves.map(leaf => {
             const { column } = leaf;
             const sort = sorted.find(s => s.id === leaf.id);
             const isResizable = column.resizable ?? true;
@@ -672,6 +798,7 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
               </div>
             );
           })}
+          {renderSpacer(visibleColumnRange.rightSpacerWidth, 'right-spacer')}
         </div>
       </div>
     );
@@ -681,7 +808,8 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
     return (
       <div className="ct-thead -filters" style={{ minWidth: `${rowMinWidth}px` }}>
         <div className="ct-tr" role="row">
-          {visibleLeaves.map(leaf => {
+          {renderSpacer(visibleColumnRange.leftSpacerWidth, 'left-spacer')}
+          {renderedLeaves.map(leaf => {
             const { column } = leaf;
             const isFilterable = column.filterable ?? filterable;
             return (
@@ -701,6 +829,7 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
               </div>
             );
           })}
+          {renderSpacer(visibleColumnRange.rightSpacerWidth, 'right-spacer')}
         </div>
       </div>
     );
@@ -781,7 +910,9 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
     return (
       <div key={key} className="ct-tr-group" role="rowgroup">
         <div className={classNames('ct-tr', rowClassName)} role="row">
-          {visibleLeaves.map(leaf => renderCell(leaf, row, rowInfo))}
+          {renderSpacer(visibleColumnRange.leftSpacerWidth, 'left-spacer')}
+          {renderedLeaves.map(leaf => renderCell(leaf, row, rowInfo))}
+          {renderSpacer(visibleColumnRange.rightSpacerWidth, 'right-spacer')}
         </div>
         {isExpanded &&
           (row.subRows.length
@@ -798,7 +929,8 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
           className={classNames('ct-tr', '-padRow', (pageRows.length + i) % 2 ? '-even' : '-odd')}
           role="row"
         >
-          {visibleLeaves.map(leaf => (
+          {renderSpacer(visibleColumnRange.leftSpacerWidth, 'left-spacer')}
+          {renderedLeaves.map(leaf => (
             <div
               key={leaf.id}
               className={classNames(
@@ -812,6 +944,7 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
               <span>&nbsp;</span>
             </div>
           ))}
+          {renderSpacer(visibleColumnRange.rightSpacerWidth, 'right-spacer')}
         </div>
       </div>
     );
@@ -821,8 +954,23 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
   return (
     <div className={classNames('console-table', className)}>
       <div
+        ref={tableRef}
         className={classNames('ct-table', columnResizing.isResizingColumn ? 'ct-resizing' : '')}
         role="grid"
+        onScroll={
+          shouldVirtualizeColumns
+            ? e => {
+                const target = e.currentTarget;
+                const scrollLeft = target.scrollLeft;
+                const viewportWidth = target.clientWidth;
+                setHorizontalScroll(prev =>
+                  prev.scrollLeft === scrollLeft && prev.viewportWidth === viewportWidth
+                    ? prev
+                    : { scrollLeft, viewportWidth },
+                );
+              }
+            : undefined
+        }
       >
         {hasHeaderGroups && renderHeaderGroups()}
         {renderHeaders()}

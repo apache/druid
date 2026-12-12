@@ -19,7 +19,7 @@
 import { fireEvent, render } from '@testing-library/react';
 
 import type { ConsoleTableColumn } from './console-table';
-import { ConsoleTable } from './console-table';
+import { computeVisibleColumnRange, ConsoleTable } from './console-table';
 
 interface Pet {
   name: string;
@@ -402,5 +402,86 @@ describe('ConsoleTable', () => {
     rerender(<ConsoleTable data={PETS} columns={COLUMNS} />);
     expect(container.querySelector('.ct-no-data')).toBeNull();
     expect(container.querySelector('.loader')).toBeNull();
+  });
+
+  describe('computeVisibleColumnRange', () => {
+    it('returns full range when viewport width is non-positive', () => {
+      expect(computeVisibleColumnRange([100, 100, 100], 0, 0)).toEqual({
+        startIndex: 0,
+        endIndex: 3,
+        leftSpacerWidth: 0,
+        rightSpacerWidth: 0,
+      });
+    });
+
+    it('computes visible slice and spacers across 700 columns', () => {
+      const widths = Array.from({ length: 700 }, () => 100);
+
+      expect(computeVisibleColumnRange(widths, 0, 500)).toEqual({
+        startIndex: 0,
+        endIndex: 7,
+        leftSpacerWidth: 0,
+        rightSpacerWidth: 69300,
+      });
+
+      expect(computeVisibleColumnRange(widths, 20000, 500)).toEqual({
+        startIndex: 198,
+        endIndex: 207,
+        leftSpacerWidth: 19800,
+        rightSpacerWidth: 49300,
+      });
+
+      expect(computeVisibleColumnRange(widths, 69500, 500)).toEqual({
+        startIndex: 693,
+        endIndex: 700,
+        leftSpacerWidth: 69300,
+        rightSpacerWidth: 0,
+      });
+    });
+  });
+
+  it('virtualizes columns horizontally when virtualizeColumns is enabled', () => {
+    const manyColumns: ConsoleTableColumn<Record<string, string>>[] = Array.from(
+      { length: 200 },
+      (_, i) => ({
+        Header: `Col ${i}`,
+        accessor: `c${i}`,
+        width: 100,
+      }),
+    );
+    const row: Record<string, string> = {};
+    for (let i = 0; i < 200; i++) row[`c${i}`] = `v${i}`;
+
+    const { container } = render(
+      <ConsoleTable
+        data={[row]}
+        columns={manyColumns}
+        defaultPageSize={1}
+        showPagination={false}
+        virtualizeColumns
+      />,
+    );
+
+    const tableEl = container.querySelector('.ct-table')!;
+    Object.defineProperty(tableEl, 'clientWidth', { configurable: true, value: 300 });
+    Object.defineProperty(tableEl, 'scrollLeft', { configurable: true, writable: true, value: 0 });
+
+    fireEvent.scroll(tableEl);
+
+    // 3 visible columns (300px / 100px) + 2 overscan columns = 5 rendered headers
+    const initialHeaders = Array.from(container.querySelectorAll('.ct-thead.-header .ct-th'));
+    expect(initialHeaders).toHaveLength(5);
+    expect(initialHeaders[0].textContent).toEqual('Col 0');
+    expect(
+      container.querySelector('.ct-thead.-header .ct-virtual-spacer')!.getAttribute('style'),
+    ).toContain('width: 19500px');
+
+    tableEl.scrollLeft = 5000;
+    fireEvent.scroll(tableEl);
+
+    const scrolledHeaders = Array.from(container.querySelectorAll('.ct-thead.-header .ct-th'));
+    expect(scrolledHeaders).toHaveLength(7);
+    expect(scrolledHeaders[0].textContent).toEqual('Col 48');
+    expect(scrolledHeaders[scrolledHeaders.length - 1].textContent).toEqual('Col 54');
   });
 });

@@ -670,6 +670,7 @@ export const ResultTablePane = React.memo(function ResultTablePane(props: Result
         <ConsoleTable
           className="-striped -highlight"
           data={queryResult.rows as any[][]}
+          virtualizeColumns
           ofText={hasMoreResults ? '' : 'of'}
           noDataText={queryResult.rows.length ? '' : 'Query returned no data'}
           page={pagination.page}
