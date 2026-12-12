@@ -222,12 +222,14 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
       ParseExceptionHandler parseExceptionHandler
   ) throws IOException
   {
+    // Same as the streaming path: pass the dimensions spec so generated columns honor it.
     final InputSourceReader inputSourceReader = dataSchema.getTransformSpec().decorate(
         inputSource.reader(
             InputRowSchemas.fromDataSchema(dataSchema),
             inputFormat,
             tmpDir
-        )
+        ),
+        dataSchema.getDimensionsSpec()
     );
     return new FilteringCloseableInputRowIterator(
         inputSourceReader.read(ingestionMeters),
