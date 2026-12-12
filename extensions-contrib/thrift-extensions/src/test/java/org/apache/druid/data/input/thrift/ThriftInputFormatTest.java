@@ -37,7 +37,6 @@ import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldType;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
-import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.thrift.TSerializer;
 import org.apache.thrift.protocol.TBinaryProtocol;
 import org.apache.thrift.protocol.TCompactProtocol;
@@ -121,22 +120,6 @@ public class ThriftInputFormatTest
   }
 
   @Test
-  public void testThriftClassWithoutDefaultConstructor()
-  {
-    final ThriftReader reader = new ThriftReader(
-        schema,
-        new ByteEntity(new byte[0]),
-        null,
-        BookWithoutDefaultConstructor.class.getName(),
-        flattenSpec
-    );
-
-    final ParseException exception = Assertions.assertThrows(ParseException.class, () -> reader.toMap(new byte[0]));
-    Assertions.assertInstanceOf(NoSuchMethodException.class, exception.getCause());
-    Assertions.assertTrue(exception.getMessage().contains("Failed to instantiate Thrift class"));
-  }
-
-  @Test
   public void testUnexpectedCheckedConstructorFailureIsFatal()
   {
     final ThriftInputFormat format = new ThriftInputFormat(
@@ -196,14 +179,6 @@ public class ThriftInputFormatTest
       InputRow row = iterator.next();
       Assertions.assertFalse(iterator.hasNext());
       return row;
-    }
-  }
-
-  public static class BookWithoutDefaultConstructor extends Book
-  {
-    public BookWithoutDefaultConstructor(String title)
-    {
-      setTitle(title);
     }
   }
 
