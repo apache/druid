@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
+import org.apache.druid.jackson.ObjectMapperBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.timeline.CompactionState;
 
@@ -81,9 +82,9 @@ public class DefaultIndexingStateFingerprintMapper implements IndexingStateFinge
    */
   private static ObjectMapper createDeterministicMapper(ObjectMapper baseMapper)
   {
-    ObjectMapper sortedMapper = baseMapper.copy();
-    sortedMapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
-    sortedMapper.configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
-    return sortedMapper;
+    return new ObjectMapperBuilder<>(baseMapper.copy())
+        .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+        .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+        .build();
   }
 }
