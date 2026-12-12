@@ -29,6 +29,7 @@ import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.TaskLogPusher;
+import org.apache.druid.utils.RuntimeInfo;
 
 import java.util.Properties;
 
@@ -45,6 +46,7 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
   private final DruidNode node;
   private final SensitiveProperties sensitiveProperties;
   private final TaskStorageDirTracker dirTracker;
+  private final RuntimeInfo runtimeInfo;
   private ForkingTaskRunner runner;
 
   @Inject
@@ -57,7 +59,8 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
       final TaskLogPusher persistentTaskLogs,
       @Self DruidNode node,
       final SensitiveProperties sensitiveProperties,
-      final TaskStorageDirTracker dirTracker
+      final TaskStorageDirTracker dirTracker,
+      final RuntimeInfo runtimeInfo
   )
   {
     this.config = config;
@@ -69,6 +72,7 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
     this.node = node;
     this.sensitiveProperties = sensitiveProperties;
     this.dirTracker = dirTracker;
+    this.runtimeInfo = runtimeInfo;
   }
 
   @Override
@@ -83,7 +87,8 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
         jsonMapper,
         node,
         sensitiveProperties,
-        dirTracker
+        dirTracker,
+        runtimeInfo
     );
     return runner;
   }

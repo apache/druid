@@ -26,7 +26,7 @@ import nl.jqno.equalsverifier.EqualsVerifier;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.server.http.SegmentLoadingMode;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -647,7 +647,7 @@ public class CoordinatorDynamicConfigTest
 
   private static int getDefaultNumBalancerThreads()
   {
-    return Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() / 2);
+    return Math.max(1, new RuntimeInfo().getAvailableProcessors() / 2);
   }
 
   @Test

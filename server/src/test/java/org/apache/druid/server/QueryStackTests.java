@@ -103,7 +103,6 @@ import org.apache.druid.sql.calcite.util.CacheTestHelperModule;
 import org.apache.druid.sql.calcite.util.CacheTestHelperModule.ResultCacheMode;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
-import org.apache.druid.utils.JvmUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
@@ -190,7 +189,7 @@ public class QueryStackTests
         serverConfig,
         injector.getInstance(Cache.class),
         injector.getInstance(CacheConfig.class),
-        new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+        new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1),
         new SubqueryCountStatsProvider(),
         new DefaultGenericQueryMetricsFactory()
     );

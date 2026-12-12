@@ -19,7 +19,10 @@
 
 package org.apache.druid.guice.http;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.OptBoolean;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.java.util.common.HumanReadableBytes;
@@ -27,7 +30,7 @@ import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 
 import javax.annotation.Nullable;
 import java.time.Duration;
@@ -50,7 +53,7 @@ public class DruidHttpClientConfig
 
   @JsonProperty
   @Min(1)
-  private int numMaxThreads = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 3 / 2 + 1;
+  private int numMaxThreads;
 
   @JsonProperty
   @Min(1)
@@ -75,7 +78,7 @@ public class DruidHttpClientConfig
    * respected by CachingClusteredClient (broker -> data server communication).
    */
   @JsonProperty
-  private HumanReadableBytes maxQueuedBytes = computeDefaultMaxQueuedBytes();
+  private HumanReadableBytes maxQueuedBytes;
 
   @JsonProperty
   private Boolean eagerInitialization = null;
@@ -103,6 +106,21 @@ public class DruidHttpClientConfig
    */
   @JsonProperty
   private String allocator = "adaptive";
+
+  public DruidHttpClientConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public DruidHttpClientConfig(
+      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+  )
+  {
+    final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
+    numMaxThreads = resolvedRuntimeInfo.getAvailableProcessors() * 3 / 2 + 1;
+    maxQueuedBytes = computeDefaultMaxQueuedBytes(resolvedRuntimeInfo);
+  }
 
   public int getNumConnections()
   {
@@ -182,12 +200,12 @@ public class DruidHttpClientConfig
     return allocator;
   }
 
-  private static HumanReadableBytes computeDefaultMaxQueuedBytes()
+  private static HumanReadableBytes computeDefaultMaxQueuedBytes(final RuntimeInfo runtimeInfo)
   {
     return HumanReadableBytes.valueOf(
         Math.max(
             25_000_000,
-            (long) (JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes() * DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION)
+            (long) (runtimeInfo.getMaxHeapSizeBytes() * DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION)
         )
     );
   }

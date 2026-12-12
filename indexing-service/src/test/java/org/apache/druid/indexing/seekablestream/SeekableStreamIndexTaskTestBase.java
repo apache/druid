@@ -134,7 +134,7 @@ import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.utils.CompressionUtils;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockSupport;
 import org.joda.time.Interval;
@@ -739,7 +739,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         null,
         "1",
         CentralizedDatasourceSchemaConfig.create(),
-        JvmUtils.getRuntimeInfo()
+        new RuntimeInfo()
     );
   }
 

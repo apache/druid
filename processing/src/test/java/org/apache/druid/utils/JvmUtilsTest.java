@@ -33,8 +33,8 @@ public class JvmUtilsTest
   @Test
   public void testGetMaxDirectMemory()
   {
-    long maxMemory = JvmUtils.getRuntimeInfo().getDirectMemorySizeBytes();
-    Assertions.assertTrue((maxMemory > 0));
+    final long maxMemory = new RuntimeInfo().getDirectMemorySizeBytes();
+    Assertions.assertTrue(maxMemory > 0);
   }
 
   @Test

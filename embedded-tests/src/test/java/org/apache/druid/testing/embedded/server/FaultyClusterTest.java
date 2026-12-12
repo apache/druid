@@ -66,6 +66,8 @@ public class FaultyClusterTest extends StreamIndexTestBase
   @Override
   protected EmbeddedDruidCluster createCluster()
   {
+    // Both deliberately stalled ingestion tasks need slots so cleanup can cancel them together.
+    indexer.addProperty("druid.worker.capacity", "2");
     return super
         .createCluster()
         .addExtension(ClusterTestingModule.class)

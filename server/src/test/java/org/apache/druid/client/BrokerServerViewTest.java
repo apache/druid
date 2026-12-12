@@ -67,6 +67,7 @@ import org.apache.druid.timeline.TimelineObjectHolder;
 import org.apache.druid.timeline.partition.NoneShardSpec;
 import org.apache.druid.timeline.partition.PartitionHolder;
 import org.apache.druid.timeline.partition.SingleElementPartitionChunk;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.joda.time.Interval;
 import org.joda.time.Period;
@@ -688,7 +689,8 @@ public class BrokerServerViewTest
               conglomerateRule.getConglomerate(),
               QueryRunnerTestHelper.NOOP_QUERYWATCHER,
               new DefaultObjectMapper(),
-              httpClient
+              httpClient,
+              new RuntimeInfo()
           ),
           ScheduledExecutors::fixed
       );
@@ -975,7 +977,8 @@ public class BrokerServerViewTest
             EasyMock.createMock(QueryRunnerFactoryConglomerate.class),
             EasyMock.createMock(QueryWatcher.class),
             getSmileMapper(),
-            EasyMock.createMock(HttpClient.class)
+            EasyMock.createMock(HttpClient.class),
+            new RuntimeInfo()
         ),
         ScheduledExecutors::fixed
     );

@@ -31,6 +31,7 @@ import org.apache.druid.data.input.impl.DoubleDimensionSchema;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.math.expr.Expr;
@@ -46,7 +47,6 @@ import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.TestColumnSelectorFactory;
-import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.TestObjectColumnSelector;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.virtual.ExpressionSelectors;
@@ -65,13 +65,18 @@ import java.util.concurrent.TimeUnit;
 
 public class OnheapIncrementalIndexTest extends InitializedNullHandlingTest
 {
-  private static final ObjectMapper MAPPER = TestHelper.makeJsonMapper();
+  private static final ObjectMapper MAPPER = new DefaultObjectMapper();
 
   @Test
   public void testSpecSerde() throws JsonProcessingException
   {
-    OnheapIncrementalIndex.Spec spec = new OnheapIncrementalIndex.Spec(true);
-    Assertions.assertEquals(spec, MAPPER.readValue(MAPPER.writeValueAsString(spec), OnheapIncrementalIndex.Spec.class));
+    final OnheapIncrementalIndex.Spec spec = new OnheapIncrementalIndex.Spec(true);
+    final OnheapIncrementalIndex.Spec fromJson = MAPPER.readValue(
+        MAPPER.writeValueAsString(spec),
+        OnheapIncrementalIndex.Spec.class
+    );
+    Assertions.assertEquals(spec, fromJson);
+    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, fromJson.getDefaultMaxBytesInMemory());
   }
 
   @Test

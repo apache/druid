@@ -64,7 +64,6 @@ import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
 import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.testing.TemporaryFolderExtension;
-import org.apache.druid.utils.JvmUtils;
 import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
@@ -167,7 +166,7 @@ public class TaskToolboxTest
         null,
         "1",
         CentralizedDatasourceSchemaConfig.create(),
-        JvmUtils.getRuntimeInfo()
+        new RuntimeInfo()
     );
   }
 

@@ -19,22 +19,31 @@
 
 package org.apache.druid.client.cache;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
+import com.google.inject.Guice;
 import com.google.inject.Inject;
 import com.google.inject.Injector;
 import com.google.inject.name.Names;
+import org.apache.druid.guice.DruidSecondaryModule;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
+import org.apache.druid.guice.StartupInjectorBuilder;
 import org.apache.druid.initialization.Initialization;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
+import org.apache.druid.query.DruidProcessingConfigTest.MockRuntimeInfo;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -111,6 +120,65 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     final CacheProvider cacheProvider = injector.getInstance(CacheProvider.class);
     Assertions.assertNotNull(cacheProvider);
     Assertions.assertEquals(CaffeineCacheProvider.class, cacheProvider.getClass());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "20000000, -1, 1000000",
+      "40000000, -1, 2000000",
+      "40000000000, -1, 1073741824",
+      "20000000, 123, 123",
+      "20000000, 0, 0"
+  })
+  public void testInjectedCacheSize(
+      final long maxHeapSizeBytes,
+      final long configuredSize,
+      final long expectedSize
+  )
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.cache.type", "caffeine");
+    if (configuredSize >= 0) {
+      properties.setProperty("druid.cache.sizeInBytes", Long.toString(configuredSize));
+    }
+    final Injector startupInjector = new StartupInjectorBuilder().withProperties(properties).build();
+    final Injector injector = Guice.createInjector(
+        startupInjector.getInstance(DruidSecondaryModule.class),
+        binder -> {
+          binder.bind(RuntimeInfo.class).toInstance(new MockRuntimeInfo(7, 0, maxHeapSizeBytes));
+          JsonConfigProvider.bind(binder, "druid.cache", CacheProvider.class);
+        }
+    );
+
+    try (final CaffeineCache cache = (CaffeineCache) injector.getInstance(CacheProvider.class).get()) {
+      Assertions.assertEquals(expectedSize, cache.getCache().policy().eviction().orElseThrow().getMaximum());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.druid.guice.RuntimeInfoConfigTest#mappersWithoutRuntimeInfo")
+  public void testMissingRuntimeInfoUsesJvmDefaults(final ObjectMapper mapper) throws Exception
+  {
+    final CacheProvider provider = mapper.readValue("{\"type\":\"caffeine\"}", CacheProvider.class);
+    try (final CaffeineCache cache = (CaffeineCache) provider.get()) {
+      Assertions.assertEquals(
+          Math.min(1L << 30, Runtime.getRuntime().maxMemory() / 20),
+          cache.getCache().policy().eviction().orElseThrow().getMaximum()
+      );
+    }
+  }
+
+  @Test
+  public void testExistingFactoriesUseJvmDefaults()
+  {
+    final long expectedSize = Math.min(1L << 30, Runtime.getRuntime().maxMemory() / 20);
+    try (final CaffeineCache defaultCache = CaffeineCache.create(cacheConfig);
+         final CaffeineCache executorCache = CaffeineCache.create(cacheConfig, Runnable::run);
+         final CaffeineCache providerCache = (CaffeineCache) new CaffeineCacheProvider().get()) {
+      Assertions.assertEquals(expectedSize, defaultCache.getCache().policy().eviction().orElseThrow().getMaximum());
+      Assertions.assertEquals(expectedSize, executorCache.getCache().policy().eviction().orElseThrow().getMaximum());
+      Assertions.assertEquals(expectedSize, providerCache.getCache().policy().eviction().orElseThrow().getMaximum());
+    }
   }
 
   @Test

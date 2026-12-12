@@ -19,14 +19,19 @@
 
 package org.apache.druid.query.groupby;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.OptBoolean;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.context.QueryContextParameters;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
+
+import javax.annotation.Nullable;
 
 /**
  *
@@ -95,6 +100,21 @@ public class GroupByQueryConfig
   private static final double SELECTOR_DICTIONARY_HEAP_FRACTION = 0.1;
   private static final long MIN_AUTOMATIC_DICTIONARY_SIZE = 1;
   private static final long MAX_AUTOMATIC_DICTIONARY_SIZE = 1_000_000_000;
+
+  private final RuntimeInfo runtimeInfo;
+
+  public GroupByQueryConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public GroupByQueryConfig(
+      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+  )
+  {
+    this.runtimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
+  }
 
   @JsonProperty
   private boolean singleThreaded = false;
@@ -229,7 +249,7 @@ public class GroupByQueryConfig
   public long getActualMaxSelectorDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxSelectorDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        runtimeInfo.getMaxHeapSizeBytes(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -267,7 +287,7 @@ public class GroupByQueryConfig
   public long getActualMaxMergingDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxMergingDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        runtimeInfo.getMaxHeapSizeBytes(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -359,7 +379,7 @@ public class GroupByQueryConfig
 
   public GroupByQueryConfig withOverrides(final GroupByQuery query)
   {
-    final GroupByQueryConfig newConfig = new GroupByQueryConfig();
+    final GroupByQueryConfig newConfig = new GroupByQueryConfig(runtimeInfo);
     final QueryContext queryContext = query.context();
     newConfig.singleThreaded = queryContext.getOrDefault(
         QueryContextParameters.GROUP_BY_IS_SINGLE_THREADED,

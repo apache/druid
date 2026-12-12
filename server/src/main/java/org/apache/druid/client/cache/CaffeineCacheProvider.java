@@ -19,11 +19,33 @@
 
 package org.apache.druid.client.cache;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.OptBoolean;
+import org.apache.druid.utils.RuntimeInfo;
+
+import javax.annotation.Nullable;
+
 public class CaffeineCacheProvider extends CaffeineCacheConfig implements CacheProvider
 {
+  private final RuntimeInfo runtimeInfo;
+
+  public CaffeineCacheProvider()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public CaffeineCacheProvider(
+      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+  )
+  {
+    this.runtimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
+  }
+
   @Override
   public Cache get()
   {
-    return CaffeineCache.create(this);
+    return CaffeineCache.create(this, createExecutor(), runtimeInfo);
   }
 }
