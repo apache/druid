@@ -131,6 +131,3 @@ org.powermock.** @ Use Mockito instead of Powermock for compatibility with newer
 
 org.junit.Assert#assertThat(java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
 org.junit.Assert#assertThat(java.lang.String,java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
-
-org.apache.druid.server.security.Access#<init>(boolean) @ Use Access.OK or Access.DENIED instead
-org.apache.druid.server.security.Access#<init>(boolean,java.lang.String) @ Use Access.allow() or Access.deny(String) instead
