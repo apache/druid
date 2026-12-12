@@ -22,14 +22,15 @@ package org.apache.druid.sql;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import org.apache.druid.guice.LazySingleton;
-import org.apache.druid.server.security.ResourceAction;
+import org.apache.druid.server.security.AuthenticationResult;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * This class manages only <i>authorized</i> {@link DirectStatement}s submitted via
@@ -52,7 +53,12 @@ public class SqlLifecycleManager
 {
   public interface Cancelable
   {
-    Set<ResourceAction> resources();
+    /**
+     * The user who submitted this query, or null if it has none.
+     */
+    @Nullable
+    AuthenticationResult owner();
+
     void cancel();
   }
 

@@ -20,15 +20,13 @@
 package org.apache.druid.sql;
 
 import com.google.common.collect.ImmutableList;
-import org.apache.druid.server.security.ResourceAction;
+import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.sql.SqlLifecycleManager.Cancelable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 
 public class SqlLifecycleManagerTest
 {
@@ -136,9 +134,9 @@ public class SqlLifecycleManagerTest
   private static class MockCancellable implements Cancelable
   {
     @Override
-    public Set<ResourceAction> resources()
+    public AuthenticationResult owner()
     {
-      return Collections.emptySet();
+      return null;
     }
 
     @Override

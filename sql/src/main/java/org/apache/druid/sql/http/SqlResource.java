@@ -36,6 +36,7 @@ import org.apache.druid.server.QueryResource;
 import org.apache.druid.server.QueryResultPusher;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.security.Action;
+import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
 import org.apache.druid.server.security.AuthorizationUtils;
@@ -67,6 +68,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -290,9 +292,7 @@ public class SqlResource
       return Response.status(Status.NOT_FOUND).build();
     }
 
-    final AuthorizationResult authResult = authorizeCancellation(req, lifecycles);
-
-    if (authResult.allowAccessWithNoRestriction()) {
+    if (canCancelAll(req, lifecycles)) {
       // should remove only the lifecycles in the snapshot.
       sqlLifecycleManager.removeAll(sqlQueryId, lifecycles);
       lifecycles.forEach(Cancelable::cancel);
@@ -330,22 +330,33 @@ public class SqlResource
   }
 
   /**
-   * Authorize a query cancellation operation.
-   * <p>
-   * Considers only datasource and table resources; not context key resources when checking permissions. This means
-   * that a user's permission to cancel a query depends on the datasource, not the context variables used in the query.
+   * Whether the requester may cancel all of {@code cancelables}: it must have submitted every one of them, or have
+   * WRITE access to the STATE resource.
    */
-  public AuthorizationResult authorizeCancellation(final HttpServletRequest req, final List<Cancelable> cancelables)
+  private boolean canCancelAll(final HttpServletRequest req, final List<Cancelable> cancelables)
   {
-    Set<ResourceAction> resources = cancelables
-        .stream()
-        .flatMap(lifecycle -> lifecycle.resources().stream())
-        .collect(Collectors.toSet());
-    return AuthorizationUtils.authorizeAllResourceActions(
-        req,
-        resources,
-        authorizerMapper
-    );
+    if (req.getAttribute(AuthConfig.DRUID_ALLOW_UNSECURED_PATH) != null) {
+      return true;
+    }
+    final AuthenticationResult requester = AuthorizationUtils.authenticationResultFromRequest(req);
+    final boolean allowed =
+        cancelables.stream().allMatch(cancelable -> isOwner(requester, cancelable.owner()))
+        || AuthorizationUtils.authorizeAllResourceActions(
+            requester,
+            Collections.singletonList(new ResourceAction(Resource.STATE_RESOURCE, Action.WRITE)),
+            authorizerMapper
+        ).allowAccessWithNoRestriction();
+    req.setAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED, allowed);
+    return allowed;
+  }
+
+  private static boolean isOwner(final AuthenticationResult requester, @Nullable final AuthenticationResult owner)
+  {
+    return owner != null
+           && requester.getIdentity() != null
+           && requester.getAuthenticatedBy() != null
+           && Objects.equals(requester.getIdentity(), owner.getIdentity())
+           && Objects.equals(requester.getAuthenticatedBy(), owner.getAuthenticatedBy());
   }
 
   /**
