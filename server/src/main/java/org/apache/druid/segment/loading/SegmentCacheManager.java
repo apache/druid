@@ -89,8 +89,8 @@ public interface SegmentCacheManager
    * after startup by calling {@link #shutdownBootstrap()}
    *
    * @param segment    Segment to retrieve during service bootstrap
-   * @param loadFailed Callback to execute when segment lazy load failed. This applies only when
-   *                   {@code lazyLoadOnStart} is enabled
+   * @param loadFailed Callback to execute when segment lazy load failed. This applies only to segments that
+   *                   {@code druid.segmentCache.startupLoadStrategy} loads lazily
    * @return same as {@link #load(DataSegment)}: the input {@code segment} or a
    *         {@link org.apache.druid.client.DataSegmentAndLoadProfile} wrapping it.
    * @throws SegmentLoadingException - If there is an error in loading the segment or insufficient storage space

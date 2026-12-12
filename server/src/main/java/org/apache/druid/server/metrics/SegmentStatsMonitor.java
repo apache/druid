@@ -33,11 +33,15 @@ import org.apache.druid.java.util.metrics.AbstractMonitor;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.server.coordination.SegmentLoadDropHandler;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 
 import java.util.Map;
 
 /**
- * An experimental monitor used to keep track of segment stats. Can only be used on a historical and cannot be used with lazy loading.
+ * An experimental monitor used to keep track of segment stats.
+ * Can only be used on a historical, and cannot be used with the {@code lazy} startup load strategy
+ * ({@code druid.segmentCache.startupLoadStrategy.type=lazy}, or the deprecated {@code lazyLoadOnStart=true}).
+ * The {@code eager} and {@code recent} strategies are supported.
  *
  * It keeps track of the average number of rows in a segment and the distribution of segments according to rowCount.
  */
@@ -50,7 +54,8 @@ public class SegmentStatsMonitor extends AbstractMonitor
   private static final Logger log = new Logger(SegmentStatsMonitor.class);
 
   /**
-   * Constructor for this monitor. Will throw IllegalStateException if lazy load on start is set to true.
+   * Constructor for this monitor.
+   * Throws {@link IllegalStateException} if the effective startup load strategy is {@code lazy}.
    *
    * @param serverConfig
    * @param segmentLoadDropHandler
@@ -63,11 +68,15 @@ public class SegmentStatsMonitor extends AbstractMonitor
       SegmentLoaderConfig segmentLoaderConfig
   )
   {
-    if (segmentLoaderConfig.isLazyLoadOnStart()) {
+    // Only the `lazy` strategy is rejected, because it defers loading every segment until first query.
+    // The `recent` strategy still loads recent segments eagerly, for the period the operator chooses.
+    if (segmentLoaderConfig.getStartupCacheLoadStrategy() instanceof HistoricalStartupCacheLoadStrategy.Lazy) {
       // log message ensures there is an error displayed at startup if this fails as the exception isn't logged.
-      log.error("Monitor doesn't support working with lazy loading on start");
+      log.error("Monitor doesn't support the [lazy] startup load strategy; use [eager] or [recent] instead");
       // throw this exception it kill the process at startup
-      throw new IllegalStateException("Monitor doesn't support working with lazy loading on start");
+      throw new IllegalStateException(
+          "Monitor doesn't support the [lazy] startup load strategy; use [eager] or [recent] instead"
+      );
     }
     this.serverConfig = serverConfig;
     this.segmentLoadDropHandler = segmentLoadDropHandler;
