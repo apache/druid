@@ -77,7 +77,6 @@ jobs:
       build_output: download
       jdk: ${{ matrix.jdk }}
       key: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
-      execute: ${{ matrix.jdk == '25' || github.event_name == 'push' }}
 
   coverage-jacoco:
     needs: [unit-tests, quidem-tests]
@@ -159,12 +158,39 @@ jobs:
       key: "strict-compilation"
 
   docker-tests:
+    needs: [changes, compile]
+    if: ${{ needs.changes.outputs.java == 'true' }}
+    uses: ./.github/workflows/worker.yml
+    with:
+      script: .github/scripts/docker-tests build-image && .github/scripts/docker-tests test
+      key: "docker-tests"
+      artifact_prefix: "docker-test-reports"
+      build_output: download
+
+  # JavaScript and Python are analyzed from source, without a build: they run for every change.
+  codeql:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+    with:
+      languages: '["javascript", "python"]'
+
+  codeql-java:
     needs: changes
     if: ${{ needs.changes.outputs.java == 'true' }}
-    uses: ./.github/workflows/docker-tests.yml
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+    with:
+      languages: '["java"]'
 
   packaging-check:
     name: "packaging-check-jdk${{ matrix.jdk }}"
+    needs: compile
     strategy:
       fail-fast: false
       matrix:
@@ -172,14 +198,17 @@ jobs:
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/packaging-check.sh
+      build_output: download
       jdk: ${{ matrix.jdk }}
       key: "packaging-check-jdk${{ matrix.jdk }}"
 
   web-checks:
+    needs: compile
     uses: ./.github/workflows/worker.yml
     with:
       script: .github/scripts/web-checks.sh
       key: "web-checks"
+      build_output: download
       artifact_prefix: "web-checks-logs"
       # Ran in about 18 minutes when #20872 was filed: fail a hang with logs before the runner is lost
       timeout_minutes: 45
