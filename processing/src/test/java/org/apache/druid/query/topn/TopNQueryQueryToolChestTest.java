@@ -42,10 +42,12 @@ import org.apache.druid.query.TestQueryRunners;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.aggregation.MetricManipulatorFns;
 import org.apache.druid.query.aggregation.SerializablePairLongDouble;
 import org.apache.druid.query.aggregation.SerializablePairLongFloat;
 import org.apache.druid.query.aggregation.SerializablePairLongLong;
 import org.apache.druid.query.aggregation.SerializablePairLongString;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.cardinality.CardinalityAggregator;
 import org.apache.druid.query.aggregation.firstlast.last.DoubleLastAggregatorFactory;
 import org.apache.druid.query.aggregation.firstlast.last.FloatLastAggregatorFactory;
@@ -77,6 +79,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
 {
@@ -529,6 +532,59 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
 
     Result<TopNResultValue> fromResultCacheResult = strategy.pullFromCache(true).apply(fromResultCacheValue);
     Assertions.assertEquals(typeAdjustedResult2, fromResultCacheResult);
+  }
+
+  @Test
+  public void testStringMinNullableDeserializationAndCacheStrategy() throws IOException
+  {
+    final TopNQuery query = new TopNQuery(
+        new TableDataSource("dummy"),
+        VirtualColumns.EMPTY,
+        new DefaultDimensionSpec("test", "test"),
+        new NumericTopNMetricSpec("minStr"),
+        3,
+        new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.of("2015-01-01/2015-01-02"))),
+        null,
+        Granularities.ALL,
+        ImmutableList.of(new StringMinAggregatorFactory("minStr", "strCol")),
+        null,
+        null
+    );
+
+    final Map<String, Object> nullRow = new HashMap<>();
+    nullRow.put("test", "dimNull");
+    nullRow.put("minStr", null);
+
+    final Map<String, Object> nonNullRow = new HashMap<>();
+    nonNullRow.put("test", "dimVal");
+    nonNullRow.put("minStr", "abc");
+
+    final Result<TopNResultValue> result = new Result<>(
+        DateTimes.utc(123L),
+        TopNResultValue.create(Arrays.asList(nullRow, nonNullRow))
+    );
+
+    final TopNQueryQueryToolChest toolChest = new TopNQueryQueryToolChest(null, null);
+
+    // Pre-compute / post-merge deserialization path must preserve null values
+    final Result<TopNResultValue> deserialized = toolChest
+        .makePreComputeManipulatorFn(query, MetricManipulatorFns.deserializing())
+        .apply(result);
+    Assertions.assertEquals(result, deserialized);
+
+    // Cache round-trip (both segment-level and result-level) must preserve null values
+    final CacheStrategy<Result<TopNResultValue>, Object, TopNQuery> strategy = toolChest.getCacheStrategy(query);
+    final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
+
+    for (final boolean isResultLevelCache : new boolean[]{false, true}) {
+      final Object prepared = Objects.requireNonNull(strategy).prepareForCache(isResultLevelCache).apply(result);
+      final Object fromCache = objectMapper.readValue(
+          objectMapper.writeValueAsBytes(prepared),
+          strategy.getCacheObjectClazz()
+      );
+      final Result<TopNResultValue> pulled = strategy.pullFromCache(isResultLevelCache).apply(fromCache);
+      Assertions.assertEquals(result, pulled);
+    }
   }
 
   private void doTestCacheStrategyOrderByPost(final ColumnType valueType, final Object dimValue) throws IOException
