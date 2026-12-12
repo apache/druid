@@ -90,7 +90,7 @@ public class BasicRoleBasedAuthorizer implements Authorizer
     Map<String, BasicAuthorizerRole> roleMap = roleProvider.getRoleMap(name);
 
     if (roleNames.isEmpty()) {
-      return Access.DENIED_WITH_EMPTY_POLICY;
+      return Access.DENIED;
     }
     if (roleMap == null) {
       throw new IAE("Could not load roleMap for authorizer [%s]", name);
@@ -107,7 +107,7 @@ public class BasicRoleBasedAuthorizer implements Authorizer
       }
     }
 
-    return Access.DENIED_WITH_EMPTY_POLICY;
+    return Access.DENIED;
   }
 
   private boolean permissionCheck(Resource resource, Action action, BasicAuthorizerPermission permission)

@@ -67,7 +67,7 @@ public class CatalogTests
         }
         return WRITER_USER.equals(userName) || READER_USER.equals(userName) && action == Action.READ
                ? Access.OK
-               : Access.DENIED_WITH_EMPTY_POLICY;
+               : Access.DENIED;
       }
       return Access.OK;
     }

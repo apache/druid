@@ -127,7 +127,7 @@ public class ResourceFilterTestHelper
           @Override
           public Access authorize(AuthenticationResult authenticationResult1, Resource resource, Action action)
           {
-            return authCheckResult ? Access.OK : Access.DENIED_WITH_EMPTY_POLICY;
+            return authCheckResult ? Access.OK : Access.DENIED;
           }
 
         }

@@ -118,7 +118,7 @@ public class RangerAuthorizer implements Authorizer
       return Access.OK;
     }
 
-    return Access.DENIED_WITH_EMPTY_POLICY;
+    return Access.DENIED;
   }
 }
 

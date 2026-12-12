@@ -1329,7 +1329,7 @@ public class QueryResourceTest
             if (resource.getName().equals("allow")) {
               return Access.allowWithRestriction(RowFilterPolicy.from(new NullFilter("col", null)));
             } else {
-              return Access.DENIED_WITH_EMPTY_POLICY;
+              return Access.DENIED;
             }
           }
 
@@ -1614,7 +1614,7 @@ public class QueryResourceTest
               return Access.OK;
             } else {
               // Deny access to cancel the query
-              return Access.DENIED_WITH_EMPTY_POLICY;
+              return Access.DENIED;
             }
           }
 

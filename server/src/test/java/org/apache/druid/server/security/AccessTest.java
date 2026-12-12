@@ -21,6 +21,9 @@ package org.apache.druid.server.security;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Optional;
 
@@ -29,7 +32,7 @@ public class AccessTest
   @Test
   public void testDeniedWithEmptyPolicy()
   {
-    final Access denied = Access.DENIED_WITH_EMPTY_POLICY;
+    final Access denied = Access.DENIED;
     // The deprecated boolean constructor supplies these values to the three-argument constructor.
     final Access expected = new Access(false, "", Optional.empty());
 
@@ -39,5 +42,20 @@ public class AccessTest
     Assertions.assertEquals(expected, denied);
     Assertions.assertEquals(expected.hashCode(), denied.hashCode());
     Assertions.assertEquals(expected.toString(), denied.toString());
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = "Missing permission")
+  public void testDenyWithEmptyPolicy(final String message)
+  {
+    final Access denied = Access.deny(message);
+    final String expectedMessage = message == null || message.isEmpty()
+                                   ? Access.DEFAULT_ERROR_MESSAGE
+                                   : Access.DEFAULT_ERROR_MESSAGE + ", " + message;
+
+    Assertions.assertFalse(denied.isAllowed());
+    Assertions.assertTrue(denied.getPolicy().isEmpty());
+    Assertions.assertEquals(expectedMessage, denied.getMessage());
   }
 }

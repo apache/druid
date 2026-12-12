@@ -39,7 +39,6 @@ public class Access
 
   public static final Access OK = allow();
   public static final Access DENIED = deny("");
-  public static final Access DENIED_WITH_EMPTY_POLICY = new Access(false, "", Optional.empty());
 
   private final boolean allowed;
   private final String message;
@@ -86,7 +85,7 @@ public class Access
    */
   public static Access deny(@Nullable String message)
   {
-    return new Access(false, StringUtils.nullToEmptyNonDruidDataString(message), null);
+    return new Access(false, StringUtils.nullToEmptyNonDruidDataString(message), Optional.empty());
   }
 
   /**

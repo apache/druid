@@ -262,7 +262,7 @@ public class DataSourcesResourceTest
             if (resource.getName().equals(TestDataSource.WIKI)) {
               return Access.OK;
             } else {
-              return Access.DENIED_WITH_EMPTY_POLICY;
+              return Access.DENIED;
             }
           }
 
