@@ -22,6 +22,7 @@ package org.apache.druid.indexing.overlord.config;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -31,7 +32,7 @@ import com.google.inject.name.Names;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.IndexingServiceModuleHelper;
 import org.apache.druid.guice.JsonConfigurator;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -42,8 +43,9 @@ import java.util.Properties;
 public class ForkingTaskRunnerConfigTest
 {
   private static final ObjectMapper MAPPER = new DefaultObjectMapper();
-  private static final Injector INJECTOR = Initialization.makeInjectorWithModules(
+  private static final Injector INJECTOR = ServerInjectorBuilder.makeServerInjector(
       GuiceInjectors.makeStartupInjector(),
+      ImmutableSet.of(),
       ImmutableList.<Module>of(
           new Module()
           {
