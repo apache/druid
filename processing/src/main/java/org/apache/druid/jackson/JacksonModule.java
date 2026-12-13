@@ -21,6 +21,7 @@ package org.apache.druid.jackson;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.dataformat.smile.SmileFactory;
 import com.fasterxml.jackson.dataformat.smile.SmileGenerator;
 import com.google.inject.Binder;
@@ -44,10 +45,11 @@ public class JacksonModule implements Module
   public void configure(Binder binder)
   {
     binder.bind(ObjectMapper.class).to(Key.get(ObjectMapper.class, Json.class));
+    binder.bind(Key.get(ObjectMapper.class, Json.class)).to(Key.get(JsonMapper.class, Json.class));
   }
 
   @Provides @LazySingleton @Json
-  public ObjectMapper jsonMapper(Properties props)
+  public JsonMapper jsonMapper(Properties props)
   {
     return new DefaultObjectMapper(getServiceName(props));
   }

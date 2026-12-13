@@ -25,10 +25,10 @@ import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.deser.DeserializationProblemHandler;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.TypeIdResolver;
 import com.fasterxml.jackson.databind.util.ClassUtil;
 import com.fasterxml.jackson.datatype.guava.GuavaModule;
@@ -40,7 +40,7 @@ import java.io.IOException;
 
 /**
  */
-public class DefaultObjectMapper extends ObjectMapper
+public class DefaultObjectMapper extends JsonMapper
 {
   public static final DefaultObjectMapper INSTANCE = new DefaultObjectMapper();
 
@@ -70,11 +70,9 @@ public class DefaultObjectMapper extends ObjectMapper
     registerModule(new SegmentizerModule());
     registerModule(new AppendableIndexModule());
 
-    new ObjectMapperBuilder<>(this)
+    new JsonMapper.Builder(this)
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .disable(MapperFeature.AUTO_DETECT_GETTERS)
-        // See https://github.com/FasterXML/jackson-databind/issues/170
-        // configure(MapperFeature.AUTO_DETECT_CREATORS, false);
         .disable(
             MapperFeature.AUTO_DETECT_FIELDS,
             MapperFeature.AUTO_DETECT_IS_GETTERS,
@@ -94,7 +92,7 @@ public class DefaultObjectMapper extends ObjectMapper
   }
 
   @Override
-  public ObjectMapper copy()
+  public DefaultObjectMapper copy()
   {
     return new DefaultObjectMapper(this);
   }

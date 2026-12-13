@@ -34,8 +34,6 @@ public class ShardSpecTestUtils
     final ObjectMapper mapper = JsonMapper.builder()
                                          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                                          .disable(MapperFeature.AUTO_DETECT_GETTERS)
-                                         // See https://github.com/FasterXML/jackson-databind/issues/170
-                                         // configure(MapperFeature.AUTO_DETECT_CREATORS, false);
                                          .disable(
                                              MapperFeature.AUTO_DETECT_FIELDS,
                                              MapperFeature.AUTO_DETECT_IS_GETTERS,
