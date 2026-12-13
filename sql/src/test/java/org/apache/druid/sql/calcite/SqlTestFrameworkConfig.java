@@ -139,7 +139,7 @@ public class SqlTestFrameworkConfig
     )
     {
       @Override
-      public Class<? extends QueryComponentSupplier> fromString(String name) throws Exception
+      public Class<? extends QueryComponentSupplier> fromString(String name)
       {
         return getQueryComponentSupplierForName(name);
       }
@@ -543,7 +543,7 @@ public class SqlTestFrameworkConfig
       });
 
   @Nonnull
-  private static Class<? extends QueryComponentSupplier> getQueryComponentSupplierForName(String name) throws Exception
+  private static Class<? extends QueryComponentSupplier> getQueryComponentSupplierForName(String name)
   {
     for (String pkg : new String[] {"org.apache.druid.sql.calcite", ""}) {
       Set<Class<? extends QueryComponentSupplier>> availableSuppliers = componentSupplierClassCache.get(pkg);
