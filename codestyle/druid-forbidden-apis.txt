@@ -131,5 +131,3 @@ org.powermock.** @ Use Mockito instead of Powermock for compatibility with newer
 
 org.junit.Assert#assertThat(java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
 org.junit.Assert#assertThat(java.lang.String,java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
-
-org.apache.druid.math.expr.ExprEval#of(java.lang.String) @ Use ExprEval.ofString(String) instead
