@@ -810,7 +810,7 @@ The following supervisor spec demonstrates how to ingest the Kafka header, key, 
         "column": "timestamp",
         "format": "posix"
       },
-      "dimensionsSpec":  "dimensionsSpec": {
+      "dimensionsSpec": {
         "useSchemaDiscovery": true,
         "includeAllDimensions": true
       },
