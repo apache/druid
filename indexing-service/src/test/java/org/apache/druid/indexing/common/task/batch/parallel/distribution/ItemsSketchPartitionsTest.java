@@ -19,7 +19,10 @@
 
 package org.apache.druid.indexing.common.task.batch.parallel.distribution;
 
+import org.apache.datasketches.common.ArrayOfLongsSerDe;
+import org.apache.datasketches.memory.Memory;
 import org.apache.datasketches.quantiles.ItemsSketch;
+import org.apache.druid.java.util.common.StringUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -59,6 +62,38 @@ public class ItemsSketchPartitionsTest
   {
     Assertions.assertArrayEquals(new Integer[]{0, 0, 0}, ItemsSketchPartitions.getBoundaries(sketchOf(1), 2));
     Assertions.assertArrayEquals(new Integer[]{0, 1, 2, 2}, ItemsSketchPartitions.getBoundaries(sketchOf(3), 3));
+  }
+
+  @Test
+  public void testRankRounding()
+  {
+    // 29 / 50 * 100 is 57.99999999999999 in floating point; the sketch rounds the natural rank before flooring it.
+    final Integer[] boundaries = ItemsSketchPartitions.getBoundaries(sketchOf(100), 50);
+    for (int i = 0; i < 50; i++) {
+      Assertions.assertEquals(2 * i, boundaries[i]);
+    }
+    Assertions.assertEquals(99, boundaries[50]);
+  }
+
+  @Test
+  public void testEstimationModeSketchImage()
+  {
+    // Written by datasketches-java 4.2.0 with k = 4 from (i % 7) * 7 for i < 20, shuffled with new Random(9).
+    final ItemsSketch<Long> sketch = ItemsSketch.getInstance(
+        Long.class,
+        Memory.wrap(StringUtils.decodeBase64String(
+            "AgMICAQAAAAUAAAAAAAAAAAAAAAAAAAAKgAAAAAAAAAHAAAAAAAAAA4AAAAAAAAAAAAAAAAAAAAOAAAAAAAAAA4AAAAAAAAA"
+            + "FQAAAAAAAAAjAAAAAAAAACoAAAAAAAAA"
+        )),
+        Comparator.naturalOrder(),
+        new ArrayOfLongsSerDe()
+    );
+    Assertions.assertTrue(sketch.isEstimationMode());
+    Assertions.assertTrue(sketch.getMaxPartitions() < 10);
+    Assertions.assertArrayEquals(
+        new Long[]{0L, 14L, 14L, 14L, 21L, 21L, 35L, 35L, 42L, 42L, 42L},
+        ItemsSketchPartitions.getBoundaries(sketch, 10)
+    );
   }
 
   @Test
