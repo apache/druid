@@ -136,6 +136,38 @@ public class QuantilesSketchKeyCollectorTest
   }
 
   @Test
+  public void test_uniformRandomKeys_downSampled_partitionCountCappedAtSketchLimit()
+  {
+    final List<Pair<RowKey, Integer>> keyWeights = KeyCollectorTestUtils.uniformRandomKeys(numKeys);
+    final RowKey finalMinKey =
+        ClusterByStatisticsCollectorImplTest.computeSortedKeyWeightsFromWeightedKeys(keyWeights, comparator).firstKey();
+
+    KeyCollectorTestUtils.doTest(
+        QuantilesSketchKeyCollectorFactory.create(clusterBy, signature),
+        keyWeights,
+        comparator,
+        (testName, collector) -> {
+          for (int i = 0; i < 10; i++) {
+            collector.downSample();
+          }
+
+          final int maxPartitions = collector.getSketch().getMaxPartitions();
+          Assertions.assertTrue(maxPartitions > 1 && maxPartitions < numKeys, testName);
+
+          // One key per partition is more than the sketch can resolve, so it returns as many as it can.
+          final ClusterByPartitions partitions = collector.generatePartitionsWithTargetWeight(1);
+          Assertions.assertEquals(maxPartitions, partitions.size(), testName);
+          ClusterByStatisticsCollectorImplTest.verifyPartitionsCoverKeySpace(
+              testName,
+              partitions,
+              finalMinKey,
+              comparator
+          );
+        }
+    );
+  }
+
+  @Test
   public void test_uniformRandomKeys_barbellWeighted()
   {
     final List<Pair<RowKey, Integer>> keyWeights =

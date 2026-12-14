@@ -23,10 +23,10 @@ import com.google.common.math.LongMath;
 import com.google.common.primitives.Ints;
 import org.apache.datasketches.quantiles.ItemsSketch;
 import org.apache.datasketches.quantiles.ItemsUnion;
-import org.apache.datasketches.quantilescommon.QuantileSearchCriteria;
 import org.apache.druid.frame.key.ClusterByPartition;
 import org.apache.druid.frame.key.ClusterByPartitions;
 import org.apache.druid.frame.key.RowKey;
+import org.apache.druid.indexing.common.task.batch.parallel.distribution.ItemsSketchPartitions;
 import org.apache.druid.java.util.common.IAE;
 
 import javax.annotation.Nullable;
@@ -150,9 +150,10 @@ public class QuantilesSketchKeyCollector implements KeyCollector<QuantilesSketch
       return ClusterByPartitions.oneUniversalPartition();
     }
 
-    final int numPartitions = Ints.checkedCast(LongMath.divide(sketch.getN(), targetWeight, RoundingMode.CEILING));
+    final int requestedPartitions = Ints.checkedCast(LongMath.divide(sketch.getN(), targetWeight, RoundingMode.CEILING));
 
-    final byte[][] quantiles = (sketch.getPartitionBoundaries(numPartitions, QuantileSearchCriteria.EXCLUSIVE)).boundaries;
+    final byte[][] quantiles = ItemsSketchPartitions.getBoundaries(sketch, requestedPartitions);
+    final int numPartitions = quantiles.length - 1;
     final List<ClusterByPartition> partitions = new ArrayList<>();
 
     for (int i = 0; i < numPartitions; i++) {
