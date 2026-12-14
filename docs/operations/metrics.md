@@ -485,7 +485,7 @@ These metrics are emitted by the Druid Coordinator in every run of the correspon
 |`segment/loadQueue/cancelled`|Number of segment assignments that were canceled before completion.|`dataSource`, `server`|Varies|
 |`segment/size`|Total size of used segments in a data source. Emitted only for data sources to which at least one used segment belongs.|`dataSource`|Varies|
 |`segment/count`|Number of used segments belonging to a data source. Emitted only for data sources to which at least one used segment belongs.|`dataSource`|< max|
-|`segment/overshadowed/count`|Number of used segments overshadowed by served segments, and so eligible to be marked as unused. Coordinator dynamic config has controls for how aggressivly this backlog is reduced as segments are marked unused|`dataSource`|Varies|
+|`segment/overshadowed/count`|Number of used segments overshadowed by served segments, and so eligible to be marked as unused. The Coordinator dynamic config `maxOvershadowedSegmentsToMarkUnusedPerRun` controls how quickly this backlog is reduced as segments are marked unused.|`dataSource`|Varies|
 |`segment/unneededEternityTombstone/count`|Number of non-overshadowed eternity tombstones marked as unused.| |Varies|
 |`segment/unavailable/count`|Number of unique segments left to load until all used segments are available for queries.|`dataSource`|0|
 |`segment/underReplicated/count`|Number of segments, including replicas, left to load until all used segments are available for queries.|`tier`, `dataSource`|0|

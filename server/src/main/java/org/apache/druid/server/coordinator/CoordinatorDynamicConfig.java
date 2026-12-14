@@ -64,12 +64,6 @@ public class CoordinatorDynamicConfig
    */
   private final int maxOvershadowedSegmentsToMarkUnusedPerRun;
 
-  /**
-   * Maximum number of segments in a single request made by {@link MarkOvershadowedSegmentsAsUnused}
-   * to mark segments as unused.
-   */
-  private final int markOvershadowedSegmentsUnusedBatchSize;
-
   private final int maxSegmentsToMove;
   private final int replicantLifetime;
   private final int replicationThrottleLimit;
@@ -160,8 +154,7 @@ public class CoordinatorDynamicConfig
       @JsonProperty("cloneServers") @Nullable Map<String, String> cloneServers,
       @JsonProperty("cloneSyncCriteria") @Nullable CloneSyncCriteria cloneSyncCriteria,
       @JsonProperty("historicalTierAliases") @Nullable Map<String, Set<String>> historicalTierAliases,
-      @JsonProperty("maxOvershadowedSegmentsToMarkUnusedPerRun") @Nullable Integer maxOvershadowedSegmentsToMarkUnusedPerRun,
-      @JsonProperty("markOvershadowedSegmentsUnusedBatchSize") @Nullable Integer markOvershadowedSegmentsUnusedBatchSize
+      @JsonProperty("maxOvershadowedSegmentsToMarkUnusedPerRun") @Nullable Integer maxOvershadowedSegmentsToMarkUnusedPerRun
   )
   {
     this.markSegmentAsUnusedDelayMillis =
@@ -175,16 +168,6 @@ public class CoordinatorDynamicConfig
     this.maxOvershadowedSegmentsToMarkUnusedPerRun = Builder.valueOrDefault(
         maxOvershadowedSegmentsToMarkUnusedPerRun,
         Defaults.MAX_OVERSHADOWED_SEGMENTS_TO_MARK_UNUSED_PER_RUN
-    );
-    if (null != markOvershadowedSegmentsUnusedBatchSize && markOvershadowedSegmentsUnusedBatchSize <= 0) {
-      throw InvalidInput.exception(
-          "markOvershadowedSegmentsUnusedBatchSize [%d] is invalid. It must be > 0.",
-          markOvershadowedSegmentsUnusedBatchSize
-      );
-    }
-    this.markOvershadowedSegmentsUnusedBatchSize = Builder.valueOrDefault(
-        markOvershadowedSegmentsUnusedBatchSize,
-        Defaults.MARK_OVERSHADOWED_SEGMENTS_UNUSED_BATCH_SIZE
     );
     this.maxSegmentsToMove = maxSegmentsToMove;
     this.smartSegmentLoading = Builder.valueOrDefault(smartSegmentLoading, Defaults.SMART_SEGMENT_LOADING);
@@ -320,12 +303,6 @@ public class CoordinatorDynamicConfig
   public int getMaxOvershadowedSegmentsToMarkUnusedPerRun()
   {
     return maxOvershadowedSegmentsToMarkUnusedPerRun;
-  }
-
-  @JsonProperty
-  public int getMarkOvershadowedSegmentsUnusedBatchSize()
-  {
-    return markOvershadowedSegmentsUnusedBatchSize;
   }
 
   @JsonProperty
@@ -492,7 +469,6 @@ public class CoordinatorDynamicConfig
            "leadingTimeMillisBeforeCanMarkAsUnusedOvershadowedSegments="
            + markSegmentAsUnusedDelayMillis +
            ", maxOvershadowedSegmentsToMarkUnusedPerRun=" + maxOvershadowedSegmentsToMarkUnusedPerRun +
-           ", markOvershadowedSegmentsUnusedBatchSize=" + markOvershadowedSegmentsUnusedBatchSize +
            ", maxSegmentsToMove=" + maxSegmentsToMove +
            ", replicantLifetime=" + replicantLifetime +
            ", replicationThrottleLimit=" + replicationThrottleLimit +
@@ -526,7 +502,6 @@ public class CoordinatorDynamicConfig
 
     return markSegmentAsUnusedDelayMillis == that.markSegmentAsUnusedDelayMillis
            && maxOvershadowedSegmentsToMarkUnusedPerRun == that.maxOvershadowedSegmentsToMarkUnusedPerRun
-           && markOvershadowedSegmentsUnusedBatchSize == that.markOvershadowedSegmentsUnusedBatchSize
            && maxSegmentsToMove == that.maxSegmentsToMove
            && balancerComputeThreads == that.balancerComputeThreads
            && replicantLifetime == that.replicantLifetime
@@ -558,7 +533,6 @@ public class CoordinatorDynamicConfig
     return Objects.hash(
         markSegmentAsUnusedDelayMillis,
         maxOvershadowedSegmentsToMarkUnusedPerRun,
-        markOvershadowedSegmentsUnusedBatchSize,
         maxSegmentsToMove,
         replicantLifetime,
         replicationThrottleLimit,
@@ -602,7 +576,6 @@ public class CoordinatorDynamicConfig
   {
     static final long LEADING_MILLIS_BEFORE_MARK_UNUSED = TimeUnit.MINUTES.toMillis(15);
     static final int MAX_OVERSHADOWED_SEGMENTS_TO_MARK_UNUSED_PER_RUN = 50_000;
-    static final int MARK_OVERSHADOWED_SEGMENTS_UNUSED_BATCH_SIZE = 5_000;
     static final int MAX_SEGMENTS_TO_MOVE = 100;
     static final int REPLICANT_LIFETIME = 15;
     static final int REPLICATION_THROTTLE_LIMIT = 500;
@@ -639,7 +612,6 @@ public class CoordinatorDynamicConfig
     private CloneSyncCriteria cloneSyncCriteria;
     private Map<String, Set<String>> historicalTierAliases;
     private Integer maxOvershadowedSegmentsToMarkUnusedPerRun;
-    private Integer markOvershadowedSegmentsUnusedBatchSize;
 
     public Builder()
     {
@@ -667,8 +639,7 @@ public class CoordinatorDynamicConfig
         @JsonProperty("cloneServers") @Nullable Map<String, String> cloneServers,
         @JsonProperty("cloneSyncCriteria") @Nullable CloneSyncCriteria cloneSyncCriteria,
         @JsonProperty("historicalTierAliases") @Nullable Map<String, Set<String>> historicalTierAliases,
-        @JsonProperty("maxOvershadowedSegmentsToMarkUnusedPerRun") @Nullable Integer maxOvershadowedSegmentsToMarkUnusedPerRun,
-        @JsonProperty("markOvershadowedSegmentsUnusedBatchSize") @Nullable Integer markOvershadowedSegmentsUnusedBatchSize
+        @JsonProperty("maxOvershadowedSegmentsToMarkUnusedPerRun") @Nullable Integer maxOvershadowedSegmentsToMarkUnusedPerRun
     )
     {
       this.markSegmentAsUnusedDelayMillis = markSegmentAsUnusedDelayMillis;
@@ -692,7 +663,6 @@ public class CoordinatorDynamicConfig
       this.cloneSyncCriteria = cloneSyncCriteria;
       this.historicalTierAliases = historicalTierAliases;
       this.maxOvershadowedSegmentsToMarkUnusedPerRun = maxOvershadowedSegmentsToMarkUnusedPerRun;
-      this.markOvershadowedSegmentsUnusedBatchSize = markOvershadowedSegmentsUnusedBatchSize;
     }
 
     public Builder withMarkSegmentAsUnusedDelayMillis(long leadingTimeMillis)
@@ -704,12 +674,6 @@ public class CoordinatorDynamicConfig
     public Builder withMaxOvershadowedSegmentsToMarkUnusedPerRun(int maxOvershadowedSegmentsToMarkUnusedPerRun)
     {
       this.maxOvershadowedSegmentsToMarkUnusedPerRun = maxOvershadowedSegmentsToMarkUnusedPerRun;
-      return this;
-    }
-
-    public Builder withMarkOvershadowedSegmentsUnusedBatchSize(int markOvershadowedSegmentsUnusedBatchSize)
-    {
-      this.markOvershadowedSegmentsUnusedBatchSize = markOvershadowedSegmentsUnusedBatchSize;
       return this;
     }
 
@@ -848,10 +812,6 @@ public class CoordinatorDynamicConfig
           valueOrDefault(
               maxOvershadowedSegmentsToMarkUnusedPerRun,
               Defaults.MAX_OVERSHADOWED_SEGMENTS_TO_MARK_UNUSED_PER_RUN
-          ),
-          valueOrDefault(
-              markOvershadowedSegmentsUnusedBatchSize,
-              Defaults.MARK_OVERSHADOWED_SEGMENTS_UNUSED_BATCH_SIZE
           )
       );
     }
@@ -890,10 +850,6 @@ public class CoordinatorDynamicConfig
           valueOrDefault(
               maxOvershadowedSegmentsToMarkUnusedPerRun,
               defaults.getMaxOvershadowedSegmentsToMarkUnusedPerRun()
-          ),
-          valueOrDefault(
-              markOvershadowedSegmentsUnusedBatchSize,
-              defaults.getMarkOvershadowedSegmentsUnusedBatchSize()
           )
       );
     }

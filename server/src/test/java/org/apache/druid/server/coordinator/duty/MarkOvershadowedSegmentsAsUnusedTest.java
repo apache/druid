@@ -209,7 +209,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
           batchSizes.add(segmentIds.size());
           return segmentIds.size();
         }
-    ).run(buildParams(historical, BATCH_SIZE, MAX_PER_RUN));
+    ).run(buildParams(historical, MAX_PER_RUN));
 
     Assertions.assertEquals(List.of(BATCH_SIZE, BATCH_SIZE, BATCH_SIZE, BATCH_SIZE), batchSizes);
 
@@ -226,12 +226,13 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     addOvershadowedSegments(DS1, MAX_PER_RUN + 1, historical);
 
     final List<Integer> batchSizes = new ArrayList<>();
-    newDuty(
+    new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> {
           batchSizes.add(segmentIds.size());
           return segmentIds.size();
-        }
-    ).run(buildParams(historical, MAX_PER_RUN * 2, MAX_PER_RUN));
+        },
+        MAX_PER_RUN * 2
+    ).run(buildParams(historical, MAX_PER_RUN));
 
     Assertions.assertEquals(List.of(MAX_PER_RUN), batchSizes);
   }
@@ -247,14 +248,14 @@ public class MarkOvershadowedSegmentsAsUnusedTest
         (ds, segmentIds) -> segmentsMetadataManager.markSegmentsAsUnused(segmentIds)
     );
 
-    final DruidCoordinatorRuntimeParams firstRun = duty.run(buildParams(historical, BATCH_SIZE, MAX_PER_RUN));
+    final DruidCoordinatorRuntimeParams firstRun = duty.run(buildParams(historical, MAX_PER_RUN));
     Assertions.assertEquals(2 * numOvershadowed - MAX_PER_RUN, countUsedSegments());
     Assertions.assertEquals(
         numOvershadowed,
         firstRun.getCoordinatorStats().get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1))
     );
 
-    final DruidCoordinatorRuntimeParams secondRun = duty.run(buildParams(historical, BATCH_SIZE, MAX_PER_RUN));
+    final DruidCoordinatorRuntimeParams secondRun = duty.run(buildParams(historical, MAX_PER_RUN));
     Assertions.assertEquals(numOvershadowed, countUsedSegments());
 
     Assertions.assertEquals(
@@ -275,7 +276,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
           batchSizes.add(segmentIds.size());
           return 0;
         }
-    ).run(buildParams(historical, BATCH_SIZE, MAX_PER_RUN));
+    ).run(buildParams(historical, MAX_PER_RUN));
 
     Assertions.assertEquals(List.of(BATCH_SIZE), batchSizes);
 
@@ -299,7 +300,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
           batchSizes.add(segmentIds.size());
           return segmentsMetadataManager.markSegmentsAsUnused(segmentIds);
         }
-    ).run(buildParams(historical, BATCH_SIZE, MAX_PER_RUN));
+    ).run(buildParams(historical, MAX_PER_RUN));
 
     Assertions.assertTrue(batchSizes.stream().allMatch(size -> size <= BATCH_SIZE));
     Assertions.assertEquals(MAX_PER_RUN, batchSizes.stream().mapToInt(Integer::intValue).sum());
@@ -323,7 +324,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
           requestedDatasources.add(ds);
           return 0;
         }
-    ).run(buildParams(historical, BATCH_SIZE, MAX_PER_RUN));
+    ).run(buildParams(historical, MAX_PER_RUN));
 
     Assertions.assertEquals(1, requestedDatasources.size());
 
@@ -334,7 +335,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
 
   private MarkOvershadowedSegmentsAsUnused newDuty(MetadataAction.DeleteSegments deleteHandler)
   {
-    return new MarkOvershadowedSegmentsAsUnused(deleteHandler);
+    return new MarkOvershadowedSegmentsAsUnused(deleteHandler, BATCH_SIZE);
   }
 
   private static DruidServer newHistorical()
@@ -360,7 +361,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     }
   }
 
-  private DruidCoordinatorRuntimeParams buildParams(DruidServer historical, int batchSize, int maxPerRun)
+  private DruidCoordinatorRuntimeParams buildParams(DruidServer historical, int maxPerRun)
   {
     return DruidCoordinatorRuntimeParams
         .builder()
@@ -373,7 +374,6 @@ public class MarkOvershadowedSegmentsAsUnusedTest
         .withDynamicConfigs(
             CoordinatorDynamicConfig.builder()
                                     .withMarkSegmentAsUnusedDelayMillis(0)
-                                    .withMarkOvershadowedSegmentsUnusedBatchSize(batchSize)
                                     .withMaxOvershadowedSegmentsToMarkUnusedPerRun(maxPerRun)
                                     .build()
         )
