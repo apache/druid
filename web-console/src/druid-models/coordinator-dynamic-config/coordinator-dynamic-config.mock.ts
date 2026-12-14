@@ -20,6 +20,8 @@ import type { CoordinatorDynamicConfig } from './coordinator-dynamic-config';
 
 export const DEFAULT_COORDINATOR_DYNAMIC_CONFIG: CoordinatorDynamicConfig = {
   millisToWaitBeforeDeleting: 900000,
+  maxOvershadowedSegmentsToMarkUnusedPerRun: 50000,
+  markOvershadowedSegmentsUnusedBatchSize: 5000,
   maxSegmentsToMove: 100,
   replicantLifetime: 15,
   replicationThrottleLimit: 500,

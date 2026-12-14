@@ -19,10 +19,12 @@
 
 package org.apache.druid.server.coordinator.duty;
 
+import com.google.common.collect.Lists;
 import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.server.coordinator.CoordinatorDynamicConfig;
 import org.apache.druid.server.coordinator.DruidCluster;
 import org.apache.druid.server.coordinator.DruidCoordinatorRuntimeParams;
 import org.apache.druid.server.coordinator.ServerHolder;
@@ -37,6 +39,7 @@ import org.joda.time.Duration;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -50,7 +53,12 @@ import java.util.stream.Collectors;
  * <p>
  * This duty runs only if the Coordinator has been running long enough to have a
  * refreshed metadata view. This duration is controlled by the dynamic config
- * {@link org.apache.druid.server.coordinator.CoordinatorDynamicConfig#markSegmentAsUnusedDelayMillis}.
+ * {@link CoordinatorDynamicConfig#markSegmentAsUnusedDelayMillis}.
+ * <p>
+ * Each run submits at most {@link CoordinatorDynamicConfig#getMaxOvershadowedSegmentsToMarkUnusedPerRun()}
+ * segments to be marked as unused, in requests of at most
+ * {@link CoordinatorDynamicConfig#getMarkOvershadowedSegmentsUnusedBatchSize()} segments each. Remaining segments
+ * are marked in later runs. If a request marks no segments, the duty stops marking for the rest of that run.
  */
 public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
 {
@@ -126,24 +134,70 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
       }
     }
 
-    final CoordinatorRunStats stats = params.getCoordinatorStats();
-    datasourceToUnusedSegments.forEach(
-        (datasource, unusedSegments) -> {
-          RowKey datasourceKey = RowKey.of(Dimension.DATASOURCE, datasource);
-          stats.add(Stats.Segments.OVERSHADOWED, datasourceKey, unusedSegments.size());
-
-          final Stopwatch updateTime = Stopwatch.createStarted();
-          int updatedCount = deleteHandler.markSegmentsAsUnused(datasource, unusedSegments);
-          log.info(
-              "Marked [%d] segments of datasource[%s] as unused in [%,d]ms.",
-              updatedCount, datasource, updateTime.millisElapsed()
-          );
-        }
-    );
+    markSegmentsAsUnused(datasourceToUnusedSegments, params);
 
     return params.buildFromExisting()
                  .withOvershadowedButServedSegments(overshadowedButServed)
                  .build();
+  }
+
+  /**
+   * Submits the given segments to be marked as unused, honoring the per-run and per-request limits
+   * from the {@link CoordinatorDynamicConfig}.
+   */
+  private void markSegmentsAsUnused(
+      Map<String, Set<SegmentId>> datasourceToUnusedSegments,
+      DruidCoordinatorRuntimeParams params
+  )
+  {
+    final CoordinatorDynamicConfig dynamicConfig = params.getCoordinatorDynamicConfig();
+    final int maxSegmentsPerRun = dynamicConfig.getMaxOvershadowedSegmentsToMarkUnusedPerRun();
+    final int batchSize = Math.min(dynamicConfig.getMarkOvershadowedSegmentsUnusedBatchSize(), maxSegmentsPerRun);
+
+    final CoordinatorRunStats stats = params.getCoordinatorStats();
+    int numOvershadowed = 0;
+    int numSubmitted = 0;
+    boolean stopMarking = false;
+    for (Map.Entry<String, Set<SegmentId>> entry : datasourceToUnusedSegments.entrySet()) {
+      final String datasource = entry.getKey();
+      final Set<SegmentId> unusedSegments = entry.getValue();
+      stats.add(Stats.Segments.OVERSHADOWED, RowKey.of(Dimension.DATASOURCE, datasource), unusedSegments.size());
+      numOvershadowed += unusedSegments.size();
+
+      if (stopMarking || numSubmitted >= maxSegmentsPerRun) {
+        continue;
+      }
+
+      final List<SegmentId> segmentsToMark = unusedSegments
+          .stream()
+          .limit(maxSegmentsPerRun - numSubmitted)
+          .collect(Collectors.toList());
+      for (List<SegmentId> batch : Lists.partition(segmentsToMark, batchSize)) {
+        final Stopwatch updateTime = Stopwatch.createStarted();
+        final int updatedCount = deleteHandler.markSegmentsAsUnused(datasource, new HashSet<>(batch));
+        log.info(
+            "Marked [%d] of [%d] segments of datasource[%s] as unused in [%,d]ms.",
+            updatedCount, batch.size(), datasource, updateTime.millisElapsed()
+        );
+
+        if (updatedCount == 0) {
+          log.warn(
+              "No segments of datasource[%s] were marked as unused. Not marking any more segments in this run.",
+              datasource
+          );
+          stopMarking = true;
+          break;
+        }
+        numSubmitted += batch.size();
+      }
+    }
+
+    if (numSubmitted < numOvershadowed) {
+      log.info(
+          "Deferred marking [%d] overshadowed segments as unused to a later run.",
+          numOvershadowed - numSubmitted
+      );
+    }
   }
 
   private static boolean isServed(DataSegment segment, SegmentTimeline timeline)

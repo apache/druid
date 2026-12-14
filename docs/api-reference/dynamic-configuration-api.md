@@ -91,6 +91,8 @@ Host: http://ROUTER_IP:ROUTER_PORT
 ```json
 {
     "millisToWaitBeforeDeleting": 900000,
+    "maxOvershadowedSegmentsToMarkUnusedPerRun": 50000,
+    "markOvershadowedSegmentsUnusedBatchSize": 5000,
     "maxSegmentsToMove": 100,
     "replicantLifetime": 15,
     "replicationThrottleLimit": 500,

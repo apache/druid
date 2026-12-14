@@ -282,6 +282,8 @@ public class CoordinatorDynamicConfigTest
         ImmutableSet.of("host1"),
         null,
         null,
+        null,
+        null,
         null
     );
     Assertions.assertTrue(config.getSpecificDataSourcesToKillUnusedSegmentsIn().isEmpty());
@@ -308,6 +310,8 @@ public class CoordinatorDynamicConfigTest
         false,
         null,
         ImmutableSet.of("host1"),
+        null,
+        null,
         null,
         null,
         null
@@ -648,6 +652,53 @@ public class CoordinatorDynamicConfigTest
   private static int getDefaultNumBalancerThreads()
   {
     return Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() / 2);
+  }
+
+  @Test
+  public void testMarkOvershadowedSegmentsUnusedLimits() throws Exception
+  {
+    final CoordinatorDynamicConfig defaultConfig = CoordinatorDynamicConfig.builder().build();
+    Assertions.assertEquals(50_000, defaultConfig.getMaxOvershadowedSegmentsToMarkUnusedPerRun());
+    Assertions.assertEquals(5_000, defaultConfig.getMarkOvershadowedSegmentsUnusedBatchSize());
+
+    final String jsonStr = "{\n"
+                           + "  \"maxOvershadowedSegmentsToMarkUnusedPerRun\": 100,\n"
+                           + "  \"markOvershadowedSegmentsUnusedBatchSize\": 10\n"
+                           + "}\n";
+    final CoordinatorDynamicConfig config = mapper.readValue(
+        mapper.writeValueAsString(mapper.readValue(jsonStr, CoordinatorDynamicConfig.class)),
+        CoordinatorDynamicConfig.class
+    );
+    Assertions.assertEquals(100, config.getMaxOvershadowedSegmentsToMarkUnusedPerRun());
+    Assertions.assertEquals(10, config.getMarkOvershadowedSegmentsUnusedBatchSize());
+
+    // build(defaults) retains values that are not overridden
+    final CoordinatorDynamicConfig updated = CoordinatorDynamicConfig
+        .builder()
+        .withMarkOvershadowedSegmentsUnusedBatchSize(20)
+        .build(config);
+    Assertions.assertEquals(100, updated.getMaxOvershadowedSegmentsToMarkUnusedPerRun());
+    Assertions.assertEquals(20, updated.getMarkOvershadowedSegmentsUnusedBatchSize());
+  }
+
+  @Test
+  public void testMarkOvershadowedSegmentsUnusedLimitsMustBePositive()
+  {
+    final DruidException perRunException = Assertions.assertThrows(
+        DruidException.class,
+        () -> CoordinatorDynamicConfig.builder().withMaxOvershadowedSegmentsToMarkUnusedPerRun(0).build()
+    );
+    Assertions.assertTrue(
+        perRunException.getMessage().contains("maxOvershadowedSegmentsToMarkUnusedPerRun [0] is invalid")
+    );
+
+    final DruidException batchSizeException = Assertions.assertThrows(
+        DruidException.class,
+        () -> CoordinatorDynamicConfig.builder().withMarkOvershadowedSegmentsUnusedBatchSize(-1).build()
+    );
+    Assertions.assertTrue(
+        batchSizeException.getMessage().contains("markOvershadowedSegmentsUnusedBatchSize [-1] is invalid")
+    );
   }
 
   @Test
