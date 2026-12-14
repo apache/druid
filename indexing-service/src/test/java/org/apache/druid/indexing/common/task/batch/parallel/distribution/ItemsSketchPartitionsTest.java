@@ -43,46 +43,22 @@ public class ItemsSketchPartitionsTest
   }
 
   @Test
-  public void testAtLimit()
+  public void testBeyondSketchLimit()
   {
     final ItemsSketch<Integer> sketch = sketchOf(10_000);
-    final int max = sketch.getMaxPartitions();
+    final int numPartitions = 10 * sketch.getMaxPartitions();
 
-    final Integer[] boundaries = ItemsSketchPartitions.getBoundaries(sketch, max);
-    Assertions.assertEquals(max + 1, boundaries.length);
+    final Integer[] boundaries = ItemsSketchPartitions.getBoundaries(sketch, numPartitions);
+    Assertions.assertEquals(numPartitions + 1, boundaries.length);
     Assertions.assertEquals(0, boundaries[0]);
-    Assertions.assertEquals(9_999, boundaries[max]);
+    Assertions.assertEquals(9_999, boundaries[numPartitions]);
   }
 
   @Test
-  public void testBeyondLimit()
+  public void testFewerItemsThanPartitions()
   {
-    final ItemsSketch<Integer> sketch = sketchOf(10_000);
-    final int max = sketch.getMaxPartitions();
-
-    final Integer[] boundaries = ItemsSketchPartitions.getBoundaries(sketch, 10 * max);
-    Assertions.assertEquals(max + 1, boundaries.length);
-    Assertions.assertEquals(0, boundaries[0]);
-    Assertions.assertEquals(9_999, boundaries[max]);
-  }
-
-  @Test
-  public void testOneItem()
-  {
-    final ItemsSketch<Integer> sketch = sketchOf(1);
-    Assertions.assertEquals(0, sketch.getMaxPartitions());
-
-    Assertions.assertArrayEquals(new Integer[]{0, 0}, ItemsSketchPartitions.getBoundaries(sketch, 1));
-    Assertions.assertArrayEquals(new Integer[]{0, 0}, ItemsSketchPartitions.getBoundaries(sketch, 5));
-  }
-
-  @Test
-  public void testTwoItemsBeyondLimit()
-  {
-    final ItemsSketch<Integer> sketch = sketchOf(2);
-    Assertions.assertEquals(1, sketch.getMaxPartitions());
-
-    Assertions.assertArrayEquals(new Integer[]{0, 1}, ItemsSketchPartitions.getBoundaries(sketch, 2));
+    Assertions.assertArrayEquals(new Integer[]{0, 0, 0}, ItemsSketchPartitions.getBoundaries(sketchOf(1), 2));
+    Assertions.assertArrayEquals(new Integer[]{0, 1, 2, 2}, ItemsSketchPartitions.getBoundaries(sketchOf(3), 3));
   }
 
   @Test

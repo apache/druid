@@ -23,8 +23,6 @@ import com.google.common.base.Preconditions;
 import org.apache.datasketches.quantiles.ItemsSketch;
 import org.apache.datasketches.quantilescommon.QuantileSearchCriteria;
 
-import java.lang.reflect.Array;
-
 /**
  * Partition boundaries of a {@link ItemsSketch} for any number of partitions.
  */
@@ -35,22 +33,22 @@ public class ItemsSketchPartitions
   }
 
   /**
-   * Returns the boundaries of at most {@code numPartitions} partitions of about equal size, starting with the min item
-   * and ending with the max item. The count is capped at {@link ItemsSketch#getMaxPartitions()}, the most the sketch
-   * can resolve, so the result can hold fewer than {@code numPartitions + 1} boundaries.
+   * Returns the boundaries of {@code numPartitions} partitions of about equal size, starting with the min item and
+   * ending with the max item. Unlike {@link ItemsSketch#getPartitionBoundariesFromNumParts}, this does not refuse
+   * counts beyond {@link ItemsSketch#getMaxPartitions()}, and matches datasketches-java 4.2.0.
    */
   public static <T> T[] getBoundaries(final ItemsSketch<T> sketch, final int numPartitions)
   {
     Preconditions.checkArgument(numPartitions > 0, "numPartitions must be positive but is %s", numPartitions);
-    final int supported = Math.min(numPartitions, sketch.getMaxPartitions());
-    if (supported < 1) {
-      // Too few items for the library to partition: one partition from min to max.
-      @SuppressWarnings("unchecked")
-      final T[] minAndMax = (T[]) Array.newInstance(sketch.getClassOfT(), 2);
-      minAndMax[0] = sketch.getMinItem();
-      minAndMax[1] = sketch.getMaxItem();
-      return minAndMax;
+    final double[] ranks = new double[numPartitions + 1];
+    final double delta = 1.0 / numPartitions;
+    for (int i = 1; i < numPartitions; i++) {
+      ranks[i] = i * delta;
     }
-    return sketch.getPartitionBoundariesFromNumParts(supported, QuantileSearchCriteria.EXCLUSIVE).getBoundaries();
+    ranks[numPartitions] = 1.0;
+    final T[] boundaries = sketch.getQuantiles(ranks, QuantileSearchCriteria.EXCLUSIVE);
+    boundaries[0] = sketch.getMinItem();
+    boundaries[numPartitions] = sketch.getMaxItem();
+    return boundaries;
   }
 }

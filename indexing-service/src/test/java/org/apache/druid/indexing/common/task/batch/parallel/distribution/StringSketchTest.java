@@ -338,22 +338,18 @@ public class StringSketchTest
     {
       String partitionBoundariesString = toString(partitionBoundaries);
 
-      // The sketch caps the partition count at the most it can resolve.
-      final int maxPartitions = SKETCH.getDelegate().getMaxPartitions();
-      Assertions.assertEquals(1660, maxPartitions);
       Assertions.assertEquals(
-          maxPartitions + 1,
+          StringSketch.SKETCH_K + 1,
           partitionBoundaries.size(),
           partitionBoundariesString
       );
       assertFirstAndLastPartitionsCorrect(partitionBoundaries);
 
-      final double expectedSize = (double) NUM_STRING / maxPartitions;
       int previous = 0;
       for (int i = 1; i < partitionBoundaries.size() - 1; i++) {
         int current = Integer.parseInt(partitionBoundaries.get(i).get(0));
         Assertions.assertEquals(
-            expectedSize,
+            1,
             current - previous,
             FACTOR,
             getErrMsgPrefix(1, i) + partitionBoundariesString

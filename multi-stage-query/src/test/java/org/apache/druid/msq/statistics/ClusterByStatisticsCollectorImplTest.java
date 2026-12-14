@@ -296,8 +296,7 @@ public class ClusterByStatisticsCollectorImplTest extends InitializedNullHandlin
             );
           }
 
-          // Under MAX_BYTES, the sketches are downsampled too far to produce even partitions for larger counts.
-          for (int maxPartitionCount : new int[]{1, 2, 3, 10, 40}) {
+          for (int maxPartitionCount : new int[]{1, 2, 3, 10, 50}) {
             if (maxPartitionCount < numBuckets) {
               final IllegalStateException e = Assertions.assertThrows(
                   IllegalStateException.class,

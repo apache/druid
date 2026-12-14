@@ -150,10 +150,9 @@ public class QuantilesSketchKeyCollector implements KeyCollector<QuantilesSketch
       return ClusterByPartitions.oneUniversalPartition();
     }
 
-    final int requestedPartitions = Ints.checkedCast(LongMath.divide(sketch.getN(), targetWeight, RoundingMode.CEILING));
+    final int numPartitions = Ints.checkedCast(LongMath.divide(sketch.getN(), targetWeight, RoundingMode.CEILING));
 
-    final byte[][] quantiles = ItemsSketchPartitions.getBoundaries(sketch, requestedPartitions);
-    final int numPartitions = quantiles.length - 1;
+    final byte[][] quantiles = ItemsSketchPartitions.getBoundaries(sketch, numPartitions);
     final List<ClusterByPartition> partitions = new ArrayList<>();
 
     for (int i = 0; i < numPartitions; i++) {

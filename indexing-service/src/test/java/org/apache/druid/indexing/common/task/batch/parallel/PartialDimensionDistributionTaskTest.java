@@ -356,8 +356,7 @@ public class PartialDimensionDistributionTaskTest
       StringDistribution distribution = Iterables.getOnlyElement(intervalToDistribution.values());
       Assertions.assertNotNull(distribution);
       PartitionBoundaries partitions = distribution.getEvenPartitionsByMaxSize(1);
-      // The sketch holds minBloomFilterBits + 2 values (2 = min + max) and splits them into at most half as many partitions.
-      Assertions.assertEquals((minBloomFilterBits + 2) / 2 + 1, partitions.size());
+      Assertions.assertEquals(minBloomFilterBits + 2, partitions.size()); // 2 = min + max
 
       StringTuple minDimensionValue = StringTuple.create(dimensionValues.get(0));
       Assertions.assertEquals(minDimensionValue, ((StringSketch) distribution).getMin());

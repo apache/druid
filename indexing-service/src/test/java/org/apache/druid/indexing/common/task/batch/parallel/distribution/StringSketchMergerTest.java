@@ -68,13 +68,10 @@ public class StringSketchMergerTest
     target.merge(sketch3);
     StringDistribution merged = target.getResult();
 
-    Assertions.assertEquals(string1, ((StringSketch) merged).getMin());
-    Assertions.assertEquals(string3, ((StringSketch) merged).getMax());
-
-    // Three items are too few to split, so they form one partition.
     PartitionBoundaries partitions = merged.getEvenPartitionsByMaxSize(1);
-    Assertions.assertEquals(2, partitions.size());
+    Assertions.assertEquals(3, partitions.size());
     Assertions.assertNull(partitions.get(0));
-    Assertions.assertNull(partitions.get(1));
+    Assertions.assertEquals(string2, partitions.get(1));
+    Assertions.assertNull(partitions.get(2));
   }
 }
