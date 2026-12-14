@@ -56,6 +56,7 @@ public class UpdateQueryableSegmentIds implements CoordinatorDuty
   {
     // Skip this duty if the MarkOvershadowedSegmentsAsUnused duty has not run yet.
     if (params.getOvershadowedButServedSegments() == null || params.getOvershadowedButServedSegments().isEmpty()) {
+      segmentIdsOvershadowingServedSegmentsHandler.accept(Set.of());
       return params;
     }
 
