@@ -196,7 +196,14 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
 
   private boolean needsMaterialization()
   {
-    return interval != null || filter != null || limit.isPresent() || ordering != null || virtualColumns != null;
+    // A CursorFactoryRowsAndColumns writes all its rows and columns into frames on its own when they're read, without
+    // the limit on materialized bytes, so the rows are materialized here even when only columns are picked.
+    return interval != null
+           || filter != null
+           || limit.isPresent()
+           || ordering != null
+           || virtualColumns != null
+           || base instanceof CursorFactoryRowsAndColumns;
   }
 
   @Nullable

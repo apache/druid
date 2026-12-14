@@ -112,6 +112,26 @@ public class LazilyDecoratedRowsAndColumnsTest
   }
 
   /**
+   * Rows from a cursor factory are limited even when the scan only picks columns.
+   * Their {@link CursorFactoryRowsAndColumns} would otherwise write all the rows into frames without a limit.
+   */
+  @Test
+  public void testRowsFromACursorFactoryWithOnlyPickedColumnsAreLimited()
+  {
+    final MapOfColumnsRowsAndColumns rows = MapOfColumnsRowsAndColumns.fromRowObjects(rows(1_000), SIGNATURE);
+    try (final ColumnBasedFrameRowsAndColumns frame = ColumnBasedFrameRowsAndColumnsTest.buildFrame(rows)) {
+      final DefaultRowsAndColumnsDecorator decorator =
+          new DefaultRowsAndColumnsDecorator(new CursorFactoryRowsAndColumns(frame.as(CursorFactory.class)));
+      decorator.setMaxMaterializedBytes(10_000L);
+      final RowsAndColumns picked = decorator.restrictColumns(List.of("value"));
+
+      final ResourceLimitExceededException exception =
+          Assertions.assertThrows(ResourceLimitExceededException.class, () -> picked.findColumn("value"));
+      Assertions.assertTrue(exception.getMessage().contains("10,000"), exception.getMessage());
+    }
+  }
+
+  /**
    * When decorations add up, a later limit on the materialized bytes doesn't raise an earlier one.
    */
   @Test
