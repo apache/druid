@@ -26,6 +26,8 @@ import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ValueType;
+import org.apache.druid.segment.vector.VectorColumnSelectorFactory;
+import org.apache.druid.segment.vector.VectorValueSelector;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -213,5 +215,35 @@ public class Bitmap32ExactCountBuildAggregatorFactoryTest
         new Bitmap32ExactCountMergeAggregatorFactory("original", "original"),
         original.substituteCombiningFactory(original.withName("stored"))
     );
+  }
+
+  /**
+   * At ingestion, a raw input field has no column capabilities, so the type check is skipped.
+   */
+  @Test
+  public void testFactorizeVectorWithMissingColumn()
+  {
+    final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
+    EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(null);
+    EasyMock.expect(selectorFactory.makeValueSelector(FIELD_NAME))
+            .andReturn(EasyMock.createMock(VectorValueSelector.class));
+    EasyMock.replay(selectorFactory);
+
+    Assertions.assertInstanceOf(Bitmap32ExactCountBuildVectorAggregator.class, factory.factorizeVector(selectorFactory));
+    EasyMock.verify(selectorFactory);
+  }
+
+  @Test
+  public void testFactorizeVectorWithNonNumericColumnThrowsIAE()
+  {
+    for (final ValueType type : new ValueType[]{ValueType.STRING, ValueType.COMPLEX}) {
+      final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
+      final ColumnCapabilities capabilities = EasyMock.createMock(ColumnCapabilities.class);
+      EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(capabilities).anyTimes();
+      EasyMock.expect(capabilities.getType()).andReturn(type).anyTimes();
+      EasyMock.replay(selectorFactory, capabilities);
+
+      Assertions.assertThrows(IAE.class, () -> factory.factorizeVector(selectorFactory));
+    }
   }
 }
