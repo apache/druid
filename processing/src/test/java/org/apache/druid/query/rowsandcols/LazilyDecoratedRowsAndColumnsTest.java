@@ -198,6 +198,47 @@ public class LazilyDecoratedRowsAndColumnsTest
     Assertions.assertEquals(0, empty.toFrameRowsAndColumns().numRows());
   }
 
+  @Test
+  public void testVirtualColumnOverMaterializedFrames()
+  {
+    final RowsAndColumns rows = MapOfColumnsRowsAndColumns.fromRowObjects(rows(1_000), SIGNATURE);
+    final LazilyDecoratedRowsAndColumns batch = decorate(rows, null, VirtualColumns.EMPTY);
+    Assertions.assertNull(batch.toFrameRowsAndColumns());
+    final VirtualColumns virtualColumns = VirtualColumns.create(
+        new ExpressionVirtualColumn("upper_value", "upper(value)", ColumnType.STRING, TestExprMacroTable.INSTANCE)
+    );
+    final Filter filter = new EqualityFilter("upper_value", ColumnType.STRING, "VALUE804", null).toFilter();
+    final DefaultRowsAndColumnsDecorator secondScan = new DefaultRowsAndColumnsDecorator(batch);
+    secondScan.addVirtualColumns(virtualColumns);
+    secondScan.addFilter(filter);
+    final RowsAndColumns result = secondScan.restrictColumns(List.of("upper_value"));
+    Assertions.assertEquals(List.of("VALUE804"), values(result, "upper_value"));
+    Assertions.assertNull(result.findColumn("value"));
+
+    final DefaultRowsAndColumnsDecorator allColumns = new DefaultRowsAndColumnsDecorator(batch);
+    allColumns.addVirtualColumns(virtualColumns);
+    final RowsAndColumns unprojected = allColumns.toRowsAndColumns();
+    Assertions.assertEquals(List.of("__time", "value", "upper_value"), List.copyOf(unprojected.getColumnNames()));
+    Assertions.assertEquals(800, unprojected.numRows());
+    Assertions.assertEquals("VALUE804", unprojected.findColumn("upper_value").toAccessor().getObject(799));
+    Assertions.assertEquals("value5", unprojected.findColumn("value").toAccessor().getObject(0));
+  }
+
+  @Test
+  public void testVirtualColumnShadowsPhysicalColumn()
+  {
+    final RowsAndColumns rows = MapOfColumnsRowsAndColumns.fromRowObjects(rows(1_000), SIGNATURE);
+    final DefaultRowsAndColumnsDecorator scan = new DefaultRowsAndColumnsDecorator(
+        decorate(rows, null, VirtualColumns.EMPTY)
+    );
+    scan.addVirtualColumns(VirtualColumns.create(
+        new ExpressionVirtualColumn("value", "'replaced'", ColumnType.STRING, TestExprMacroTable.INSTANCE)
+    ));
+    final RowsAndColumns result = scan.toRowsAndColumns();
+    Assertions.assertEquals("replaced", result.findColumn("value").toAccessor().getObject(0));
+    Assertions.assertEquals(SIGNATURE.getColumnNames(), List.copyOf(result.getColumnNames()));
+  }
+
   private static LazilyDecoratedRowsAndColumns decorate(
       final RowsAndColumns base,
       final Filter filter,
