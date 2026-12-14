@@ -20,7 +20,7 @@
 package org.apache.druid.indexing.kafka.supervisor;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
@@ -152,7 +152,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @MethodSource("constructorFeeder")
 public class KafkaSupervisorTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final InputFormat INPUT_FORMAT = new JsonInputFormat(
       new JSONPathSpec(true, ImmutableList.of()),
       ImmutableMap.of(),
@@ -5060,7 +5060,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
     );
     final Set<KafkaTopicPartition> expected = singlePartitionMap(topic, 0, 0L).keySet();
     selected.getPartitionGroups().put(0, expected);
-    final ObjectMapper resetMapper = OBJECT_MAPPER.copy();
+    final JsonMapper resetMapper = OBJECT_MAPPER.copy();
     resetMapper.registerSubtypes(new NamedType(KafkaDataSourceMetadata.class, "kafka"));
     EasyMock.replay(indexerMetadataStorageCoordinator, taskMaster, taskQueue);
     for (final String key : List.of("other-topic:0", topic + ":0", ":0")) {
@@ -6558,7 +6558,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         KafkaIndexTaskClientFactory taskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         KafkaSupervisorSpec spec,
         RowIngestionMetersFactory rowIngestionMetersFactory
     )
@@ -6633,7 +6633,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         KafkaIndexTaskClientFactory taskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         KafkaSupervisorSpec spec,
         RowIngestionMetersFactory rowIngestionMetersFactory,
         boolean isTaskCurrentReturn

@@ -21,7 +21,7 @@ package org.apache.druid.indexing.kafka.supervisor;
 
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
@@ -65,7 +65,7 @@ public class KafkaSupervisorSpecTest
     Assertions.assertEquals(message, exception.getMessage());
   }
 
-  private final ObjectMapper mapper;
+  private final JsonMapper mapper;
 
   public KafkaSupervisorSpecTest()
   {
@@ -76,7 +76,7 @@ public class KafkaSupervisorSpecTest
             .addValue(TaskMaster.class, null)
             .addValue(IndexerMetadataStorageCoordinator.class, null)
             .addValue(KafkaIndexTaskClientFactory.class, null)
-            .addValue(ObjectMapper.class, mapper)
+            .addValue(JsonMapper.class, mapper)
             .addValue(ServiceEmitter.class, new NoopServiceEmitter())
             .addValue(DruidMonitorSchedulerConfig.class, null)
             .addValue(RowIngestionMetersFactory.class, null)
