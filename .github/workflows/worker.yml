@@ -52,11 +52,6 @@ on:
         type: number
         default: 60
         description: "Timeout in minutes for the script step"
-      execute:
-        required: false
-        type: boolean
-        default: true
-        description: 'Controls execution of the invocation - this is a workaround for github actions matrix element skip limitation'
 
 env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
@@ -77,7 +72,6 @@ jobs:
   execute:
     name: "${{ inputs.key }}"
     runs-on: ubuntu-24.04
-    if: ${{ inputs.execute }}
     steps:
       - name: 📥 checkout
         uses: actions/checkout@v7

@@ -24,9 +24,6 @@ echo "Setting up git remote"
 git remote set-branches --add origin ${GITHUB_BASE_REF}
 git fetch
 
-# Compile the project. jacoco:report needs class files along with jacoco.exec files to generate the report.
-./mvnw -B install -DskipTests -P skip-static-checks -Dweb.console.skip=true -Dmaven.javadoc.skip=true -Dmaven.compiler.useIncrementalCompilation=false
-
 # If there are multiple jacoco.exec files present in any module, merge them into a single jacoco.exec file for that module.
 ./mvnw jacoco:merge
 
