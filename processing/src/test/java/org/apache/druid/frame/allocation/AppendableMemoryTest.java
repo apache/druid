@@ -24,6 +24,27 @@ import org.junit.jupiter.api.Test;
 
 public class AppendableMemoryTest
 {
+  @Test
+  public void testSizeAfterReplacingEmptyBlock()
+  {
+    try (final AppendableMemory memory = AppendableMemory.create(new HeapMemoryAllocator(1024), 10)) {
+      Assertions.assertEquals(0, memory.size());
+      Assertions.assertTrue(memory.reserveAdditional(10));
+      memory.advanceCursor(7);
+      Assertions.assertTrue(memory.reserveAdditional(20));
+      memory.advanceCursor(20);
+      Assertions.assertEquals(27, memory.size());
+      memory.rewindCursor(20);
+      Assertions.assertEquals(7, memory.size());
+      Assertions.assertTrue(memory.reserveAdditional(30));
+      memory.advanceCursor(30);
+      Assertions.assertTrue(memory.reserveAdditional(40));
+      memory.advanceCursor(40);
+      Assertions.assertEquals(77, memory.size());
+      memory.clear();
+      Assertions.assertEquals(0, memory.size());
+    }
+  }
 
   @Test
   public void testReserveAdditionalWithLargeLastBlockAndSmallAllocator()

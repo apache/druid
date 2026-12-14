@@ -166,8 +166,7 @@ public class MultipleFrameWriter implements Closeable
 
   private void checkTotalBytes()
   {
-    // The size of the frame being written takes work to compute, which grows with the frame.
-    // So it's only computed when the frame could exceed the limit, and then only every few rows.
+    // Computing the size visits each column, so only check periodically when this frame could exceed the limit.
     // Each frame's exact size is still compared with the limit when the frame is finished.
     if (finishedBytes + maxFrameBytes <= maxTotalBytes || ++rowsSinceSizeCheck < ROWS_PER_SIZE_CHECK) {
       return;
