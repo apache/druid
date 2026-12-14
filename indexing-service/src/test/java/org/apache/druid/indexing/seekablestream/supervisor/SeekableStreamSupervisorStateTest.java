@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -139,7 +140,7 @@ import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStream
 
 public class SeekableStreamSupervisorStateTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final String DATASOURCE = "testDS";
   private static final String SUPERVISOR_ID = "testSupervisorId";
   private static final String STREAM = "stream";

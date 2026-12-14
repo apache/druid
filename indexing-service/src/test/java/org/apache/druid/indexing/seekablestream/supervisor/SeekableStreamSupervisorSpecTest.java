@@ -19,7 +19,7 @@
 
 package org.apache.druid.indexing.seekablestream.supervisor;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -81,7 +81,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   private SeekableStreamSupervisor supervisor4;
 
   private SeekableStreamIndexTaskClientFactory indexTaskClientFactory;
-  private ObjectMapper mapper;
+  private JsonMapper mapper;
   private DruidMonitorSchedulerConfig monitorSchedulerConfig;
   private SupervisorStateManagerConfig supervisorStateManagerConfig;
 

@@ -20,7 +20,7 @@
 package org.apache.druid.server.compaction;
 
 import com.fasterxml.jackson.databind.InjectableValues;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -83,7 +83,7 @@ import java.util.stream.Collectors;
 public class NewestSegmentFirstPolicyTest
 {
   private static final int DEFAULT_NUM_SEGMENTS_PER_SHARD = 4;
-  private final ObjectMapper mapper = new DefaultObjectMapper();
+  private final JsonMapper mapper = new DefaultObjectMapper();
   private final NewestSegmentFirstPolicy policy = new NewestSegmentFirstPolicy(null);
   private final IndexingStateFingerprintMapper fingerprintMapper = new DefaultIndexingStateFingerprintMapper(new NoopIndexingStateCache(), mapper);
 

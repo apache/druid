@@ -47,24 +47,6 @@ public class Access
    */
   private final Optional<Policy> policy;
 
-  /**
-   * @deprecated use {@link #allow()} or {@link #deny(String)} instead
-   */
-  @Deprecated
-  public Access(boolean allowed)
-  {
-    this(allowed, "", Optional.empty());
-  }
-
-  /**
-   * @deprecated use {@link #allow()} or {@link #deny(String)} instead
-   */
-  @Deprecated
-  public Access(boolean allowed, String message)
-  {
-    this(allowed, message, Optional.empty());
-  }
-
   Access(boolean allowed, String message, Optional<Policy> policy)
   {
     this.allowed = allowed;
@@ -85,7 +67,7 @@ public class Access
    */
   public static Access deny(@Nullable String message)
   {
-    return new Access(false, StringUtils.nullToEmptyNonDruidDataString(message), null);
+    return new Access(false, StringUtils.nullToEmptyNonDruidDataString(message), Optional.empty());
   }
 
   /**
