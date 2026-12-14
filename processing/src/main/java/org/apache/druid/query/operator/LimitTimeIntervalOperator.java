@@ -20,6 +20,7 @@
 package org.apache.druid.query.operator;
 
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.query.rowsandcols.CursorFactoryRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.semantic.RowsAndColumnsDecorator;
 import org.joda.time.Interval;
@@ -30,15 +31,22 @@ import java.io.Closeable;
 public class LimitTimeIntervalOperator implements Operator
 {
   private final Operator segmentOperator;
-  private Interval interval;
+  private final Interval interval;
+  private final long maxMaterializedBytes;
 
   public LimitTimeIntervalOperator(
       Operator segmentOperator,
       Interval interval
   )
   {
+    this(segmentOperator, interval, Long.MAX_VALUE);
+  }
+
+  LimitTimeIntervalOperator(final Operator segmentOperator, final Interval interval, final long maxMaterializedBytes)
+  {
     this.segmentOperator = segmentOperator;
     this.interval = interval;
+    this.maxMaterializedBytes = maxMaterializedBytes;
   }
 
   @Nullable
@@ -53,13 +61,16 @@ public class LimitTimeIntervalOperator implements Operator
       @Override
       public Signal push(RowsAndColumns rac)
       {
-        if (Intervals.isEternity(interval)) {
+        final boolean allTime = Intervals.isEternity(interval);
+        // A bare cursor-backed segment materializes itself without a query budget when its rows are accessed.
+        if (allTime && !(rac instanceof CursorFactoryRowsAndColumns)) {
           return receiver.push(rac);
-        } else {
-          final RowsAndColumnsDecorator decor = RowsAndColumnsDecorator.fromRAC(rac);
-          decor.limitTimeRange(interval);
-          return receiver.push(decor.toRowsAndColumns());
         }
+        final RowsAndColumnsDecorator decor = RowsAndColumnsDecorator.fromRAC(rac);
+        if (!allTime) {
+          decor.limitTimeRange(interval);
+        }
+        return receiver.push(decor.toRowsAndColumns(null, maxMaterializedBytes));
       }
 
       @Override

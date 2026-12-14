@@ -23,10 +23,13 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryRunner;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.operator.window.WindowOperatorFactory;
 import org.apache.druid.query.operator.window.ranking.WindowRowNumberProcessor;
 import org.apache.druid.query.rowsandcols.LazilyDecoratedRowsAndColumns;
@@ -35,16 +38,23 @@ import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.spec.LegacySegmentSpec;
+import org.apache.druid.segment.ArrayListSegment;
+import org.apache.druid.segment.FilteredSegment;
+import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
+import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
 public class WindowOperatorQueryQueryRunnerFactoryTest
 {
+  private static final RowSignature SIGNATURE = RowSignature.builder().add("value", ColumnType.STRING).build();
+
   /**
    * The merged results keep materialized rows that don't fit in one frame as one {@link RowsAndColumns}.
    * Window operators partition each {@link RowsAndColumns} on their own, so a window over all the rows, such as
@@ -59,7 +69,7 @@ public class WindowOperatorQueryQueryRunnerFactoryTest
     }
     final RowsAndColumns rows = MapOfColumnsRowsAndColumns.fromRowObjects(
         values,
-        RowSignature.builder().add("value", ColumnType.STRING).build()
+        SIGNATURE
     );
     final LazilyDecoratedRowsAndColumns decorated =
         new LazilyDecoratedRowsAndColumns(rows, null, null, null, OffsetLimit.limit(900), null, null, 4_096L);
@@ -83,9 +93,41 @@ public class WindowOperatorQueryQueryRunnerFactoryTest
     Assertions.assertEquals(900, rowNumbers.getInt(899));
   }
 
+  @Test
+  public void testImplicitScansRespectMaterializationLimit()
+  {
+    final ArrayListSegment<String> segment = new ArrayListSegment<>(
+        new ArrayList<>(List.of("x".repeat(2_000))),
+        column -> row -> "value".equals(column) ? row : null,
+        SIGNATURE
+    );
+    assertLimited(segment, Intervals.utc(0, 1));
+    assertLimited(new FilteredSegment(segment, null), Intervals.ETERNITY);
+  }
+
+  private static void assertLimited(final Segment segment, final Interval interval)
+  {
+    final WindowOperatorQueryQueryToolChest toolChest =
+        new WindowOperatorQueryQueryToolChest(DefaultGenericQueryMetricsFactory.instance());
+    final WindowOperatorQueryQueryRunnerFactory factory = new WindowOperatorQueryQueryRunnerFactory(toolChest);
+    final WindowOperatorQuery query = new WindowOperatorQuery(
+        new TableDataSource("test"),
+        new LegacySegmentSpec(interval),
+        QueryContext.ofMap(QueryContextParameters.MAX_BYTES_MATERIALIZED_IN_WINDOW, 1_024L),
+        SIGNATURE,
+        List.of(),
+        List.of()
+    );
+    final QueryRunner<RowsAndColumns> runner = factory.mergeRunners(null, List.of(factory.createRunner(segment)));
+    final ResourceLimitExceededException e = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> toolChest.mergeResults(runner).run(QueryPlus.wrap(query)).toList()
+    );
+    Assertions.assertTrue(e.getMessage().contains("maxBytesMaterializedInWindow"), e.getMessage());
+  }
+
   private static WindowOperatorQuery query()
   {
-    final RowSignature signature = RowSignature.builder().add("value", ColumnType.STRING).build();
     return new WindowOperatorQuery(
         new QueryDataSource(
             Druids.newScanQueryBuilder()
@@ -98,7 +140,7 @@ public class WindowOperatorQueryQueryRunnerFactoryTest
         ),
         new LegacySegmentSpec(Intervals.ETERNITY),
         new HashMap<>(),
-        signature,
+        SIGNATURE,
         List.of(),
         List.of()
     );

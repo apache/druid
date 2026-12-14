@@ -22,10 +22,12 @@ package org.apache.druid.query.rowsandcols.semantic;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.operator.ColumnWithDirection;
 import org.apache.druid.query.operator.OffsetLimit;
+import org.apache.druid.query.rowsandcols.LazilyDecoratedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.segment.VirtualColumns;
 import org.joda.time.Interval;
 
+import javax.annotation.Nullable;
 import java.util.List;
 
 /**
@@ -77,4 +79,18 @@ public interface RowsAndColumnsDecorator
   RowsAndColumns restrictColumns(List<String> columns);
 
   RowsAndColumns toRowsAndColumns();
+
+  /**
+   * Apply the limit to the actual frame materializer. A specialized decorator may serve simple projections itself
+   * and delegate more complex scans to the default decorator.
+   */
+  default RowsAndColumns toRowsAndColumns(@Nullable final List<String> columns, final long maxMaterializedBytes)
+  {
+    setMaxMaterializedBytes(maxMaterializedBytes);
+    final RowsAndColumns rows = columns == null || columns.isEmpty() ? toRowsAndColumns() : restrictColumns(columns);
+    if (rows instanceof LazilyDecoratedRowsAndColumns lazy) {
+      lazy.limitMaterializedBytes(maxMaterializedBytes);
+    }
+    return rows;
+  }
 }

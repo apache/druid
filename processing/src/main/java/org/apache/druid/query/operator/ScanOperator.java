@@ -20,7 +20,6 @@
 package org.apache.druid.query.operator;
 
 import org.apache.druid.query.filter.Filter;
-import org.apache.druid.query.rowsandcols.LazilyDecoratedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.semantic.RowsAndColumnsDecorator;
 import org.apache.druid.segment.VirtualColumns;
@@ -87,7 +86,6 @@ public class ScanOperator implements Operator
       public Signal push(RowsAndColumns rac)
       {
         final RowsAndColumnsDecorator decor = RowsAndColumnsDecorator.fromRAC(rac);
-        decor.setMaxMaterializedBytes(maxMaterializedBytes);
 
         if (filter != null) {
           decor.addFilter(filter);
@@ -109,14 +107,7 @@ public class ScanOperator implements Operator
           decor.setOrdering(ordering);
         }
 
-        final RowsAndColumns result = projectedColumns == null || projectedColumns.isEmpty()
-                                      ? decor.toRowsAndColumns()
-                                      : decor.restrictColumns(projectedColumns);
-        // A specialized decorator may delegate to a new materializer that did not receive the scan's limit.
-        if (result instanceof LazilyDecoratedRowsAndColumns lazy) {
-          lazy.limitMaterializedBytes(maxMaterializedBytes);
-        }
-        return receiver.push(result);
+        return receiver.push(decor.toRowsAndColumns(projectedColumns, maxMaterializedBytes));
       }
 
       @Override
