@@ -353,6 +353,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     private ColumnarBatch currentBatch = null;
     private int rowIndexInBatch = 0;
     private boolean exhausted = false;
+    private boolean closed = false;
 
     ArrowInputRowIterator(
         final org.apache.iceberg.io.CloseableIterator<ColumnarBatch> batchIter,
@@ -455,6 +456,11 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     @Override
     public void close() throws IOException
     {
+      // Callers may close twice, but Iceberg's scan planning fails if its tasks are closed twice.
+      if (closed) {
+        return;
+      }
+      closed = true;
       final ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
       try {
         Thread.currentThread().setContextClassLoader(extensionClassLoader);

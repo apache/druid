@@ -466,6 +466,29 @@ public class IcebergArrowInputSourceReaderTest
   }
 
   @Test
+  public void testIteratorCanBeClosedTwice() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.1), row(2_000L, "bob", 2.2));
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        INPUT_SCHEMA,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    // Native batch closes the reader iterator twice: once through its wrapper, once directly.
+    final CloseableIterator<InputRow> rows = reader.read(new NoopInputStats());
+    while (rows.hasNext()) {
+      rows.next();
+    }
+    rows.close();
+    Assertions.assertDoesNotThrow(rows::close);
+  }
+
+  @Test
   public void testSchemaEvolutionRejectsFieldsMissingFromOlderFiles() throws IOException
   {
     final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
