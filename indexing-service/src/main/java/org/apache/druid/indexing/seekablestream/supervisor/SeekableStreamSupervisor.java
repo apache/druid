@@ -22,6 +22,7 @@ package org.apache.druid.indexing.seekablestream.supervisor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Function;
 import com.google.common.base.Joiner;
@@ -987,6 +988,54 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
+  /**
+   * Early-handoffs actively-reading groups that currently contain any of {@code taskIds}.
+   * Publishing leftovers live only in {@link #pendingCompletionTaskGroups} and are ignored, so a reused
+   * group id after rollover is not targeted by leftover task ids from the previous generation.
+   */
+  private class HandoffTasksNotice implements Notice
+  {
+    private final Set<String> taskIds;
+    private static final String TYPE = "handoff_task_group_notice";
+
+    HandoffTasksNotice(@Nonnull final Set<String> taskIds)
+    {
+      this.taskIds = taskIds;
+    }
+
+    @Override
+    public void handle()
+    {
+      boolean matched = false;
+      for (TaskGroup taskGroup : activelyReadingTaskGroups.values()) {
+        if (Collections.disjoint(taskGroup.taskIds(), taskIds)) {
+          continue;
+        }
+        log.info(
+            "Task group [%d] for supervisor [%s] will handoff early (matched task ids %s).",
+            taskGroup.groupId,
+            supervisorId,
+            taskIds
+        );
+        taskGroup.setHandoffEarly();
+        matched = true;
+      }
+      if (!matched) {
+        log.info(
+            "Tried to stop tasks %s for supervisor [%s] that weren't actively reading.",
+            taskIds,
+            supervisorId
+        );
+      }
+    }
+
+    @Override
+    public String getType()
+    {
+      return TYPE;
+    }
+  }
+
   protected class CheckpointNotice implements Notice
   {
     private final int taskGroupId;
@@ -1181,7 +1230,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       final TaskMaster taskMaster,
       final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       final SeekableStreamIndexTaskClientFactory<PartitionIdType, SequenceOffsetType> taskClientFactory,
-      final ObjectMapper mapper,
+      final JsonMapper mapper,
       final SeekableStreamSupervisorSpec spec,
       final RowIngestionMetersFactory rowIngestionMetersFactory,
       final boolean useExclusiveStartingSequence
@@ -1191,7 +1240,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     this.taskStorage = taskStorage;
     this.taskMaster = taskMaster;
     this.indexerMetadataStorageCoordinator = indexerMetadataStorageCoordinator;
-    this.sortingMapper = mapper.copy().configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
+    this.sortingMapper = mapper.rebuild()
+        .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+        .build();
     this.spec = spec;
     this.emitter = spec.getEmitter();
     this.rowIngestionMetersFactory = rowIngestionMetersFactory;
@@ -2598,6 +2649,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   public void handoffTaskGroupsEarly(List<Integer> taskGroupIds)
   {
     addNotice(new HandoffTaskGroupsNotice(taskGroupIds));
+  }
+
+  public void handoffTasksEarly(Set<String> taskIds)
+  {
+    addNotice(new HandoffTasksNotice(taskIds));
   }
 
   private void discoverTasks() throws ExecutionException, InterruptedException

@@ -151,6 +151,30 @@ public class IncrementalIndexTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testMissingDimensionsAreMarkedSparse()
+  {
+    final IncrementalIndex index = indexCreator.createIndex();
+    final long timestamp = System.currentTimeMillis() - 1;
+
+    index.add(
+        new MapBasedInputRow(
+            timestamp,
+            Lists.newArrayList("string", "long"),
+            ImmutableMap.of("string", "A", "long", 1L)
+        )
+    );
+    Assertions.assertFalse(index.getColumnCapabilities("long").hasNulls().isTrue());
+    Assertions.assertFalse(index.getColumnCapabilities("string").hasNulls().isTrue());
+
+    index.add(new MapBasedInputRow(timestamp, Lists.newArrayList("string"), ImmutableMap.of("string", "B")));
+    Assertions.assertTrue(index.getColumnCapabilities("long").hasNulls().isTrue());
+    Assertions.assertFalse(index.getColumnCapabilities("string").hasNulls().isTrue());
+
+    index.add(new MapBasedInputRow(timestamp, Lists.newArrayList("long"), ImmutableMap.of("long", 2L)));
+    Assertions.assertTrue(index.getColumnCapabilities("string").hasNulls().isTrue());
+  }
+
+  @Test
   public void controlTest()
   {
     IncrementalIndex index = indexCreator.createIndex();

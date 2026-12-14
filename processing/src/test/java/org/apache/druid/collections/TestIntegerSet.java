@@ -52,10 +52,10 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testSimpleAdd() throws IllegalAccessException, InstantiationException
+  public void testSimpleAdd() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -71,10 +71,10 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testContainsAll() throws IllegalAccessException, InstantiationException
+  public void testContainsAll() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -87,10 +87,10 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testRemoveEverything() throws IllegalAccessException, InstantiationException
+  public void testRemoveEverything() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -103,10 +103,10 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testRemoveOneThing() throws IllegalAccessException, InstantiationException
+  public void testRemoveOneThing() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -121,10 +121,10 @@ public class TestIntegerSet
 
 
   @Test
-  public void testIsEmpty() throws IllegalAccessException, InstantiationException
+  public void testIsEmpty() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -140,10 +140,10 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testSize() throws IllegalAccessException, InstantiationException
+  public void testSize() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -155,10 +155,10 @@ public class TestIntegerSet
 
 
   @Test
-  public void testRetainAll() throws IllegalAccessException, InstantiationException
+  public void testRetainAll() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
@@ -179,12 +179,12 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testIntOverflow() throws IllegalAccessException, InstantiationException
+  public void testIntOverflow() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
       Exception e = null;
       try {
-        MutableBitmap wrappedBitmap = clazz.newInstance();
+        final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
         IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
         IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
         integerSet.add(Integer.MAX_VALUE + 1);
@@ -197,10 +197,10 @@ public class TestIntegerSet
   }
 
   @Test
-  public void testToArray() throws IllegalAccessException, InstantiationException
+  public void testToArray() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
       Set<Integer> set = Sets.newHashSet((Integer[]) integerSet.toArray());
@@ -210,10 +210,10 @@ public class TestIntegerSet
 
 
   @Test
-  public void testToSmallArray() throws IllegalAccessException, InstantiationException
+  public void testToSmallArray() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
       Set<Integer> set = Sets.newHashSet((Integer[]) integerSet.toArray(new Integer[0]));
@@ -223,10 +223,10 @@ public class TestIntegerSet
 
 
   @Test
-  public void testToBigArray() throws IllegalAccessException, InstantiationException
+  public void testToBigArray() throws ReflectiveOperationException
   {
     for (Class<? extends MutableBitmap> clazz : clazzes) {
-      MutableBitmap wrappedBitmap = clazz.newInstance();
+      final MutableBitmap wrappedBitmap = clazz.getDeclaredConstructor().newInstance();
       IntSetTestUtility.addAllToMutable(wrappedBitmap, IntSetTestUtility.getSetBits());
       IntegerSet integerSet = IntegerSet.wrap(wrappedBitmap);
 
