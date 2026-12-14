@@ -53,15 +53,37 @@ public class UpdateQueryableSegmentIdsTest
   {
     final DataSegment v1 = createSegment(WIKI, "2024-01-01/P1D", "v1", 0);
     final DataSegment v2 = createSegment(WIKI, "2024-01-01/P1D", "v2", 0);
+    final DataSegment v3 = createSegment(WIKI, "2024-01-01/P1D", "v3", 0);
     final AtomicReference<Set<SegmentId>> result = new AtomicReference<>();
     final UpdateQueryableSegmentIds duty = new UpdateQueryableSegmentIds(result::set);
 
     duty.run(createParams(Set.of(v1, v2), Set.of(v1)));
     Assertions.assertEquals(Set.of(v2.getId()), result.get());
 
-    // v1 is no longer served
+    // v1 is unused now. v3 overshadows v2, which is still served.
+    duty.run(createParams(Set.of(v2, v3), Set.of(v2)));
+    Assertions.assertEquals(Set.of(v3.getId()), result.get());
+  }
+
+  @Test
+  public void testRunIsSkippedWhenNoOvershadowedSegmentsAreServed()
+  {
+    final DataSegment v1 = createSegment(WIKI, "2024-01-01/P1D", "v1", 0);
+    final DataSegment v2 = createSegment(WIKI, "2024-01-01/P1D", "v2", 0);
+    final AtomicReference<Set<SegmentId>> result = new AtomicReference<>();
+    final UpdateQueryableSegmentIds duty = new UpdateQueryableSegmentIds(result::set);
+
+    // The overshadowed segments have not been determined yet
+    duty.run(
+        DruidCoordinatorRuntimeParams.builder()
+                                     .withDataSourcesSnapshot(DataSourcesSnapshot.fromUsedSegments(Set.of(v1, v2)))
+                                     .build()
+    );
+    Assertions.assertNull(result.get());
+
+    // No overshadowed segment is served, so the handler keeps the previous result
     duty.run(createParams(Set.of(v1, v2), Set.of()));
-    Assertions.assertEquals(Set.of(), result.get());
+    Assertions.assertNull(result.get());
   }
 
   @Test

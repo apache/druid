@@ -54,6 +54,11 @@ public class UpdateQueryableSegmentIds implements CoordinatorDuty
   @Override
   public DruidCoordinatorRuntimeParams run(DruidCoordinatorRuntimeParams params)
   {
+    // Skip this duty if the MarkOvershadowedSegmentsAsUnused duty has not run yet.
+    if (params.getOvershadowedButServedSegments() == null || params.getOvershadowedButServedSegments().isEmpty()) {
+      return params;
+    }
+
     segmentIdsOvershadowingServedSegmentsHandler.accept(
         findIdsOfSegmentsOvershadowing(params.getDataSourcesSnapshot(), params.getOvershadowedButServedSegments())
     );
