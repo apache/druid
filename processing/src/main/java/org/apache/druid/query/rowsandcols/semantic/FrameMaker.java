@@ -23,6 +23,8 @@ import org.apache.druid.frame.Frame;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.segment.column.RowSignature;
 
+import java.util.List;
+
 public interface FrameMaker
 {
   static FrameMaker fromRAC(RowsAndColumns rac)
@@ -37,4 +39,13 @@ public interface FrameMaker
   RowSignature computeSignature();
 
   Frame toColumnBasedFrame();
+
+  /**
+   * Writes a complete batch, in order, as one or more frames. Implementations that guarantee a single frame
+   * can use the default implementation.
+   */
+  default Iterable<Frame> toColumnBasedFrames()
+  {
+    return List.of(toColumnBasedFrame());
+  }
 }

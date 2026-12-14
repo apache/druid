@@ -39,7 +39,10 @@ import org.apache.druid.query.filter.DimFilters;
 import org.apache.druid.query.operator.window.WindowOperatorFactory;
 import org.apache.druid.query.operator.window.ranking.WindowRowNumberProcessor;
 import org.apache.druid.query.rowsandcols.MapOfColumnsRowsAndColumns;
+import org.apache.druid.query.rowsandcols.TestRowsAndColumns;
 import org.apache.druid.query.rowsandcols.column.IntArrayColumn;
+import org.apache.druid.query.rowsandcols.semantic.DefaultFrameMaker;
+import org.apache.druid.query.rowsandcols.semantic.FrameMaker;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.spec.LegacySegmentSpec;
 import org.apache.druid.segment.column.ColumnType;
@@ -161,6 +164,36 @@ public class WindowOperatorQueryQueryToolChestTest extends InitializedNullHandli
     for (int i = 0; i < 3; ++i) {
       Assertions.assertArrayEquals(expectedResults.get(i), (Object[]) results.get(i));
     }
+  }
+
+  @Test
+  public void testFrameResultsIncludeAllFramesOfOneBatch()
+  {
+    final int rowCount = 1_000;
+    final DefaultFrameMaker maker = new DefaultFrameMaker(
+        MapOfColumnsRowsAndColumns.builder().add("value", new long[rowCount]).build(),
+        512
+    );
+    final TestRowsAndColumns batch = new TestRowsAndColumns().withAsImpl(FrameMaker.class, () -> maker);
+    final WindowOperatorQuery query = new WindowOperatorQuery(
+        new TableDataSource("test"),
+        new LegacySegmentSpec(Intervals.ETERNITY),
+        QueryContext.ofMap(QueryContextParameters.SERIALIZATION, ResultSerializationMode.FRAMES),
+        maker.computeSignature(),
+        List.of(),
+        List.of()
+    );
+    final List<?> results = toolchest.mergeResults((queryPlus, responseContext) -> Sequences.of(batch))
+                                      .run(QueryPlus.wrap(query))
+                                      .toList();
+    Assertions.assertTrue(results.size() > 1);
+    int total = 0;
+    for (final Object result : results) {
+      final FrameSignaturePair pair = Assertions.assertInstanceOf(FrameSignaturePair.class, result);
+      Assertions.assertEquals(query.getRowSignature(), pair.getRowSignature());
+      total += pair.getFrame().numRows();
+    }
+    Assertions.assertEquals(rowCount, total);
   }
 
   @Test

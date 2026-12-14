@@ -78,7 +78,7 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
   /**
    * The most bytes that all the frames of the materialized rows take.
    */
-  private final long maxMaterializedBytes;
+  private long maxMaterializedBytes;
 
   public LazilyDecoratedRowsAndColumns(
       RowsAndColumns base,
@@ -130,6 +130,14 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
   public RowsAndColumns getBase()
   {
     return base;
+  }
+
+  /**
+   * Apply the scan's byte limit before materialization, preserving any tighter limit from earlier decorations.
+   */
+  public void limitMaterializedBytes(final long maxBytes)
+  {
+    maxMaterializedBytes = Math.min(maxMaterializedBytes, maxBytes);
   }
 
   @Override

@@ -29,13 +29,16 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.DimFilters;
 import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.rowsandcols.MapOfColumnsRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.TestRowsAndColumns;
+import org.apache.druid.query.rowsandcols.semantic.DefaultRowsAndColumnsDecorator;
 import org.apache.druid.query.rowsandcols.semantic.RowsAndColumnsDecorator;
 import org.apache.druid.query.rowsandcols.semantic.TestRowsAndColumnsDecorator;
 import org.apache.druid.segment.VirtualColumns;
@@ -93,6 +96,40 @@ public class ScanOperatorFactoryTest
         10_000L,
         ((ScanOperatorFactory) limited.get(0)).getMaxMaterializedBytes()
     );
+  }
+
+  @Test
+  public void testLimitAppliesWhenDecoratorDelegatesMaterialization()
+  {
+    final RowsAndColumns rows = MapOfColumnsRowsAndColumns.builder().add("value", new long[1_000]).build();
+    // A specialized decorator may defer to the default materializer only after it sees the projection.
+    final RowsAndColumns input = new TestRowsAndColumns().withAsImpl(
+        RowsAndColumnsDecorator.class,
+        () -> new TestRowsAndColumnsDecorator()
+        {
+          @Override
+          public RowsAndColumns restrictColumns(final List<String> columns)
+          {
+            final DefaultRowsAndColumnsDecorator delegate = new DefaultRowsAndColumnsDecorator(rows);
+            delegate.setOffsetLimit(OffsetLimit.limit(900));
+            return delegate.restrictColumns(columns);
+          }
+        }
+    );
+    final ScanOperator scan = new ScanOperator(
+        InlineScanOperator.make(input),
+        List.of("value"),
+        null,
+        null,
+        null,
+        null,
+        OffsetLimit.limit(900),
+        1_024L
+    );
+    final RowsAndColumns result = new OperatorSequence(() -> scan).toList().getFirst();
+    final ResourceLimitExceededException exception =
+        Assertions.assertThrows(ResourceLimitExceededException.class, result::numRows);
+    Assertions.assertTrue(exception.getMessage().contains("1,024"), exception.getMessage());
   }
 
   @Test
