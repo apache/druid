@@ -48,7 +48,7 @@ import org.apache.druid.guice.QueryRunnerFactoryModule;
 import org.apache.druid.guice.QueryableModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.guava.Accumulators;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
@@ -177,7 +177,7 @@ public class MovingAverageQueryTest extends InitializedNullHandlingTest
 
     System.setProperty("druid.processing.buffer.sizeBytes", "655360");
     Injector baseInjector = GuiceInjectors.makeStartupInjector();
-    Injector injector = Initialization.makeInjectorWithModules(baseInjector, modules);
+    Injector injector = ServerInjectorBuilder.makeServerInjector(baseInjector, ImmutableSet.of(), modules);
 
     jsonMapper = injector.getInstance(ObjectMapper.class);
     conglomerate = injector.getInstance(QueryRunnerFactoryConglomerate.class);
