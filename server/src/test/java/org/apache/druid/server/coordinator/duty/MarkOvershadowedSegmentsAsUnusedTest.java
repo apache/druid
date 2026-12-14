@@ -55,8 +55,8 @@ public class MarkOvershadowedSegmentsAsUnusedTest
 {
   private static final String DS1 = "ds1";
   private static final String DS2 = "ds2";
-  private static final int BATCH_SIZE = 5;
-  private static final int MAX_PER_RUN = 20;
+  private static final int BATCH_SIZE = MarkOvershadowedSegmentsAsUnused.MARK_UNUSED_BATCH_SIZE;
+  private static final int MAX_PER_RUN = 2 * BATCH_SIZE;
 
   private final DateTime start = DateTimes.of("2012-01-01");
 
@@ -204,14 +204,14 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     addOvershadowedSegments(DS1, MAX_PER_RUN + BATCH_SIZE, historical);
 
     final List<Integer> batchSizes = new ArrayList<>();
-    final DruidCoordinatorRuntimeParams params = newDuty(
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> {
           batchSizes.add(segmentIds.size());
           return segmentIds.size();
         }
     ).run(buildParams(historical, MAX_PER_RUN));
 
-    Assertions.assertEquals(List.of(BATCH_SIZE, BATCH_SIZE, BATCH_SIZE, BATCH_SIZE), batchSizes);
+    Assertions.assertEquals(List.of(BATCH_SIZE, BATCH_SIZE), batchSizes);
 
     Assertions.assertEquals(
         MAX_PER_RUN + BATCH_SIZE,
@@ -222,19 +222,19 @@ public class MarkOvershadowedSegmentsAsUnusedTest
   @Test
   public void testBatchSizeIsCappedAtLimitPerRun()
   {
+    final int maxPerRun = 10;
     final DruidServer historical = newHistorical();
-    addOvershadowedSegments(DS1, MAX_PER_RUN + 1, historical);
+    addOvershadowedSegments(DS1, maxPerRun + 1, historical);
 
     final List<Integer> batchSizes = new ArrayList<>();
     new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> {
           batchSizes.add(segmentIds.size());
           return segmentIds.size();
-        },
-        MAX_PER_RUN * 2
-    ).run(buildParams(historical, MAX_PER_RUN));
+        }
+    ).run(buildParams(historical, maxPerRun));
 
-    Assertions.assertEquals(List.of(MAX_PER_RUN), batchSizes);
+    Assertions.assertEquals(List.of(maxPerRun), batchSizes);
   }
 
   @Test
@@ -244,7 +244,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     final DruidServer historical = newHistorical();
     addOvershadowedSegments(DS1, numOvershadowed, historical);
 
-    final MarkOvershadowedSegmentsAsUnused duty = newDuty(
+    final MarkOvershadowedSegmentsAsUnused duty = new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> segmentsMetadataManager.markSegmentsAsUnused(segmentIds)
     );
 
@@ -271,7 +271,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     addOvershadowedSegments(DS1, 2 * BATCH_SIZE, historical);
 
     final List<Integer> batchSizes = new ArrayList<>();
-    final DruidCoordinatorRuntimeParams params = newDuty(
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> {
           batchSizes.add(segmentIds.size());
           return 0;
@@ -289,13 +289,13 @@ public class MarkOvershadowedSegmentsAsUnusedTest
   @Test
   public void testLimitPerRunIsSharedAcrossDatasources()
   {
-    final int numOvershadowedPerDatasource = 15;
+    final int numOvershadowedPerDatasource = BATCH_SIZE + BATCH_SIZE / 2;
     final DruidServer historical = newHistorical();
     addOvershadowedSegments(DS1, numOvershadowedPerDatasource, historical);
     addOvershadowedSegments(DS2, numOvershadowedPerDatasource, historical);
 
     final List<Integer> batchSizes = new ArrayList<>();
-    final DruidCoordinatorRuntimeParams params = newDuty(
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> {
           batchSizes.add(segmentIds.size());
           return segmentsMetadataManager.markSegmentsAsUnused(segmentIds);
@@ -319,7 +319,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     addOvershadowedSegments(DS2, BATCH_SIZE, historical);
 
     final List<String> requestedDatasources = new ArrayList<>();
-    final DruidCoordinatorRuntimeParams params = newDuty(
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
         (ds, segmentIds) -> {
           requestedDatasources.add(ds);
           return 0;
@@ -331,11 +331,6 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     final CoordinatorRunStats stats = params.getCoordinatorStats();
     Assertions.assertEquals(BATCH_SIZE, stats.get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1)));
     Assertions.assertEquals(BATCH_SIZE, stats.get(Stats.Segments.OVERSHADOWED, datasourceKey(DS2)));
-  }
-
-  private MarkOvershadowedSegmentsAsUnused newDuty(MetadataAction.DeleteSegments deleteHandler)
-  {
-    return new MarkOvershadowedSegmentsAsUnused(deleteHandler, BATCH_SIZE);
   }
 
   private static DruidServer newHistorical()

@@ -19,7 +19,6 @@
 
 package org.apache.druid.server.coordinator.duty;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableDruidServer;
@@ -72,19 +71,11 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
   static final int MARK_UNUSED_BATCH_SIZE = 5_000;
 
   private final MetadataAction.DeleteSegments deleteHandler;
-  private final int batchSize;
   private final Stopwatch sinceCoordinatorStarted = Stopwatch.createStarted();
 
   public MarkOvershadowedSegmentsAsUnused(MetadataAction.DeleteSegments deleteHandler)
   {
-    this(deleteHandler, MARK_UNUSED_BATCH_SIZE);
-  }
-
-  @VisibleForTesting
-  MarkOvershadowedSegmentsAsUnused(MetadataAction.DeleteSegments deleteHandler, int batchSize)
-  {
     this.deleteHandler = deleteHandler;
-    this.batchSize = batchSize;
   }
 
   @Override
@@ -178,7 +169,7 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
                                                   .stream()
                                                   .limit(remaining)
                                                   .collect(Collectors.toList());
-      for (List<SegmentId> batch : Lists.partition(segmentsToMark, batchSize)) {
+      for (List<SegmentId> batch : Lists.partition(segmentsToMark, MARK_UNUSED_BATCH_SIZE)) {
         final Stopwatch updateTime = Stopwatch.createStarted();
         final int updatedCount = deleteHandler.markSegmentsAsUnused(datasource, new HashSet<>(batch));
         log.info(
