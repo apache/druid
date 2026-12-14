@@ -89,7 +89,11 @@ class CommonCacheNotifierTest
   private CommonCacheNotifier createNotifier(boolean enableNotifications, long timeoutMs)
   {
     BasicAuthDBConfig config = new BasicAuthDBConfig(
-        null, null, null, null, null,
+        null,
+        null,
+        null,
+        null,
+        null,
         enableNotifications,
         timeoutMs,
         10
