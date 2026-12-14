@@ -216,11 +216,12 @@ A v10 segment is a single file named `druid.segment`. If the segment was written
 The file is a header followed by one or more containers:
 
 ```
-| version | header compression | header length | header JSON | container 0 | ... | container N |
+| version | header compression | header length | [compressed length] | header JSON | container 0 | ... | container N |
 ```
 
 - The first byte is the format version, `0x0A` (10).
 - The second byte identifies the compression applied to the header, chosen by the `metadataCompression` property of the `indexSpec`. Druid leaves the header uncompressed when compressing would not make it smaller.
+- The header length is the size of the header JSON before compression, as a 4-byte little-endian integer. When the header is compressed, a second 4-byte integer gives its compressed size and the compressed bytes follow it. Otherwise the header JSON follows the length directly.
 - The header is a JSON document that describes everything after it: the position and size of each container, the position and size of every internal file within the containers, a descriptor for each column that says how to read it, the list of internal files each column needs, the segment's interval, the bitmap encoding, and the projections stored in the segment. The first projection is always the base table spec, which records the segment's [table layout](../development/extensions-core/catalog.md#the-base-table): plain, rollup, or clustered.
 - Each container is a concatenation of internal files. A container is at most 2 GB so that it can be memory mapped as a single buffer, which is the same limit smoosh files observe.
 

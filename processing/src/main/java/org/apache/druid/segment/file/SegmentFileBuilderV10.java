@@ -58,7 +58,10 @@ import java.util.TreeMap;
  * consolidated segment file.
  * <p>
  * V10 file format:
- * | version (byte) | meta compression (byte) | meta length (int) | meta json | container 0 | ... | container n |
+ * | version (byte) | meta compression (byte) | meta length (int) | [compressed length (int)] | meta json | container 0 | ... | container n |
+ * <p>
+ * The compressed length is present only when the compression byte is not {@link CompressionStrategy#NONE};
+ * see {@link SegmentFileMetadataReader}.
  * <p>
  * Containers are scoped to exactly one declared bundle. Callers declare which bundle they are writing via
  * {@link #startFileBundle(String)} before writing its files; a new container is started when the declared bundle
