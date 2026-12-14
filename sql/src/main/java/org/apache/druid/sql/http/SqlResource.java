@@ -68,7 +68,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -352,11 +351,7 @@ public class SqlResource
 
   private static boolean isOwner(final AuthenticationResult requester, @Nullable final AuthenticationResult owner)
   {
-    return owner != null
-           && requester.getIdentity() != null
-           && requester.getAuthenticatedBy() != null
-           && Objects.equals(requester.getIdentity(), owner.getIdentity())
-           && Objects.equals(requester.getAuthenticatedBy(), owner.getAuthenticatedBy());
+    return owner != null && AuthorizationUtils.isSameUser(requester, owner.getIdentity(), owner.getAuthenticatedBy());
   }
 
   /**
