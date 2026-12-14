@@ -1,0 +1,111 @@
+#!/bin/bash
+
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Prints the Maven arguments that select the part of the reactor a change affects; logs the decision on stderr.
+#   none                     no changed file is in a module: the test jobs are skipped
+#   -Daffected.reactor=all   the whole reactor; Maven ignores the property, it only marks the full run in the log
+#   -pl <dir>,... -amd       the changed modules and the modules that depend on them
+# Changed files are listed like GitHub path filters do: a pull request diffs three-dot base...head,
+# a push two-dot before..after. A push selects only none or the whole reactor.
+#
+# Usage: affected_reactor                   in CI, from GITHUB_EVENT_NAME and GITHUB_EVENT_PATH
+#        affected_reactor <base> <head>     the change base...head, as a pull request
+
+set -euo pipefail
+
+export LC_ALL=C
+
+ALL=-Daffected.reactor=all
+
+IGNORED=(':!*.md' ':!dev' ':!distribution/bin' ':!docs' ':!examples/*/jupyter-notebooks/*' ':!web-console' ':!website')
+
+report() {
+  printf '%s\n' "$*" >&2
+}
+
+decide() {
+  report "🎯 affected_reactor = $1   ($2)"
+  echo "$1"
+  exit 0
+}
+
+# Lists the changed files under the pathspecs, except the ignored ones, and logs each one after the label $1.
+changed() {
+  local label=$1
+  shift
+  # Without --no-renames a moved file lists only its new path, and the module it left would not be tested.
+  git diff --no-renames --name-only "$RANGE" -- "$@" "${IGNORED[@]}" | tee >(sed "s|^|$label|" >&2)
+}
+
+if [ $# -eq 2 ]; then
+  EVENT=local
+  BASE=$1
+  HEAD=$2
+else
+  EVENT=$GITHUB_EVENT_NAME
+  case "$EVENT" in
+    pull_request)
+      BASE=$(jq -r .pull_request.base.sha "$GITHUB_EVENT_PATH")
+      HEAD=$(jq -r .pull_request.head.sha "$GITHUB_EVENT_PATH")
+      ;;
+    push)
+      BASE=$(jq -r .before "$GITHUB_EVENT_PATH")
+      HEAD=$(jq -r .after "$GITHUB_EVENT_PATH")
+      ;;
+    *)
+      echo "usage: $0 [<base> <head>]; event '$EVENT' is neither pull_request nor push" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+report "🧭 event      $EVENT"
+
+if [ "$EVENT" = push ]; then
+  if [[ $BASE =~ ^0+$ ]]; then
+    decide "$ALL" "new branch: no commit before the push"
+  fi
+  if ! git cat-file -e "$BASE^{commit}" 2> /dev/null; then
+    decide "$ALL" "the commit before the push, $BASE, is not in the clone"
+  fi
+  RANGE=$BASE..$HEAD
+else
+  if ! git merge-base "$BASE" "$HEAD" > /dev/null; then
+    decide "$ALL" "no merge base of $BASE and $HEAD in the clone"
+  fi
+  RANGE=$BASE...$HEAD
+fi
+
+report "🔀 diff       $RANGE"
+
+# Every directory with a pom.xml is a module. Deeper directories come first, so that sed maps a file to its nearest one.
+MODULE_LIST=$(git ls-tree -r --name-only "$HEAD" | sed -n 's#/pom\.xml$##p' | sort -r)
+mapfile -t MODULES <<< "$MODULE_LIST"
+
+ROOT=$(changed '🌐 root       ' . "${MODULES[@]/#/:!}")
+AFFECTED=$(changed '📦 module     ' "${MODULES[@]}" | sed -E "s#^($(paste -sd'|' <<< "$MODULE_LIST"))/.*#\1#" | sort -u | paste -sd,)
+
+if [ -n "$ROOT" ]; then
+  decide "$ALL" "files outside the modules changed"
+fi
+if [ -z "$AFFECTED" ]; then
+  decide none "no changed file is in a module"
+fi
+if [ "$EVENT" = push ]; then
+  decide "$ALL" "a push tests the whole reactor"
+fi
+decide "-pl $AFFECTED -amd" "only module files changed"

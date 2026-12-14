@@ -1,0 +1,119 @@
+#!/bin/bash
+
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Writes a markdown report on how long the finished jobs of a workflow run waited for a runner and how long they held one.
+#
+# Usage: runner_usage_report [<run-id>]
+#
+# The run id defaults to $GITHUB_RUN_ID. $GITHUB_REPOSITORY and $GH_TOKEN must be set.
+# The report goes to stdout, and is appended to $GITHUB_STEP_SUMMARY when that is set.
+#
+#   wait          = started_at - created_at    (a job is created when its `needs` are done)
+#   executor      = completed_at - started_at
+#   wall          = last completed_at - first created_at
+#   critical path = the chain of `needs` that ends with the last finished job
+#
+# Jobs that got no runner, as they were skipped or cancelled in the queue, and jobs that still run,
+# such as the job that runs this script, are left out.
+
+set -euo pipefail
+
+RUN_ID=${1:-${GITHUB_RUN_ID:?no run id given and GITHUB_RUN_ID is not set}}
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
+
+JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" --jq '.jobs[]' | jq -s .)
+
+jq -r '
+  def ts: fromdateiso8601;
+  def minutes: . / 60 * 10 | round / 10;
+  def sum(f): map(f) | add;
+  # A job cancelled in the queue has a started_at, but no runner.
+  def held_runner: (.runner_name // "") != "" and .completed_at != null;
+  def ran: .started_at != null and .completed_at != null and .conclusion != "skipped";
+
+  def job:
+    {name: (.name | split(" / ") | last), url: .html_url, result: .conclusion,
+     created: (.created_at | ts), started: (.started_at | ts), completed: (.completed_at | ts),
+     # step arguments are dropped, so that the shards of one script share a row
+     steps: [.steps[] | select(ran) | {name: (.name | sub(" -.*"; "")), took: ((.completed_at | ts) - (.started_at | ts))}]}
+    | .wait = .started - .created
+    | .executor = .completed - .started;
+
+  # The API has no `needs`, but a job is created in the second its last `needs` job completes:
+  # the job that completed last before a job was created is taken as its predecessor.
+  def critical_path:
+    . as $jobs
+    | [max_by(.completed)
+       | recurse(.created as $c
+                 | [$jobs[] | select(.completed <= $c and .created < $c)]
+                 | if length > 0 then max_by(.completed) else empty end)]
+    | reverse;
+
+  def family: sub("-\\[[^\\]]*\\]$"; "");
+  def shards:
+    group_by(.name | family)
+    | map(select(length > 1) | {name: (.[0].name | family), count: length, fastest: min_by(.executor), slowest: max_by(.executor)});
+
+  def steps:
+    [.[].steps[]]
+    | group_by(.name)
+    | map({name: .[0].name, jobs: length, total: sum(.took), longest: (map(.took) | max)})
+    | map(select(.total | minutes > 0))
+    | sort_by(-.total);
+
+  def link: "[`\(.name)`](\(.url))";
+  def result: {success: "✅", failure: "❌", cancelled: "⛔"}[.] // .;
+  def job_table:
+    "| Job | Result | Wait (min) | Executor (min) |",
+    "|---|---|--:|--:|",
+    (.[] | "| \(link) | \(.result | result) | \(.wait | minutes) | \(.executor | minutes) |");
+
+  [.[] | select(held_runner) | job]
+  | if length == 0 then error("no finished jobs in run") else sort_by(.started) end
+  | critical_path as $path
+  | "### ⏱️ Runner usage",
+    "",
+    "- Wall time: **\((map(.completed) | max) - (map(.created) | min) | minutes) min**",
+    "- Critical path: **\($path | sum(.wait) | minutes) min** wait + **\($path | sum(.executor) | minutes) min** executor",
+    "- All \(length) jobs: **\(sum(.wait) | minutes) min** wait + **\(sum(.executor) | minutes) min** executor",
+    "",
+    "#### 🛤️ Critical path",
+    "",
+    ($path | job_table),
+    "",
+    (shards | select(length > 0)
+     | "#### 🧩 Shards",
+       "",
+       "| Job | Shards | Fastest (min) | Slowest (min) | Spread (min) |",
+       "|---|--:|--:|--:|--:|",
+       (.[] | "| \(.name) | \(.count) | \(.fastest.executor | minutes) \(.fastest | link) | \(.slowest.executor | minutes) \(.slowest | link) | \(.slowest.executor - .fastest.executor | minutes) |"),
+       ""),
+    "<details><summary>📋 All jobs</summary>",
+    "",
+    job_table,
+    "",
+    "</details>",
+    "",
+    (steps | select(length > 0)
+     | "<details><summary>🪜 Steps, summed over all jobs</summary>",
+       "",
+       "| Step | Jobs | Total (min) | Longest (min) |",
+       "|---|--:|--:|--:|",
+       (.[] | "| \(.name) | \(.jobs) | \(.total | minutes) | \(.longest | minutes) |"),
+       "",
+       "</details>")
+' <<< "$JOBS" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
