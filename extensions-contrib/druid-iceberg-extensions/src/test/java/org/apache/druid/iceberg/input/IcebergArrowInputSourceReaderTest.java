@@ -34,6 +34,7 @@ import org.apache.druid.iceberg.filter.IcebergEqualsFilter;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
@@ -489,6 +490,42 @@ public class IcebergArrowInputSourceReaderTest
   }
 
   @Test
+  public void testBadTimestampsAreParseErrors() throws IOException
+  {
+    final Schema schema = new Schema(
+        Types.NestedField.optional(1, "ts", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get())
+    );
+    final Table table = catalog.retrieveCatalog().createTable(tableId, schema);
+    writeRows(
+        table,
+        schema,
+        record(schema, "ts", "2024-01-01T00:00:00Z", "name", "first"),
+        record(schema, "ts", null, "name", "nullTimestamp"),
+        record(schema, "ts", "not-a-time", "name", "badTimestamp"),
+        record(schema, "ts", "2024-01-01T01:00:00Z", "name", "last")
+    );
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("ts", "iso", null),
+        DimensionsSpec.builder().setDimensions(ImmutableList.of(new StringDimensionSchema("name"))).build(),
+        ColumnsFilter.all()
+    );
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        inputRowSchema,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    Assertions.assertEquals(
+        ImmutableList.of("first", "ParseException", "ParseException", "last"),
+        namesOrParseErrors(reader.read(new NoopInputStats()))
+    );
+  }
+
+  @Test
   public void testSchemaEvolutionRejectsFieldsMissingFromOlderFiles() throws IOException
   {
     final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
@@ -642,6 +679,31 @@ public class IcebergArrowInputSourceReaderTest
     try (CloseableIterator<InputRow> it = reader.read(new NoopInputStats())) {
       while (it.hasNext()) {
         result.add(it.next());
+      }
+    }
+    return result;
+  }
+
+  private static GenericRecord record(final Schema schema, final Object... fieldsAndValues)
+  {
+    final GenericRecord record = GenericRecord.create(schema);
+    for (int i = 0; i < fieldsAndValues.length; i += 2) {
+      record.setField((String) fieldsAndValues[i], fieldsAndValues[i + 1]);
+    }
+    return record;
+  }
+
+  private static List<String> namesOrParseErrors(final CloseableIterator<InputRow> rows) throws IOException
+  {
+    final List<String> result = new ArrayList<>();
+    try (rows) {
+      while (rows.hasNext()) {
+        try {
+          result.add((String) rows.next().getRaw("name"));
+        }
+        catch (ParseException e) {
+          result.add("ParseException");
+        }
       }
     }
     return result;
