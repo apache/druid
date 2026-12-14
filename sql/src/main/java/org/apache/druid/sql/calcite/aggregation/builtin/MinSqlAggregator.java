@@ -124,8 +124,6 @@ public class MinSqlAggregator extends SimpleSqlAggregator
         return new FloatMinAggregatorFactory(name, fieldName, null, macroTable);
       case DOUBLE:
         return new DoubleMinAggregatorFactory(name, fieldName, null, macroTable);
-      case STRING:
-        return new StringMinAggregatorFactory(name, fieldName, null, null, macroTable);
       default:
         throw SimpleSqlAggregator.badTypeException(fieldName, "MIN", aggregationType);
     }
