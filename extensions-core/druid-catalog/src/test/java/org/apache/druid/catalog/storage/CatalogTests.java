@@ -65,9 +65,9 @@ public class CatalogTests
         if ("forbidden".equals(resource.getName())) {
           return Access.DENIED;
         }
-        return new Access(
-            WRITER_USER.equals(userName) ||
-            READER_USER.equals(userName) && action == Action.READ);
+        return WRITER_USER.equals(userName) || READER_USER.equals(userName) && action == Action.READ
+               ? Access.OK
+               : Access.DENIED;
       }
       return Access.OK;
     }

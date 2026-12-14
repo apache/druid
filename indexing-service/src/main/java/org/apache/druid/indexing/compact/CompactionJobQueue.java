@@ -19,7 +19,7 @@
 
 package org.apache.druid.indexing.compact;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.apache.druid.client.DataSourcesSnapshot;
 import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.indexing.ClientCompactionTaskQuery;
@@ -86,7 +86,7 @@ public class CompactionJobQueue
   private final CompactionCandidateSearchPolicy searchPolicy;
   private final ClusterCompactionConfig clusterCompactionConfig;
 
-  private final ObjectMapper objectMapper;
+  private final JsonMapper objectMapper;
   private final CompactionStatusTracker statusTracker;
   private final TaskActionClientFactory taskActionClientFactory;
   private final OverlordClient overlordClient;
@@ -111,7 +111,7 @@ public class CompactionJobQueue
       GlobalTaskLockbox taskLockbox,
       OverlordClient overlordClient,
       BrokerClient brokerClient,
-      ObjectMapper objectMapper,
+      JsonMapper objectMapper,
       IndexingStateStorage indexingStateStorage,
       IndexingStateCache indexingStateCache
   )

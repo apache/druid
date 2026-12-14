@@ -37,10 +37,16 @@ import java.util.Map;
 /**
  *
  */
+/**
+ * Transforms and filters {@link InputRow} objects according to a {@link TransformSpec}.
+ * <p>
+ * This class is not thread-safe because it holds mutable per-row state for filter evaluation.
+ */
 public class Transformer
 {
   private final Map<String, RowFunction> transforms = new HashMap<>();
-  private final ThreadLocal<Row> rowSupplierForValueMatcher = new ThreadLocal<>();
+  @Nullable
+  private Row currentRow;
   private final ValueMatcher valueMatcher;
 
   Transformer(final TransformSpec transformSpec)
@@ -54,7 +60,7 @@ public class Transformer
                                   .makeMatcher(
                                       RowBasedColumnSelectorFactory.create(
                                           RowAdapters.standardRow(),
-                                          rowSupplierForValueMatcher::get,
+                                          () -> currentRow,
                                           RowSignature.empty(), // sad
                                           false
                                       )
@@ -110,7 +116,7 @@ public class Transformer
       return true;
     }
 
-    rowSupplierForValueMatcher.set(transformedRow);
+    currentRow = transformedRow;
     return valueMatcher.matches(false);
   }
 
@@ -149,7 +155,7 @@ public class Transformer
         final List<InputRow> inputRows = inputRowListPlusRawValues.getInputRows();
         final List<Map<String, Object>> inputVals = inputRowListPlusRawValues.getRawValuesList();
         for (int i = 0; i < size; i++) {
-          rowSupplierForValueMatcher.set(inputRows.get(i));
+          currentRow = inputRows.get(i);
           if (valueMatcher.matches(false)) {
             matchedRows.add(inputRows.get(i));
             matchedVals.add(inputVals.get(i));
