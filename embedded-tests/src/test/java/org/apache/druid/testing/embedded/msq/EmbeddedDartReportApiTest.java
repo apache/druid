@@ -41,7 +41,6 @@ import org.apache.druid.msq.indexing.report.MSQTaskReportPayload;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.http.ClientSqlQuery;
-import org.apache.druid.server.metrics.LatchableEmitter;
 import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
@@ -320,15 +319,9 @@ public class EmbeddedDartReportApiTest extends BaseDartQueryTest
     final boolean canceled = msqApis.cancelDartQuery(sqlQueryId, broker1);
     Assertions.assertTrue(canceled, "Query cancellation should be accepted");
 
-    // Step 4: Wait for the sqlQuery/time metric to be emitted (signals query completion)
-    final LatchableEmitter emitter = broker1.latchableEmitter();
-    emitter.waitForEvent(
-        event -> event.hasMetricName("sqlQuery/time")
-                      .hasDimension("id", sqlQueryId)
-    );
-
-    // Step 5: Fetch the report again - should now be in FAILED state
-    final GetQueryReportResponse canceledReport = msqApis.getDartQueryReport(sqlQueryId, broker1);
+    // Step 4: Wait for the completed report, which should now be in FAILED state. The sqlQuery/time metric can be
+    // emitted before the controller is deregistered, while the live report still says RUNNING.
+    final GetQueryReportResponse canceledReport = waitForCompletedReports(sqlQueryId, broker1).get(0);
 
     Assertions.assertNotNull(canceledReport, "Report should be available for canceled query");
     Assertions.assertNotNull(canceledReport.getReportMap(), "Report map should not be null");

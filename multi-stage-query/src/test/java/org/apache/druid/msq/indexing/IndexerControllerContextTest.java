@@ -78,6 +78,7 @@ public class IndexerControllerContextTest
         QueryContextParameters.SQL_QUERY_ID.getName(), "sql-query-id",
         QueryContextParameters.MAX_THREADS.getName(), 2,
         QueryContextParameters.STORE_EMPTY_COLUMNS.getName(), false,
+        QueryContextParameters.BUILD_V10.getName(), true,
         QueryContextParameters.FINALIZE_AGGREGATIONS.getName(), false,
         QueryContextParameters.ARRAY_INGEST_MODE.getName(), "array"
     );
@@ -101,6 +102,7 @@ public class IndexerControllerContextTest
     Assertions.assertEquals("sql-query-id", taskContext.get(QueryContextParameters.SQL_QUERY_ID.getName()));
     Assertions.assertEquals(2, taskContext.get(QueryContextParameters.MAX_THREADS.getName()));
     Assertions.assertEquals(false, taskContext.get(Tasks.STORE_EMPTY_COLUMNS_KEY));
+    Assertions.assertEquals(true, taskContext.get(Tasks.BUILD_V10_KEY));
     Assertions.assertEquals(
         TaskReportMSQDestination.instance().toSelectDestination().getName(),
         taskContext.get(QueryContextParameters.SELECT_DESTINATION.getName())

@@ -58,6 +58,11 @@ public class Tasks
   public static final String FORCE_TIME_CHUNK_LOCK_KEY = "forceTimeChunkLock";
   public static final String STORE_EMPTY_COLUMNS_KEY = "storeEmptyColumns";
   public static final String VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_KEY = "virtualStoragePartialDownloadsEnabled";
+  /**
+   * Context flag to override {@code druid.indexer.task.buildV10} for a single task: whether the task writes segments
+   * with {@link org.apache.druid.segment.IndexMergerV10}.
+   */
+  public static final String BUILD_V10_KEY = "buildV10";
   public static final String USE_SHARED_LOCK = "useSharedLock";
   public static final String TASK_LOCK_TYPE = "taskLockType";
   public static final String USE_CONCURRENT_LOCKS = "useConcurrentLocks";

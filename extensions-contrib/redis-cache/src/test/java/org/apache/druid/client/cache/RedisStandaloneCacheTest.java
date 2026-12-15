@@ -22,6 +22,7 @@ package org.apache.druid.client.cache;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.fppt.jedismock.RedisServer;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
 import com.google.inject.Inject;
@@ -31,7 +32,7 @@ import org.apache.druid.client.CacheUtil;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.junit.jupiter.api.AfterEach;
@@ -95,8 +96,9 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
     String json = "{ \"host\": \"localhost\", \"port\": 6379, \"expiration\": 3600}";
     final RedisCacheConfig config = new ObjectMapper().readValue(json, RedisCacheConfig.class);
 
-    Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test/redis");
               binder.bindConstant().annotatedWith(Names.named("servicePort")).to(0);
@@ -126,8 +128,9 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   {
     final String uuid = UUID.randomUUID().toString();
     System.setProperty(uuid + ".type", "redis");
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test/redis");
               binder.bindConstant().annotatedWith(Names.named("servicePort")).to(0);
