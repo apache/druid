@@ -50,6 +50,7 @@ import org.apache.druid.msq.indexing.LegacyMSQSpec;
 import org.apache.druid.msq.indexing.MSQControllerTask;
 import org.apache.druid.msq.indexing.MSQTuningConfig;
 import org.apache.druid.msq.indexing.destination.DataSourceMSQDestination;
+import org.apache.druid.msq.indexing.error.CannotParseExternalDataFault;
 import org.apache.druid.msq.indexing.error.ColumnNameRestrictedFault;
 import org.apache.druid.msq.indexing.error.RowTooLargeFault;
 import org.apache.druid.msq.indexing.error.TooManySegmentsInTimeChunkFault;
@@ -1009,6 +1010,86 @@ public class MSQInsertTest extends MSQTestBase
                          )
                      )
                      .verifyExecutionError();
+  }
+
+  @MethodSource("data")
+  @ParameterizedTest(name = "{index}:with context {0}")
+  public void testInsertMultiValueClusteringColumnIntoCatalogClusteredBaseTable(
+      String contextName,
+      Map<String, Object> context
+  )
+  {
+    // dim3 has two values in two rows of foo. Those rows fit no cluster group, so they are unparseable, and the
+    // default maxParseExceptions of zero fails the query.
+    testIngestQuery().setSql(
+                         "insert into fooClusteredUnsealed "
+                         + "select __time, dim3 as channel, cnt as delta from foo partitioned by day"
+                     )
+                     .setQueryContext(context)
+                     .setExpectedDataSource("fooClusteredUnsealed")
+                     .setExpectedRowSignature(
+                         RowSignature.builder()
+                                     .add("channel", ColumnType.STRING)
+                                     .add("__time", ColumnType.LONG)
+                                     .add("delta", ColumnType.LONG)
+                                     .build()
+                     )
+                     .setExpectedMSQFault(
+                         new CannotParseExternalDataFault(
+                             "Clustering column[channel] has multiple values[a, b], but must have at most one value"
+                             + " per row"
+                         )
+                     )
+                     .verifyResults();
+  }
+
+  @MethodSource("data")
+  @ParameterizedTest(name = "{index}:with context {0}")
+  public void testInsertMultiValueClusteringColumnIntoCatalogClusteredBaseTableWithMaxParseExceptions(
+      String contextName,
+      Map<String, Object> context
+  )
+  {
+    testIngestQuery().setSql(
+                         "insert into fooClusteredUnsealed "
+                         + "select __time, dim3 as channel, cnt as delta from foo partitioned by day"
+                     )
+                     .setQueryContext(
+                         QueryContexts.override(
+                             context,
+                             QueryContext.ofMap(QueryContextParameters.MAX_PARSE_EXCEPTIONS, 2L)
+                         )
+                     )
+                     .setExpectedDataSource("fooClusteredUnsealed")
+                     .setExpectedRowSignature(
+                         RowSignature.builder()
+                                     .add("channel", ColumnType.STRING)
+                                     .add("__time", ColumnType.LONG)
+                                     .add("delta", ColumnType.LONG)
+                                     .build()
+                     )
+                     // The rows of 2000-01-01 and 2000-01-02 are dropped, so those days have no segment.
+                     .setExpectedSegments(
+                         ImmutableSet.of(
+                             SegmentId.of("fooClusteredUnsealed", Intervals.of("2000-01-03/P1D"), "test", 0),
+                             SegmentId.of("fooClusteredUnsealed", Intervals.of("2001-01-01/P1D"), "test", 0),
+                             SegmentId.of("fooClusteredUnsealed", Intervals.of("2001-01-02/P1D"), "test", 0),
+                             SegmentId.of("fooClusteredUnsealed", Intervals.of("2001-01-03/P1D"), "test", 0)
+                         )
+                     )
+                     .setExpectedResultRows(
+                         ImmutableList.of(
+                             new Object[]{"d", 946857600000L, 1L},
+                             new Object[]{"", 978307200000L, 1L},
+                             new Object[]{null, 978393600000L, 1L},
+                             new Object[]{null, 978480000000L, 1L}
+                         )
+                     )
+                     .setExpectedSegmentGenerationProgressCountersForStageWorker(
+                         CounterSnapshotMatcher.with().segmentRowsProcessed(4),
+                         1, 0
+                     )
+                     .verifyResults();
   }
 
   @MethodSource("data")

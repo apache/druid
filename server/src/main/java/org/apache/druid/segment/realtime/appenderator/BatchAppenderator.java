@@ -402,7 +402,12 @@ public class BatchAppenderator implements Appenderator
           MoreExecutors.directExecutor()
       );
     }
-    return new AppenderatorAddResult(identifier, sinksMetadata.get(identifier).numRowsInSegment, false);
+    return new AppenderatorAddResult(
+        identifier,
+        sinksMetadata.get(identifier).numRowsInSegment,
+        false,
+        addResult.getParseException()
+    );
   }
 
   /**

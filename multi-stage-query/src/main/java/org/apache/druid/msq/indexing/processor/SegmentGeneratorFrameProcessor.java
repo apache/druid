@@ -38,8 +38,11 @@ import org.apache.druid.frame.processor.ReturnOrAwait;
 import org.apache.druid.frame.read.FrameReader;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.druid.msq.counters.SegmentGenerationProgressCounter;
+import org.apache.druid.msq.counters.WarningCounters;
 import org.apache.druid.msq.exec.MSQTasks;
+import org.apache.druid.msq.indexing.error.CannotParseExternalDataFault;
 import org.apache.druid.msq.querykit.ReadableInput;
 import org.apache.druid.segment.BaseObjectColumnValueSelector;
 import org.apache.druid.segment.ColumnSelectorFactory;
@@ -63,6 +66,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegment>
@@ -76,6 +80,8 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
   private final List<String> dimensionsForInputRows;
   private final Object2IntMap<String> outputColumnNameToFrameColumnNumberMap;
   private final SegmentGenerationProgressCounter segmentGenerationProgressCounter;
+  private final WarningCounters warningCounters;
+  private final Consumer<Throwable> warningPublisher;
   private boolean firstRun = true;
   private long rowsWritten = 0L;
 
@@ -85,7 +91,9 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
       final List<String> dimensionsForInputRows,
       final Appenderator appenderator,
       final SegmentIdWithShardSpec segmentIdWithShardSpec,
-      final SegmentGenerationProgressCounter segmentGenerationProgressCounter
+      final SegmentGenerationProgressCounter segmentGenerationProgressCounter,
+      final WarningCounters warningCounters,
+      final Consumer<Throwable> warningPublisher
   )
   {
     this.inChannel = readableInput.getChannel();
@@ -94,6 +102,8 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
     this.segmentIdWithShardSpec = segmentIdWithShardSpec;
     this.dimensionsForInputRows = dimensionsForInputRows;
     this.segmentGenerationProgressCounter = segmentGenerationProgressCounter;
+    this.warningCounters = warningCounters;
+    this.warningPublisher = warningPublisher;
 
     outputColumnNameToFrameColumnNumberMap = new Object2IntOpenHashMap<>();
     outputColumnNameToFrameColumnNumberMap.defaultReturnValue(-1);
@@ -204,9 +214,16 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
         }
 
         try {
-          rowsWritten++;
-          appenderator.add(segmentIdWithShardSpec, inputRow, null);
-          segmentGenerationProgressCounter.incrementRowsProcessed(1);
+          final ParseException parseException =
+              appenderator.add(segmentIdWithShardSpec, inputRow, null).getParseException();
+          if (parseException != null && !parseException.isFromPartiallyValidRow()) {
+            // The row was not added. Report it like an unparseable input row, so maxParseExceptions applies.
+            warningCounters.incrementWarningCount(CannotParseExternalDataFault.CODE);
+            warningPublisher.accept(parseException);
+          } else {
+            rowsWritten++;
+            segmentGenerationProgressCounter.incrementRowsProcessed(1);
+          }
         }
         catch (Exception e) {
           Throwables.throwIfUnchecked(e);

@@ -219,7 +219,9 @@ public class SegmentGeneratorStageProcessor implements StageProcessor<Set<DataSe
               dataSchema.getDimensionsSpec().getDimensionNames(),
               appenderator,
               segmentIdWithShardSpec,
-              segmentGenerationProgressCounter
+              segmentGenerationProgressCounter,
+              context.counters().warnings(),
+              context::onWarning
           );
         }
     );
