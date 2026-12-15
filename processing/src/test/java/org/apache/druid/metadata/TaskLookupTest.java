@@ -21,6 +21,7 @@ package org.apache.druid.metadata;
 
 import nl.jqno.equalsverifier.EqualsVerifier;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
 import org.apache.druid.metadata.TaskLookup.CompleteTaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
@@ -102,6 +103,27 @@ public class TaskLookupTest
           || timestampBeforeLookupCreated.isBefore(lookup.getTasksCreatedPriorTo())
       );
       Assertions.assertFalse(lookup.isNil());
+    }
+
+    @Test
+    public void testWithCreatedTimeInterval()
+    {
+      final CompleteTaskLookup lookup =
+          CompleteTaskLookup.withCreatedTimeInterval(3, Intervals.of("2021-08-12/2021-08-13"))
+                            .withMinTimestampIfAbsent(DateTimes.of("2000"));
+      Assertions.assertEquals(3, lookup.getMaxTaskStatuses());
+      Assertions.assertTrue(lookup.hasTaskCreatedTimeFilter());
+      Assertions.assertEquals(DateTimes.of("2021-08-12"), lookup.getTasksCreatedPriorTo());
+      Assertions.assertEquals(DateTimes.of("2021-08-13"), lookup.getCreatedTimeEnd());
+    }
+
+    @Test
+    public void testWithNullCreatedTimeInterval()
+    {
+      final CompleteTaskLookup lookup = CompleteTaskLookup.withCreatedTimeInterval(null, null);
+      Assertions.assertFalse(lookup.hasTaskCreatedTimeFilter());
+      Assertions.assertNull(lookup.getCreatedTimeEnd());
+      Assertions.assertEquals(CompleteTaskLookup.of(null, null), lookup);
     }
 
     @Test

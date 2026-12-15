@@ -38,7 +38,6 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.metadata.LockFilterPolicy;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
-import org.joda.time.Duration;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
@@ -188,6 +187,14 @@ public class TaskQueryTool
     }
   }
 
+  /**
+   * Retrieves the statuses of tasks matching all of the given filters.
+   *
+   * @param createdTimeInterval ISO-8601 interval delimited by '_' instead of '/'. Only the tasks created within this
+   *                            interval (start inclusive, end exclusive) are returned, whatever their state. If null,
+   *                            active tasks are not filtered by created time, and complete tasks are limited to those
+   *                            created within the recently finished threshold of the {@link TaskStorage}.
+   */
   public List<TaskStatusPlus> getTaskStatusPlusList(
       TaskStateLookup state,
       @Nullable String dataSource,
@@ -202,13 +209,8 @@ public class TaskQueryTool
     }
     final TaskRunner taskRunner = taskRunnerOptional.get();
 
-    final Duration createdTimeDuration;
-    if (createdTimeInterval != null) {
-      final Interval theInterval = Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
-      createdTimeDuration = theInterval.toDuration();
-    } else {
-      createdTimeDuration = null;
-    }
+    final Interval theInterval =
+        createdTimeInterval == null ? null : Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
 
     // Ideally, snapshotting in taskStorage and taskRunner should be done atomically,
     // but there is no way to do it today.
@@ -219,10 +221,17 @@ public class TaskQueryTool
     Stream<TaskStatusPlus> taskStatusPlusStream = retrieveTaskStatusesFromMetadataStore(
         state,
         dataSource,
-        createdTimeDuration,
+        theInterval,
         maxCompletedTasks,
         type
     );
+    if (theInterval != null) {
+      // Complete tasks have already been filtered by the CompleteTaskLookup.
+      // The ActiveTaskLookup does not support any filter, so apply the interval to active tasks here.
+      taskStatusPlusStream = taskStatusPlusStream.filter(
+          statusPlus -> statusPlus.getStatusCode().isComplete() || theInterval.contains(statusPlus.getCreatedTime())
+      );
+    }
     final Map<String, ? extends TaskRunnerWorkItem> runnerWorkItems = getTaskRunnerWorkItems(
         taskRunner,
         state,
@@ -315,7 +324,7 @@ public class TaskQueryTool
   private Stream<TaskStatusPlus> retrieveTaskStatusesFromMetadataStore(
       TaskStateLookup state,
       @Nullable String dataSource,
-      Duration createdTimeDuration,
+      @Nullable Interval createdTimeInterval,
       @Nullable Integer maxCompletedTasks,
       @Nullable String type
   )
@@ -327,13 +336,13 @@ public class TaskQueryTool
             TaskLookupType.ACTIVE,
             TaskLookup.ActiveTaskLookup.getInstance(),
             TaskLookupType.COMPLETE,
-            TaskLookup.CompleteTaskLookup.of(maxCompletedTasks, createdTimeDuration)
+            TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(maxCompletedTasks, createdTimeInterval)
         );
         break;
       case COMPLETE:
         taskLookups = ImmutableMap.of(
             TaskLookupType.COMPLETE,
-            TaskLookup.CompleteTaskLookup.of(maxCompletedTasks, createdTimeDuration)
+            TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(maxCompletedTasks, createdTimeInterval)
         );
         break;
       case WAITING:

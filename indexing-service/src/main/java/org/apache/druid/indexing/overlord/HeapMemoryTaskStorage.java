@@ -46,6 +46,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -204,7 +205,7 @@ public class HeapMemoryTaskStorage implements TaskStorage
     processedTaskLookups.forEach((type, lookup) -> {
       if (type == TaskLookupType.COMPLETE) {
         CompleteTaskLookup completed = (CompleteTaskLookup) lookup;
-        tasks.addAll(getCompletedTasksInfo(completed.getTasksCreatedPriorTo(), completed.getMaxTaskStatuses()));
+        tasks.addAll(getCompletedTasksInfo(completed));
       } else {
         tasks.addAll(getActiveTaskInfo(datasource));
       }
@@ -227,10 +228,25 @@ public class HeapMemoryTaskStorage implements TaskStorage
   @Override
   public List<TaskInfo> getCompletedTasksInfo(DateTime start, @Nullable Integer n)
   {
+    return getCompletedTasksInfo(createdTime -> createdTime.isAfter(start), n);
+  }
+
+  private List<TaskInfo> getCompletedTasksInfo(CompleteTaskLookup lookup)
+  {
+    final DateTime start = lookup.getTasksCreatedPriorTo();
+    final DateTime end = lookup.getCreatedTimeEnd();
+    return getCompletedTasksInfo(
+        createdTime -> !createdTime.isBefore(start) && (end == null || createdTime.isBefore(end)),
+        lookup.getMaxTaskStatuses()
+    );
+  }
+
+  private List<TaskInfo> getCompletedTasksInfo(Predicate<DateTime> createdTimeFilter, @Nullable Integer n)
+  {
     Stream<TaskInfo> stream = tasks
         .values()
         .stream()
-        .filter(taskInfo -> taskInfo.getStatus().isComplete() && taskInfo.getCreatedTime().isAfter(start))
+        .filter(taskInfo -> taskInfo.getStatus().isComplete() && createdTimeFilter.test(taskInfo.getCreatedTime()))
         .sorted(Comparator.comparing(TaskInfo::getCreatedTime).reversed());
     if (n != null) {
       stream = stream.limit(n);

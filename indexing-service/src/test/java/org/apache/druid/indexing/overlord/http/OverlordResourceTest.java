@@ -107,6 +107,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 public class OverlordResourceTest
 {
@@ -456,6 +457,45 @@ public class OverlordResourceTest
     Assertions.assertEquals(7, responseObjects.size());
     Assertions.assertEquals("id_5", responseObjects.get(0).getId());
     Assertions.assertEquals("allow", responseObjects.get(0).getDataSource(), "DataSource Check");
+  }
+
+  @Test
+  public void testGetTasksFilterCreatedTimeInterval()
+  {
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(
+                TaskLookupType.ACTIVE,
+                ActiveTaskLookup.getInstance(),
+                TaskLookupType.COMPLETE,
+                CompleteTaskLookup.withCreatedTimeInterval(
+                    5,
+                    Intervals.of("2021-08-12T23:50:00.000Z/2021-08-13T00:00:00.000Z")
+                )
+            ),
+            null
+        )
+    ).andReturn(
+        ImmutableList.of(
+            createTaskStatusPlus("complete", TaskState.SUCCESS, DateTimes.of("2021-08-12T23:51:23.151Z")),
+            createTaskStatusPlus("active_before", TaskState.RUNNING, DateTimes.of("2021-08-12T23:49:59.999Z")),
+            createTaskStatusPlus("active_at_start", TaskState.RUNNING, DateTimes.of("2021-08-12T23:50:00.000Z")),
+            createTaskStatusPlus("active_at_end", TaskState.RUNNING, DateTimes.of("2021-08-13T00:00:00.000Z"))
+        )
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks())
+            .andReturn(ImmutableList.of());
+
+    replayAll();
+
+    final List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
+        .getTasks(null, null, "2021-08-12T23:50:00.000Z_2021-08-13T00:00:00.000Z", 5, null, req)
+        .getEntity();
+    Assertions.assertEquals(
+        List.of("complete", "active_at_start"),
+        responseObjects.stream().map(TaskStatusPlus::getId).collect(Collectors.toList())
+    );
   }
 
   @Test
@@ -1677,13 +1717,29 @@ public class OverlordResourceTest
     return createTaskStatusPlus(taskId, taskState, datasource, "test");
   }
 
+  private TaskStatusPlus createTaskStatusPlus(String taskId, TaskState taskState, DateTime createdTime)
+  {
+    return createTaskStatusPlus(taskId, taskState, "allow", "test", createdTime);
+  }
+
   private TaskStatusPlus createTaskStatusPlus(String taskId, TaskState taskState, String datasource, String taskType)
+  {
+    return createTaskStatusPlus(taskId, taskState, datasource, taskType, DateTime.now(ISOChronology.getInstanceUTC()));
+  }
+
+  private TaskStatusPlus createTaskStatusPlus(
+      String taskId,
+      TaskState taskState,
+      String datasource,
+      String taskType,
+      DateTime createdTime
+  )
   {
     return new TaskStatusPlus(
         taskId,
         null,
         taskType,
-        DateTime.now(ISOChronology.getInstanceUTC()),
+        createdTime,
         DateTimes.EPOCH,
         taskState,
         taskState.isComplete() ? RunnerTaskState.NONE : RunnerTaskState.WAITING,
