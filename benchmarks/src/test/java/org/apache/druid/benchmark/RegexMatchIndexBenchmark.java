@@ -100,11 +100,15 @@ public class RegexMatchIndexBenchmark
       .put("likePrefix", new LikeDimFilter(DIM, "/api/v2/%", null, null))
       .put("likeContains", new LikeDimFilter(DIM, "%timeout%", null, null))
       .put("likeMulti", new LikeDimFilter(DIM, "/api/%orders%.json", null, null))
+      .put("likePrefixSuffix", new LikeDimFilter(DIM, "/api/v2/%.json", null, null))
+      .put("likeSuffix", new LikeDimFilter(DIM, "%.json", null, null))
+      .put("likeContainsMulti", new LikeDimFilter(DIM, "%orders%timeout%", null, null))
       .put("contains", new SearchQueryDimFilter(DIM, new ContainsSearchQuerySpec("timeout", true), null))
       .put("icontains", new SearchQueryDimFilter(DIM, new ContainsSearchQuerySpec("TIMEOUT", false), null))
       .put("notRegexPrefix", new NotDimFilter(new RegexDimFilter(DIM, "^/api/v2/.*", null)))
       .put("notRegexContainsRare", new NotDimFilter(new RegexDimFilter(DIM, ".*timeout.*", null)))
       .put("notLikePrefix", new NotDimFilter(new LikeDimFilter(DIM, "/api/v2/%", null, null)))
+      .put("notLikeContains", new NotDimFilter(new LikeDimFilter(DIM, "%timeout%", null, null)))
       .build();
 
   @Param({"100000", "1000000"})
@@ -125,11 +129,15 @@ public class RegexMatchIndexBenchmark
       "likePrefix",
       "likeContains",
       "likeMulti",
+      "likePrefixSuffix",
+      "likeSuffix",
+      "likeContainsMulti",
       "contains",
       "icontains",
       "notRegexPrefix",
       "notRegexContainsRare",
-      "notLikePrefix"
+      "notLikePrefix",
+      "notLikeContains"
   })
   String filterName;
 
