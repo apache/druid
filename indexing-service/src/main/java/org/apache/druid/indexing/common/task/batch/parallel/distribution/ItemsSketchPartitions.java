@@ -35,7 +35,7 @@ public class ItemsSketchPartitions
   /**
    * Returns the boundaries of {@code numPartitions} partitions of about equal size, starting with the min item and
    * ending with the max item. Unlike {@link ItemsSketch#getPartitionBoundariesFromNumParts}, this does not refuse
-   * counts beyond {@link ItemsSketch#getMaxPartitions()}, and matches datasketches-java 4.2.0.
+   * counts beyond {@link ItemsSketch#getMaxPartitions()}, and uses the same algorithm as datasketches-java 4.2.0.
    */
   public static <T> T[] getBoundaries(final ItemsSketch<T> sketch, final int numPartitions)
   {
