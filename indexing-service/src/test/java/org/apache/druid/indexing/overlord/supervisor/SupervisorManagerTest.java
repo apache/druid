@@ -22,7 +22,7 @@ package org.apache.druid.indexing.overlord.supervisor;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -82,7 +82,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @ExtendWith(EasyMockExtension.class)
 public class SupervisorManagerTest extends EasyMockSupport
 {
-  private static final ObjectMapper MAPPER = new DefaultObjectMapper();
+  private static final JsonMapper MAPPER = new DefaultObjectMapper();
 
   @Mock
   private MetadataSupervisorManager metadataSupervisorManager;
@@ -1475,17 +1475,17 @@ public class SupervisorManagerTest extends EasyMockSupport
     final SupervisorSpec backfillSpec = sourceSpec.createBackfillSpec("backfill-id", boundedStreamConfig, null);
     Assertions.assertEquals("backfill-id", backfillSpec.getId());
     final TestBackfillSupervisorSpec backfillCast = (TestBackfillSupervisorSpec) backfillSpec;
-    final BoundedStreamConfig actualConfig = backfillCast.getIoConfig().getBoundedStreamConfig();
+    final BoundedStreamConfig actualConfig = backfillCast.getSpec().getIOConfig().getBoundedStreamConfig();
     Assertions.assertNotNull(actualConfig);
     Assertions.assertEquals(ImmutableMap.of("0", 100L), actualConfig.getStartSequenceNumbers());
     Assertions.assertEquals(ImmutableMap.of("0", 200L), actualConfig.getEndSequenceNumbers());
-    Assertions.assertEquals(1, backfillCast.getIoConfig().getTaskCount());
+    Assertions.assertEquals(1, backfillCast.getSpec().getIOConfig().getTaskCount());
 
     // With overriding taskCount
     final SupervisorSpec backfillSpecWithCount = sourceSpec.createBackfillSpec("backfill-id-2", boundedStreamConfig, 5);
     Assertions.assertEquals("backfill-id-2", backfillSpecWithCount.getId());
     final TestBackfillSupervisorSpec backfillWithCount = (TestBackfillSupervisorSpec) backfillSpecWithCount;
-    Assertions.assertEquals(5, backfillWithCount.getIoConfig().getTaskCount());
+    Assertions.assertEquals(5, backfillWithCount.getSpec().getIOConfig().getTaskCount());
   }
 
   private static class TestSupervisorSpec implements SupervisorSpec
@@ -1611,14 +1611,8 @@ public class SupervisorManagerTest extends EasyMockSupport
     {
       return new TestBackfillSupervisorSpec(
           backfillId,
-          new IngestionSpec(new IOConfig(getIoConfig().getStream(), taskCount, boundedStreamConfig))
+          new IngestionSpec(new IOConfig(getSpec().getIOConfig().getStream(), taskCount, boundedStreamConfig))
       );
-    }
-
-    @Override
-    public SeekableStreamSupervisorIOConfig getIoConfig()
-    {
-      return getSpec().getIOConfig();
     }
 
     @Override

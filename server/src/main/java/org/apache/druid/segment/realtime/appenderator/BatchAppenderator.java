@@ -621,7 +621,7 @@ public class BatchAppenderator implements Appenderator
             throw e;
           }
           finally {
-            metrics.setPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
+            metrics.incrementPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
             final long persistNanos = persistStopwatch.nanosElapsed();
             final long persistMillis = TimeUnit.NANOSECONDS.toMillis(persistNanos);
             metrics.incrementPersistTimeNanos(persistNanos);

@@ -486,6 +486,71 @@ public class CompressionUtilsTest
   }
 
   @Test
+  public void testLz4DecompressDirectoryClosesInputStreamOnSuccess() throws IOException
+  {
+    final File tmpDir = temporaryFolder.newFolder("testLz4DecompressDirectoryClosesInputStream");
+    final File lz4File = new File(tmpDir, "compressionUtilTest.lz4");
+
+    try (final OutputStream out = new FileOutputStream(lz4File)) {
+      CompressionUtils.Format.LZ4.compressDirectory(testDir, out);
+    }
+
+    final File newDir = new File(tmpDir, "newDir");
+    Assertions.assertTrue(newDir.mkdir());
+
+    final AtomicInteger closeCount = new AtomicInteger(0);
+    try (final InputStream in = new FileInputStream(lz4File)) {
+      final InputStream trackedIn = new FilterInputStream(in)
+      {
+        @Override
+        public void close() throws IOException
+        {
+          closeCount.incrementAndGet();
+          super.close();
+        }
+      };
+
+      final FileUtils.FileCopyResult result = CompressionUtils.Format.LZ4.decompressDirectory(trackedIn, newDir);
+      verifyUnzip(newDir, result, ImmutableMap.of(testFile.getName(), StringUtils.toUtf8(CONTENT)));
+    }
+
+    Assertions.assertEquals(
+        1,
+        closeCount.get(),
+        "lz4DecompressDirectory must close the caller-provided input stream on success"
+    );
+  }
+
+  @Test
+  public void testLz4DecompressDirectoryClosesInputStreamOnFailure() throws IOException
+  {
+    final File tmpDir = temporaryFolder.newFolder("testLz4DecompressDirectoryClosesInputStreamOnFailure");
+    final File newDir = new File(tmpDir, "newDir");
+    Assertions.assertTrue(newDir.mkdir());
+
+    final AtomicInteger closeCount = new AtomicInteger(0);
+    final InputStream trackedIn = new FilterInputStream(new ByteArrayInputStream(new byte[0]))
+    {
+      @Override
+      public void close() throws IOException
+      {
+        closeCount.incrementAndGet();
+        super.close();
+      }
+    };
+
+    Assertions.assertThrows(
+        IOException.class,
+        () -> CompressionUtils.Format.LZ4.decompressDirectory(trackedIn, newDir)
+    );
+    Assertions.assertEquals(
+        1,
+        closeCount.get(),
+        "lz4DecompressDirectory must close the caller-provided input stream on failure"
+    );
+  }
+
+  @Test
   public void testDecompressLz4() throws IOException
   {
     final File tmpDir = temporaryFolder.newFolder("testDecompressLz4");

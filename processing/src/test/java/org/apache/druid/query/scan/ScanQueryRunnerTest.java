@@ -897,6 +897,35 @@ public class ScanQueryRunnerTest extends InitializedNullHandlingTest
     verify(expectedResults, populateNullColumnAtLastForQueryableIndexCase(results, "null_column"));
   }
 
+  @Test
+  public void testScanQueryOverflowingTimeoutDoesntTimeOut()
+  {
+    // DirectDruidClient forwards (Long.MAX_VALUE - brokerNow) when timeout is 0, so
+    // System.currentTimeMillis() + timeout on the data server can exceed Long.MAX_VALUE.
+    for (long timeout : new long[]{Long.MAX_VALUE - 1000L, Long.MAX_VALUE}) {
+      ScanQuery query = newTestQuery()
+          .intervals(I_0112_0114)
+          .virtualColumns(EXPR_COLUMN)
+          .context(QueryContext.ofMap(QueryContextParameters.TIMEOUT, timeout))
+          .build();
+
+      ResponseContext responseContext = DefaultResponseContext.createEmpty();
+      Iterable<ScanResultValue> results = FACTORY.mergeRunners(
+          DirectQueryProcessingPool.INSTANCE,
+          ImmutableList.of(runner)
+      ).run(QueryPlus.wrap(query), responseContext).toList();
+
+      Assertions.assertEquals(Long.MAX_VALUE, responseContext.getTimeoutTime());
+      List<ScanResultValue> expectedResults = toExpected(
+          toFullEvents(V_0112_0114),
+          columns,
+          0,
+          3
+      );
+      verify(expectedResults, populateNullColumnAtLastForQueryableIndexCase(results, "null_column"));
+    }
+  }
+
   private List<List<Map<String, Object>>> toFullEvents(final String[]... valueSet)
   {
     return toEvents(

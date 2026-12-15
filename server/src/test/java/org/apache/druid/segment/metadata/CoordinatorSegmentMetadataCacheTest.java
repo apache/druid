@@ -28,6 +28,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
+import com.google.common.util.concurrent.Futures;
 import org.apache.druid.client.DataSourcesSnapshot;
 import org.apache.druid.client.DruidServer;
 import org.apache.druid.client.InternalQueryConfig;
@@ -1677,11 +1678,12 @@ public class CoordinatorSegmentMetadataCacheTest extends CoordinatorSegmentMetad
     segmentSchemaCache.resetSchemaForPublishedSegments(segmentMetadataMap.build(), schemaPayloadMap.build());
     segmentSchemaCache.setInitialized();
 
-    serverView = new TestCoordinatorServerView(Collections.emptyList(), Collections.emptyList());
+    // Announce segments before timelineInitialized, so initialization waits for "foo".
+    serverView = new TestCoordinatorServerView(List.of(segment1, segment2), Collections.emptyList());
 
     final StubServiceEmitter emitter = new StubServiceEmitter();
 
-    CountDownLatch latch = new CountDownLatch(2);
+    final CountDownLatch foo2RebuiltLatch = new CountDownLatch(1);
     CoordinatorSegmentMetadataCache schema = new CoordinatorSegmentMetadataCache(
         getQueryLifecycleFactory(walker),
         serverView,
@@ -1699,12 +1701,11 @@ public class CoordinatorSegmentMetadataCacheTest extends CoordinatorSegmentMetad
           throws IOException
       {
         super.refresh(segmentsToRefresh, dataSourcesToRebuild);
-        latch.countDown();
+        if (dataSourcesToRebuild.contains(DATASOURCE2)) {
+          foo2RebuiltLatch.countDown();
+        }
       }
     };
-
-    serverView.addSegment(segment1, ServerType.HISTORICAL);
-    serverView.addSegment(segment2, ServerType.HISTORICAL);
 
     schema.onLeaderStart();
     schema.awaitInitialization();
@@ -1717,7 +1718,7 @@ public class CoordinatorSegmentMetadataCacheTest extends CoordinatorSegmentMetad
 
     serverView.addSegment(segment3, ServerType.HISTORICAL);
 
-    latch.await();
+    foo2RebuiltLatch.await();
 
     verifyFoo2DSSchema(schema);
 
@@ -1896,6 +1897,9 @@ public class CoordinatorSegmentMetadataCacheTest extends CoordinatorSegmentMetad
         segmentsMetadataManager,
         segmentsMetadataManagerConfigSupplier
     );
+
+    // Drain segment callbacks, since these tests call refresh() without awaiting initialization.
+    Futures.getUnchecked(schema.callbackExec.submit(() -> {}));
 
     SegmentReplicaCount zeroSegmentReplicaCount = Mockito.mock(SegmentReplicaCount.class);
     SegmentReplicaCount nonZeroSegmentReplicaCount = Mockito.mock(SegmentReplicaCount.class);

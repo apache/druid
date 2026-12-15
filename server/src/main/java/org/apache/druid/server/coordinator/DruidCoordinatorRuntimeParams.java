@@ -56,6 +56,7 @@ public class DruidCoordinatorRuntimeParams
   private final CoordinatorRunStats stats;
   private final BalancerStrategy balancerStrategy;
   private final Set<String> broadcastDatasources;
+  private final Set<DataSegment> overshadowedButServedSegments;
 
   private DruidCoordinatorRuntimeParams(
       DruidCluster druidCluster,
@@ -68,7 +69,8 @@ public class DruidCoordinatorRuntimeParams
       RetentionRulesSnapshot retentionRulesSnapshot,
       CoordinatorRunStats stats,
       BalancerStrategy balancerStrategy,
-      Set<String> broadcastDatasources
+      Set<String> broadcastDatasources,
+      Set<DataSegment> overshadowedButServedSegments
   )
   {
     this.druidCluster = druidCluster;
@@ -82,6 +84,7 @@ public class DruidCoordinatorRuntimeParams
     this.stats = stats;
     this.balancerStrategy = balancerStrategy;
     this.broadcastDatasources = broadcastDatasources;
+    this.overshadowedButServedSegments = overshadowedButServedSegments;
   }
 
   public DruidCluster getDruidCluster()
@@ -176,6 +179,15 @@ public class DruidCoordinatorRuntimeParams
     return broadcastDatasources;
   }
 
+  /**
+   * Used segments which are overshadowed by other used segments but are still being served,
+   * since no served segment overshadows them.
+   */
+  public Set<DataSegment> getOvershadowedButServedSegments()
+  {
+    return overshadowedButServedSegments;
+  }
+
   public DataSourcesSnapshot getDataSourcesSnapshot()
   {
     Preconditions.checkState(dataSourcesSnapshot != null, "usedSegments or dataSourcesSnapshot must be set");
@@ -200,7 +212,8 @@ public class DruidCoordinatorRuntimeParams
         retentionRulesSnapshot,
         stats,
         balancerStrategy,
-        broadcastDatasources
+        broadcastDatasources,
+        overshadowedButServedSegments
     );
   }
 
@@ -218,12 +231,14 @@ public class DruidCoordinatorRuntimeParams
     private CoordinatorRunStats stats;
     private BalancerStrategy balancerStrategy;
     private Set<String> broadcastDatasources;
+    private Set<DataSegment> overshadowedButServedSegments;
 
     private Builder()
     {
       this.coordinatorDynamicConfig = CoordinatorDynamicConfig.builder().build();
       this.compactionConfig = DruidCompactionConfig.empty();
       this.broadcastDatasources = Collections.emptySet();
+      this.overshadowedButServedSegments = Collections.emptySet();
     }
 
     private Builder(
@@ -237,7 +252,8 @@ public class DruidCoordinatorRuntimeParams
         RetentionRulesSnapshot retentionRulesSnapshot,
         CoordinatorRunStats stats,
         BalancerStrategy balancerStrategy,
-        Set<String> broadcastDatasources
+        Set<String> broadcastDatasources,
+        Set<DataSegment> overshadowedButServedSegments
     )
     {
       this.druidCluster = cluster;
@@ -251,6 +267,7 @@ public class DruidCoordinatorRuntimeParams
       this.stats = stats;
       this.balancerStrategy = balancerStrategy;
       this.broadcastDatasources = broadcastDatasources;
+      this.overshadowedButServedSegments = overshadowedButServedSegments;
     }
 
     public DruidCoordinatorRuntimeParams build()
@@ -272,7 +289,8 @@ public class DruidCoordinatorRuntimeParams
           retentionRulesSnapshot,
           stats,
           balancerStrategy,
-          broadcastDatasources
+          broadcastDatasources,
+          overshadowedButServedSegments
       );
     }
 
@@ -388,6 +406,12 @@ public class DruidCoordinatorRuntimeParams
     public Builder withBroadcastDatasources(Set<String> broadcastDatasources)
     {
       this.broadcastDatasources = broadcastDatasources;
+      return this;
+    }
+
+    public Builder withOvershadowedButServedSegments(Set<DataSegment> overshadowedButServedSegments)
+    {
+      this.overshadowedButServedSegments = overshadowedButServedSegments;
       return this;
     }
   }

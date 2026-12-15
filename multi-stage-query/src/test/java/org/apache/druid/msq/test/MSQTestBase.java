@@ -644,6 +644,7 @@ public class MSQTestBase extends BaseCalciteQueryTest
                 .defaultPolicyOnReadTable(CalciteTests.POLICY_RESTRICTION)
                 .allowIfSuperuser(CalciteTests.TEST_SUPERUSER_NAME)
                 .denyIfResourceNameHasKeyword("forbidden")
+                .denyWriteIfResourceNameHasKeyword("readOnly")
                 .allowIfResourceTypeIs(Set.of(
                     ResourceType.DATASOURCE,
                     ResourceType.VIEW,

@@ -22,8 +22,8 @@ package org.apache.druid.query.aggregation.variance;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.PeriodGranularity;
+import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -98,7 +98,7 @@ public class VarianceGroupByQueryTest extends InitializedNullHandlingTest
   )
   {
     final QueryRunner<ResultRow> mergedRunner =
-        factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+        factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     final GroupByQuery.Builder queryBuilder = GroupByQuery.builder()
                                                           .setContext(ImmutableMap.of("vectorize", config.isVectorize()));
     GroupByQuery query = queryBuilder
@@ -149,7 +149,7 @@ public class VarianceGroupByQueryTest extends InitializedNullHandlingTest
   )
   {
     final QueryRunner<ResultRow> mergedRunner =
-        factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+        factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     final GroupByQuery.Builder queryBuilder = GroupByQuery.builder()
                                                           .setContext(ImmutableMap.of("vectorize", config.isVectorize()));
     GroupByQuery query = queryBuilder
@@ -204,7 +204,7 @@ public class VarianceGroupByQueryTest extends InitializedNullHandlingTest
   )
   {
     final QueryRunner<ResultRow> mergedRunner =
-        factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+        factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     final GroupByQuery.Builder queryBuilder = GroupByQuery.builder()
                                                           .setContext(ImmutableMap.of("vectorize", config.isVectorize()));
     VarianceTestHelper.RowBuilder expect = new VarianceTestHelper.RowBuilder(
@@ -269,7 +269,7 @@ public class VarianceGroupByQueryTest extends InitializedNullHandlingTest
   )
   {
     final QueryRunner<ResultRow> mergedRunner =
-        factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+        factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     final GroupByQuery.Builder queryBuilder = GroupByQuery.builder()
                                                           .setContext(ImmutableMap.of("vectorize", config.isVectorize()));
     // test postaggs from 'teststats' package in here since we've already gone to the trouble of setting up the test
@@ -320,7 +320,7 @@ public class VarianceGroupByQueryTest extends InitializedNullHandlingTest
   )
   {
     final QueryRunner<ResultRow> mergedRunner =
-        factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+        factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     final GroupByQuery.Builder queryBuilder = GroupByQuery.builder()
                                                           .setContext(ImmutableMap.of("vectorize", config.isVectorize()));
     // test postaggs from 'teststats' package in here since we've already gone to the trouble of setting up the test

@@ -63,7 +63,7 @@ final class WrappingYielder<OutType> implements Yielder<OutType>
       catch (Exception e) {
         t.addSuppressed(e);
       }
-      Throwables.propagateIfPossible(t);
+      Throwables.throwIfUnchecked(t);
       throw new RuntimeException(t);
     }
   }
@@ -90,8 +90,8 @@ final class WrappingYielder<OutType> implements Yielder<OutType>
       catch (Exception e) {
         t.addSuppressed(e);
       }
-      Throwables.propagateIfInstanceOf(t, IOException.class);
-      Throwables.propagateIfPossible(t);
+      Throwables.throwIfInstanceOf(t, IOException.class);
+      Throwables.throwIfUnchecked(t);
       throw new RuntimeException(t);
     }
     // "Normal" close
@@ -99,8 +99,8 @@ final class WrappingYielder<OutType> implements Yielder<OutType>
       wrapper.after(isDone, null);
     }
     catch (Exception e) {
-      Throwables.propagateIfInstanceOf(e, IOException.class);
-      Throwables.propagateIfPossible(e);
+      Throwables.throwIfInstanceOf(e, IOException.class);
+      Throwables.throwIfUnchecked(e);
       throw new RuntimeException(e);
     }
   }

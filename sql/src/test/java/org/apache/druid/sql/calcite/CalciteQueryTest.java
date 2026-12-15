@@ -105,6 +105,11 @@ import org.apache.druid.query.groupby.orderby.NoopLimitSpec;
 import org.apache.druid.query.groupby.orderby.OrderByColumnSpec;
 import org.apache.druid.query.groupby.orderby.OrderByColumnSpec.Direction;
 import org.apache.druid.query.operator.ColumnWithDirection;
+import org.apache.druid.query.operator.NaiveTopNOperatorFactory;
+import org.apache.druid.query.operator.OffsetLimit;
+import org.apache.druid.query.operator.OperatorFactory;
+import org.apache.druid.query.operator.ScanOperatorFactory;
+import org.apache.druid.query.operator.WindowOperatorQuery;
 import org.apache.druid.query.operator.window.WindowFrame;
 import org.apache.druid.query.ordering.StringComparators;
 import org.apache.druid.query.scan.ScanQuery;
@@ -152,6 +157,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13554,6 +13560,84 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testConcatDecomposeNotInWithNullArgument()
+  {
+    // CONCAT is null when dim2 is null, so NOT IN is UNKNOWN for those rows and they must be filtered out.
+    testQuery(
+        "SELECT dim1, dim2\n"
+        + "FROM foo\n"
+        + "WHERE CONCAT(dim1, 'x', dim2) NOT IN ('zzxq', 'yyxq')",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(
+                    and(
+                        or(
+                            not(equality("dim1", "yy", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        or(
+                            not(equality("dim1", "zz", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        notNull("dim1"),
+                        notNull("dim2")
+                    )
+                )
+                .columns("dim1", "dim2")
+                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a"},
+            new Object[]{"2", ""},
+            new Object[]{"1", "a"},
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
+  public void testConcatDecomposeNotEqualsWithNullArgument()
+  {
+    // CONCAT is null when dim2 is null, so <> is UNKNOWN for those rows and they must be filtered out.
+    testQuery(
+        "SELECT dim1, dim2\n"
+        + "FROM foo\n"
+        + "WHERE CONCAT(dim1, 'x', dim2) <> 'zzxq'",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(
+                    and(
+                        or(
+                            not(equality("dim1", "zz", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        notNull("dim1"),
+                        notNull("dim2")
+                    )
+                )
+                .columns("dim1", "dim2")
+                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a"},
+            new Object[]{"2", ""},
+            new Object[]{"1", "a"},
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
   public void testConcatDoubleBarsDecompose()
   {
     testQuery(
@@ -13782,7 +13866,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           ),
                           "j0.",
                           equalsCondition(
-                              makeExpression("substring(\"dim2\", 0, 1)"),
+                              DruidExpression.ofExpression(
+                                  ColumnType.STRING,
+                                  args -> "substring(\"dim2\", 0, 1)",
+                                  ImmutableList.of()
+                              ),
                               DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                           ),
                           JoinType.INNER
@@ -16860,15 +16948,21 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testInGroupByOrderByLimitOutGroupByOrderByLimit()
   {
-    String sql = "with t AS (SELECT m2 as mo, COUNT(m1) as trend_score\n"
-        + "FROM \"foo\"\n"
-        + "GROUP BY 1\n"
-        + "ORDER BY trend_score DESC\n"
-        + "LIMIT 10)\n"
-        + "select mo, (MAX(trend_score)) from t\n"
-        + "where mo > 2\n"
-        + "GROUP BY 1 \n"
-        + "ORDER BY 2 DESC  LIMIT 2 OFFSET 1\n";
+    final String sql = """
+        with t AS (
+          SELECT
+            m2 as mo,
+            COUNT(m1) as trend_score
+          FROM "foo"
+          GROUP BY 1
+          ORDER BY trend_score DESC
+          LIMIT 10
+        )
+        select mo, (MAX(trend_score)) from t
+        where mo > 2
+        GROUP BY 1
+        ORDER BY 2 DESC LIMIT 2 OFFSET 1
+        """;
     ImmutableList<Object[]> expectedResults = ImmutableList.of(
         new Object[] {4.0D, 1L},
         new Object[] {5.0D, 1L}
@@ -16903,10 +16997,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .build()
                 )
                 .setOperators(
-                    OperatorFactoryBuilders.naiveSortOperator("a0", ColumnWithDirection.Direction.DESC),
-                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
-                        .setOffsetLimit(1, 2)
-                        .build()
+                    OperatorFactoryBuilders.naiveTopNOperator(
+                        "a0",
+                        ColumnWithDirection.Direction.DESC,
+                        new OffsetLimit(1, 2)
+                    )
                 )
                 .setLeafOperators(
                     OperatorFactoryBuilders.scanOperatorFactoryBuilder()
@@ -16927,6 +17022,75 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 .build()
         )
         .expectedResults(expectedResults)
+        .run();
+  }
+
+  /**
+   * With an offset and no limit, the sort returns every row after the offset.
+   */
+  @Test
+  public void testScanAndSortWithOffset()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql("select dim1, m1 from (select dim1, m1 from foo limit 6) order by m1 desc offset 4")
+        .expectedResults(ImmutableList.of(new Object[]{"10.1", 2.0f}, new Object[]{"", 1.0f}))
+        .run();
+  }
+
+  /**
+   * With a limit that's a small part of the rows, the rows up to the end of the limit are kept in a heap.
+   * The query doesn't sort every row.
+   */
+  @Test
+  public void testScanAndSortWithSmallLimit()
+  {
+    msqIncompatible();
+    // Sorted by added descending, the 100 rows of the subquery start with 663, 566, 552, 438.
+    testBuilder()
+        .sql(
+            "select \"page\", added from (select \"page\", added from wikipedia limit 100)"
+            + " order by added desc, \"page\" limit 2 offset 1"
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"User talk:Artmanha", 566L},
+                new Object[]{"\u0634\u0648\u0637", 552L}
+            )
+        )
+        .run();
+  }
+
+  /**
+   * When the outer query selects fewer columns than the subquery, the top-N sort still applies the limit.
+   * No operator after it applies the limit again.
+   */
+  @Test
+  public void testScanAndSortWithLimitAndProjection()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql("select dim1 from (select dim1, m1 from foo limit 6) order by m1 desc limit 2")
+        .expectedResults((sql, results) -> {
+          Assertions.assertEquals(2, results.results.size());
+          Assertions.assertArrayEquals(new Object[]{"abc"}, results.results.get(0));
+          Assertions.assertArrayEquals(new Object[]{"def"}, results.results.get(1));
+
+          // The top-N sort applies the limit, so no scan after it applies the limit again.
+          // The planners differ in whether a scan after the sort projects the columns.
+          final WindowOperatorQuery query = (WindowOperatorQuery) results.recordedQueries
+              .stream()
+              .filter(recorded -> recorded instanceof WindowOperatorQuery)
+              .findFirst()
+              .orElseThrow();
+          Assertions.assertEquals(
+              new NaiveTopNOperatorFactory(List.of(ColumnWithDirection.descending("m1")), OffsetLimit.limit(2)),
+              query.getOperators().get(0)
+          );
+          for (final OperatorFactory operator : query.getOperators().subList(1, query.getOperators().size())) {
+            Assertions.assertNull(((ScanOperatorFactory) operator).getOffsetLimit());
+          }
+        })
         .run();
   }
 
@@ -17649,6 +17813,25 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         )
                         .build()
         )
+    ).expectedResults(
+        ImmutableList.of(
+            new Object[]{3L}
+        )
+    ).run();
+  }
+
+  @Test
+  public void testFilterWithManyReferencesToProjectedExpression()
+  {
+    // 30 references to a five-node expression bloat the filter by more than Calcite's default limit of 100 when it
+    // is pushed below the projection.
+    final String condition = IntStream.range(0, 30)
+                                      .mapToObj(i -> StringUtils.format("p LIKE '%%%d%%'", i))
+                                      .collect(Collectors.joining(" OR "));
+    testBuilder().sql(
+        "SELECT COUNT(*)\n"
+        + "FROM (SELECT LOWER(LOWER(LOWER(LOWER(dim1)))) AS p FROM druid.foo)\n"
+        + "WHERE " + condition
     ).expectedResults(
         ImmutableList.of(
             new Object[]{3L}

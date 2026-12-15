@@ -283,6 +283,8 @@ public class AutoCompactionTest extends CompactionTestBase
       // should now only have 1 row after compaction
       // added = null, count = 3, sum_added = 93.0
       forceTriggerAutoCompaction(1);
+      // Compaction changes "sum_added" from BIGINT to DOUBLE; wait for the Broker SQL schema to pick up the new type.
+      waitForColumnType("sum_added", "DOUBLE");
 
       verifyScanResult("added", "...");
       verifyScanResult("ingested_events", "3");
@@ -1588,6 +1590,9 @@ public class AutoCompactionTest extends CompactionTestBase
           CompactionEngine.NATIVE
       );
       forceTriggerOrWaitForCompaction(intervalsBeforeCompaction, config, 2);
+      // Compaction adds new columns; wait for the Broker SQL schema to pick them up.
+      waitForColumnType("double_sum_added", "DOUBLE");
+      waitForColumnType("long_sum_added", "BIGINT");
 
       // Result should be the same with the addition of new metrics, "double_sum_added" and "long_sum_added".
       // These new metrics should have the same value as the input field "added"
@@ -1705,6 +1710,29 @@ public class AutoCompactionTest extends CompactionTestBase
         cluster.runSql(sql),
         StringUtils.format("Query[%s] failed", sql)
     );
+  }
+
+  /**
+   * Waits until the Broker SQL schema reports the given SQL type for a column of the current datasource.
+   * <p>
+   * {@link #waitForCompactionToFinish} waits for segments to become available, but the Broker may still serve
+   * the table schema built before compaction for a short while. Tests in which compaction changes a column's
+   * type, or adds a column, must call this before querying that column.
+   *
+   * @param column  column name
+   * @param sqlType expected value of {@code INFORMATION_SCHEMA.COLUMNS.DATA_TYPE}, e.g. {@code DOUBLE}
+   */
+  private void waitForColumnType(String column, String sqlType)
+  {
+    cluster.callApi().waitForResult(
+        () -> cluster.runSql(
+            "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS"
+            + " WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = '%s' AND COLUMN_NAME = '%s'",
+            StringUtils.escapeSql(dataSource),
+            StringUtils.escapeSql(column)
+        ),
+        result -> sqlType.equals(result.trim())
+    ).withTimeoutMillis(60_000).go();
   }
 
   private void updateClusterConfig(ClusterCompactionConfig clusterConfig)

@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
@@ -36,6 +37,7 @@ import org.apache.druid.jackson.GranularityModule;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.segment.IndexIO;
 import org.apache.druid.segment.loading.DeepStorageSegmentConfig;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
@@ -52,6 +54,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -69,14 +73,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class HdfsDataSegmentPusherTest
 {
-  static TestObjectMapper objectMapper;
+  static final ObjectMapper OBJECT_MAPPER;
 
   static {
-    objectMapper = new TestObjectMapper();
-    InjectableValues.Std injectableValues = new InjectableValues.Std();
-    injectableValues.addValue(ObjectMapper.class, objectMapper);
+    OBJECT_MAPPER = JsonMapper.builder()
+                             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                             .disable(
+                                 MapperFeature.AUTO_DETECT_GETTERS,
+                                 MapperFeature.AUTO_DETECT_FIELDS,
+                                 MapperFeature.AUTO_DETECT_IS_GETTERS,
+                                 MapperFeature.AUTO_DETECT_SETTERS
+                             )
+                             .disable(SerializationFeature.INDENT_OUTPUT, SerializationFeature.FAIL_ON_EMPTY_BEANS)
+                             .addModule(
+                                 new TestModule().registerSubtypes(new NamedType(NumberedShardSpec.class, "NumberedShardSpec"))
+                             )
+                             .addModule(new GranularityModule())
+                             .build();
+    final InjectableValues.Std injectableValues = new InjectableValues.Std();
+    injectableValues.addValue(ObjectMapper.class, OBJECT_MAPPER);
     injectableValues.addValue(PruneSpecsHolder.class, PruneSpecsHolder.DEFAULT);
-    objectMapper.setInjectableValues(injectableValues);
+    OBJECT_MAPPER.setInjectableValues(injectableValues);
   }
 
   @RegisterExtension
@@ -377,41 +394,24 @@ public class HdfsDataSegmentPusherTest
     }
   }
 
-  public static class TestObjectMapper extends ObjectMapper
+  public static class TestModule extends SimpleModule
   {
-    public TestObjectMapper()
+    TestModule()
     {
-      configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-      configure(MapperFeature.AUTO_DETECT_GETTERS, false);
-      configure(MapperFeature.AUTO_DETECT_FIELDS, false);
-      configure(MapperFeature.AUTO_DETECT_IS_GETTERS, false);
-      configure(MapperFeature.AUTO_DETECT_SETTERS, false);
-      configure(SerializationFeature.INDENT_OUTPUT, false);
-      configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
-      registerModule(new TestModule().registerSubtypes(new NamedType(NumberedShardSpec.class, "NumberedShardSpec")));
-      registerModule(new GranularityModule());
-    }
-
-    public static class TestModule extends SimpleModule
-    {
-      TestModule()
-      {
-        addSerializer(Interval.class, ToStringSerializer.instance);
-        addSerializer(NumberedShardSpec.class, ToStringSerializer.instance);
-        addDeserializer(
-            Interval.class,
-            new StdDeserializer<>(Interval.class)
+      addSerializer(Interval.class, ToStringSerializer.instance);
+      addSerializer(NumberedShardSpec.class, ToStringSerializer.instance);
+      addDeserializer(
+          Interval.class,
+          new StdDeserializer<>(Interval.class)
+          {
+            @Override
+            public Interval deserialize(JsonParser jsonParser, DeserializationContext deserializationContext)
+                throws IOException
             {
-              @Override
-              public Interval deserialize(JsonParser jsonParser, DeserializationContext deserializationContext)
-                  throws IOException
-              {
-                return Intervals.of(jsonParser.getText());
-              }
+              return Intervals.of(jsonParser.getText());
             }
-        );
-      }
-
+          }
+      );
     }
   }
 
@@ -539,6 +539,57 @@ public class HdfsDataSegmentPusherTest
         pattern.matcher(pushedSegment.getLoadSpec().get("path").toString()).matches(),
         pushedSegment.getLoadSpec().get("path").toString()
     );
+  }
+
+  /**
+   * V10 segments do not accept external compression, so they are pushed as a directory whatever format is configured,
+   * through both {@link HdfsDataSegmentPusher#push} and {@link HdfsDataSegmentPusher#pushToPath}.
+   */
+  @ParameterizedTest(name = "format={0}")
+  @EnumSource(value = CompressionUtils.Format.class, names = {"ZIP", "LZ4"})
+  public void testPushV10IsUncompressedWhateverFormat(CompressionUtils.Format format) throws Exception
+  {
+    final Configuration conf = new Configuration(true);
+
+    // A stand-in for a V10 segment: a lone druid.segment whose leading byte is the version getVersionFromDir reads.
+    final File segmentDir = tempFolder.newFolder();
+    final byte[] data = new byte[]{IndexIO.V10_VERSION, 0x1, 0x2, 0x3};
+    Files.write(data, new File(segmentDir, IndexIO.V10_FILE_NAME));
+
+    final HdfsDataSegmentPusherConfig config = new HdfsDataSegmentPusherConfig();
+    config.setStorageDirectory(tempFolder.newFolder().getAbsolutePath());
+
+    final HdfsDataSegmentPusher pusher = new HdfsDataSegmentPusher(
+        config,
+        conf,
+        null,
+        new DeepStorageSegmentConfig(null, format)
+    );
+
+    final DataSegment segmentToPush = DataSegment.builder(SegmentId.of("foo", Intervals.of("2015/2016"), "0", 0))
+                                                 .loadSpec(new HashMap<>())
+                                                 .dimensions(new ArrayList<>())
+                                                 .metrics(new ArrayList<>())
+                                                 .shardSpec(NoneShardSpec.instance())
+                                                 .binaryVersion(0)
+                                                 .size(data.length)
+                                                 .build();
+
+    final DataSegment pushed = pusher.push(segmentDir, segmentToPush, false);
+    final DataSegment pushedToPath = pusher.pushToPath(segmentDir, segmentToPush, "shuffle-data/some-directory");
+
+    for (final DataSegment segment : Arrays.asList(pushed, pushedToPath)) {
+      Assertions.assertEquals(IndexIO.V10_VERSION, (int) segment.getBinaryVersion());
+      Assertions.assertEquals(data.length, segment.getSize());
+
+      final String pathUri = segment.getLoadSpec().get("path").toString();
+      Assertions.assertTrue(pathUri.endsWith("/0_index"), pathUri);
+      Assertions.assertTrue(new File(URI.create(pathUri).getPath()).isDirectory(), pathUri);
+
+      final File pullTargetDir = tempFolder.newFolder();
+      new HdfsDataSegmentPuller(conf).getSegmentFiles(new Path(pathUri), pullTargetDir);
+      Assertions.assertArrayEquals(data, Files.toByteArray(new File(pullTargetDir, IndexIO.V10_FILE_NAME)));
+    }
   }
 
   @Test

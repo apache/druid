@@ -35,6 +35,7 @@ import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.AbstractMap;
 import java.util.Collections;
 import java.util.HashMap;
@@ -48,6 +49,17 @@ import java.util.stream.Collectors;
 
 public class KafkaInputReader implements InputEntityReader
 {
+  /**
+   * Magic byte that starts the Confluent Schema Registry
+   * <a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#wire-format">wire format</a>.
+   */
+  private static final byte SCHEMA_REGISTRY_MAGIC_BYTE = 0x00;
+
+  /**
+   * Length of the Confluent Schema Registry wire format header: the magic byte followed by a 4-byte schema ID.
+   */
+  private static final int SCHEMA_REGISTRY_HEADER_LENGTH = 1 + Integer.BYTES;
+
   private final InputRowSchema inputRowSchema;
   private final SettableByteEntity<KafkaRecordEntity> source;
   private final Function<KafkaRecordEntity, KafkaHeaderReader> headerParserSupplier;
@@ -58,6 +70,8 @@ public class KafkaInputReader implements InputEntityReader
   private final String topicColumnName;
   private final String partitionColumnName;
   private final String offsetColumnName;
+  @Nullable
+  private final String schemaIdColumnName;
 
   /**
    * @param inputRowSchema       Actual schema from the ingestion spec
@@ -67,6 +81,7 @@ public class KafkaInputReader implements InputEntityReader
    * @param valueParser          Value parser is a required section in kafkaInputFormat. It cannot be null.
    * @param keyColumnName        Default key column name
    * @param timestampColumnName  Default kafka record's timestamp column name
+   * @param schemaIdColumnName   Column name for the Schema Registry schema ID of the record value, or null to skip it
    */
   public KafkaInputReader(
       InputRowSchema inputRowSchema,
@@ -78,7 +93,8 @@ public class KafkaInputReader implements InputEntityReader
       String timestampColumnName,
       String topicColumnName,
       String partitionColumnName,
-      String offsetColumnName
+      String offsetColumnName,
+      @Nullable String schemaIdColumnName
   )
   {
     this.inputRowSchema = inputRowSchema;
@@ -91,6 +107,7 @@ public class KafkaInputReader implements InputEntityReader
     this.topicColumnName = topicColumnName;
     this.partitionColumnName = partitionColumnName;
     this.offsetColumnName = offsetColumnName;
+    this.schemaIdColumnName = schemaIdColumnName;
   }
 
   @Override
@@ -139,6 +156,13 @@ public class KafkaInputReader implements InputEntityReader
     mergedHeaderMap.putIfAbsent(topicColumnName, record.getRecord().topic());
     mergedHeaderMap.putIfAbsent(partitionColumnName, record.getRecord().partition());
     mergedHeaderMap.putIfAbsent(offsetColumnName, record.getRecord().offset());
+
+    if (schemaIdColumnName != null) {
+      final Integer schemaId = getSchemaRegistrySchemaId(record.getRecord().value());
+      if (schemaId != null) {
+        mergedHeaderMap.putIfAbsent(schemaIdColumnName, schemaId);
+      }
+    }
 
     return mergedHeaderMap;
   }
@@ -345,6 +369,19 @@ public class KafkaInputReader implements InputEntityReader
                        .collect(Collectors.toCollection(LinkedHashSet::new));
       }
     };
+  }
+
+  /**
+   * Returns the schema ID from the Confluent Schema Registry wire format header of a Kafka record value, or null if
+   * the value is null, too short, or does not begin with the magic byte.
+   */
+  @Nullable
+  static Integer getSchemaRegistrySchemaId(@Nullable final byte[] value)
+  {
+    if (value == null || value.length < SCHEMA_REGISTRY_HEADER_LENGTH || value[0] != SCHEMA_REGISTRY_MAGIC_BYTE) {
+      return null;
+    }
+    return ByteBuffer.wrap(value, 1, Integer.BYTES).getInt();
   }
 
   /**

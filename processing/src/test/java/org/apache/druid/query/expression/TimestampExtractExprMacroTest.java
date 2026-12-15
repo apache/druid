@@ -129,8 +129,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-01-01T00:00:00Z").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.EPOCH.toString()).toExpr()
+            ExprEval.ofString("2001-01-01T00:00:00Z").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.EPOCH.toString()).toExpr()
         ));
     Assertions.assertEquals(978307200, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -140,8 +140,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16T12:34:56.789Z").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.MILLISECOND.toString()).toExpr()
+            ExprEval.ofString("2001-02-16T12:34:56.789Z").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.MILLISECOND.toString()).toExpr()
         ));
     Assertions.assertEquals(789, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -151,8 +151,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16T12:34:45Z").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.SECOND.toString()).toExpr()
+            ExprEval.ofString("2001-02-16T12:34:45Z").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.SECOND.toString()).toExpr()
         ));
     Assertions.assertEquals(45, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -162,8 +162,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16T12:34:56Z").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.MINUTE.toString()).toExpr()
+            ExprEval.ofString("2001-02-16T12:34:56Z").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.MINUTE.toString()).toExpr()
         ));
     Assertions.assertEquals(34, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -173,8 +173,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16T12:34:56Z").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.HOUR.toString()).toExpr()
+            ExprEval.ofString("2001-02-16T12:34:56Z").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.HOUR.toString()).toExpr()
         ));
     Assertions.assertEquals(12, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -184,8 +184,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16T12:34:56Z").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.DAY.toString()).toExpr()
+            ExprEval.ofString("2001-02-16T12:34:56Z").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.DAY.toString()).toExpr()
         ));
     Assertions.assertEquals(16, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -195,8 +195,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2023-12-15").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.ISODOW.toString()).toExpr()
+            ExprEval.ofString("2023-12-15").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.ISODOW.toString()).toExpr()
         ));
     Assertions.assertEquals(5, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -206,8 +206,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.DOY.toString()).toExpr()
+            ExprEval.ofString("2001-02-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.DOY.toString()).toExpr()
         ));
     Assertions.assertEquals(47, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -217,8 +217,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.WEEK.toString()).toExpr()
+            ExprEval.ofString("2001-02-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.WEEK.toString()).toExpr()
         ));
     Assertions.assertEquals(7, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -228,8 +228,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.MONTH.toString()).toExpr()
+            ExprEval.ofString("2001-02-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.MONTH.toString()).toExpr()
         ));
     Assertions.assertEquals(2, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -239,8 +239,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.QUARTER.toString()).toExpr()
+            ExprEval.ofString("2001-02-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.QUARTER.toString()).toExpr()
         ));
     Assertions.assertEquals(1, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -250,8 +250,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-05-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.QUARTER.toString()).toExpr()
+            ExprEval.ofString("2001-05-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.QUARTER.toString()).toExpr()
         ));
     Assertions.assertEquals(2, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -261,8 +261,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.YEAR.toString()).toExpr()
+            ExprEval.ofString("2001-02-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.YEAR.toString()).toExpr()
         ));
     Assertions.assertEquals(2001, expression.eval(InputBindings.nilBindings()).asInt());
   }
@@ -272,8 +272,8 @@ public class TimestampExtractExprMacroTest
   {
     Expr expression = target.apply(
         ImmutableList.of(
-            ExprEval.of("2001-02-16").toExpr(),
-            ExprEval.of(TimestampExtractExprMacro.Unit.ISOYEAR.toString()).toExpr()
+            ExprEval.ofString("2001-02-16").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.ISOYEAR.toString()).toExpr()
         ));
     Assertions.assertEquals(2001, expression.eval(InputBindings.nilBindings()).asInt());
   }

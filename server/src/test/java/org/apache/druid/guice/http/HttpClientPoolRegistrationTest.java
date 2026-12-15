@@ -19,6 +19,7 @@
 
 package org.apache.druid.guice.http;
 
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Module;
@@ -26,7 +27,7 @@ import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.annotations.EscalatedGlobal;
 import org.apache.druid.guice.annotations.Global;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.metrics.HttpClientPoolRegistry;
@@ -53,8 +54,9 @@ public class HttpClientPoolRegistrationTest
             .annotatedWith(Self.class)
             .toInstance(new DruidNode("test", "localhost", false, 8080, null, true, false));
     };
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         List.of(testBindings, HttpClientModule.global(), HttpClientModule.escalatedGlobal())
     );
 

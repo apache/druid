@@ -99,6 +99,25 @@ public class TaskRealtimeMetricsMonitorTest
   }
 
   @Test
+  public void testReleaseBackPressureEmittedAsDelta() throws InterruptedException
+  {
+    segmentGenerationMetrics.startReleaseBackPressure();
+    Thread.sleep(20);
+    final long periodMillis = segmentGenerationMetrics.stopReleaseBackPressure();
+
+    target.doMonitor(emitter);
+    List<ServiceMetricEvent> events = emitter.getMetricEvents("ingest/persists/releaseBackPressure");
+    Assertions.assertEquals(1, events.size());
+    Assertions.assertEquals(periodMillis, events.get(0).getValue().longValue());
+
+    emitter.flush();
+    target.doMonitor(emitter);
+    events = emitter.getMetricEvents("ingest/persists/releaseBackPressure");
+    Assertions.assertEquals(1, events.size());
+    Assertions.assertEquals(0, events.get(0).getValue().longValue());
+  }
+
+  @Test
   public void testMessageGapAggStats()
   {
     target.doMonitor(emitter);

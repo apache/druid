@@ -30,9 +30,12 @@ import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
+import org.apache.druid.sql.PreparedStatement;
+import org.apache.druid.sql.SqlQueryPlus;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.hamcrest.CoreMatchers;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -45,6 +48,43 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class DruidPlannerResourceAnalyzeTest extends BaseCalciteQueryTest
 {
+  /**
+   * A forbidden error names the first denied resource, so resources must keep query order on every broker.
+   * Hash order is fixed within one JVM, so checking both orders fails here if any step sorts by hash.
+   */
+  @Test
+  public void testResourcesKeepQueryOrder()
+  {
+    final ResourceAction foo = new ResourceAction(new Resource("foo", ResourceType.DATASOURCE), Action.READ);
+    final ResourceAction numfoo = new ResourceAction(new Resource("numfoo", ResourceType.DATASOURCE), Action.READ);
+    Assertions.assertEquals(
+        List.of(foo, numfoo),
+        prepareAndGetResources("SELECT COUNT(*) FROM foo JOIN numfoo ON foo.dim1 = numfoo.dim1")
+    );
+    Assertions.assertEquals(
+        List.of(numfoo, foo),
+        prepareAndGetResources("SELECT COUNT(*) FROM numfoo JOIN foo ON numfoo.dim1 = foo.dim1")
+    );
+    Assertions.assertEquals(
+        List.of(foo, numfoo),
+        prepareAndGetResources("SELECT COUNT(*) FROM TABLE(APPEND('foo', 'numfoo'))")
+    );
+    Assertions.assertEquals(
+        List.of(numfoo, foo),
+        prepareAndGetResources("SELECT COUNT(*) FROM TABLE(APPEND('numfoo', 'foo'))")
+    );
+  }
+
+  private List<ResourceAction> prepareAndGetResources(String sql)
+  {
+    try (PreparedStatement stmt = testBuilder().statementFactory().preparedStatement(
+        SqlQueryPlus.builder(sql).auth(CalciteTests.REGULAR_USER_AUTH_RESULT).build()
+    )) {
+      stmt.prepare();
+      return List.copyOf(stmt.allResources());
+    }
+  }
+
   @Test
   public void testTable()
   {

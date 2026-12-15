@@ -138,3 +138,7 @@ distribution/bin/refresh-license-versions.py licenses.yaml target/license-report
 
 If you leave a version as it is, PR CI only prints a warning, provided the version it replaced is registered with the
 same license. Release builds still fail on these. A dependency that is new, or whose license changed, fails PR CI too.
+
+A license of `-` in the reports means Maven could not build the dependency's POM, for example because the POM declares
+the same dependency twice. Such a dependency still needs an entry, with the license its POM declares. Its license can't
+be compared with the entry, so a later version bump of a registered one counts as a stale version.

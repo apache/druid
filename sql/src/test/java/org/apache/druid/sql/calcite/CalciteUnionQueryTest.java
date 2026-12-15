@@ -42,6 +42,7 @@ import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.join.JoinType;
 import org.apache.druid.sql.calcite.NotYetSupported.Modes;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.junit.jupiter.api.Assertions;
@@ -926,7 +927,10 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
                                     ),
                                     new LookupDataSource("lookyloo"),
                                     "j0.",
-                                    equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                                    equalsCondition(
+                                        DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                        DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                    ),
                                     JoinType.LEFT
                                 )
                             )
@@ -964,6 +968,33 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
         .expectedResults(
             new UnorderedResultsVerifier(
                 ImmutableList.of(new Object[]{"abc"}, new Object[]{"abc"}, new Object[]{"def"}),
+                ResultMatchMode.EQUALS,
+                null
+            )
+        )
+        .run();
+  }
+
+  @NotYetSupported(Modes.UNION_INPUT_WITH_UNPROJECTED_SORT_COLUMN)
+  @Test
+  public void testUnionAllWithInputOrderedByUnprojectedColumn()
+  {
+    // MSQ doesn't support a top-level union with a limit as an input.
+    msqIncompatible();
+
+    // The first input sorts by __time without selecting it.
+    testBuilder()
+        .sql("(SELECT m1 FROM foo ORDER BY __time DESC LIMIT 2) UNION ALL (SELECT m1 FROM foo WHERE m1 > 2)")
+        .expectedResults(
+            new UnorderedResultsVerifier(
+                ImmutableList.of(
+                    new Object[]{6.0f},
+                    new Object[]{5.0f},
+                    new Object[]{3.0f},
+                    new Object[]{4.0f},
+                    new Object[]{5.0f},
+                    new Object[]{6.0f}
+                ),
                 ResultMatchMode.EQUALS,
                 null
             )

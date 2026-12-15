@@ -127,7 +127,7 @@ public class ResourceFilterTestHelper
           @Override
           public Access authorize(AuthenticationResult authenticationResult1, Resource resource, Action action)
           {
-            return new Access(authCheckResult);
+            return authCheckResult ? Access.OK : Access.DENIED;
           }
 
         }

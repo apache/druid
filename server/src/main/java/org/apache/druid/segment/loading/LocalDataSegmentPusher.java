@@ -79,7 +79,8 @@ public class LocalDataSegmentPusher implements DataSegmentPusher
     log.debug("Copying segment[%s] to local filesystem at location[%s]", segment.getId(), outDir.toString());
 
     // Add binary version to the DataSegment object.
-    segment = segment.withBinaryVersion(SegmentUtils.getVersionFromDir(dataSegmentFile));
+    final int binaryVersion = SegmentUtils.getVersionFromDir(dataSegmentFile);
+    segment = segment.withBinaryVersion(binaryVersion);
 
     if (dataSegmentFile.equals(outDir)) {
       // Input and output directories are the same. Compute size, build a loadSpec, and return.
@@ -89,9 +90,9 @@ public class LocalDataSegmentPusher implements DataSegmentPusher
       }
 
       return segment.withLoadSpec(makeLoadSpec(outDir.toURI()))
-                    .withSize(size)
-                    .withBinaryVersion(SegmentUtils.getVersionFromDir(dataSegmentFile));
-    } else if (compressionFormat == CompressionUtils.Format.ZIP) {
+                    .withSize(size);
+    } else if (compressionFormat == CompressionUtils.Format.ZIP
+               && SegmentUtils.supportsExternalCompression(binaryVersion)) {
       return pushZip(dataSegmentFile, outDir, segment);
     } else {
       return pushNoZip(dataSegmentFile, outDir, segment);

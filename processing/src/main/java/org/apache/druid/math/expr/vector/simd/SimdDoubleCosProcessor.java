@@ -25,8 +25,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateDoubleFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (double[]) -> double[]} cosine. See {@link SimdSupportedUnaryOp#COS} for the
  * shared VO_MATHLIB performance notes.
@@ -51,9 +49,7 @@ public final class SimdDoubleCosProcessor extends SimdDoubleUnaryProcessor
       final VectorMask<Double> mask = SPECIES.indexInRange(i, currentSize);
       DoubleVector.fromArray(SPECIES, input, i, mask).lanewise(VectorOperators.COS).intoArray(outValues, i, mask);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

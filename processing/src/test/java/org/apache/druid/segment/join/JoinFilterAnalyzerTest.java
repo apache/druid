@@ -32,6 +32,7 @@ import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.filter.ExpressionDimFilter;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.filter.NullFilter;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.VirtualColumn;
@@ -41,6 +42,7 @@ import org.apache.druid.segment.filter.AndFilter;
 import org.apache.druid.segment.filter.BoundFilter;
 import org.apache.druid.segment.filter.FalseFilter;
 import org.apache.druid.segment.filter.Filters;
+import org.apache.druid.segment.filter.NotFilter;
 import org.apache.druid.segment.filter.OrFilter;
 import org.apache.druid.segment.filter.SelectorFilter;
 import org.apache.druid.segment.join.filter.JoinFilterAnalyzer;
@@ -62,6 +64,49 @@ import java.util.Set;
 
 public class JoinFilterAnalyzerTest extends BaseHashJoinSegmentCursorFactoryTest
 {
+  @Test
+  public void test_filterPushDown_notNullOnLeftJoinKey()
+  {
+    final Filter originalFilter = new NotFilter(NullFilter.forColumn("r1.countryIsoCode"));
+    final JoinFilterPreAnalysis preAnalysis = makeDefaultConfigPreAnalysis(
+        originalFilter,
+        ImmutableList.of(factToRegion(JoinType.LEFT)),
+        VirtualColumns.EMPTY
+    );
+
+    Assertions.assertEquals(
+        new JoinFilterSplit(
+            new NotFilter(NullFilter.forColumn("countryIsoCode")),
+            originalFilter,
+            ImmutableSet.of()
+        ),
+        split(preAnalysis)
+    );
+  }
+
+  @Test
+  public void test_filterPushDown_orNotNullOnLeftJoinKey()
+  {
+    final Filter baseFilter = new SelectorFilter("channel", "#en.wikipedia");
+    final Filter originalFilter = new OrFilter(
+        ImmutableList.of(baseFilter, new NotFilter(NullFilter.forColumn("r1.countryIsoCode")))
+    );
+    final JoinFilterPreAnalysis preAnalysis = makeDefaultConfigPreAnalysis(
+        originalFilter,
+        ImmutableList.of(factToRegion(JoinType.LEFT)),
+        VirtualColumns.EMPTY
+    );
+
+    Assertions.assertEquals(
+        new JoinFilterSplit(
+            new OrFilter(ImmutableList.of(baseFilter, new NotFilter(NullFilter.forColumn("countryIsoCode")))),
+            originalFilter,
+            ImmutableSet.of()
+        ),
+        split(preAnalysis)
+    );
+  }
+
   @Test
   public void test_filterPushDown_factToRegionToCountryLeftFilterOnChannel()
   {
@@ -2073,7 +2118,7 @@ public class JoinFilterAnalyzerTest extends BaseHashJoinSegmentCursorFactoryTest
                 new SelectorFilter("regionIsoCode", "AAAA")
             )
         ),
-        null,
+        originalFilter,
         ImmutableSet.of()
     );
 
@@ -2459,29 +2504,7 @@ public class JoinFilterAnalyzerTest extends BaseHashJoinSegmentCursorFactoryTest
                 )
             )
         ),
-        new AndFilter(
-            ImmutableList.of(
-                specialSelectorFilter,
-                expressionFilter,
-                new OrFilter(
-                    ImmutableList.of(
-                        new SelectorFilter("namespace", "Main"),
-                        new SelectorFilter("rtc.countryIsoCode", "ABCDEF"),
-                        new SelectorFilter("rtc.countryName", "Canada"),
-                        new BoundFilter(new BoundDimFilter(
-                            "rtc.countryIsoCode",
-                            "XYZXYZ",
-                            "XYZXYZ",
-                            false,
-                            false,
-                            null,
-                            null,
-                            null
-                        ))
-                    )
-                )
-            )
-        ),
+        originalFilter,
         expectedVirtualColumns
     );
 
