@@ -283,16 +283,17 @@ public class CalciteSelectQueryTest extends BaseCalciteQueryTest
   {
     testBuilder()
         .sql(
-            "SELECT\n"
-            + "  CAST(\"c1\" AS VARCHAR) AS \"channel\",\n"
-            + "  CAST(\"c2\" AS VARCHAR) AS \"cityName\",\n"
-            + "  PARSE_JSON(\"c3\") AS \"j\"\n"
-            + "FROM (\n"
-            + "  VALUES\n"
-            + "  ('ca', NULL, '{}'),\n"
-            + "  ('de', NULL, '{\"a\":\"1\"}'),\n"
-            + "  ('de', null, '{\"a\":\"2\"}')\n"
-            + ") AS \"t\" (\"c1\", \"c2\", \"c3\")"
+            """
+            SELECT
+              CAST("c1" AS VARCHAR) AS "channel",
+              CAST("c2" AS VARCHAR) AS "cityName",
+              PARSE_JSON("c3") AS "j"
+            FROM (
+              VALUES
+              ('ca', NULL, '{}'),
+              ('de', NULL, '{"a":"1"}'),
+              ('de', NULL, '{"a":"2"}')
+            ) AS "t" ("c1", "c2", "c3")"""
         )
         .expectedQueries(
             ImmutableList.of(
