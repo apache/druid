@@ -66,7 +66,7 @@ public class UpdateQueryableSegmentIdsTest
   }
 
   @Test
-  public void testRunIsSkippedWhenNoOvershadowedSegmentsAreServed()
+  public void testResultIsClearedWhenNoOvershadowedSegmentsAreServed()
   {
     final DataSegment v1 = createSegment(WIKI, "2024-01-01/P1D", "v1", 0);
     final DataSegment v2 = createSegment(WIKI, "2024-01-01/P1D", "v2", 0);
@@ -79,11 +79,19 @@ public class UpdateQueryableSegmentIdsTest
                                      .withDataSourcesSnapshot(DataSourcesSnapshot.fromUsedSegments(Set.of(v1, v2)))
                                      .build()
     );
-    Assertions.assertNull(result.get());
+    Assertions.assertEquals(Set.of(), result.get());
 
-    // No overshadowed segment is served, so the handler keeps the previous result
+    // No overshadowed segment is served, so the handler clears the previous result
+    duty.run(createParams(Set.of(v1, v2), Set.of(v1)));
+    Assertions.assertEquals(Set.of(v2.getId()), result.get());
     duty.run(createParams(Set.of(v1, v2), Set.of()));
-    Assertions.assertNull(result.get());
+    Assertions.assertEquals(Set.of(), result.get());
+
+    // Null overshadowed-but-served set also clears the previous result
+    duty.run(createParams(Set.of(v1, v2), Set.of(v1)));
+    Assertions.assertEquals(Set.of(v2.getId()), result.get());
+    duty.run(createParams(Set.of(v1, v2), null));
+    Assertions.assertEquals(Set.of(), result.get());
   }
 
   @Test
