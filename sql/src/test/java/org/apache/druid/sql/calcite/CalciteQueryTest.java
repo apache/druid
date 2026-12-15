@@ -17516,6 +17516,32 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     testBuilder()
         .sql("SELECT COUNT(*) OVER (PARTITION BY 'a') FROM foo")
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    Druids.newScanQueryBuilder()
+                          .dataSource(CalciteTests.DATASOURCE1)
+                          .intervals(querySegmentSpec(Filtration.eternity()))
+                          .virtualColumns(expressionVirtualColumn("v0", "0", ColumnType.LONG))
+                          .columns("v0")
+                          .columnTypes(ColumnType.LONG)
+                          .context(QUERY_CONTEXT_DEFAULT)
+                          .resultFormat(ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                          .build()
+                )
+                .setSignature(RowSignature.builder().add("w0", ColumnType.LONG).build())
+                .setOperators(
+                    OperatorFactoryBuilders.naivePartitionOperator(),
+                    OperatorFactoryBuilders.windowOperators(
+                        OperatorFactoryBuilders.framedAggregateProcessor(
+                            WindowFrame.unbounded(),
+                            new CountAggregatorFactory("w0")
+                        )
+                    )
+                )
+                .setLeafOperators()
+                .build()
+        )
         .expectedResults(
             ImmutableList.of(
                 new Object[]{6L},
