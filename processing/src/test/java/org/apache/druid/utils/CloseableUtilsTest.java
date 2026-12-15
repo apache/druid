@@ -420,8 +420,9 @@ public class CloseableUtilsTest
     {
       closed.set(true);
       if (e != null) {
-        Throwables.propagateIfInstanceOf(e, IOException.class);
-        throw Throwables.propagate(e);
+        Throwables.throwIfInstanceOf(e, IOException.class);
+        Throwables.throwIfUnchecked(e);
+        throw new RuntimeException(e);
       }
     }
 

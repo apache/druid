@@ -193,7 +193,7 @@ Configuration properties:
 |druid.query.scan.maxSegmentPartitionsOrderedInMemory|The maximum number of segments scanned per historical when time ordering is used|An integer in [1, 2147483647]|50|
 
 
-## Query context parameters {#query-context-properties}
+## Query context parameters {/* #query-context-properties */}
 
 The following query context parameters apply to Scan queries:
 

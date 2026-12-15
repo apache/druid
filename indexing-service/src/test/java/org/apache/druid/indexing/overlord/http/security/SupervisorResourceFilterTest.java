@@ -195,7 +195,7 @@ public class SupervisorResourceFilterTest
             new Resource(datasource, ResourceType.DATASOURCE),
             expectedAction
         )
-    ).andReturn(new Access(userHasAccess)).anyTimes();
+    ).andReturn(userHasAccess ? Access.OK : Access.DENIED).anyTimes();
 
     expect(authorizerMapper.getAuthorizer(authorizerName))
         .andReturn(authorizer)

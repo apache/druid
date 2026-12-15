@@ -655,6 +655,17 @@ public class ForkingTaskRunner
   }
 
   @Override
+  public TaskLocation getTaskLocation(String taskId)
+  {
+    final ForkingTaskRunnerWorkItem workItem = tasks.get(taskId);
+    if (workItem == null) {
+      return TaskLocation.unknown();
+    } else {
+      return workItem.getLocation();
+    }
+  }
+
+  @Override
   public Collection<TaskRunnerWorkItem> getRunningTasks()
   {
     synchronized (tasks) {

@@ -170,11 +170,6 @@ public class CoordinatorSimulationBuilder
    * Specifies the CoordinatorDynamicConfig to be used in the simulation.
    * <p>
    * Default values: as specified in {@link CoordinatorDynamicConfig.Builder}.
-   * <p>
-   * Tests that verify balancing behaviour use batched segment sampling.
-   * Otherwise, the segment sampling is random and can produce repeated values
-   * leading to flakiness in the tests. The simulation sets this field to true by
-   * default.
    */
   public CoordinatorSimulationBuilder withDynamicConfig(CoordinatorDynamicConfig dynamicConfig)
   {

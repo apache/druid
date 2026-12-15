@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -61,10 +62,10 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
   {
     stopped = true;
 
-    final Iterator<OutboxQueue<MessageType>> it = queues.values().iterator();
-    while (it.hasNext()) {
-      it.next().stop();
-      it.remove();
+    for (Map.Entry<String, OutboxQueue<MessageType>> entry : queues.entrySet()) {
+      final OutboxQueue<MessageType> queue = entry.getValue();
+      queue.stop();
+      queues.remove(entry.getKey(), queue);
     }
   }
 
@@ -75,8 +76,18 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       return Futures.immediateCancelledFuture();
     }
 
-    return queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>())
-                 .sendMessage(message);
+    final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>());
+
+    final ListenableFuture<?> sendFuture = queue.sendMessage(message);
+
+    // Close the race where this thread read stopped == false before stop() wrote true and then
+    // sat unscheduled long enough for stop()'s single iteration to pass. On resumption, the
+    // volatile re-read of stopped sees the write, and we tear down our own queue — queue.stop()
+    // cancels sendFuture through FutureBox.
+    if (stopped && queues.remove(clientHost, queue)) {
+      queue.stop();
+    }
+    return sendFuture;
   }
 
   @Override
@@ -86,15 +97,23 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       return Futures.immediateCancelledFuture();
     }
 
-    final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, _ -> new OutboxQueue<>());
+    final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>());
+
+    final ListenableFuture<MessageBatch<MessageType>> getFuture;
     if (epoch == MessageRelay.INIT) {
       // Respond right away, even if there are no messages, so the client can see the current epoch.
-      return queue.getMessages(startWatermark, false);
+      getFuture = queue.getMessages(startWatermark, false);
     } else if (epoch != queue.epoch) {
-      return Futures.immediateFuture(new MessageBatch<>(Collections.emptyList(), queue.epoch, 0));
+      getFuture = Futures.immediateFuture(new MessageBatch<>(Collections.emptyList(), queue.epoch, 0));
     } else {
-      return queue.getMessages(startWatermark, true);
+      getFuture = queue.getMessages(startWatermark, true);
     }
+
+    // Post-install re-check — same reasoning as sendMessage.
+    if (stopped && queues.remove(clientHost, queue)) {
+      queue.stop();
+    }
+    return getFuture;
   }
 
   @Override

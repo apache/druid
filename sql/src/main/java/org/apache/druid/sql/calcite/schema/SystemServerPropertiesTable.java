@@ -19,7 +19,6 @@
 
 package org.apache.druid.sql.calcite.schema;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.netty.handler.codec.http.HttpMethod;
 import org.apache.calcite.DataContext;
@@ -35,16 +34,17 @@ import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.URIs;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.StringFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.StringFullResponseHolder;
-import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizerMapper;
+import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.sql.calcite.table.RowSignatures;
 
 import javax.annotation.Nullable;
@@ -66,21 +66,14 @@ import java.util.stream.Collectors;
  * that server would have multiple values in the column {@code node_roles} rather than duplicating all the
  * rows.
  */
-public class SystemServerPropertiesTable extends AbstractTable implements ProjectableFilterableTable
+public class SystemServerPropertiesTable extends AbstractTable
+    implements ProjectableFilterableTable, SystemTableDataSourceTable
 {
   private static final Logger log = new Logger(SystemServerPropertiesTable.class);
 
-  public static final String TABLE_NAME = "server_properties";
+  public static final String TABLE_NAME = ServerPropertiesTableDescriptor.TABLE_NAME;
 
-  static final RowSignature ROW_SIGNATURE = RowSignature
-      .builder()
-      .add("server", ColumnType.STRING)
-      .add("service_name", ColumnType.STRING)
-      .add("node_roles", ColumnType.STRING)
-      .add("property", ColumnType.STRING)
-      .add("value", ColumnType.STRING)
-      .add("error_message", ColumnType.STRING)
-      .build();
+  static final RowSignature ROW_SIGNATURE = ServerPropertiesTableDescriptor.ROW_SIGNATURE;
 
   private static final int SERVER_INDEX = ROW_SIGNATURE.indexOf("server");
   private static final int SERVICE_NAME_INDEX = ROW_SIGNATURE.indexOf("service_name");
@@ -94,13 +87,15 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
   private final HttpClient httpClient;
   private final ObjectMapper jsonMapper;
   private final AuthenticationResult authenticationResult;
+  private final boolean enableDruidEngineForSystemTables;
 
   public SystemServerPropertiesTable(
       DruidNodeDiscoveryProvider druidNodeDiscoveryProvider,
       AuthorizerMapper authorizerMapper,
       HttpClient httpClient,
       ObjectMapper jsonMapper,
-      AuthenticationResult authenticationResult
+      AuthenticationResult authenticationResult,
+      boolean enableDruidEngineForSystemTables
   )
   {
     this.druidNodeDiscoveryProvider = druidNodeDiscoveryProvider;
@@ -108,6 +103,7 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
     this.httpClient = httpClient;
     this.jsonMapper = jsonMapper;
     this.authenticationResult = authenticationResult;
+    this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
   }
 
   @Override
@@ -120,6 +116,13 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
   public Schema.TableType getJdbcTableType()
   {
     return Schema.TableType.SYSTEM_TABLE;
+  }
+
+  @Nullable
+  @Override
+  public ServerPropertiesDataSourceTable asDataSourceTable()
+  {
+    return enableDruidEngineForSystemTables ? new ServerPropertiesDataSourceTable() : null;
   }
 
   @Override
@@ -208,7 +211,7 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
         return new PropertiesResult(new HashMap<>(), errorMsg);
       }
       return new PropertiesResult(
-          jsonMapper.readValue(response.getContent(), new TypeReference<>(){}),
+          jsonMapper.readValue(response.getContent(), JacksonUtils.TYPE_REFERENCE_MAP_STRING_STRING),
           null
       );
     }

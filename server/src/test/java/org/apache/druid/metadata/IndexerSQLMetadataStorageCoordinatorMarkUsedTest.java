@@ -653,7 +653,95 @@ public class IndexerSQLMetadataStorageCoordinatorMarkUsedTest extends IndexerSql
         )
     );
   }
-  
+
+  /**
+   * Verifies that intervals are ordered by end time and then by start time, that the limit applies to that order,
+   * and that minEndTime filters on end time.
+   * The query is written this way so that the database can read the (dataSource, used, end, start) index in order and
+   * stop after the limit, instead of sorting every unused segment of the datasource.
+   */
+  @Test
+  public void test_getUnusedSegmentIntervals_orderedByEndThenStart()
+  {
+    // Starts first but ends last.
+    final DataSegment monthSegment = createSegment(
+        TestDataSource.WIKI,
+        "2020-01-01/2020-02-01",
+        "2020-01-01T00:00:00.000Z"
+    );
+    // Starts after monthSegment but ends first.
+    final DataSegment daySegment1 = createSegment(
+        TestDataSource.WIKI,
+        "2020-01-10/2020-01-11",
+        "2020-01-02T00:00:00.000Z"
+    );
+    // Ends at the same time as daySegment2, but starts earlier.
+    final DataSegment weekSegment = createSegment(
+        TestDataSource.WIKI,
+        "2020-01-13/2020-01-20",
+        "2020-01-03T00:00:00.000Z"
+    );
+    final DataSegment daySegment2 = createSegment(
+        TestDataSource.WIKI,
+        "2020-01-19/2020-01-20",
+        "2020-01-04T00:00:00.000Z"
+    );
+    publishUnusedSegments(monthSegment, daySegment1, weekSegment, daySegment2);
+
+    Assertions.assertEquals(
+        List.of(
+            daySegment1.getInterval(),
+            weekSegment.getInterval(),
+            daySegment2.getInterval(),
+            monthSegment.getInterval()
+        ),
+        storageCoordinator.getUnusedSegmentIntervals(
+            TestDataSource.WIKI,
+            null,
+            DateTimes.of("3000"),
+            10,
+            DateTimes.COMPARE_DATE_AS_STRING_MAX
+        )
+    );
+
+    // The limit keeps the segments that end earliest, even though monthSegment starts earliest.
+    Assertions.assertEquals(
+        List.of(daySegment1.getInterval(), weekSegment.getInterval()),
+        storageCoordinator.getUnusedSegmentIntervals(
+            TestDataSource.WIKI,
+            null,
+            DateTimes.of("3000"),
+            2,
+            DateTimes.COMPARE_DATE_AS_STRING_MAX
+        )
+    );
+
+    // Combined with minEndTime, as used by the next kill run after an interval has been killed.
+    // daySegment1 ends exactly at minEndTime and is excluded.
+    Assertions.assertEquals(
+        List.of(weekSegment.getInterval()),
+        storageCoordinator.getUnusedSegmentIntervals(
+            TestDataSource.WIKI,
+            DateTimes.of("2020-01-11"),
+            DateTimes.of("3000"),
+            1,
+            DateTimes.COMPARE_DATE_AS_STRING_MAX
+        )
+    );
+
+    // monthSegment starts before minEndTime but ends after it, so it is still returned.
+    Assertions.assertEquals(
+        List.of(monthSegment.getInterval()),
+        storageCoordinator.getUnusedSegmentIntervals(
+            TestDataSource.WIKI,
+            DateTimes.of("2020-01-20"),
+            DateTimes.of("3000"),
+            10,
+            DateTimes.COMPARE_DATE_AS_STRING_MAX
+        )
+    );
+  }
+
   private Set<DataSegment> retrieveAllUsedSegments(String dataSource)
   {
     return storageCoordinator.retrieveAllUsedSegments(dataSource, Segments.INCLUDING_OVERSHADOWED);

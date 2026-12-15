@@ -110,7 +110,7 @@ public class ComposingRequestLoggerProvider implements RequestLoggerProvider
         }
       }
       if (exception != null) {
-        Throwables.propagateIfInstanceOf(exception, IOException.class);
+        Throwables.throwIfInstanceOf(exception, IOException.class);
         throw new RuntimeException(exception);
       }
     }

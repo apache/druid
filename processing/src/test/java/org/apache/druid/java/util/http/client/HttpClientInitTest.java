@@ -23,8 +23,34 @@ package org.apache.druid.java.util.http.client;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+
 public class HttpClientInitTest
 {
+  private static final String KEY_STORE_PATH = HttpClientInitTest.class.getClassLoader()
+                                                                     .getResource("keystore.jks")
+                                                                     .getFile();
+
+  @Test
+  public void testIncorrectTrustStorePasswordPreservesCause()
+  {
+    final RuntimeException thrown = Assertions.assertThrowsExactly(
+        RuntimeException.class,
+        () -> HttpClientInit.sslContextWithTrustedKeyStore(KEY_STORE_PATH, "incorrect-password")
+    );
+
+    Assertions.assertInstanceOf(IOException.class, thrown.getCause());
+  }
+
+  @Test
+  public void testNullTrustStorePasswordRemainsUnchecked()
+  {
+    Assertions.assertThrowsExactly(
+        NullPointerException.class,
+        () -> HttpClientInit.sslContextWithTrustedKeyStore(KEY_STORE_PATH, null)
+    );
+  }
+
   @Test
   public void testDefaultAcceptEncoding()
   {

@@ -140,7 +140,7 @@ public class LatchableEmitter extends StubServiceEmitter
       throw new RuntimeException(e);
     }
     finally {
-      waitConditions.remove(waitCondition);
+      unregisterWaitCondition(waitCondition);
     }
   }
 
@@ -166,7 +166,7 @@ public class LatchableEmitter extends StubServiceEmitter
       throw new RuntimeException(e);
     }
     finally {
-      waitConditions.remove(waitCondition);
+      unregisterWaitCondition(waitCondition);
     }
   }
 
@@ -222,7 +222,7 @@ public class LatchableEmitter extends StubServiceEmitter
       throw new RuntimeException(e);
     }
     finally {
-      waitConditions.remove(waitCondition);
+      unregisterWaitCondition(waitCondition);
     }
   }
 
@@ -343,6 +343,20 @@ public class LatchableEmitter extends StubServiceEmitter
     eventProcessingLock.lock();
     waitConditions.add(condition);
     eventProcessingLock.unlock();
+  }
+
+  /**
+   * Removes the given condition from {@link #waitConditions}.
+   */
+  private void unregisterWaitCondition(WaitCondition condition)
+  {
+    eventProcessingLock.lock();
+    try {
+      waitConditions.remove(condition);
+    }
+    finally {
+      eventProcessingLock.unlock();
+    }
   }
 
   private static class WaitCondition

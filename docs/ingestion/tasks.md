@@ -383,7 +383,7 @@ The segments created with the segment locking have the _same_ major version and 
  The segment locking has been deprecated. It could have unknown bugs which potentially lead to incorrect query results.
 :::
 
-To enable segment locking, you may need to set `forceTimeChunkLock` to `false` in the [task context](#context).
+To enable segment locking, you may need to set `forceTimeChunkLock` to `false` in the [task context](#context-parameters).
 Once `forceTimeChunkLock` is unset, the task will choose a proper lock type to use automatically.
 Please note that segment lock is not always available. The most common use case where time chunk lock is enforced is
 when an overwriting task changes the segment granularity.
@@ -466,7 +466,7 @@ The following parameters apply to all task types.
 |Property|Description|Default|
 |--------|-------|-----------|
 |`forceTimeChunkLock`|_Setting this to false is still experimental._<br/> Force to use time chunk lock. When `true`, this parameter overrides the overlord runtime property `druid.indexer.tasklock.forceTimeChunkLock` [configuration for the overlord](../configuration/index.md#overlord-operations). If neither this parameter nor the runtime property is `true`, each task automatically chooses a lock type to use. See [Locking](#locking) for more details.|`true`|
-|`priority`|Task priority|Depends on the task type. See [Priority](#priority) for more details.|
+|`priority`|Task priority|Depends on the task type. See [Priority](#lock-priority) for more details.|
 |`storeCompactionState`|Enables the task to store the compaction state of created segments in the metadata store. When `true`, the segments created by the task fill `lastCompactionState` in the segment metadata. This parameter is set automatically on compaction tasks. |`true` for compaction tasks, `false` for other task types|
 |`storeEmptyColumns`|Enables the task to store empty columns during ingestion. When `true`, Druid stores every column specified in the [`dimensionsSpec`](ingestion-spec.md#dimensionsspec). When `false`, Druid SQL queries referencing empty columns will fail. If you intend to leave `storeEmptyColumns` disabled, you should either ingest dummy data for empty columns or else not query on empty columns.<br/><br/>When set in the task context, `storeEmptyColumns` overrides the system property [`druid.indexer.task.storeEmptyColumns`](../configuration/index.md#additional-peon-configuration).|`true`|
 |`taskLockTimeout`|Task lock timeout in milliseconds. For more details, see [Locking](#locking).<br/><br/>When a task acquires a lock, it sends a request via HTTP and awaits until it receives a response containing the lock acquisition result. As a result, an HTTP timeout error can occur if `taskLockTimeout` is greater than `druid.server.http.maxIdleTime` of Overlords.|300000|

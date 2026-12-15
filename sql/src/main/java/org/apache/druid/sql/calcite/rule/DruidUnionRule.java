@@ -19,34 +19,41 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Union;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.DruidRel;
 import org.apache.druid.sql.calcite.rel.DruidUnionRel;
 import org.apache.druid.sql.calcite.run.EngineFeature;
+import org.immutables.value.Value;
+
+import javax.annotation.Nullable;
 
 import java.util.List;
 
 /**
  * Rule that creates a {@link DruidUnionRel} from some {@link DruidRel} inputs.
  */
-public class DruidUnionRule extends RelOptRule
+@Value.Enclosing
+public class DruidUnionRule extends RelRule<DruidUnionRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public DruidUnionRule(PlannerContext plannerContext)
   {
-    super(
-        operand(
-            Union.class,
-            operand(DruidRel.class, none()),
-            operand(DruidRel.class, none())
-        )
+    this(
+        ImmutableDruidUnionRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
     );
-    this.plannerContext = plannerContext;
+  }
+
+  protected DruidUnionRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -80,6 +87,30 @@ public class DruidUnionRule extends RelOptRule
               -1
           )
       );
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Union.class).inputs(
+          b1 -> b1.operand(DruidRel.class).noInputs(),
+          b2 -> b2.operand(DruidRel.class).noInputs()
+      );
+    }
+
+    @Override
+    default DruidUnionRule toRule()
+    {
+      return new DruidUnionRule(this);
     }
   }
 }

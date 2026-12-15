@@ -167,7 +167,7 @@ public abstract class SeekableStreamIndexTaskTuningConfig implements TuningConfi
     this.intermediatePersistPeriod =
         intermediatePersistPeriod == null ? DEFAULT_INTERMEDIATE_PERSIST_PERIOD : intermediatePersistPeriod;
     this.basePersistDirectory = basePersistDirectory;
-    this.maxPendingPersists = maxPendingPersists == null ? 0 : maxPendingPersists;
+    this.maxPendingPersists = maxPendingPersists == null ? 0 : Math.max(maxPendingPersists, 0);
     this.indexSpec = indexSpec == null ? IndexSpec.getDefault() : indexSpec;
     this.indexSpecForIntermediatePersists = indexSpecForIntermediatePersists == null ?
                                             this.indexSpec : indexSpecForIntermediatePersists;

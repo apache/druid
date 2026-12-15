@@ -60,8 +60,7 @@ public class ReadableConcatFrameChannel implements ReadableFrameChannel
   @Override
   public boolean isFinished()
   {
-    advanceCurrentChannelIfFinished();
-    return currentChannel == null || currentChannel.isFinished();
+    return advanceCurrentChannelIfFinished();
   }
 
   @Override
@@ -102,10 +101,17 @@ public class ReadableConcatFrameChannel implements ReadableFrameChannel
     }
   }
 
-  private void advanceCurrentChannelIfFinished()
+  /**
+   * Advances {@link #currentChannel} past any finished channels. Returns whether all channels are finished.
+   */
+  private boolean advanceCurrentChannelIfFinished()
   {
-    while (currentChannel != null && currentChannel.isFinished() && channelIterator.hasNext()) {
+    while (currentChannel != null && currentChannel.isFinished()) {
+      if (!channelIterator.hasNext()) {
+        return true;
+      }
       currentChannel = channelIterator.next();
     }
+    return currentChannel == null;
   }
 }

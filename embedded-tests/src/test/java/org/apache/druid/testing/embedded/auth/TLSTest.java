@@ -26,6 +26,7 @@ import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.RetryUtils;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.http.client.CredentialedHttpClient;
 import org.apache.druid.java.util.http.client.HttpClient;
@@ -53,7 +54,6 @@ import org.junit.jupiter.api.Test;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
-import java.net.URL;
 import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 
@@ -450,7 +450,7 @@ public class TLSTest extends EmbeddedClusterTestBase
   )
   {
     try {
-      final Request request = new Request(method, new URL(url));
+      final Request request = new Request(method, URIs.toURL(url));
       final StatusResponseHolder response = RetryUtils.retry(
           () -> httpClient.go(request, StatusResponseHandler.getInstance()).get(),
           e -> isRetriable(Throwables.getRootCause(e)),
