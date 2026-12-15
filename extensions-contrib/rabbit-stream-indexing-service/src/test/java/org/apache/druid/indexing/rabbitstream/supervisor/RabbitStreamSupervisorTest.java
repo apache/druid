@@ -19,7 +19,7 @@
 
 package org.apache.druid.indexing.rabbitstream.supervisor;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -71,7 +71,7 @@ import java.util.Map;
 
 public class RabbitStreamSupervisorTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final InputFormat INPUT_FORMAT = new JsonInputFormat(
       new JSONPathSpec(true, ImmutableList.of()),
       ImmutableMap.of(),

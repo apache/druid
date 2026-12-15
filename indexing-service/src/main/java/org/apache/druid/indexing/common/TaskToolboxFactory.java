@@ -230,6 +230,7 @@ public class TaskToolboxFactory
   public TaskToolbox build(TaskConfig config, Task task)
   {
     final File taskWorkDir = config.getTaskWorkDir(task.getId());
+    final QueryContext taskContext = QueryContext.of(task.getContext());
     return new TaskToolbox.Builder()
         .config(config)
         .config(segmentLoaderConfig)
@@ -253,7 +254,7 @@ public class TaskToolboxFactory
             null,
             true,
             // getBoolean (not the raw getContextValue) so a string "true"/"false" is parsed
-            QueryContext.of(task.getContext()).getBoolean(
+            taskContext.getBoolean(
                 Tasks.VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_KEY,
                 config.isVirtualStoragePartialDownloadsEnabled()
             )
@@ -265,7 +266,8 @@ public class TaskToolboxFactory
         .cacheConfig(cacheConfig)
         .cachePopulatorStats(cachePopulatorStats)
         .indexMerger(
-            config.buildV10()
+            // getBoolean (not the raw getContextValue) so a string "true"/"false" is parsed
+            taskContext.getBoolean(Tasks.BUILD_V10_KEY, config.buildV10())
             ? indexMergerV10Factory.create()
             : indexMergerV9Factory.create(
                 task.getContextValue(Tasks.STORE_EMPTY_COLUMNS_KEY, config.isStoreEmptyColumns())

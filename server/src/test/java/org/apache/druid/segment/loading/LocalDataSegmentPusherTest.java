@@ -26,6 +26,7 @@ import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.segment.IndexIO;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -233,6 +234,55 @@ public class LocalDataSegmentPusherTest
   }
 
   @Test
+  public void testPushZipV10IsPushedUncompressed() throws IOException
+  {
+    // V10 segments do not accept external compression, so the zip pusher writes them as a directory, which
+    // LocalLoadSpec can range-read for partial loads.
+    final File v10SegmentFiles = makeV10SegmentFiles();
+
+    final DataSegment returnSegment = localDataSegmentPusherZip.push(v10SegmentFiles, dataSegment, false);
+    Assertions.assertEquals(IndexIO.V10_VERSION, (int) returnSegment.getBinaryVersion());
+
+    final File outDir = new File(
+        configZip.getStorageDirectory(),
+        localDataSegmentPusherZip.getStorageDir(returnSegment, false)
+    );
+    final File indexDir = new File(outDir, "index");
+    Assertions.assertFalse(new File(outDir, "index.zip").exists());
+    Assertions.assertEquals(indexDir.toURI().getPath(), returnSegment.getLoadSpec().get("path"));
+    Assertions.assertArrayEquals(
+        Files.toByteArray(new File(v10SegmentFiles, IndexIO.V10_FILE_NAME)),
+        Files.toByteArray(new File(indexDir, IndexIO.V10_FILE_NAME))
+    );
+
+    final LocalLoadSpec loadSpec = new LocalLoadSpec(
+        new LocalDataSegmentPuller(),
+        (String) returnSegment.getLoadSpec().get("path")
+    );
+    Assertions.assertNotNull(loadSpec.openRangeReader());
+  }
+
+  @Test
+  public void testPreviouslyZippedV10LoadsThroughFullDownload() throws Exception
+  {
+    // Before V10 segments were exempt from external compression, the zip pusher wrote them as an index.zip. Such a
+    // segment cannot be range-read, but still loads by downloading all of it.
+    final File v10SegmentFiles = makeV10SegmentFiles();
+    final File zipFile = new File(temporaryFolder.newFolder(), "index.zip");
+    CompressionUtils.zip(v10SegmentFiles, zipFile, true);
+
+    final LocalLoadSpec loadSpec = new LocalLoadSpec(new LocalDataSegmentPuller(), zipFile.getAbsolutePath());
+    Assertions.assertNull(loadSpec.openRangeReader());
+
+    final File loadDir = temporaryFolder.newFolder();
+    loadSpec.loadSegment(loadDir);
+    Assertions.assertArrayEquals(
+        Files.toByteArray(new File(v10SegmentFiles, IndexIO.V10_FILE_NAME)),
+        Files.toByteArray(new File(loadDir, IndexIO.V10_FILE_NAME))
+    );
+  }
+
+  @Test
   public void testPushCannotCreateDirectory() throws IOException
   {
     config.storageDirectory = new File(config.storageDirectory, "xxx");
@@ -313,6 +363,18 @@ public class LocalDataSegmentPusherTest
     );
     Assertions.assertTrue(new File(outDir, "index").isDirectory());
     Assertions.assertFalse(new File(outDir, "index.zip").exists());
+  }
+
+  /**
+   * A stand-in for a V10 segment: a lone {@link IndexIO#V10_FILE_NAME} whose leading byte is the version
+   * {@link org.apache.druid.segment.SegmentUtils#getVersionFromDir} reads. The pusher only copies or zips the bytes,
+   * so they need not be a loadable segment.
+   */
+  private File makeV10SegmentFiles() throws IOException
+  {
+    final File dir = temporaryFolder.newFolder();
+    Files.asByteSink(new File(dir, IndexIO.V10_FILE_NAME)).write(new byte[]{IndexIO.V10_VERSION, 0x1, 0x2, 0x3});
+    return dir;
   }
 
   @Test

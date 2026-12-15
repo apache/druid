@@ -36,11 +36,14 @@ import java.util.Map;
 
 /**
  * Expression-based transformer {@link ExpressionTransform} that accepts {@link TransformSpec}.
+ * <p>
+ * This class is not thread-safe because it holds mutable per-row state for filter evaluation.
  */
 public class Transformer implements BaseTransformer
 {
   private final Map<String, RowFunction> transforms = new HashMap<>();
-  private final ThreadLocal<Row> rowSupplierForValueMatcher = new ThreadLocal<>();
+  @Nullable
+  private Row currentRow;
   private final ValueMatcher valueMatcher;
 
   Transformer(final TransformSpec transformSpec)
@@ -54,7 +57,7 @@ public class Transformer implements BaseTransformer
                                   .makeMatcher(
                                       RowBasedColumnSelectorFactory.create(
                                           RowAdapters.standardRow(),
-                                          rowSupplierForValueMatcher::get,
+                                          () -> currentRow,
                                           RowSignature.empty(), // sad
                                           false
                                       )
@@ -120,7 +123,7 @@ public class Transformer implements BaseTransformer
       return true;
     }
 
-    rowSupplierForValueMatcher.set(transformedRow);
+    currentRow = transformedRow;
     return valueMatcher.matches(false);
   }
 
@@ -167,7 +170,7 @@ public class Transformer implements BaseTransformer
         final List<InputRow> inputRows = inputRowListPlusRawValues.getInputRows();
         final List<Map<String, Object>> inputVals = inputRowListPlusRawValues.getRawValuesList();
         for (int i = 0; i < size; i++) {
-          rowSupplierForValueMatcher.set(inputRows.get(i));
+          currentRow = inputRows.get(i);
           if (valueMatcher.matches(false)) {
             matchedRows.add(inputRows.get(i));
             matchedVals.add(inputVals.get(i));

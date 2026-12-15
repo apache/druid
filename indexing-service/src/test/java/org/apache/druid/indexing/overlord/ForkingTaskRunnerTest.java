@@ -260,6 +260,69 @@ public class ForkingTaskRunnerTest
   }
 
   @Test
+  public void testGetTaskLocation() throws Exception
+  {
+    // Regression test for https://github.com/apache/druid/issues: SeekableStreamSupervisor uses
+    // TaskRunner#getTaskLocation to locate the peon chat server of a running task. Prior to the fix,
+    // ForkingTaskRunner did not override this method, so the supervisor's
+    // SeekableStreamTaskLocator always saw an unknown location under the local runner and
+    // Kafka/Kinesis tasks never rotated on taskDuration.
+    final TaskConfig taskConfig = makeDefaultTaskConfigBuilder().build();
+    final WorkerConfig workerConfig = new WorkerConfig();
+    final Task task = NoopTask.create();
+    final AtomicReference<TaskLocation> locationWhileRunning = new AtomicReference<>(null);
+    final ObjectMapper mapper = new DefaultObjectMapper();
+
+    ForkingTaskRunner forkingTaskRunner = new ForkingTaskRunner(
+        new ForkingTaskRunnerConfig(),
+        taskConfig,
+        workerConfig,
+        new Properties(),
+        new NoopTaskLogs(),
+        mapper,
+        new DruidNode("middleManager", "host", false, 8091, null, true, false),
+        new SensitiveProperties(null, null),
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+    )
+    {
+      @Override
+      ProcessHolder runTaskProcess(List<String> command, File logFile, TaskLocation taskLocation) throws IOException
+      {
+        for (String param : command) {
+          if (param.endsWith(task.getId())) {
+            final String basePath = getTracker().pickStorageSlot(task.getId()).getDirectory().getAbsolutePath();
+            mapper.writeValue(
+                Paths.get(basePath, task.getId(), "attempt", "1", "status.json").toFile(),
+                TaskStatus.success(task.getId())
+            );
+            break;
+          }
+        }
+
+        return makeTestProcessHolder(logFile, taskLocation);
+      }
+
+      @Override
+      int waitForTaskProcessToComplete(Task task, ProcessHolder processHolder, File logFile, File reportsFile)
+      {
+        // While the task process is alive, its location must be visible via getTaskLocation.
+        locationWhileRunning.set(this.getTaskLocation(task.getId()));
+        return 0;
+      }
+    };
+
+    Assertions.assertEquals(TaskLocation.unknown(), forkingTaskRunner.getTaskLocation(task.getId()));
+    forkingTaskRunner.setNumProcessorsPerTask();
+    forkingTaskRunner.run(task).get();
+
+    final TaskLocation location = locationWhileRunning.get();
+    Assertions.assertNotNull(location);
+    Assertions.assertEquals("host", location.getHost());
+    Assertions.assertTrue(location.getPort() > 0);
+    Assertions.assertEquals(-1, location.getTlsPort());
+  }
+
+  @Test
   public void testTaskStatusWhenTaskProcessFails() throws ExecutionException, InterruptedException
   {
     TaskConfig taskConfig = makeDefaultTaskConfigBuilder()

@@ -21,6 +21,7 @@ package org.apache.druid.client.cache;
 
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
 import com.google.inject.Binder;
@@ -49,7 +50,7 @@ import org.apache.druid.collections.StupidResourceHolder;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -142,8 +143,9 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
         return "127.0.0.1:22";
       }
     };
-    Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             new Module()
             {
               @Override
@@ -176,8 +178,9 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
     final String uuid = UUID.randomUUID().toString();
     System.setProperty(uuid + ".type", "memcached");
     System.setProperty(uuid + ".hosts", "localhost");
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.<Module>of(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.<Module>of(
             new Module()
             {
               @Override

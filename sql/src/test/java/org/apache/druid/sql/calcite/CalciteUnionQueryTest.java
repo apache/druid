@@ -42,6 +42,7 @@ import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.join.JoinType;
 import org.apache.druid.sql.calcite.NotYetSupported.Modes;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.junit.jupiter.api.Assertions;
@@ -926,7 +927,10 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
                                     ),
                                     new LookupDataSource("lookyloo"),
                                     "j0.",
-                                    equalsCondition(makeColumnExpression("dim1"), makeColumnExpression("j0.k")),
+                                    equalsCondition(
+                                        DruidExpression.ofColumn(ColumnType.STRING, "dim1"),
+                                        DruidExpression.ofColumn(ColumnType.STRING, "j0.k")
+                                    ),
                                     JoinType.LEFT
                                 )
                             )

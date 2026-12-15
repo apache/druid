@@ -242,6 +242,48 @@ public class NettyHttpClient extends AbstractHttpClient
           private long resumeWatermark = -1;
           private boolean returnedToPool = false;
 
+          private final HttpResponseHandler.TrafficCop trafficCop = new HttpResponseHandler.TrafficCop()
+          {
+            @Override
+            public long resume(long resumeChunkNum)
+            {
+              synchronized (watermarkLock) {
+                if (returnedToPool) {
+                  return 0;
+                }
+                resumeWatermark = Math.max(resumeWatermark, resumeChunkNum);
+
+                if (suspendWatermark >= 0 && resumeWatermark >= suspendWatermark) {
+                  suspendWatermark = -1;
+                  channel.config().setAutoRead(true);
+                  channel.read();
+                  long backPressureDuration = System.nanoTime() - backPressureStartTimeNs;
+                  log.debug("[%s] Resumed reads from channel (chunkNum = %,d).", requestDesc, resumeChunkNum);
+                  return backPressureDuration;
+                }
+              }
+
+              return 0; //If we didn't resume, don't know if backpressure was happening
+            }
+
+            @Override
+            public void abort()
+            {
+              // On the event loop, so that it is ordered against finishRequest handing the channel back.
+              if (channel.eventLoop().inEventLoop()) {
+                closeUnlessReturnedToPool();
+              } else {
+                channel.eventLoop().execute(() -> closeUnlessReturnedToPool());
+              }
+            }
+          };
+
+          @Override
+          public void handlerAdded(ChannelHandlerContext ctx)
+          {
+            handler.requestStarted(trafficCop);
+          }
+
           @Override
           protected void channelRead0(ChannelHandlerContext ctx, HttpObject msg)
           {
@@ -268,42 +310,6 @@ public class NettyHttpClient extends AbstractHttpClient
                 if (log.isDebugEnabled()) {
                   log.debug("[%s] Got response: %s", requestDesc, httpResponse.status());
                 }
-
-                HttpResponseHandler.TrafficCop trafficCop = new HttpResponseHandler.TrafficCop()
-                {
-                  @Override
-                  public long resume(long resumeChunkNum)
-                  {
-                    synchronized (watermarkLock) {
-                      if (returnedToPool) {
-                        return 0;
-                      }
-                      resumeWatermark = Math.max(resumeWatermark, resumeChunkNum);
-
-                      if (suspendWatermark >= 0 && resumeWatermark >= suspendWatermark) {
-                        suspendWatermark = -1;
-                        channel.config().setAutoRead(true);
-                        channel.read();
-                        long backPressureDuration = System.nanoTime() - backPressureStartTimeNs;
-                        log.debug("[%s] Resumed reads from channel (chunkNum = %,d).", requestDesc, resumeChunkNum);
-                        return backPressureDuration;
-                      }
-                    }
-
-                    return 0; //If we didn't resume, don't know if backpressure was happening
-                  }
-
-                  @Override
-                  public void abort()
-                  {
-                    // On the event loop, so that it is ordered against finishRequest handing the channel back.
-                    if (channel.eventLoop().inEventLoop()) {
-                      closeUnlessReturnedToPool();
-                    } else {
-                      channel.eventLoop().execute(() -> closeUnlessReturnedToPool());
-                    }
-                  }
-                };
 
                 response = handler.handleResponse(httpResponse, trafficCop);
                 if (response.isFinished()) {

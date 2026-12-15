@@ -78,6 +78,7 @@ public class IndexerControllerContextTest
         QueryContextParameters.SQL_QUERY_ID.getName(), "sql-query-id",
         QueryContextParameters.MAX_THREADS.getName(), 2,
         QueryContextParameters.STORE_EMPTY_COLUMNS.getName(), false,
+        QueryContextParameters.BUILD_V10.getName(), true,
         QueryContextParameters.FINALIZE_AGGREGATIONS.getName(), false,
         QueryContextParameters.ARRAY_INGEST_MODE.getName(), "array"
     );
@@ -101,6 +102,7 @@ public class IndexerControllerContextTest
     Assertions.assertEquals("sql-query-id", taskContext.get(QueryContextParameters.SQL_QUERY_ID.getName()));
     Assertions.assertEquals(2, taskContext.get(QueryContextParameters.MAX_THREADS.getName()));
     Assertions.assertEquals(false, taskContext.get(Tasks.STORE_EMPTY_COLUMNS_KEY));
+    Assertions.assertEquals(true, taskContext.get(Tasks.BUILD_V10_KEY));
     Assertions.assertEquals(
         TaskReportMSQDestination.instance().toSelectDestination().getName(),
         taskContext.get(QueryContextParameters.SELECT_DESTINATION.getName())
@@ -109,6 +111,43 @@ public class IndexerControllerContextTest
     // Other query context keys reach workers through the work order, not the task context.
     Assertions.assertFalse(taskContext.containsKey(QueryContextParameters.FINALIZE_AGGREGATIONS.getName()));
     Assertions.assertFalse(taskContext.containsKey(QueryContextParameters.ARRAY_INGEST_MODE.getName()));
+  }
+
+  @Test
+  public void test_makeTaskContext_forwardsKubernetesPodKeys()
+  {
+    final LegacyMSQSpec querySpec = makeQuerySpec(Map.of());
+    final ControllerQueryKernelConfig queryKernelConfig =
+        ControllerQueryKernelConfig.builder()
+                                   .maxRetainedPartitionSketchBytes(1)
+                                   .destination(querySpec.getDestination())
+                                   .build();
+
+    final Map<String, Object> taskContext = IndexerControllerContext.makeTaskContext(
+        querySpec,
+        queryKernelConfig,
+        Map.of(Tasks.POD_TEMPLATE_SELECTION_KEY, "compaction", Tasks.MIN_POD_IMAGE_TAG_KEY, "36.0.0")
+    );
+
+    Assertions.assertEquals("compaction", taskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY));
+    Assertions.assertEquals("36.0.0", taskContext.get(Tasks.MIN_POD_IMAGE_TAG_KEY));
+  }
+
+  @Test
+  public void test_makeTaskContext_noKubernetesPodKeys()
+  {
+    final LegacyMSQSpec querySpec = makeQuerySpec(Map.of());
+    final ControllerQueryKernelConfig queryKernelConfig =
+        ControllerQueryKernelConfig.builder()
+                                   .maxRetainedPartitionSketchBytes(1)
+                                   .destination(querySpec.getDestination())
+                                   .build();
+
+    final Map<String, Object> taskContext =
+        IndexerControllerContext.makeTaskContext(querySpec, queryKernelConfig, Map.of());
+
+    Assertions.assertFalse(taskContext.containsKey(Tasks.POD_TEMPLATE_SELECTION_KEY));
+    Assertions.assertFalse(taskContext.containsKey(Tasks.MIN_POD_IMAGE_TAG_KEY));
   }
 
   @Test

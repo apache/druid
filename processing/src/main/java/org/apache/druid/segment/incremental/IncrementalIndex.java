@@ -26,7 +26,6 @@ import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
-import com.google.common.collect.Sets;
 import com.google.common.primitives.Ints;
 import com.google.common.primitives.Longs;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
@@ -94,7 +93,6 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -504,8 +502,10 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     long dimsKeySize = 0;
     List<String> parseExceptionMessages = new ArrayList<>();
     synchronized (dimensionDescs) {
-      // all known dimensions are assumed missing until we encounter in the rowDimensions
-      Set<String> absentDimensions = Sets.newHashSet(dimensionDescs.keySet());
+      // Known dimensions this row has, by index; the rest are marked sparse below.
+      final int knownDimensionCount = dimensionDescs.size();
+      final boolean[] presentDimensions = new boolean[knownDimensionCount];
+      int presentDimensionCount = 0;
 
       // first, process dimension values present in the row
       dims = new Object[dimensionDescs.size()];
@@ -516,7 +516,11 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         boolean wasNewDim = false;
         DimensionDesc desc = dimensionDescs.get(dimension);
         if (desc != null) {
-          absentDimensions.remove(dimension);
+          final int index = desc.getIndex();
+          if (index < knownDimensionCount && !presentDimensions[index]) {
+            presentDimensions[index] = true;
+            presentDimensionCount++;
+          }
         } else {
           wasNewDim = true;
           final DimensionHandler<?, ?, ?> handler;
@@ -569,8 +573,12 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
       }
 
       // process any dimensions with missing values in the row
-      for (String missing : absentDimensions) {
-        dimensionDescs.get(missing).getIndexer().setSparseIndexed();
+      if (presentDimensionCount < knownDimensionCount) {
+        for (int i = 0; i < knownDimensionCount; i++) {
+          if (!presentDimensions[i]) {
+            dimensionDescsList.get(i).getIndexer().setSparseIndexed();
+          }
+        }
       }
     }
 

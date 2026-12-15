@@ -19,12 +19,16 @@
 
 package org.apache.druid.testing.embedded.indexing;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import io.netty.handler.codec.http.HttpMethod;
+import org.apache.druid.client.indexing.IndexingWorkerInfo;
 import org.apache.druid.indexer.TaskStatusPlus;
+import org.apache.druid.indexing.overlord.http.WorkerHandoffResponse;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorSpec;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.RequestBuilder;
+import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
 import org.apache.druid.testing.embedded.StreamIngestResource;
 import org.hamcrest.Matchers;
@@ -181,6 +185,56 @@ public abstract class StreamIndexFaultToleranceTest extends StreamIndexTestBase
     waitUntilPublishedRecordsAreIngested(totalRecords);
 
     // Verify that the running task IDs have changed
+    final Set<String> taskIdsAfterHandoff = getRunningTaskIds(dataSource);
+    Assertions.assertFalse(taskIdsAfterHandoff.isEmpty());
+    Assertions.assertFalse(taskIdsBeforeHandoff.stream().anyMatch(taskIdsAfterHandoff::contains));
+  }
+
+  @Test
+  public void test_supervisorLaunchesNewTask_ifWorkerHandoff()
+  {
+    final boolean useTransactions = true;
+    totalRecords = publish1kRecords(topic, useTransactions);
+
+    waitUntilPublishedRecordsAreIngested(totalRecords);
+
+    final Set<String> taskIdsBeforeHandoff = getRunningTaskIds(dataSource);
+    Assertions.assertFalse(taskIdsBeforeHandoff.isEmpty());
+
+    final List<IndexingWorkerInfo> workers = cluster.callApi().onLeaderOverlord(OverlordClient::getWorkers);
+    Assertions.assertEquals(1, workers.size());
+    final String workerHost = workers.get(0).getWorker().getHost();
+
+    final String path = StringUtils.format(
+        "/druid/indexer/v1/worker/%s/handoff",
+        StringUtils.urlEncode(workerHost)
+    );
+    final WorkerHandoffResponse response = cluster.callApi().serviceClient().onLeaderOverlord(
+        mapper -> new RequestBuilder(HttpMethod.POST, path),
+        new TypeReference<>() {}
+    );
+
+    Assertions.assertEquals(workerHost, response.host());
+    Assertions.assertFalse(response.taskGroups().isEmpty());
+    Assertions.assertTrue(response.taskGroups().containsKey(supervisorSpec.getId()));
+    Assertions.assertTrue(response.skipped().isEmpty());
+
+    overlord.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName("ingest/notices/time")
+                      .hasDimension(DruidMetrics.SUPERVISOR_ID, supervisorSpec.getId())
+                      .hasDimension("noticeType", "handoff_task_group_notice")
+    );
+
+    final Set<Object> shutDownTaskIds = new HashSet<>(taskIdsBeforeHandoff);
+    overlord.latchableEmitter().waitForEventAggregate(
+        event -> event.hasMetricName("task/run/time")
+                      .hasDimensionMatching(DruidMetrics.TASK_ID, Matchers.in(shutDownTaskIds)),
+        agg -> agg.hasCountAtLeast(taskIdsBeforeHandoff.size())
+    );
+
+    totalRecords += publish1kRecords(topic, useTransactions);
+    waitUntilPublishedRecordsAreIngested(totalRecords);
+
     final Set<String> taskIdsAfterHandoff = getRunningTaskIds(dataSource);
     Assertions.assertFalse(taskIdsAfterHandoff.isEmpty());
     Assertions.assertFalse(taskIdsBeforeHandoff.stream().anyMatch(taskIdsAfterHandoff::contains));

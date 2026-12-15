@@ -369,7 +369,7 @@ Cancels a query on the Router or the Broker with the associated `sqlQueryId`. Th
 
 When you cancel a query, Druid handles the cancellation in a best-effort manner. Druid immediately marks the query as canceled and aborts the query execution as soon as possible. However, the query may continue running for a short time after you make the cancellation request.
 
-Cancellation requests require READ permission on all resources used in the SQL query.
+You can cancel queries that you submitted. If there are several running queries sharing a `sqlQueryId`, you must have submitted all of them. To cancel another user's query, you need WRITE permission on the `STATE` resource.
 
 #### URL
 
