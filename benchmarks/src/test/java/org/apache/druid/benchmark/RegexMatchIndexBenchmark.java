@@ -35,6 +35,7 @@ import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.RegexDimFilter;
 import org.apache.druid.query.filter.SearchQueryDimFilter;
 import org.apache.druid.query.search.ContainsSearchQuerySpec;
+import org.apache.druid.query.search.RegexSearchQuerySpec;
 import org.apache.druid.segment.column.ColumnConfig;
 import org.apache.druid.segment.column.ColumnIndexSupplier;
 import org.apache.druid.segment.column.ColumnType;
@@ -118,10 +119,15 @@ public class RegexMatchIndexBenchmark
       .put("likeContainsMulti", new LikeDimFilter(DIM, "%orders%timeout%", null, null))
       .put("contains", new SearchQueryDimFilter(DIM, new ContainsSearchQuerySpec("timeout", true), null))
       .put("icontains", new SearchQueryDimFilter(DIM, new ContainsSearchQuerySpec("TIMEOUT", false), null))
+      .put("searchRegexPrefix", new SearchQueryDimFilter(DIM, new RegexSearchQuerySpec("^/api/v2/"), null))
       .put("notRegexPrefix", new NotDimFilter(new RegexDimFilter(DIM, "^/api/v2/.*", null)))
       .put("notRegexContainsRare", new NotDimFilter(new RegexDimFilter(DIM, ".*timeout.*", null)))
       .put("notLikePrefix", new NotDimFilter(new LikeDimFilter(DIM, "/api/v2/%", null, null)))
       .put("notLikeContains", new NotDimFilter(new LikeDimFilter(DIM, "%timeout%", null, null)))
+      .put(
+          "notContains",
+          new NotDimFilter(new SearchQueryDimFilter(DIM, new ContainsSearchQuerySpec("timeout", true), null))
+      )
       .build();
 
   @Param({"100000", "1000000"})
@@ -150,10 +156,12 @@ public class RegexMatchIndexBenchmark
       "likeContainsMulti",
       "contains",
       "icontains",
+      "searchRegexPrefix",
       "notRegexPrefix",
       "notRegexContainsRare",
       "notLikePrefix",
-      "notLikeContains"
+      "notLikeContains",
+      "notContains"
   })
   String filterName;
 
