@@ -22,6 +22,7 @@ package org.apache.druid.server;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import org.apache.commons.io.IOUtils;
@@ -33,7 +34,7 @@ import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.server.initialization.BaseJettyTest;
@@ -135,15 +136,19 @@ public class AsyncManagementForwardingServletTest extends BaseJettyTest
   @Override
   protected Injector setupInjector()
   {
-    return Initialization.makeInjectorWithModules(GuiceInjectors.makeStartupInjector(), ImmutableList.of((binder) -> {
-      JsonConfigProvider.bindInstance(
-          binder,
-          Key.get(DruidNode.class, Self.class),
-          new DruidNode("test", "localhost", false, null, null, true, false)
-      );
-      binder.bind(JettyServerInitializer.class).to(ProxyJettyServerInit.class).in(LazySingleton.class);
-      LifecycleModule.register(binder, Server.class);
-    }));
+    return ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
+        ImmutableList.of((binder) -> {
+          JsonConfigProvider.bindInstance(
+              binder,
+              Key.get(DruidNode.class, Self.class),
+              new DruidNode("test", "localhost", false, null, null, true, false)
+          );
+          binder.bind(JettyServerInitializer.class).to(ProxyJettyServerInit.class).in(LazySingleton.class);
+          LifecycleModule.register(binder, Server.class);
+        })
+    );
   }
 
   @Test

@@ -111,9 +111,9 @@ public class TestHelper
     };
   }
 
-  public static ObjectMapper makeJsonMapper()
+  public static DefaultObjectMapper makeJsonMapper()
   {
-    final ObjectMapper mapper = new DefaultObjectMapper();
+    final DefaultObjectMapper mapper = new DefaultObjectMapper();
     final AnnotationIntrospector introspector = makeAnnotationIntrospector();
     DruidSecondaryModule.setupAnnotationIntrospector(mapper, introspector);
 

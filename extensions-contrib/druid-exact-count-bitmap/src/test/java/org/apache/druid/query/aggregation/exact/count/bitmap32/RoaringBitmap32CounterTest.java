@@ -715,4 +715,26 @@ class RoaringBitmap32CounterTest
       Assertions.assertArrayEquals(originals.get(i), read);
     }
   }
+
+  @Test
+  void testAddAll()
+  {
+    final RoaringBitmap32Counter counter = new RoaringBitmap32Counter();
+    // only the 3 values from offset 1 are added; 1 and 70000 fall in different containers
+    counter.addAll(new int[]{-1, 1, 70000, 1, -2}, 1, 3);
+    Assertions.assertEquals(new HashSet<>(Arrays.asList(1, 70000)), contents(bytes(counter)));
+
+    // adding to a view keeps its values and leaves the read buffer unchanged
+    final byte[] bytes = bytes(counterOf(new HashSet<>(Arrays.asList(5, 6))));
+    final byte[] original = bytes.clone();
+    final RoaringBitmap32Counter read = view(bytes);
+    read.addAll(new int[]{6, 7}, 0, 2);
+    Assertions.assertEquals(new HashSet<>(Arrays.asList(5, 6, 7)), contents(bytes(read)));
+    Assertions.assertArrayEquals(original, bytes);
+
+    // adding nothing keeps a view a view
+    final RoaringBitmap32Counter unchanged = view(bytes);
+    unchanged.addAll(new int[0], 0, 0);
+    Assertions.assertTrue(unchanged.isView());
+  }
 }
