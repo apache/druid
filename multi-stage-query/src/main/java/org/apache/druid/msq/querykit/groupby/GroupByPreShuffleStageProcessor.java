@@ -191,11 +191,9 @@ public class GroupByPreShuffleStageProcessor extends BaseLeafStageProcessor
         mappedSegment.as(TimeBoundaryInspector.class),
         descriptor
     )) {
-      // GroupByPreShuffleFrameProcessor.runWithSegment answers the query from the segment's time boundaries, without
-      // a cursor, so there is nothing to load ahead.
+      // query with this shape uses the segment's time boundaries, without a cursor, so there is nothing to load ahead
       return null;
     }
-    // The spec that GroupingEngine.makeCursorHolderAsync builds the processor's cursor with.
     return GroupingEngine.makeCursorBuildSpec(
         GroupByPreShuffleFrameProcessor.computeQueryForSegment(query, descriptor),
         null

@@ -39,9 +39,7 @@ import java.util.function.Function;
  * from {@link #getSegmentReferenceOnce()} is responsible for closing it.
  * <p>
  * The reference may have a {@link CursorPrefetch} folded into it by {@link #attachPrefetch}, which loads the parts of
- * a partially loaded segment that its processor will read, ahead of it. {@link ReadableInputQueue} hands the segment
- * out once {@link #prefetchReadyFuture()} completes, so the processor builds its cursor over a segment whose prefetch
- * is done, and closing the reference closes the prefetch along with the segment.
+ * a partially loaded segment that its processor will read, ahead of it.
  */
 public class SegmentReferenceHolder
 {
@@ -75,9 +73,7 @@ public class SegmentReferenceHolder
 
   /**
    * Set once, by {@link #attachPrefetch} under the monitor; volatile so that {@link #prefetchReadyFuture()} can read
-   * it without the monitor, which {@link ReadableInputQueue} does while holding its own, in the reverse of the order
-   * in which {@link #attachPrefetch} takes the two (a prefetch that is done right away reports to the queue from
-   * inside the prefetch function).
+   * it without the monitor.
    */
   @Nullable
   private volatile SettableFuture<Unit> prefetchReady;
@@ -147,9 +143,7 @@ public class SegmentReferenceHolder
 
   /**
    * Future that completes once the prefetch attached by {@link #attachPrefetch} is done, whatever its outcome, or null
-   * if none is attached. {@link ReadableInputQueue} awaits it before handing the segment out, so the processor's
-   * cursor build finds what the prefetch loaded resident; the processor builds its cursor all the same if the prefetch
-   * failed, loading on demand.
+   * if none is attached.
    */
   @Nullable
   public ListenableFuture<Unit> prefetchReadyFuture()

@@ -27,12 +27,7 @@ import javax.annotation.Nullable;
 
 /**
  * Starts loading the parts of a partially loaded segment that its processor will read, so they are resident by the
- * time the segment is processed. {@link ReadableInputQueue} consults it once for each segment it has loaded ahead of
- * being needed (see {@link ReadableInputQueue#start(SegmentPrefetcher)}), hands the segment out once the returned
- * {@link CursorPrefetch} is done, and folds the prefetch into the segment, so that closing the segment closes it.
- * Processors need not know about any of this: a segment whose prefetch failed is processed like any other, loading
- * what it reads on demand. A segment that is acquired on demand, because a processor is waiting for it, is never
- * prefetched.
+ * time the segment is processed.
  * <p>
  * Consulted lazily, when the prefetch of a segment starts rather than when the segment is acquired, so a stateful
  * implementation may decide what to load based on what processing has found out so far.
@@ -42,8 +37,8 @@ public interface SegmentPrefetcher
 {
   /**
    * Starts loading what the processor of {@code segment} will read, or returns null if there is nothing to load ahead
-   * for it. Must not block: the load it starts runs in the background, and the returned handle reports when it is
-   * done. Throwing has the same effect as returning null, except that the failure is logged.
+   * for it. Must not block, the load it starts runs in the background, and the returned handle reports when it is
+   * done.
    *
    * @param inputNumber input number of the segment's slice
    * @param segment     the segment as acquired, before any {@link org.apache.druid.segment.SegmentMapFunction} is

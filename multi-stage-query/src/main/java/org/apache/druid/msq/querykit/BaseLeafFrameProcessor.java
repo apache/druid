@@ -120,22 +120,6 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
     );
   }
 
-  /**
-   * Closes the reference of a segment input that {@link #mapSegment} never took, which is the case when this processor
-   * is cleaned up without having run: whoever asks a processor manager for processors owns each one it is handed,
-   * whether it runs or not, so the segment (and anything folded into its reference, such as a prefetch) is ours to
-   * release. Does nothing once {@link #mapSegment} took the reference, since the closer it was registered on closes it.
-   */
-  private void releaseUntakenSegmentReference() throws IOException
-  {
-    if (baseInput.hasSegment()) {
-      final SegmentReference segmentReference = baseInput.getSegment().getSegmentReferenceOnce();
-      if (segmentReference != null) {
-        segmentReference.close();
-      }
-    }
-  }
-
   protected FrameWriterFactory getFrameWriterFactory()
   {
     return frameWriterFactoryHolder.get();
@@ -192,5 +176,19 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
         "Segment[%s] went unexpectedly empty after mapping",
         segment.getId()
     ));
+  }
+
+  /**
+   * Closes the reference of a segment input that {@link #mapSegment} never took, which is the case when this processor
+   * is cleaned up without having run. Does nothing once {@link #mapSegment} took the reference.
+   */
+  private void releaseUntakenSegmentReference() throws IOException
+  {
+    if (baseInput.hasSegment()) {
+      final SegmentReference segmentReference = baseInput.getSegment().getSegmentReferenceOnce();
+      if (segmentReference != null) {
+        segmentReference.close();
+      }
+    }
   }
 }

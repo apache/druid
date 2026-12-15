@@ -380,9 +380,7 @@ public class ReadableInputQueue implements Closeable
     if (canSkipRemaining()) {
       final List<PendingInput> skippedInputs;
       synchronized (this) {
-        skippedInputs = new ArrayList<>(pendingNextInputs.values());
-        pendingNextInputs.clear();
-        pendingLoadaheadCount = 0;
+        skippedInputs = clearPendingInputs();
       }
       releaseSkippedInputs(skippedInputs);
       return null;
@@ -1151,10 +1149,8 @@ public class ReadableInputQueue implements Closeable
    * decided when they are delivered (see {@link #decidePrefetch}).
    * <p>
    * Only the first {@link #loadahead} pending inputs are within reach. That keeps prefetching to the inputs about to
-   * be handed out, and keeps this walk short however many cached inputs are pending, which with {@link Order#NONE} is
-   * every cached segment of the stage; a cached input further out is prefetched once hand-outs bring it within reach.
-   * Inputs that {@link #inputPruner} rules out are marked so they are not considered again. Called with the queue open
-   * and load-ahead not backing off.
+   * be handed out, and keeps this walk short however many cached inputs are pending. Inputs that {@link #inputPruner}
+   * rules out are marked so they are not considered again. Called with the queue open and load-ahead not backing off.
    */
   @GuardedBy("this")
   @Nullable
@@ -1183,7 +1179,7 @@ public class ReadableInputQueue implements Closeable
   /**
    * Starts the prefetch of a pending input marked {@link PrefetchState#STARTING} and folds it into the input's
    * segment, through {@link SegmentReferenceHolder#attachPrefetch}. Returns the future that completes once the
-   * prefetch is done, or null if none was started: the input is then handed out without a prefetch, and its processor
+   * prefetch is done, or null if none was started. The input is then handed out without a prefetch, and its processor
    * loads what it reads on demand. An input whose delivery was complete already (see {@link PendingInput#handOut}) is
    * delivered again once the prefetch is done.
    * <p>
@@ -1194,13 +1190,13 @@ public class ReadableInputQueue implements Closeable
   private ListenableFuture<?> startPrefetch(final PendingInput input)
   {
     final SegmentReferenceHolder holder = Objects.requireNonNull(input.holder, "holder");
-    final SegmentPrefetcher prefetcher = Objects.requireNonNull(this.prefetcher, "prefetcher");
+    final SegmentPrefetcher segmentPrefetcher = Objects.requireNonNull(prefetcher, "prefetcher");
     ListenableFuture<?> prefetchReady = null;
     try {
       final SegmentReferenceHolder.PrefetchAttachment attachment = holder.attachPrefetch(
           segment -> {
             final CursorPrefetch prefetch =
-                prefetcher.prefetch(input.queued.inputNumber(), segment, holder.getDescriptor());
+                segmentPrefetcher.prefetch(input.queued.inputNumber(), segment, holder.getDescriptor());
             if (prefetch != null) {
               // Registered before anything else can see the prefetch, so it cannot have been closed yet. Fires inline
               // if the prefetch is done already, so lock order is: holder, then queue.
@@ -1509,6 +1505,22 @@ public class ReadableInputQueue implements Closeable
   }
 
   /**
+   * Drops every pending input, along with everything tracked about them ({@link #rankedPendingInputs},
+   * {@link #pendingLoadaheadCount}), and returns them in hand-out order. Used when nothing more will be handed out:
+   * the caller releases the returned inputs (see {@link #releaseSkippedInputs}), or on {@link #close()}, leaves
+   * them to the loads and holders it releases itself.
+   */
+  @GuardedBy("this")
+  private List<PendingInput> clearPendingInputs()
+  {
+    final List<PendingInput> inputs = new ArrayList<>(pendingNextInputs.values());
+    pendingNextInputs.clear();
+    rankedPendingInputs.clear();
+    pendingLoadaheadCount = 0;
+    return inputs;
+  }
+
+  /**
    * Releases pending inputs that will never be handed out for processing. Loads still in progress are canceled, and
    * loaded inputs are released, which cancels a prefetch under way for them. An input that is mid-delivery (claimed
    * from {@link #loadingSegments} by {@link #onSegmentReady} but not yet loaded) is left for {@link #close()}; this is
@@ -1651,9 +1663,7 @@ public class ReadableInputQueue implements Closeable
       // Drop loadahead futures that were never handed out: their loads are covered by the closing/failing here, and
       // handing them out after close would deliver holders this close() is draining. Also keeps remaining()
       // reporting 0 after close.
-      pendingNextInputs.clear();
-      rankedPendingInputs.clear();
-      pendingLoadaheadCount = 0;
+      clearPendingInputs();
     }
 
     // Cancel all pending segment loads.
