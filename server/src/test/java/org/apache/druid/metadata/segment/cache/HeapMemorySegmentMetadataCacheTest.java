@@ -915,7 +915,9 @@ public class HeapMemorySegmentMetadataCacheTest
     final String pendingSegmentsTable =
         derbyConnectorRule.metadataTablesConfigSupplier().get().getPendingSegmentsTable();
     derbyConnector.retryWithHandle(
-        handle -> handle.execute(StringUtils.format("DROP TABLE %s", pendingSegmentsTable))
+        handle -> handle
+            .createStatement(StringUtils.format("DROP TABLE %s", pendingSegmentsTable))
+            .execute()
     );
 
     syncCache();
@@ -995,7 +997,8 @@ public class HeapMemorySegmentMetadataCacheTest
         false,
         segment.getSchemaFingerprint(),
         segment.getNumRows(),
-        segment.getUpgradedFromSegmentId()
+        segment.getUpgradedFromSegmentId(),
+        segment.getIndexingStateFingerprint()
     );
     updateSegmentInMetadataStore(unusedSegment);
 
@@ -1004,7 +1007,9 @@ public class HeapMemorySegmentMetadataCacheTest
     final String pendingSegmentsTable =
         derbyConnectorRule.metadataTablesConfigSupplier().get().getPendingSegmentsTable();
     derbyConnector.retryWithHandle(
-        handle -> handle.execute(StringUtils.format("DROP TABLE %s", pendingSegmentsTable))
+        handle -> handle
+            .createStatement(StringUtils.format("DROP TABLE %s", pendingSegmentsTable))
+            .execute()
     );
     syncCache();
     Assertions.assertEquals(1, serviceEmitter.getAlerts().size());
