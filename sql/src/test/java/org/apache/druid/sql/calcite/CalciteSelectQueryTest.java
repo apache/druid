@@ -273,6 +273,67 @@ public class CalciteSelectQueryTest extends BaseCalciteQueryTest
     );
   }
 
+  /**
+   * Regression test for https://github.com/apache/druid/issues/16456: a VALUES column that holds only NULLs has the
+   * SQL type NULL, and casting it next to an expression that keeps a projection on top of the VALUES (here
+   * PARSE_JSON) failed with "Unhandled Query Planning Failure".
+   */
+  @Test
+  public void testValuesWithAllNullColumnAndExpression()
+  {
+    testBuilder()
+        .sql(
+            """
+            SELECT
+              CAST("c1" AS VARCHAR) AS "channel",
+              CAST("c2" AS VARCHAR) AS "cityName",
+              PARSE_JSON("c3") AS "j"
+            FROM (
+              VALUES
+              ('ca', NULL, '{}'),
+              ('de', NULL, '{"a":"1"}'),
+              ('de', NULL, '{"a":"2"}')
+            ) AS "t" ("c1", "c2", "c3")"""
+        )
+        .expectedQueries(
+            ImmutableList.of(
+                Druids.newScanQueryBuilder()
+                      .dataSource(
+                          InlineDataSource.fromIterable(
+                              ImmutableList.of(
+                                  new Object[]{"ca", null, "{}"},
+                                  new Object[]{"de", null, "{\"a\":\"1\"}"},
+                                  new Object[]{"de", null, "{\"a\":\"2\"}"}
+                              ),
+                              RowSignature.builder()
+                                          .add("c1", ColumnType.STRING)
+                                          .add("c2", ColumnType.STRING)
+                                          .add("c3", ColumnType.STRING)
+                                          .build()
+                          )
+                      )
+                      .intervals(querySegmentSpec(Filtration.eternity()))
+                      .virtualColumns(
+                          expressionVirtualColumn("v0", "null", ColumnType.STRING),
+                          expressionVirtualColumn("v1", "parse_json(\"c3\")", ColumnType.NESTED_DATA)
+                      )
+                      .columns("c1", "v0", "v1")
+                      .columnTypes(ColumnType.STRING, ColumnType.STRING, ColumnType.NESTED_DATA)
+                      .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                      .context(QUERY_CONTEXT_DEFAULT)
+                      .build()
+            )
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"ca", null, "{}"},
+                new Object[]{"de", null, "{\"a\":\"1\"}"},
+                new Object[]{"de", null, "{\"a\":\"2\"}"}
+            )
+        )
+        .run();
+  }
+
   @Test
   public void testSelectNonNumericNumberLiterals()
   {
