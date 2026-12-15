@@ -106,10 +106,8 @@ public class CoordinatorDynamicConfig
   private final boolean pauseCoordination;
 
   /**
-   * This decides whether additional replication is needed for segments that have failed to load due to a load timeout.
-   * When enabled, the coordinator will attempt to replicate the failed segment on a different historical server.
-   * The historical which failed to load the segment may still load the segment later. Therefore, enabling this setting
-   * works better if there are a few slow historicals in the cluster and segment availability needs to be sped up.
+   * Retained for backward compatibility. The Coordinator accepts this property, but it has no effect on segment
+   * replication with HTTP segment loading.
    */
   private final boolean replicateAfterLoadTimeout;
 
