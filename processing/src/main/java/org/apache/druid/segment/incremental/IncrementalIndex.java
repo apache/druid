@@ -472,6 +472,14 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         incrementalIndexRowResult.getIncrementalIndexRow(),
         inputRowHolder
     );
+    if (addToFactsResult.getRowRejection() != null) {
+      inputRowHolder.unset();
+      return new IncrementalIndexAddResult(
+          addToFactsResult.getRowCount(),
+          addToFactsResult.getBytesInMemory(),
+          addToFactsResult.getRowRejection()
+      );
+    }
     updateMaxIngestedTime(row.getTimestamp());
     @Nullable ParseException parseException = getCombinedParseException(
         row,
@@ -925,7 +933,7 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     return new IncrementalIndexRowComparator(timePosition, dimensionDescsList);
   }
 
-  private static String getSimplifiedEventStringFromRow(InputRow inputRow)
+  static String getSimplifiedEventStringFromRow(InputRow inputRow)
   {
     if (inputRow instanceof MapBasedInputRow) {
       return ((MapBasedInputRow) inputRow).getEvent().toString();
@@ -1075,6 +1083,8 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     private final int rowCount;
     private final long bytesInMemory;
     private final List<String> parseExceptionMessages;
+    @Nullable
+    private final ParseException rowRejection;
 
     public AddToFactsResult(
         int rowCount,
@@ -1082,9 +1092,20 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         List<String> parseExceptionMessages
     )
     {
+      this(rowCount, bytesInMemory, parseExceptionMessages, null);
+    }
+
+    public AddToFactsResult(
+        int rowCount,
+        long bytesInMemory,
+        List<String> parseExceptionMessages,
+        @Nullable ParseException rowRejection
+    )
+    {
       this.rowCount = rowCount;
       this.bytesInMemory = bytesInMemory;
       this.parseExceptionMessages = parseExceptionMessages;
+      this.rowRejection = rowRejection;
     }
 
     int getRowCount()
@@ -1100,6 +1121,15 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     public List<String> getParseExceptionMessages()
     {
       return parseExceptionMessages;
+    }
+
+    /**
+     * Returns the reason the row was not added, or null if it was added.
+     */
+    @Nullable
+    public ParseException getRowRejection()
+    {
+      return rowRejection;
     }
   }
 

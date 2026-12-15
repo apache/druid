@@ -133,6 +133,15 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
     ingest(lowerDataSource, lowerBaseTable, false, rows("Acme", "us", 3));
     ingest(lowerDataSource, lowerBaseTable, true, rows("ACME", "eu", 2));
     ingest(lowerDataSource, lowerBaseTable, true, rows("Globex", "us", 4));
+
+    // A multi-value tenant has no single clustering value, so ingestion drops that row and keeps the other.
+    ingest(
+        lowerDataSource,
+        lowerBaseTable,
+        true,
+        "{\"time\":\"2024-01-01T00:00:00Z\",\"tenant\":[\"Initech\",\"Hooli\"],\"region\":\"us\",\"value\":1}\n"
+        + "{\"time\":\"2024-01-01T01:00:00Z\",\"tenant\":\"Hooli\",\"region\":\"us\",\"value\":2}\n"
+    );
   }
 
   @Override
@@ -209,6 +218,20 @@ public class MSQClusterGroupPruningTest extends EmbeddedClusterTestBase
     final EmbeddedMSQApis.ChannelSums input = msqApis.getInputChannelSums(report, 0);
     Assertions.assertEquals(2, input.files(), "the two tenant acme segments should be read");
     Assertions.assertEquals(5, input.rows());
+  }
+
+  @Test
+  void testMultiValueClusteringInputRowIsNotIngested()
+  {
+    final MSQTaskReportPayload report = msqApis.runTaskSqlAndGetReport(
+        "SELECT COUNT(*) FROM \"%s\" WHERE \"tenant\" IN ('Hooli', 'Initech')",
+        lowerDataSource
+    );
+
+    Assertions.assertEquals(1L, onlyValue(report));
+    final EmbeddedMSQApis.ChannelSums input = msqApis.getInputChannelSums(report, 0);
+    Assertions.assertEquals(1, input.files(), "only the tenant Hooli segment should be read");
+    Assertions.assertEquals(1, input.rows());
   }
 
   private static Set<String> tenantsOf(DataSegment segment)
