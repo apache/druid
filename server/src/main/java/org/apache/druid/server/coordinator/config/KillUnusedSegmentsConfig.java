@@ -25,6 +25,14 @@ import org.joda.time.Period;
 
 import java.util.Objects;
 
+/**
+ * Config for the Coordinator duty {@code KillUnusedSegments}.
+ *
+ * @deprecated Auto-kill of unused segments on the Coordinator is deprecated.
+ * Use auto-kill on the Overlord instead by setting
+ * {@code druid.manager.segments.killUnused.enabled=true}.
+ */
+@Deprecated
 public class KillUnusedSegmentsConfig extends MetadataCleanupConfig
 {
   private final int maxSegments;

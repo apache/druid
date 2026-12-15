@@ -19,7 +19,7 @@
 
 package org.apache.druid.indexing.kinesis.supervisor;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -127,7 +127,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class KinesisSupervisorTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final InputFormat INPUT_FORMAT = new JsonInputFormat(
       new JSONPathSpec(true, List.of()),
       ImmutableMap.of(),
@@ -6136,7 +6136,7 @@ public class KinesisSupervisorTest extends EasyMockSupport
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         KinesisIndexTaskClientFactory taskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         KinesisSupervisorSpec spec,
         RowIngestionMetersFactory rowIngestionMetersFactory
     )
@@ -6216,7 +6216,7 @@ public class KinesisSupervisorTest extends EasyMockSupport
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         KinesisIndexTaskClientFactory taskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         KinesisSupervisorSpec spec,
         RowIngestionMetersFactory rowIngestionMetersFactory,
         boolean isTaskCurrentReturn

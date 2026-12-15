@@ -90,6 +90,15 @@ public class ListBasedInputRow implements InputRow
     return dimensions;
   }
 
+  /**
+   * Column names from this row's signature, in signature order. This is the raw field set, including
+   * fields that are not dimensions.
+   */
+  public List<String> getColumnNames()
+  {
+    return signature.getColumnNames();
+  }
+
   @Override
   public long getTimestampFromEpoch()
   {

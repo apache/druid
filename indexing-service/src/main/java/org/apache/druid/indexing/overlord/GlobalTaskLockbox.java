@@ -35,6 +35,7 @@ import org.apache.druid.metadata.ReplaceTaskLock;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -424,6 +425,17 @@ public class GlobalTaskLockbox
     if (isEmpty) {
       cleanupLockboxResourceIf(task.getDataSource(), resource -> resource.references.get() <= 0);
     }
+  }
+
+  /**
+   * Returns the reason for the most recent failed lock attempt of the given task,
+   * or null if there is none.
+   */
+  @Nullable
+  public String getLastLockFailure(String dataSource, String taskId)
+  {
+    final DatasourceLockboxResource resource = datasourceToLockbox.get(dataSource);
+    return resource == null ? null : resource.delegate.getLastLockFailure(taskId);
   }
 
   @VisibleForTesting

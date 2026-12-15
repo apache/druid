@@ -575,8 +575,14 @@ FROM test_unnest,
 WHERE c_long IN (0,
                  1,
                  2);
-QueryInterruptedException
-!error
++-----+
+| col |
++-----+
+|     |
++-----+
+(1 row)
+
+!ok
 
 #-------------------------------------------------------------------------
 # TESTCASE: test_agg_funcs TEST_ID: A1_B4_C2
@@ -606,8 +612,18 @@ WHERE c_long IN (0,
                  1,
                  2)
 GROUP BY c;
-QueryInterruptedException
-!error
++-----+
+| col |
++-----+
+|     |
+| 1   |
+| 2   |
+| 3   |
+|     |
++-----+
+(5 rows)
+
+!ok
 
 #-------------------------------------------------------------------------
 # TESTCASE: test_agg_funcs TEST_ID: A1_B4_C4
@@ -619,8 +635,16 @@ WHERE c_long IN (0,
                  1,
                  2)
 GROUP BY c_long;
-QueryInterruptedException
-!error
++-----+
+| col |
++-----+
+|     |
+|     |
+|     |
++-----+
+(3 rows)
+
+!ok
 
 #-------------------------------------------------------------------------
 # TESTCASE: test_agg_funcs TEST_ID: A1_B4_C5
@@ -679,8 +703,15 @@ GROUP BY c
 HAVING min(c) IN (0,
                   1,
                   2);
-QueryInterruptedException
-!error
++-----+
+| col |
++-----+
+| 1   |
+| 2   |
++-----+
+(2 rows)
+
+!ok
 
 #-------------------------------------------------------------------------
 # TESTCASE: test_agg_funcs TEST_ID: A1_B4_C8
@@ -695,8 +726,13 @@ GROUP BY c_long
 HAVING min(c) IN (0,
                   1,
                   2);
-QueryInterruptedException
-!error
++-----+
+| col |
++-----+
++-----+
+(0 rows)
+
+!ok
 
 #-------------------------------------------------------------------------
 # TESTCASE: test_agg_funcs TEST_ID: A1_B4_C9

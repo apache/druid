@@ -67,6 +67,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -118,6 +119,16 @@ public class TaskLockbox
   @GuardedBy("giant")
   private final Map<String, Set<String>> activeAllocatorIdToTaskIds = new HashMap<>();
 
+  /**
+   * An entry is cleared only when the task is removed. It is not cleared on a
+   * successful lock acquisition since a task may need to acquire multiple locks.
+   * This is a concurrent map so that it can be read without acquiring the
+   * {@link #giant} lock.
+   */
+  private final ConcurrentHashMap<String, String> taskIdToLastLockFailure = new ConcurrentHashMap<>();
+
+  private static final int MAX_CONFLICTING_LOCKS_IN_REASON = 5;
+
   public TaskLockbox(
       String dataSource,
       TaskStorage taskStorage,
@@ -136,6 +147,7 @@ public class TaskLockbox
       running.clear();
       activeTasks.clear();
       activeAllocatorIdToTaskIds.clear();
+      taskIdToLastLockFailure.clear();
     }
     finally {
       giant.unlock();
@@ -182,6 +194,7 @@ public class TaskLockbox
       };
       running.clear();
       activeTasks.clear();
+      taskIdToLastLockFailure.clear();
       activeTasks.addAll(storedActiveTasks.stream()
                                           .map(Task::getId)
                                           .collect(Collectors.toSet())
@@ -205,10 +218,11 @@ public class TaskLockbox
                                       ? savedTaskLock.withPriority(task.getPriority())
                                       : savedTaskLock;
 
-        final TaskLockPosse taskLockPosse = reacquireLockOnStartup(
+        final LockPosseResult reacquireResult = reacquireLockOnStartup(
             task,
             savedTaskLockWithPriority
         );
+        final TaskLockPosse taskLockPosse = reacquireResult.posse;
         if (taskLockPosse != null) {
           final TaskLock taskLock = taskLockPosse.getTaskLock();
 
@@ -228,11 +242,12 @@ public class TaskLockbox
         } else {
           failedToReacquireLockTaskGroups.add(task.getGroupId());
           log.error(
-              "Could not reacquire lock on interval[%s] version[%s] for task[%s], groupId[%s].",
+              "Could not reacquire lock on interval[%s] version[%s] for task[%s], groupId[%s]. Reason[%s]",
               savedTaskLockWithPriority.getInterval(),
               savedTaskLockWithPriority.getVersion(),
               task.getId(),
-              task.getGroupId()
+              task.getGroupId(),
+              reacquireResult.failureReason
           );
         }
       }
@@ -270,10 +285,10 @@ public class TaskLockbox
   /**
    * Reacquires a lock during {@link #resetState}.
    *
-   * @return null if the lock could not be reacquired.
+   * @return {@link LockPosseResult} containing the reacquired lock posse, or
+   * the reason why the lock could not be reacquired.
    */
-  @Nullable
-  private TaskLockPosse reacquireLockOnStartup(Task task, TaskLock taskLock)
+  private LockPosseResult reacquireLockOnStartup(Task task, TaskLock taskLock)
   {
     if (!taskMatchesLock(task, taskLock)) {
       log.warn(
@@ -282,7 +297,7 @@ public class TaskLockbox
           task.getDataSource(), task.getGroupId(), task.getPriority(),
           taskLock.getDataSource(), taskLock.getGroupId(), taskLock.getNonNullPriority()
       );
-      return null;
+      return LockPosseResult.fail("Task does not match the saved lock");
     }
 
     giant.lock();
@@ -324,7 +339,7 @@ public class TaskLockbox
     }
     catch (Exception e) {
       log.error(e, "Could not reacquire lock for task[%s] from metadata store", task.getId());
-      return null;
+      return LockPosseResult.fail(e.toString());
     }
     finally {
       giant.unlock();
@@ -421,7 +436,9 @@ public class TaskLockbox
         if (lockRequestForNewSegment.getGranularity() == LockGranularity.SEGMENT) {
           newSegmentId = allocateSegmentId(lockRequestForNewSegment, request.getVersion(), null);
           if (newSegmentId == null) {
-            return LockResult.fail();
+            return LockResult.fail(
+                StringUtils.format("Could not allocate segment ID for interval[%s]", request.getInterval())
+            );
           }
           convertedRequest = new SpecificSegmentLockRequest(lockRequestForNewSegment, newSegmentId);
         } else {
@@ -431,7 +448,8 @@ public class TaskLockbox
         convertedRequest = request;
       }
 
-      final TaskLockPosse posseToUse = createOrFindLockPosse(convertedRequest, task, true);
+      final LockPosseResult lockPosseResult = createOrFindLockPosse(convertedRequest, task, true);
+      final TaskLockPosse posseToUse = lockPosseResult.posse;
       if (posseToUse != null && !posseToUse.getTaskLock().isRevoked()) {
         if (request instanceof LockRequestForNewSegment) {
           final LockRequestForNewSegment lockRequestForNewSegment = (LockRequestForNewSegment) request;
@@ -457,7 +475,7 @@ public class TaskLockbox
         if (lockRevoked) {
           return LockResult.revoked(posseToUse.getTaskLock());
         }
-        return LockResult.fail();
+        return LockResult.fail(lockPosseResult.failureReason);
       }
     }
     finally {
@@ -549,10 +567,11 @@ public class TaskLockbox
     }
 
     // Create or find the task lock for the created lock request
-    final TaskLockPosse posseToUse = createOrFindLockPosse(lockRequest, holder.task, true);
+    final LockPosseResult lockPosseResult = createOrFindLockPosse(lockRequest, holder.task, true);
+    final TaskLockPosse posseToUse = lockPosseResult.posse;
     final TaskLock acquiredLock = posseToUse == null ? null : posseToUse.getTaskLock();
     if (posseToUse == null) {
-      holder.markFailed("Could not find or create lock posse.");
+      holder.markFailed("Could not acquire lock: %s", lockPosseResult.failureReason);
     } else if (acquiredLock.isRevoked()) {
       holder.markFailed("Lock was revoked.");
     } else {
@@ -560,8 +579,27 @@ public class TaskLockbox
     }
   }
 
-  @Nullable
-  private TaskLockPosse createOrFindLockPosse(LockRequest request, Task task, boolean persist)
+  /**
+   * Same as {@link #createOrFindLockPosseInternal(LockRequest, Task, boolean)}
+   * but also records the failure reason in {@link #taskIdToLastLockFailure}.
+   */
+  private LockPosseResult createOrFindLockPosse(LockRequest request, Task task, boolean persist)
+  {
+    final LockPosseResult result = createOrFindLockPosseInternal(request, task, persist);
+    if (result.posse == null && result.failureReason != null) {
+      taskIdToLastLockFailure.put(task.getId(), result.failureReason);
+    }
+    return result;
+  }
+
+  /**
+   * Creates a new lock posse or finds an existing one for the given request and
+   * adds the task to it.
+   *
+   * @return {@link LockPosseResult} containing the lock posse to use, or the
+   * reason why the lock could not be acquired.
+   */
+  private LockPosseResult createOrFindLockPosseInternal(LockRequest request, Task task, boolean persist)
   {
     Preconditions.checkState(!(request instanceof LockRequestForNewSegment), "Can't handle LockRequestForNewSegment");
 
@@ -604,13 +642,24 @@ public class TaskLockbox
           if ((request.getType().equals(TaskLockType.APPEND) || request.getType().equals(TaskLockType.REPLACE))
               && !request.getGranularity().equals(LockGranularity.TIME_CHUNK)) {
             // APPEND and REPLACE locks are specific to time chunk locks
-            return null;
+            return LockPosseResult.fail(
+                StringUtils.format(
+                    "Lock type[%s] is not supported with lock granularity[%s]",
+                    request.getType(), request.getGranularity()
+                )
+            );
           }
 
           // First, check if the lock can coexist with its conflicting posses
           // If not, revoke all lower priority locks of different types if the request has a greater priority
-          if (canLockCoexist(conflictPosses, request)
-              || revokeAllIncompatibleActiveLocksIfPossible(conflictPosses, request)) {
+          final List<TaskLockPosse> blockingPosses;
+          if (canLockCoexist(conflictPosses, request)) {
+            blockingPosses = List.of();
+          } else {
+            blockingPosses = revokeAllIncompatibleActiveLocksIfPossible(conflictPosses, request);
+          }
+
+          if (blockingPosses.isEmpty()) {
             posseToUse = createNewTaskLockPosse(request);
           } else {
             // When a rolling upgrade happens or lock types are changed for an ongoing Streaming ingestion supervisor,
@@ -630,12 +679,9 @@ public class TaskLockbox
               // We can add a new taskLockPosse.
               posseToUse = createNewTaskLockPosse(request);
             } else {
-              log.info(
-                  "Cannot create a new taskLockPosse for request[%s] because existing locks[%s] have same or higher priorities",
-                  request,
-                  conflictPosses
-              );
-              return null;
+              final String failureReason = describeLockConflict(request, blockingPosses);
+              log.debug("Cannot create a new lock for task[%s]: %s", task.getId(), failureReason);
+              return LockPosseResult.fail(failureReason);
             }
           }
         } else if (reusablePosses.size() == 1) {
@@ -655,7 +701,7 @@ public class TaskLockbox
         posseToUse = createNewTaskLockPosse(request);
       }
       if (posseToUse == null || posseToUse.getTaskLock() == null) {
-        return null;
+        return LockPosseResult.fail("Could not find or create lock posse");
       }
       // Add to existing TaskLockPosse
       if (posseToUse.addTask(task)) {
@@ -687,14 +733,14 @@ public class TaskLockbox
                 ? ((SegmentLock) posseToUse.taskLock).getPartitionId()
                 : null
             );
-            return null;
+            return LockPosseResult.fail("Failed to persist lock in storage");
           }
         }
 
       } else {
         log.debug("Task[%s] already present in TaskLock[%s].", task.getId(), posseToUse.getTaskLock().getGroupId());
       }
-      return posseToUse;
+      return LockPosseResult.ok(posseToUse);
     }
     finally {
       giant.unlock();
@@ -1245,6 +1291,7 @@ public class TaskLockbox
   {
     giant.lock();
     try {
+      taskIdToLastLockFailure.remove(task.getId());
       if (!activeTasks.contains(task.getId())) {
         return;
       }
@@ -1577,9 +1624,11 @@ public class TaskLockbox
    *   Conflicting REPLACE locks which don't enclose its interval are also incompatible.
    * @param conflictPosses conflicting lock posses
    * @param request lock request
-   * @return true iff every incompatible lock is revocable.
+   * @return Empty list if every incompatible lock was revocable and has been revoked.
+   * Otherwise, the list of incompatible locks that cannot be revoked as they have
+   * the same or higher priority than the request. No lock is revoked in this case.
    */
-  private boolean revokeAllIncompatibleActiveLocksIfPossible(
+  private List<TaskLockPosse> revokeAllIncompatibleActiveLocksIfPossible(
       List<TaskLockPosse> conflictPosses,
       LockRequest request
   )
@@ -1587,6 +1636,7 @@ public class TaskLockbox
     final int priority = request.getPriority();
     final TaskLockType type = request.getType();
     final List<TaskLockPosse> possesToRevoke = new ArrayList<>();
+    final List<TaskLockPosse> blockingPosses = new ArrayList<>();
 
     for (TaskLockPosse posse : conflictPosses) {
       // No need to revoke an already revoked lock or a KILL lock (unless the new LockRequest is also a KILL)
@@ -1597,25 +1647,28 @@ public class TaskLockbox
       switch (type) {
         case EXCLUSIVE:
           if (posse.getTaskLock().getNonNullPriority() >= priority) {
-            return false;
+            blockingPosses.add(posse);
+          } else {
+            possesToRevoke.add(posse);
           }
-          possesToRevoke.add(posse);
           break;
         case SHARED:
           if (!posse.getTaskLock().getType().equals(TaskLockType.SHARED)) {
             if (posse.getTaskLock().getNonNullPriority() >= priority) {
-              return false;
+              blockingPosses.add(posse);
+            } else {
+              possesToRevoke.add(posse);
             }
-            possesToRevoke.add(posse);
           }
           break;
         case REPLACE:
           if (!(posse.getTaskLock().getType().equals(TaskLockType.APPEND)
                 && request.getInterval().contains(posse.getTaskLock().getInterval()))) {
             if (posse.getTaskLock().getNonNullPriority() >= priority) {
-              return false;
+              blockingPosses.add(posse);
+            } else {
+              possesToRevoke.add(posse);
             }
-            possesToRevoke.add(posse);
           }
           break;
         case APPEND:
@@ -1623,28 +1676,95 @@ public class TaskLockbox
                 || (posse.getTaskLock().getType().equals(TaskLockType.REPLACE)
                     && posse.getTaskLock().getInterval().contains(request.getInterval())))) {
             if (posse.getTaskLock().getNonNullPriority() >= priority) {
-              return false;
+              blockingPosses.add(posse);
+            } else {
+              possesToRevoke.add(posse);
             }
-            possesToRevoke.add(posse);
           }
           break;
         case KILL:
           // KILL locks are incompatible only with other KILL locks
           if (isLockTypeKill(posse)) {
             if (posse.getTaskLock().getNonNullPriority() >= priority) {
-              return false;
+              blockingPosses.add(posse);
+            } else {
+              possesToRevoke.add(posse);
             }
-            possesToRevoke.add(posse);
           }
           break;
         default:
           throw new UOE("Unsupported lock type: " + type);
       }
     }
+    if (!blockingPosses.isEmpty()) {
+      return blockingPosses;
+    }
+
     for (TaskLockPosse revokablePosse : possesToRevoke) {
       revokeLock(revokablePosse);
     }
-    return true;
+    return List.of();
+  }
+
+  /**
+   * Builds a message describing why the given lock request conflicts with the
+   * given blocking lock posses.
+   */
+  private static String describeLockConflict(LockRequest request, List<TaskLockPosse> blockingPosses)
+  {
+    final String blockingLocks = blockingPosses
+        .stream()
+        .limit(MAX_CONFLICTING_LOCKS_IN_REASON)
+        .map(
+            posse -> StringUtils.format(
+                "[Lock of type[%s] on interval[%s] with priority[%d] held by tasks%s]",
+                posse.getTaskLock().getType(),
+                posse.getTaskLock().getInterval(),
+                posse.getTaskLock().getNonNullPriority(),
+                posse.taskIds
+            )
+        )
+        .collect(Collectors.joining(", "));
+    final int numOmitted = blockingPosses.size() - MAX_CONFLICTING_LOCKS_IN_REASON;
+
+    return StringUtils.format(
+        "Requested lock of type[%s] on interval[%s] with priority[%d] conflicts with [%d] existing lock(s)"
+        + " of same or higher priority: %s%s",
+        request.getType(),
+        request.getInterval(),
+        request.getPriority(),
+        blockingPosses.size(),
+        blockingLocks,
+        numOmitted > 0 ? StringUtils.format(" and [%d] more", numOmitted) : ""
+    );
+  }
+
+  /**
+   * Returns the reason for the most recent failed lock attempt of the given task,
+   * or null if the task has never failed to acquire a lock. This method does not
+   * acquire the {@link #giant} lock.
+   */
+  @Nullable
+  public String getLastLockFailure(String taskId)
+  {
+    return taskIdToLastLockFailure.get(taskId);
+  }
+
+  /**
+   * Result of {@link #createOrFindLockPosse}. Contains either the lock posse to
+   * use or the reason why the lock could not be acquired.
+   */
+  private record LockPosseResult(@Nullable TaskLockPosse posse, @Nullable String failureReason)
+  {
+    static LockPosseResult ok(TaskLockPosse posse)
+    {
+      return new LockPosseResult(posse, null);
+    }
+
+    static LockPosseResult fail(String failureReason)
+    {
+      return new LockPosseResult(null, Preconditions.checkNotNull(failureReason, "failureReason"));
+    }
   }
 
   /**

@@ -21,9 +21,16 @@ package org.apache.druid.query.filter;
 
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.extraction.RegexDimExtractionFn;
+import org.apache.druid.query.search.ContainsSearchQuerySpec;
+import org.apache.druid.query.search.InsensitiveContainsSearchQuerySpec;
 import org.apache.druid.query.search.SearchQuerySpec;
+import org.apache.druid.segment.column.ColumnIndexSupplier;
+import org.apache.druid.segment.index.BitmapColumnIndex;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
 import java.util.Arrays;
 
@@ -220,5 +227,36 @@ public class SearchQueryDimFilterTest
         regexFn
     );
     Assertions.assertNotEquals(searchQueryDimFilter.hashCode(), searchQueryDimFilter3.hashCode());
+  }
+
+  @Test
+  public void testContainsUsesRegexMatchIndex()
+  {
+    final ColumnIndexSelector selector = Mockito.mock(ColumnIndexSelector.class);
+    final ColumnIndexSupplier supplier = Mockito.mock(ColumnIndexSupplier.class);
+    final RegexMatchIndexes regexMatchIndexes = Mockito.mock(RegexMatchIndexes.class);
+    final BitmapColumnIndex bitmapColumnIndex = Mockito.mock(BitmapColumnIndex.class);
+    Mockito.when(selector.getIndexSupplier("dim")).thenReturn(supplier);
+    Mockito.when(supplier.as(RegexMatchIndexes.class)).thenReturn(regexMatchIndexes);
+    Mockito.when(regexMatchIndexes.forPattern(ArgumentMatchers.any(), ArgumentMatchers.any()))
+           .thenReturn(bitmapColumnIndex);
+
+    for (SearchQuerySpec spec : new SearchQuerySpec[]{
+        new ContainsSearchQuerySpec("a", true),
+        new InsensitiveContainsSearchQuerySpec("a")
+    }) {
+      Assertions.assertSame(
+          bitmapColumnIndex,
+          new SearchQueryDimFilter("dim", spec, null).toFilter().getBitmapColumnIndex(selector),
+          spec.toString()
+      );
+    }
+
+    new SearchQueryDimFilter(
+        "dim",
+        new ContainsSearchQuerySpec("a", true),
+        new RegexDimExtractionFn(".*", false, null)
+    ).toFilter().getBitmapColumnIndex(selector);
+    Mockito.verify(regexMatchIndexes, Mockito.times(2)).forPattern(ArgumentMatchers.any(), ArgumentMatchers.any());
   }
 }

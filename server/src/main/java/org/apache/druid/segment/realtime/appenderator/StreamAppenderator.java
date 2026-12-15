@@ -67,6 +67,7 @@ import org.apache.druid.segment.SchemaPayloadPlus;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentSchemaMapping;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.IncrementalIndexAddResult;
 import org.apache.druid.segment.incremental.ParseExceptionHandler;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
@@ -152,6 +153,7 @@ public class StreamAppenderator implements Appenderator
   private final Set<SegmentIdWithShardSpec> droppingSinks = Sets.newConcurrentHashSet();
   private final long maxBytesTuningConfig;
   private final boolean skipBytesInMemoryOverheadCheck;
+  private final SwappedIndexReleaseGate swappedIndexReleaseGate;
 
   private final QuerySegmentWalker texasRanger;
   // This variable updated in add(), persist(), and drop()
@@ -251,6 +253,8 @@ public class StreamAppenderator implements Appenderator
 
     maxBytesTuningConfig = tuningConfig.getMaxBytesInMemoryOrDefault();
     skipBytesInMemoryOverheadCheck = tuningConfig.isSkipBytesInMemoryOverheadCheck();
+    final int persistExecutorCapacity = tuningConfig.getNumPersistThreads() + tuningConfig.getMaxPendingPersists();
+    swappedIndexReleaseGate = new SwappedIndexReleaseGate(persistExecutorCapacity);
     this.centralizedDatasourceSchemaConfig = centralizedDatasourceSchemaConfig;
     this.sinkSchemaAnnouncer = new SinkSchemaAnnouncer();
 
@@ -281,6 +285,12 @@ public class StreamAppenderator implements Appenderator
   public String getDataSource()
   {
     return schema.getDataSource();
+  }
+
+  @Override
+  public SwappedIndexReleaseGate getSwappedIndexReleaseGate()
+  {
+    return swappedIndexReleaseGate;
   }
 
   @Override
@@ -674,6 +684,7 @@ public class StreamAppenderator implements Appenderator
         totalHydrantsPersisted.add(1);
       }
     }
+    swappedIndexReleaseGate.trackGroup(Lists.transform(indexesToPersist, pair -> pair.lhs));
     log.debug("Submitting persist runnable for dataSource[%s]", schema.getDataSource());
 
     final Object commitMetadata = committer == null ? null : committer.getMetadata();
@@ -752,7 +763,7 @@ public class StreamAppenderator implements Appenderator
               throw e;
             }
             finally {
-              metrics.setPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
+              metrics.incrementPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
               metrics.incrementPersistTimeNanos(persistStopwatch.nanosElapsed());
               metrics.incrementNumPersists();
               persistStopwatch.stop();
@@ -1588,7 +1599,7 @@ public class StreamAppenderator implements Appenderator
                 if (cache != null) {
                   cache.close(SinkQuerySegmentWalker.makeHydrantCacheIdentifier(hydrant));
                 }
-                hydrant.swapSegment(null);
+                swapOutIndex(hydrant, null);
               }
 
               if (removeOnDiskData) {
@@ -1753,10 +1764,10 @@ public class StreamAppenderator implements Appenderator
             numRows
         );
 
-        indexToPersist.swapSegment(new QueryableIndexSegment(
-            indexIO.loadIndex(persistedFile),
-            indexToPersist.getSegmentId()
-        ));
+        swapOutIndex(
+            indexToPersist,
+            new QueryableIndexSegment(indexIO.loadIndex(persistedFile), indexToPersist.getSegmentId())
+        );
 
         return numRows;
       }
@@ -1784,6 +1795,24 @@ public class StreamAppenderator implements Appenderator
            .emit();
       }
     }
+  }
+
+  /**
+   * Swaps out the hydrant's segment. If that takes an in-memory index out of service while queries are still reading
+   * it, counts the index in {@link SegmentGenerationMetrics#unreleasedPersistBytes()} until the last of them releases
+   * it. That heap is held only by queries: it is no longer part of {@link #bytesCurrentlyInMemory}.
+   */
+  private void swapOutIndex(FireHydrant hydrant, @Nullable Segment newSegment)
+  {
+    final IncrementalIndex index = hydrant.getIndex();
+    if (index == null) {
+      hydrant.swapSegment(newSegment);
+      return;
+    }
+    final long bytes = index.getBytesInMemory().get();
+    hydrant.swapSegment(newSegment);
+    metrics.addUnreleasedPersistBytes(bytes);
+    hydrant.addIndexClosedListener(() -> metrics.addUnreleasedPersistBytes(-bytes));
   }
 
   private int calculateMMappedHydrantMemoryInUsed(FireHydrant hydrant)
