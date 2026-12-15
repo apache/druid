@@ -29,6 +29,7 @@ import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.Rows;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.frame.Frame;
 import org.apache.druid.frame.channel.ReadableFrameChannel;
 import org.apache.druid.frame.channel.WritableFrameChannel;
@@ -58,6 +59,7 @@ import org.apache.druid.segment.realtime.appenderator.SegmentsAndCommitMetadata;
 import org.apache.druid.sql.calcite.planner.ColumnMapping;
 import org.apache.druid.sql.calcite.planner.ColumnMappings;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.partition.ShardSpec;
 import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
@@ -84,6 +86,7 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
   private final Consumer<Throwable> warningPublisher;
   private boolean firstRun = true;
   private long rowsWritten = 0L;
+  private long rowsRejected = 0L;
 
   SegmentGeneratorFrameProcessor(
       final ReadableInput readableInput,
@@ -143,6 +146,18 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
 
     if (inChannel.isFinished()) {
       if (rowsWritten == 0) {
+        final ShardSpec shardSpec = segmentIdWithShardSpec.getShardSpec();
+        if (rowsRejected > 0 && shardSpec.getPartitionNum() < shardSpec.getNumCorePartitions()) {
+          throw InvalidInput.exception(
+              "All [%,d] rows for partition[%d] of time chunk[%s] were rejected as unparseable. The query cannot"
+              + " publish a time chunk that is missing a partition. Fix or filter out the rejected rows, which are"
+              + " described in the parse exception warnings.",
+              rowsRejected,
+              shardSpec.getPartitionNum(),
+              segmentIdWithShardSpec.getInterval()
+          );
+        }
+
         log.debug("Finished reading. No data for segment [%s], skipping.", segmentIdWithShardSpec.asSegmentId());
         return ReturnOrAwait.returnObject(null);
       } else {
@@ -218,6 +233,7 @@ public class SegmentGeneratorFrameProcessor implements FrameProcessor<DataSegmen
               appenderator.add(segmentIdWithShardSpec, inputRow, null).getParseException();
           if (parseException != null && !parseException.isFromPartiallyValidRow()) {
             // The row was not added. Report it like an unparseable input row, so maxParseExceptions applies.
+            rowsRejected++;
             warningCounters.incrementWarningCount(CannotParseExternalDataFault.CODE);
             warningPublisher.accept(parseException);
           } else {

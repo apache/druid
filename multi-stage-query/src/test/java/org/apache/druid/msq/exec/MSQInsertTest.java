@@ -52,6 +52,7 @@ import org.apache.druid.msq.indexing.MSQTuningConfig;
 import org.apache.druid.msq.indexing.destination.DataSourceMSQDestination;
 import org.apache.druid.msq.indexing.error.CannotParseExternalDataFault;
 import org.apache.druid.msq.indexing.error.ColumnNameRestrictedFault;
+import org.apache.druid.msq.indexing.error.DruidExceptionFault;
 import org.apache.druid.msq.indexing.error.RowTooLargeFault;
 import org.apache.druid.msq.indexing.error.TooManySegmentsInTimeChunkFault;
 import org.apache.druid.msq.indexing.report.MSQSegmentReport;
@@ -1088,6 +1089,47 @@ public class MSQInsertTest extends MSQTestBase
                      .setExpectedSegmentGenerationProgressCountersForStageWorker(
                          CounterSnapshotMatcher.with().segmentRowsProcessed(4),
                          1, 0
+                     )
+                     .verifyResults();
+  }
+
+  @Test
+  public void testReplaceMultiValueClusteringColumnIntoCatalogClusteredBaseTableWithMaxParseExceptions()
+  {
+    // With one row per segment, the multi-value row of foo makes up a whole partition. Every partition of a REPLACE
+    // is a core partition of its time chunk, so dropping it would publish an incomplete core set. The filter leaves
+    // one multi-value row, so exactly one partition fails.
+    testIngestQuery().setSql(
+                         "replace into fooClusteredUnsealed overwrite all "
+                         + "select __time, dim3 as channel, cnt as delta from foo where dim1 <> '10.1' "
+                         + "partitioned by all"
+                     )
+                     .setQueryContext(
+                         QueryContext.builder()
+                                     .putAll(DEFAULT_MSQ_CONTEXT)
+                                     .put(QueryContextParameters.MAX_PARSE_EXCEPTIONS, 10L)
+                                     .put(QueryContextParameters.ROWS_PER_SEGMENT, 1)
+                                     .toMap()
+                     )
+                     .setExpectedDataSource("fooClusteredUnsealed")
+                     .setExpectedRowSignature(
+                         RowSignature.builder()
+                                     .add("channel", ColumnType.STRING)
+                                     .add("__time", ColumnType.LONG)
+                                     .add("delta", ColumnType.LONG)
+                                     .build()
+                     )
+                     .setExpectedMSQFault(
+                         new DruidExceptionFault(
+                             "invalidInput",
+                             DruidException.Persona.USER.name(),
+                             DruidException.Category.INVALID_INPUT.name(),
+                             "All [1] rows for partition[0] of time chunk[" + Intervals.ETERNITY + "] were rejected"
+                             + " as unparseable. The query cannot publish a time chunk that is missing a partition."
+                             + " Fix or filter out the rejected rows, which are described in the parse exception"
+                             + " warnings.",
+                             null
+                         )
                      )
                      .verifyResults();
   }
