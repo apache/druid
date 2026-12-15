@@ -598,6 +598,7 @@ start_time
 stdout
 storages
 stringDictionaryEncoding
+stringMin
 stringified
 Struct
 structs
