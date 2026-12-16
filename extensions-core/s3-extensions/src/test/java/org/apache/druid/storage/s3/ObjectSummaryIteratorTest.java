@@ -163,7 +163,13 @@ public class ObjectSummaryIteratorTest
   {
     final AtomicInteger listCalls = new AtomicInteger(0);
 
-    final ServerSideEncryptingAmazonS3 client = new ServerSideEncryptingAmazonS3(null, null, null, new S3TransferConfig())
+    final ServerSideEncryptingAmazonS3 client = new ServerSideEncryptingAmazonS3(
+        null,
+        null,
+        null,
+        new S3TransferConfig(),
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
+    )
     {
       @Override
       public ListObjectsV2Response listObjectsV2(final ListObjectsV2Request request)
@@ -240,7 +246,13 @@ public class ObjectSummaryIteratorTest
       final List<Map.Entry<String, S3Object>> objects
   )
   {
-    return new ServerSideEncryptingAmazonS3(null, null, null, new S3TransferConfig())
+    return new ServerSideEncryptingAmazonS3(
+        null,
+        null,
+        null,
+        new S3TransferConfig(),
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
+    )
     {
       @Override
       public ListObjectsV2Response listObjectsV2(final ListObjectsV2Request request)

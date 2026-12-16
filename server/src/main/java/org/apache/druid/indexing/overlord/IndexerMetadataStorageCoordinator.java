@@ -630,6 +630,11 @@ public interface IndexerMetadataStorageCoordinator
   );
 
   /**
+   * Returns the number of unused segments of the given datasource, as read directly from the metadata store.
+   */
+  long retrieveUnusedSegmentCount(String dataSource);
+
+  /**
    * Returns the number of segment entries in the database whose state was changed as the result of this call (that is,
    * the segments were marked as used). If the call results in a database error, an exception is relayed to the caller.
    *

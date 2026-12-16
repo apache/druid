@@ -189,6 +189,9 @@ public class EmbeddedDartReportApiTest extends BaseDartQueryTest
     // Verify the query returned results.
     Assertions.assertEquals("10", result);
 
+    // The query's state stays RUNNING until its controller finishes, which can come after the results.
+    waitForCompletedReports(sqlQueryId, broker1);
+
     // Query sys.queries to find the recently-finished query.
     final String sysQueriesText = cluster.callApi().runSql(
         "SELECT engine, state, info FROM sys.queries\n"

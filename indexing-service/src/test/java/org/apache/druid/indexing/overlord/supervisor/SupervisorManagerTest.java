@@ -22,7 +22,7 @@ package org.apache.druid.indexing.overlord.supervisor;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -82,7 +82,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @ExtendWith(EasyMockExtension.class)
 public class SupervisorManagerTest extends EasyMockSupport
 {
-  private static final ObjectMapper MAPPER = new DefaultObjectMapper();
+  private static final JsonMapper MAPPER = new DefaultObjectMapper();
 
   @Mock
   private MetadataSupervisorManager metadataSupervisorManager;

@@ -63,6 +63,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.RE;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.UOE;
 import org.apache.druid.metadata.LockFilterPolicy;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
@@ -165,19 +166,19 @@ public class OverlordResourceTest
             final String username = authenticationResult.getIdentity();
             switch (resource.getName()) {
               case "allow":
-                return new Access(true);
+                return Access.OK;
               case Datasources.WIKIPEDIA:
                 // Only "Wiki Reader" can read "wikipedia"
-                return new Access(
-                    action == Action.READ && Users.WIKI_READER.equals(username)
-                );
+                return action == Action.READ && Users.WIKI_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED;
               case Datasources.BUZZFEED:
                 // Only "Buzz Reader" can read "buzzfeed"
-                return new Access(
-                    action == Action.READ && Users.BUZZ_READER.equals(username)
-                );
+                return action == Action.READ && Users.BUZZ_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED;
               default:
-                return new Access(false);
+                return Access.DENIED;
             }
           }
 
@@ -1297,6 +1298,29 @@ public class OverlordResourceTest
 
     Assertions.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), response.getStatus());
     Assertions.assertEquals(ImmutableMap.of("error", "Worker API returns error!"), response.getEntity());
+  }
+
+  @Test
+  public void testHandoffWorkerTasksWhenTaskRunnerIsNotWorkerTaskRunner()
+  {
+    replayAll();
+
+    final Response response = overlordResource.handoffWorkerTasks(
+        "mm-0.svc.ns.svc.cluster.local:8091"
+    );
+
+    Assertions.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), response.getStatus());
+    Assertions.assertEquals(
+        ImmutableMap.of(
+            "error",
+            StringUtils.format(
+                "Task runner type[%s] does not support worker handoff. "
+                + "This API requires a worker-based task runner, such as 'httpRemote' or 'k8sAndWorker'.",
+                taskRunner.getClass().getName()
+            )
+        ),
+        response.getEntity()
+    );
   }
 
   @Test

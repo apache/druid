@@ -26,6 +26,7 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.report.TaskReport;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.msq.dart.controller.http.DartQueryInfo;
 import org.apache.druid.msq.dart.guice.DartControllerConfig;
 import org.apache.druid.msq.exec.Controller;
 import org.apache.druid.msq.exec.ControllerContext;
@@ -48,11 +49,14 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DartControllerRegistryTest
 {
@@ -160,6 +164,39 @@ public class DartControllerRegistryTest
   }
 
   @Test
+  public void test_deregister_withReport_queryRemainsVisibleWhileReportIsRetained()
+  {
+    final List<Boolean> visibleDuringDeregister = new ArrayList<>();
+    final AtomicBoolean inDeregister = new AtomicBoolean();
+
+    // deregister calls createQueryInfo while it builds the retained report. Record whether the query is visible at
+    // that point, since a reader that finds neither the controller nor the report gets a 404 from the report API.
+    final DartControllerRegistry registry = new DartControllerRegistry(makeConfig(10, Period.hours(1)))
+    {
+      @Override
+      protected DartQueryInfo createQueryInfo(final ControllerHolder controllerHolder)
+      {
+        if (inDeregister.compareAndSet(true, false)) {
+          visibleDuringDeregister.add(getQueryDetails(controllerHolder.getController().queryId()) != null);
+        }
+        return super.createQueryInfo(controllerHolder);
+      }
+    };
+
+    final ControllerHolder holder = makeControllerHolder("dart1", "sql1", "user1");
+    final TaskReport.ReportMap reportMap = new TaskReport.ReportMap();
+    reportMap.put(MSQTaskReport.REPORT_KEY, new MSQTaskReport("dart1", reportPayload));
+    registry.register(holder);
+
+    inDeregister.set(true);
+    registry.deregister(holder, reportMap);
+
+    Assertions.assertEquals(List.of(true), visibleDuringDeregister);
+    Assertions.assertNull(registry.getController("dart1"));
+    Assertions.assertNotNull(registry.getQueryDetailsBySqlQueryId("sql1"));
+  }
+
+  @Test
   public void test_getQueryInfoAndReport_runningQuery()
   {
     final DartControllerRegistry registry = new DartControllerRegistry(makeConfig(10, Period.hours(1)));
@@ -172,7 +209,7 @@ public class DartControllerRegistryTest
     // Set up live reports
     final TaskReport.ReportMap liveReportMap = new TaskReport.ReportMap();
     liveReportMap.put(MSQTaskReport.REPORT_KEY, new MSQTaskReport("dart1", reportPayload));
-    Mockito.when(controller.liveReports()).thenReturn(liveReportMap);
+    Mockito.when(controller.getReports()).thenReturn(liveReportMap);
 
     final ControllerHolder holder = new ControllerHolder(
         controller,
@@ -205,7 +242,7 @@ public class DartControllerRegistryTest
     Mockito.when(controller.queryId()).thenReturn("dart1");
     Mockito.when(controller.getControllerContext()).thenReturn(controllerContext);
     Mockito.when(controllerContext.selfNode()).thenReturn(Mockito.mock(DruidNode.class));
-    Mockito.when(controller.liveReports()).thenReturn(null);
+    Mockito.when(controller.getReports()).thenReturn(null);
 
     final ControllerHolder holder = new ControllerHolder(
         controller,

@@ -2749,6 +2749,52 @@ Returns the following:
 
 [Learn more](sql-window-functions.md#window-function-reference)
 
+## FIXED_BUCKETS_HISTOGRAM
+
+Builds a fixed buckets histogram on a fixed buckets histogram column or a regular numeric column. See [Fixed buckets histogram](../development/extensions-core/approximate-histograms.md#fixed-buckets-histogram) for a description of parameters.
+
+* **Syntax:** `FIXED_BUCKETS_HISTOGRAM(expr, numBuckets, lowerLimit, upperLimit, [outlierHandlingMode])`
+* **Function type:** Aggregation
+
+<details>
+<summary>Example</summary>
+
+The following example builds a histogram on the `Distance` column from the `flight-carriers` datasource. The histogram has 10 buckets, a lower limit of zero, an upper limit of 2500, and ignores outlier values. The function returns the histogram as a Base64 string. To get the count of values in each bucket instead, see [`FIXED_BUCKETS_HISTOGRAM_COUNTS`](#fixed_buckets_histogram_counts).
+
+```sql
+SELECT FIXED_BUCKETS_HISTOGRAM("Distance", 10, 0, 2500, 'ignore') AS "histogram"
+FROM "flight-carriers"
+```
+
+</details>
+
+[Learn more](sql-aggregations.md)
+
+## FIXED_BUCKETS_HISTOGRAM_COUNTS
+
+Returns the bucket counts of a fixed buckets histogram as an array, ordered from the lowest bucket to the highest. The array doesn't include outlier values.
+
+* **Syntax:** `FIXED_BUCKETS_HISTOGRAM_COUNTS(expr)`
+* **Function type:** Scalar, sketch
+
+<details>
+<summary>Example</summary>
+
+The following example counts the values of the `Distance` column from the `flight-carriers` datasource that fall into each of five buckets between 0 and 2500.
+
+```sql
+SELECT FIXED_BUCKETS_HISTOGRAM_COUNTS(
+  FIXED_BUCKETS_HISTOGRAM("Distance", 5, 0, 2500)
+) AS "distance_counts"
+FROM "flight-carriers"
+```
+
+Returns an array with one count for each bucket. In this example, the first element is the number of flights with a distance of at least 0 and less than 500.
+
+</details>
+
+[Learn more](sql-scalar.md#fixed-buckets-histogram-functions)
+
 ## FLOOR
 
 ### Date and time
