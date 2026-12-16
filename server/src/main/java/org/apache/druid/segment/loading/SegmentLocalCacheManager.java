@@ -346,7 +346,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
       ConcurrentLinkedQueue<DataSegment> cachedSegments
   ) throws IOException
   {
-    renameCacheDirectoryOfOtherNamingScheme(segment);
+    renameCacheDirectoryOfOtherNamingScheme(segment, id);
 
     boolean removeInfo = true;
 
@@ -430,11 +430,14 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
    * spec. The first one there keeps its copy and the copies of the others are deleted, whichever location they are
    * in. Turning it off hands a shared directory to the first of its segments to ask for it, and the others have
    * nothing on disk and get loaded again.
+   *
+   * @param id the identifier that {@code segment} has under the naming scheme in use, see {@link #identifierFor}
    */
-  private void renameCacheDirectoryOfOtherNamingScheme(final DataSegment segment)
+  private void renameCacheDirectoryOfOtherNamingScheme(final DataSegment segment, final CacheEntryIdentifier id)
   {
     final CacheEntryIdentifier bySegmentId = new SegmentCacheEntryIdentifier(segment.getId());
-    final CacheEntryIdentifier byLoadSpec = deriveIdentifier(segment);
+    // with the config on, id is already the name that comes from the load spec, and hashing it again is not needed
+    final CacheEntryIdentifier byLoadSpec = deepStoragePathCacheEntries ? id : deriveIdentifier(segment);
     if (byLoadSpec.equals(bySegmentId)) {
       // named after its id under either scheme
       return;
