@@ -1788,15 +1788,15 @@ public class SqlResourceTest extends CalciteTestBase
   @Test
   public void testCannotConvert_InvalidSQL() throws Exception
   {
-    // max(string) unsupported
+    // max(array) unsupported
     ErrorResponse errorResponse = postSyncForException(
-        "SELECT max(dim1) FROM druid.foo",
+        "SELECT max(ARRAY['a', 'b']) FROM druid.foo",
         Status.BAD_REQUEST.getStatusCode()
     );
 
     validateInvalidSqlError(
         errorResponse,
-        "Aggregation [MAX] does not support type [STRING], column [v0]"
+        "Aggregation [MAX] does not support type [ARRAY<STRING>], column [v0]"
     );
     checkSqlRequestLog(false);
     Assertions.assertTrue(lifecycleManager.getAll("id").isEmpty());
