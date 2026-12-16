@@ -112,7 +112,7 @@ As an example of a query with sketches pre-aggregated at ingestion time, one cou
   "name": "sketch",
   "fieldName": "value",
   "relativeError": 0.01,
-  "numBins": 1000,
+  "numBins": 1000
 }
 ```
 
@@ -123,7 +123,7 @@ Compute quantiles from the pre-aggregated sketches using the following aggregato
   "aggregations": [{
     "type": "ddSketch",
     "name": "sketch",
-    "fieldName": "sketch",
+    "fieldName": "sketch"
   }],
   "postAggregations": [
   {
