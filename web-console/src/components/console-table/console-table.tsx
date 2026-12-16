@@ -469,6 +469,10 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
 
   const sorted = useStableValue(props.sorted ?? internalSorted, sortedEqual);
   const filtered = useStableValue(props.filtered ?? internalFiltered, filteredEqual);
+  const latestFilteredRef = useRef(filtered);
+  useEffect(() => {
+    latestFilteredRef.current = filtered;
+  }, [filtered]);
   const stablePivotBy = useStableValue(pivotBy, (a, b) => String(a) === String(b));
   const pageSize = props.pageSize ?? internalPageSize;
 
@@ -695,8 +699,9 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
   }
 
   function filterColumn(leaf: LeafColumn<T>, value: string) {
-    const newFiltered = filtered.filter(f => f.id !== leaf.id);
+    const newFiltered = latestFilteredRef.current.filter(f => f.id !== leaf.id);
     if (value !== '') newFiltered.push({ id: leaf.id, value });
+    latestFilteredRef.current = newFiltered;
     setInternalPage(0);
     setInternalFiltered(newFiltered);
     onFilteredChange?.(newFiltered);
@@ -835,6 +840,7 @@ export function ConsoleTable<T>(props: ConsoleTableProps<T>) {
                   React.createElement(column.Filter || GenericFilterInput, {
                     column: { ...column, id: leaf.id },
                     filter: filtered.find(f => f.id === leaf.id),
+                    // eslint-disable-next-line react-hooks/refs -- filterColumn reads/updates latestFilteredRef only when onChange fires (event or unmount cleanup)
                     onChange: (value: string) => filterColumn(leaf, value),
                   })}
               </div>
