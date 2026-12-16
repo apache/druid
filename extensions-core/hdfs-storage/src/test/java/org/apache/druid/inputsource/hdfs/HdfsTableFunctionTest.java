@@ -29,6 +29,7 @@ import org.apache.druid.data.input.parquet.ParquetExtensionsModule;
 import org.apache.druid.data.input.parquet.ParquetInputFormat;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.initialization.DruidModule;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.security.AuthConfig;
@@ -180,8 +181,14 @@ public class HdfsTableFunctionTest extends CalciteIngestionDmlTest
 
   private static String insertSql(String args)
   {
-    return "INSERT INTO dst SELECT * FROM TABLE(HDFS(" + args + ")) EXTEND (x VARCHAR, y BIGINT)"
-           + " PARTITIONED BY ALL TIME";
+    return StringUtils.format(
+        """
+        INSERT INTO dst
+        SELECT * FROM TABLE(HDFS(%s)) EXTEND (x VARCHAR, y BIGINT)
+        PARTITIONED BY ALL TIME
+        """,
+        args
+    );
   }
 
   public static class HdfsComponentSupplier extends IngestionDmlComponentSupplier

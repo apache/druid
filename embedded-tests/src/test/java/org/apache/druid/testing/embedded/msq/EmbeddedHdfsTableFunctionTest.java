@@ -82,12 +82,14 @@ public class EmbeddedHdfsTableFunctionTest extends EmbeddedClusterTestBase
   public void testReplaceFromHdfs()
   {
     final String sql = StringUtils.format(
-        "REPLACE INTO %s OVERWRITE ALL\n"
-        + "SELECT TIME_PARSE(\"timestamp\") AS __time, page, added, delta, deleted, namespace\n"
-        + "FROM TABLE(HDFS(paths => ARRAY['/parquet/data1'], format => 'parquet')) EXTEND (\n"
-        + "  \"timestamp\" VARCHAR, page VARCHAR, added BIGINT, delta BIGINT, deleted BIGINT, namespace VARCHAR\n"
-        + ")\n"
-        + "PARTITIONED BY DAY",
+        """
+        REPLACE INTO %s OVERWRITE ALL
+        SELECT TIME_PARSE("timestamp") AS __time, page, added, delta, deleted, namespace
+        FROM TABLE(HDFS(paths => ARRAY['/parquet/data1'], format => 'parquet')) EXTEND (
+          "timestamp" VARCHAR, page VARCHAR, added BIGINT, delta BIGINT, deleted BIGINT, namespace VARCHAR
+        )
+        PARTITIONED BY DAY
+        """,
         dataSource
     );
     final SqlTaskStatus taskStatus = msqApis.submitTaskSql(sql);
@@ -96,9 +98,10 @@ public class EmbeddedHdfsTableFunctionTest extends EmbeddedClusterTestBase
     cluster.callApi().verifySqlQuery(
         "SELECT __time, page, added, delta, deleted, namespace FROM %s ORDER BY __time",
         dataSource,
-        "2013-08-31T01:02:33.000Z,Gypsy Danger,57,-143,200,article\n"
-        + "2013-08-31T03:32:45.000Z,Striker Eureka,459,330,129,wikipedia\n"
-        + "2013-08-31T07:11:21.000Z,Cherno Alpha,123,111,12,article"
+        """
+        2013-08-31T01:02:33.000Z,Gypsy Danger,57,-143,200,article
+        2013-08-31T03:32:45.000Z,Striker Eureka,459,330,129,wikipedia
+        2013-08-31T07:11:21.000Z,Cherno Alpha,123,111,12,article"""
     );
   }
 }
