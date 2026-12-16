@@ -283,6 +283,13 @@ Computed columns, like `bucket` in the example above, are computed based on inpu
 `REPLACE`. In terms of the example, the `INSERT` or `REPLACE` command should provide `user_id`, not `bucket`. Only a
 clustered table materializes computed columns.
 
+Each row is stored in exactly one cluster group, so a clustering column can have at most one value per row. A row that
+has more than one value for a clustering column is considered unparseable and will not be ingested.
+
+Avoid `LOOKUP` in a computed clustering column unless the lookup's contents never change. The column's values are
+computed with the lookup's contents at ingestion time, and queries use its current contents to decide which segments
+to skip. Discrepancies between ingest-time and query-time lookup content can cause data to be incorrectly pruned.
+
 For every layout, `SEALED` is optional: a column the ingestion query produces but the table does not declare is
 stored after the declared layout, in the order it arrives (for a rollup table, as an additional grouping column).
 Declare `SEALED` to reject such columns instead.

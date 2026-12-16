@@ -84,6 +84,9 @@ jobs:
 
         # Details on CodeQL's query packs refer to : https://docs.github.com/en/code-security/code-scanning/automatically-scanning-your-code-for-vulnerabilities-and-errors/configuring-code-scanning#using-queries-in-ql-packs
         queries: +security-and-quality
+        # Marks results that have a `// codeql[rule-id]` comment on the line above as suppressed in the SARIF,
+        # so the "Dismiss suppressed alerts" step below can dismiss them.
+        packs: codeql/${{ matrix.language }}-queries:AlertSuppression.ql
 
     - name: Build Java sources
       if: ${{ matrix.language == 'java' }}
@@ -105,3 +108,39 @@ jobs:
       uses: github/codeql-action/analyze@v4
       with:
         category: "/language:${{matrix.language}}"
+        output: sarif-results
+        upload: never
+
+    # Generated sources (Calcite parser, protobuf, gRPC, Thrift, etc.) are written under target/ by the build.
+    # They are not maintained by hand, so drop their results before uploading.
+    - name: Filter out results in generated sources
+      run: |
+        for f in sarif-results/*.sarif; do
+          before=$(jq '[.runs[].results[]] | length' "$f")
+          jq '.runs |= map(.results |= map(select(
+                [.locations[]?.physicalLocation.artifactLocation.uri // ""]
+                | any(test("(^|/)target/")) | not)))' "$f" > "$f.tmp"
+          mv "$f.tmp" "$f"
+          after=$(jq '[.runs[].results[]] | length' "$f")
+          # CodeQL sets an empty suppressions array on unsuppressed results, so check the length.
+          suppressed=$(jq '[.runs[].results[] | select((.suppressions // []) | length > 0)] | length' "$f")
+          echo "$f: $before results, $after after dropping target/, $suppressed suppressed"
+        done
+
+    # The analyze step above does not upload (upload: never) so results can be filtered first; upload them here.
+    # This step's sarif-id output is also used by the "Dismiss suppressed alerts" step.
+    - name: Upload CodeQL results
+      id: upload
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: sarif-results
+        category: "/language:${{matrix.language}}"
+
+    - name: Dismiss suppressed alerts
+      if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+      uses: advanced-security/dismiss-alerts@a18f986bdb40edba0dd7a74382c15d4a3d50a1c8 # v2.0.3
+      with:
+        sarif-id: ${{ steps.upload.outputs.sarif-id }}
+        sarif-file: sarif-results
+      env:
+        GITHUB_TOKEN: ${{ github.token }}

@@ -176,19 +176,11 @@ public class DartControllerRegistry implements ControllerRegistry
   {
     final String dartQueryId = holder.getController().queryId();
 
-    final boolean didRemove;
-    synchronized (this) {
-      // Remove only if the current mapping for the queryId is this specific controller.
-      didRemove = controllerMap.remove(dartQueryId, holder);
+    final boolean retainReport = completeReport != null && config.getMaxRetainedReportCount() > 0;
 
-      if (didRemove) {
-        // Wake up awaitControllerCompletion.
-        notifyAll();
-      }
-    }
-
-    // Add completeReport to completeReports, if present, and if we actually did deregister this specific controller.
-    if (didRemove && completeReport != null && config.getMaxRetainedReportCount() > 0) {
+    // Add completeReport to completeReports before removing the controller, so getQueryDetails always finds
+    // one or the other.
+    if (retainReport) {
       synchronized (completeReports) {
         // Remove reports if size is greater than maxRetainedReportCount - 1.
         int reportsToRemove = completeReports.size() - config.getMaxRetainedReportCount() + 1;
@@ -214,7 +206,20 @@ public class DartControllerRegistry implements ControllerRegistry
             )
         );
       }
-    } else if (didRemove) {
+    }
+
+    final boolean didRemove;
+    synchronized (this) {
+      // Remove only if the current mapping for the queryId is this specific controller.
+      didRemove = controllerMap.remove(dartQueryId, holder);
+
+      if (didRemove) {
+        // Wake up awaitControllerCompletion.
+        notifyAll();
+      }
+    }
+
+    if (didRemove && !retainReport) {
       // Report not retained, but controller was removed; clean up the SQL query ID mapping.
       sqlQueryIdToDartQueryId.remove(holder.getSqlQueryId(), dartQueryId);
     }
@@ -329,7 +334,7 @@ public class DartControllerRegistry implements ControllerRegistry
   {
     return new QueryInfoAndReport(
         createQueryInfo(controllerHolder),
-        controllerHolder.getController().liveReports(),
+        controllerHolder.getReports(),
         DateTimes.nowUtc()
     );
   }
