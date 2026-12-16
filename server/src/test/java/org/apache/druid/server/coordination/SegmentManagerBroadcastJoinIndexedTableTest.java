@@ -322,17 +322,14 @@ public class SegmentManagerBroadcastJoinIndexedTableTest extends InitializedNull
 
   private DataSegment createSegment(IncrementalIndex data, String interval, String version) throws IOException
   {
-    final DataSegment tmpSegment = new DataSegment(
-        TABLE_NAME,
-        Intervals.of(interval),
-        version,
-        Collections.emptyMap(),
-        Collections.emptyList(),
-        Collections.emptyList(),
-        new NumberedShardSpec(0, 0),
-        9,
-        100
-    );
+    final DataSegment tmpSegment = DataSegment.builder(SegmentId.of(TABLE_NAME, Intervals.of(interval), version, 0))
+                                              .loadSpec(Collections.emptyMap())
+                                              .dimensions(Collections.emptyList())
+                                              .metrics(Collections.emptyList())
+                                              .shardSpec(new NumberedShardSpec(0, 0))
+                                              .binaryVersion(9)
+                                              .size(100)
+                                              .build();
     final String storageDir = DataSegmentPusher.getDefaultStorageDir(tmpSegment, false);
     final File segmentDir = new File(segmentDeepStorageDir, storageDir);
     FileUtils.mkdirp(segmentDir);
@@ -358,18 +355,21 @@ public class SegmentManagerBroadcastJoinIndexedTableTest extends InitializedNull
 
   private void assertSegmentIdEquals(SegmentId id, byte[] bytes)
   {
-    // Call byteBuffer.get to skip the type keys
+    // Call byteBuffer.get to skip the type keys, and byteBuffer.getInt to skip the lengths of fixed-size values.
     ByteBuffer byteBuffer = ByteBuffer.wrap(bytes);
     byteBuffer.get(); // skip the cache key prefix
     byteBuffer.get();
+    byteBuffer.getInt();
     long start = byteBuffer.getLong();
     byteBuffer.get();
+    byteBuffer.getInt();
     long end = byteBuffer.getLong();
     byteBuffer.get();
-    String version = StringUtils.fromUtf8(byteBuffer, StringUtils.estimatedBinaryLengthAsUTF8(id.getVersion()));
+    String version = StringUtils.fromUtf8(byteBuffer, byteBuffer.getInt());
     byteBuffer.get();
-    String dataSource = StringUtils.fromUtf8(byteBuffer, StringUtils.estimatedBinaryLengthAsUTF8(id.getDataSource()));
+    String dataSource = StringUtils.fromUtf8(byteBuffer, byteBuffer.getInt());
     byteBuffer.get();
+    byteBuffer.getInt();
     int partition = byteBuffer.getInt();
     Assertions.assertEquals(id, SegmentId.of(dataSource, Intervals.utc(start, end), version, partition));
   }

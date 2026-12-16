@@ -28,8 +28,10 @@ import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
@@ -367,10 +369,7 @@ public class TimeseriesBenchmark
 
   private DataSegment makeDataSegment(final int segmentNumber)
   {
-    return DataSegment.builder()
-                      .dataSource("blah")
-                      .interval(schemaInfo.getDataInterval())
-                      .version("1")
+    return DataSegment.builder(SegmentId.of("blah", schemaInfo.getDataInterval(), "1", segmentNumber))
                       .shardSpec(new LinearShardSpec(segmentNumber))
                       .size(0)
                       .build();
@@ -453,9 +452,10 @@ public class TimeseriesBenchmark
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
 
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(state.executorService, singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );

@@ -38,7 +38,7 @@ import java.nio.ByteBuffer;
  * Unlike {@link Aggregator}, BufferAggregators are never used by multiple threads at once. Implementations are not
  * required to be thread safe.
  *
- * @see VectorAggregator, the vectorized version
+ * @see VectorAggregator the vectorized version
  */
 @ExtensionPoint
 public interface BufferAggregator extends HotLoopCallee
@@ -191,6 +191,11 @@ public interface BufferAggregator extends HotLoopCallee
    * multiple times(n times) given all the new positions/old positions should exist in newBuffer/OldBuffer.
    *
    * <b>Implementations must not change the position, limit or mark of the given buffer</b>
+   *
+   * <p><b>Concurrent access:</b> Currently this method is only called by GroupBy grouper
+   * implementations in a single-threaded context; it must not be called concurrently with
+   * {@link #aggregate(ByteBuffer, int)} or {@link #get(ByteBuffer, int)} on the same aggregation
+   * state.
    *
    * @param oldPosition old position of a cached object before aggregation buffer relocates to a new ByteBuffer.
    * @param newPosition new position of a cached object after aggregation buffer relocates to a new ByteBuffer.

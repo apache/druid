@@ -129,6 +129,13 @@ public class IngestionBackwardCompatibilityDockerTest extends IngestionSmokeTest
   }
 
   @Override
+  @Disabled("The old Overlord does not report the last lock failure for WAITING tasks")
+  public void test_waitingTask_showsConflictingLockInErrorMessage()
+  {
+    // No-op
+  }
+
+  @Override
   protected void waitForNextCoordinatorCacheSync()
   {
     // Wait for full Coordinator cache sync (Druid 31 does not support incremental cache)

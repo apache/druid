@@ -28,6 +28,7 @@ import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.broker.BrokerClientImpl;
 import org.apache.druid.client.coordinator.Coordinator;
 import org.apache.druid.client.coordinator.CoordinatorClient;
+import org.apache.druid.client.coordinator.CoordinatorClientConfig;
 import org.apache.druid.client.indexing.IndexingService;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.discovery.NodeRole;
@@ -53,6 +54,7 @@ import org.apache.druid.server.security.Escalator;
 import org.apache.druid.sql.http.ResultFormat;
 
 import javax.annotation.Nullable;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -105,7 +107,8 @@ public class EmbeddedServiceClient
     );
     this.coordinatorServiceClient = module.makeServiceClientForCoordinator(
         factory,
-        anyServer.bindings().getInstance(ServiceLocator.class, Coordinator.class)
+        anyServer.bindings().getInstance(ServiceLocator.class, Coordinator.class),
+        new CoordinatorClientConfig()
     );
   }
 
@@ -233,6 +236,15 @@ public class EmbeddedServiceClient
    */
   public String runSql(String sql, Object... args)
   {
+    return runSql(sql, null, args);
+  }
+
+  public String runSql(
+      final String sql,
+      @Nullable final Map<String, Object> context,
+      final Object... args
+  )
+  {
     try {
       return onAnyBroker(
           b -> b.submitSqlQuery(
@@ -242,7 +254,7 @@ public class EmbeddedServiceClient
                   false,
                   false,
                   false,
-                  null,
+                  context,
                   null
               )
           )

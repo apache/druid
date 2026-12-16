@@ -105,6 +105,9 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
 Retrieves an array of active supervisor objects. If there are no active supervisors, it returns an empty array. For reference on the supervisor object properties, see the preceding [table](#supervisor-information).
 
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties within each returned supervisor specification are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
+
 #### URL
 
 `GET` `/druid/indexer/v1/supervisor?full`
@@ -832,6 +835,9 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
 Retrieves the specification for a single supervisor. The returned specification includes the `dataSchema`, `ioConfig`, and `tuningConfig` objects.
 
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
+
 #### URL
 
 `GET` `/druid/indexer/v1/supervisor/{supervisorId}`
@@ -1529,6 +1535,9 @@ An audit history provides a comprehensive log of events, including supervisor co
 
 Retrieves an audit history of specs for all supervisors.
 
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties within each supervisor specification in the audit history are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
+
 #### URL
 
 `GET` `/druid/indexer/v1/supervisor/history`
@@ -1882,6 +1891,9 @@ Host: http://ROUTER_IP:ROUTER_PORT
 ### Get audit history for a specific supervisor
 
 Retrieves an audit history of specs for a single supervisor.
+
+For streaming supervisors, the top-level `dataSchema`, `ioConfig`, and `tuningConfig` properties within each supervisor specification in the audit history are deprecated duplicates of `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig`.
+These top-level properties will be removed in a future release. Use `spec.dataSchema`, `spec.ioConfig`, and `spec.tuningConfig` instead.
 
 #### URL
 
@@ -2288,12 +2300,24 @@ The following table lists the properties of a supervisor spec:
 |`dataSchema`|Object|The schema for the indexing task to use during ingestion. See [`dataSchema`](../ingestion/ingestion-spec.md#dataschema) for more information.|Yes|
 |`tuningConfig`|Object|The tuning configuration object to define performance-related settings for the supervisor and indexing tasks.|No|
 
-When you call this endpoint on an existing supervisor, the running supervisor signals its tasks to stop reading and begin publishing, exiting itself. Druid then uses the provided configuration from the request body to create a new supervisor. Druid submits a new schema while retaining existing publishing tasks and starts new tasks at the previous task offsets.
-This way, you can apply configuration changes without a pause in ingestion.
+The flat submission format, with `dataSchema`, `ioConfig`, and `tuningConfig` at the top level, is deprecated and will be removed in a future release.
+Druid still accepts this format. For new submissions, place these properties inside the `spec` object.
+
+When called on an existing supervisor, Druid compares the submitted spec with the running one. If the change requires a restart, the supervisor signals its tasks to stop reading and begin publishing, then exits. Druid creates a new supervisor using the submitted spec, retaining existing publishing tasks and starting new tasks from the previous task offsets. This allows configuration changes without interrupting data processing.
+
+Otherwise, Druid does not restart the supervisor. If the spec is unchanged, the call is a no-op. If the only difference is `taskCount` while task auto-scaling is enabled, Druid persists the updated `taskCount` without restarting the supervisor.
+
+Set `skipRestartIfUnmodified` to false to always restart the supervisor and its tasks, even when the spec is effectively unchanged.
 
 #### URL
 
 `POST` `/druid/indexer/v1/supervisor`
+
+#### Query parameters
+
+|Property|Type|Description|Default|
+|--------|----|-----------|-------|
+|`skipRestartIfUnmodified`|Boolean|Whether to skip restarting the supervisor if the submitted spec is unchanged or differs only in ways that can be applied without a restart. Set to `false` to always restart the supervisor.|`true`|
 
 #### Responses
 
@@ -2445,9 +2469,11 @@ Content-Length: 1359
 
 #### Sample request with `skipRestartIfUnmodified`
 
-The following example sets the `skipRestartIfUnmodified` flag to true. With this flag set to true, the Supervisor will only restart if there has been a modification to the SupervisorSpec. If left unset, the flag defaults to false.
+By default, `skipRestartIfUnmodified` is `true`, so Druid only restarts the supervisor for changes that require it. Set `skipRestartIfUnmodified=false` to always restart the supervisor on this call.
+
+The following example sets `skipRestartIfUnmodified` to `false`, so this call always restarts the supervisor, even if the spec is unchanged.
 ```shell
-curl "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/supervisor?skipRestartIfUnmodified=true" \
+curl "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/supervisor?skipRestartIfUnmodified=false" \
 --header 'Content-Type: application/json' \
 --data '{
     "type": "kafka",
@@ -2516,6 +2542,7 @@ curl "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/supervisor?skipRestartIfUnmo
 
 The response includes the following fields:
 - `id`: The supervisor ID.
+- `modified`: A boolean indicating whether the submitted spec was different from the existing spec and was persisted as a new version.
 - `restarted`: A boolean indicating whether the supervisor was restarted. When `skipRestartIfUnmodified` is set to `true` and the supervisor spec is unchanged, this field will be `false`; otherwise, it will be `true`.
 
 ### Suspend a running supervisor

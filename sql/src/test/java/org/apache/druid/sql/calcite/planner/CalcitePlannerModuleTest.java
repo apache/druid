@@ -31,6 +31,7 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.logical.LogicalTableScan;
 import org.apache.calcite.rel.rules.ProjectMergeRule;
 import org.apache.calcite.schema.Schema;
@@ -39,6 +40,8 @@ import org.apache.druid.guice.security.PolicyModule;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.jackson.JacksonModule;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.join.JoinableFactoryWrapper;
 import org.apache.druid.server.QueryLifecycleFactory;
 import org.apache.druid.server.security.AuthorizerMapper;
@@ -59,6 +62,7 @@ import org.apache.druid.sql.calcite.util.CalciteTestBase;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockExtension;
 import org.easymock.Mock;
+import org.immutables.value.Value;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,11 +72,7 @@ import java.util.Collections;
 import java.util.Optional;
 import java.util.Set;
 
-import static org.apache.calcite.plan.RelOptRule.any;
-import static org.apache.calcite.plan.RelOptRule.operand;
-import static org.apache.druid.sql.calcite.planner.CalciteRulesManager.BLOAT_PROPERTY;
-import static org.apache.druid.sql.calcite.planner.CalciteRulesManager.DEFAULT_BLOAT;
-
+@Value.Enclosing
 @ExtendWith(EasyMockExtension.class)
 public class CalcitePlannerModuleTest extends CalciteTestBase
 {
@@ -123,13 +123,7 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
     aggregators = ImmutableSet.of();
     operatorConversions = ImmutableSet.of();
     target = new CalcitePlannerModule();
-    customRule = new RelOptRule(operand(LogicalTableScan.class, any()), "customRule")
-    {
-      @Override
-      public void onMatch(RelOptRuleCall call)
-      {
-      }
-    };
+    customRule = ImmutableCalcitePlannerModuleTest.CustomRuleConfig.builder().build().toRule();
     injector = Guice.createInjector(
         new JacksonModule(),
         new PolicyModule(),
@@ -200,7 +194,7 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
         new NativeSqlEngine(queryLifecycleFactory, mapper, (SqlStatementFactory) null),
         null, // Don't need an authentication result
         Collections.emptySet(),
-        Collections.emptyMap(),
+        QueryContext.empty(),
         null
     );
 
@@ -208,6 +202,26 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
                                          .druidConventionRuleSet(context)
                                          .contains(customRule);
     Assertions.assertTrue(containsCustomRule);
+  }
+
+  @Test
+  public void testGeneratedSqlQueryIdIsStoredInContext()
+  {
+    final PlannerToolbox toolbox = injector.getInstance(PlannerFactory.class);
+    final String sql = "SELECT 1";
+    final PlannerContext context = PlannerContext.create(
+        toolbox,
+        sql,
+        DruidSqlParser.parse(sql, false).getMainStatement(),
+        new NativeSqlEngine(queryLifecycleFactory, new DefaultObjectMapper(), (SqlStatementFactory) null),
+        null, // Don't need an authentication result
+        Collections.emptySet(),
+        QueryContext.empty(),
+        null
+    );
+
+    Assertions.assertNotNull(context.getSqlQueryId());
+    Assertions.assertEquals(context.getSqlQueryId(), context.queryContext().get(QueryContextParameters.SQL_QUERY_ID));
   }
 
   @Test
@@ -224,7 +238,7 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
             new NativeSqlEngine(queryLifecycleFactory, mapper, (SqlStatementFactory) null),
             null, // Don't need an authentication result
             Collections.emptySet(),
-            Collections.singletonMap(BLOAT_PROPERTY, BLOAT),
+            QueryContext.of(QueryContextParameters.SQL_PLANNER_BLOAT, BLOAT),
             null
     );
 
@@ -235,12 +249,12 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
             new NativeSqlEngine(queryLifecycleFactory, mapper, (SqlStatementFactory) null),
             null, // Don't need an authentication result
             Collections.emptySet(),
-            Collections.emptyMap(),
+            QueryContext.empty(),
             null
     );
 
     assertBloat(contextWithBloat, BLOAT);
-    assertBloat(contextWithoutBloat, DEFAULT_BLOAT);
+    assertBloat(contextWithoutBloat, QueryContextParameters.SQL_PLANNER_BLOAT.getLiteralDefault());
   }
 
   private void assertBloat(PlannerContext context, int expectedBloat)
@@ -250,5 +264,43 @@ public class CalcitePlannerModuleTest extends CalciteTestBase
             .map(rule -> (ProjectMergeRule) rule)
             .findAny();
     Assertions.assertTrue(firstProjectMergeRule.isPresent() && firstProjectMergeRule.get().config.bloat() == expectedBloat);
+  }
+
+  private static class CustomRule extends RelRule<CustomRuleConfig>
+  {
+    protected CustomRule(final CustomRuleConfig config)
+    {
+      super(config);
+    }
+
+    @Override
+    public void onMatch(final RelOptRuleCall call)
+    {
+    }
+  }
+
+  /** Configuration for the custom rule used by the planner extension test. */
+  @Value.Immutable
+  public interface CustomRuleConfig extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b -> b.operand(LogicalTableScan.class).anyInputs();
+    }
+
+    @Override
+    @Value.Default
+    default String description()
+    {
+      return "customRule";
+    }
+
+    @Override
+    default RelOptRule toRule()
+    {
+      return new CustomRule(this);
+    }
   }
 }

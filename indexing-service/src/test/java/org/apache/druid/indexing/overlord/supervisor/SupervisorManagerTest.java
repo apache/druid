@@ -22,11 +22,13 @@ package org.apache.druid.indexing.overlord.supervisor;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
 import org.apache.druid.data.input.impl.ByteEntity;
 import org.apache.druid.data.input.impl.DimensionsSpec;
@@ -80,7 +82,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @ExtendWith(EasyMockExtension.class)
 public class SupervisorManagerTest extends EasyMockSupport
 {
-  private static final ObjectMapper MAPPER = new DefaultObjectMapper();
+  private static final JsonMapper MAPPER = new DefaultObjectMapper();
 
   @Mock
   private MetadataSupervisorManager metadataSupervisorManager;
@@ -1146,11 +1148,11 @@ public class SupervisorManagerTest extends EasyMockSupport
   }
 
   @Test
-  public void test_isAnotherTaskGroupPublishingToPartitions_throwsException_ifSupervisorIdIsNull()
+  public void test_isTaskReadyToPublishSegments_throwsException_ifSupervisorIdIsNull()
   {
     final DruidException exception = Assertions.assertThrows(
         DruidException.class,
-        () -> manager.isAnotherTaskGroupPublishingToPartitions(null, "task1", null)
+        () -> manager.isTaskReadyToPublishSegments(null, "task1", null)
     );
     Assertions.assertEquals(DruidException.Persona.USER, exception.getTargetPersona());
     Assertions.assertEquals(DruidException.Category.INVALID_INPUT, exception.getCategory());
@@ -1159,11 +1161,11 @@ public class SupervisorManagerTest extends EasyMockSupport
   }
 
   @Test
-  public void test_isAnotherTaskGroupPublishingToPartitions_throwsException_ifSupervisorNotFound()
+  public void test_isTaskReadyToPublishSegments_throwsException_ifSupervisorNotFound()
   {
     final DruidException exception = Assertions.assertThrows(
         DruidException.class,
-        () -> manager.isAnotherTaskGroupPublishingToPartitions("supervisor1", "task1", null)
+        () -> manager.isTaskReadyToPublishSegments("supervisor1", "task1", null)
     );
     Assertions.assertEquals(DruidException.Persona.USER, exception.getTargetPersona());
     Assertions.assertEquals(DruidException.Category.NOT_FOUND, exception.getCategory());
@@ -1172,7 +1174,8 @@ public class SupervisorManagerTest extends EasyMockSupport
   }
 
   @Test
-  public void test_isAnotherTaskGroupPublishingToPartitions_returnsFalse_forNonStreamingSupervisor()
+  public void test_isTaskReadyToPublishSegments_returnsCompleteFuture_forNonStreamingSupervisor()
+      throws Exception
   {
     final String supervisorId = "supervisor1";
     EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(
@@ -1185,13 +1188,13 @@ public class SupervisorManagerTest extends EasyMockSupport
 
     manager.start();
 
-    Assertions.assertFalse(
-        manager.isAnotherTaskGroupPublishingToPartitions(supervisorId, "task1", null)
+    Assertions.assertTrue(
+        manager.isTaskReadyToPublishSegments(supervisorId, "task1", null).get()
     );
   }
 
   @Test
-  public void test_isAnotherTaskGroupPublishingToPartitions_throwsException_ifMetadataIsNull()
+  public void test_isTaskReadyToPublishSegments_throwsException_ifMetadataIsNull()
   {
     final String supervisorId = "supervisor1";
     final SeekableStreamSupervisor<Integer, String, ByteEntity> seekableStreamSupervisor =
@@ -1209,7 +1212,7 @@ public class SupervisorManagerTest extends EasyMockSupport
 
     final DruidException exception = Assertions.assertThrows(
         DruidException.class,
-        () -> manager.isAnotherTaskGroupPublishingToPartitions(supervisorId, "task1", null)
+        () -> manager.isTaskReadyToPublishSegments(supervisorId, "task1", null)
     );
     Assertions.assertEquals(DruidException.Persona.USER, exception.getTargetPersona());
     Assertions.assertEquals(DruidException.Category.INVALID_INPUT, exception.getCategory());
@@ -1221,7 +1224,7 @@ public class SupervisorManagerTest extends EasyMockSupport
   }
 
   @Test
-  public void test_isAnotherTaskGroupPublishingToPartitions_throwsException_ifMetadataIsInvalid()
+  public void test_isTaskReadyToPublishSegments_throwsException_ifMetadataIsInvalid()
   {
     final String supervisorId = "supervisor1";
     final SeekableStreamSupervisor<Integer, String, ByteEntity> seekableStreamSupervisor =
@@ -1239,7 +1242,7 @@ public class SupervisorManagerTest extends EasyMockSupport
 
     final DruidException exception = Assertions.assertThrows(
         DruidException.class,
-        () -> manager.isAnotherTaskGroupPublishingToPartitions(supervisorId, "task1", new ObjectMetadata("abc"))
+        () -> manager.isTaskReadyToPublishSegments(supervisorId, "task1", new ObjectMetadata("abc"))
     );
     Assertions.assertEquals(DruidException.Persona.USER, exception.getTargetPersona());
     Assertions.assertEquals(DruidException.Category.INVALID_INPUT, exception.getCategory());
@@ -1253,7 +1256,7 @@ public class SupervisorManagerTest extends EasyMockSupport
   }
 
   @Test
-  public void test_isAnotherTaskGroupPublishingToPartitions()
+  public void test_isTaskReadyToPublishSegments() throws Exception
   {
     final String supervisorId = "supervisor1";
     final SeekableStreamSupervisor<Integer, String, ByteEntity> seekableStreamSupervisor =
@@ -1268,20 +1271,20 @@ public class SupervisorManagerTest extends EasyMockSupport
     // Expect a readyTaskId for which no other group is currently publishing
     final String readyTaskId = "task1";
     EasyMock.expect(
-        seekableStreamSupervisor.isAnotherTaskGroupPublishingToPartitions(
+        seekableStreamSupervisor.isTaskReadyToPublishSegments(
             EasyMock.eq(readyTaskId),
             EasyMock.anyObject()
         )
-    ).andReturn(false).atLeastOnce();
+    ).andReturn(Futures.immediateFuture(true)).atLeastOnce();
 
     // Expect a conflictingTaskId for which another group is currently publishing
     final String conflictingTaskId = "task2";
     EasyMock.expect(
-        seekableStreamSupervisor.isAnotherTaskGroupPublishingToPartitions(
+        seekableStreamSupervisor.isTaskReadyToPublishSegments(
             EasyMock.eq(conflictingTaskId),
             EasyMock.anyObject()
         )
-    ).andReturn(true).atLeastOnce();
+    ).andReturn(SettableFuture.create()).atLeastOnce();
 
     replayAll();
     EasyMock.replay(seekableStreamSupervisor);
@@ -1291,12 +1294,15 @@ public class SupervisorManagerTest extends EasyMockSupport
         "topic",
         Map.of("0", "10")
     );
-    Assertions.assertTrue(
-        manager.isAnotherTaskGroupPublishingToPartitions(supervisorId, conflictingTaskId, startMetadata)
-    );
-    Assertions.assertFalse(
-        manager.isAnotherTaskGroupPublishingToPartitions(supervisorId, readyTaskId, startMetadata)
-    );
+
+    final ListenableFuture<Boolean> conflictingTaskFuture =
+        manager.isTaskReadyToPublishSegments(supervisorId, conflictingTaskId, startMetadata);
+    Assertions.assertFalse(conflictingTaskFuture.isDone());
+
+    final ListenableFuture<Boolean> readyTaskFuture =
+        manager.isTaskReadyToPublishSegments(supervisorId, readyTaskId, startMetadata);
+    Assertions.assertTrue(readyTaskFuture.isDone());
+    Assertions.assertTrue(readyTaskFuture.get());
   }
 
   @Test
@@ -1469,17 +1475,17 @@ public class SupervisorManagerTest extends EasyMockSupport
     final SupervisorSpec backfillSpec = sourceSpec.createBackfillSpec("backfill-id", boundedStreamConfig, null);
     Assertions.assertEquals("backfill-id", backfillSpec.getId());
     final TestBackfillSupervisorSpec backfillCast = (TestBackfillSupervisorSpec) backfillSpec;
-    final BoundedStreamConfig actualConfig = backfillCast.getIoConfig().getBoundedStreamConfig();
+    final BoundedStreamConfig actualConfig = backfillCast.getSpec().getIOConfig().getBoundedStreamConfig();
     Assertions.assertNotNull(actualConfig);
     Assertions.assertEquals(ImmutableMap.of("0", 100L), actualConfig.getStartSequenceNumbers());
     Assertions.assertEquals(ImmutableMap.of("0", 200L), actualConfig.getEndSequenceNumbers());
-    Assertions.assertEquals(1, backfillCast.getIoConfig().getTaskCount());
+    Assertions.assertEquals(1, backfillCast.getSpec().getIOConfig().getTaskCount());
 
     // With overriding taskCount
     final SupervisorSpec backfillSpecWithCount = sourceSpec.createBackfillSpec("backfill-id-2", boundedStreamConfig, 5);
     Assertions.assertEquals("backfill-id-2", backfillSpecWithCount.getId());
     final TestBackfillSupervisorSpec backfillWithCount = (TestBackfillSupervisorSpec) backfillSpecWithCount;
-    Assertions.assertEquals(5, backfillWithCount.getIoConfig().getTaskCount());
+    Assertions.assertEquals(5, backfillWithCount.getSpec().getIOConfig().getTaskCount());
   }
 
   private static class TestSupervisorSpec implements SupervisorSpec
@@ -1605,14 +1611,8 @@ public class SupervisorManagerTest extends EasyMockSupport
     {
       return new TestBackfillSupervisorSpec(
           backfillId,
-          new IngestionSpec(new IOConfig(getIoConfig().getStream(), taskCount, boundedStreamConfig))
+          new IngestionSpec(new IOConfig(getSpec().getIOConfig().getStream(), taskCount, boundedStreamConfig))
       );
-    }
-
-    @Override
-    public SeekableStreamSupervisorIOConfig getIoConfig()
-    {
-      return getSpec().getIOConfig();
     }
 
     @Override

@@ -22,11 +22,11 @@ package org.apache.druid.server;
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
+import com.google.common.util.concurrent.SettableFuture;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.ProvisionException;
@@ -50,10 +50,13 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.query.FluentQueryRunner;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryCapacityExceededException;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
+import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
@@ -67,6 +70,8 @@ import org.apache.druid.server.scheduling.HiLoQueryLaningStrategy;
 import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
 import org.apache.druid.server.scheduling.NoQueryLaningStrategy;
 import org.apache.druid.server.scheduling.WeightedQueryLaningStrategy;
+import org.apache.druid.server.security.Resource;
+import org.apache.druid.server.security.ResourceType;
 import org.assertj.core.api.AssertionsForClassTypes;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.AfterEach;
@@ -97,6 +102,29 @@ public class QuerySchedulerTest
 
   private ListeningExecutorService executorService;
   private ObservableQueryScheduler scheduler;
+
+  /**
+   * The resources of a registered system-table query, which authorize its cancellation, are a SYSTEM_TABLE resource
+   * rather than a datasource named after the table.
+   */
+  @Test
+  public void testSystemTableQueryHasSystemTableResource()
+  {
+    final Query<?> query = GroupByQuery.builder()
+                                       .setDataSource(new SystemTableDataSource("tasks"))
+                                       .setInterval("2000/2001")
+                                       .setGranularity(Granularities.ALL)
+                                       .setContext(Map.of("queryId", "system-query"))
+                                       .build();
+    final SettableFuture<Object> future = SettableFuture.create();
+
+    scheduler.registerQueryFuture(query, future);
+
+    Assertions.assertEquals(
+        Set.of(new Resource("tasks", ResourceType.SYSTEM_TABLE)),
+        scheduler.getQueryResources(query.getId())
+    );
+  }
 
   @BeforeEach
   public void setup()
@@ -707,21 +735,31 @@ public class QuerySchedulerTest
   private TopNQuery makeDefaultQuery()
   {
     return makeBaseBuilder()
-        .context(ImmutableMap.of("queryId", "default-" + UUID.randomUUID()))
+        .context(QueryContext.ofMap(QueryContextParameters.QUERY_ID, "default-" + UUID.randomUUID()))
         .build();
   }
 
   private TopNQuery makeInteractiveQuery()
   {
     return makeBaseBuilder()
-        .context(ImmutableMap.of("priority", 10, "queryId", "high-" + UUID.randomUUID()))
+        .context(QueryContext.ofMap(
+            QueryContextParameters.PRIORITY,
+            10,
+            QueryContextParameters.QUERY_ID,
+            "high-" + UUID.randomUUID()
+        ))
         .build();
   }
 
   private TopNQuery makeReportQuery()
   {
     return makeBaseBuilder()
-        .context(ImmutableMap.of("priority", -1, "queryId", "low-" + UUID.randomUUID()))
+        .context(QueryContext.ofMap(
+            QueryContextParameters.PRIORITY,
+            -1,
+            QueryContextParameters.QUERY_ID,
+            "low-" + UUID.randomUUID()
+        ))
         .build();
   }
 

@@ -29,7 +29,6 @@ import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.guava.FunctionalIterable;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -38,6 +37,7 @@ import org.apache.druid.query.aggregation.FloatSumAggregatorFactory;
 import org.apache.druid.query.aggregation.LongMinAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.ordering.StringComparators;
@@ -111,7 +111,7 @@ public class SchemaEvolutionTest
     final Sequence<T> results = new FinalizeResultsQueryRunner<>(
         factory.getToolchest().mergeResults(
             factory.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 FunctionalIterable
                     .create(indexes)
                     .transform(
@@ -229,7 +229,10 @@ public class SchemaEvolutionTest
                 new HyperUniquesAggregatorFactory("uniques", "uniques")
             )
         )
-        .context(Map.of(QueryContexts.VECTORIZE_KEY, doVectorize))
+        .context(QueryContext.ofMap(
+            QueryContextParameters.VECTORIZE,
+            doVectorize ? QueryContexts.Vectorize.TRUE : QueryContexts.Vectorize.FALSE
+        ))
         .build();
 
     // index1 has no "uniques" column
@@ -265,7 +268,10 @@ public class SchemaEvolutionTest
                 new DoubleSumAggregatorFactory("d", null, "c1 * 1", TestExprMacroTable.INSTANCE)
             )
         )
-        .context(Map.of(QueryContexts.VECTORIZE_KEY, doVectorize))
+        .context(QueryContext.ofMap(
+            QueryContextParameters.VECTORIZE,
+            doVectorize ? QueryContexts.Vectorize.TRUE : QueryContexts.Vectorize.FALSE
+        ))
         .build();
 
     // Only string(1)
@@ -344,7 +350,10 @@ public class SchemaEvolutionTest
                 new CountAggregatorFactory("c")
             )
         )
-        .context(Map.of(QueryContexts.VECTORIZE_KEY, doVectorize))
+        .context(QueryContext.ofMap(
+            QueryContextParameters.VECTORIZE,
+            doVectorize ? QueryContexts.Vectorize.TRUE : QueryContexts.Vectorize.FALSE
+        ))
         .build();
 
     // Only string(1) -- which we can filter but not aggregate

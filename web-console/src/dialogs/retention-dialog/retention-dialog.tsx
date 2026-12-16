@@ -133,7 +133,7 @@ ORDER BY 1`,
         {currentTab === 'form' ? (
           defaultRules.map((rule, index) => <RuleEditor key={index} rule={rule} tiers={tiers} />)
         ) : (
-          <JsonInput value={defaultRules} jsonCompletions={RETENTION_RULE_COMPLETIONS} />
+          <JsonInput value={defaultRules} readOnly jsonCompletions={RETENTION_RULE_COMPLETIONS} />
         )}
       </FormGroup>
     ) : undefined;
@@ -192,6 +192,7 @@ ORDER BY 1`,
                 <Button
                   icon={IconNames.PLUS}
                   onClick={addRule}
+                  disabled={!tiers.length}
                   intent={currentRules.length ? undefined : Intent.PRIMARY}
                 >
                   New rule

@@ -27,9 +27,6 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import com.google.common.util.concurrent.Futures;
-import io.netty.handler.codec.http.DefaultHttpResponse;
-import io.netty.handler.codec.http.HttpResponseStatus;
-import io.netty.handler.codec.http.HttpVersion;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.apache.druid.audit.AuditManager;
@@ -41,19 +38,15 @@ import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableSegmentLoadInfo;
 import org.apache.druid.client.SegmentLoadInfo;
 import org.apache.druid.error.DruidExceptionMatcher;
-import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
-import org.apache.druid.java.util.http.client.response.StringFullResponseHolder;
 import org.apache.druid.metadata.MetadataRuleManager;
 import org.apache.druid.metadata.MetadataRuleManagerConfig;
 import org.apache.druid.metadata.SegmentsMetadataManager;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TableDataSource;
-import org.apache.druid.rpc.HttpResponseException;
 import org.apache.druid.rpc.indexing.OverlordClient;
-import org.apache.druid.rpc.indexing.SegmentUpdateResponse;
 import org.apache.druid.segment.TestDataSource;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
@@ -92,7 +85,6 @@ import org.junit.jupiter.api.Test;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.core.Response;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -125,43 +117,22 @@ public class DataSourcesResourceTest
     auditManager = EasyMock.niceMock(AuditManager.class);
     dataSegmentList = new ArrayList<>();
     dataSegmentList.add(
-        new DataSegment(
-            TestDataSource.WIKI,
-            Intervals.of("2010-01-01/P1D"),
-            "v0",
-            null,
-            null,
-            null,
-            null,
-            0x9,
-            10
-        )
+        DataSegment.builder(SegmentId.of(TestDataSource.WIKI, Intervals.of("2010-01-01/P1D"), "v0", 0))
+                   .binaryVersion(0x9)
+                   .size(10)
+                   .build()
     );
     dataSegmentList.add(
-        new DataSegment(
-            TestDataSource.WIKI,
-            Intervals.of("2010-01-22/P1D"),
-            "v0",
-            null,
-            null,
-            null,
-            null,
-            0x9,
-            20
-        )
+        DataSegment.builder(SegmentId.of(TestDataSource.WIKI, Intervals.of("2010-01-22/P1D"), "v0", 0))
+                   .binaryVersion(0x9)
+                   .size(20)
+                   .build()
     );
     dataSegmentList.add(
-        new DataSegment(
-            TestDataSource.KOALA,
-            Intervals.of("2010-01-01/P1D"),
-            "v0",
-            null,
-            null,
-            null,
-            null,
-            0x9,
-            30
-        )
+        DataSegment.builder(SegmentId.of(TestDataSource.KOALA, Intervals.of("2010-01-01/P1D"), "v0", 0))
+                   .binaryVersion(0x9)
+                   .size(30)
+                   .build()
     );
     listDataSources = new ArrayList<>();
     listDataSources.add(
@@ -281,9 +252,9 @@ public class DataSourcesResourceTest
           public Access authorize(AuthenticationResult authenticationResult1, Resource resource, Action action)
           {
             if (resource.getName().equals(TestDataSource.WIKI)) {
-              return new Access(true);
+              return Access.OK;
             } else {
-              return new Access(false);
+              return Access.DENIED;
             }
           }
 
@@ -374,7 +345,10 @@ public class DataSourcesResourceTest
   {
     DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
     dataSource1.addSegment(
-        new DataSegment("datasegment1", Intervals.of("2010-01-01/P1D"), "", null, null, null, null, 0x9, 10)
+        DataSegment.builder(SegmentId.of("datasegment1", Intervals.of("2010-01-01/P1D"), "", 0))
+                   .binaryVersion(0x9)
+                   .size(10)
+                   .build()
     );
     EasyMock.expect(server.getDataSource(TestDataSource.WIKI)).andReturn(dataSource1).atLeastOnce();
     EasyMock.expect(server.getTier()).andReturn(null).atLeastOnce();
@@ -626,32 +600,11 @@ public class DataSourcesResourceTest
   }
 
   @Test
-  public void testMarkAsUnusedAllSegmentsInDataSourceBadRequest()
+  public void testKillSegmentsInIntervalWithInvalidInterval()
   {
     DruidExceptionMatcher.invalidInput().assertThrowsAndMatches(
-        () -> dataSourcesResource.markAsUnusedAllSegmentsOrKillUnusedSegmentsInInterval(
-            "datasource",
-            "true",
-            "???",
-            request
-        )
+        () -> dataSourcesResource.killUnusedSegmentsInInterval("datasource", "???", request)
     );
-  }
-
-  @Test
-  public void testMarkAsUnusedAllSegmentsInDataSource()
-  {
-    prepareRequestForAudit();
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-
-    EasyMock.replay(overlordClient, server);
-    Response response = dataSourcesResource
-        .markAsUnusedAllSegmentsOrKillUnusedSegmentsInInterval(TestDataSource.WIKI, null, null, request);
-    Assertions.assertEquals(200, response.getStatus());
-
-    EasyMock.verify(overlordClient, request);
   }
 
   @Test
@@ -950,342 +903,12 @@ public class DataSourcesResourceTest
       List<String> projections
   )
   {
-    return DataSegment.builder()
-                      .dataSource(dataSource)
-                      .interval(interval)
-                      .version(version)
+    return DataSegment.builder(SegmentId.of(dataSource, interval, version, partitionNumber))
+                      .loadSpec(ImmutableMap.of())
                       .shardSpec(new NumberedShardSpec(partitionNumber, 100))
                       .projections(projections)
                       .size(0)
                       .build();
-  }
-
-  @Test
-  public void testMarkSegmentAsUsed()
-  {
-    DataSegment segment = dataSegmentList.get(0);
-    EasyMock.expect(overlordClient.markSegmentAsUsed(segment.getId()))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(1))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentAsUsed(segment.getDataSource(), segment.getId().toString());
-    Assertions.assertEquals(200, response.getStatus());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkSegmentAsUsedWhenOverlordIsOnOldVersion()
-  {
-    DataSegment segment = dataSegmentList.get(0);
-
-    final StringFullResponseHolder responseHolder = new StringFullResponseHolder(
-        new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.NOT_FOUND),
-        StandardCharsets.UTF_8
-    );
-    EasyMock.expect(overlordClient.markSegmentAsUsed(segment.getId()))
-            .andThrow(new RuntimeException(new HttpResponseException(responseHolder))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentAsUsed(segment.getDataSource(), segment.getId().toString());
-    Assertions.assertEquals(404, response.getStatus());
-
-    final Object payload = response.getEntity();
-    Assertions.assertTrue(payload instanceof ErrorResponse);
-
-    final ErrorResponse errorResponse = (ErrorResponse) payload;
-    Assertions.assertEquals(
-        "Could not update segments since Overlord is on an older version.",
-        errorResponse.getAsMap().get("errorMessage")
-    );
-
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkSegmentAsUsedNoChange()
-  {
-    DataSegment segment = dataSegmentList.get(0);
-    EasyMock.expect(overlordClient.markSegmentAsUsed(segment.getId()))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentAsUsed(segment.getDataSource(), segment.getId().toString());
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsInterval()
-  {
-    Interval interval = Intervals.of("2010-01-22/P1D");
-    SegmentsToUpdateFilter segmentFilter = new SegmentsToUpdateFilter(interval, null, null);
-
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(3))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsIntervalWithVersions()
-  {
-    Interval interval = Intervals.of("2010-01-22/P1D");
-    SegmentsToUpdateFilter segmentFilter = new SegmentsToUpdateFilter(interval, null, ImmutableList.of("v0"));
-
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(3))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsIntervalWithNonExistentVersion()
-  {
-    Interval interval = Intervals.of("2010-01-22/P1D");
-    SegmentsToUpdateFilter filter = new SegmentsToUpdateFilter(interval, null, ImmutableList.of("foo"));
-
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, filter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        filter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsIntervalNoneUpdated()
-  {
-    Interval interval = Intervals.of("2010-01-22/P1D");
-    final SegmentsToUpdateFilter segmentFilter = new SegmentsToUpdateFilter(interval, null, null);
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsSet()
-  {
-    Set<String> segmentIds = ImmutableSet.of(dataSegmentList.get(1).getId().toString());
-    SegmentsToUpdateFilter segmentFilter = new SegmentsToUpdateFilter(null, segmentIds, null);
-
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(3))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsIntervalException()
-  {
-    Interval interval = Intervals.of("2010-01-22/P1D");
-    SegmentsToUpdateFilter segmentFilter = new SegmentsToUpdateFilter(interval, null, null);
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andThrow(new RuntimeException("Error!")).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(500, response.getStatus());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsNoDataSource()
-  {
-    SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(Intervals.of("2010-01-22/P1D"), null, null);
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNullIntervalAndSegmentIdsAndVersions()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(null, null, null)
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullIntervalAndEmptySegmentIds()
-  {
-    final SegmentsToUpdateFilter segmentFilter
-        = new SegmentsToUpdateFilter(Intervals.of("2010-01-22/P1D"), ImmutableSet.of(), null);
-
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(2))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(2), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullInterval()
-  {
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(Intervals.of("2010-01-22/P1D"), null, null);
-
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullIntervalAndSegmentIds()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(Intervals.of("2010-01-22/P1D"), ImmutableSet.of("segment1"), null)
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullIntervalAndSegmentIdsAndVersions()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(
-            Intervals.of("2020/2030"), ImmutableSet.of("seg1"), ImmutableList.of("v1", "v2")
-        )
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithEmptySegmentIds()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(null, ImmutableSet.of(), null)
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithEmptyVersions()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(null, null, ImmutableList.of())
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullVersions()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(null, null, ImmutableList.of("v1", "v2"))
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullSegmentIdsAndVersions()
-  {
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        new SegmentsToUpdateFilter(null, ImmutableSet.of("segment1"), ImmutableList.of("v1", "v2"))
-    );
-    Assertions.assertEquals(400, response.getStatus());
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullIntervalAndVersions()
-  {
-    SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(Intervals.ETERNITY, null, ImmutableList.of("v1", "v2"));
-    
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(2))).once();
-    EasyMock.replay(overlordClient);
-    
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(2), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUsedNonOvershadowedSegmentsWithNonNullIntervalAndEmptyVersions()
-  {
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(Intervals.ETERNITY, null, ImmutableList.of());
-    EasyMock.expect(overlordClient.markNonOvershadowedSegmentsAsUsed(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(5))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markAsUsedNonOvershadowedSegments(
-        TestDataSource.WIKI,
-        segmentFilter
-    );
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(5), response.getEntity());
-
-    EasyMock.verify(overlordClient);
   }
 
   @Test
@@ -1419,204 +1042,6 @@ public class DataSourcesResourceTest
   }
 
   @Test
-  public void testMarkSegmentsAsUnused()
-  {
-    final DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
-    final Set<SegmentId> segmentIds =
-        dataSegmentList.stream()
-                       .filter(segment -> segment.getDataSource().equals(dataSource1.getName()))
-                       .map(DataSegment::getId)
-                       .collect(Collectors.toSet());
-
-    final SegmentsToUpdateFilter payload =
-        new SegmentsToUpdateFilter(
-            null,
-            segmentIds.stream()
-                      .map(SegmentId::toString)
-                      .collect(Collectors.toSet()),
-            null
-        );
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, payload))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(1))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, payload, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(1), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedNoChanges()
-  {
-    final DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
-    final Set<SegmentId> segmentIds =
-        dataSegmentList.stream()
-                       .filter(segment -> segment.getDataSource().equals(dataSource1.getName()))
-                       .map(DataSegment::getId)
-                       .collect(Collectors.toSet());
-
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(
-            null,
-            segmentIds.stream()
-                      .map(SegmentId::toString)
-                      .collect(Collectors.toSet()),
-            null
-        );
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedException()
-  {
-    final DruidDataSource dataSource1 = new DruidDataSource(TestDataSource.WIKI, new HashMap<>());
-    final Set<SegmentId> segmentIds =
-        dataSegmentList.stream()
-                       .filter(segment -> segment.getDataSource().equals(dataSource1.getName()))
-                       .map(DataSegment::getId)
-                       .collect(Collectors.toSet());
-
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(
-            null,
-            segmentIds.stream()
-                      .map(SegmentId::toString)
-                      .collect(Collectors.toSet()),
-            null
-        );
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andThrow(new RuntimeException("Exception occurred"))
-            .once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(500, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInInterval()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(1))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(1), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalNoChanges()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalException()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andThrow(new RuntimeException("Exception occurred"))
-            .once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(500, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-    EasyMock.verify(overlordClient, inventoryView, server);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalNoDataSource()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, null);
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalWithVersions()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, ImmutableList.of("v1"));
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(2))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(2), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
-  public void testMarkAsUnusedSegmentsInIntervalWithNonExistentVersion()
-  {
-    final Interval theInterval = Intervals.of("2010-01-01/P1D");
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(theInterval, null, ImmutableList.of("foo"));
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient, inventoryView, server);
-
-    prepareRequestForAudit();
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-    EasyMock.verify(overlordClient);
-  }
-
-  @Test
   public void testSegmentsToUpdateFilterSerde() throws JsonProcessingException
   {
     final ObjectMapper mapper = new DefaultObjectMapper();
@@ -1629,49 +1054,6 @@ public class DataSourcesResourceTest
     Assertions.assertNull(obj.getSegmentIds());
 
     Assertions.assertEquals(payload, mapper.writeValueAsString(obj));
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedNullPayload()
-  {
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, null, request);
-    Assertions.assertEquals(400, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-    Assertions.assertEquals(
-        "Invalid request payload. Specify either 'interval' or 'segmentIds', but not both."
-        + " Optionally, include 'versions' only when 'interval' is provided.",
-        response.getEntity()
-    );
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedWithNullIntervalAndSegmentIdsAndVersions()
-  {
-    final SegmentsToUpdateFilter payload =
-        new SegmentsToUpdateFilter(null, null, null);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, payload, request);
-    Assertions.assertEquals(400, response.getStatus());
-    Assertions.assertNotNull(response.getEntity());
-  }
-
-  @Test
-  public void testMarkSegmentsAsUnusedWithNonNullIntervalAndEmptySegmentIds()
-  {
-    prepareRequestForAudit();
-    final SegmentsToUpdateFilter segmentFilter =
-        new SegmentsToUpdateFilter(Intervals.of("2010-01-01/P1D"), ImmutableSet.of(), null);
-
-    EasyMock.expect(overlordClient.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter))
-            .andReturn(Futures.immediateFuture(new SegmentUpdateResponse(0))).once();
-    EasyMock.replay(overlordClient);
-
-    Response response = dataSourcesResource.markSegmentsAsUnused(TestDataSource.WIKI, segmentFilter, request);
-
-    Assertions.assertEquals(200, response.getStatus());
-    Assertions.assertEquals(new SegmentUpdateResponse(0), response.getEntity());
-
-    EasyMock.verify(overlordClient);
   }
 
   @Test
@@ -1698,40 +1080,19 @@ public class DataSourcesResourceTest
   public void testGetDatasourceLoadstatusDefault()
   {
     final DateTime now = DateTimes.nowUtc();
-    DataSegment datasource1Segment1 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(5), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        10
-    );
+    DataSegment datasource1Segment1 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(5), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(10)
+                                                 .build();
 
-    DataSegment datasource1Segment2 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(4), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        20
-    );
-    DataSegment datasource2Segment1 = new DataSegment(
-        TestDataSource.KOALA,
-        new Interval(now.minusDays(3), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        30
-    );
+    DataSegment datasource1Segment2 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(4), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(20)
+                                                 .build();
+    DataSegment datasource2Segment1 = DataSegment.builder(SegmentId.of(TestDataSource.KOALA, new Interval(now.minusDays(3), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(30)
+                                                 .build();
     List<DataSegment> segments = ImmutableList.of(datasource1Segment1, datasource1Segment2);
     Map<SegmentId, SegmentLoadInfo> completedLoadInfoMap = ImmutableMap.of(
         datasource1Segment1.getId(), new SegmentLoadInfo(datasource1Segment1),
@@ -1776,40 +1137,19 @@ public class DataSourcesResourceTest
   public void testGetDatasourceLoadstatusSimple()
   {
     final DateTime now = DateTimes.nowUtc();
-    DataSegment datasource1Segment1 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(5), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        10
-    );
+    DataSegment datasource1Segment1 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(5), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(10)
+                                                 .build();
 
-    DataSegment datasource1Segment2 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(4), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        20
-    );
-    DataSegment datasource2Segment1 = new DataSegment(
-        TestDataSource.KOALA,
-        new Interval(now.minusDays(3), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        30
-    );
+    DataSegment datasource1Segment2 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(4), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(20)
+                                                 .build();
+    DataSegment datasource2Segment1 = DataSegment.builder(SegmentId.of(TestDataSource.KOALA, new Interval(now.minusDays(3), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(30)
+                                                 .build();
     List<DataSegment> segments = ImmutableList.of(datasource1Segment1, datasource1Segment2);
     Map<SegmentId, SegmentLoadInfo> completedLoadInfoMap = ImmutableMap.of(
         datasource1Segment1.getId(), new SegmentLoadInfo(datasource1Segment1),
@@ -1854,29 +1194,15 @@ public class DataSourcesResourceTest
   public void testGetDatasourceLoadstatusFull()
   {
     final DateTime now = DateTimes.nowUtc();
-    DataSegment datasource1Segment1 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(4), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        10
-    );
+    DataSegment datasource1Segment1 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(4), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(10)
+                                                 .build();
 
-    DataSegment datasource1Segment2 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(3), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        20
-    );
+    DataSegment datasource1Segment2 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(3), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(20)
+                                                 .build();
     List<DataSegment> segments = ImmutableList.of(datasource1Segment1, datasource1Segment2);
 
     final Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTier = new HashMap<>();
@@ -1913,29 +1239,15 @@ public class DataSourcesResourceTest
   public void testGetDatasourceLoadstatusFullAndComputeUsingClusterView()
   {
     final DateTime now = DateTimes.nowUtc();
-    DataSegment datasource1Segment1 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(5), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        10
-    );
+    DataSegment datasource1Segment1 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(5), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(10)
+                                                 .build();
 
-    DataSegment datasource1Segment2 = new DataSegment(
-        TestDataSource.WIKI,
-        new Interval(now.minusDays(4), Period.days(1)),
-        "",
-        null,
-        null,
-        null,
-        null,
-        0x9,
-        20
-    );
+    DataSegment datasource1Segment2 = DataSegment.builder(SegmentId.of(TestDataSource.WIKI, new Interval(now.minusDays(4), Period.days(1)), "", 0))
+                                                 .binaryVersion(0x9)
+                                                 .size(20)
+                                                 .build();
     List<DataSegment> segments = ImmutableList.of(datasource1Segment1, datasource1Segment2);
 
     final Map<String, Object2LongMap<String>> underReplicationCountsPerDataSourcePerTier = new HashMap<>();
@@ -1985,16 +1297,11 @@ public class DataSourcesResourceTest
 
   private DataSegment createSegment(Interval interval, String version, int partitionNumber)
   {
-    return new DataSegment(
-        "test_ds",
-        interval,
-        version,
-        null,
-        null,
-        null,
-        new NumberedShardSpec(partitionNumber, 100),
-        0, 0
-    );
+    return DataSegment.builder(SegmentId.of("test_ds", interval, version, partitionNumber))
+                      .shardSpec(new NumberedShardSpec(partitionNumber, 100))
+                      .binaryVersion(0)
+                      .size(0)
+                      .build();
   }
 
   private void prepareRequestForAudit()

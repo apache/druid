@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.Ordering;
 import com.google.common.util.concurrent.AbstractFuture;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -67,6 +68,7 @@ import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.utils.CompressionUtils;
@@ -79,6 +81,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -89,6 +92,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tests for {@link RegularLoadableSegment}.
@@ -150,15 +154,10 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
       final int partitionNum = i % 2;
 
       segments.add(
-          DataSegment.builder()
-                     .dataSource(DATASOURCE)
-                     .interval(
-                         Intervals.utc(
+          DataSegment.builder(SegmentId.of(DATASOURCE, Intervals.utc(
                              startTime.getMillis(),
                              startTime.plusDays(1).getMillis()
-                         )
-                     )
-                     .version("0")
+                         ), "0", partitionNum))
                      .shardSpec(new NumberedShardSpec(partitionNum, 2))
                      .loadSpec(
                          jsonMapper.convertValue(
@@ -380,11 +379,12 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
     // Load segment into SegmentManager's timeline
     segmentManagerPreLoad.loadSegment(segment);
 
+    final ChannelCounters counters = new ChannelCounters();
     final RegularLoadableSegment loadableSegment = new RegularLoadableSegment(
         segmentManagerPreLoad,
         segment.getId(),
         segment.toDescriptor(),
-        null,
+        counters,
         null,
         false
     );
@@ -392,6 +392,14 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
     // acquireIfCached should return a segment since it's loaded
     final Optional<Segment> cachedSegment = loadableSegment.acquireIfCached(AcquireMode.PARTIAL);
     Assertions.assertTrue(cachedSegment.isPresent());
+
+    // The file is counted only once the segment is handed out, and only once.
+    Assertions.assertNull(counters.snapshot(), "nothing is counted until the segment is handed out");
+    loadableSegment.countHandedOut();
+    loadableSegment.countHandedOut();
+    Assertions.assertEquals(1, lastValue(counters.snapshot().getFiles()));
+    Assertions.assertEquals(1209, lastValue(counters.snapshot().getRows()));
+    Assertions.assertEquals(segment.getSize(), lastValue(counters.snapshot().getBytes()));
 
     try (final Segment acquiredSegment = cachedSegment.get()) {
       Assertions.assertEquals(segment.getId(), acquiredSegment.getId());
@@ -656,9 +664,8 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
   }
 
   /**
-   * Counter accounting happens automatically inside a successful {@link AcquireSegmentAction#release()} (via the
-   * on-release hook the loadable segment installs): addLoad (when bytes were loaded) + one addFile with the segment's
-   * row count. The releasing consumer has no counting obligation.
+   * A successful {@link AcquireSegmentAction#release()} counts the load. The file, with the segment's row count, is
+   * counted only by {@link RegularLoadableSegment#countHandedOut()}, at most once.
    */
   @Test
   public void test_countDelivered_accounting() throws Exception
@@ -677,17 +684,26 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
     final AcquireSegmentAction action = loadableSegment.acquire(AcquireMode.PARTIAL);
     action.await();
     final AcquireSegmentResult result = action.release();
+    Assertions.assertEquals(1, lastValue(counters.snapshot().getLoadFiles()), "the load is counted at release");
+    Assertions.assertEquals(0, lastValue(counters.snapshot().getFiles()), "the file is not counted until handed out");
 
-    final ChannelCounters.Snapshot snapshot = counters.snapshot();
-    Assertions.assertNotNull(snapshot.getFiles());
-    Assertions.assertEquals(1, snapshot.getFiles()[snapshot.getFiles().length - 1], "exactly one file per delivery");
-    Assertions.assertNotNull(snapshot.getRows());
-    Assertions.assertEquals(1209, snapshot.getRows()[snapshot.getRows().length - 1]);
+    loadableSegment.countHandedOut();
+    loadableSegment.countHandedOut();
+    Assertions.assertEquals(1, lastValue(counters.snapshot().getFiles()), "exactly one file per delivery");
+    Assertions.assertEquals(1209, lastValue(counters.snapshot().getRows()));
 
     try (Segment acquiredSegment = result.getSegment().orElseThrow()) {
       Assertions.assertEquals(segment.getId(), acquiredSegment.getId());
     }
     action.close();
+  }
+
+  /**
+   * Returns the last element of a counter array, or 0 if nothing has been counted.
+   */
+  private static long lastValue(@Nullable final long[] values)
+  {
+    return values == null || values.length == 0 ? 0 : values[values.length - 1];
   }
 
   /**
@@ -703,6 +719,121 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
     Assertions.assertEquals(Set.of("info_dir", "__drop"), Set.of(cacheDir.list()));
     Assertions.assertEquals(Collections.emptyList(), Arrays.asList(new File(cacheDir, "__drop").list()));
     Assertions.assertEquals(Collections.emptyList(), Arrays.asList(new File(cacheDir, "info_dir").list()));
+  }
+
+  /**
+   * Synchronous reservation failure in {@link RegularLoadableSegment#acquire}: the segment must not count as acquired,
+   * so it can be tried again once there is room, with no abandon needed (or allowed).
+   */
+  @Test
+  public void test_acquire_syncReservationFailureLeavesSegmentAcquirable()
+  {
+    final DataSegment segment = segments.get(0);
+    final AtomicInteger acquires = new AtomicInteger();
+    final SegmentManager flakyManager = new SegmentManager(null)
+    {
+      @Override
+      public Optional<VersionedIntervalTimeline<String, DataSegment>> getTimeline(TableDataSource dataSource)
+      {
+        // the local timeline has the segment, so acquire() goes straight to acquireSegment (the synchronous path)
+        final VersionedIntervalTimeline<String, DataSegment> timeline =
+            new VersionedIntervalTimeline<>(Ordering.natural());
+        timeline.add(segment.getInterval(), segment.getVersion(), segment.getShardSpec().createChunk(segment));
+        return Optional.of(timeline);
+      }
+
+      @Override
+      public AcquireSegmentAction acquireSegment(DataSegment dataSegment, AcquireMode acquireMode)
+      {
+        if (acquires.incrementAndGet() == 1) {
+          throw noRoom(dataSegment);
+        }
+        return AcquireSegmentAction.missingSegment();
+      }
+    };
+    final RegularLoadableSegment loadableSegment = new RegularLoadableSegment(
+        flakyManager,
+        segment.getId(),
+        segment.toDescriptor(),
+        null,
+        null,
+        false
+    );
+
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> loadableSegment.acquire(AcquireMode.PARTIAL)
+    );
+    Assertions.assertEquals(DruidException.Category.CAPACITY_EXCEEDED, e.getCategory());
+
+    // nothing was acquired: abandoning is a programming error, and a plain retry goes through
+    Assertions.assertThrows(DruidException.class, loadableSegment::abandonFailedAcquisition);
+    final AcquireSegmentAction action = loadableSegment.acquire(AcquireMode.PARTIAL);
+    Assertions.assertTrue(action.isReady());
+    action.close();
+    Assertions.assertEquals(2, acquires.get());
+  }
+
+  /**
+   * Deferred chain, stage-2 failure then abandon: after the failed action is closed and the acquisition abandoned, the
+   * segment can be acquired again, and the retry reuses the memoized {@link DataSegment} rather than asking the
+   * Coordinator a second time.
+   */
+  @Test
+  public void test_abandonFailedAcquisition_reacquiresWithoutRefetchingDataSegment() throws Exception
+  {
+    final DataSegment segment = segments.get(0);
+    final AtomicInteger acquires = new AtomicInteger();
+    final SegmentManager flakyManager = new SegmentManager(null)
+    {
+      @Override
+      public Optional<VersionedIntervalTimeline<String, DataSegment>> getTimeline(TableDataSource dataSource)
+      {
+        // force the deferred (cachedDataSegment == null) path
+        return Optional.empty();
+      }
+
+      @Override
+      public AcquireSegmentAction acquireSegment(DataSegment dataSegment, AcquireMode acquireMode)
+      {
+        if (acquires.incrementAndGet() == 1) {
+          throw noRoom(dataSegment);
+        }
+        return AcquireSegmentAction.missingSegment();
+      }
+    };
+    final TestCoordinatorClientImpl coordinatorClient = new TestCoordinatorClientImpl();
+    final RegularLoadableSegment loadableSegment = new RegularLoadableSegment(
+        flakyManager,
+        segment.getId(),
+        segment.toDescriptor(),
+        null,
+        coordinatorClient,
+        false
+    );
+
+    final AcquireSegmentAction first = loadableSegment.acquire(AcquireMode.PARTIAL);
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> first.await(10_000L));
+    Assertions.assertEquals(DruidException.Category.CAPACITY_EXCEEDED, e.getCategory());
+    first.close();
+    Assertions.assertEquals(1, coordinatorClient.fetches.get());
+
+    // still acquired until abandoned
+    Assertions.assertThrows(DruidException.class, () -> loadableSegment.acquire(AcquireMode.PARTIAL));
+    loadableSegment.abandonFailedAcquisition();
+
+    final AcquireSegmentAction second = loadableSegment.acquire(AcquireMode.PARTIAL);
+    second.await(10_000L);
+    second.close();
+    Assertions.assertEquals(2, acquires.get());
+    Assertions.assertEquals(1, coordinatorClient.fetches.get(), "retry must reuse the memoized DataSegment");
+  }
+
+  private static DruidException noRoom(final DataSegment dataSegment)
+  {
+    return DruidException.forPersona(DruidException.Persona.USER)
+                         .ofCategory(DruidException.Category.CAPACITY_EXCEEDED)
+                         .build("no room for segment[%s]", dataSegment.getId());
   }
 
   private static class GatedCoordinatorClient extends NoopCoordinatorClient
@@ -737,9 +868,12 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
 
   private class TestCoordinatorClientImpl extends NoopCoordinatorClient
   {
+    final AtomicInteger fetches = new AtomicInteger();
+
     @Override
     public ListenableFuture<DataSegment> fetchSegment(String dataSource, String segmentId, boolean includeUnused)
     {
+      fetches.incrementAndGet();
       for (final DataSegment segment : segments) {
         if (segment.getDataSource().equals(dataSource) && segment.getId().toString().equals(segmentId)) {
           return Futures.immediateFuture(segment);

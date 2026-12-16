@@ -109,7 +109,7 @@ class PartialSegmentFileMapperV10Test
     final CountingRangeReader rangeReader = new CountingRangeReader(segmentFile.getParentFile());
 
     try (PartialSegmentFileMapperV10 mapper = createMapper(rangeReader, cacheDir)) {
-      mapper.ensureAllDownloaded();
+      mapper.ensureAllDownloaded(() -> true);
       for (int i = 0; i < 20; ++i) {
         ByteBuffer buf = mapper.mapFile(String.valueOf(i));
         Assertions.assertNotNull(buf);
@@ -722,7 +722,7 @@ class PartialSegmentFileMapperV10Test
     final DirectoryBackedRangeReader rangeReader = new DirectoryBackedRangeReader(baseDir);
 
     try (PartialSegmentFileMapperV10 mapper = createMapper(rangeReader, cacheDir)) {
-      mapper.ensureAllDownloaded();
+      mapper.ensureAllDownloaded(() -> true);
       for (int i = 0; i < 5; ++i) {
         ByteBuffer buf = mapper.mapFile(StringUtils.format("myProjection/col_%d", i));
         Assertions.assertNotNull(buf);
@@ -758,7 +758,7 @@ class PartialSegmentFileMapperV10Test
     try (SegmentFileMapperV10 eager = SegmentFileMapperV10.create(segmentFile, JSON_MAPPER, List.of(externalName));
          PartialSegmentFileMapperV10 lazy = createMapperWithExternal(rangeReader, cacheDir, externalName)
     ) {
-      lazy.ensureAllDownloaded();
+      lazy.ensureAllDownloaded(() -> true);
       // verify main files match
       for (int i = 0; i < 5; ++i) {
         ByteBuffer eagerBuf = eager.mapFile(String.valueOf(i));
@@ -1155,7 +1155,7 @@ class PartialSegmentFileMapperV10Test
       Assertions.assertEquals(numBundles * filesPerBundle, numFiles);
 
       rangeReader.resetCount();
-      mapper.ensureAllDownloaded();
+      mapper.ensureAllDownloaded(() -> true);
 
       // one range read per container, not one per internal file
       Assertions.assertEquals(numContainers, rangeReader.getReadCount());
@@ -1165,7 +1165,7 @@ class PartialSegmentFileMapperV10Test
 
       // a second pass is a no-op: every container is already fully downloaded
       rangeReader.resetCount();
-      mapper.ensureAllDownloaded();
+      mapper.ensureAllDownloaded(() -> true);
       Assertions.assertEquals(0, rangeReader.getReadCount());
     }
 
@@ -1173,11 +1173,51 @@ class PartialSegmentFileMapperV10Test
     final DirectoryBackedRangeReader freshReader = new DirectoryBackedRangeReader(segmentFile.getParentFile());
     try (SegmentFileMapperV10 eager = SegmentFileMapperV10.create(segmentFile, JSON_MAPPER);
          PartialSegmentFileMapperV10 lazy = createMapper(freshReader, newCacheDir("ensure_all_bulk_match"))) {
-      lazy.ensureAllDownloaded();
+      lazy.ensureAllDownloaded(() -> true);
       Assertions.assertEquals(eager.getInternalFilenames(), lazy.getInternalFilenames());
       for (String name : eager.getInternalFilenames()) {
         Assertions.assertEquals(eager.mapFile(name), lazy.mapFile(name), "file[" + name + "]");
       }
+    }
+  }
+
+  @Test
+  void testEnsureAllDownloadedStopsBetweenContainersWhenAbandoned() throws IOException
+  {
+    final int numBundles = 3;
+    final int filesPerBundle = 4;
+    final File segmentFile = buildMultiBundleSegment(numBundles, filesPerBundle);
+    final File cacheDir = newCacheDir("ensure_all_abandoned");
+    final CountingRangeReader rangeReader = new CountingRangeReader(segmentFile.getParentFile());
+
+    try (PartialSegmentFileMapperV10 mapper = createMapper(rangeReader, cacheDir)) {
+      final int numContainers = mapper.getSegmentFileMetadata().getContainers().size();
+      Assertions.assertEquals(numBundles, numContainers, "each tiny bundle should be its own container");
+
+      // the supplier is consulted before each container fetch; permit exactly one fetch, then report abandonment
+      final AtomicInteger checks = new AtomicInteger();
+      rangeReader.resetCount();
+      Assertions.assertFalse(
+          mapper.ensureAllDownloaded(() -> checks.getAndIncrement() < 1),
+          "an abandoned download must report that it did not finish"
+      );
+      Assertions.assertEquals(1, rangeReader.getReadCount(), "only the permitted container fetch may run");
+      Assertions.assertFalse(mapper.isFullyDownloaded());
+
+      // a download abandoned before the first check fetches nothing at all
+      rangeReader.resetCount();
+      Assertions.assertFalse(mapper.ensureAllDownloaded(() -> false));
+      Assertions.assertEquals(0, rangeReader.getReadCount());
+
+      // nothing is poisoned: a later non-abandoned download picks up exactly the remaining containers
+      rangeReader.resetCount();
+      Assertions.assertTrue(mapper.ensureAllDownloaded(() -> true));
+      Assertions.assertEquals(
+          numContainers - 1,
+          rangeReader.getReadCount(),
+          "already-resident containers must not be re-fetched"
+      );
+      Assertions.assertTrue(mapper.isFullyDownloaded());
     }
   }
 
@@ -1195,7 +1235,7 @@ class PartialSegmentFileMapperV10Test
       mapper.fetchFiles(Set.of("b1/col_1"));
       rangeReader.resetCount();
 
-      mapper.ensureAllDownloaded();
+      mapper.ensureAllDownloaded(() -> true);
 
       // b0 and b2 fetch in one read each; b1's resident file splits it into two reads, and its 4 bytes
       // are not re-fetched
@@ -1300,6 +1340,73 @@ class PartialSegmentFileMapperV10Test
     }
 
     return new File(baseDir, IndexIO.V10_FILE_NAME);
+  }
+
+  @Test
+  void testBitmapUsesSortedFileNamePositions() throws IOException
+  {
+    // 12 files named "0" to "11" sort as "0", "1", "10", "11", "2", ..., "9", so a file's bit is its position in name
+    // order rather than in write order; persisted bitmaps depend on this layout
+    final File segmentFile = buildTestSegment(12, CompressionStrategy.NONE);
+    final File cacheDir = newCacheDir("bitmap_layout");
+    final File headerFile = new File(
+        cacheDir,
+        IndexIO.V10_FILE_NAME + PartialSegmentFileMapperV10.METADATA_HEADER_SUFFIX
+    );
+    final DirectoryBackedRangeReader rangeReader = new DirectoryBackedRangeReader(segmentFile.getParentFile());
+
+    try (PartialSegmentFileMapperV10 mapper = createMapper(rangeReader, cacheDir)) {
+      mapper.fetchFiles(Set.of("10"));
+      mapper.fetchFiles(Set.of("9"));
+    }
+
+    final byte[] header = Files.toByteArray(headerFile);
+    Assertions.assertEquals(1 << 2, header[header.length - 2]);
+    Assertions.assertEquals(1 << 3, header[header.length - 1]);
+
+    try (PartialSegmentFileMapperV10 restored = createMapper(rangeReader, cacheDir)) {
+      Assertions.assertEquals(Set.of("10", "9"), restored.getDownloadedFiles());
+      Assertions.assertEquals(10, restored.mapFile("10").getInt());
+      Assertions.assertEquals(9, restored.mapFile("9").getInt());
+    }
+  }
+
+  @Test
+  void testBitmapUsesUtf16OrderForEmojiFileNames() throws IOException
+  {
+    // String order compares UTF-16 code units, so emoji (surrogate pairs) sort before "Ａ" (U+FF21); code point and
+    // UTF-8 byte order would sort them after it. Persisted bitmaps depend on the UTF-16 order.
+    final List<String> sortedNames = List.of("a", "é", "🎉", "😀", "Ａ");
+    final File baseDir = temporaryFolder.newFolder("emoji_" + ThreadLocalRandom.current().nextInt());
+    try (SegmentFileBuilderV10 builder = SegmentFileBuilderV10.create(JSON_MAPPER, baseDir, CompressionStrategy.NONE)) {
+      for (int i = sortedNames.size() - 1; i >= 0; i--) {
+        final File tmpFile = temporaryFolder.newFile(StringUtils.format("emoji-%s.bin", i));
+        Files.write(Ints.toByteArray(i), tmpFile);
+        builder.add(sortedNames.get(i), tmpFile);
+      }
+    }
+
+    final File cacheDir = newCacheDir("emoji_bitmap_layout");
+    final File headerFile = new File(
+        cacheDir,
+        IndexIO.V10_FILE_NAME + PartialSegmentFileMapperV10.METADATA_HEADER_SUFFIX
+    );
+    final DirectoryBackedRangeReader rangeReader = new DirectoryBackedRangeReader(baseDir);
+
+    try (PartialSegmentFileMapperV10 mapper = createMapper(rangeReader, cacheDir)) {
+      Assertions.assertEquals(sortedNames, List.copyOf(mapper.getSegmentFileMetadata().getFiles().keySet()));
+      mapper.fetchFiles(Set.of("😀"));
+      mapper.fetchFiles(Set.of("Ａ"));
+    }
+
+    final byte[] header = Files.toByteArray(headerFile);
+    Assertions.assertEquals((1 << 3) | (1 << 4), header[header.length - 1]);
+
+    try (PartialSegmentFileMapperV10 restored = createMapper(rangeReader, cacheDir)) {
+      Assertions.assertEquals(Set.of("😀", "Ａ"), restored.getDownloadedFiles());
+      Assertions.assertEquals(3, restored.mapFile("😀").getInt());
+      Assertions.assertEquals(4, restored.mapFile("Ａ").getInt());
+    }
   }
 
   private File buildTestSegment(int numFiles, CompressionStrategy compression) throws IOException

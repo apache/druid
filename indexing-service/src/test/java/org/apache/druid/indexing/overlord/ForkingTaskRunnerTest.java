@@ -49,7 +49,7 @@ import org.apache.druid.java.util.common.granularity.AllGranularity;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
+import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.NoopTaskLogs;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.assertj.core.util.Lists;
@@ -243,19 +243,83 @@ public class ForkingTaskRunnerTest
             "-Dsome.somesecret=secretvalue",
             "-Dsome.somepassword = secret=value",
             "-Dsome.some=notasecret",
-            "-Dsome.otherSecret= =asfdhkj352872598====fasdlkjfa="
+            "-Dsome.otherSecret= =asfdhkj352872598====fasdlkjfa=",
+            // matched by hiddenProperties words and case-insensitively, which maskProperties did not do
+            "-Ddruid.s3.accessKey=accesskeyvalue",
+            "-Ddruid.zk.service.pwd=pwdvalue",
+            "-Dsome.PASSWORD=passwordvalue"
         ),
         "java -cp /path/to/somewhere:some-jars.jar /some===file /asecretFileNa=<masked> -Dsome.property=random -Dsome.otherproperty = random=random "
-        + "-Dsome.somesecret =<masked> -Dsome.somesecret=<masked> -Dsome.somepassword =<masked> -Dsome.some=notasecret -Dsome.otherSecret=<masked>"
+        + "-Dsome.somesecret =<masked> -Dsome.somesecret=<masked> -Dsome.somepassword =<masked> -Dsome.some=notasecret -Dsome.otherSecret=<masked> "
+        + "-Ddruid.s3.accessKey=<masked> -Ddruid.zk.service.pwd=<masked> -Dsome.PASSWORD=<masked>"
     );
-    StartupLoggingConfig startupLoggingConfig = new StartupLoggingConfig();
     assertEquals(
         originalAndExpectedCommand.rhs,
-        ForkingTaskRunner.getMaskedCommand(
-            startupLoggingConfig.getMaskProperties(),
-            originalAndExpectedCommand.lhs
-        )
+        ForkingTaskRunner.getMaskedCommand(new SensitiveProperties(null, null), originalAndExpectedCommand.lhs)
     );
+  }
+
+  @Test
+  public void testGetTaskLocation() throws Exception
+  {
+    // Regression test for https://github.com/apache/druid/issues: SeekableStreamSupervisor uses
+    // TaskRunner#getTaskLocation to locate the peon chat server of a running task. Prior to the fix,
+    // ForkingTaskRunner did not override this method, so the supervisor's
+    // SeekableStreamTaskLocator always saw an unknown location under the local runner and
+    // Kafka/Kinesis tasks never rotated on taskDuration.
+    final TaskConfig taskConfig = makeDefaultTaskConfigBuilder().build();
+    final WorkerConfig workerConfig = new WorkerConfig();
+    final Task task = NoopTask.create();
+    final AtomicReference<TaskLocation> locationWhileRunning = new AtomicReference<>(null);
+    final ObjectMapper mapper = new DefaultObjectMapper();
+
+    ForkingTaskRunner forkingTaskRunner = new ForkingTaskRunner(
+        new ForkingTaskRunnerConfig(),
+        taskConfig,
+        workerConfig,
+        new Properties(),
+        new NoopTaskLogs(),
+        mapper,
+        new DruidNode("middleManager", "host", false, 8091, null, true, false),
+        new SensitiveProperties(null, null),
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+    )
+    {
+      @Override
+      ProcessHolder runTaskProcess(List<String> command, File logFile, TaskLocation taskLocation) throws IOException
+      {
+        for (String param : command) {
+          if (param.endsWith(task.getId())) {
+            final String basePath = getTracker().pickStorageSlot(task.getId()).getDirectory().getAbsolutePath();
+            mapper.writeValue(
+                Paths.get(basePath, task.getId(), "attempt", "1", "status.json").toFile(),
+                TaskStatus.success(task.getId())
+            );
+            break;
+          }
+        }
+
+        return makeTestProcessHolder(logFile, taskLocation);
+      }
+
+      @Override
+      int waitForTaskProcessToComplete(Task task, ProcessHolder processHolder, File logFile, File reportsFile)
+      {
+        // While the task process is alive, its location must be visible via getTaskLocation.
+        locationWhileRunning.set(this.getTaskLocation(task.getId()));
+        return 0;
+      }
+    };
+
+    Assertions.assertEquals(TaskLocation.unknown(), forkingTaskRunner.getTaskLocation(task.getId()));
+    forkingTaskRunner.setNumProcessorsPerTask();
+    forkingTaskRunner.run(task).get();
+
+    final TaskLocation location = locationWhileRunning.get();
+    Assertions.assertNotNull(location);
+    Assertions.assertEquals("host", location.getHost());
+    Assertions.assertTrue(location.getPort() > 0);
+    Assertions.assertEquals(-1, location.getTlsPort());
   }
 
   @Test
@@ -272,7 +336,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         new DefaultObjectMapper(),
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {
@@ -324,7 +388,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {
@@ -383,7 +447,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         dirTracker
     )
     {
@@ -504,7 +568,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {
@@ -555,7 +619,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         OBJECT_MAPPER,
         new DruidNode("middleManager", "host", false, 8091, null, null, true, false, null, 9443),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {
@@ -622,7 +686,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         OBJECT_MAPPER,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {
@@ -678,7 +742,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         new DefaultObjectMapper(),
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         dirTracker
     )
     {
@@ -725,7 +789,7 @@ public class ForkingTaskRunnerTest
             exceptionTaskLogs,
             mapper,
             new DruidNode("middleManager", "host", false, 8091, null, true, false),
-            new StartupLoggingConfig(),
+            new SensitiveProperties(null, null),
             TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {
@@ -791,7 +855,7 @@ public class ForkingTaskRunnerTest
         new NoopTaskLogs(),
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
-        new StartupLoggingConfig(),
+        new SensitiveProperties(null, null),
         TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
     )
     {

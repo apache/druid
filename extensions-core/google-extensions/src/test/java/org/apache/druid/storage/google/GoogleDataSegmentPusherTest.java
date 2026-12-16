@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.io.Files;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.IndexIO;
@@ -32,12 +33,15 @@ import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NoneShardSpec;
 import org.apache.druid.timeline.partition.NumberedShardSpec;
+import org.apache.druid.utils.CompressionUtils;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockSupport;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -51,8 +55,8 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
   private static final String BUCKET = "bucket";
   private static final String PREFIX = "prefix";
   private static final GoogleInputDataConfig INPUT_DATA_CONFIG = new GoogleInputDataConfig();
-  private static final DeepStorageSegmentConfig ZIP_CONFIG = new DeepStorageSegmentConfig(true);
-  private static final DeepStorageSegmentConfig NO_ZIP_CONFIG = new DeepStorageSegmentConfig(false);
+  private static final DeepStorageSegmentConfig ZIP_CONFIG = new DeepStorageSegmentConfig(true, null);
+  private static final DeepStorageSegmentConfig NO_ZIP_CONFIG = new DeepStorageSegmentConfig(false, null);
 
   private GoogleStorage storage;
   private GoogleAccountConfig googleAccountConfig;
@@ -76,17 +80,14 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
     Files.write(data, tmp);
     final long size = data.length;
 
-    DataSegment segmentToPush = new DataSegment(
-        "foo",
-        Intervals.of("2015/2016"),
-        "0",
-        new HashMap<>(),
-        new ArrayList<>(),
-        new ArrayList<>(),
-        NoneShardSpec.instance(),
-        0,
-        size
-    );
+    DataSegment segmentToPush = DataSegment.builder(SegmentId.of("foo", Intervals.of("2015/2016"), "0", 0))
+                                           .loadSpec(new HashMap<>())
+                                           .dimensions(new ArrayList<>())
+                                           .metrics(new ArrayList<>())
+                                           .shardSpec(NoneShardSpec.instance())
+                                           .binaryVersion(0)
+                                           .size(size)
+                                           .build();
 
     GoogleDataSegmentPusher pusher = createMockBuilder(GoogleDataSegmentPusher.class)
         .withConstructor(storage, googleAccountConfig, INPUT_DATA_CONFIG, ZIP_CONFIG)
@@ -165,8 +166,13 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
     verifyAll();
   }
 
-  @Test
-  public void testPushNoZipV10StampsRangeableTrue() throws Exception
+  /**
+   * V10 segments do not accept external compression, so with zip on they are pushed exactly as with zip off, keeping
+   * them range-readable for partial loads.
+   */
+  @ParameterizedTest(name = "zip={0}")
+  @ValueSource(booleans = {false, true})
+  public void testPushV10IsUncompressedAndStampsRangeableTrue(boolean zip) throws Exception
   {
     // A real V10 segment rather than a hand-made file, so the layout under test is whatever IndexMergerV10 actually
     // writes: one druid.segment whose leading byte is the version getVersionFromDir reads.
@@ -192,7 +198,7 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
     DataSegment segmentToPush = newSegmentToPush(segmentSize);
 
     GoogleDataSegmentPusher pusher = createMockBuilder(GoogleDataSegmentPusher.class)
-        .withConstructor(storage, googleAccountConfig, INPUT_DATA_CONFIG, NO_ZIP_CONFIG)
+        .withConstructor(storage, googleAccountConfig, INPUT_DATA_CONFIG, zip ? ZIP_CONFIG : NO_ZIP_CONFIG)
         .addMockedMethod("insert", File.class, String.class, String.class)
         .createMock();
 
@@ -306,6 +312,56 @@ public class GoogleDataSegmentPusherTest extends EasyMockSupport
     Assertions.assertEquals("/path", pusher.buildPath("/path"));
     config.setPrefix(null);
     Assertions.assertEquals("/path", pusher.buildPath("/path"));
+  }
+
+  @Test
+  public void testUnsupportedCompressionFormatThrows()
+  {
+    Assertions.assertThrows(
+        IAE.class,
+        () -> new GoogleDataSegmentPusher(
+            storage,
+            googleAccountConfig,
+            INPUT_DATA_CONFIG,
+            new DeepStorageSegmentConfig(null, CompressionUtils.Format.LZ4)
+        )
+    );
+  }
+
+  @Test
+  public void testExplicitCompressionFormatZip()
+  {
+    final GoogleDataSegmentPusher pusher = new GoogleDataSegmentPusher(
+        storage,
+        googleAccountConfig,
+        INPUT_DATA_CONFIG,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.ZIP)
+    );
+    Assertions.assertNotNull(pusher);
+  }
+
+  @Test
+  public void testExplicitCompressionFormatNone()
+  {
+    final GoogleDataSegmentPusher pusher = new GoogleDataSegmentPusher(
+        storage,
+        googleAccountConfig,
+        INPUT_DATA_CONFIG,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.NONE)
+    );
+    Assertions.assertNotNull(pusher);
+  }
+
+  @Test
+  public void testDefaultCompressionFormatIsZip()
+  {
+    final GoogleDataSegmentPusher pusher = new GoogleDataSegmentPusher(
+        storage,
+        googleAccountConfig,
+        INPUT_DATA_CONFIG,
+        new DeepStorageSegmentConfig()
+    );
+    Assertions.assertNotNull(pusher);
   }
 
   private static DataSegment newSegmentToPush(long size)

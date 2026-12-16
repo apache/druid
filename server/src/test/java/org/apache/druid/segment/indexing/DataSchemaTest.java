@@ -34,6 +34,7 @@ import org.apache.druid.data.input.impl.BaseTableProjectionSpec;
 import org.apache.druid.data.input.impl.ClusteredValueGroupsBaseTableProjectionSpec;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
+import org.apache.druid.data.input.impl.RollupTableProjectionSpec;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TableProjectionSpec;
 import org.apache.druid.data.input.impl.TimestampSpec;
@@ -52,8 +53,11 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.expression.TestExprMacroTable;
+import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.VirtualColumns;
+import org.apache.druid.segment.transform.ExpressionTransform;
 import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.assertj.core.api.AssertionsForClassTypes;
@@ -969,6 +973,47 @@ class DataSchemaTest extends InitializedNullHandlingTest
     Assertions.assertFalse(effectiveGranularity.isRollup());
   }
 
+  /**
+   * The rollup layout is the plain shape plus aggregators, so what it adds at this level is: aggregators delegate
+   * through {@link DataSchema#getAggregators()}, and the recombined granularity carries {@code rollup=true} from the
+   * spec's layout type (where the plain layout recombines with {@code rollup=false}).
+   */
+  @Test
+  void testBaseTableModeWithRollupTableProjectionSpec() throws IOException
+  {
+    final RollupTableProjectionSpec spec = RollupTableProjectionSpec.builder()
+        .groupingColumns(
+            new StringDimensionSchema("page"),
+            new LongDimensionSchema("__time")
+        )
+        .aggregators(new LongSumAggregatorFactory("total", "total"))
+        .build()
+        .withQueryGranularity(Granularities.HOUR);
+    final DataSchema original = DataSchema.builder()
+                                          .withDataSource("datasource")
+                                          .withTimestamp(TIMESTAMP_SPEC)
+                                          .withSegmentGranularity(new SegmentGranularitySpec(Granularities.DAY, null))
+                                          .withBaseTable(spec)
+                                          .build();
+
+    final String serialized = jsonMapper.writeValueAsString(original);
+    final JsonNode root = jsonMapper.readTree(serialized);
+    Assertions.assertEquals("rollupTable", root.get("baseTable").get("type").asText());
+    Assertions.assertFalse(root.has("metricsSpec"));
+    final DataSchema deserialized = jsonMapper.readValue(serialized, DataSchema.class);
+    Assertions.assertEquals(original, deserialized);
+    Assertions.assertEquals(spec, deserialized.getBaseTable());
+
+    Assertions.assertArrayEquals(
+        new AggregatorFactory[]{new LongSumAggregatorFactory("total", "total")},
+        original.getAggregators()
+    );
+    final GranularitySpec effectiveGranularity = original.getGranularitySpec();
+    Assertions.assertEquals(Granularities.DAY, effectiveGranularity.getSegmentGranularity());
+    Assertions.assertEquals(Granularities.HOUR, effectiveGranularity.getQueryGranularity());
+    Assertions.assertTrue(effectiveGranularity.isRollup());
+  }
+
   @Test
   void testBaseTableModeLegacyAccessorsDelegateToSpec()
   {
@@ -1172,5 +1217,37 @@ class DataSchemaTest extends InitializedNullHandlingTest
         () -> schema.withDimensionsSpec(DimensionsSpec.builder().build())
     );
     AssertionsForClassTypes.assertThat(t.getMessage()).contains("dimensionsSpec");
+  }
+
+  @Test
+  void testNonEmptyTransformSpecRoundTripOmitsType() throws IOException
+  {
+    final TransformSpec transformSpec = new TransformSpec(
+        new SelectorDimFilter("dimA", "foo", null),
+        ImmutableList.of(new ExpressionTransform("dimB", "concat(dimA, dimA)", TestExprMacroTable.INSTANCE))
+    );
+    final DataSchema schema = DataSchema.builder()
+                                        .withDataSource("datasource")
+                                        .withTimestamp(TIMESTAMP_SPEC)
+                                        .withDimensions(
+                                            new DimensionsSpec(
+                                                DimensionsSpec.getDefaultSchemas(List.of("dimA", "dimB"))
+                                            )
+                                        )
+                                        .withAggregators(new LongSumAggregatorFactory("metric1", "col1"))
+                                        .withGranularity(ARBITRARY_GRANULARITY)
+                                        .withTransform(transformSpec)
+                                        .build();
+
+    final String json = jsonMapper.writeValueAsString(schema);
+    final JsonNode transformNode = jsonMapper.readTree(json).get("transformSpec");
+    Assertions.assertNotNull(transformNode);
+    Assertions.assertFalse(transformNode.has("type"));
+    Assertions.assertEquals("foo", transformNode.get("filter").get("value").asText());
+    Assertions.assertEquals("dimB", transformNode.get("transforms").get(0).get("name").asText());
+
+    final DataSchema deserialized = jsonMapper.readValue(json, DataSchema.class);
+    Assertions.assertInstanceOf(TransformSpec.class, deserialized.getTransformSpec());
+    Assertions.assertEquals(schema, deserialized);
   }
 }

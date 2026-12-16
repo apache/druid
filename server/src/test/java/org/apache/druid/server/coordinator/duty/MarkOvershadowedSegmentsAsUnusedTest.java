@@ -37,11 +37,13 @@ import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.coordinator.stats.RowKey;
 import org.apache.druid.server.coordinator.stats.Stats;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.SegmentTimeline;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -51,9 +53,7 @@ public class MarkOvershadowedSegmentsAsUnusedTest
 {
   private final DateTime start = DateTimes.of("2012-01-01");
 
-  private final DataSegment segmentV0 = DataSegment.builder().dataSource("test")
-                                                   .interval(new Interval(start, start.plusHours(1)))
-                                                   .version("0")
+  private final DataSegment segmentV0 = DataSegment.builder(SegmentId.of("test", new Interval(start, start.plusHours(1)), "0", 0))
                                                    .size(0)
                                                    .build();
   private final DataSegment segmentV1 = segmentV0.withVersion("1");
@@ -123,5 +123,70 @@ public class MarkOvershadowedSegmentsAsUnusedTest
         2L,
         runStats.get(Stats.Segments.OVERSHADOWED, RowKey.of(Dimension.DATASOURCE, "test"))
     );
+
+    // V1 is overshadowed by the served segment V2, so V1 is not reported as overshadowed but served
+    Assertions.assertEquals(Set.of(), params.getOvershadowedButServedSegments());
+  }
+
+  @Test
+  public void testRun_overshadowedSegmentIsServed_isNotMarkedUnused()
+  {
+    segmentsMetadataManager.addSegment(segmentV0);
+    segmentsMetadataManager.addSegment(segmentV1);
+    segmentsMetadataManager.addSegment(segmentV2);
+
+    // V1 is served. V2 overshadows V1 but V2 is not loaded yet.
+    final DruidCoordinatorRuntimeParams params = runDutyWithServedSegments(segmentV1);
+
+    // V0 is overshadowed by the served segment V1, so V0 is marked unused
+    Assertions.assertEquals(
+        Set.of(segmentV1, segmentV2),
+        Sets.newHashSet(segmentsMetadataManager.getRecentDataSourcesSnapshot().iterateAllUsedSegmentsInSnapshot())
+    );
+    Assertions.assertEquals(Set.of(segmentV1), params.getOvershadowedButServedSegments());
+  }
+
+  @Test
+  public void testRun_overshadowedSegmentIsNotServed_isNotOvershadowedButServed()
+  {
+    segmentsMetadataManager.addSegment(segmentV1);
+    segmentsMetadataManager.addSegment(segmentV2);
+
+    // No server has V1 or V2
+    final DruidCoordinatorRuntimeParams params = runDutyWithServedSegments();
+
+    Assertions.assertEquals(
+        Set.of(segmentV1, segmentV2),
+        Sets.newHashSet(segmentsMetadataManager.getRecentDataSourcesSnapshot().iterateAllUsedSegmentsInSnapshot())
+    );
+    Assertions.assertEquals(Set.of(), params.getOvershadowedButServedSegments());
+  }
+
+  private DruidCoordinatorRuntimeParams runDutyWithServedSegments(DataSegment... servedSegments)
+  {
+    final DruidServer historical = new DruidServer("", "", "", 0L, null, ServerType.HISTORICAL, "", 0);
+    for (DataSegment segment : servedSegments) {
+      historical.addDataSegment(segment);
+    }
+
+    final DruidCluster druidCluster = DruidCluster
+        .builder()
+        .add(new ServerHolder(historical.toImmutableDruidServer(), new TestLoadQueuePeon()))
+        .build();
+
+    final DruidCoordinatorRuntimeParams params = DruidCoordinatorRuntimeParams
+        .builder()
+        .withDataSourcesSnapshot(segmentsMetadataManager.getRecentDataSourcesSnapshot())
+        .withDruidCluster(druidCluster)
+        .withDynamicConfigs(
+            CoordinatorDynamicConfig.builder().withMarkSegmentAsUnusedDelayMillis(0).build()
+        )
+        .withBalancerStrategy(new RandomBalancerStrategy())
+        .withSegmentAssignerUsing(new SegmentLoadQueueManager(null, null))
+        .build();
+
+    return new MarkOvershadowedSegmentsAsUnused(
+        (ds, segmentIds) -> segmentsMetadataManager.markSegmentsAsUnused(segmentIds)
+    ).run(params);
   }
 }

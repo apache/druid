@@ -23,7 +23,7 @@ import com.google.common.collect.ImmutableList;
 import org.apache.druid.common.semantic.SemanticCreator;
 import org.apache.druid.common.semantic.SemanticUtils;
 import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.ArenaMemoryAllocatorFactory;
+import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.key.KeyColumn;
 import org.apache.druid.frame.key.KeyOrder;
 import org.apache.druid.frame.write.FrameWriter;
@@ -32,6 +32,7 @@ import org.apache.druid.frame.write.FrameWriters;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.UOE;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.ValueMatcher;
 import org.apache.druid.query.operator.ColumnWithDirection;
@@ -271,7 +272,7 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
       }
 
       final FrameWriterFactory frameWriterFactory = FrameWriters.makeColumnBasedFrameWriterFactory(
-          new ArenaMemoryAllocatorFactory(allocatorCapacity),
+          new HeapMemoryAllocatorFactory(allocatorCapacity),
           signature,
           sortColumns
       );
@@ -281,7 +282,9 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
           cursor.advance();
         }
         for (; !cursor.isDoneOrInterrupted() && remainingRowsToFetch > 0; remainingRowsToFetch--) {
-          writer.addSelection();
+          if (!writer.addSelection()) {
+            throw materializationLimitExceeded();
+          }
           cursor.advance();
         }
 
@@ -364,7 +367,7 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     // is being left as an exercise for the future.
 
     final RowSignature.Builder sigBob = RowSignature.builder();
-    final ArenaMemoryAllocatorFactory memFactory = new ArenaMemoryAllocatorFactory(allocatorCapacity);
+    final HeapMemoryAllocatorFactory memFactory = new HeapMemoryAllocatorFactory(allocatorCapacity);
 
     for (String column : columnsToGenerate) {
       final Column racColumn = rac.findColumn(column);
@@ -395,10 +398,20 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
           continue;
         }
         remainingRowsToFetch--;
-        frameWriter.addSelection();
+        if (!frameWriter.addSelection()) {
+          throw materializationLimitExceeded();
+        }
       }
 
       return Pair.of(frameWriter.toByteArray(), sigBob.build());
     }
+  }
+
+  private ResourceLimitExceededException materializationLimitExceeded()
+  {
+    return ResourceLimitExceededException.withMessage(
+        "RowsAndColumns materialization exceeded the configured frame capacity of [%,d] bytes",
+        allocatorCapacity
+    );
   }
 }

@@ -42,6 +42,8 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.http.client.HttpClient;
@@ -52,7 +54,7 @@ import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.NestedDataTestUtils;
 import org.apache.druid.query.QueryCapacityExceededException;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryException;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryPlus;
@@ -60,6 +62,7 @@ import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.Result;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
@@ -92,7 +95,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class DirectDruidClientTest
 {
@@ -101,6 +109,8 @@ public class DirectDruidClientTest
 
   @RegisterExtension
   public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
+
+  private static final long SILENT_PEER_TIMEOUT_MILLIS = 3000;
 
   private final String hostName = "localhost:8080";
   private final ObjectMapper objectMapper = new DefaultObjectMapper();
@@ -132,7 +142,7 @@ public class DirectDruidClientTest
   @Test
   public void testRun() throws Exception
   {
-    final URL url = new URL(StringUtils.format("http://%s/druid/v2/", hostName));
+    final URL url = URIs.toURL(StringUtils.format("http://%s/druid/v2/", hostName));
 
     QueuedTestHttpClient queuedHttpClient = new QueuedTestHttpClient();
     DirectDruidClient client1 = makeDirectDruidClient(queuedHttpClient);
@@ -200,7 +210,7 @@ public class DirectDruidClientTest
         simpleServerManager
     );
     testHttpClient.addUrlAndRunner(
-        new URL(StringUtils.format("http://%s/druid/v2/%s", hostName, queryPlus.getQuery().getId())),
+        URIs.toURL(StringUtils.format("http://%s/druid/v2/%s", hostName, queryPlus.getQuery().getId())),
         simpleServerManager
     );
     DirectDruidClient client = makeDirectDruidClient(testHttpClient);
@@ -270,7 +280,7 @@ public class DirectDruidClientTest
     SettableFuture<Object> timeoutFuture = SettableFuture.create();
     final DirectDruidClient client = makeDirectDruidClient(initHttpClientFromExistingClient(timeoutFuture));
 
-    QueryPlus queryPlus = getQueryPlus(Map.of(DirectDruidClient.QUERY_FAIL_TIME, System.currentTimeMillis() + 250));
+    QueryPlus queryPlus = getQueryPlus(QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, System.currentTimeMillis() + 250));
     Sequence results = client.run(queryPlus, responseContext);
 
     // Incomplete result set delivered via a pipe to simulate slow stream
@@ -299,7 +309,7 @@ public class DirectDruidClientTest
     final SettableFuture<Object> timeoutFuture = SettableFuture.create();
     final DirectDruidClient client = makeDirectDruidClient(initHttpClientFromExistingClient(timeoutFuture));
 
-    QueryPlus query = getQueryPlus(Map.of(DirectDruidClient.QUERY_FAIL_TIME, System.currentTimeMillis() + 500));
+    QueryPlus query = getQueryPlus(QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, System.currentTimeMillis() + 500));
     Sequence results = client.run(query, responseContext);
     QueryTimeoutException actualException = Assertions.assertThrows(QueryTimeoutException.class, results::toList);
     Assertions.assertEquals("Query timeout", actualException.getErrorCode());
@@ -313,7 +323,7 @@ public class DirectDruidClientTest
     SettableFuture<Object> timeoutFuture = SettableFuture.create();
     final DirectDruidClient client = makeDirectDruidClient(initHttpClientFromExistingClient(timeoutFuture));
 
-    QueryPlus queryPlus = getQueryPlus(Map.of(DirectDruidClient.QUERY_FAIL_TIME, System.currentTimeMillis()));
+    QueryPlus queryPlus = getQueryPlus(QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, System.currentTimeMillis()));
     QueryTimeoutException actualException = Assertions.assertThrows(
         QueryTimeoutException.class,
         () -> client.run(queryPlus, responseContext)
@@ -334,10 +344,12 @@ public class DirectDruidClientTest
     final TestHttpClient testHttpClient = new TestHttpClient(objectMapper, 110);
     final DirectDruidClient client = makeDirectDruidClient(initHttpClientFromExistingClient(testHttpClient, false));
 
-    final QueryPlus queryPlus = getQueryPlus(Map.of(
-        QueryContexts.MAX_SCATTER_GATHER_BYTES_KEY, 100,
-        DirectDruidClient.QUERY_FAIL_TIME, System.currentTimeMillis() + 100
-    ));
+    final QueryPlus queryPlus = getQueryPlus(
+        QueryContext.builder()
+            .put(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, 100L)
+            .put(QueryContextParameters.QUERY_FAIL_TIME, System.currentTimeMillis() + 100)
+            .toMap()
+    );
 
     QueryTimeoutException actualException = Assertions.assertThrows(
         QueryTimeoutException.class,
@@ -381,9 +393,9 @@ public class DirectDruidClientTest
     final TestHttpClient testHttpClient = new TestHttpClient(objectMapper, 110);
     DirectDruidClient client = makeDirectDruidClient(initHttpClientFromExistingClient(testHttpClient, false), stubEmitter);
 
-    final QueryPlus queryPlus = getQueryPlus(Map.of(
-        DirectDruidClient.QUERY_FAIL_TIME, System.currentTimeMillis() + 50
-    ));
+    final QueryPlus queryPlus = getQueryPlus(
+        QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, System.currentTimeMillis() + 50)
+    );
 
     Assertions.assertThrows(QueryTimeoutException.class, () -> client.run(queryPlus, responseContext));
 
@@ -402,9 +414,9 @@ public class DirectDruidClientTest
 
     // Timeout far enough in the future that handleResponse + done() complete during run(), but we sleep
     // past it before consuming the sequence so that checkQueryTimeout() fires during toList().
-    final QueryPlus queryPlus = getQueryPlus(Map.of(
-        DirectDruidClient.QUERY_FAIL_TIME, System.currentTimeMillis() + 500
-    ));
+    final QueryPlus queryPlus = getQueryPlus(
+        QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, System.currentTimeMillis() + 500)
+    );
 
     Sequence results = client.run(queryPlus, responseContext);
     Thread.sleep(600);
@@ -420,10 +432,12 @@ public class DirectDruidClientTest
   {
     final DirectDruidClient client = makeDirectDruidClient(initHttpClientWithSuccessfulQuery());
 
-    final QueryPlus queryPlus = getQueryPlus(Map.of(
-        QueryContexts.MAX_SCATTER_GATHER_BYTES_KEY, 100,
-        DirectDruidClient.QUERY_FAIL_TIME, Long.MAX_VALUE
-    ));
+    final QueryPlus queryPlus = getQueryPlus(
+        QueryContext.builder()
+            .put(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, 100L)
+            .put(QueryContextParameters.QUERY_FAIL_TIME, Long.MAX_VALUE)
+            .toMap()
+    );
 
     ResourceLimitExceededException actualException = Assertions.assertThrows(
         ResourceLimitExceededException.class,
@@ -833,6 +847,216 @@ public class DirectDruidClientTest
     Assertions.assertTrue(e.getMessage().contains(hostName), e.getMessage());
   }
 
+  @Test
+  public void testLaterChunkScatterGatherLimitIsRethrownAsItself()
+  {
+    // handleChunk records the failure before it throws, and NettyHttpClient then routes the throw back through
+    // exceptionCaught, so the caller must still read the typed exception.
+    final DirectDruidClient client = makeDirectDruidClient(
+        new ScriptedHttpClient(
+            HttpResponseStatus.OK,
+            "application/json",
+            true,
+            StringUtils.toUtf8("["),
+            StringUtils.toUtf8("{\"a\":1},{\"a\":2},{\"a\":3}]")
+        )
+    );
+    final QueryPlus queryPlus = getQueryPlus(
+        QueryContext.builder()
+            .put(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, 10L)
+            .put(QueryContextParameters.QUERY_FAIL_TIME, Long.MAX_VALUE)
+            .toMap()
+    );
+
+    final ResourceLimitExceededException e = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> client.run(queryPlus, responseContext).toList()
+    );
+    Assertions.assertTrue(e.getMessage().contains("exceeds maxScatterGatherBytes[10]"), e.getMessage());
+  }
+
+  @Test
+  public void testFailOpenRequestsEndsSilentPeerWait() throws Exception
+  {
+    assertFailOpenRequestsEndsWait(false);
+  }
+
+  @Test
+  public void testFailOpenRequestsKeepsItsMessageWhenPeerReportsClose() throws Exception
+  {
+    assertFailOpenRequestsEndsWait(true);
+  }
+
+  private void assertFailOpenRequestsEndsWait(boolean peerReportsClose) throws Exception
+  {
+    final ExecutorService consumer = Execs.singleThreaded("silent-peer-consumer");
+    try (SilentPeerHttpClient httpClient = new SilentPeerHttpClient(peerReportsClose)) {
+      final DirectDruidClient client = makeDirectDruidClient(httpClient);
+      final QueryPlus queryPlus = getQueryPlus(
+          QueryContext.ofMap(
+              QueryContextParameters.QUERY_FAIL_TIME,
+              System.currentTimeMillis() + SILENT_PEER_TIMEOUT_MILLIS
+          )
+      );
+      final Future<List> result = consumer.submit(() -> client.run(queryPlus, responseContext).toList());
+      Assertions.assertTrue(httpClient.awaitPartialResponse());
+
+      Assertions.assertEquals(1, client.failOpenRequests("server removed"));
+
+      final ExecutionException e = Assertions.assertThrows(
+          ExecutionException.class,
+          () -> result.get(1, TimeUnit.SECONDS)
+      );
+      Assertions.assertTrue(e.getCause().getMessage().contains(hostName), e.getCause().getMessage());
+      Assertions.assertTrue(e.getCause().getMessage().contains("reason[server removed]"), e.getCause().getMessage());
+      Assertions.assertTrue(httpClient.getAbortCallers().contains(Thread.currentThread()));
+      Assertions.assertEquals(0, client.failOpenRequests("server removed"));
+    }
+    finally {
+      consumer.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testFailOpenRequestsAbortsRequestWithoutResponse() throws Exception
+  {
+    final NoResponseHttpClient httpClient = new NoResponseHttpClient(new CountDownLatch(0));
+    final DirectDruidClient client = makeDirectDruidClient(httpClient);
+    final Sequence results = client.run(getQueryPlus(), responseContext);
+    final ExecutorService consumer = Execs.singleThreaded("pending-response-consumer");
+    try {
+      final Future<List> result = consumer.submit(() -> results.toList());
+
+      Assertions.assertTrue(client.hasOpenRequests());
+      Assertions.assertEquals(1, client.failOpenRequests("server removed"));
+      Assertions.assertFalse(client.hasOpenRequests());
+
+      final ExecutionException e = Assertions.assertThrows(
+          ExecutionException.class,
+          () -> result.get(1, TimeUnit.SECONDS)
+      );
+      Assertions.assertInstanceOf(QueryInterruptedException.class, e.getCause());
+      Assertions.assertEquals(1, httpClient.getAbortCount());
+      Assertions.assertEquals(0, client.failOpenRequests("server removed"));
+    }
+    finally {
+      consumer.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testFailOpenRequestsBeforeConnectionExistsAbortsOnceItDoes() throws Exception
+  {
+    final CountDownLatch connectionReady = new CountDownLatch(1);
+    final NoResponseHttpClient httpClient = new NoResponseHttpClient(connectionReady);
+    final DirectDruidClient client = makeDirectDruidClient(httpClient);
+    final ExecutorService consumer = Execs.singleThreaded("connecting-consumer");
+    try {
+      final Future<List> result = consumer.submit(() -> client.run(getQueryPlus(), responseContext).toList());
+      Assertions.assertTrue(httpClient.awaitRequestIssued());
+
+      Assertions.assertEquals(1, client.failOpenRequests("server removed"));
+      Assertions.assertEquals(0, httpClient.getAbortCount());
+      connectionReady.countDown();
+
+      final ExecutionException e = Assertions.assertThrows(
+          ExecutionException.class,
+          () -> result.get(1, TimeUnit.SECONDS)
+      );
+      Assertions.assertInstanceOf(QueryInterruptedException.class, e.getCause());
+      Assertions.assertEquals(1, httpClient.getAbortCount());
+    }
+    finally {
+      consumer.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testFailOpenRequestsSkipsEndedRequests()
+  {
+    final DirectDruidClient completedClient = makeDirectDruidClient(
+        new ScriptedHttpClient(HttpResponseStatus.OK, "application/json", "[]")
+    );
+    Assertions.assertTrue(completedClient.run(getQueryPlus(), responseContext).toList().isEmpty());
+
+    final DirectDruidClient failedClient = makeDirectDruidClient(
+        new TransportFailureHttpClient(new ChannelException("connection reset by peer"))
+    );
+    Assertions.assertThrows(RE.class, () -> failedClient.run(getQueryPlus(), responseContext).toList());
+
+    Assertions.assertFalse(completedClient.hasOpenRequests());
+    Assertions.assertFalse(failedClient.hasOpenRequests());
+    Assertions.assertEquals(0, completedClient.failOpenRequests("server removed"));
+    Assertions.assertEquals(0, failedClient.failOpenRequests("server removed"));
+  }
+
+  /**
+   * An {@link HttpClient} that never answers. Like NettyHttpClient, it hands over the TrafficCop when the request has
+   * its connection, here when {@code connectionReady} opens, and it fails the response when the TrafficCop aborts.
+   */
+  private static class NoResponseHttpClient implements HttpClient
+  {
+    private final CountDownLatch requestIssued = new CountDownLatch(1);
+    private final CountDownLatch connectionReady;
+    private final AtomicInteger abortCount = new AtomicInteger();
+
+    NoResponseHttpClient(CountDownLatch connectionReady)
+    {
+      this.connectionReady = connectionReady;
+    }
+
+    boolean awaitRequestIssued() throws InterruptedException
+    {
+      return requestIssued.await(1, TimeUnit.SECONDS);
+    }
+
+    int getAbortCount()
+    {
+      return abortCount.get();
+    }
+
+    @Override
+    public <Intermediate, Final> ListenableFuture<Final> go(Request request, HttpResponseHandler<Intermediate, Final> handler)
+    {
+      return go(request, handler, null);
+    }
+
+    @Override
+    public <Intermediate, Final> ListenableFuture<Final> go(
+        Request request,
+        HttpResponseHandler<Intermediate, Final> handler,
+        Duration readTimeout
+    )
+    {
+      final SettableFuture<Final> response = SettableFuture.create();
+      requestIssued.countDown();
+      try {
+        connectionReady.await();
+      }
+      catch (InterruptedException e) {
+        throw new RuntimeException(e);
+      }
+      handler.requestStarted(
+          new HttpResponseHandler.TrafficCop()
+          {
+            @Override
+            public long resume(long chunkNum)
+            {
+              return 0;
+            }
+
+            @Override
+            public void abort()
+            {
+              abortCount.incrementAndGet();
+              response.setException(new ChannelException("Channel disconnected"));
+            }
+          }
+      );
+      return response;
+    }
+  }
+
   /**
    * An {@link HttpClient} that completes {@link HttpResponseHandler#handleResponse} normally, so the caller is handed
    * a stream, and then reports a transport failure through {@link HttpResponseHandler#exceptionCaught} the way
@@ -1055,7 +1279,7 @@ public class DirectDruidClientTest
 
   private static QueryPlus getQueryPlus()
   {
-    return getQueryPlus(Map.of(DirectDruidClient.QUERY_FAIL_TIME, Long.MAX_VALUE));
+    return getQueryPlus(QueryContext.ofMap(QueryContextParameters.QUERY_FAIL_TIME, Long.MAX_VALUE));
   }
 
   private static QueryPlus getQueryPlus(Map<String, Object> context)

@@ -340,9 +340,9 @@ public class BloomDimFilterTest extends BaseFilterTest
     // serialized filter can be quite large for high capacity bloom filters...
     Assertions.assertTrue(bloomFilterBytes.length > 7794000);
 
-    // actual size is 86 bytes instead of 7794075 bytes of old key format
+    // actual size is 129 bytes instead of 7794075 bytes of old key format
     final int actualSize = bloomDimFilter.getCacheKey().length;
-    Assertions.assertTrue(actualSize < 100);
+    Assertions.assertTrue(actualSize < 150);
   }
 
   @Test

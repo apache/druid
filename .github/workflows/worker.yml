@@ -27,7 +27,7 @@ on:
         type: string
         description: "Script to execute"
       key:
-        required: false
+        required: true
         type: string
         description: "Identifier for job"
       artifact_prefix:
@@ -38,6 +38,20 @@ on:
         required: false
         type: string
         description: "Artifacts to download. For example: 'unit-test-reports-*'"
+      build_output:
+        required: false
+        type: string
+        description: "'upload' or 'download' the compiled module output"
+      save_cache:
+        required: false
+        type: boolean
+        default: false
+        description: "Save the .m2 cache on a miss; other jobs only restore"
+      timeout_minutes:
+        required: false
+        type: number
+        default: 60
+        description: "Timeout in minutes for the script step"
       execute:
         required: false
         type: boolean
@@ -46,6 +60,7 @@ on:
 
 env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
+  M2_REPOSITORY: /home/runner/.m2/repository
   INPUTS_JDK: ${{ inputs.jdk }}
   INPUTS_KEY: ${{ inputs.key }}
   GITHUB_RUN_ID: ${{ github.run_id }}
@@ -55,84 +70,103 @@ env:
   GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
 
+permissions:
+  contents: read
+
 jobs:
   execute:
     name: "${{ inputs.key }}"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: ${{ inputs.execute }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - name: 📥 checkout
+        uses: actions/checkout@v7
         with:
           fetch-depth: 500
 
-      - uses: actions/setup-java@v5
+      - name: ☕ JDK ${{ inputs.jdk }} + .m2 cache
+        id: java
+        uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: ${{ inputs.jdk }}
           cache: 'maven'
+          cache-path: ${{ env.M2_REPOSITORY }}
+          cache-read-only: ${{ !inputs.save_cache }}
+          mvn-mirrors: 'central:https://repo.maven.apache.org/maven2:maven-central'
 
-      - name: Download required artifacts
+      - name: ♻️ .m2 restore nearest
+        id: m2
+        if: ${{ steps.java.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.M2_REPOSITORY }}
+          # no cache has this key: setup-java already missed its own key, so only restore-keys can match
+          key: m2-nearest-restore-only
+          restore-keys: setup-java-${{ runner.os }}-
+
+      - name: 📸 .m2 snapshot
+        run: |
+          ./.github/scripts/dir_manifest "$M2_REPOSITORY" target/ci-debug/m2-before.txt
+          touch "$RUNNER_TEMP/m2-marker"
+
+      - name: 📦 fetch artifacts
         if: ${{ inputs.artifacts_to_download != '' }}
         uses: actions/download-artifact@v8
         with:
           pattern: ${{ inputs.artifacts_to_download }}
           merge-multiple: true
 
-      - name: Prepare GITHUB_ENV
+      - name: 🏗️ build output ← compile
+        if: ${{ inputs.build_output == 'download' }}
+        uses: ./.github/actions/build-output/download
+
+      - name: ⚙️ env + JVM diagnostics
         run: |
           set -x
           ./.github/scripts/setup_test_profiling_env.sh ${{ inputs.jdk }} run_id=$GITHUB_RUN_ID run_number=$GITHUB_RUN_NUMBER run_attempt=$GITHUB_RUN_ATTEMPT key=${{ inputs.key }} event_ref=$GITHUB_EVENT_REF run_url=$GITHUB_RUN_URL >> $GITHUB_ENV
           echo "HASH=$(echo -n "${{ inputs.key }}" | sha256sum | cut -c-8)" >> $GITHUB_ENV
           ./.github/scripts/collect_jvm_diagnostics &
 
-      - name: Pre-pull Testcontainers images for unit tests
-        if: ${{ contains(inputs.script, 'run_unit-tests') }}
-        run: |
-          set -eu
-          images=(
-            apache/kafka:4.2.0
-            postgres:16-alpine
-            rustfs/rustfs:1.0.0
-            hashicorp/consul:1.18
-            tabulario/iceberg-rest:1.6.0
-            localstack/localstack:4.13.1
-            mcr.microsoft.com/azure-storage/azurite:3.35.0
-            osixia/openldap:1.5.0
-            rancher/k3s:v1.35.0-k3s1
-          )
-          for image in "${images[@]}"; do
-            for attempt in 1 2 3; do
-              if docker pull --quiet "$image"; then
-                break
-              fi
-              echo "::warning ::docker pull $image failed (attempt $attempt); retrying in 10s"
-              sleep 10
-            done
-          done
-        timeout-minutes: 10
-
-      - name: 'Execute: ${{ inputs.script }}'
+      - name: '⚡ ${{ inputs.script }}'
         run: ${{ inputs.script }}
-        timeout-minutes: 60
+        timeout-minutes: ${{ inputs.timeout_minutes }}
 
-      - name: Publish Test Report
+      - name: 🏗️ build output → children
+        if: ${{ inputs.build_output == 'upload' }}
+        uses: ./.github/actions/build-output/upload
+
+      - name: 🧾 test report
         if: ${{ hashFiles('**/TEST-*.xml') != '' }}
         uses: mikepenz/action-junit-report@v6
         env:
           NODE_OPTIONS: "--max_old_space_size=4096"
         with:
-          check_name: "Test Report - ${{ inputs.key }}"
-          report_paths: '**/TEST-*.xml'
-          detailed_summary: true
-          flaky_summary: true
           annotate_only: true
-          fail_on_failure: true
+          check_name: "Test Report - ${{ inputs.key }}"
           check_retries: true
-          truncate_stack_traces: false
+          fail_on_failure: true
           job_summary: false
+          report_paths: '**/TEST-*.xml'
+          truncate_stack_traces: false
 
-      - name: Upload artifact
+      - name: 📊 .m2 diff ← build
+        if: ${{ always() }}
+        run: ./.github/scripts/dir_manifest -a "$RUNNER_TEMP/m2-marker" "$M2_REPOSITORY" target/ci-debug/m2-build.txt target/ci-debug/m2-before.txt
+
+      - name: 🗑️ .m2 purge org/apache/druid
+        if: ${{ always() }}
+        run: rm -rf "$M2_REPOSITORY/org/apache/druid"
+
+      - name: 💤 .m2 prune dormant
+        if: ${{ inputs.save_cache }}
+        run: ./.github/scripts/prune_manifest "$M2_REPOSITORY" target/ci-debug/m2-build-dormant.txt
+
+      - name: 📊 .m2 diff ← cache
+        if: ${{ always() }}
+        run: ./.github/scripts/dir_manifest "$M2_REPOSITORY" target/ci-debug/m2-after.txt target/ci-debug/m2-before.txt
+
+      - name: 📤 upload artifact
         uses: actions/upload-artifact@v7
         if: ${{ failure() || inputs.artifact_prefix != '' }}
         with:
@@ -145,5 +179,7 @@ jobs:
             **/TEST-*.xml
             **/target/jacoco*.exec
             **/target/ci-debug/**
+            embedded-tests/target/failsafe-reports/**
+            web-console/test-results/**
             distribution/target/apache-druid-*/log/**
             stability-results/**

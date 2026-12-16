@@ -184,6 +184,12 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
   }
 
   @Override
+  public long retrieveUnusedSegmentCount(String dataSource)
+  {
+    return inReadOnlyTransaction(sql -> sql.retrieveUnusedSegmentCount(dataSource));
+  }
+
+  @Override
   public Set<DataSegment> retrieveUsedSegmentsForIntervals(
       final String dataSource,
       final List<Interval> intervals,
@@ -393,7 +399,7 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
   @Override
   public List<Interval> getUnusedSegmentIntervals(
       String dataSource,
-      @Nullable DateTime minStartTime,
+      @Nullable DateTime minEndTime,
       DateTime maxEndTime,
       int limit,
       DateTime maxUsedStatusLastUpdatedTime
@@ -402,7 +408,7 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
     return inReadOnlyTransaction(
         sql -> sql.retrieveUnusedSegmentIntervals(
             dataSource,
-            minStartTime,
+            minEndTime,
             maxEndTime,
             limit,
             maxUsedStatusLastUpdatedTime
@@ -2401,7 +2407,7 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
       // Offsets stored in startMetadata is greater than the last committed metadata.
       // This can happen because the previous task is still publishing its segments and can resolve once
       // the previous task finishes publishing.
-      return SegmentPublishResult.retryableFailure(
+      return SegmentPublishResult.retryableOffsetMismatchFailure(
           "The new start metadata state[%s] is ahead of the last committed"
           + " end state[%s]. Try resetting the supervisor.",
           startMetadata, oldCommitMetadataFromDb

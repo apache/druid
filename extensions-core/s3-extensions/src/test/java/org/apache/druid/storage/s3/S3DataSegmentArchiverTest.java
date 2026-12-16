@@ -31,6 +31,7 @@ import com.google.common.collect.ImmutableMap;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -78,17 +79,15 @@ public class S3DataSegmentArchiverTest
           EasyMock.createStrictMock(S3Client.class),
           null,
           new NoopServerSideEncryption(),
-          new S3TransferConfig()
+          new S3TransferConfig(),
+          ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
       )
   );
   private static final S3DataSegmentPuller PULLER = new S3DataSegmentPuller(S3_SERVICE.get());
   private static final DataSegment SOURCE_SEGMENT = DataSegment
-      .builder()
+      .builder(SegmentId.of("dataSource", Intervals.of("2015/2016"), "version", 0))
       .binaryVersion(1)
-      .dataSource("dataSource")
       .dimensions(ImmutableList.of())
-      .interval(Intervals.of("2015/2016"))
-      .version("version")
       .loadSpec(ImmutableMap.of(
           "type",
           S3StorageDruidModule.SCHEME_S3_ZIP,

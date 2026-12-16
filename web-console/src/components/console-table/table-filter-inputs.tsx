@@ -134,6 +134,8 @@ export function suggestibleFilterInput(suggestions: string[]) {
         placement="bottom-start"
         animation="minimal"
         arrow={false}
+        autoFocus={false}
+        enforceFocus={false}
         content={
           <Menu>
             {filterMap(suggestions, (suggestion, i) => {
@@ -153,8 +155,8 @@ export function suggestibleFilterInput(suggestions: string[]) {
                       TableFilter.combineModeAndNeedle(
                         '=',
                         valuesFilteredOn
-                          ? toggle(valuesFilteredOn, suggestion).join('|')
-                          : suggestion,
+                          ? TableFilter.joinNeedle(toggle(valuesFilteredOn, suggestion))
+                          : TableFilter.joinNeedle([suggestion]),
                         true,
                       ),
                     )

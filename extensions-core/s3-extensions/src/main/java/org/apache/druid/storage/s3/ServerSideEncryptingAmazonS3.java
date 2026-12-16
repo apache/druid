@@ -87,7 +87,11 @@ import java.io.File;
 import java.io.InputStream;
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -102,6 +106,36 @@ public class ServerSideEncryptingAmazonS3
 {
   private static final Logger log = new Logger(ServerSideEncryptingAmazonS3.class);
 
+  /**
+   * Where the S3 client was created. {@link #toString()} gives the value of the {@code origin} metric dimension.
+   */
+  public enum S3ClientOrigin
+  {
+    DEFAULT("default"),
+    INPUT_SOURCE("inputSource"),
+    EXPORT("export");
+
+    private final String value;
+
+    S3ClientOrigin(String value)
+    {
+      this.value = value;
+    }
+
+    @Override
+    public String toString()
+    {
+      return value;
+    }
+  }
+
+  /**
+   * The counts of the created and the closed S3 clients since the start of the process. The key is the origin and the
+   * client type. {@link S3ClientMonitor} emits these counts.
+   */
+  static final ConcurrentHashMap<List<String>, AtomicLong> CREATED_CLIENTS = new ConcurrentHashMap<>();
+  static final ConcurrentHashMap<List<String>, AtomicLong> CLOSED_CLIENTS = new ConcurrentHashMap<>();
+
   public static Builder builder()
   {
     return new Builder();
@@ -113,17 +147,22 @@ public class ServerSideEncryptingAmazonS3
   private final S3TransferManager transferManager;
   @Nullable
   private final S3AsyncClient s3AsyncClient;
+  private final S3ClientOrigin origin;
+  private final AtomicBoolean closed = new AtomicBoolean();
 
   public ServerSideEncryptingAmazonS3(
       S3Client s3Client,
       @Nullable S3AsyncClient s3AsyncClient,
       ServerSideEncryption serverSideEncryption,
-      S3TransferConfig transferConfig
+      S3TransferConfig transferConfig,
+      S3ClientOrigin origin
   )
   {
     this.s3Client = s3Client;
     this.s3AsyncClient = s3AsyncClient;
     this.serverSideEncryption = serverSideEncryption;
+    this.origin = origin;
+    countClients(CREATED_CLIENTS);
 
     if (transferConfig != null && transferConfig.isUseTransferManager() && s3AsyncClient != null) {
       log.info("Initializing S3TransferManager with async client for multipart uploads");
@@ -135,6 +174,32 @@ public class ServerSideEncryptingAmazonS3
         log.warn("TransferManager requested but no async client provided, falling back to sync uploads");
       }
       this.transferManager = null;
+    }
+  }
+
+  /**
+   * Closes the transfer manager and the S3 clients. A second call does nothing.
+   */
+  public void close()
+  {
+    if (!closed.compareAndSet(false, true)) {
+      return;
+    }
+    if (transferManager != null) {
+      transferManager.close();
+    }
+    if (s3AsyncClient != null) {
+      s3AsyncClient.close();
+    }
+    s3Client.close();
+    countClients(CLOSED_CLIENTS);
+  }
+
+  private void countClients(ConcurrentHashMap<List<String>, AtomicLong> counts)
+  {
+    counts.computeIfAbsent(List.of(origin.toString(), "sync"), k -> new AtomicLong()).incrementAndGet();
+    if (s3AsyncClient != null) {
+      counts.computeIfAbsent(List.of(origin.toString(), "async"), k -> new AtomicLong()).incrementAndGet();
     }
   }
 
@@ -322,7 +387,9 @@ public class ServerSideEncryptingAmazonS3
       @Nullable AWSEndpointConfig awsEndpointConfig,
       @Nullable AWSClientConfig awsClientConfig,
       @Nullable S3InputSourceConfig s3InputSourceConfig,
-      @Nullable S3ExportStorageProvider s3ExportStorageProvider
+      @Nullable S3ExportStorageProvider s3ExportStorageProvider,
+      @Nullable S3IntermediateRoleConfig intermediateRoleConfig,
+      @Nullable AWSEndpointConfig intermediateRoleEndpointConfig
   )
   {
     if (s3InputSourceConfig != null && s3ExportStorageProvider != null) {
@@ -330,15 +397,19 @@ public class ServerSideEncryptingAmazonS3
     }
     final String assumeRoleArn;
     final String assumeRoleExternalId;
+    final S3ClientOrigin origin;
     if (s3InputSourceConfig != null) {
       assumeRoleArn = s3InputSourceConfig.getAssumeRoleArn();
       assumeRoleExternalId = s3InputSourceConfig.getAssumeRoleExternalId();
+      origin = S3ClientOrigin.INPUT_SOURCE;
     } else if (s3ExportStorageProvider != null) {
       assumeRoleArn = s3ExportStorageProvider.getAssumeRoleArn();
       assumeRoleExternalId = s3ExportStorageProvider.getAssumeRoleExternalId();
+      origin = S3ClientOrigin.EXPORT;
     } else {
       assumeRoleArn = null;
       assumeRoleExternalId = null;
+      origin = S3ClientOrigin.DEFAULT;
     }
 
     // Build a custom S3Client with the provided configuration
@@ -391,6 +462,7 @@ public class ServerSideEncryptingAmazonS3
                                 .build());
       S3Utils.configureLegacyMd5(awsClientConfig, clientBuilder, asyncClientBuilder);
     }
+    S3Utils.configureAccessPointArnRegion(clientBuilder, asyncClientBuilder);
 
     // Configure HTTP client with proxy if needed
     if (awsProxyConfig != null) {
@@ -411,6 +483,15 @@ public class ServerSideEncryptingAmazonS3
 
     // Apply assume role if configured
     if (!Strings.isNullOrEmpty(assumeRoleArn)) {
+      if (s3InputSourceConfig == null || !s3InputSourceConfig.isCredentialsConfigured()) {
+        credentialsProvider = maybeAssumeIntermediateRole(
+            credentialsProvider,
+            intermediateRoleConfig,
+            intermediateRoleEndpointConfig,
+            awsClientConfig
+        );
+      }
+
       credentialsProvider = createAssumeRoleCredentialsProvider(
           assumeRoleArn,
           assumeRoleExternalId,
@@ -427,7 +508,10 @@ public class ServerSideEncryptingAmazonS3
     return ServerSideEncryptingAmazonS3.builder()
                                        .setS3ClientSupplier(clientBuilder::build)
                                        .setS3AsyncClientSupplier(asyncClientBuilder::build)
-                                       .setS3StorageConfig(s3StorageConfig);
+                                       .setS3StorageConfig(s3StorageConfig)
+                                       .setIntermediateRoleConfig(intermediateRoleConfig)
+                                       .setIntermediateRoleEndpointConfig(intermediateRoleEndpointConfig)
+                                       .setOrigin(origin);
   }
 
   /**
@@ -459,6 +543,31 @@ public class ServerSideEncryptingAmazonS3
           )
       );
     }
+  }
+
+  /**
+   * Assumes an intermediate role if one is configured.
+   */
+  private static AwsCredentialsProvider maybeAssumeIntermediateRole(
+      AwsCredentialsProvider baseCredentialsProvider,
+      @Nullable S3IntermediateRoleConfig intermediateRoleConfig,
+      @Nullable AWSEndpointConfig intermediateRoleEndpointConfig,
+      @Nullable AWSClientConfig awsClientConfig
+  )
+  {
+    final String intermediateAssumeRoleArn =
+        intermediateRoleConfig == null ? null : intermediateRoleConfig.getIntermediateAssumeRoleArn();
+    if (Strings.isNullOrEmpty(intermediateAssumeRoleArn)) {
+      return baseCredentialsProvider;
+    }
+
+    return createAssumeRoleCredentialsProvider(
+        intermediateAssumeRoleArn,
+        null,
+        intermediateRoleEndpointConfig,
+        baseCredentialsProvider,
+        awsClientConfig
+    );
   }
 
   public static AwsCredentialsProvider createAssumeRoleCredentialsProvider(
@@ -500,6 +609,11 @@ public class ServerSideEncryptingAmazonS3
     @Nullable
     private Supplier<S3AsyncClient> s3AsyncClientSupplier;
     private S3StorageConfig s3StorageConfig = new S3StorageConfig(new NoopServerSideEncryption(), null);
+    @Nullable
+    private S3IntermediateRoleConfig intermediateRoleConfig;
+    @Nullable
+    private AWSEndpointConfig intermediateRoleEndpointConfig;
+    private S3ClientOrigin origin = S3ClientOrigin.DEFAULT;
 
     public Builder setS3ClientSupplier(Supplier<S3Client> s3ClientSupplier)
     {
@@ -522,6 +636,36 @@ public class ServerSideEncryptingAmazonS3
     public S3StorageConfig getS3StorageConfig()
     {
       return this.s3StorageConfig;
+    }
+
+    public Builder setIntermediateRoleConfig(@Nullable S3IntermediateRoleConfig intermediateRoleConfig)
+    {
+      this.intermediateRoleConfig = intermediateRoleConfig;
+      return this;
+    }
+
+    @Nullable
+    public S3IntermediateRoleConfig getIntermediateRoleConfig()
+    {
+      return this.intermediateRoleConfig;
+    }
+
+    public Builder setIntermediateRoleEndpointConfig(@Nullable AWSEndpointConfig intermediateRoleEndpointConfig)
+    {
+      this.intermediateRoleEndpointConfig = intermediateRoleEndpointConfig;
+      return this;
+    }
+
+    @Nullable
+    public AWSEndpointConfig getIntermediateRoleEndpointConfig()
+    {
+      return this.intermediateRoleEndpointConfig;
+    }
+
+    public Builder setOrigin(S3ClientOrigin origin)
+    {
+      this.origin = origin;
+      return this;
     }
 
     /**
@@ -568,7 +712,8 @@ public class ServerSideEncryptingAmazonS3
           s3Client,
           s3AsyncClient,
           s3StorageConfig.getServerSideEncryption(),
-          s3StorageConfig.getS3TransferConfig()
+          s3StorageConfig.getS3TransferConfig(),
+          origin
       );
     }
   }

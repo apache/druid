@@ -55,6 +55,7 @@ import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.JoinAlgorithm;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.sql.calcite.external.ExternalTableScanRule;
 import org.apache.druid.sql.calcite.rule.AggregateMergeRule;
 import org.apache.druid.sql.calcite.rule.AggregatePullUpLookupRule;
@@ -64,7 +65,6 @@ import org.apache.druid.sql.calcite.rule.DruidAggregateCaseToFilterRule;
 import org.apache.druid.sql.calcite.rule.DruidLogicalValuesRule;
 import org.apache.druid.sql.calcite.rule.DruidRelToDruidRule;
 import org.apache.druid.sql.calcite.rule.DruidRules;
-import org.apache.druid.sql.calcite.rule.DruidStripUnionArmCastRule;
 import org.apache.druid.sql.calcite.rule.DruidTableScanRule;
 import org.apache.druid.sql.calcite.rule.ExtensionCalciteRuleProvider;
 import org.apache.druid.sql.calcite.rule.FilterDecomposeCoalesceRule;
@@ -90,6 +90,18 @@ import java.util.Set;
 
 public class CalciteRulesManager
 {
+  /**
+   * @deprecated Use {@link QueryContextParameters#SQL_PLANNER_BLOAT} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final String BLOAT_PROPERTY = "sqlPlannerBloat";
+
+  /**
+   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_PLANNER_BLOAT} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final int DEFAULT_BLOAT = 1000;
+
   private static final Logger log = new Logger(CalciteRulesManager.class);
 
   public static final int DRUID_CONVENTION_RULES = 0;
@@ -99,9 +111,6 @@ public class CalciteRulesManager
   private static final int HEP_DEFAULT_MATCH_LIMIT = Integer.parseInt(
       System.getProperty(HEP_DEFAULT_MATCH_LIMIT_CONFIG_STRING, "1200")
   );
-  public static final String BLOAT_PROPERTY = "sqlPlannerBloat";
-  public static final int DEFAULT_BLOAT = 1000;
-
   /**
    * Rules from {@link org.apache.calcite.plan.RelOptRules#BASE_RULES}, minus:
    *
@@ -114,16 +123,14 @@ public class CalciteRulesManager
    * and {@link CoreRules#FILTER_INTO_JOIN}, which are part of {@link #FANCY_JOIN_RULES}.
    * 4) {@link CoreRules#PROJECT_FILTER_TRANSPOSE} because PartialDruidQuery would like to have the Project on top of the Filter -
    * this rule could create a lot of non-useful plans.
-   * 5) {@link CoreRules#PROJECT_MERGE} added later with bloat parameter configured from query context as a workaround for Calcite exception
-   * (there are not enough rules to produce a node with desired properties) thrown while running complex sql-queries with
-   * big amount of subqueries.
+   * 5) {@link CoreRules#PROJECT_MERGE} and {@link CoreRules#FILTER_PROJECT_TRANSPOSE} added later with bloat parameter
+   * configured from query context.
    */
   private static final List<RelOptRule> BASE_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_STAR_TABLE,
           CoreRules.AGGREGATE_PROJECT_STAR_TABLE,
           CoreRules.FILTER_SCAN,
-          CoreRules.FILTER_PROJECT_TRANSPOSE,
           CoreRules.JOIN_PUSH_EXPRESSIONS,
           CoreRules.AGGREGATE_EXPAND_WITHIN_DISTINCT,
           CoreRules.FILTER_AGGREGATE_TRANSPOSE,
@@ -289,18 +296,18 @@ public class CalciteRulesManager
     builder.addRuleCollection(baseRuleSet(plannerContext, false));
     builder.addRuleInstance(CoreRules.UNION_MERGE);
     builder.addRuleInstance(FilterCorrelateRule.Config.DEFAULT.toRule());
-    builder.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(filterProjectTransposeRule(plannerContext));
     builder.addRuleInstance(JoinExtractFilterRule.Config.DEFAULT.toRule());
     builder.addRuleInstance(FilterIntoJoinRuleConfig.DEFAULT.withPredicate(DruidJoinRule::isSupportedPredicate).toRule());
-    builder.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(filterProjectTransposeRule(plannerContext));
     builder.addRuleInstance(new LogicalUnnestRule());
     builder.addRuleInstance(new UnnestInputCleanupRule());
-    builder.addRuleInstance(ProjectMergeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(projectMergeRule(plannerContext));
     builder.addRuleInstance(ProjectRemoveRule.Config.DEFAULT.toRule());
 
     final HepProgramBuilder cleanupRules = HepProgram.builder();
-    cleanupRules.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
-    cleanupRules.addRuleInstance(CoreRules.PROJECT_MERGE);
+    cleanupRules.addRuleInstance(filterProjectTransposeRule(plannerContext));
+    cleanupRules.addRuleInstance(projectMergeRule(plannerContext));
     cleanupRules.addRuleInstance(AggregateProjectMergeRule.Config.DEFAULT.toRule());
     return Programs.sequence(
         Programs.of(builder.build(), true, DefaultRelMetadataProvider.INSTANCE),
@@ -355,7 +362,6 @@ public class CalciteRulesManager
 
     // Apply SORT_PROJECT_TRANSPOSE to match the expected order of "sort" and "sortProject" in PartialDruidQuery.
     builder.addRuleInstance(CoreRules.SORT_PROJECT_TRANSPOSE);
-    builder.addRuleInstance(DruidStripUnionArmCastRule.instance());
 
     return Programs.of(builder.build(), true, DefaultRelMetadataProvider.INSTANCE);
   }
@@ -492,15 +498,19 @@ public class CalciteRulesManager
                         .build();
   }
 
-  public List<RelOptRule> configurableRuleSet(PlannerContext plannerContext)
+  private ProjectMergeRule projectMergeRule(PlannerContext plannerContext)
   {
-    return ImmutableList.of(ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule());
+    return ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
+  }
+
+  private FilterProjectTransposeRule filterProjectTransposeRule(PlannerContext plannerContext)
+  {
+    return FilterProjectTransposeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
   }
 
   private int getBloatProperty(PlannerContext plannerContext)
   {
-    final Integer bloat = plannerContext.queryContext().getInt(BLOAT_PROPERTY);
-    return (bloat != null) ? bloat : DEFAULT_BLOAT;
+    return plannerContext.queryContext().getOrDefault(QueryContextParameters.SQL_PLANNER_BLOAT);
   }
 
   public List<RelOptRule> baseRuleSet(final PlannerContext plannerContext, boolean withJoinRules)
@@ -513,7 +523,8 @@ public class CalciteRulesManager
     rules.addAll(ABSTRACT_RULES);
     rules.addAll(ABSTRACT_RELATIONAL_RULES);
     rules.add(new DruidAggregateCaseToFilterRule(plannerContext.queryContext().isExtendedFilteredSumRewrite()));
-    rules.addAll(configurableRuleSet(plannerContext));
+    rules.add(projectMergeRule(plannerContext));
+    rules.add(filterProjectTransposeRule(plannerContext));
 
     if (withJoinRules) {
       rules.addAll(FANCY_JOIN_RULES);

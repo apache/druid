@@ -39,7 +39,7 @@ public class DruidValuesRule extends ConverterRule
       String descriptionPrefix
   )
   {
-    super(clazz, in, out, descriptionPrefix);
+    super(Config.INSTANCE.withConversion(clazz, in, out, descriptionPrefix));
   }
 
   @Override

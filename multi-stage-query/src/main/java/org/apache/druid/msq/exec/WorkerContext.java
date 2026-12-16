@@ -22,18 +22,22 @@ package org.apache.druid.msq.exec;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Injector;
 import org.apache.druid.java.util.common.io.Closer;
-import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.msq.indexing.MSQWorkerTask;
 import org.apache.druid.msq.input.InputSlice;
 import org.apache.druid.msq.input.InputSliceReaderProvider;
 import org.apache.druid.msq.kernel.WorkOrder;
 import org.apache.druid.msq.util.MultiStageQueryContext;
+import org.apache.druid.query.QueryMetrics;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.policy.PolicyEnforcer;
 import org.apache.druid.server.DruidNode;
+import org.joda.time.Interval;
 
 import java.io.Closeable;
 import java.io.File;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Context used by multi-stage query workers.
@@ -61,10 +65,17 @@ public interface WorkerContext extends Closeable
   Injector injector();
 
   /**
-   * Emit the metric in the {@link MSQMetricEventBuilder} using a {@link ServiceEmitter}. Might sets up addtional
-   * context dependant dimensions.
+   * Returns new {@link QueryMetrics} for a worker query metric.
+   *
+   * @param tableNames tables read by the query
+   * @param intervals intervals read by the query
    */
-  void emitMetric(MSQMetricEventBuilder metricBuilder);
+  QueryMetrics<?> makeQueryMetrics(Set<String> tableNames, Collection<Interval> intervals);
+
+  /**
+   * Emits the provided {@link QueryMetrics}.
+   */
+  void emitQueryMetrics(QueryMetrics<?> queryMetrics);
 
   /**
    * Callback from the worker implementation to "register" the worker. Used in
@@ -113,7 +124,7 @@ public interface WorkerContext extends Closeable
    * Effective number of segments to load ahead of when they are needed while processing the given {@code workOrder},
    * used to size the segment prefetch in {@link org.apache.druid.msq.querykit.ReadableInputQueue}.
    *
-   * The default honors {@link MultiStageQueryContext#CTX_SEGMENT_LOAD_AHEAD_COUNT} from the work order's context
+   * The default honors {@link QueryContextParameters#SEGMENT_LOAD_AHEAD_COUNT} from the work order's context
    * (set by the controller from client and broker-default context), and otherwise falls back to
    * {@code 2 * threadCount()}. Implementations may override to layer in worker-local configuration.
    */
@@ -129,7 +140,7 @@ public interface WorkerContext extends Closeable
   DruidNode selfNode();
 
   /**
-   * Whether to include all counters in reports. See {@link MultiStageQueryContext#CTX_INCLUDE_ALL_COUNTERS} for detail.
+   * Whether to include all counters in reports. See {@link QueryContextParameters#INCLUDE_ALL_COUNTERS} for detail.
    */
   boolean includeAllCounters();
 

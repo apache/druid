@@ -20,6 +20,7 @@
 package org.apache.druid.math.expr.vector;
 
 import org.apache.druid.math.expr.Expr;
+import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.math.expr.vector.functional.DoubleBivariateDoubleLongFunction;
 import org.apache.druid.math.expr.vector.functional.DoubleBivariateDoublesFunction;
@@ -78,12 +79,28 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
   @Override
   public final ExprVectorProcessor<long[]> longsProcessor(Expr.VectorInputBindingInspector inspector, Expr left, Expr right)
   {
-    if (simdOp != null && simdOp.supportsLongLong() && ExpressionProcessing.useVectorApi()) {
+    if (simdOp != null && simdOp.supportsLongLong() && simdOp.isSimdEnabled()) {
       return SimdProcessors.makeLongLong(
           left.asVectorProcessor(inspector),
           right.asVectorProcessor(inspector),
           simdOp,
           longsFunction
+      );
+    }
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, left)) {
+      return new LongBivariateLongsConstantProcessor(
+          right.asVectorProcessor(inspector),
+          literalAsLong(inspector, left),
+          true,
+          simdOp
+      );
+    }
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, right)) {
+      return new LongBivariateLongsConstantProcessor(
+          left.asVectorProcessor(inspector),
+          literalAsLong(inspector, right),
+          false,
+          simdOp
       );
     }
     return new LongBivariateLongsFunctionVectorProcessor(
@@ -100,7 +117,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
       Expr right
   )
   {
-    if (simdOp != null && ExpressionProcessing.useVectorApi()) {
+    if (simdOp != null && simdOp.isSimdEnabled()) {
       return SimdProcessors.makeLongDouble(
           left.asVectorProcessor(inspector),
           right.asVectorProcessor(inspector),
@@ -122,7 +139,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
       Expr right
   )
   {
-    if (simdOp != null && ExpressionProcessing.useVectorApi()) {
+    if (simdOp != null && simdOp.isSimdEnabled()) {
       return SimdProcessors.makeDoubleLong(
           left.asVectorProcessor(inspector),
           right.asVectorProcessor(inspector),
@@ -144,7 +161,7 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
       Expr right
   )
   {
-    if (simdOp != null && ExpressionProcessing.useVectorApi()) {
+    if (simdOp != null && simdOp.isSimdEnabled()) {
       return SimdProcessors.makeDoubleDouble(
           left.asVectorProcessor(inspector),
           right.asVectorProcessor(inspector),
@@ -152,10 +169,68 @@ public class SimpleVectorMathBivariateProcessorFactory extends VectorMathBivaria
           doublesFunction
       );
     }
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, left)) {
+      return new DoubleBivariateDoublesConstantProcessor(
+          right.asVectorProcessor(inspector),
+          literalAsDouble(inspector, left),
+          true,
+          simdOp
+      );
+    }
+    if (supportsConstantArithmetic() && isNonNullNumericLiteral(inspector, right)) {
+      return new DoubleBivariateDoublesConstantProcessor(
+          left.asVectorProcessor(inspector),
+          literalAsDouble(inspector, right),
+          false,
+          simdOp
+      );
+    }
     return new DoubleBivariateDoublesFunctionVectorProcessor(
         left.asVectorProcessor(inspector),
         right.asVectorProcessor(inspector),
         doublesFunction
     );
+  }
+
+  /**
+   * Whether {@link #simdOp} is one of the operations implemented by {@link LongBivariateLongsConstantProcessor}
+   * and {@link DoubleBivariateDoublesConstantProcessor}.
+   */
+  private boolean supportsConstantArithmetic()
+  {
+    if (simdOp == null) {
+      return false;
+    }
+    switch (simdOp) {
+      case ADD:
+      case SUB:
+      case MUL:
+      case DIV:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private static boolean isNonNullNumericLiteral(Expr.VectorInputBindingInspector inspector, Expr expr)
+  {
+    return expr.isLiteral()
+           && expr.getLiteralValue() != null
+           && !literalEval(inspector, expr).isNumericNull();
+  }
+
+  private static long literalAsLong(Expr.VectorInputBindingInspector inspector, Expr expr)
+  {
+    return literalEval(inspector, expr).asLong();
+  }
+
+  private static double literalAsDouble(Expr.VectorInputBindingInspector inspector, Expr expr)
+  {
+    return literalEval(inspector, expr).asDouble();
+  }
+
+  private static ExprEval<?> literalEval(Expr.VectorInputBindingInspector inspector, Expr expr)
+  {
+    return ExprEval.ofType(expr.getOutputType(inspector), expr.getLiteralValue());
   }
 }

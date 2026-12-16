@@ -23,6 +23,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Supplier;
@@ -59,10 +60,14 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.guava.BaseSequence;
+import org.apache.druid.java.util.common.guava.Sequence;
+import org.apache.druid.java.util.common.guava.SequenceWrapper;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.emitter.EmittingLogger;
+import org.apache.druid.query.Order;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.explain.ExplainAttributes;
 import org.apache.druid.server.QueryResponse;
 import org.apache.druid.server.security.Action;
@@ -72,11 +77,15 @@ import org.apache.druid.sql.calcite.planner.querygen.DruidQueryGenerator;
 import org.apache.druid.sql.calcite.rel.DruidConvention;
 import org.apache.druid.sql.calcite.rel.DruidQuery;
 import org.apache.druid.sql.calcite.rel.DruidRel;
+import org.apache.druid.sql.calcite.rel.DruidRels;
+import org.apache.druid.sql.calcite.rel.DruidUnionDataSourceRel;
 import org.apache.druid.sql.calcite.rel.DruidUnionRel;
+import org.apache.druid.sql.calcite.rel.PartialDruidQuery;
 import org.apache.druid.sql.calcite.rel.logical.DruidLogicalConvention;
 import org.apache.druid.sql.calcite.rel.logical.DruidLogicalNode;
 import org.apache.druid.sql.calcite.run.EngineFeature;
 import org.apache.druid.sql.calcite.run.QueryMaker;
+import org.apache.druid.sql.calcite.schema.SystemSchema;
 import org.apache.druid.sql.calcite.table.DruidTable;
 import org.apache.druid.sql.hook.DruidHook;
 import org.apache.druid.utils.Throwables;
@@ -184,7 +193,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
   public PlannerResult plan()
   {
     prepare();
-    final Set<RelOptTable> bindableTables = getBindableTables(rootQueryRel.rel);
+    final Set<RelOptTable> bindableTables = getBindableTables(rootQueryRel.rel, handlerContext.plannerContext());
 
     // the planner's type factory is not available until after parsing
     rexBuilder = new RexBuilder(handlerContext.planner().getTypeFactory());
@@ -259,7 +268,10 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     );
   }
 
-  private static Set<RelOptTable> getBindableTables(final RelNode relNode)
+  private static Set<RelOptTable> getBindableTables(
+      final RelNode relNode,
+      final PlannerContext plannerContext
+  )
   {
     class HasBindableVisitor extends RelVisitor
     {
@@ -270,8 +282,10 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
       {
         if (node instanceof TableScan) {
           RelOptTable table = node.getTable();
+          // This is the routing point that decides whether a system table uses Bindable or native planning.
           if ((table.unwrap(ScannableTable.class) != null || table.unwrap(ProjectableFilterableTable.class) != null)
-              && table.unwrap(DruidTable.class) == null) {
+              && table.unwrap(DruidTable.class) == null
+              && !SystemSchema.canUseSystemTableDataSource(table, plannerContext)) {
             found.add(table);
             return;
           }
@@ -333,43 +347,46 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
           planner.getTypeFactory(),
           plannerContext.getParameters()
       );
-      final Supplier<QueryResponse<Object[]>> resultsSupplier = () -> {
-        final Enumerable<?> enumerable = theRel.bind(dataContext);
-        final Enumerator<?> enumerator = enumerable.enumerator();
-        return QueryResponse.withEmptyContext(
-            Sequences.withBaggage(new BaseSequence<>(
-                new BaseSequence.IteratorMaker<Object[], QueryHandler.EnumeratorIterator<Object[]>>()
-                {
-                  @Override
-                  public QueryHandler.EnumeratorIterator<Object[]> make()
-                  {
-                    return new QueryHandler.EnumeratorIterator<>(new Iterator<>()
-                    {
-                      @Override
-                      public boolean hasNext()
-                      {
-                        return enumerator.moveNext();
-                      }
-
-                      @Override
-                      public Object[] next()
-                      {
-                        return (Object[]) enumerator.current();
-                      }
-                    });
-                  }
-
-                  @Override
-                  public void cleanup(QueryHandler.EnumeratorIterator<Object[]> iterFromMake)
-                  {
-
-                  }
-                }
-            ), enumerator::close)
-        );
-      };
+      final Supplier<QueryResponse<Object[]>> resultsSupplier =
+          () -> QueryResponse.withEmptyContext(enumerate(theRel.bind(dataContext)));
       return new PlannerResult(resultsSupplier, rootQueryRel.validatedRowType);
     }
+  }
+
+  /**
+   * Rows of a bound {@link BindableRel}; closing the sequence releases everything the binding holds.
+   */
+  @VisibleForTesting
+  static Sequence<Object[]> enumerate(final Enumerable<?> enumerable)
+  {
+    final Sequence<Object[]> rows = new BaseSequence<>(
+        new BaseSequence.IteratorMaker<Object[], EnumeratorIterator>()
+        {
+          @Override
+          public EnumeratorIterator make()
+          {
+            return new EnumeratorIterator(enumerable.enumerator());
+          }
+
+          @Override
+          public void cleanup(EnumeratorIterator iterFromMake)
+          {
+            iterFromMake.enumerator.close();
+          }
+        }
+    );
+
+    if (!(enumerable instanceof AutoCloseable closeable)) {
+      return rows;
+    }
+    return Sequences.wrap(rows, new SequenceWrapper()
+    {
+      @Override
+      public void after(boolean isDone, Throwable thrown) throws Exception
+      {
+        closeable.close();
+      }
+    });
   }
 
   /**
@@ -480,7 +497,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
    *    DruidRel (A)
    *    DruidRel (B)
    *  DruidRel(C)
-   * </code</pre>will return {@code [DruidRel(A), DruidRel(B), DruidRel(C)]}.
+   * </code></pre>will return {@code [DruidRel(A), DruidRel(B), DruidRel(C)]}.
    *
    * @param outermostDruidRel The outermost rel which is to be flattened
    * @return a list of DruidRel's which do not have a DruidUnionRel nested in between them
@@ -520,9 +537,10 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
    */
   protected PlannerResult planWithDruidConvention() throws ValidationException
   {
-    final RelRoot possiblyLimitedRoot = possiblyWrapRootWithOuterLimitFromContext(rootQueryRel);
-    handlerContext.hook().captureQueryRel(possiblyLimitedRoot);
-    final QueryMaker queryMaker = buildQueryMaker(possiblyLimitedRoot);
+    final RelRoot modifiedRootQueryRel =
+        ScanTimeOrderRewriter.rewrite(possiblyWrapRootWithOuterLimitFromContext(rootQueryRel), scanTimeOrder());
+    handlerContext.hook().captureQueryRel(modifiedRootQueryRel);
+    final QueryMaker queryMaker = buildQueryMaker(modifiedRootQueryRel);
     PlannerContext plannerContext = handlerContext.plannerContext();
     plannerContext.setQueryMaker(queryMaker);
 
@@ -535,24 +553,20 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     // This check also catches the case where we did not do a parameter check earlier
     // because no values were provided. (Values are not required in the PREPARE case
     // but now that we're planning, we require them.)
-    RelNode parameterized = possiblyLimitedRoot.rel.accept(
+    RelNode parameterized = modifiedRootQueryRel.rel.accept(
         new RelParameterizerShuttle(plannerContext)
     );
     QueryValidations.validateLogicalQueryForDruid(handlerContext.plannerContext(), parameterized);
     CalcitePlanner planner = handlerContext.planner();
     final RelDataType rowType = prepareResult.getReturnedRowType();
 
-    if (plannerContext.getPlannerConfig()
-                      .getNativeQuerySqlPlanningMode()
-                      .equals(QueryContexts.NATIVE_QUERY_SQL_PLANNING_MODE_DECOUPLED)
-    ) {
-      RelNode newRoot = parameterized;
-      newRoot = planner.transform(
+    if (plannerContext.getPlannerConfig().getNativeQuerySqlPlanningMode() == QueryContexts.PlannerStrategy.DECOUPLED) {
+      final RelNode newRoot = planner.transform(
           CalciteRulesManager.DRUID_DAG_CONVENTION_RULES,
           planner.getEmptyTraitSet()
-                 .plus(rootQueryRel.collation)
+                 .plus(modifiedRootQueryRel.collation)
                  .plus(DruidLogicalConvention.instance()),
-          newRoot
+          parameterized
       );
 
       plannerContext.dispatchHook(DruidHook.DRUID_PLAN, newRoot);
@@ -579,17 +593,19 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
 
       if (explain != null) {
         plannerContext.dispatchHook(DruidHook.NATIVE_PLAN, finalBaseQuery.getQuery());
-        return planExplanation(possiblyLimitedRoot, newRoot, true);
+        return planExplanation(modifiedRootQueryRel, newRoot, true);
       }
 
       return new PlannerResult(resultsSupplier, rowType);
     } else {
-      final DruidRel<?> druidRel = (DruidRel<?>) planner.transform(
-          CalciteRulesManager.DRUID_CONVENTION_RULES,
-          planner.getEmptyTraitSet()
-                 .replace(DruidConvention.instance())
-                 .plus(rootQueryRel.collation),
-          parameterized
+      final DruidRel<?> druidRel = maybeAsTopLevelUnion(
+          (DruidRel<?>) planner.transform(
+              CalciteRulesManager.DRUID_CONVENTION_RULES,
+              planner.getEmptyTraitSet()
+                     .replace(DruidConvention.instance())
+                     .plus(modifiedRootQueryRel.collation),
+              parameterized
+          )
       );
 
       handlerContext.hook().captureDruidRel(druidRel);
@@ -597,7 +613,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
       plannerContext.dispatchHook(DruidHook.DRUID_PLAN, druidRel);
 
       if (explain != null) {
-        return planExplanation(possiblyLimitedRoot, druidRel, true);
+        return planExplanation(modifiedRootQueryRel, druidRel, true);
       } else {
         // sanity check
         final Set<ResourceAction> readResourceActions =
@@ -605,12 +621,21 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
                           .stream()
                           .filter(action -> action.getAction() == Action.READ)
                           .collect(Collectors.toSet());
+        final Set<String> authorizationTrackedDataSourceNames = new HashSet<>(druidRel.getDataSourceNames());
+        if (plannerContext.useDruidEngineForSystemTables()
+            && !plannerContext.getPlannerConfig().isAuthorizeSystemTablesDirectly()
+            && !plannerContext.getPlannerToolbox().getAuthConfig().isAuthorizeSystemTablesDirectly()) {
+          // Native system tables preserve the traditional row-level authorization model. They therefore have no
+          // SQL resource action unless direct system-table authorization is enabled, and must not make this
+          // datasource-resource sanity check fail.
+          authorizationTrackedDataSourceNames.removeAll(getSystemTableDataSourceNames(rootQueryRel.rel));
+        }
         Preconditions.checkState(
-            readResourceActions.isEmpty() == druidRel.getDataSourceNames().isEmpty()
+            readResourceActions.isEmpty() == authorizationTrackedDataSourceNames.isEmpty()
             // The resources found in the plannerContext can be less than the datasources in
             // the query plan, because the query planner can eliminate empty tables by replacing
             // them with InlineDataSource of empty rows.
-            || readResourceActions.size() >= druidRel.getDataSourceNames().size(),
+            || readResourceActions.size() >= authorizationTrackedDataSourceNames.size(),
             "Authorization sanity check failed"
         );
 
@@ -620,11 +645,35 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
   }
 
   /**
+   * Returns the datasource names of the system-table datasources scanned by the logical plan. Reading them from the
+   * logical plan avoids generating the native query just for the authorization sanity check.
+   */
+  private static Set<String> getSystemTableDataSourceNames(final RelNode relNode)
+  {
+    final Set<String> names = new HashSet<>();
+    new RelVisitor()
+    {
+      @Override
+      public void visit(RelNode node, int ordinal, RelNode parent)
+      {
+        if (node instanceof TableScan) {
+          final DruidTable dataSourceTable = SystemSchema.getSystemTableDataSourceTable(node.getTable());
+          if (dataSourceTable != null) {
+            names.addAll(dataSourceTable.getDataSource().getTableNames());
+          }
+        }
+        super.visit(node, ordinal, parent);
+      }
+    }.go(relNode);
+    return names;
+  }
+
+  /**
    * This method wraps the root with a {@link LogicalSort} that applies a limit (no ordering change). If the outer rel
    * is already a {@link Sort}, we can merge our outerLimit into it, similar to what is going on in
    * {@link org.apache.druid.sql.calcite.rule.SortCollapseRule}.
    * <p>
-   * The {@link PlannerContext#CTX_SQL_OUTER_LIMIT} flag that controls this wrapping is meant for internal use only by
+   * The {@link QueryContextParameters#SQL_OUTER_LIMIT} flag that controls this wrapping is meant for internal use only by
    * the web console, allowing it to apply a limit to queries without rewriting the original SQL.
    *
    * @param root root node
@@ -633,7 +682,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
   @Nullable
   private RelRoot possiblyWrapRootWithOuterLimitFromContext(RelRoot root)
   {
-    Long outerLimit = handlerContext.queryContext().getLong(PlannerContext.CTX_SQL_OUTER_LIMIT);
+    final Long outerLimit = handlerContext.queryContext().get(QueryContextParameters.SQL_OUTER_LIMIT);
     if (outerLimit == null) {
       return root;
     }
@@ -669,6 +718,12 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     return new RelRoot(newRootRel, root.validatedRowType, root.kind, root.fields, root.collation, root.hints);
   }
 
+  protected Order scanTimeOrder()
+  {
+    // Overridden by SelectHandler.
+    return Order.NONE;
+  }
+
   protected abstract QueryMaker buildQueryMaker(RelRoot rootQueryRel) throws ValidationException;
 
   private DruidException buildSQLPlanningError(RelOptPlanner.CannotPlanException exception)
@@ -690,6 +745,29 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
                               "Query could not be planned. A possible reason is [%s]",
                               errorMessage
                           );
+    }
+  }
+
+  /**
+   * When {@link EngineFeature#ALLOW_TOP_LEVEL_UNION_ALL} is set, this function possibly transforms top-level
+   * {@link DruidUnionDataSourceRel} into {@link DruidUnionRel} so they run as separate, sequential queries.
+   */
+  private static DruidRel<?> maybeAsTopLevelUnion(final DruidRel<?> druidRel)
+  {
+    if (!druidRel.getPlannerContext().featureAvailable(EngineFeature.ALLOW_TOP_LEVEL_UNION_ALL)) {
+      return druidRel;
+    } else if (druidRel instanceof DruidUnionRel) {
+      final List<RelNode> newInputs = new ArrayList<>();
+      for (final RelNode input : druidRel.getInputs()) {
+        newInputs.add(maybeAsTopLevelUnion((DruidRel<?>) input));
+      }
+      return (DruidRel<?>) druidRel.copy(druidRel.getTraitSet(), newInputs);
+    } else if (druidRel instanceof DruidUnionDataSourceRel
+               && druidRel.getPartialDruidQuery().stage() == PartialDruidQuery.Stage.SCAN
+               && !DruidRels.isUnionOfTables(druidRel.toDruidQuery(false).getDataSource())) {
+      return DruidUnionRel.create(druidRel.getPlannerContext(), druidRel.getRowType(), druidRel.getInputs(), -1);
+    } else {
+      return druidRel;
     }
   }
 
@@ -730,7 +808,7 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
       return handlerContext.engine().resultTypeForSelect(
           typeFactory,
           rootQueryRel.validatedRowType,
-          handlerContext.plannerContext().queryContextMap()
+          handlerContext.queryContext()
       );
     }
 
@@ -738,6 +816,12 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     protected PlannerResult planForDruid() throws ValidationException
     {
       return planWithDruidConvention();
+    }
+
+    @Override
+    protected Order scanTimeOrder()
+    {
+      return handlerContext.queryContext().get(QueryContextParameters.SQL_SCAN_TIME_ORDER);
     }
 
     @Override
@@ -750,25 +834,25 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
     }
   }
 
-  private static class EnumeratorIterator<T> implements Iterator<T>
+  private static class EnumeratorIterator implements Iterator<Object[]>
   {
-    private final Iterator<T> it;
+    private final Enumerator<?> enumerator;
 
-    EnumeratorIterator(Iterator<T> it)
+    EnumeratorIterator(Enumerator<?> enumerator)
     {
-      this.it = it;
+      this.enumerator = enumerator;
     }
 
     @Override
     public boolean hasNext()
     {
-      return it.hasNext();
+      return enumerator.moveNext();
     }
 
     @Override
-    public T next()
+    public Object[] next()
     {
-      return it.next();
+      return (Object[]) enumerator.current();
     }
   }
 }

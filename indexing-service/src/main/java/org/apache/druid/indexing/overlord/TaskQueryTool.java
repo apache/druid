@@ -256,7 +256,7 @@ public class TaskQueryTool
       if (runnerWorkItem == null) {
         // a task is assumed to be a waiting task if it exists in taskStorage but not in taskRunner.
         if (state == TaskStateLookup.WAITING || state == TaskStateLookup.ALL) {
-          taskStatuses.add(statusPlus);
+          taskStatuses.add(withLastLockFailure(statusPlus));
         }
       } else {
         if (state == TaskStateLookup.PENDING || state == TaskStateLookup.RUNNING || state == TaskStateLookup.ALL) {
@@ -280,6 +280,36 @@ public class TaskQueryTool
     });
 
     return taskStatuses;
+  }
+
+  /**
+   * Returns a copy of the given status of a WAITING task with the error message
+   * set to the reason for its most recent failed lock attempt, if any.
+   */
+  private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus)
+  {
+    if (statusPlus.getErrorMsg() != null || statusPlus.getDataSource() == null) {
+      return statusPlus;
+    }
+
+    final String lockFailure = taskLockbox.getLastLockFailure(statusPlus.getDataSource(), statusPlus.getId());
+    if (lockFailure == null) {
+      return statusPlus;
+    }
+
+    return new TaskStatusPlus(
+        statusPlus.getId(),
+        statusPlus.getGroupId(),
+        statusPlus.getType(),
+        statusPlus.getCreatedTime(),
+        statusPlus.getQueueInsertionTime(),
+        statusPlus.getStatusCode(),
+        statusPlus.getRunnerStatusCode(),
+        statusPlus.getDuration(),
+        statusPlus.getLocation(),
+        statusPlus.getDataSource(),
+        StringUtils.format("Last lock attempt failed: %s", lockFailure)
+    );
   }
 
   private Stream<TaskStatusPlus> retrieveTaskStatusesFromMetadataStore(

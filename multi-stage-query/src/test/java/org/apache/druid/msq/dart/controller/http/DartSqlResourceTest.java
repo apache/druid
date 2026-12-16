@@ -35,6 +35,7 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.jackson.JacksonUtils;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.msq.dart.controller.ControllerThreadPool;
 import org.apache.druid.msq.dart.controller.DartControllerRegistry;
@@ -59,16 +60,18 @@ import org.apache.druid.msq.querykit.MultiQueryKit;
 import org.apache.druid.msq.sql.DartQueryKitSpecFactory;
 import org.apache.druid.msq.test.MSQTestBase;
 import org.apache.druid.msq.test.MSQTestControllerContext;
+import org.apache.druid.msq.test.MSQTestOverlordServiceClient;
 import org.apache.druid.query.DefaultQueryConfig;
+import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.QueryContext;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.context.QueryContextConfig;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.ResponseContextConfig;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.NoopRequestLogger;
-import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.server.mocks.MockAsyncContext;
 import org.apache.druid.server.mocks.MockHttpServletResponse;
 import org.apache.druid.server.security.AuthConfig;
@@ -155,6 +158,7 @@ public class DartSqlResourceTest extends MSQTestBase
   private DartControllerRegistry controllerRegistry;
   private ControllerThreadPool controllerThreadPool;
   private final StubServiceEmitter serviceEmitter = new StubServiceEmitter();
+  private final StubServiceEmitter sqlServiceEmitter = new StubServiceEmitter();
 
   // Mocks below this line.
 
@@ -216,7 +220,7 @@ public class DartSqlResourceTest extends MSQTestBase
     final SqlToolbox toolbox = new SqlToolbox(
         null,
         plannerFactory,
-        NoopServiceEmitter.instance(),
+        sqlServiceEmitter,
         NoopRequestLogger.instance(),
         QueryStackTests.DEFAULT_NOOP_SCHEDULER,
         lifecycleManager
@@ -237,7 +241,7 @@ public class DartSqlResourceTest extends MSQTestBase
           @Override
           public String queryId()
           {
-            return getQueryContext().getString(QueryContexts.CTX_DART_QUERY_ID);
+            return getQueryContext().get(QueryContextParameters.DART_QUERY_ID);
           }
 
           @Override
@@ -274,7 +278,8 @@ public class DartSqlResourceTest extends MSQTestBase
         new ServerConfig(),
         new DefaultQueryConfig(ImmutableMap.of("foo", "bar")),
         toolbox,
-        dartSqlClients
+        dartSqlClients,
+        QueryContextConfig.DEFAULT
     );
 
     sqlResource = new SqlResource(
@@ -288,7 +293,8 @@ public class DartSqlResourceTest extends MSQTestBase
             SELF_NODE
         ),
         DefaultQueryConfig.NIL,
-        new ServerConfig()
+        new ServerConfig(),
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
     );
 
     // Setup mocks
@@ -523,7 +529,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        Map.of(QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -550,7 +556,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        Map.of(QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -583,7 +589,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        Map.of(QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -610,7 +616,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        Map.of(QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -646,7 +652,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        Map.of(QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -681,7 +687,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.of(QueryContexts.CTX_FULL_REPORT, true, QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.FULL_REPORT, true, QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -705,6 +711,59 @@ public class DartSqlResourceTest extends MSQTestBase
   }
 
   @Test
+  public void test_doPost_regularUser_fullReport_metricsShareQueryId() throws Exception
+  {
+    final MockAsyncContext asyncContext = new MockAsyncContext();
+    final MockHttpServletResponse asyncResponse = new MockHttpServletResponse();
+    asyncContext.response = asyncResponse;
+
+    Mockito.when(httpServletRequest.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
+           .thenReturn(makeAuthenticationResult(REGULAR_USER_NAME));
+    Mockito.when(httpServletRequest.startAsync())
+           .thenReturn(asyncContext);
+
+    final SqlQuery sqlQuery = new SqlQuery(
+        "SELECT 1 + 1",
+        ResultFormat.ARRAY,
+        false,
+        false,
+        false,
+        QueryContext.ofMap(QueryContextParameters.FULL_REPORT, true, QueryContextParameters.ENGINE, DartSqlEngine.NAME),
+        Collections.emptyList()
+    );
+
+    Assertions.assertNull(sqlResource.doPost(sqlQuery, httpServletRequest));
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), asyncResponse.getStatus());
+
+    final List<List<TaskReport.ReportMap>> reportMaps = objectMapper.readValue(
+        asyncResponse.baos.toByteArray(),
+        new TypeReference<>()
+        {
+        }
+    );
+    final MSQTaskReport report =
+        (MSQTaskReport) Iterables.getOnlyElement(Iterables.getOnlyElement(reportMaps)).get(MSQTaskReport.REPORT_KEY);
+    final String dartQueryId = report.getTaskId();
+
+    // SQL metrics and controller query metrics both carry the dartQueryId as queryId, so they can be correlated.
+    final Map<String, Object> sqlEvent =
+        Iterables.getOnlyElement(sqlServiceEmitter.getMetricEvents("sqlQuery/time")).getUserDims();
+    Assertions.assertEquals(dartQueryId, sqlEvent.get(DruidMetrics.QUERY_ID));
+
+    final Map<String, Object> controllerEvent = Iterables.getOnlyElement(
+        serviceEmitter.getMetricEvents("query/time")
+                      .stream()
+                      .map(ServiceMetricEvent::getUserDims)
+                      .filter(dims -> MSQTestOverlordServiceClient.METRIC_CONTROLLER_TASK_TYPE.equals(
+                          dims.get(MSQTestOverlordServiceClient.TEST_METRIC_DIMENSION)
+                      ))
+                      .toList()
+    );
+    Assertions.assertEquals(dartQueryId, controllerEvent.get(DruidMetrics.ID));
+    Assertions.assertEquals(dartQueryId, controllerEvent.get(DruidMetrics.QUERY_ID));
+  }
+
+  @Test
   public void test_doPost_queryTimeout() throws Exception
   {
     final MockAsyncContext asyncContext = new MockAsyncContext();
@@ -722,10 +781,13 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.of(
-            QueryContexts.CTX_FULL_REPORT, true,
-            QueryContexts.TIMEOUT_KEY, 1,
-            QueryContexts.ENGINE, DartSqlEngine.NAME
+        QueryContext.ofMap(
+            QueryContextParameters.FULL_REPORT,
+            true,
+            QueryContextParameters.TIMEOUT,
+            1L,
+            QueryContextParameters.ENGINE,
+            DartSqlEngine.NAME
         ),
         Collections.emptyList()
     );
@@ -767,7 +829,7 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.of(QueryContexts.CTX_FULL_REPORT, true, QueryContexts.ENGINE, DartSqlEngine.NAME),
+        QueryContext.ofMap(QueryContextParameters.FULL_REPORT, true, QueryContextParameters.ENGINE, DartSqlEngine.NAME),
         Collections.emptyList()
     );
 
@@ -840,10 +902,13 @@ public class DartSqlResourceTest extends MSQTestBase
         false,
         false,
         false,
-        ImmutableMap.of(
-            QueryContexts.CTX_SQL_QUERY_ID, sqlQueryId,
-            QueryContexts.CTX_FULL_REPORT, fullReport,
-            QueryContexts.ENGINE, DartSqlEngine.NAME
+        QueryContext.ofMap(
+            QueryContextParameters.SQL_QUERY_ID,
+            sqlQueryId,
+            QueryContextParameters.FULL_REPORT,
+            fullReport,
+            QueryContextParameters.ENGINE,
+            DartSqlEngine.NAME
         ),
         Collections.emptyList()
     );

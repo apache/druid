@@ -19,9 +19,9 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.AggregateCall;
 import org.apache.calcite.rel.core.Project;
@@ -29,6 +29,7 @@ import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.druid.java.util.common.ISE;
+import org.immutables.value.Value;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,13 +37,19 @@ import java.util.List;
 /**
  * Rule that prunes unused aggregators after a projection.
  */
-public class ProjectAggregatePruneUnusedCallRule extends RelOptRule
+@Value.Enclosing
+public class ProjectAggregatePruneUnusedCallRule extends RelRule<ProjectAggregatePruneUnusedCallRule.Config>
 {
   private static final ProjectAggregatePruneUnusedCallRule INSTANCE = new ProjectAggregatePruneUnusedCallRule();
 
   private ProjectAggregatePruneUnusedCallRule()
   {
-    super(operand(Project.class, operand(Aggregate.class, any())));
+    this(ImmutableProjectAggregatePruneUnusedCallRule.Config.builder().build());
+  }
+
+  private ProjectAggregatePruneUnusedCallRule(final Config config)
+  {
+    super(config);
   }
 
   public static ProjectAggregatePruneUnusedCallRule instance()
@@ -115,6 +122,26 @@ public class ProjectAggregatePruneUnusedCallRule extends RelOptRule
       );
 
       call.getPlanner().prune(project);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Project.class).oneInput(
+          b1 -> b1.operand(Aggregate.class).anyInputs()
+      );
+    }
+
+    @Override
+    default ProjectAggregatePruneUnusedCallRule toRule()
+    {
+      return new ProjectAggregatePruneUnusedCallRule(this);
     }
   }
 }

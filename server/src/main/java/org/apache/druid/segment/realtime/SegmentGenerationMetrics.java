@@ -20,7 +20,11 @@
 package org.apache.druid.segment.realtime;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.errorprone.annotations.concurrent.GuardedBy;
+import org.apache.druid.java.util.common.Stopwatch;
 
+import javax.annotation.Nullable;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -36,7 +40,7 @@ public class SegmentGenerationMetrics
   private final AtomicLong dedupCount = new AtomicLong(0);
   private final AtomicLong rowOutputCount = new AtomicLong(0);
   private final AtomicLong numPersists = new AtomicLong(0);
-  private final AtomicLong persistTimeMillis = new AtomicLong(0);
+  private final AtomicLong persistTimeNanos = new AtomicLong(0);
   private final AtomicLong persistBackPressureMillis = new AtomicLong(0);
   private final AtomicLong failedPersists = new AtomicLong(0);
   private final AtomicLong failedHandoffs = new AtomicLong(0);
@@ -44,11 +48,18 @@ public class SegmentGenerationMetrics
   private final AtomicLong mergedRows = new AtomicLong(0);
   // Measures the number of rows that have been pushed to deep storage.
   private final AtomicLong pushedRows = new AtomicLong(0);
-  private final AtomicLong mergeTimeMillis = new AtomicLong(0);
+  private final AtomicLong mergeTimeNanos = new AtomicLong(0);
   private final AtomicLong mergeCpuTime = new AtomicLong(0);
   private final AtomicLong persistCpuTime = new AtomicLong(0);
   private final AtomicLong handOffCount = new AtomicLong(0);
   private final AtomicLong sinkCount = new AtomicLong(0);
+  /** Estimated heap bytes of swapped-out in-memory indexes that queries still hold. */
+  private final AtomicLong unreleasedPersistBytes = new AtomicLong(0);
+  /** Milliseconds of finished periods in which reading was held back, see {@link #startReleaseBackPressure()}. */
+  private final AtomicLong releaseBackPressureMillis = new AtomicLong(0);
+  @GuardedBy("this")
+  @Nullable
+  private Stopwatch releaseBackPressureStopwatch;
   private final AtomicLong messageMaxTimestamp = new AtomicLong(0);
   private final AtomicLong messageGap = new AtomicLong(0);
   private final AtomicBoolean processingDone = new AtomicBoolean(false);
@@ -127,9 +138,9 @@ public class SegmentGenerationMetrics
     numPersists.incrementAndGet();
   }
 
-  public void incrementPersistTimeMillis(long millis)
+  public void incrementPersistTimeNanos(long nanos)
   {
-    persistTimeMillis.addAndGet(millis);
+    persistTimeNanos.addAndGet(nanos);
   }
 
   public void incrementPersistBackPressureMillis(long millis)
@@ -167,6 +178,33 @@ public class SegmentGenerationMetrics
     this.sinkCount.set(sinkCount);
   }
 
+  public void addUnreleasedPersistBytes(long bytes)
+  {
+    unreleasedPersistBytes.addAndGet(bytes);
+  }
+
+  /**
+   * Marks the start of a period in which reading is held back until queries release persisted in-memory indexes.
+   * Each call must be paired with {@link #stopReleaseBackPressure()}.
+   */
+  public synchronized void startReleaseBackPressure()
+  {
+    releaseBackPressureStopwatch = Stopwatch.createStarted();
+  }
+
+  /**
+   * Marks the end of the period started by {@link #startReleaseBackPressure()}.
+   *
+   * @return the length of the period in milliseconds
+   */
+  public synchronized long stopReleaseBackPressure()
+  {
+    final long periodMillis = releaseBackPressureStopwatch.millisElapsed();
+    releaseBackPressureMillis.addAndGet(periodMillis);
+    releaseBackPressureStopwatch = null;
+    return periodMillis;
+  }
+
   public void reportMessageGap(final long messageGap)
   {
     messageGapStats.add(messageGap);
@@ -186,9 +224,9 @@ public class SegmentGenerationMetrics
     }
   }
 
-  public void setMergeTime(long elapsedMergeTimeMillis)
+  public void setMergeTime(long elapsedMergeTimeNanos)
   {
-    mergeTimeMillis.set(elapsedMergeTimeMillis);
+    mergeTimeNanos.set(elapsedMergeTimeNanos);
   }
 
   public void setMergeCpuTime(long elapsedCpuTimeNanos)
@@ -196,9 +234,9 @@ public class SegmentGenerationMetrics
     mergeCpuTime.set(elapsedCpuTimeNanos);
   }
 
-  public void setPersistCpuTime(long elpasedCpuTimeNanos)
+  public void incrementPersistCpuTime(long elapsedCpuTimeNanos)
   {
-    persistCpuTime.set(elpasedCpuTimeNanos);
+    persistCpuTime.addAndGet(elapsedCpuTimeNanos);
   }
 
   public void markProcessingDone()
@@ -229,7 +267,12 @@ public class SegmentGenerationMetrics
 
   public long persistTimeMillis()
   {
-    return persistTimeMillis.get();
+    return TimeUnit.NANOSECONDS.toMillis(persistTimeNanos.get());
+  }
+
+  public long persistTimeNanos()
+  {
+    return persistTimeNanos.get();
   }
 
   public long persistBackPressureMillis()
@@ -259,7 +302,12 @@ public class SegmentGenerationMetrics
 
   public long mergeTimeMillis()
   {
-    return mergeTimeMillis.get();
+    return TimeUnit.NANOSECONDS.toMillis(mergeTimeNanos.get());
+  }
+
+  public long mergeTimeNanos()
+  {
+    return mergeTimeNanos.get();
   }
 
   public long mergeCpuTime()
@@ -280,6 +328,20 @@ public class SegmentGenerationMetrics
   public long sinkCount()
   {
     return sinkCount.get();
+  }
+
+  public long unreleasedPersistBytes()
+  {
+    return unreleasedPersistBytes.get();
+  }
+
+  /**
+   * Returns the total milliseconds reading was held back so far, including the period in progress.
+   */
+  public synchronized long releaseBackPressureMillis()
+  {
+    return releaseBackPressureMillis.get()
+           + (releaseBackPressureStopwatch == null ? 0 : releaseBackPressureStopwatch.millisElapsed());
   }
 
   /**
@@ -306,15 +368,17 @@ public class SegmentGenerationMetrics
     retVal.dedupCount.set(dedupCount.get());
     retVal.rowOutputCount.set(rowOutputCount.get());
     retVal.numPersists.set(numPersists.get());
-    retVal.persistTimeMillis.set(persistTimeMillis.get());
+    retVal.persistTimeNanos.set(persistTimeNanos.get());
     retVal.persistBackPressureMillis.set(persistBackPressureMillis.get());
     retVal.failedPersists.set(failedPersists.get());
     retVal.failedHandoffs.set(failedHandoffs.get());
-    retVal.mergeTimeMillis.set(mergeTimeMillis.get());
+    retVal.mergeTimeNanos.set(mergeTimeNanos.get());
     retVal.mergeCpuTime.set(mergeCpuTime.get());
     retVal.persistCpuTime.set(persistCpuTime.get());
     retVal.handOffCount.set(handOffCount.get());
     retVal.sinkCount.set(sinkCount.get());
+    retVal.unreleasedPersistBytes.set(unreleasedPersistBytes.get());
+    retVal.releaseBackPressureMillis.set(releaseBackPressureMillis());
     retVal.maxSegmentHandoffTime.set(maxSegmentHandoffTime.get());
     retVal.mergedRows.set(mergedRows.get());
     retVal.pushedRows.set(pushedRows.get());

@@ -74,16 +74,46 @@ public class JsonInputFormat extends NestedInputFormat
    */
   private final boolean useJsonNodeReader;
 
+  /**
+   * If true, strip the Confluent Schema Registry wire format header (a {@code 0x00} magic byte followed by a 4-byte
+   * schema ID) from the input before parsing it, if present. Input that does not begin with the magic byte is parsed
+   * as-is. See {@link SchemaRegistryWireFormatInputEntity}.
+   *
+   * The header is stripped once per {@link InputEntity}: once per record in streaming ingestion, where this option
+   * is intended to be used, but once per file in batch ingestion, not once per line.
+   */
+  private final boolean schemaRegistryWireFormat;
+
   @JsonCreator
-  public JsonInputFormat(
+  public static JsonInputFormat create(
       @JsonProperty("flattenSpec") @Nullable JSONPathSpec flattenSpec,
       @JsonProperty("featureSpec") @Nullable Map<String, Boolean> featureSpec,
       @JsonProperty("keepNullColumns") @Nullable Boolean keepNullColumns,
       @JsonProperty("assumeNewlineDelimited") @Nullable Boolean assumeNewlineDelimited,
-      @JsonProperty("useJsonNodeReader") @Nullable Boolean useJsonNodeReader
+      @JsonProperty("useJsonNodeReader") @Nullable Boolean useJsonNodeReader,
+      @JsonProperty("schemaRegistryWireFormat") @Nullable Boolean schemaRegistryWireFormat
   )
   {
-    this(flattenSpec, featureSpec, keepNullColumns, true, assumeNewlineDelimited, useJsonNodeReader);
+    return new JsonInputFormat(
+        flattenSpec,
+        featureSpec,
+        keepNullColumns,
+        true,
+        assumeNewlineDelimited,
+        useJsonNodeReader,
+        schemaRegistryWireFormat
+    );
+  }
+
+  public JsonInputFormat(
+      @Nullable JSONPathSpec flattenSpec,
+      @Nullable Map<String, Boolean> featureSpec,
+      @Nullable Boolean keepNullColumns,
+      @Nullable Boolean assumeNewlineDelimited,
+      @Nullable Boolean useJsonNodeReader
+  )
+  {
+    this(flattenSpec, featureSpec, keepNullColumns, true, assumeNewlineDelimited, useJsonNodeReader, null);
   }
 
   public JsonInputFormat(
@@ -93,6 +123,19 @@ public class JsonInputFormat extends NestedInputFormat
       boolean lineSplittable,
       Boolean assumeNewlineDelimited,
       Boolean useJsonNodeReader
+  )
+  {
+    this(flattenSpec, featureSpec, keepNullColumns, lineSplittable, assumeNewlineDelimited, useJsonNodeReader, null);
+  }
+
+  public JsonInputFormat(
+      @Nullable JSONPathSpec flattenSpec,
+      Map<String, Boolean> featureSpec,
+      Boolean keepNullColumns,
+      boolean lineSplittable,
+      Boolean assumeNewlineDelimited,
+      Boolean useJsonNodeReader,
+      @Nullable Boolean schemaRegistryWireFormat
   )
   {
     super(flattenSpec);
@@ -109,6 +152,7 @@ public class JsonInputFormat extends NestedInputFormat
     if (this.assumeNewlineDelimited && this.useJsonNodeReader) {
       throw new IAE("useJsonNodeReader cannot be set to true when assumeNewlineDelimited is true.");
     }
+    this.schemaRegistryWireFormat = schemaRegistryWireFormat != null && schemaRegistryWireFormat;
   }
 
   @JsonProperty
@@ -153,6 +197,13 @@ public class JsonInputFormat extends NestedInputFormat
     return useJsonNodeReader;
   }
 
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isSchemaRegistryWireFormat()
+  {
+    return schemaRegistryWireFormat;
+  }
+
   @Override
   public boolean isSplittable()
   {
@@ -160,8 +211,9 @@ public class JsonInputFormat extends NestedInputFormat
   }
 
   @Override
-  public InputEntityReader createReader(InputRowSchema inputRowSchema, InputEntity source, File temporaryDirectory)
+  public InputEntityReader createReader(InputRowSchema inputRowSchema, InputEntity entity, File temporaryDirectory)
   {
+    final InputEntity source = schemaRegistryWireFormat ? new SchemaRegistryWireFormatInputEntity(entity) : entity;
     if (this.lineSplittable || this.assumeNewlineDelimited) {
       return new JsonLineReader(inputRowSchema, source, getFlattenSpec(), objectMapper, isKeepNullColumns());
     } else if (this.useJsonNodeReader) {
@@ -190,7 +242,8 @@ public class JsonInputFormat extends NestedInputFormat
         keepNullColumns,
         lineSplittable,
         assumeNewlineDelimited,
-        useJsonNodeReader
+        useJsonNodeReader,
+        schemaRegistryWireFormat
     );
   }
 
@@ -210,6 +263,7 @@ public class JsonInputFormat extends NestedInputFormat
     return lineSplittable == that.lineSplittable
            && assumeNewlineDelimited == that.assumeNewlineDelimited
            && useJsonNodeReader == that.useJsonNodeReader
+           && schemaRegistryWireFormat == that.schemaRegistryWireFormat
            && Objects.equals(featureSpec, that.featureSpec)
            && Objects.equals(keepNullColumns, that.keepNullColumns);
   }
@@ -223,7 +277,8 @@ public class JsonInputFormat extends NestedInputFormat
         keepNullColumns,
         lineSplittable,
         assumeNewlineDelimited,
-        useJsonNodeReader
+        useJsonNodeReader,
+        schemaRegistryWireFormat
     );
   }
 
@@ -236,6 +291,7 @@ public class JsonInputFormat extends NestedInputFormat
            ", lineSplittable=" + lineSplittable +
            ", assumeNewlineDelimited=" + assumeNewlineDelimited +
            ", useJsonNodeReader=" + useJsonNodeReader +
+           ", schemaRegistryWireFormat=" + schemaRegistryWireFormat +
            '}';
   }
 

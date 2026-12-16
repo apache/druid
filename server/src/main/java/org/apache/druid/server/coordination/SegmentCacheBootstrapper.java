@@ -113,7 +113,8 @@ public class SegmentCacheBootstrapper
         }
       }
       catch (Exception e) {
-        Throwables.propagateIfPossible(e, IOException.class);
+        Throwables.throwIfInstanceOf(e, IOException.class);
+        Throwables.throwIfUnchecked(e);
         throw new RuntimeException(e);
       }
       isComplete = true;

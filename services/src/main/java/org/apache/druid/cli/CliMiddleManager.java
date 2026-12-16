@@ -43,7 +43,9 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.ManageLifecycle;
+import org.apache.druid.guice.ManageLifecycleAnnouncements;
 import org.apache.druid.guice.MiddleManagerServiceModule;
+import org.apache.druid.guice.NativeQueryEngineModule;
 import org.apache.druid.guice.PolyBind;
 import org.apache.druid.guice.RegexEngineModule;
 import org.apache.druid.guice.annotations.Self;
@@ -57,6 +59,7 @@ import org.apache.druid.indexing.overlord.ForkingTaskRunner;
 import org.apache.druid.indexing.overlord.TaskRunner;
 import org.apache.druid.indexing.worker.Worker;
 import org.apache.druid.indexing.worker.WorkerTaskManager;
+import org.apache.druid.indexing.worker.WorkerTaskManagerSyncStopper;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.indexing.worker.http.TaskManagementResource;
 import org.apache.druid.indexing.worker.http.WorkerResource;
@@ -80,6 +83,7 @@ import org.apache.druid.server.http.SelfDiscoveryResource;
 import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
 import org.apache.druid.server.metrics.ServiceStatusMonitor;
 import org.apache.druid.server.metrics.WorkerTaskCountStatsProvider;
+import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.apache.druid.timeline.PruneLastCompactionState;
 import org.eclipse.jetty.server.Server;
@@ -116,6 +120,9 @@ public class CliMiddleManager extends ServerRunnable
   {
     return ImmutableList.of(
         new MiddleManagerServiceModule(),
+        SystemTableModule.isEnabled(getProperties())
+        ? NativeQueryEngineModule.builder().scanOnly().enableSystemTableQuery(true).build()
+        : binder -> {},
         new Module()
         {
           @Override
@@ -257,6 +264,11 @@ public class CliMiddleManager extends ServerRunnable
       public void configure(Binder binder)
       {
         binder.bind(WorkerTaskManager.class).in(ManageLifecycle.class);
+
+        // Must register in ManageLifecycleAnnouncements so this runs before the Jetty server is stopped (which
+        // happens in ManageLifecycleServer).
+        binder.bind(WorkerTaskManagerSyncStopper.class).in(ManageLifecycleAnnouncements.class);
+        LifecycleModule.register(binder, WorkerTaskManagerSyncStopper.class);
 
         Jerseys.addResource(binder, WorkerResource.class);
         Jerseys.addResource(binder, TaskManagementResource.class);

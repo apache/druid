@@ -156,6 +156,12 @@
     ],
     "type": "counter"
   },
+  "ingest/events/filtered": {
+    "dimensions": [
+      "dataSource"
+    ],
+    "type": "counter"
+  },
   "ingest/rows/output": {
     "dimensions": [
       "dataSource"
@@ -193,6 +199,18 @@
       "dataSource"
     ],
     "type": "counter"
+  },
+  "ingest/persists/releaseBackPressure": {
+    "dimensions": [
+      "dataSource"
+    ],
+    "type": "gauge"
+  },
+  "ingest/persists/unreleasedBytes": {
+    "dimensions": [
+      "dataSource"
+    ],
+    "type": "gauge"
   },
   "ingest/handoff/failed": {
     "dimensions": [
@@ -275,6 +293,13 @@
     ],
     "type": "timer",
     "timeUnit": "MILLISECONDS"
+  },
+  "task/status/persistFailed/count": {
+    "dimensions": [
+      "dataSource",
+      "taskType"
+    ],
+    "type": "counter"
   },
   "segment/added/bytes": {
     "dimensions": [

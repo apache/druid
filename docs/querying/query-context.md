@@ -42,6 +42,8 @@ This guide shows you how to set the query context for each application.
 
 Before you begin, identify which context parameters you need to configure in order to establish your query context as query context carriers. For available parameters and their descriptions, see [Query context reference](query-context-reference.md).
 
+Druid ignores context parameters that it doesn't recognize, such as a misspelled parameter name. To have the Broker reject such queries instead, set [`druid.query.context.rejectUnknownParameters`](../configuration/index.md#query-context-validation) to `true`.
+
 ## Web console
 
 You can configure query context parameters for both Druid SQL and native queries in the [web console](../operations/web-console.md).
@@ -200,7 +202,7 @@ The following example shows a native query that sets the `sqlTimeZone` to `Ameri
   "intervals": ["2015-09-12T00:00:00.000/2015-09-13T00:00:00.000"],
   "context": {
     "sqlTimeZone": "America/Los_Angeles",
-    "queryId": "only_query_id_test",
+    "queryId": "only_query_id_test"
   }
 }
 ```

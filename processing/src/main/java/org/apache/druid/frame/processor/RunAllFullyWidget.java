@@ -41,6 +41,7 @@ import java.util.IdentityHashMap;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -160,6 +161,7 @@ public class RunAllFullyWidget<T, ResultType>
 
                   // Cleanup if there were no outstanding processors. (If there were some outstanding ones, future
                   // cancellation above would trigger cleanup.)
+                  finished.compareAndSet(null, Either.error(new CancellationException("Canceled")));
                   cleanupIfNoMoreProcessors();
                 }
               }
@@ -373,6 +375,7 @@ public class RunAllFullyWidget<T, ResultType>
           bouncerTicketQueue = null;
         }
 
+        cleanupNextProcessor();
         processorManager.close();
       }
       catch (Throwable e) {
@@ -397,6 +400,40 @@ public class RunAllFullyWidget<T, ResultType>
           finishedFuture.setException(t);
         }
       }
+    }
+
+    /**
+     * Called by {@link #cleanup()} to clean up the processor from {@link #nextProcessorFuture}, if any, since
+     * at this point it will never be launched. The future may resolve after this method returns, in which case
+     * cleanup happens then.
+     */
+    @GuardedBy("runAllFullyLock")
+    private void cleanupNextProcessor()
+    {
+      Futures.addCallback(
+          nextProcessorFuture,
+          new FutureCallback<>()
+          {
+            @Override
+            public void onSuccess(final Optional<ProcessorAndCallback<T>> maybeNextProcessor)
+            {
+              if (maybeNextProcessor.isPresent()) {
+                final FrameProcessor<T> processor = maybeNextProcessor.get().processor();
+                CloseableUtils.closeAndSuppressExceptions(
+                    processor::cleanup,
+                    e -> log.warn(e, "Failed to clean up processor[%s] that was never launched", processor)
+                );
+              }
+            }
+
+            @Override
+            public void onFailure(final Throwable t)
+            {
+              // Nothing to do.
+            }
+          },
+          Execs.directExecutor()
+      );
     }
   }
 }

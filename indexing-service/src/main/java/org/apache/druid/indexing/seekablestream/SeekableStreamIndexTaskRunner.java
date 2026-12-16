@@ -95,6 +95,8 @@ import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
 import org.apache.druid.segment.realtime.appenderator.SegmentsAndCommitMetadata;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderator;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderatorDriver;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseConfig;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseGate;
 import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.timeline.DataSegment;
@@ -135,6 +137,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -152,6 +155,8 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 {
   public static final String AUTOSCALER_METRICS_KEY = "autoscalerMetrics";
   public static final String POLL_IDLE_RATIO_KEY = "pollIdleRatio";
+  public static final String POLL_IDLE_RATIO_RUNNING_AVG = "pollIdleRatioRunningAvg";
+  public static final String PROCESSING_RATE_RUNNING_AVG = "processingRateRunningAvg";
 
   private static final String CTX_KEY_LOOKUP_TIER = "lookupTier";
 
@@ -238,6 +243,18 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
   private volatile DateTime startTime;
   private volatile Status status = Status.NOT_STARTED; // this is only ever set by the task runner thread (runThread)
+
+  /**
+   * Tracks cumulative time spent in {@link Status#READING}, i.e. active reading
+   * and processing records.
+   */
+  private final AtomicLong totalReadingMillis = new AtomicLong(0L);
+
+  /**
+   * A non-zero value implies that the task is currently in {@link Status#READING}.
+   */
+  private final AtomicLong readingSinceMillis = new AtomicLong(0L);
+
   private volatile TaskToolbox toolbox;
   private volatile Thread runThread;
   private volatile Appenderator appenderator;
@@ -464,6 +481,10 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
     Throwable caughtException = null;
 
+    // Set when getRecords() reports that no further progress can be made. The data read so far is still published,
+    // but the task fails with the message of this exception.
+    UnrecoverableStreamReadException unrecoverableReadException = null;
+
     //milliseconds waited for created segments to be handed off
     long handoffWaitMs = 0L;
 
@@ -635,6 +656,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
       // Could eventually support leader/follower mode (for keeping replicas more in sync)
       boolean stillReading = !assignment.isEmpty();
       status = Status.READING;
+      markReadingStarted();
       try {
         while (stillReading) {
           if (possiblyPause()) {
@@ -653,8 +675,14 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
           // if stop is requested or task's end sequence is set by call to setEndOffsets method with finish set to true
           final SequenceMetadata<PartitionIdType, SequenceOffsetType> latestSequence = getLastSequenceMetadataOrNull();
-          if (stopRequested.get() || latestSequence == null || latestSequence.isCheckpointed()) {
-            status = Status.PUBLISHING;
+          final boolean stopping = stopRequested.get();
+          if (stopping || latestSequence == null || latestSequence.isCheckpointed()) {
+            if (!stopping || publishOnStop.get()) {
+              // Stay out of PUBLISHING when stopping without publishing, since stopGracefully() interrupts the run
+              // thread in PUBLISHING, which would abort the final persist that a restored task resumes from.
+              status = Status.PUBLISHING;
+            }
+            markReadingStopped();
           }
 
           if (stopRequested.get()) {
@@ -669,15 +697,30 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
           maybePersistAndPublishSequences(committerSupplier);
 
+          if (!awaitReadyToRead()) {
+            continue;
+          }
+
           // calling getRecord() ensures that exceptions specific to kafka/kinesis like OffsetOutOfRangeException
           // are handled in the subclasses.
-          List<OrderedPartitionableRecord<PartitionIdType, SequenceOffsetType, RecordType>> records = getRecords(
-              recordSupplier,
-              toolbox
-          );
+          List<OrderedPartitionableRecord<PartitionIdType, SequenceOffsetType, RecordType>> records;
+          try {
+            records = getRecords(recordSupplier, toolbox);
 
-          // note: getRecords() also updates assignment
-          stillReading = !assignment.isEmpty();
+            // note: getRecords() also updates assignment
+            stillReading = !assignment.isEmpty();
+          }
+          catch (UnrecoverableStreamReadException e) {
+            log.error(
+                "Cannot continue reading the stream: %s Stopping reading. Data read up to offsets[%s] will be "
+                + "persisted and published, then the task will exit with FAILED status.",
+                e.getMessage(),
+                currOffsets
+            );
+            unrecoverableReadException = e;
+            records = Collections.emptyList();
+            stillReading = false;
+          }
 
           SequenceMetadata<PartitionIdType, SequenceOffsetType> sequenceToCheckpoint = null;
           AppenderatorDriverAddResult pushTriggeringAddResult = null;
@@ -693,7 +736,11 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
             );
 
             if (shouldProcess) {
-              final List<InputRow> rows = reader.parse(record.getData(), isEndOfShard(record.getSequenceNumber()));
+              final List<InputRow> rows = reader.parse(
+                  record.getData(),
+                  isEndOfShard(record.getSequenceNumber()),
+                  record.isFiltered()
+              );
               boolean isPersistRequired = false;
 
               final SequenceMetadata<PartitionIdType, SequenceOffsetType> sequenceToUse =
@@ -860,6 +907,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
         }
 
         status = Status.PUBLISHING;
+        markReadingStopped();
       }
 
       // We need to copy sequences here, because the success callback in publishAndRegisterHandoff removes items from
@@ -993,6 +1041,11 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     }
 
     ingestionState = IngestionState.COMPLETED;
+    if (unrecoverableReadException != null) {
+      final String errorMsg = unrecoverableReadException.getMessage();
+      toolbox.getTaskReportFileWriter().write(task.getId(), getTaskCompletionReports(errorMsg, handoffWaitMs));
+      return TaskStatus.failure(task.getId(), errorMsg);
+    }
     toolbox.getTaskReportFileWriter().write(task.getId(), getTaskCompletionReports(null, handoffWaitMs));
     return TaskStatus.success(task.getId());
   }
@@ -1523,6 +1576,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     try {
       if (pauseRequested) {
         status = Status.PAUSED;
+        markReadingStopped();
         hasPaused.signalAll();
 
         long pauseTime = System.currentTimeMillis();
@@ -1532,6 +1586,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
         }
 
         status = Status.READING;
+        markReadingStarted();
         shouldResume.signalAll();
         log.info("Received resume command, resuming ingestion.");
         task.emitMetric(toolbox.getEmitter(), "ingest/pause/time", System.currentTimeMillis() - pauseTime);
@@ -1545,9 +1600,83 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     return false;
   }
 
+  /**
+   * Holds back reading while queries keep the in-memory indexes of more persists open, after the persists swapped them
+   * out, than the {@link SwappedIndexReleaseGate} of the appenderator allows.
+   *
+   * @return false if a pause or stop request, or the failure of a background thread, cut the wait short
+   */
+  private boolean awaitReadyToRead() throws InterruptedException
+  {
+    final SwappedIndexReleaseConfig releaseConfig = toolbox.getConfig().getSwappedIndexRelease();
+    if (!releaseConfig.isEnabled()) {
+      return true;
+    }
+    final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+    if (gate.isWithinLimit()) {
+      return true;
+    }
+    log.info(
+        "Holding back reading until queries release persisted in-memory indexes, unreleased bytes[%,d], timeout[%s].",
+        segmentGenerationMetrics.unreleasedPersistBytes(),
+        releaseConfig.getTimeout()
+    );
+    final SwappedIndexReleaseGate.WaitResult waitResult;
+    segmentGenerationMetrics.startReleaseBackPressure();
+    try {
+      waitResult = gate.awaitWithinLimit(
+          releaseConfig.getTimeoutNanos(),
+          releaseConfig.getPollNanos(),
+          () -> pauseRequested || stopRequested.get() || backgroundThreadException != null
+      );
+    }
+    finally {
+      log.info("Held back reading for [%,d] millis.", segmentGenerationMetrics.stopReleaseBackPressure());
+    }
+    if (waitResult == SwappedIndexReleaseGate.WaitResult.WITHIN_LIMIT) {
+      return true;
+    }
+    if (waitResult == SwappedIndexReleaseGate.WaitResult.CANCELLED) {
+      return false;
+    }
+    final String message = StringUtils.format(
+        "Queries did not release persisted in-memory indexes within timeout[%s], unreleased bytes[%,d]",
+        releaseConfig.getTimeout(),
+        segmentGenerationMetrics.unreleasedPersistBytes()
+    );
+    if (releaseConfig.getOnTimeout() == SwappedIndexReleaseConfig.TimeoutAction.FAIL) {
+      throw new ISE("%s", message);
+    }
+    log.makeAlert(message).addData("dataSource", task.getDataSource()).emit();
+    gate.untrackAll();
+    return true;
+  }
+
   private boolean isPaused()
   {
     return status == Status.PAUSED;
+  }
+
+  /**
+   * Marks the start of a period of actively reading and processing records. Must be paired with a subsequent
+   * call to {@link #markReadingStopped()} to accumulate {@link #totalReadingMillis}.
+   */
+  private void markReadingStarted()
+  {
+    readingSinceMillis.compareAndSet(0L, System.currentTimeMillis());
+  }
+
+  /**
+   * Marks the end of a period of actively reading and processing records, begun by the most recent call to
+   * {@link #markReadingStarted()}, and folds the elapsed duration into {@link #totalReadingMillis}. A no-op if
+   * reading was not in progress.
+   */
+  private void markReadingStopped()
+  {
+    final long readingSinceMillis = this.readingSinceMillis.getAndSet(0L);
+    if (readingSinceMillis > 0) {
+      totalReadingMillis.addAndGet(System.currentTimeMillis() - readingSinceMillis);
+    }
   }
 
   private void requestPause()
@@ -1855,9 +1984,40 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     returnMap.put("movingAverages", averagesMap);
     returnMap.put("totals", totalsMap);
     if (this.recordSupplier != null) {
-      returnMap.put(AUTOSCALER_METRICS_KEY, Map.of(POLL_IDLE_RATIO_KEY, this.recordSupplier.getPollIdleRatioMetric()));
+      final Map<String, Object> autoscalerMetrics = new HashMap<>();
+      autoscalerMetrics.put(PROCESSING_RATE_RUNNING_AVG, getRunningAvgProcessingRate());
+
+      // Only publish the poll-idle-ratio metrics once the recordSupplier has a known value for them;
+      // otherwise an unknown value could pollute the aggregate average computed across all tasks.
+      final double pollIdleRatio = recordSupplier.getPollIdleRatioMetric();
+      if (pollIdleRatio >= 0) {
+        autoscalerMetrics.put(POLL_IDLE_RATIO_KEY, pollIdleRatio);
+      }
+      final double runningAvgPollIdleRatio = recordSupplier.getRunningAvgPollIdleRatio();
+      if (runningAvgPollIdleRatio >= 0) {
+        autoscalerMetrics.put(POLL_IDLE_RATIO_RUNNING_AVG, runningAvgPollIdleRatio);
+      }
+
+      returnMap.put(AUTOSCALER_METRICS_KEY, autoscalerMetrics);
     }
     return returnMap;
+  }
+
+  /**
+   * Average number of records processed per second, over the cumulative time spent actively reading and
+   * processing records (i.e. {@link Status#READING}), excluding startup, paused and publishing time.
+   */
+  private double getRunningAvgProcessingRate()
+  {
+    long readingMillis = totalReadingMillis.get();
+    final long readingSince = readingSinceMillis.get();
+    if (readingSince > 0) {
+      readingMillis += System.currentTimeMillis() - readingSince;
+    }
+
+    return readingMillis <= 0
+           ? 0.0d
+           : rowIngestionMeters.getTotals().getProcessed() * 1000.0d / readingMillis;
   }
 
   public Map<String, Object> doGetLiveReports()
@@ -2113,13 +2273,15 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   @VisibleForTesting
   public Response pause() throws InterruptedException
   {
-    // Read the volatile status into a variable so that its value does not change while the condition is evaluated
+    // Read the volatile status into a variable so that its value does not change while the condition is evaluated.
+    // A STARTING task is pausable, because the pause takes effect when the main loop begins reading. Otherwise the
+    // supervisor would kill tasks that it tries to checkpoint or stop early before they finish starting up.
     final Status currentStatus = status;
-    if (!(currentStatus == Status.PAUSED || currentStatus == Status.READING)) {
+    if (!(currentStatus == Status.STARTING || currentStatus == Status.PAUSED || currentStatus == Status.READING)) {
       log.error("Cannot pause task[%s] as it is currently in state[%s]", task.getId(), currentStatus);
       return Response.status(Response.Status.CONFLICT)
                      .type(MediaType.TEXT_PLAIN)
-                     .entity(StringUtils.format("Cannot pause task as it is currently in state[%s]. Pausable states are [READING, PAUSED].", currentStatus))
+                     .entity(StringUtils.format("Cannot pause task as it is currently in state[%s]. Pausable states are [STARTING, READING, PAUSED].", currentStatus))
                      .build();
     }
 
@@ -2256,7 +2418,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   protected abstract boolean isEndOfShard(SequenceOffsetType seqNum);
 
   /**
-   * deserializes the checkpoints into of Map<sequenceId, Map<PartitionIdType, SequenceOffsetType>>
+   * deserializes the checkpoints into of {@code Map<sequenceId, Map<PartitionIdType, SequenceOffsetType>>}
    *
    * @param toolbox           task toolbox
    * @param checkpointsString the json-serialized checkpoint string
@@ -2297,7 +2459,9 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
    * @param recordSupplier
    * @param toolbox
    * @return list of records polled, can be empty but cannot be null
-   * @throws Exception
+   * @throws UnrecoverableStreamReadException if no further progress can be made reading the stream. The records read
+   *                                          so far are published and then the task fails.
+   * @throws Exception                        for other errors, in which case the task fails without publishing
    */
   @NotNull
   protected abstract List<OrderedPartitionableRecord<PartitionIdType, SequenceOffsetType, RecordType>> getRecords(

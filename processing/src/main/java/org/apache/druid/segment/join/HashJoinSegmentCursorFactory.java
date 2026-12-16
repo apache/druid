@@ -32,6 +32,7 @@ import org.apache.druid.segment.Cursor;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.Cursors;
 import org.apache.druid.segment.VirtualColumn;
 import org.apache.druid.segment.VirtualColumns;
@@ -77,17 +78,14 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
   @Override
   public CursorHolder makeCursorHolder(CursorBuildSpec spec)
   {
-    final Filter combinedFilter = baseFilterAnd(spec.getFilter());
-    final Set<String> physicalColumns = computeBasePhysicalColumns(spec, combinedFilter);
-
+    final JoinCursorPlan plan = planCursor(spec);
     if (clauses.isEmpty()) {
       // if there are no clauses, we can just use the base cursor directly if we apply the combined filter
-      return baseCursorFactory.makeCursorHolder(noClausesBaseSpec(spec, combinedFilter, physicalColumns));
+      return baseCursorFactory.makeCursorHolder(plan.baseBuildSpec);
     }
 
     // else we need to wipe out the grouping, aggregations, and ordering
     final Closer joinablesCloser = Closer.create();
-    final JoinCursorPlan plan = planJoinCursor(spec, combinedFilter, physicalColumns);
     final CursorHolder baseCursorHolder = joinablesCloser.register(
         baseCursorFactory.makeCursorHolder(plan.baseBuildSpec)
     );
@@ -97,42 +95,49 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
   @Override
   public AsyncCursorHolder makeCursorHolderAsync(CursorBuildSpec spec)
   {
-    final Filter combinedFilter = baseFilterAnd(spec.getFilter());
-    final Set<String> physicalColumns = computeBasePhysicalColumns(spec, combinedFilter);
-
+    // Join filter analysis + base-spec computation are CPU-only; do them synchronously to learn the base spec.
+    final JoinCursorPlan plan = planCursor(spec);
     if (clauses.isEmpty()) {
-      return baseCursorFactory.makeCursorHolderAsync(noClausesBaseSpec(spec, combinedFilter, physicalColumns));
+      return baseCursorFactory.makeCursorHolderAsync(plan.baseBuildSpec);
     }
 
     final Closer joinablesCloser = Closer.create();
-    // Join filter analysis + base-spec computation are CPU-only; do them synchronously to learn the base spec.
-    final JoinCursorPlan plan = planJoinCursor(spec, combinedFilter, physicalColumns);
 
     // Build the left/base holder asynchronously (a partial base segment downloads its required columns here); the
     // join's build-side joinables are already-resident in-memory tables, so the base is the only async piece. Once it's
     // ready, wrap it with the join cursors. Closing the returned holder before it's ready cancels the base load.
-    final AsyncCursorHolder baseAsync = baseCursorFactory.makeCursorHolderAsync(plan.baseBuildSpec);
-    final AsyncCursorHolder asyncHolder = new AsyncCursorHolder(baseAsync::close);
-    baseAsync.addReadyCallback(() -> {
-      final CursorHolder joinHolder;
-      try {
-        // release() transfers ownership of the base holder to us (and surfaces a base-load failure as its cause); the
-        // join holder now owns closing it via joinablesCloser. The wrap below can't throw, so the catch only fires on
-        // a base failure or a cancel race (baseAsync already closed), in both cases joinablesCloser is still empty.
-        final CursorHolder baseHolder = baseAsync.release();
-        joinablesCloser.register(baseHolder);
-        joinHolder = joinCursorHolder(plan, joinablesCloser, baseHolder);
-      }
-      catch (Throwable t) {
-        asyncHolder.setException(t);
-        return;
-      }
-      if (!asyncHolder.set(joinHolder)) {
-        // awaiter closed the wrapper while we were producing the holder; close it so the base holder doesn't leak
-        joinHolder.close();
-      }
-    });
-    return asyncHolder;
+    return baseCursorFactory
+        .makeCursorHolderAsync(plan.baseBuildSpec)
+        .transform(baseHolder -> joinCursorHolder(plan, joinablesCloser, joinablesCloser.register(baseHolder)));
+  }
+
+  @Override
+  public CursorPrefetch prefetch(CursorBuildSpec spec)
+  {
+    // The left/base side is the only part that loads on demand (the build-side joinables are resident in-memory
+    // tables), so warm it up with exactly the base spec the async build computes. Nothing of the join itself is
+    // created here: no joinables closer, no per-cursor matchers.
+    return baseCursorFactory.prefetch(delegateSpec(spec));
+  }
+
+  private CursorBuildSpec delegateSpec(CursorBuildSpec spec)
+  {
+    return planCursor(spec).baseBuildSpec;
+  }
+
+  /**
+   * Plans a cursor over this factory for {@code spec}, shared by every holder path: with no clauses, just the base
+   * spec (the original spec with the combined filter and base physical columns); otherwise the join filter
+   * pre-analysis and split too (see {@link #planJoinCursor}).
+   */
+  private JoinCursorPlan planCursor(CursorBuildSpec spec)
+  {
+    final Filter combinedFilter = baseFilterAnd(spec.getFilter());
+    final Set<String> physicalColumns = computeBasePhysicalColumns(spec, combinedFilter);
+    if (clauses.isEmpty()) {
+      return new JoinCursorPlan(null, null, noClausesBaseSpec(spec, combinedFilter, physicalColumns));
+    }
+    return planJoinCursor(spec, combinedFilter, physicalColumns);
   }
 
   /**
@@ -231,7 +236,7 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
         Iterables.concat(
             Sets.difference(
                 ImmutableSet.copyOf(spec.getVirtualColumns().getVirtualColumns()),
-                joinFilterPreAnalysis.getPostJoinVirtualColumns()
+                actualPreAnalysis.getPostJoinVirtualColumns()
             ),
             joinFilterSplit.getPushDownVirtualColumns()
         )
@@ -280,6 +285,9 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
       CursorHolder baseCursorHolder
   )
   {
+    final VirtualColumns postJoinVirtualColumns =
+        VirtualColumns.fromIterable(plan.actualPreAnalysis.getPostJoinVirtualColumns());
+
     return new CursorHolder()
     {
       @Override
@@ -299,7 +307,7 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
 
         return PostJoinCursor.wrap(
             retVal,
-            VirtualColumns.fromIterable(plan.actualPreAnalysis.getPostJoinVirtualColumns()),
+            postJoinVirtualColumns,
             plan.joinFilterSplit.getJoinTableFilter().orElse(null)
         );
       }
@@ -307,7 +315,7 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
       @Override
       public List<OrderBy> getOrdering()
       {
-        return computeOrdering(baseCursorHolder.getOrdering());
+        return computeOrdering(baseCursorHolder.getOrdering(), postJoinVirtualColumns);
       }
 
       @Override
@@ -377,12 +385,14 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
   /**
    * Computes ordering of a join {@link CursorHolder} based on the ordering of an underlying {@link CursorHolder}.
    */
-  private List<OrderBy> computeOrdering(final List<OrderBy> baseOrdering)
+  private List<OrderBy> computeOrdering(final List<OrderBy> baseOrdering, final VirtualColumns postJoinVirtualColumns)
   {
-    // Sorted the same way as the base segment, unless a joined-in column shadows one of the base columns.
+    // Sorted the same way as the base segment, unless a joined-in column or a post-join virtual column shadows one
+    // of the base columns.
     int limit = 0;
     for (; limit < baseOrdering.size(); limit++) {
-      if (!baseCursorFactory.getRowSignature().contains(baseOrdering.get(limit).getColumnName())) {
+      final String columnName = baseOrdering.get(limit).getColumnName();
+      if (!baseCursorFactory.getRowSignature().contains(columnName) || postJoinVirtualColumns.exists(columnName)) {
         break;
       }
     }
@@ -391,8 +401,9 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
   }
 
   /**
-   * Outputs of {@link #planJoinCursor}: the (possibly re-computed) join filter pre-analysis and split needed when the
-   * join cursor is actually constructed, plus the base-table cursor build spec used to open the left-side holder.
+   * Outputs of {@link #planCursor}: the (possibly re-computed) join filter pre-analysis and split needed when the
+   * join cursor is actually constructed, plus the base-table cursor build spec used to open the left-side holder. The
+   * analysis and split are null when there are no clauses, since no join cursor is constructed then.
    */
   private static final class JoinCursorPlan
   {
@@ -400,12 +411,14 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
      * Typically the same as {@link HashJoinSegmentCursorFactory#joinFilterPreAnalysis}, but may differ when an unnest
      * datasource is layered on top of a join datasource.
      */
+    @Nullable
     private final JoinFilterPreAnalysis actualPreAnalysis;
 
     /**
      * Result of {@link JoinFilterAnalyzer#splitFilter} on {@link #actualPreAnalysis} and
      * {@link HashJoinSegmentCursorFactory#baseFilter}.
      */
+    @Nullable
     private final JoinFilterSplit joinFilterSplit;
 
     /**
@@ -414,8 +427,8 @@ public class HashJoinSegmentCursorFactory implements CursorFactory
     private final CursorBuildSpec baseBuildSpec;
 
     private JoinCursorPlan(
-        JoinFilterPreAnalysis actualPreAnalysis,
-        JoinFilterSplit joinFilterSplit,
+        @Nullable JoinFilterPreAnalysis actualPreAnalysis,
+        @Nullable JoinFilterSplit joinFilterSplit,
         CursorBuildSpec baseBuildSpec
     )
     {

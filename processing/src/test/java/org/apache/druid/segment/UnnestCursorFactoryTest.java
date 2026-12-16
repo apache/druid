@@ -28,6 +28,7 @@ import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.NestedDataTestUtils;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
@@ -55,6 +56,7 @@ import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.LinearShardSpec;
 import org.apache.druid.utils.CloseableUtils;
 import org.hamcrest.CoreMatchers;
@@ -101,10 +103,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     CLOSER = Closer.create();
     final GeneratorSchemaInfo schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get("expression-testbench");
 
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource("foo")
-                                               .interval(schemaInfo.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of("foo", schemaInfo.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();
@@ -256,6 +255,28 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void test_unnest_factory_ordering_ends_at_query_virtual_column() throws IOException
+  {
+    // The query's virtual columns apply on top of the unnest, where the base cannot see them, so the unnest must end
+    // the ordering at any that shadows a base column.
+    try (final QueryableIndex index = SmallSegmentTestHelper.makeIndex(SHARED_TEMPORARY_FOLDER.newFolder("ordering"))) {
+      final UnnestCursorFactory factory = new UnnestCursorFactory(
+          new QueryableIndexCursorFactory(index),
+          new ExpressionVirtualColumn("u", "\"mv\"", null, ExprMacroTable.nil()),
+          null
+      );
+      final List<OrderBy> baseOrdering = index.getOrdering();
+      Assertions.assertEquals("dim2", baseOrdering.get(2).getColumnName());
+
+      final VirtualColumn dim2 = new ExpressionVirtualColumn("dim2", "'q'", null, ExprMacroTable.nil());
+      final CursorBuildSpec spec = CursorBuildSpec.builder().setVirtualColumns(VirtualColumns.create(dim2)).build();
+      try (final CursorHolder holder = factory.makeCursorHolder(spec)) {
+        Assertions.assertEquals(baseOrdering.subList(0, 2), holder.getOrdering());
+      }
+    }
+  }
+
+  @Test
   public void test_unnest_factory_async_awaits_base_then_produces_unnest_cursor()
   {
     // base produces its holder asynchronously (mimics a partial segment downloading its columns). The unnest async
@@ -293,6 +314,50 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
       // no-op after release(); cancels the base load if an assertion above bailed before release()
       asyncHolder.close();
     }
+  }
+
+  @Test
+  public void test_unnest_factory_prefetch_delegates_base_spec()
+  {
+    // prefetch must warm the base with exactly the spec the async build hands it (rewritten for the unnest input
+    // column), and the handle tracks the base's handle.
+    final DeferredCursorFactory base = new DeferredCursorFactory(INCREMENTAL_INDEX_CURSOR_FACTORY);
+    final UnnestCursorFactory unnest = new UnnestCursorFactory(
+        base,
+        new ExpressionVirtualColumn(OUTPUT_COLUMN_NAME, "\"" + INPUT_COLUMN_NAME + "\"", null, ExprMacroTable.nil()),
+        null
+    );
+    final CursorBuildSpec spec = CursorBuildSpec.builder().setPhysicalColumns(Set.of(OUTPUT_COLUMN_NAME)).build();
+
+    unnest.makeCursorHolderAsync(spec).close();
+    final CursorPrefetch prefetch = unnest.prefetch(spec);
+    try {
+      Assertions.assertEquals(base.getPendingSpec(), base.getPrefetchSpec(), "prefetch spec must match the build spec");
+      Assertions.assertNotEquals(spec, base.getPrefetchSpec(), "the base sees the rewritten spec, not the caller's");
+      Assertions.assertFalse(prefetch.isReady(), "prefetch waits for the base");
+      base.completePrefetch();
+      Assertions.assertTrue(prefetch.isReady());
+    }
+    finally {
+      prefetch.close();
+    }
+    Assertions.assertFalse(base.prefetchCanceled.get());
+  }
+
+  @Test
+  public void test_unnest_factory_prefetch_close_before_ready_cancels_base()
+  {
+    final DeferredCursorFactory base = new DeferredCursorFactory(INCREMENTAL_INDEX_CURSOR_FACTORY);
+    final UnnestCursorFactory unnest = new UnnestCursorFactory(
+        base,
+        new ExpressionVirtualColumn(OUTPUT_COLUMN_NAME, "\"" + INPUT_COLUMN_NAME + "\"", null, ExprMacroTable.nil()),
+        null
+    );
+
+    final CursorPrefetch prefetch = unnest.prefetch(CursorBuildSpec.FULL_SCAN);
+    Assertions.assertFalse(prefetch.isReady());
+    prefetch.close();
+    Assertions.assertTrue(base.prefetchCanceled.get(), "closing the prefetch before it's ready cancels the base");
   }
 
   @Test
@@ -655,11 +720,112 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
         not(selector(OUTPUT_COLUMN_NAME, "3")),
         selector(INPUT_COLUMN_NAME, "2")
     ));
+    // a NOT on the unnested column has no base filter, so neither has an OR that holds it: the rows of the base that
+    // only the NOT matches would be lost
     testComputeBaseAndPostUnnestFilters(
         testQueryFilter,
-        "(multi-string1 = 2)",
+        "",
         "(~(unnested-multi-string1 = 3) || multi-string1 = 2)"
     );
+  }
+
+  @Test
+  public void test_nested_filters_unnested_and_topLevelOR_with_AND_of_NOTs()
+  {
+    final Filter testQueryFilter = or(ImmutableList.of(
+        and(ImmutableList.of(
+            not(selector(OUTPUT_COLUMN_NAME, "3")),
+            not(selector(OUTPUT_COLUMN_NAME, "4"))
+        )),
+        selector(INPUT_COLUMN_NAME, "2")
+    ));
+    testComputeBaseAndPostUnnestFilters(
+        testQueryFilter,
+        "",
+        "((~(unnested-multi-string1 = 3) && ~(unnested-multi-string1 = 4)) || multi-string1 = 2)"
+    );
+  }
+
+  @Test
+  public void test_nested_filters_unnested_and_topLevelOR_with_AND_of_NOT_and_base()
+  {
+    // the AND has a base filter without its NOT, so the OR can still be pushed down, looser
+    final Filter testQueryFilter = or(ImmutableList.of(
+        and(ImmutableList.of(
+            not(selector(OUTPUT_COLUMN_NAME, "3")),
+            selector("newcol", "5")
+        )),
+        selector("newcol", "2")
+    ));
+    testComputeBaseAndPostUnnestFilters(
+        testQueryFilter,
+        "(newcol = 5 || newcol = 2)",
+        "((~(unnested-multi-string1 = 3) && newcol = 5) || newcol = 2)"
+    );
+  }
+
+  @Test
+  public void test_nested_filters_unnested_and_nestedOR_with_NOT()
+  {
+    final Filter testQueryFilter = and(ImmutableList.of(
+        or(ImmutableList.of(
+            selector(OUTPUT_COLUMN_NAME, "1"),
+            not(selector(OUTPUT_COLUMN_NAME, "2"))
+        )),
+        selector("newcol", "2")
+    ));
+    testComputeBaseAndPostUnnestFilters(
+        testQueryFilter,
+        "newcol = 2",
+        "((unnested-multi-string1 = 1 || ~(unnested-multi-string1 = 2)) && newcol = 2)"
+    );
+  }
+
+  @Test
+  public void test_unnest_filter_with_NOT_pushes_its_other_conjuncts()
+  {
+    final Filter unnestFilter = and(ImmutableList.of(
+        selector(OUTPUT_COLUMN_NAME, "1"),
+        not(selector(OUTPUT_COLUMN_NAME, "2"))
+    ));
+    final UnnestCursorFactory.UnnestFilterSplit filterSplit = computeFilterSplit(
+        selector("newcol", "2"),
+        unnestFilter,
+        VirtualColumns.EMPTY
+    );
+    Assertions.assertEquals("(newcol = 2 && multi-string1 = 1)", String.valueOf(filterSplit.getBaseTableFilter()));
+    Assertions.assertEquals(
+        "(unnested-multi-string1 = 1 && ~(unnested-multi-string1 = 2))",
+        String.valueOf(filterSplit.getPostUnnestFilter())
+    );
+  }
+
+  @Test
+  public void test_filter_on_query_virtual_column_is_not_pushed_down()
+  {
+    // a query virtual column is computed after the unnest, and may read the unnested column
+    final VirtualColumns queryVirtualColumns = VirtualColumns.create(
+        new ExpressionVirtualColumn("v", "concat(\"" + OUTPUT_COLUMN_NAME + "\", 'x')", ColumnType.STRING, ExprMacroTable.nil())
+    );
+    final Filter testQueryFilter = and(ImmutableList.of(
+        selector("v", "3x"),
+        selector("newcol", "2"),
+        selector(OUTPUT_COLUMN_NAME, "3")
+    ));
+    final UnnestCursorFactory.UnnestFilterSplit filterSplit =
+        computeFilterSplit(testQueryFilter, null, queryVirtualColumns);
+    Assertions.assertEquals("(newcol = 2 && multi-string1 = 3)", String.valueOf(filterSplit.getBaseTableFilter()));
+    Assertions.assertEquals(
+        "(v = 3x && newcol = 2 && unnested-multi-string1 = 3)",
+        String.valueOf(filterSplit.getPostUnnestFilter())
+    );
+
+    // the same without the unnested column: what does not read v is pushed down, and the whole filter still runs after
+    final Filter baseAndVirtual = and(ImmutableList.of(selector("v", "3x"), selector("newcol", "2")));
+    final UnnestCursorFactory.UnnestFilterSplit filterSplit2 =
+        computeFilterSplit(baseAndVirtual, null, queryVirtualColumns);
+    Assertions.assertEquals("newcol = 2", String.valueOf(filterSplit2.getBaseTableFilter()));
+    Assertions.assertEquals("(v = 3x && newcol = 2)", String.valueOf(filterSplit2.getPostUnnestFilter()));
   }
 
   @Test
@@ -854,10 +1020,7 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
     final String inputColumn = "multi-string5";
     final GeneratorSchemaInfo schemaInfo = GeneratorBasicSchemas.SCHEMA_MAP.get("expression-testbench");
 
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource("foo")
-                                               .interval(schemaInfo.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of("foo", schemaInfo.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();
@@ -1122,6 +1285,23 @@ public class UnnestCursorFactoryTest extends InitializedNullHandlingTest
         expectedPostUnnest,
         actualPostUnnestFilter == null ? "" : actualPostUnnestFilter.toString(),
         "Should have post unnest filter"
+    );
+  }
+
+  private static UnnestCursorFactory.UnnestFilterSplit computeFilterSplit(
+      Filter queryFilter,
+      Filter unnestFilter,
+      VirtualColumns queryVirtualColumns
+  )
+  {
+    final String inputColumn = UNNEST_CURSOR_FACTORY.getUnnestInputIfDirectAccess(UNNEST_CURSOR_FACTORY.getUnnestColumn());
+    return UnnestCursorFactory.computeBaseAndPostUnnestFilters(
+        queryFilter,
+        unnestFilter,
+        queryVirtualColumns,
+        UNNEST_CURSOR_FACTORY.getUnnestColumn(),
+        inputColumn,
+        UNNEST_CURSOR_FACTORY.getUnnestColumn().capabilities(UNNEST_CURSOR_FACTORY, inputColumn)
     );
   }
 

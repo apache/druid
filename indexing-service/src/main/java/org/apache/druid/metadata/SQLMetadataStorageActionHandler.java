@@ -148,7 +148,9 @@ public abstract class SQLMetadataStorageActionHandler
 
   private void propagateAsRuntimeException(Throwable t)
   {
-    Throwables.propagateIfPossible(t);
+    if (t != null) {
+      Throwables.throwIfUnchecked(t);
+    }
     throw new RuntimeException(t);
   }
 

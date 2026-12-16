@@ -174,7 +174,7 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
   public void start()
   {
     autoscalerExecutor.scheduleAtFixedRate(
-        supervisor.buildDynamicAllocationTask(this::computeTaskCountForScaleAction, () -> {}, emitter),
+        this::refreshMetricsAndSubmitScalingNotice,
         config.getScaleActionPeriodMillis(),
         config.getScaleActionPeriodMillis(),
         TimeUnit.MILLISECONDS
@@ -209,16 +209,56 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
     return computeOptimalTaskCount(lastKnownMetrics);
   }
 
-  public int computeTaskCountForScaleAction()
+  /**
+   * Fetches metrics on the autoscaler thread so that the supervisor notice thread
+   * is not blocked while stats are being fetched from all the tasks. The scaling
+   * notice submitted to the supervisor then uses only the recently fetched metrics.
+   */
+  void refreshMetricsAndSubmitScalingNotice()
+  {
+    try {
+      refreshMetrics();
+      supervisor.submitScalingNotice(this::computeTaskCountForScaleAction, () -> {});
+    }
+    catch (Throwable t) {
+      log.warn(t, "Could not submit scale action for supervisor[%s]", supervisorId);
+    }
+  }
+
+  /**
+   * Collects fresh metrics and stores them as {@link #lastKnownMetrics}.
+   * This method may block while stats are being fetched from the tasks and
+   * must not be called on the supervisor notice thread.
+   */
+  void refreshMetrics()
   {
     lastKnownMetrics = collectMetrics();
+  }
 
-    final int optimalTaskCount = computeOptimalTaskCount(lastKnownMetrics);
-    if (optimalTaskCount <= 0) {
+  /**
+   * Computes the task count for a scale action using the metrics most recently
+   * collected by {@link #refreshMetrics()}. Does not fetch any metrics itself.
+   */
+  public int computeTaskCountForScaleAction()
+  {
+    final CostMetrics metrics = lastKnownMetrics;
+    final int currentTaskCount = supervisor.getIoConfig().getTaskCount();
+
+    // Metrics are collected on the autoscaler thread, so the task count may have
+    // changed (e.g. due to a scale on task rollover) before this scale action ran.
+    if (metrics != null && metrics.getCurrentTaskCount() != currentTaskCount) {
+      log.info(
+          "Skipping scale action for supervisor[%s] as taskCount[%d] in collected metrics"
+          + " does not match current taskCount[%d].",
+          supervisorId, metrics.getCurrentTaskCount(), currentTaskCount
+      );
       return CANNOT_COMPUTE;
     }
 
-    final int currentTaskCount = supervisor.getIoConfig().getTaskCount();
+    final int optimalTaskCount = computeOptimalTaskCount(metrics);
+    if (optimalTaskCount <= 0) {
+      return CANNOT_COMPUTE;
+    }
 
     // Rollover-only scale-down mode: don't proactively scale down here.
     if (config.isScaleDownOnTaskRolloverOnly() && optimalTaskCount < currentTaskCount) {
@@ -464,6 +504,30 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
   }
 
   /**
+   * Extracts the average processing rate (records per second) from the task stats.
+   *
+   * @param taskStats the stats map from supervisor.getStats()
+   */
+  static double extractAvgProcessingRate(Map<String, Map<String, Object>> taskStats)
+  {
+    if (taskStats == null || taskStats.isEmpty()) {
+      return -1.;
+    }
+
+    // First try using the running average if any of the tasks has started reporting it
+    final double runningAverage = extractAutoscalerMetric(
+        taskStats,
+        SeekableStreamIndexTaskRunner.PROCESSING_RATE_RUNNING_AVG
+    );
+    if (runningAverage >= 0) {
+      return runningAverage;
+    } else {
+      // Fall back to the old moving average metric
+      return extractMovingAverage(taskStats);
+    }
+  }
+
+  /**
    * Extracts the average poll-idle-ratio metric from task stats.
    * This metric indicates how much time the consumer spends idle waiting for data.
    *
@@ -476,6 +540,30 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
       return -1.;
     }
 
+    // First try using running average metric if any of the task has started reporting it
+    final double runningAverage = extractAutoscalerMetric(
+        taskStats,
+        SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_RUNNING_AVG
+    );
+    if (runningAverage >= 0) {
+      return runningAverage;
+    } else {
+      // Fall back to the instantaneous metric
+      return extractAutoscalerMetric(
+          taskStats,
+          SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_KEY
+      );
+    }
+  }
+
+  /**
+   * Gets the value of the given metric averaged across all tasks that have reported the metric.
+   */
+  private static double extractAutoscalerMetric(
+      Map<String, Map<String, Object>> taskStats,
+      String metricName
+  )
+  {
     double sum = 0;
     int count = 0;
     for (Map<String, Object> groupMetrics : taskStats.values()) {
@@ -483,12 +571,12 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
         if (taskMetric instanceof Map) {
           Object autoScalerMetricsMap = ((Map<?, ?>) taskMetric).get(SeekableStreamIndexTaskRunner.AUTOSCALER_METRICS_KEY);
           if (autoScalerMetricsMap instanceof Map) {
-            Object pollIdleRatioAvg = ((Map<?, ?>) autoScalerMetricsMap).get(SeekableStreamIndexTaskRunner.POLL_IDLE_RATIO_KEY);
-            if (pollIdleRatioAvg instanceof Number) {
-              double taskPollIdleRatio = ((Number) pollIdleRatioAvg).doubleValue();
+            Object metricValue = ((Map<?, ?>) autoScalerMetricsMap).get(metricName);
+            if (metricValue instanceof Number) {
+              double metricDoubleValue = ((Number) metricValue).doubleValue();
               // Do not include negative values
-              if (taskPollIdleRatio >= 0) {
-                sum += taskPollIdleRatio;
+              if (metricDoubleValue >= 0) {
+                sum += metricDoubleValue;
                 count++;
               }
             }
@@ -576,7 +664,7 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
     final int partitionCount = supervisor.getPartitionCount();
 
     final Map<String, Map<String, Object>> taskStats = supervisor.getStats();
-    final double movingAvgRate = extractMovingAverage(taskStats);
+    final double movingAvgRate = extractAvgProcessingRate(taskStats);
     final double pollIdleRatio = extractPollIdleRatio(taskStats);
 
     if (!config.isUsePollIdleRatio() && aggregateLag > 0 && movingAvgRate > 0) {
@@ -640,6 +728,8 @@ public class CostBasedAutoScaler implements SupervisorTaskAutoScaler
           supervisorId, metrics.getAvgPartitionLag()
       ).emit();
       return Either.error("Lag is high but processing rate is zero");
+    } else if (config.isUsePollIdleRatio() && (metrics.getPollIdleRatio() < 0 || metrics.getPollIdleRatio() > 1)) {
+      return Either.error("Poll idle ratio metric not available");
     } else {
       return Either.value(true);
     }

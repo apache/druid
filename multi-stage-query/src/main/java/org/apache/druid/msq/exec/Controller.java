@@ -29,12 +29,10 @@ import org.apache.druid.msq.indexing.error.MSQErrorReport;
 import org.apache.druid.msq.kernel.StageId;
 import org.apache.druid.msq.statistics.PartialKeyStatisticsInformation;
 import org.apache.druid.query.QueryContext;
-import org.apache.druid.query.QueryContexts;
 import org.apache.druid.sql.calcite.run.SqlEngine;
 
 import javax.annotation.Nullable;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Interface for the controller of a multi-stage query. Each Controller is specific to a particular query.
@@ -47,12 +45,16 @@ public interface Controller
    * Unique task/query ID for the batch query run by this controller.
    *
    * Controller IDs must be globally unique. For tasks, this is the task ID from {@link MSQControllerTask#getId()}.
-   * For Dart, this is {@link QueryContexts#CTX_DART_QUERY_ID}, set by {@link SqlEngine#initContextMap(Map)}.
+   * For Dart, this is {@link org.apache.druid.query.context.QueryContextParameters#DART_QUERY_ID}, set by
+   * {@link SqlEngine#initContext(QueryContext)}.
    */
   String queryId();
 
   /**
    * Runs the controller logic in the current thread. Surrounding classes provide the execution thread.
+   *
+   * <p>Calls {@link QueryListener#onQueryComplete} before returning or throwing, so {@link #getReports()} returns
+   * the final report once this method exits.
    */
   void run(QueryListener listener) throws Exception;
 
@@ -132,8 +134,12 @@ public interface Controller
    */
   boolean hasWorker(String workerId);
 
+  /**
+   * Returns reports for this query: null if it has not started, a live snapshot while it runs, and the final report
+   * once it is complete. The final report is available by the time {@link QueryListener#onQueryComplete} is called.
+   */
   @Nullable
-  TaskReport.ReportMap liveReports();
+  TaskReport.ReportMap getReports();
 
   ControllerContext getControllerContext();
 

@@ -20,7 +20,8 @@
 package org.apache.druid.indexing.kafka.supervisor;
 
 import com.fasterxml.jackson.databind.InjectableValues;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -63,7 +65,7 @@ public class KafkaSupervisorSpecTest
     Assertions.assertEquals(message, exception.getMessage());
   }
 
-  private final ObjectMapper mapper;
+  private final JsonMapper mapper;
 
   public KafkaSupervisorSpecTest()
   {
@@ -74,7 +76,7 @@ public class KafkaSupervisorSpecTest
             .addValue(TaskMaster.class, null)
             .addValue(IndexerMetadataStorageCoordinator.class, null)
             .addValue(KafkaIndexTaskClientFactory.class, null)
-            .addValue(ObjectMapper.class, mapper)
+            .addValue(JsonMapper.class, mapper)
             .addValue(ServiceEmitter.class, new NoopServiceEmitter())
             .addValue(DruidMonitorSchedulerConfig.class, null)
             .addValue(RowIngestionMetersFactory.class, null)
@@ -148,12 +150,15 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals("metrics.*", spec.getIoConfig().getTopicPattern());
-    Assertions.assertNull(spec.getIoConfig().getTopic());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals("metrics.*", spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     String serialized = mapper.writeValueAsString(spec);
+    final JsonNode serializedSpec = mapper.readTree(serialized);
+    Assertions.assertTrue(serializedSpec.hasNonNull("dataSchema"));
+    Assertions.assertEquals(serializedSpec.get("spec").get("dataSchema"), serializedSpec.get("dataSchema"));
 
     // expect default values populated in reserialized string
     Assertions.assertTrue(serialized.contains("\"topicPattern\":\"metrics.*\""));
@@ -229,12 +234,12 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals(4, spec.getDataSchema().getAggregators().length);
-    Assertions.assertNotNull(spec.getIoConfig());
-    Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
-    Assertions.assertNull(spec.getIoConfig().getTopicPattern());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
+    Assertions.assertNotNull(spec.getSpec().getIOConfig());
+    Assertions.assertEquals("metrics", spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     Assertions.assertFalse(spec.isSuspended());
     String serialized = mapper.writeValueAsString(spec);
@@ -318,12 +323,12 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals(4, spec.getDataSchema().getAggregators().length);
-    Assertions.assertNotNull(spec.getIoConfig());
-    Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
-    Assertions.assertNull(spec.getIoConfig().getTopicPattern());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
+    Assertions.assertNotNull(spec.getSpec().getIOConfig());
+    Assertions.assertEquals("metrics", spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     Assertions.assertFalse(spec.isSuspended());
     String serialized = mapper.writeValueAsString(spec);
@@ -405,12 +410,12 @@ public class KafkaSupervisorSpecTest
     KafkaSupervisorSpec spec = mapper.readValue(json, KafkaSupervisorSpec.class);
 
     Assertions.assertNotNull(spec);
-    Assertions.assertNotNull(spec.getDataSchema());
-    Assertions.assertEquals(4, spec.getDataSchema().getAggregators().length);
-    Assertions.assertNotNull(spec.getIoConfig());
-    Assertions.assertEquals("metrics", spec.getIoConfig().getTopic());
-    Assertions.assertNull(spec.getIoConfig().getTopicPattern());
-    Assertions.assertNotNull(spec.getTuningConfig());
+    Assertions.assertNotNull(spec.getSpec().getDataSchema());
+    Assertions.assertEquals(4, spec.getSpec().getDataSchema().getAggregators().length);
+    Assertions.assertNotNull(spec.getSpec().getIOConfig());
+    Assertions.assertEquals("metrics", spec.getSpec().getIOConfig().getTopic());
+    Assertions.assertNull(spec.getSpec().getIOConfig().getTopicPattern());
+    Assertions.assertNotNull(spec.getSpec().getTuningConfig());
     Assertions.assertNull(spec.getContext());
     Assertions.assertFalse(spec.isSuspended());
 
@@ -464,12 +469,19 @@ public class KafkaSupervisorSpecTest
 
     // Mutate taskCount the same way SeekableStreamSupervisor.changeTaskCountInIOConfig does,
     // and verify that the mutation is picked up by serialization.
-    spec.getIoConfig().setTaskCount(50);
+    spec.getSpec().getIOConfig().setTaskCount(50);
     final byte[] payload = mapper.writeValueAsBytes(spec);
     final KafkaSupervisorSpec roundTripped =
         (KafkaSupervisorSpec) mapper.readValue(payload, SupervisorSpec.class);
-    Assertions.assertEquals(50, roundTripped.getIoConfig().getTaskCount());
-    Assertions.assertTrue(roundTripped.getIoConfig().isTaskCountExplicit());
+    Assertions.assertEquals(50, roundTripped.getSpec().getIOConfig().getTaskCount());
+    Assertions.assertTrue(roundTripped.getSpec().getIOConfig().isTaskCountExplicit());
+  }
+
+  @Test
+  public void testGetSource()
+  {
+    Assertions.assertEquals("metrics", getSpec("metrics", null).getSource());
+    Assertions.assertEquals("metrics-.*", getSpec(null, "metrics-.*").getSource());
   }
 
   @Test
@@ -575,6 +587,35 @@ public class KafkaSupervisorSpecTest
     Assertions.assertEquals("metrics", backfill.getSpec().getIOConfig().getTopic());
     Assertions.assertEquals(2, backfill.getSpec().getIOConfig().getTaskCount());
     Assertions.assertEquals(boundedStreamConfig, backfill.getSpec().getIOConfig().getBoundedStreamConfig());
+  }
+
+  @Test
+  public void testCreateBackfillSpecDropsPartitionSelection()
+  {
+    final KafkaSupervisorSpec spec = new KafkaSupervisorSpecBuilder()
+        .withDataSchema(
+            schema -> schema
+                .withTimestamp(TimestampSpec.DEFAULT)
+                .withAggregators(new CountAggregatorFactory("rows"))
+                .withGranularity(new UniformGranularitySpec(Granularities.HOUR, Granularities.NONE, null))
+        )
+        .withIoConfig(
+            ioConfig -> ioConfig
+                .withJsonInputFormat()
+                .withConsumerProperties(Map.of("bootstrap.servers", "localhost:9092"))
+                .withPartitionIds(Set.of(0))
+        )
+        .build("testDs", "metrics");
+    final BoundedStreamConfig boundedStreamConfig = new BoundedStreamConfig(Map.of("0", 100L), Map.of("0", 500L));
+
+    final KafkaSupervisorSpec backfill = spec.createBackfillSpec("backfill-id", boundedStreamConfig, 1);
+
+    // The bounded backfill reads its own range, so it must not inherit the selection.
+    Assertions.assertNull(backfill.getSpec().getIOConfig().getPartitionIds());
+    Assertions.assertEquals(boundedStreamConfig, backfill.getSpec().getIOConfig().getBoundedStreamConfig());
+
+    // The source spec keeps its selection.
+    Assertions.assertEquals(Set.of(0), spec.getSpec().getIOConfig().getPartitionIds());
   }
 
   private KafkaSupervisorSpec getSpec(String topic, String topicPattern)

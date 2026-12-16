@@ -91,9 +91,8 @@ public final class SeekableRoaringIntIterator implements PeekableIntIterator
       setContainer(highLowContainer.advanceUntil((char) targetKey, index));
     } else {
       // Moving backwards one or more container(s).
-      final int found = highLowContainer.getContainerIndex((char) targetKey);
-      // A miss returns -(insertionPoint + 1), and the insertion point is the first container above targetKey.
-      setContainer(found >= 0 ? found : -found - 1);
+      // advanceUntil from before the first container returns the first container at or above targetKey.
+      setContainer(highLowContainer.advanceUntil((char) targetKey, -1));
     }
 
     if (ok && (shiftedKey >>> 16) == targetKey) {

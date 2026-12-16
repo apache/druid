@@ -19,18 +19,20 @@
 
 package org.apache.druid.indexing.compact;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.base.Supplier;
 import com.google.inject.Inject;
 import org.apache.druid.client.DataSourcesSnapshot;
 import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.indexer.TaskLocation;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.actions.TaskActionClientFactory;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.GlobalTaskLockbox;
+import org.apache.druid.indexing.overlord.OverlordMode;
 import org.apache.druid.indexing.overlord.TaskMaster;
 import org.apache.druid.indexing.overlord.TaskQueryTool;
 import org.apache.druid.indexing.overlord.TaskRunner;
@@ -53,7 +55,6 @@ import org.apache.druid.server.compaction.CompactionStatusTracker;
 import org.apache.druid.server.coordinator.AutoCompactionSnapshot;
 import org.apache.druid.server.coordinator.ClusterCompactionConfig;
 import org.apache.druid.server.coordinator.CompactionConfigValidationResult;
-import org.apache.druid.server.coordinator.CoordinatorOverlordServiceConfig;
 import org.apache.druid.server.coordinator.DataSourceCompactionConfig;
 import org.apache.druid.server.coordinator.DruidCompactionConfig;
 import org.apache.druid.server.coordinator.duty.CompactSegments;
@@ -101,7 +102,7 @@ public class OverlordCompactionScheduler implements CompactionScheduler
   private final LocalOverlordClient overlordClient;
   private final BrokerClient brokerClient;
   private final ServiceEmitter emitter;
-  private final ObjectMapper objectMapper;
+  private final JsonMapper objectMapper;
   private final TaskMaster taskMaster;
 
   private final Supplier<DruidCompactionConfig> compactionConfigSupplier;
@@ -154,13 +155,13 @@ public class OverlordCompactionScheduler implements CompactionScheduler
       SegmentsMetadataManagerConfig segmentManagerConfig,
       Supplier<DruidCompactionConfig> compactionConfigSupplier,
       CompactionStatusTracker statusTracker,
-      CoordinatorOverlordServiceConfig coordinatorOverlordServiceConfig,
+      OverlordMode overlordMode,
       TaskActionClientFactory taskActionClientFactory,
       DruidInputSourceFactory druidInputSourceFactory,
       ScheduledExecutorFactory executorFactory,
       BrokerClient brokerClient,
       ServiceEmitter emitter,
-      ObjectMapper objectMapper,
+      @Json JsonMapper objectMapper,
       IndexingStateStorage indexingStateStorage,
       IndexingStateCache indexingStateCache
   )
@@ -179,7 +180,7 @@ public class OverlordCompactionScheduler implements CompactionScheduler
     this.executor = executorFactory.create(1, "CompactionScheduler-%s");
     this.statusTracker = statusTracker;
     this.shouldPollSegments = segmentManager != null
-                              && !coordinatorOverlordServiceConfig.isEnabled();
+                              && overlordMode == OverlordMode.STANDALONE;
     this.overlordClient = new LocalOverlordClient(taskMaster, taskQueryTool, objectMapper);
     this.brokerClient = brokerClient;
     this.activeSupervisors = new ConcurrentHashMap<>();

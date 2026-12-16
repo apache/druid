@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 public class OffsetSnapshotTest
 {
@@ -132,5 +133,56 @@ public class OffsetSnapshotTest
 
     Assertions.assertEquals(Map.of(1, 10L), snapshot.getHighestIngestedOffsets());
     Assertions.assertEquals(Map.of(2, 20L), snapshot.getLatestOffsetsFromStream());
+  }
+
+  @Test
+  public void testOffsetSnapshot_missingPartitions()
+  {
+    OffsetSnapshot<Integer, Long> snapshot = OffsetSnapshot.of(
+        Map.of(0, 10L, 1, 20L, 5, 50L),
+        Map.of(0, 100L, 1, 200L, 2, 300L)
+    );
+
+    Assertions.assertEquals(Set.of(5), snapshot.getMissingStreamPartitions());
+    Assertions.assertEquals(Set.of(2), snapshot.getMissingTaskPartitions());
+  }
+
+  @Test
+  public void testOffsetSnapshot_noMissingPartitionsWhenKeysMatch()
+  {
+    OffsetSnapshot<Integer, Long> snapshot = OffsetSnapshot.of(
+        Map.of(0, 10L, 1, 20L),
+        Map.of(0, 100L, 1, 200L)
+    );
+
+    Assertions.assertTrue(snapshot.getMissingStreamPartitions().isEmpty());
+    Assertions.assertTrue(snapshot.getMissingTaskPartitions().isEmpty());
+  }
+
+  @Test
+  public void testOffsetSnapshot_missingPartitionsIgnoreNullOffsets()
+  {
+    Map<Integer, Long> current = new HashMap<>();
+    current.put(0, 10L);
+    current.put(1, null);
+    Map<Integer, Long> end = new HashMap<>();
+    end.put(0, 100L);
+    end.put(1, 200L);
+    end.put(2, null);
+
+    OffsetSnapshot<Integer, Long> snapshot = OffsetSnapshot.of(current, end);
+
+    // Partition 1 has a null ingested offset, so it is missing on the task side
+    Assertions.assertEquals(Set.of(1), snapshot.getMissingTaskPartitions());
+    Assertions.assertTrue(snapshot.getMissingStreamPartitions().isEmpty());
+  }
+
+  @Test
+  public void testOffsetSnapshot_allPartitionsMissingWhenOneSideIsEmpty()
+  {
+    OffsetSnapshot<Integer, Long> snapshot = OffsetSnapshot.of(Map.of(0, 10L), null);
+
+    Assertions.assertEquals(Set.of(0), snapshot.getMissingStreamPartitions());
+    Assertions.assertTrue(snapshot.getMissingTaskPartitions().isEmpty());
   }
 }

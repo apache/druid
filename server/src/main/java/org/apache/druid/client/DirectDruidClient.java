@@ -24,7 +24,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.smile.SmileConstants;
 import com.fasterxml.jackson.dataformat.smile.SmileFactory;
 import com.fasterxml.jackson.jaxrs.smile.SmileMediaTypes;
-import com.google.common.base.Preconditions;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -36,6 +35,7 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponse;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.guava.BaseSequence;
 import org.apache.druid.java.util.common.guava.Sequence;
@@ -64,6 +64,7 @@ import org.apache.druid.query.QueryWatcher;
 import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.aggregation.MetricManipulatorFns;
 import org.apache.druid.query.context.ConcurrentResponseContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.server.QueryResource;
 import org.apache.druid.utils.CloseableUtils;
@@ -74,9 +75,10 @@ import javax.ws.rs.core.MediaType;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
-import java.net.URL;
 import java.util.Enumeration;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -92,6 +94,10 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class DirectDruidClient<T> implements QueryRunner<T>
 {
+  /**
+   * @deprecated Use {@link QueryContextParameters#QUERY_FAIL_TIME} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String QUERY_FAIL_TIME = "queryFailTime";
 
   private static final Logger log = new Logger(DirectDruidClient.class);
@@ -108,6 +114,17 @@ public class DirectDruidClient<T> implements QueryRunner<T>
   private final AtomicInteger openConnections;
   private final boolean isSmile;
   private final ScheduledExecutorService queryCancellationExecutor;
+  private final Set<FailableResponseHandler> openRequests = ConcurrentHashMap.newKeySet();
+
+  private interface FailableResponseHandler extends HttpResponseHandler<InputStream, InputStream>
+  {
+    /**
+     * Fails the request if it is still open.
+     *
+     * @return whether this call failed the request
+     */
+    boolean failOpenRequest(String reason);
+  }
 
   /**
    * Removes the magical fields added by {@link #makeResponseContextForQuery()}.
@@ -154,6 +171,29 @@ public class DirectDruidClient<T> implements QueryRunner<T>
     return openConnections.get();
   }
 
+  public boolean hasOpenRequests()
+  {
+    return !openRequests.isEmpty();
+  }
+
+  /**
+   * Fails the requests of this client that are still open and closes their connections, so that no consumer waits for
+   * them any longer.
+   *
+   * @param reason named by the failure message of each request
+   * @return the number of requests that this call failed
+   */
+  public int failOpenRequests(String reason)
+  {
+    int failed = 0;
+    for (FailableResponseHandler request : openRequests) {
+      if (request.failOpenRequest(reason)) {
+        failed++;
+      }
+    }
+    return failed;
+  }
+
   @Override
   public Sequence<T> run(final QueryPlus<T> queryPlus, final ResponseContext context)
   {
@@ -172,13 +212,13 @@ public class DirectDruidClient<T> implements QueryRunner<T>
       final long requestStartTimeNs = System.nanoTime();
       final QueryContext queryContext = query.context();
       // Will NPE if the value is not set.
-      final long timeoutAt = queryContext.getLong(QUERY_FAIL_TIME);
+      final long timeoutAt = queryContext.get(QueryContextParameters.QUERY_FAIL_TIME);
       final long maxScatterGatherBytes = queryContext.getMaxScatterGatherBytes();
       final AtomicLong totalBytesGathered = context.getTotalBytes();
       final long maxQueuedBytes = queryContext.getMaxQueuedBytes(0);
       final boolean usingBackpressure = maxQueuedBytes > 0;
 
-      final HttpResponseHandler<InputStream, InputStream> responseHandler = new HttpResponseHandler<>()
+      final FailableResponseHandler responseHandler = new FailableResponseHandler()
       {
         private final AtomicLong totalByteCount = new AtomicLong(0);
         private final AtomicLong queuedByteCount = new AtomicLong(0);
@@ -222,7 +262,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
           }
         }
 
-        private final AtomicReference<TrafficCop> trafficCopRef = new AtomicReference<>();
+        private volatile TrafficCop trafficCop;
 
         private QueryMetrics<? super Query<T>> queryMetrics;
         private long responseStartTimeNs;
@@ -257,7 +297,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
           return !usingBackpressure || currentQueuedByteCount < maxQueuedBytes;
         }
 
-        private InputStream dequeue() throws InterruptedException
+        private InputStream dequeue(TrafficCop trafficCop) throws InterruptedException
         {
           final InputStreamHolder holder = queue.poll(checkQueryTimeout(), TimeUnit.MILLISECONDS);
           if (holder == null) {
@@ -266,8 +306,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
 
           final long currentQueuedByteCount = queuedByteCount.addAndGet(-holder.getLength());
           if (usingBackpressure && currentQueuedByteCount < maxQueuedBytes) {
-            long backPressureTime = Preconditions.checkNotNull(trafficCopRef.get(), "No TrafficCop, how can this be?")
-                                                 .resume(holder.getChunkNum());
+            long backPressureTime = trafficCop.resume(holder.getChunkNum());
             channelSuspendedTime.addAndGet(backPressureTime);
           }
 
@@ -422,9 +461,17 @@ public class DirectDruidClient<T> implements QueryRunner<T>
         }
 
         @Override
+        public void requestStarted(TrafficCop trafficCop)
+        {
+          this.trafficCop = trafficCop;
+          if (failure.get() != null) {
+            trafficCop.abort();
+          }
+        }
+
+        @Override
         public ClientResponse<InputStream> handleResponse(HttpResponse response, TrafficCop trafficCop)
         {
-          trafficCopRef.set(trafficCop);
           checkQueryTimeout();
           // Netty 4: the initial HttpResponse carries no body, so the status and Content-Type are recorded
           // here and the body itself is inspected on the first HttpContent chunk. The goal is to detect a
@@ -511,7 +558,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
                       }
 
                       try {
-                        return dequeue();
+                        return dequeue(trafficCop);
                       }
                       catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
@@ -529,20 +576,9 @@ public class DirectDruidClient<T> implements QueryRunner<T>
                 @Override
                 public void close()
                 {
-                  final TrafficCop trafficCop;
-                  synchronized (done) {
-                    if (done.get()) {
-                      return;
-                    }
-                    // Stop buffering further chunks (see enqueue()) and drop anything already buffered so the
-                    // underlying Netty ChannelBuffers can be released.
-                    discard.set(true);
-                    queue.clear();
-                    trafficCop = trafficCopRef.get();
-                  }
-                  if (trafficCop == null) {
-                    return;
-                  }
+                  requestEnded();
+                  discard.set(true);
+                  queue.clear();
                   trafficCop.abort();
                 }
               },
@@ -629,6 +665,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
         @Override
         public ClientResponse<InputStream> done(ClientResponse<InputStream> clientResponse)
         {
+          requestEnded();
           // Runs before the stream is completed so the failure reaches the caller the same way a chunk-detected
           // non-JSON body does: synchronously here, or via exceptionCaught in NettyHttpClient.
           failIfUnresolvedProxyErrorBody();
@@ -680,12 +717,45 @@ public class DirectDruidClient<T> implements QueryRunner<T>
           setupResponseReadFailure(msg, e);
         }
 
+        @Override
+        public boolean failOpenRequest(String reason)
+        {
+          if (!openRequests.remove(this)) {
+            return false;
+          }
+          publishFailure(
+              StringUtils.format("Query[%s] url[%s] failed with reason[%s]", query.getId(), url, reason),
+              null
+          );
+          if (trafficCop != null) {
+            trafficCop.abort();
+          }
+          return true;
+        }
+
+        private void requestEnded()
+        {
+          openRequests.remove(this);
+        }
+
         private void setupResponseReadFailure(String msg, Throwable th)
         {
+          requestEnded();
           emitNodeMetrics(System.nanoTime() - requestStartTimeNs);
+          publishFailure(msg, th);
+        }
+
+        /**
+         * Fails the response stream for its consumer, unless it failed already. Unlike
+         * {@link #setupResponseReadFailure} it does not touch the query metrics, so any thread may call it.
+         */
+        private void publishFailure(String msg, Throwable th)
+        {
           // Publish message and cause together as one Failure so a reader that observes a non-null failure()
           // always sees the cause that goes with it; see the field comment on failure.
-          failure.set(new Failure(msg, th));
+          if (!failure.compareAndSet(null, new Failure(msg, th))) {
+            return;
+          }
           queue.clear();
           queue.offer(
               InputStreamHolder.fromStream(
@@ -755,8 +825,9 @@ public class DirectDruidClient<T> implements QueryRunner<T>
           long timeLeft = timeoutAt - System.currentTimeMillis();
           if (timeLeft <= 0) {
             String msg = StringUtils.format("Query[%s] url[%s] timed out.", query.getId(), url);
-            setupResponseReadFailure(msg, null);
-            throw new QueryTimeoutException(msg);
+            final QueryTimeoutException e = new QueryTimeoutException(msg);
+            setupResponseReadFailure(msg, e);
+            throw e;
           } else {
             return timeLeft;
           }
@@ -773,8 +844,9 @@ public class DirectDruidClient<T> implements QueryRunner<T>
                 currentTotalBytesGathered,
                 maxScatterGatherBytes
             );
-            setupResponseReadFailure(msg, null);
-            throw new ResourceLimitExceededException(msg);
+            final ResourceLimitExceededException e = new ResourceLimitExceededException(msg);
+            setupResponseReadFailure(msg, e);
+            throw e;
           }
         }
       };
@@ -788,11 +860,12 @@ public class DirectDruidClient<T> implements QueryRunner<T>
       // increment is moved up so that if future initialization is queued by some other process,
       // we can increment the count earlier so that we can route the request to a different server
       openConnections.getAndIncrement();
+      openRequests.add(responseHandler);
       try {
         future = httpClient.go(
             new Request(
                 HttpMethod.POST,
-                new URL(url)
+                URIs.toURL(url)
             ).setContent(objectMapper.writeValueAsBytes(Queries.withTimeout(query, timeLeft)))
              .setHeader(
                  HttpHeaders.Names.CONTENT_TYPE,
@@ -804,6 +877,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
       }
       catch (Exception e) {
         openConnections.getAndDecrement();
+        openRequests.remove(responseHandler);
         throw e;
       }
 
@@ -822,6 +896,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
             public void onFailure(Throwable t)
             {
               openConnections.getAndDecrement();
+              openRequests.remove(responseHandler);
               if (future.isCancelled()) {
                 cancelQuery(query, cancelUrl);
               }
@@ -879,7 +954,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
     Runnable cancelRunnable = () -> {
       try {
         Future<StatusResponseHolder> responseFuture = httpClient.go(
-            new Request(HttpMethod.DELETE, new URL(cancelUrl))
+            new Request(HttpMethod.DELETE, URIs.toURL(cancelUrl))
             .setContent(objectMapper.writeValueAsBytes(query))
             .setHeader(HttpHeaders.Names.CONTENT_TYPE, isSmile ? SmileMediaTypes.APPLICATION_JACKSON_SMILE : MediaType.APPLICATION_JSON),
             StatusResponseHandler.getInstance(),
