@@ -162,6 +162,16 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
       { value: 'false', documentation: 'Use balancer strategy for assignment' },
     ],
   },
+  {
+    path: '$.preferAssignmentBySegmentLoadSpec',
+    completions: [
+      {
+        value: 'true',
+        documentation: 'Prefer assigning to a Historical already serving the same load spec',
+      },
+      { value: 'false', documentation: 'Assign using the normal strategy (default)' },
+    ],
+  },
   // Numeric values
   {
     path: '$.millisToWaitBeforeDeleting',
