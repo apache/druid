@@ -27,9 +27,11 @@ import org.apache.druid.server.coordinator.ServerHolder;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -42,14 +44,20 @@ public class SegmentReplicaCountMap
 {
   private final Map<SegmentId, Map<String, SegmentReplicaCount>> replicaCounts = new HashMap<>();
 
-  static SegmentReplicaCountMap create(DruidCluster cluster)
+  /**
+   * Full-load replicas currently served, grouped by tier and {@link DataSegment#getLoadSpec()}, so we can assign a
+   * segment to a historical already serving the same load spec.
+   */
+  private final Map<String, Map<Map<String, Object>, List<ServerWithSegment>>> serversByLoadSpec = new HashMap<>();
+
+  static SegmentReplicaCountMap create(DruidCluster cluster, boolean trackLoadSpecs)
   {
     final SegmentReplicaCountMap replicaCountMap = new SegmentReplicaCountMap();
-    replicaCountMap.initReplicaCounts(cluster);
+    replicaCountMap.initReplicaCounts(cluster, trackLoadSpecs);
     return replicaCountMap;
   }
 
-  private void initReplicaCounts(DruidCluster cluster)
+  private void initReplicaCounts(DruidCluster cluster, boolean trackLoadSpecs)
   {
     cluster.getManagedHistoricals().forEach(
         (tier, historicals) -> historicals.forEach(
@@ -61,6 +69,15 @@ public class SegmentReplicaCountMap
                 final SegmentReplicaCount replicaCount = computeIfAbsent(segment.getId(), tier);
                 if (DataSegmentAndLoadProfile.profileOf(segment) == null) {
                   replicaCount.incrementLoaded();
+
+                  if (trackLoadSpecs) {
+                    final Map<String, Object> loadSpec = segment.getLoadSpec();
+                    if (loadSpec != null && !loadSpec.isEmpty()) {
+                      serversByLoadSpec.computeIfAbsent(tier, t -> new HashMap<>())
+                                       .computeIfAbsent(loadSpec, ls -> new ArrayList<>())
+                                       .add(new ServerWithSegment(segment, serverHolder));
+                    }
+                  }
                 } else {
                   partiallyLoadedIds.add(segment.getId());
                   replicaCount.incrementLoadedWithPartialProfile();
@@ -141,5 +158,25 @@ public class SegmentReplicaCountMap
   public SegmentReplicationStatus toReplicationStatus()
   {
     return new SegmentReplicationStatus(replicaCounts);
+  }
+
+  /**
+   * Servers in {@code tier} already serving a full-load segment with the given {@code loadSpec}, paired with the
+   * matched replica.
+   */
+  public List<ServerWithSegment> getServersWithLoadSpec(String tier, Map<String, Object> loadSpec)
+  {
+    if (loadSpec == null || loadSpec.isEmpty()) {
+      return Collections.emptyList();
+    }
+    return serversByLoadSpec.getOrDefault(tier, Collections.emptyMap())
+                            .getOrDefault(loadSpec, Collections.emptyList());
+  }
+
+  /**
+   * Pairs a server with the specific replica it serves.
+   */
+  public record ServerWithSegment(DataSegment segment, ServerHolder server)
+  {
   }
 }

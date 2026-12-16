@@ -62,6 +62,7 @@ public class CoordinatorDynamicConfig
   private final int balancerComputeThreads;
   private final boolean useRoundRobinSegmentAssignment;
   private final boolean smartSegmentLoading;
+  private final boolean preferAssignmentBySegmentLoadSpec;
 
   /**
    * List of specific data sources for which kill tasks are sent in {@link KillUnusedSegments}.
@@ -141,6 +142,7 @@ public class CoordinatorDynamicConfig
       @JsonProperty("replicateAfterLoadTimeout") boolean replicateAfterLoadTimeout,
       @JsonProperty("useRoundRobinSegmentAssignment") @Nullable Boolean useRoundRobinSegmentAssignment,
       @JsonProperty("smartSegmentLoading") @Nullable Boolean smartSegmentLoading,
+      @JsonProperty("preferAssignmentBySegmentLoadSpec") @Nullable Boolean preferAssignmentBySegmentLoadSpec,
       @JsonProperty("debugDimensions") @Nullable Map<String, String> debugDimensions,
       @JsonProperty("turboLoadingNodes") @Nullable Set<String> turboLoadingNodes,
       @JsonProperty("cloneServers") @Nullable Map<String, String> cloneServers,
@@ -152,6 +154,7 @@ public class CoordinatorDynamicConfig
         markSegmentAsUnusedDelayMillis;
     this.maxSegmentsToMove = maxSegmentsToMove;
     this.smartSegmentLoading = Builder.valueOrDefault(smartSegmentLoading, Defaults.SMART_SEGMENT_LOADING);
+    this.preferAssignmentBySegmentLoadSpec = Builder.valueOrDefault(preferAssignmentBySegmentLoadSpec, Defaults.PREFER_ASSIGNMENT_BY_SEGMENT_LOAD_SPEC);
 
     this.replicantLifetime = replicantLifetime;
     this.replicationThrottleLimit = replicationThrottleLimit;
@@ -347,6 +350,15 @@ public class CoordinatorDynamicConfig
   }
 
   /**
+   * Whether segment assignment should prefer a historical already serving a different segment with the same load spec.
+   */
+  @JsonProperty
+  public boolean isPreferAssignmentBySegmentLoadSpec()
+  {
+    return preferAssignmentBySegmentLoadSpec;
+  }
+
+  /**
    * List of historical servers to 'decommission'. Coordinator will not assign new segments to 'decommissioning'
    * servers, and segments will be moved away from them to be placed on non-decommissioning servers.
    *
@@ -455,6 +467,7 @@ public class CoordinatorDynamicConfig
            ", decommissioningNodes=" + decommissioningNodes +
            ", pauseCoordination=" + pauseCoordination +
            ", replicateAfterLoadTimeout=" + replicateAfterLoadTimeout +
+           ", preferAssignmentBySegmentLoadSpec=" + preferAssignmentBySegmentLoadSpec +
            ", turboLoadingNodes=" + turboLoadingNodes +
            ", cloneServers=" + cloneServers +
            ", cloneSyncCriteria=" + cloneSyncCriteria +
@@ -483,6 +496,7 @@ public class CoordinatorDynamicConfig
            && maxSegmentsInNodeLoadingQueue == that.maxSegmentsInNodeLoadingQueue
            && useRoundRobinSegmentAssignment == that.useRoundRobinSegmentAssignment
            && smartSegmentLoading == that.smartSegmentLoading
+           && preferAssignmentBySegmentLoadSpec == that.preferAssignmentBySegmentLoadSpec
            && pauseCoordination == that.pauseCoordination
            && Objects.equals(
                specificDataSourcesToKillUnusedSegmentsIn,
@@ -512,6 +526,7 @@ public class CoordinatorDynamicConfig
         maxSegmentsInNodeLoadingQueue,
         useRoundRobinSegmentAssignment,
         smartSegmentLoading,
+        preferAssignmentBySegmentLoadSpec,
         replicateAfterLoadTimeout,
         specificDataSourcesToKillUnusedSegmentsIn,
         killTaskSlotRatio,
@@ -555,6 +570,7 @@ public class CoordinatorDynamicConfig
     static final boolean REPLICATE_AFTER_LOAD_TIMEOUT = false;
     static final boolean USE_ROUND_ROBIN_ASSIGNMENT = true;
     static final boolean SMART_SEGMENT_LOADING = true;
+    static final boolean PREFER_ASSIGNMENT_BY_SEGMENT_LOAD_SPEC = false;
 
     static final double KILL_TASK_SLOT_RATIO = 0.1;
     static final int MAX_KILL_TASK_SLOTS = Integer.MAX_VALUE;
@@ -578,6 +594,7 @@ public class CoordinatorDynamicConfig
     private Boolean replicateAfterLoadTimeout;
     private Boolean useRoundRobinSegmentAssignment;
     private Boolean smartSegmentLoading;
+    private Boolean preferAssignmentBySegmentLoadSpec;
     private Set<String> turboLoadingNodes;
     private Map<String, String> cloneServers;
     private CloneSyncCriteria cloneSyncCriteria;
@@ -604,6 +621,7 @@ public class CoordinatorDynamicConfig
         @JsonProperty("replicateAfterLoadTimeout") @Nullable Boolean replicateAfterLoadTimeout,
         @JsonProperty("useRoundRobinSegmentAssignment") @Nullable Boolean useRoundRobinSegmentAssignment,
         @JsonProperty("smartSegmentLoading") @Nullable Boolean smartSegmentLoading,
+        @JsonProperty("preferAssignmentBySegmentLoadSpec") @Nullable Boolean preferAssignmentBySegmentLoadSpec,
         @JsonProperty("debugDimensions") @Nullable Map<String, String> debugDimensions,
         @JsonProperty("turboLoadingNodes") @Nullable Set<String> turboLoadingNodes,
         @JsonProperty("cloneServers") @Nullable Map<String, String> cloneServers,
@@ -626,6 +644,7 @@ public class CoordinatorDynamicConfig
       this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
       this.useRoundRobinSegmentAssignment = useRoundRobinSegmentAssignment;
       this.smartSegmentLoading = smartSegmentLoading;
+      this.preferAssignmentBySegmentLoadSpec = preferAssignmentBySegmentLoadSpec;
       this.debugDimensions = debugDimensions;
       this.turboLoadingNodes = turboLoadingNodes;
       this.cloneServers = cloneServers;
@@ -648,6 +667,12 @@ public class CoordinatorDynamicConfig
     public Builder withSmartSegmentLoading(boolean smartSegmentLoading)
     {
       this.smartSegmentLoading = smartSegmentLoading;
+      return this;
+    }
+
+    public Builder withPreferAssignmentBySegmentLoadSpec(boolean preferAssignmentBySegmentLoadSpec)
+    {
+      this.preferAssignmentBySegmentLoadSpec = preferAssignmentBySegmentLoadSpec;
       return this;
     }
 
@@ -766,6 +791,7 @@ public class CoordinatorDynamicConfig
           valueOrDefault(replicateAfterLoadTimeout, Defaults.REPLICATE_AFTER_LOAD_TIMEOUT),
           valueOrDefault(useRoundRobinSegmentAssignment, Defaults.USE_ROUND_ROBIN_ASSIGNMENT),
           valueOrDefault(smartSegmentLoading, Defaults.SMART_SEGMENT_LOADING),
+          valueOrDefault(preferAssignmentBySegmentLoadSpec, Defaults.PREFER_ASSIGNMENT_BY_SEGMENT_LOAD_SPEC),
           debugDimensions,
           turboLoadingNodes,
           cloneServers,
@@ -800,6 +826,7 @@ public class CoordinatorDynamicConfig
           valueOrDefault(replicateAfterLoadTimeout, defaults.getReplicateAfterLoadTimeout()),
           valueOrDefault(useRoundRobinSegmentAssignment, defaults.isUseRoundRobinSegmentAssignment()),
           valueOrDefault(smartSegmentLoading, defaults.isSmartSegmentLoading()),
+          valueOrDefault(preferAssignmentBySegmentLoadSpec, defaults.isPreferAssignmentBySegmentLoadSpec()),
           valueOrDefault(debugDimensions, defaults.getDebugDimensions()),
           valueOrDefault(turboLoadingNodes, defaults.getTurboLoadingNodes()),
           valueOrDefault(cloneServers, defaults.getCloneServers()),
