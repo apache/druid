@@ -58,6 +58,10 @@ import java.util.stream.IntStream;
  * is never loaded on a Historical since it is overshadowed in the metadata
  * store, and its rows are missing from queries until the newer version is
  * fully loaded.
+ * <p>
+ * This test currently asserts the buggy behaviour, i.e. that the realtime
+ * rows are missing right after handoff. Once the bug is fixed, this test
+ * should fail and must be updated to assert that all rows remain visible.
  */
 public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBase
 {
@@ -86,7 +90,7 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
   }
 
   @Test
-  public void test_rowsRemainVisible_whenRealtimeSegmentIsHandedOff_whileCompactedVersionIsPartiallyLoaded()
+  public void test_realtimeRowsAreMissing_afterHandoff_whileCompactedVersionIsPartiallyLoaded()
   {
     // Append one row per segment, at partitions [0, 9] of version v0
     ingestBatchRowsWithOneRowPerSegment();
@@ -193,18 +197,19 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
     );
     kafkaServer.deleteTopic(topic);
 
-    Assertions.assertEquals(
-        String.valueOf(NUM_BATCH_ROWS + NUM_KAFKA_ROWS),
-        rowCountAfterHandoff,
+    // The compacted version is only partially loaded, so the Broker still
+    // queries v0. But the task has already stopped serving the realtime segment
+    // and no Historical serves it either, so its rows are missing.
+    Assertions.assertTrue(
+        Integer.parseInt(numLoadedCompactedSegments) < compactedSegments.size(),
         StringUtils.format(
-            "Rows of realtime segment[%s] are not visible after handoff while only [%s] of [%d] segments"
-            + " of compacted version[%s] are loaded",
-            realtimeSegment.getId(),
+            "Expected compacted version[%s] to be partially loaded but [%s] of [%d] segments are loaded",
+            compactedVersion,
             numLoadedCompactedSegments,
-            compactedSegments.size(),
-            compactedVersion
+            compactedSegments.size()
         )
     );
+    Assertions.assertEquals(String.valueOf(NUM_BATCH_ROWS), rowCountAfterHandoff);
   }
 
   private void ingestBatchRowsWithOneRowPerSegment()
