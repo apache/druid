@@ -54,17 +54,6 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
   private final AtomicReference<CacheStats> priorStats = new AtomicReference<>(CacheStats.empty());
   private final CaffeineCacheConfig config;
 
-  public static CaffeineCache create(final CaffeineCacheConfig config)
-  {
-    return create(config, config.createExecutor());
-  }
-
-  // Used in testing
-  public static CaffeineCache create(final CaffeineCacheConfig config, final Executor executor)
-  {
-    return create(config, executor, new RuntimeInfo());
-  }
-
   public static CaffeineCache create(
       final CaffeineCacheConfig config,
       final Executor executor,

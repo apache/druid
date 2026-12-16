@@ -60,12 +60,8 @@ public class LookupConfig
   /**
    * @param snapshotWorkingDir working directory to store lookups snapshot file, passing null or empty string will
    *                           disable the snapshot utility
+   * @param runtimeInfo runtime information used to calculate the default lookup-loading thread count
    */
-  public LookupConfig(final String snapshotWorkingDir)
-  {
-    this(snapshotWorkingDir, new RuntimeInfo());
-  }
-
   @JsonCreator
   public LookupConfig(
       @JsonProperty("snapshotWorkingDir") final String snapshotWorkingDir,

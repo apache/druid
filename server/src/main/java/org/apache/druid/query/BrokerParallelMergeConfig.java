@@ -50,28 +50,6 @@ public class BrokerParallelMergeConfig
   @JsonProperty
   private final int smallBatchNumRows;
 
-  public BrokerParallelMergeConfig(
-      @Nullable final Boolean useParallelMergePool,
-      @Nullable final Integer parallelism,
-      @Nullable final Long awaitShutdownMillis,
-      @Nullable final Integer defaultMaxQueryParallelism,
-      @Nullable final Integer targetRunTimeMillis,
-      @Nullable final Integer initialYieldNumRows,
-      @Nullable final Integer smallBatchNumRows
-  )
-  {
-    this(
-        useParallelMergePool,
-        parallelism,
-        awaitShutdownMillis,
-        defaultMaxQueryParallelism,
-        targetRunTimeMillis,
-        initialYieldNumRows,
-        smallBatchNumRows,
-        new RuntimeInfo()
-    );
-  }
-
   @JsonCreator
   public BrokerParallelMergeConfig(
       @JsonProperty("useParallelMergePool") @Nullable Boolean useParallelMergePool,
@@ -133,7 +111,7 @@ public class BrokerParallelMergeConfig
   @VisibleForTesting
   public BrokerParallelMergeConfig()
   {
-    this(null, null, null, null, null, null, null);
+    this(null, null, null, null, null, null, null, new RuntimeInfo());
   }
 
   public boolean useParallelMergePool()

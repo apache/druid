@@ -28,11 +28,6 @@ public class CaffeineCacheProvider extends CaffeineCacheConfig implements CacheP
 {
   private final RuntimeInfo runtimeInfo;
 
-  public CaffeineCacheProvider()
-  {
-    this(new RuntimeInfo());
-  }
-
   @JsonCreator
   public CaffeineCacheProvider(
       @JacksonInject final RuntimeInfo runtimeInfo

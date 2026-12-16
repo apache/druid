@@ -22,6 +22,7 @@ package org.apache.druid.query.groupby;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -101,6 +102,7 @@ public class GroupByQueryConfig
 
   private final RuntimeInfo runtimeInfo;
 
+  @VisibleForTesting
   public GroupByQueryConfig()
   {
     this(new RuntimeInfo());

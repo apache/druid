@@ -72,7 +72,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   @BeforeEach
   public void setUp()
   {
-    cache = CaffeineCache.create(cacheConfig);
+    cache = CaffeineCache.create(cacheConfig, cacheConfig.createExecutor(), new RuntimeInfo());
   }
 
   @Test
@@ -170,19 +170,6 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   }
 
   @Test
-  public void testExistingFactoriesUseJvmDefaults()
-  {
-    final long expectedSize = Math.min(1L << 30, Runtime.getRuntime().maxMemory() / 20);
-    try (final CaffeineCache defaultCache = CaffeineCache.create(cacheConfig);
-         final CaffeineCache executorCache = CaffeineCache.create(cacheConfig, Runnable::run);
-         final CaffeineCache providerCache = (CaffeineCache) new CaffeineCacheProvider().get()) {
-      Assertions.assertEquals(expectedSize, defaultCache.getCache().policy().eviction().orElseThrow().getMaximum());
-      Assertions.assertEquals(expectedSize, executorCache.getCache().policy().eviction().orElseThrow().getMaximum());
-      Assertions.assertEquals(expectedSize, providerCache.getCache().policy().eviction().orElseThrow().getMaximum());
-    }
-  }
-
-  @Test
   public void testBaseOps()
   {
     final Cache.NamedKey aKey = new Cache.NamedKey("a", HI);
@@ -258,7 +245,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run);
+    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     Assertions.assertEquals(0, cache.getCache().stats().evictionWeight());
 
@@ -295,7 +282,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final Cache cache = CaffeineCache.create(config, Runnable::run);
+    final Cache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -340,7 +327,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey(namespace, s1);
     final Cache.NamedKey key2 = new Cache.NamedKey(namespace, s2);
-    final Cache cache = CaffeineCache.create(config, Runnable::run);
+    final Cache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -383,7 +370,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final Cache cache = CaffeineCache.create(config, Runnable::run);
+    final Cache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -420,7 +407,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run);
+    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -546,16 +533,19 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
 class CaffeineCacheProviderWithConfig extends CaffeineCacheProvider
 {
   private final CaffeineCacheConfig config;
+  private final RuntimeInfo runtimeInfo;
 
   @Inject
-  public CaffeineCacheProviderWithConfig(CaffeineCacheConfig config)
+  public CaffeineCacheProviderWithConfig(final CaffeineCacheConfig config, final RuntimeInfo runtimeInfo)
   {
+    super(runtimeInfo);
     this.config = config;
+    this.runtimeInfo = runtimeInfo;
   }
 
   @Override
   public Cache get()
   {
-    return CaffeineCache.create(config);
+    return CaffeineCache.create(config, config.createExecutor(), runtimeInfo);
   }
 }
