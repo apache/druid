@@ -276,9 +276,10 @@ public class ExternalInputSliceReader implements InputSliceReader
   }
 
   /**
-   * The schema external data is read with. The columns filter holds only the columns the query declares (plus
-   * {@code __time}), since those are all the {@link ExternalSegment} exposes. Readers that can skip columns, such as
-   * Parquet, then read only those.
+   * The schema external data is read with.
+   * The columns filter holds only the columns the query declares (plus {@code __time}),
+   * since those are all the {@link ExternalSegment} exposes.
+   * Readers that can skip columns, such as Parquet, then read only those.
    */
   @VisibleForTesting
   static InputRowSchema inputRowSchema(final RowSignature signature)

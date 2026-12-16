@@ -99,10 +99,11 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
   }
 
   /**
-   * Whether the entity can be opened in place through a Hadoop {@link FileSystem} instead of being copied to local
-   * disk. Only distributed file systems qualify: Parquet then reads the footer and the needed column chunks with
-   * positioned reads, so with column pruning most of the file is never transferred. Files with a compression
-   * extension keep the copy, which decompresses them.
+   * Whether the entity can be opened in place through a Hadoop {@link FileSystem} instead of being copied to local disk.
+   * Only distributed file systems qualify:
+   * Parquet then reads the footer and the needed column chunks with positioned reads,
+   * so with column pruning most of the file is never transferred.
+   * Files with a compression extension keep the copy, which decompresses them.
    */
   static boolean isDirectReadable(@Nullable URI uri)
   {
@@ -113,8 +114,9 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
   }
 
   /**
-   * Whether this extension's Hadoop client uses simple authentication. A Kerberos login made by druid-hdfs-storage
-   * lives in that extension's own copy of the Hadoop classes, so reading in place from here could not use it.
+   * Whether this extension's Hadoop client uses simple authentication.
+   * A Kerberos login made by druid-hdfs-storage lives in that extension's own copy of the Hadoop classes,
+   * so reading in place from here could not use it.
    */
   static boolean usesSimpleAuthentication(Configuration conf)
   {

@@ -49,8 +49,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Reads Parquet files with nested and legacy layouts with half of its top-level fields as dimensions, with and without column
- * pruning, and checks the rows are identical.
+ * Reads Parquet files with nested and legacy layouts with half of its top-level fields as dimensions,
+ * with and without column pruning, and checks the rows are identical.
  */
 public class ParquetColumnPruningEquivalenceTest
 {

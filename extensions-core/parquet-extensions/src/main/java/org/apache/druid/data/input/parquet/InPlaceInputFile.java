@@ -38,9 +38,10 @@ import java.net.URI;
 /**
  * A Parquet file that is read through its Hadoop {@link FileSystem}, without a local copy.
  *
- * Given only a path, Parquet opens a {@link FileSystem} itself and never closes it. That is fine for the instances
- * that Hadoop caches and shares, but leaks one per file when {@code fs.<scheme>.impl.disable.cache} is set. This class
- * opens the {@link FileSystem} instead, and closes it if it isn't shared.
+ * Given only a path, Parquet opens a {@link FileSystem} itself and never closes it.
+ * That is fine for the instances that Hadoop caches and shares,
+ * but leaks one per file when {@code fs.<scheme>.impl.disable.cache} is set.
+ * This class opens the {@link FileSystem} instead, and closes it if it isn't shared.
  */
 class InPlaceInputFile implements InputFile, Closeable
 {
@@ -88,8 +89,8 @@ class InPlaceInputFile implements InputFile, Closeable
       }
     }.withFile(this)
      .withConf(conf)
-     // For encrypted files. A decryption factory set in the configuration can depend on the path, which the builder
-     // doesn't know here.
+     // For encrypted files.
+     // A decryption factory set in the configuration can depend on the path, which the builder doesn't know here.
      .withDecryption(HadoopReadOptions.builder(conf, path).build().getDecryptionProperties())
      .build();
   }

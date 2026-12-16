@@ -219,8 +219,8 @@ public class TsFileInputEntityReader extends IntermediateRowParsingReader<Map<St
     }
 
     // The ingestion schema's filter is authoritative whenever it carries information: it already lists the
-    // timestamp column, the dimensions, the transforms' inputs and the aggregators' inputs. ColumnsFilter.all()
-    // carries none of that; there the projection comes from the fixed dimensions.
+    // timestamp column, the dimensions, the transforms' inputs and the aggregators' inputs.
+    // ColumnsFilter.all() carries none of that; there the projection comes from the fixed dimensions.
     final ColumnsFilter columnsFilter = inputRowSchema.getColumnsFilter();
     List<String> selected = null;
     if (columnsFilter != null && !columnsFilter.equals(ColumnsFilter.all())) {

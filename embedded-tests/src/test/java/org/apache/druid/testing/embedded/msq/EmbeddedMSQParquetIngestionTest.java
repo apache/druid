@@ -49,10 +49,10 @@ import java.nio.file.Path;
  * Ingests a Parquet file through an MSQ task, confirming end to end success, from two remote sources:
  *
  * <ul>
- *   <li>HTTP, which exercises the fetch-to-disk path; a {@code local} input source does not, because its file is
- *   already on disk and is read in place.</li>
- *   <li>HDFS (an in-process {@link org.apache.hadoop.hdfs.MiniDFSCluster}), which the Parquet reader opens in place
- *   without a local copy.</li>
+ *   <li>HTTP, which exercises the fetch-to-disk path;
+ *   a {@code local} input source does not, because its file is already on disk and is read in place.</li>
+ *   <li>HDFS (an in-process {@link org.apache.hadoop.hdfs.MiniDFSCluster}),
+ *   which the Parquet reader opens in place without a local copy.</li>
  * </ul>
  */
 public class EmbeddedMSQParquetIngestionTest extends EmbeddedClusterTestBase

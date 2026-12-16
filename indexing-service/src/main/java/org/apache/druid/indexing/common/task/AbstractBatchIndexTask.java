@@ -213,8 +213,8 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
    * The returned iterator can throw {@link org.apache.druid.java.util.common.parsers.ParseException}s in
    * {@link Iterator#hasNext()} when it hits {@link ParseExceptionHandler#maxAllowedParseExceptions}.
    *
-   * @param partitionsSpec how the rows will be partitioned. Its partition dimensions are read even if they aren't
-   *                       dimensions of the datasource.
+   * @param partitionsSpec how the rows will be partitioned.
+   *                       Its partition dimensions are read even if they aren't dimensions of the datasource.
    */
   public static FilteringCloseableInputRowIterator inputSourceReader(
       File tmpDir,

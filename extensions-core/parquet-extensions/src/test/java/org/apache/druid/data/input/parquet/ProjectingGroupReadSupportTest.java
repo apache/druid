@@ -51,8 +51,9 @@ public class ProjectingGroupReadSupportTest
   private static final TimestampSpec TIMESTAMP_SPEC = new TimestampSpec("ts", "auto", null);
 
   /**
-   * The schema MSQ reads external data with (ExternalInputSliceReader#inputRowSchema): a "__time" timestamp the file
-   * does not have, the declared columns as dimensions, and the declared columns plus "__time" as the filter.
+   * The schema MSQ reads external data with (ExternalInputSliceReader#inputRowSchema):
+   * a "__time" timestamp the file does not have, the declared columns as dimensions,
+   * and the declared columns plus "__time" as the filter.
    */
   @Test
   public void testMsqExternSchemaReadsOnlyDeclaredColumns()

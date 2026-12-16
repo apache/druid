@@ -64,9 +64,10 @@ import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Reads Parquet files from an in-process HDFS ({@link MiniDFSCluster}) both ways: copied to local disk first, as
- * before, and opened in place. Checks the rows are identical, that reading in place writes nothing to the temporary
- * directory, and how many bytes each way reads from HDFS.
+ * Reads Parquet files from an in-process HDFS ({@link MiniDFSCluster}) both ways:
+ * copied to local disk first, as before, and opened in place.
+ * Checks the rows are identical, that reading in place writes nothing to the temporary directory,
+ * and how many bytes each way reads from HDFS.
  */
 public class ParquetHdfsDirectReadTest
 {
@@ -190,8 +191,8 @@ public class ParquetHdfsDirectReadTest
   }
 
   /**
-   * Writes a file whose two ingested columns are small and whose 20 payload columns hold incompressible text, like
-   * a wide Hive table of which ingestion uses a few columns.
+   * Writes a file whose two ingested columns are small and whose 20 payload columns hold incompressible text,
+   * like a wide Hive table of which ingestion uses a few columns.
    */
   private static URI writeWideFile(String name) throws IOException
   {
@@ -295,9 +296,9 @@ public class ParquetHdfsDirectReadTest
   }
 
   /**
-   * Stands in for HdfsInputEntity (druid-hdfs-storage): a fully qualified hdfs:// URI, and a stream that the default
-   * {@link InputEntity#fetch} copies to local disk. Without its URI the reader cannot open the file in place, so it
-   * copies the stream.
+   * Stands in for HdfsInputEntity (druid-hdfs-storage): a fully qualified hdfs:// URI,
+   * and a stream that the default {@link InputEntity#fetch} copies to local disk.
+   * Without its URI the reader cannot open the file in place, so it copies the stream.
    */
   private static class HdfsTestEntity implements InputEntity
   {

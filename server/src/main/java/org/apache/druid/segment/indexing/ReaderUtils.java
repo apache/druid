@@ -88,8 +88,9 @@ public class ReaderUtils
           if (parsedPath.length() >= 2 && "..".equals(parsedPath.substring(0, 2))) {
             return fullInputSchema;
           }
-          // Filters and function arguments can refer to other columns through the root ($), and the compiled path does
-          // not show which ones. An escaped character in a name makes the compiled path ambiguous.
+          // Filters and function arguments can refer to other columns through the root ($),
+          // and the compiled path does not show which ones.
+          // An escaped character in a name makes the compiled path ambiguous.
           if (parsedPath.contains("[?") || parsedPath.contains("(") || fields.getExpr().contains("\\")) {
             return fullInputSchema;
           }

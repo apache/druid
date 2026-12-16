@@ -69,8 +69,8 @@ public class BytesCountingInputEntity implements InputEntity
   }
 
   /**
-   * For readers that read the entity without {@link #open()} or {@link #fetch}, such as Parquet files read in place
-   * from HDFS, to report the bytes they process.
+   * For readers that read the entity without {@link #open()} or {@link #fetch},
+   * such as Parquet files read in place from HDFS, to report the bytes they process.
    */
   public InputStats getInputStats()
   {

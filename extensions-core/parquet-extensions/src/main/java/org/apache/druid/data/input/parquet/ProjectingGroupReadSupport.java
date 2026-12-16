@@ -49,8 +49,8 @@ import java.util.stream.Collectors;
  * so that unused column chunks are neither decompressed nor assembled into {@link org.apache.parquet.example.data.Group}s.
  *
  * Pruning is skipped (the full file schema is read) whenever the required set cannot be determined safely:
- * schemaless / schema-discovery ingestion (exclusion-based {@link ColumnsFilter}), or a flattenSpec whose
- * expressions cannot be mapped to root fields (see {@link ReaderUtils#getColumnsRequiredForIngestion}).
+ * schemaless / schema-discovery ingestion (exclusion-based {@link ColumnsFilter}),
+ * or a flattenSpec whose expressions cannot be mapped to root fields (see {@link ReaderUtils#getColumnsRequiredForIngestion}).
  */
 class ProjectingGroupReadSupport extends GroupReadSupport
 {
@@ -117,8 +117,8 @@ class ProjectingGroupReadSupport extends GroupReadSupport
   }
 
   /**
-   * Describes an input file for the log without user info, query or fragment, which can carry credentials (for
-   * example basic-auth user info or a signed query string in an http input source URI).
+   * Describes an input file for the log without user info, query or fragment,
+   * which can carry credentials (for example basic-auth user info or a signed query string in an http input source URI).
    */
   static String describeForLog(@Nullable URI uri)
   {
@@ -154,8 +154,8 @@ class ProjectingGroupReadSupport extends GroupReadSupport
     }
 
     if (dimensionsSpec.isIncludeAllDimensions()) {
-      // MapInputRowParser.findDimensions makes every field a dimension, but the columns filter lists only the
-      // explicit dimensions.
+      // MapInputRowParser.findDimensions makes every field a dimension,
+      // but the columns filter lists only the explicit dimensions.
       return Projection.fullRead("includeAllDimensions makes every column a dimension");
     }
 
@@ -163,8 +163,8 @@ class ProjectingGroupReadSupport extends GroupReadSupport
       return Projection.fullRead("no explicit dimension list, so every column may become a dimension");
     }
 
-    // Root fields referenced by the timestamp, the dimensions and the flattenSpec. Returns fileFields when a
-    // flattenSpec expression cannot be mapped to root fields.
+    // Root fields referenced by the timestamp, the dimensions and the flattenSpec.
+    // Returns fileFields when a flattenSpec expression cannot be mapped to root fields.
     final Set<String> fromSpec = ReaderUtils.getColumnsRequiredForIngestion(
         fileFields,
         inputRowSchema.getTimestampSpec(),

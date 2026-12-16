@@ -21,6 +21,7 @@ package org.apache.druid.indexing.input;
 
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.indexer.partitions.DimensionBasedPartitionsSpec;
@@ -55,9 +56,10 @@ public class InputRowSchemas
   }
 
   /**
-   * Creates an {@link InputRowSchema} from a given {@link DataSchema}, for rows that will be partitioned by the given
-   * {@link PartitionsSpec}. Partitioning reads the partition dimensions from the rows, and they don't have to be
-   * dimensions of the datasource, so the columns filter includes them.
+   * Creates an {@link InputRowSchema} from a given {@link DataSchema},
+   * for rows that will be partitioned by the given {@link PartitionsSpec}.
+   * Partitioning reads the partition dimensions from the rows,
+   * and they don't have to be dimensions of the datasource, so the columns filter includes them.
    */
   public static InputRowSchema fromDataSchema(
       final DataSchema dataSchema,
@@ -73,6 +75,20 @@ public class InputRowSchemas
     if (partitionsSpec instanceof DimensionBasedPartitionsSpec) {
       for (String column : ((DimensionBasedPartitionsSpec) partitionsSpec).getPartitionDimensions()) {
         columnsFilter = columnsFilter.plus(column);
+      }
+    }
+
+    if (dataSchema.getProjections() != null) {
+      for (AggregateProjectionSpec projection : dataSchema.getProjections()) {
+        if (projection.getFilter() != null) {
+          // The filter is evaluated on the input row, and its columns don't have to be dimensions of the datasource.
+          // The other inputs of a projection do, so they are already included.
+          for (String column : projection.getFilter().getRequiredColumns()) {
+            if (!projection.getVirtualColumns().exists(column)) {
+              columnsFilter = columnsFilter.plus(column);
+            }
+          }
+        }
       }
     }
 
