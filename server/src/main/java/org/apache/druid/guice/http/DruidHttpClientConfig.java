@@ -22,7 +22,6 @@ package org.apache.druid.guice.http;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.OptBoolean;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.java.util.common.HumanReadableBytes;
@@ -114,12 +113,11 @@ public class DruidHttpClientConfig
 
   @JsonCreator
   public DruidHttpClientConfig(
-      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
-    final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
-    numMaxThreads = resolvedRuntimeInfo.getAvailableProcessors() * 3 / 2 + 1;
-    maxQueuedBytes = computeDefaultMaxQueuedBytes(resolvedRuntimeInfo);
+    numMaxThreads = runtimeInfo.getAvailableProcessors() * 3 / 2 + 1;
+    maxQueuedBytes = computeDefaultMaxQueuedBytes(runtimeInfo);
   }
 
   public int getNumConnections()

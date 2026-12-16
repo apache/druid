@@ -21,10 +21,8 @@ package org.apache.druid.client.cache;
 
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.OptBoolean;
+import com.google.common.base.Preconditions;
 import org.apache.druid.utils.RuntimeInfo;
-
-import javax.annotation.Nullable;
 
 public class CaffeineCacheProvider extends CaffeineCacheConfig implements CacheProvider
 {
@@ -37,10 +35,10 @@ public class CaffeineCacheProvider extends CaffeineCacheConfig implements CacheP
 
   @JsonCreator
   public CaffeineCacheProvider(
-      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
-    this.runtimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
+    this.runtimeInfo = Preconditions.checkNotNull(runtimeInfo, "runtimeInfo");
   }
 
   @Override

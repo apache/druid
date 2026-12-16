@@ -640,6 +640,7 @@ public class AbstractParallelIndexSupervisorTaskTest extends IngestionTestBase
 
     objectMapper.setInjectableValues(
         new InjectableValues.Std()
+            .addValue(RuntimeInfo.class, new RuntimeInfo())
             .addValue(ExprMacroTable.class, LookupEnabledTestExprMacroTable.INSTANCE)
             .addValue(IndexIO.class, indexIO)
             .addValue(ObjectMapper.class, objectMapper)

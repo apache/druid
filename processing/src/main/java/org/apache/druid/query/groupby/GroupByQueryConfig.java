@@ -22,7 +22,7 @@ package org.apache.druid.query.groupby;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.OptBoolean;
+import com.google.common.base.Preconditions;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DruidProcessingConfig;
@@ -30,8 +30,6 @@ import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.utils.RuntimeInfo;
-
-import javax.annotation.Nullable;
 
 /**
  *
@@ -110,10 +108,10 @@ public class GroupByQueryConfig
 
   @JsonCreator
   public GroupByQueryConfig(
-      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
-    this.runtimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
+    this.runtimeInfo = Preconditions.checkNotNull(runtimeInfo, "runtimeInfo");
   }
 
   @JsonProperty

@@ -22,12 +22,10 @@ package org.apache.druid.query.lookup;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.OptBoolean;
 import jakarta.validation.constraints.Min;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.utils.RuntimeInfo;
 
-import javax.annotation.Nullable;
 import java.util.Objects;
 
 public class LookupConfig
@@ -71,11 +69,10 @@ public class LookupConfig
   @JsonCreator
   public LookupConfig(
       @JsonProperty("snapshotWorkingDir") final String snapshotWorkingDir,
-      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
-    final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
-    this.numLookupLoadingThreads = Math.max(1, resolvedRuntimeInfo.getAvailableProcessors() / 2);
+    this.numLookupLoadingThreads = Math.max(1, runtimeInfo.getAvailableProcessors() / 2);
     this.snapshotWorkingDir = StringUtils.nullToEmptyNonDruidDataString(snapshotWorkingDir);
   }
 

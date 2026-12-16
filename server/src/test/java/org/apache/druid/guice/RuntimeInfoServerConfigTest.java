@@ -19,6 +19,7 @@
 
 package org.apache.druid.guice;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
@@ -77,21 +78,19 @@ public class RuntimeInfoServerConfigTest
 
   @ParameterizedTest
   @MethodSource("org.apache.druid.guice.RuntimeInfoConfigTest#mappersWithoutRuntimeInfo")
-  public void testMissingRuntimeInfoUsesJvmDefaults(final ObjectMapper mapper) throws Exception
+  public void testMissingRuntimeInfoIsRejected(final ObjectMapper mapper)
   {
-    final DruidHttpClientConfig httpConfig = mapper.readValue("{}", DruidHttpClientConfig.class);
-    Assertions.assertEquals(new DruidHttpClientConfig().getNumMaxThreads(), httpConfig.getNumMaxThreads());
-    Assertions.assertEquals(new DruidHttpClientConfig().getMaxQueuedBytes(), httpConfig.getMaxQueuedBytes());
-    final WorkerConfig workerConfig = mapper.readValue("{}", WorkerConfig.class);
-    Assertions.assertEquals(new WorkerConfig().getCapacity(), workerConfig.getCapacity());
-    Assertions.assertEquals(new WorkerConfig().getNumConcurrentMerges(), workerConfig.getNumConcurrentMerges());
-    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, workerConfig.getGlobalIngestionHeapLimitBytes());
-    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, new WorkerConfig().getGlobalIngestionHeapLimitBytes());
-    final BrokerParallelMergeConfig mergeConfig = mapper.readValue("{}", BrokerParallelMergeConfig.class);
-    Assertions.assertEquals(new BrokerParallelMergeConfig().getParallelism(), mergeConfig.getParallelism());
-    Assertions.assertEquals(
-        new BrokerParallelMergeConfig().getDefaultMaxQueryParallelism(),
-        mergeConfig.getDefaultMaxQueryParallelism()
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{}", DruidHttpClientConfig.class)
+    );
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{}", WorkerConfig.class)
+    );
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{}", BrokerParallelMergeConfig.class)
     );
   }
 

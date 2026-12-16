@@ -22,7 +22,6 @@ package org.apache.druid.query;
 import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.OptBoolean;
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.guava.ParallelMergeCombiningSequence;
@@ -82,15 +81,14 @@ public class BrokerParallelMergeConfig
       @JsonProperty("targetRunTimeMillis") @Nullable Integer targetRunTimeMillis,
       @JsonProperty("initialYieldNumRows") @Nullable Integer initialYieldNumRows,
       @JsonProperty("smallBatchNumRows") @Nullable Integer smallBatchNumRows,
-      @JacksonInject(optional = OptBoolean.TRUE) @Nullable final RuntimeInfo runtimeInfo
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
-    final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
     this.parallelism = Configs.valueOrDefault(
         parallelism,
         // assume 2 hyper-threads per core, so that this value is probably by default the number
         // of physical cores * 1.5
-        (int) Math.ceil(resolvedRuntimeInfo.getAvailableProcessors() * 0.75)
+        (int) Math.ceil(runtimeInfo.getAvailableProcessors() * 0.75)
     );
 
     // need at least 3 to do 2 layer merge
@@ -113,7 +111,7 @@ public class BrokerParallelMergeConfig
 
     this.defaultMaxQueryParallelism = Configs.valueOrDefault(
         defaultMaxQueryParallelism,
-        (int) Math.max(resolvedRuntimeInfo.getAvailableProcessors() * 0.5, 1)
+        (int) Math.max(runtimeInfo.getAvailableProcessors() * 0.5, 1)
     );
 
     this.targetRunTimeMillis = Configs.valueOrDefault(

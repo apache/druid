@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.fasterxml.jackson.databind.InjectableValues;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
@@ -86,17 +87,16 @@ public class RuntimeInfoConfigTest
 
   @ParameterizedTest
   @MethodSource("mappersWithoutRuntimeInfo")
-  public void testMissingRuntimeInfoUsesJvmDefaults(final ObjectMapper mapper) throws Exception
+  public void testMissingRuntimeInfoIsRejected(final ObjectMapper mapper)
   {
-    final LookupConfig lookupConfig = mapper.readValue("{}", LookupConfig.class);
-    Assertions.assertEquals(
-        Math.max(1, Runtime.getRuntime().availableProcessors() / 2),
-        lookupConfig.getNumLookupLoadingThreads()
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{}", LookupConfig.class)
     );
-    final GroupByQueryConfig groupByConfig = mapper.readValue("{}", GroupByQueryConfig.class);
-    final DruidProcessingConfig processingConfig = new DruidProcessingConfig();
-    Assertions.assertTrue(groupByConfig.getActualMaxSelectorDictionarySize(processingConfig) > 0);
-    Assertions.assertTrue(groupByConfig.getActualMaxMergingDictionarySize(processingConfig) > 0);
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{}", GroupByQueryConfig.class)
+    );
   }
 
   public static Stream<ObjectMapper> mappersWithoutRuntimeInfo()

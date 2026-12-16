@@ -19,6 +19,7 @@
 
 package org.apache.druid.client.cache;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
@@ -157,15 +158,12 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
 
   @ParameterizedTest
   @MethodSource("org.apache.druid.guice.RuntimeInfoConfigTest#mappersWithoutRuntimeInfo")
-  public void testMissingRuntimeInfoUsesJvmDefaults(final ObjectMapper mapper) throws Exception
+  public void testMissingRuntimeInfoIsRejected(final ObjectMapper mapper)
   {
-    final CacheProvider provider = mapper.readValue("{\"type\":\"caffeine\"}", CacheProvider.class);
-    try (final CaffeineCache cache = (CaffeineCache) provider.get()) {
-      Assertions.assertEquals(
-          Math.min(1L << 30, Runtime.getRuntime().maxMemory() / 20),
-          cache.getCache().policy().eviction().orElseThrow().getMaximum()
-      );
-    }
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{\"type\":\"caffeine\"}", CacheProvider.class)
+    );
   }
 
   @Test
