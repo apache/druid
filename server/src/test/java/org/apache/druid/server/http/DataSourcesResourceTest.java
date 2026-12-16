@@ -688,18 +688,16 @@ public class DataSourcesResourceTest
   }
 
   /**
-   * Reproduces a realtime segment being considered handed off while a newer
+   * Verifies that a realtime segment is not considered handed off while a newer
    * version of the interval (e.g. created by a concurrent compaction) is only
-   * partially loaded. The realtime segment is overshadowed in the metadata store
-   * and is never loaded on a Historical, and the Broker still queries the older
-   * version since the newer one is incomplete. The rows of the realtime segment
-   * are thus not served by any server once the task stops.
-   * <p>
-   * This test currently asserts the buggy behaviour. Once the bug is fixed, it
-   * should fail and must be updated to assert that handoff is not complete.
+   * partially loaded, even if a segment of the newer version with the same
+   * partition number is loaded. The realtime segment is overshadowed in the
+   * metadata store and is never loaded on a Historical, and the Broker queries
+   * the older version until the newer one is complete. So handoff must complete
+   * only once the newer version is fully loaded.
    */
   @Test
-  public void testIsHandOffCompleteWhenNewerVersionWithSamePartitionNumIsPartiallyLoaded()
+  public void testIsHandOffCompleteOnlyAfterNewerVersionIsFullyLoaded()
   {
     final Interval interval = Intervals.of("2025-01-01/P1D");
     final DruidServerMetadata historical = createHistoricalServerMetadata("historical");
@@ -728,10 +726,10 @@ public class DataSourcesResourceTest
     final MetadataRuleManager databaseRuleManager = EasyMock.createMock(MetadataRuleManager.class);
     EasyMock.expect(databaseRuleManager.getRulesSnapshot())
             .andReturn(clusterDefaultRules(new IntervalLoadRule(interval, null, null)))
-            .once();
+            .times(2);
     EasyMock.expect(inventoryView.getTimeline(new TableDataSource(TestDataSource.WIKI)))
             .andReturn(timeline)
-            .once();
+            .times(2);
     EasyMock.replay(inventoryView, databaseRuleManager);
 
     final DataSourcesResource dataSourcesResource = new DataSourcesResource(
@@ -744,11 +742,22 @@ public class DataSourcesResourceTest
         auditManager
     );
 
-    // Handoff of the realtime segment is considered complete since v1 partition 10
-    // is loaded, even though no Historical serves the rows of v0 partition 10
-    final Response response =
-        dataSourcesResource.isHandOffComplete(TestDataSource.WIKI, interval.toString(), 10, "v0");
-    Assertions.assertTrue((boolean) response.getEntity());
+    // Handoff is not complete even though v1 partition 10 is loaded
+    Assertions.assertFalse(
+        (boolean) dataSourcesResource.isHandOffComplete(TestDataSource.WIKI, interval.toString(), 10, "v0")
+                                     .getEntity()
+    );
+
+    // Load the remaining partitions [0, 9] of v1
+    for (int partitionNum = 0; partitionNum < 10; partitionNum++) {
+      addToTimeline(timeline, interval, "v1", new NumberedShardSpec(partitionNum, 20), historical);
+    }
+
+    // Handoff is complete now that v1 is fully loaded
+    Assertions.assertTrue(
+        (boolean) dataSourcesResource.isHandOffComplete(TestDataSource.WIKI, interval.toString(), 10, "v0")
+                                     .getEntity()
+    );
 
     EasyMock.verify(inventoryView, databaseRuleManager);
   }
@@ -1012,7 +1021,9 @@ public class DataSourcesResourceTest
         )
     );
 
-    Assertions.assertTrue(
+    // A segment of a newer version with the same partition number is a different
+    // segment and does not mean that the requested segment is loaded
+    Assertions.assertFalse(
         DataSourcesResource.isSegmentLoaded(
             Collections.singletonList(
                 new ImmutableSegmentLoadInfo(

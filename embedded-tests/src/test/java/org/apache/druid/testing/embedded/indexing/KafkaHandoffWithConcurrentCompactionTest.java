@@ -47,21 +47,17 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * Reproduces data becoming invisible to queries when a realtime segment is
- * handed off while a concurrent compaction has published a newer version of
- * the interval that is only partially loaded on the Historicals.
+ * Verifies that rows of a realtime segment remain visible to queries when the
+ * segment is handed off while a concurrent compaction has published a newer
+ * version of the interval that is only partially loaded on the Historicals.
  * <p>
- * The Coordinator considers handoff of a segment complete if a Historical
- * serves any segment of a newer version with the same partition number, even
- * if that newer version is not fully loaded yet and the Broker is still
- * querying the older version. The task then stops serving its segment, which
- * is never loaded on a Historical since it is overshadowed in the metadata
- * store, and its rows are missing from queries until the newer version is
- * fully loaded.
- * <p>
- * This test currently asserts the buggy behaviour, i.e. that the realtime
- * rows are missing right after handoff. Once the bug is fixed, this test
- * should fail and must be updated to assert that all rows remain visible.
+ * The realtime segment is overshadowed in the metadata store and is never
+ * loaded on a Historical. Its handoff must therefore not be considered
+ * complete until the newer version is fully loaded and queried by the Broker.
+ * Previously, the Coordinator considered handoff complete as soon as a
+ * Historical served a segment of the newer version with the same partition
+ * number, and the realtime rows were missing from queries until the newer
+ * version was fully loaded.
  */
 public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBase
 {
@@ -90,7 +86,7 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
   }
 
   @Test
-  public void test_realtimeRowsAreMissing_afterHandoff_whileCompactedVersionIsPartiallyLoaded()
+  public void test_realtimeRowsRemainVisible_afterHandoff_whileCompactedVersionIsBeingLoaded()
   {
     // Append one row per segment, at partitions [0, 9] of version v0
     ingestBatchRowsWithOneRowPerSegment();
@@ -161,17 +157,13 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
     // v1 is loaded one partition at a time, highest partition number first
     updateCoordinatorConfig(false);
 
-    // Wait for the Kafka task to finish, i.e. for its segment to be considered handed off
+    // Wait for the Kafka task to finish, i.e. for its segment to be considered
+    // handed off, which should happen only after v1 is fully loaded
     overlord.latchableEmitter().waitForEvent(
         event -> event.hasMetricName("task/run/time")
                       .hasDimension(DruidMetrics.DATASOURCE, dataSource)
                       .hasDimension(DruidMetrics.TASK_TYPE, "index_kafka")
     );
-
-    // Pause the Coordinator again so that v1 remains partially loaded. Handoff
-    // completed when v1 partition 10 was loaded, and partitions [0, 9] are loaded
-    // only one per run after that, so they cannot all be loaded before the pause.
-    updateCoordinatorConfig(true);
 
     final String rowCountAfterHandoff = cluster.runSql("SELECT COUNT(*) FROM %s", dataSource);
     final String numLoadedCompactedSegments = cluster.runSql(
@@ -187,19 +179,18 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
     );
     kafkaServer.deleteTopic(topic);
 
-    // The compacted version is only partially loaded, so the Broker still
-    // queries v0. But the task has already stopped serving the realtime segment
-    // and no Historical serves it either, so its rows are missing.
-    Assertions.assertTrue(
-        Integer.parseInt(numLoadedCompactedSegments) < compactedSegments.size(),
+    Assertions.assertEquals(
+        String.valueOf(NUM_BATCH_ROWS + NUM_KAFKA_ROWS),
+        rowCountAfterHandoff,
         StringUtils.format(
-            "Expected compacted version[%s] to be partially loaded but [%s] of [%d] segments are loaded",
-            compactedVersion,
+            "Rows of realtime segment[%s] are not visible after handoff while [%s] of [%d] segments"
+            + " of compacted version[%s] are loaded",
+            realtimeSegment.getId(),
             numLoadedCompactedSegments,
-            compactedSegments.size()
+            compactedSegments.size(),
+            compactedVersion
         )
     );
-    Assertions.assertEquals(String.valueOf(NUM_BATCH_ROWS), rowCountAfterHandoff);
   }
 
   /**
