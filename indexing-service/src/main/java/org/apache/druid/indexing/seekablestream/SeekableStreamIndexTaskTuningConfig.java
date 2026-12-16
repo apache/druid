@@ -52,7 +52,6 @@ public abstract class SeekableStreamIndexTaskTuningConfig implements TuningConfi
   private final DynamicPartitionsSpec partitionsSpec;
   private final Period intermediatePersistPeriod;
   private final File basePersistDirectory;
-  @Deprecated
   private final int maxPendingPersists;
   private final IndexSpec indexSpec;
   private final IndexSpec indexSpecForIntermediatePersists;
@@ -281,7 +280,6 @@ public abstract class SeekableStreamIndexTaskTuningConfig implements TuningConfi
   }
 
   @JsonProperty
-  @Deprecated
   public int getMaxPendingPersists()
   {
     return maxPendingPersists;
