@@ -21,6 +21,7 @@ package org.apache.druid.indexing.kafka.simulate;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
@@ -49,6 +50,7 @@ import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -74,7 +76,10 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
   private static final int ROWS_PER_TENANT = 10;
 
   private final EmbeddedBroker broker = new EmbeddedBroker();
-  private final EmbeddedIndexer indexer = new EmbeddedIndexer();
+  // Allow both supervisors' ingestion tasks to run concurrently
+  private final EmbeddedIndexer indexer = new EmbeddedIndexer()
+      .setServerMemory(200_000_000L) // 100 MB of configured heap per task slot
+      .addProperty("druid.worker.capacity", "2");
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
   private final EmbeddedHistorical historical = new EmbeddedHistorical();
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
@@ -842,19 +847,21 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
 
   private void assertScan(String expectedCount, Set<String> expectedScanned, String sqlTemplate, Object... sqlArgs)
   {
+    final String queryId = IdUtils.getRandomId();
     historical.latchableEmitter().flush();
     Assertions.assertEquals(
         expectedCount,
-        cluster.runSql(sqlTemplate, sqlArgs),
+        cluster.runSql(sqlTemplate, Map.of(DruidMetrics.QUERY_ID, queryId), sqlArgs),
         "Wrong COUNT for: " + StringUtils.format(sqlTemplate, sqlArgs)
     );
     historical.latchableEmitter().waitForEvent(
         m -> m.hasMetricName("query/time")
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+              .hasDimension(DruidMetrics.QUERY_ID, queryId)
     );
     Assertions.assertEquals(
         expectedScanned,
-        scannedSegments(dataSource),
+        scannedSegments(dataSource, queryId),
         "Wrong scanned-segment set for: " + StringUtils.format(sqlTemplate, sqlArgs)
     );
   }
@@ -917,10 +924,16 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
 
   private Set<String> scannedSegments(String ds)
   {
+    return scannedSegments(ds, null);
+  }
+
+  private Set<String> scannedSegments(final String ds, @Nullable final String queryId)
+  {
     return historical.latchableEmitter()
         .getMetricEvents("query/segment/time")
         .stream()
         .filter(e -> ds.equals(e.getUserDims().get(DruidMetrics.DATASOURCE)))
+        .filter(e -> queryId == null || queryId.equals(e.getUserDims().get(DruidMetrics.QUERY_ID)))
         .map(e -> (String) e.getUserDims().get("segment"))
         .collect(Collectors.toSet());
   }
