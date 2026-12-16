@@ -181,6 +181,19 @@ public class RemoteFunctionAuthTest extends CalciteIngestionDmlTest
     assertRedactedSql(sql, sql, List.of(TypedValue.ofLocal(ColumnMetaData.Rep.STRING, "bound-secret")));
   }
 
+  @Test
+  public void testRedactsExternRemotePasswordInStoredSql()
+  {
+    final String sql = insertFrom("""
+        TABLE(EXTERN(
+          inputFormat => 'null',
+          inputSource => '{"type":"remote","connection":{"endpoint":"https://source.example",\
+        "authentication":{"type":"basic","userName":"reader","password":"extern-secret"}},"dataSource":"events"}'
+        )) EXTEND (__time BIGINT, a VARCHAR)
+        """);
+    assertRedactedSql(sql, StringUtils.replace(sql, "extern-secret", "<masked>"), List.of());
+  }
+
   private void assertRedactedSql(final String sql, final String expected, final List<TypedValue> parameters)
   {
     didTest = true;

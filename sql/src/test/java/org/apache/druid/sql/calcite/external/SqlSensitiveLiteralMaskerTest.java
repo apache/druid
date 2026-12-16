@@ -19,6 +19,7 @@
 
 package org.apache.druid.sql.calcite.external;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.calcite.sql.SqlBasicCall;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDynamicParam;
@@ -41,12 +42,14 @@ import org.mockito.Mockito;
 
 public class SqlSensitiveLiteralMaskerTest
 {
+  private final ObjectMapper jsonMapper = new DefaultObjectMapper();
   private final SqlValidator validator = Mockito.mock(SqlValidator.class);
   private final SqlOperator remoteOperator = new RemoteOperatorConversion(
       new HttpInputSourceConfig(null, null),
       new RemoteTlsContext(),
-      new DefaultObjectMapper()
+      jsonMapper
   ).calciteOperator();
+  private final SqlOperator externOperator = new ExternalOperatorConversion(jsonMapper).calciteOperator();
 
   @BeforeEach
   public void setUp()
@@ -111,6 +114,72 @@ public class SqlSensitiveLiteralMaskerTest
     Assertions.assertEquals(sql, mask(sql));
   }
 
+  @Test
+  public void testMasksAllRemoteCredentialsInExtern()
+  {
+    // An extension can register an authentication type with any fields, and a remote source can be nested.
+    final String sql = """
+        SELECT 'it''s' FROM TABLE(EXTERN(
+          '{"type":"combining", "delegates":[
+            {"type":"remote","connection":{"authentication":{"type":"custom","userName":"o''reader","token":"secret-1"}}},
+            {"type":"remote","connection":{"authentication":{"type":"basic","password":{"type":"default","password":"secret-2"}}}},
+            {"type":"http","httpAuthenticationPassword":"http-password"}]}',
+          'null'))
+        """;
+    final String expected = """
+        SELECT 'it''s' FROM TABLE(EXTERN(
+          '{"type":"combining","delegates":[\
+        {"type":"remote","connection":{"authentication":{"type":"custom","userName":"o''reader","token":"<masked>"}}},\
+        {"type":"remote","connection":{"authentication":{"type":"basic","password":"<masked>"}}},\
+        {"type":"http","httpAuthenticationPassword":"http-password"}]}',
+          'null'))
+        """;
+
+    Assertions.assertEquals(expected, mask(sql));
+  }
+
+  /**
+   * Jackson reads {@code ["name",{...}]} as {@code {"type":"name",...}}.
+   */
+  @Test
+  public void testMasksRemoteCredentialsInArrayForm()
+  {
+    final String sql = """
+        SELECT * FROM TABLE(EXTERN('["remote",{"connection":{"authentication":["basic",{"password":"secret"}]}}]', 'null'))
+        """;
+
+    Assertions.assertEquals(
+        StringUtils.replace(sql, "[\"basic\",{\"password\":\"secret\"}]", "\"<masked>\""),
+        mask(sql)
+    );
+  }
+
+  @Test
+  public void testMasksWholeSqlWhenRemoteInputSourceRepeatsKeys()
+  {
+    final String sql = """
+        SELECT * FROM TABLE(EXTERN(
+          '{"type":"remote","connection":{"authentication":{"type":"basic","password":"secret"},"authentication":{"type":"none"}}}',
+          'null'))
+        """;
+
+    Assertions.assertEquals(SqlSensitiveLiteralMasker.MASKED_SQL, mask(sql));
+  }
+
+  @Test
+  public void testKeepsExternWithoutRemoteCredentialsAsWritten()
+  {
+    final String sql = """
+        SELECT * FROM TABLE(EXTERN(
+          '{"type":"http", "httpAuthenticationPassword":"http-password"}', '{"type":"json"}'))
+        UNION ALL
+        SELECT * FROM TABLE(EXTERN(
+          '{"type":"remote", "connection":{"authentication":{"type":"none"}}}', 'null'))
+        """;
+
+    Assertions.assertEquals(sql, mask(sql));
+  }
+
   /**
    * Masking relies on the parser positions of the validated query pointing into the SQL text being masked.
    * That holds today, but a parser or Calcite upgrade, or a validation rewrite, could produce a position outside the
@@ -147,8 +216,12 @@ public class SqlSensitiveLiteralMaskerTest
       @Override
       public SqlNode visit(final SqlCall call)
       {
-        if (call instanceof SqlBasicCall basicCall && "REMOTE".equalsIgnoreCase(call.getOperator().getName())) {
-          basicCall.setOperator(remoteOperator);
+        if (call instanceof SqlBasicCall basicCall) {
+          if ("REMOTE".equalsIgnoreCase(call.getOperator().getName())) {
+            basicCall.setOperator(remoteOperator);
+          } else if ("EXTERN".equalsIgnoreCase(call.getOperator().getName())) {
+            basicCall.setOperator(externOperator);
+          }
         }
         return super.visit(call);
       }
@@ -159,6 +232,6 @@ public class SqlSensitiveLiteralMaskerTest
         return SqlLiteral.createCharString("bound-password", param.getParserPosition());
       }
     });
-    return SqlSensitiveLiteralMasker.mask(text, resolved, validator);
+    return SqlSensitiveLiteralMasker.mask(text, resolved, validator, jsonMapper);
   }
 }

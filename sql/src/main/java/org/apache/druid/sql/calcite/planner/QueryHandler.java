@@ -133,7 +133,14 @@ public abstract class QueryHandler extends SqlStatementHandler.BaseStatementHand
 
     final SqlValidator validator = planner.getValidator();
     final PlannerContext plannerContext = handlerContext.plannerContext();
-    plannerContext.setMaskedSql(SqlSensitiveLiteralMasker.mask(plannerContext.getSql(), validatedQueryNode, validator));
+    plannerContext.setMaskedSql(
+        SqlSensitiveLiteralMasker.mask(
+            plannerContext.getSql(),
+            validatedQueryNode,
+            validator,
+            handlerContext.jsonMapper()
+        )
+    );
 
     final SqlResourceCollectorShuttle resourceCollectorShuttle = new SqlResourceCollectorShuttle(validator, plannerContext);
     validatedQueryNode.accept(resourceCollectorShuttle);

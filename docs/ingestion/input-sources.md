@@ -961,9 +961,10 @@ A client certificate in that context, such as `druid.client.https.keyStorePath`,
 is presented to every remote endpoint, including ones chosen by users.
 
 **Credentials.**
-Where a `REMOTE` password appears depends on how it is given:
+Where a remote password appears depends on how it is given:
 
 - A literal password is masked in the SQL text stored by MSQ tasks and shown in Dart query listings.
+  This applies to the `password` of `REMOTE` and to the `authentication` of a `remote` input source in `EXTERN`.
   The same text elsewhere in the query, such as in a filter or a comment, is not masked.
 - A password bound with `?` is never part of the SQL text.
 - Either way, the planned input source carries the password for execution, so `EXPLAIN` and task specifications can show it.
