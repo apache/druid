@@ -106,19 +106,6 @@ public class ParquetColumnPruningIngestionTest
   private static final Set<String> FILE_FIELDS =
       FILE_SCHEMA.getFields().stream().map(Type::getName).collect(Collectors.toCollection(LinkedHashSet::new));
   private static final JSONPathSpec FLATTEN_SPEC = JSONPathSpec.DEFAULT;
-  /**
-   * Names only the columns "ts" and "a" of the file, for tests that check whether its other columns are read.
-   */
-  private static final String ONE_DIMENSION_SCHEMA =
-      """
-      {
-        "dataSource": "test",
-        "timestampSpec": {"column": "ts", "format": "millis"},
-        "dimensionsSpec": {"dimensions": ["a"]},
-        "metricsSpec": [{"type": "count", "name": "count"}],
-        "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false}
-      }
-      """;
 
   @TempDir
   File temporaryFolder;
@@ -280,7 +267,18 @@ public class ParquetColumnPruningIngestionTest
   {
     // Column "c" is used only by the partitionsSpec, which is not part of the DataSchema: the spec doesn't name it.
     // Batch tasks assign rows to partitions by its value, so it must still be read when pruning is on.
-    final DataSchema dataSchema = parseDataSchema(ONE_DIMENSION_SCHEMA);
+    final DataSchema dataSchema = parseDataSchema(
+        """
+        {
+          "dataSource": "test",
+          "timestampSpec": {"column": "ts", "format": "millis"},
+          "dimensionsSpec": {"dimensions": ["a"]},
+          "metricsSpec": [{"type": "count", "name": "count"}],
+          "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false}
+        }
+        """
+    );
+
     final RowIngestionMeters meters = new SimpleRowIngestionMeters();
     try (CloseableIterator<InputRow> rows = AbstractBatchIndexTask.inputSourceReader(
         temporaryFolder,
@@ -311,7 +309,18 @@ public class ParquetColumnPruningIngestionTest
   {
     // The spec doesn't name the column "unused", so it is read only when pruning is off.
     // The empty first value in @CsvSource is null: "pruneColumns" is not set, which leaves pruning off.
-    final DataSchema dataSchema = parseDataSchema(ONE_DIMENSION_SCHEMA);
+    final DataSchema dataSchema = parseDataSchema(
+        """
+        {
+          "dataSource": "test",
+          "timestampSpec": {"column": "ts", "format": "millis"},
+          "dimensionsSpec": {"dimensions": ["a"]},
+          "metricsSpec": [{"type": "count", "name": "count"}],
+          "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false}
+        }
+        """
+    );
+
     try (CloseableIterator<InputRow> rows = reader(dataSchema, pruneColumns).read()) {
       Assertions.assertEquals(expectUnusedColumn ? "u0" : null, rows.next().getRaw("unused"));
     }
@@ -322,7 +331,18 @@ public class ParquetColumnPruningIngestionTest
   {
     // The spec doesn't name the column "unused", and pruning is on.
     // The sampler must return it anyway, because it shows users the raw rows of the file.
-    final DataSchema dataSchema = parseDataSchema(ONE_DIMENSION_SCHEMA);
+    final DataSchema dataSchema = parseDataSchema(
+        """
+        {
+          "dataSource": "test",
+          "timestampSpec": {"column": "ts", "format": "millis"},
+          "dimensionsSpec": {"dimensions": ["a"]},
+          "metricsSpec": [{"type": "count", "name": "count"}],
+          "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false}
+        }
+        """
+    );
+
     try (CloseableIterator<InputRowListPlusRawValues> iterator = reader(dataSchema, true).sample()) {
       final InputRowListPlusRawValues first = iterator.next();
       Assertions.assertEquals("u0", first.getRawValues().get("unused"));
