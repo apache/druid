@@ -116,10 +116,15 @@ jobs:
     - name: Filter out results in generated sources
       run: |
         for f in sarif-results/*.sarif; do
+          before=$(jq '[.runs[].results[]] | length' "$f")
           jq '.runs |= map(.results |= map(select(
                 [.locations[]?.physicalLocation.artifactLocation.uri // ""]
                 | any(test("(^|/)target/")) | not)))' "$f" > "$f.tmp"
           mv "$f.tmp" "$f"
+          after=$(jq '[.runs[].results[]] | length' "$f")
+          # CodeQL sets an empty suppressions array on unsuppressed results, so check the length.
+          suppressed=$(jq '[.runs[].results[] | select((.suppressions // []) | length > 0)] | length' "$f")
+          echo "$f: $before results, $after after dropping target/, $suppressed suppressed"
         done
 
     # The analyze step above does not upload (upload: never) so results can be filtered first; upload them here.
