@@ -54,10 +54,6 @@ import java.util.stream.IntStream;
  * The realtime segment is overshadowed in the metadata store and is never
  * loaded on a Historical. Its handoff must therefore not be considered
  * complete until the newer version is fully loaded and queried by the Broker.
- * Previously, the Coordinator considered handoff complete as soon as a
- * Historical served a segment of the newer version with the same partition
- * number, and the realtime rows were missing from queries until the newer
- * version was fully loaded.
  */
 public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBase
 {

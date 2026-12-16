@@ -688,13 +688,8 @@ public class DataSourcesResourceTest
   }
 
   /**
-   * Verifies that a realtime segment is not considered handed off while a newer
-   * version of the interval (e.g. created by a concurrent compaction) is only
-   * partially loaded, even if a segment of the newer version with the same
-   * partition number is loaded. The realtime segment is overshadowed in the
-   * metadata store and is never loaded on a Historical, and the Broker queries
-   * the older version until the newer one is complete. So handoff must complete
-   * only once the newer version is fully loaded.
+   * Realtime segment overshadowed by a newer version (e.g. from a concurrent
+   * compaction) must not be handed off until the newer version is fully loaded.
    */
   @Test
   public void testIsHandOffCompleteOnlyAfterNewerVersionIsFullyLoaded()
