@@ -51,6 +51,7 @@ public class SegmentLoaderConfig
   private static final boolean DEFAULT_VIRTUAL_STORAGE_IS_EPHEMERAL = false;
   private static final long DEFAULT_VIRTUAL_STORAGE_METADATA_RESERVATION_ESTIMATE = 16L * 1024L * 1024L;
   private static final boolean DEFAULT_VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED = false;
+  private static final boolean DEFAULT_DEEP_STORAGE_PATH_CACHE_ENTRIES = false;
 
   private final RuntimeInfo runtimeInfo;
 
@@ -147,6 +148,18 @@ public class SegmentLoaderConfig
   @JsonProperty("virtualStorageMaxFetchRunBytes")
   private final long virtualStorageMaxFetchRunBytes;
 
+  /**
+   * Whether local cache entries, and the directories that hold them, are named after the deep storage location of a
+   * segment (a hash of its {@code loadSpec}) instead of after its {@link org.apache.druid.timeline.SegmentId}.
+   * Segments that point at the same files in deep storage then share a single local copy. Druid creates such
+   * segments whenever it gives existing data a new id without rewriting it, for example when a concurrent replace
+   * upgrades appended segments to its version.
+   * <p>
+   * Does not apply to ephemeral caches, see {@link #toEphemeralVirtualStorage()}.
+   */
+  @JsonProperty("deepStoragePathCacheEntries")
+  private final boolean deepStoragePathCacheEntries;
+
   @JsonCreator
   public SegmentLoaderConfig(
       @JacksonInject @Nullable RuntimeInfo runtimeInfo,
@@ -168,7 +181,8 @@ public class SegmentLoaderConfig
       @JsonProperty("virtualStorageMetadataReservationEstimate") @Nullable Long virtualStorageMetadataReservationEstimate,
       @JsonProperty("virtualStoragePartialDownloadsEnabled") @Nullable Boolean virtualStoragePartialDownloadsEnabled,
       @JsonProperty("virtualStorageCoalesceGapBytes") @Nullable Long virtualStorageCoalesceGapBytes,
-      @JsonProperty("virtualStorageMaxFetchRunBytes") @Nullable Long virtualStorageMaxFetchRunBytes
+      @JsonProperty("virtualStorageMaxFetchRunBytes") @Nullable Long virtualStorageMaxFetchRunBytes,
+      @JsonProperty("deepStoragePathCacheEntries") @Nullable Boolean deepStoragePathCacheEntries
   )
   {
     // RuntimeInfo is an injected @LazySingleton (test-overridable); fall back to a fresh instance when it is not
@@ -220,6 +234,10 @@ public class SegmentLoaderConfig
     this.virtualStorageMaxFetchRunBytes = Configs.valueOrDefault(
         virtualStorageMaxFetchRunBytes,
         PartialSegmentFileMapperV10.DEFAULT_MAX_FETCH_RUN_BYTES
+    );
+    this.deepStoragePathCacheEntries = Configs.valueOrDefault(
+        deepStoragePathCacheEntries,
+        DEFAULT_DEEP_STORAGE_PATH_CACHE_ENTRIES
     );
   }
 
@@ -342,6 +360,11 @@ public class SegmentLoaderConfig
     return virtualStorageMaxFetchRunBytes;
   }
 
+  public boolean isDeepStoragePathCacheEntries()
+  {
+    return deepStoragePathCacheEntries;
+  }
+
   /**
    * Returns a copy of this config configured as an ephemeral, on-demand virtual-storage cache:
    * {@link #isVirtualStorage()} and {@link #isVirtualStorageEphemeral()} are set, and the settings that only apply to
@@ -349,6 +372,9 @@ public class SegmentLoaderConfig
    * {@link #isVirtualStorageUseVirtualThreads()}, {@link #getVirtualStorageMetadataReservationEstimate()}, the
    * coalescing/fetch-run limits) is preserved, so a per-task cache derived from a node's {@code druid.segmentCache}
    * config keeps operator tuning.
+   * <p>
+   * {@link #isDeepStoragePathCacheEntries()} is turned off: an ephemeral cache drops each entry as soon as nothing
+   * holds it, so there is never a local copy left behind for another segment to share.
    */
   public SegmentLoaderConfig toEphemeralVirtualStorage()
   {
@@ -360,6 +386,7 @@ public class SegmentLoaderConfig
         .numThreadsToLoadSegmentsIntoPageCacheOnDownload(0)
         .numThreadsToLoadSegmentsIntoPageCacheOnBootstrap(null)
         .deleteOnRemove(true)
+        .deepStoragePathCacheEntries(false)
         .build();
   }
 
@@ -408,7 +435,8 @@ public class SegmentLoaderConfig
         .virtualStorageMetadataReservationEstimate(virtualStorageMetadataReservationEstimate)
         .virtualStoragePartialDownloadsEnabled(virtualStoragePartialDownloadsEnabled)
         .virtualStorageCoalesceGapBytes(virtualStorageCoalesceGapBytes)
-        .virtualStorageMaxFetchRunBytes(virtualStorageMaxFetchRunBytes);
+        .virtualStorageMaxFetchRunBytes(virtualStorageMaxFetchRunBytes)
+        .deepStoragePathCacheEntries(deepStoragePathCacheEntries);
   }
 
   @Override
@@ -434,6 +462,7 @@ public class SegmentLoaderConfig
            ", virtualStoragePartialDownloadsEnabled=" + virtualStoragePartialDownloadsEnabled +
            ", virtualStorageCoalesceGapBytes=" + virtualStorageCoalesceGapBytes +
            ", virtualStorageMaxFetchRunBytes=" + virtualStorageMaxFetchRunBytes +
+           ", deepStoragePathCacheEntries=" + deepStoragePathCacheEntries +
            '}';
   }
 
@@ -489,6 +518,7 @@ public class SegmentLoaderConfig
     private Long virtualStorageCoalesceGapBytes;
     @Nullable
     private Long virtualStorageMaxFetchRunBytes;
+    private Boolean deepStoragePathCacheEntries;
 
     public Builder runtimeInfo(@Nullable RuntimeInfo runtimeInfo)
     {
@@ -616,6 +646,12 @@ public class SegmentLoaderConfig
       return this;
     }
 
+    public Builder deepStoragePathCacheEntries(boolean deepStoragePathCacheEntries)
+    {
+      this.deepStoragePathCacheEntries = deepStoragePathCacheEntries;
+      return this;
+    }
+
     public SegmentLoaderConfig build()
     {
       return new SegmentLoaderConfig(
@@ -638,7 +674,8 @@ public class SegmentLoaderConfig
           virtualStorageMetadataReservationEstimate,
           virtualStoragePartialDownloadsEnabled,
           virtualStorageCoalesceGapBytes,
-          virtualStorageMaxFetchRunBytes
+          virtualStorageMaxFetchRunBytes,
+          deepStoragePathCacheEntries
       );
     }
   }

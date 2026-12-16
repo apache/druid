@@ -1184,7 +1184,17 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
    */
   private void runOnUnmountHooksOnce()
   {
+    runOnUnmountHooksEarly(hookOwner -> true);
+  }
+
+  @Override
+  public void runOnUnmountHooksEarly(Predicate<SegmentId> segmentIds)
+  {
     for (SegmentId hookOwner : onUnmountHooks.keySet()) {
+      if (!segmentIds.test(hookOwner)) {
+        continue;
+      }
+      // remove() hands each hook to exactly one caller, so a hook never runs twice even if this races the purge
       final Runnable hook = onUnmountHooks.remove(hookOwner);
       if (hook != null) {
         try {

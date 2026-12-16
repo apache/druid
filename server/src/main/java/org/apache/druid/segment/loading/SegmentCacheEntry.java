@@ -28,6 +28,7 @@ import org.apache.druid.utils.CloseableUtils;
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * A {@link CacheEntry} that manages a {@link Segment} on local disk.
@@ -95,6 +96,17 @@ public interface SegmentCacheEntry extends CacheEntry
    * never while a reference acquired via {@link #acquireReference} is outstanding.
    */
   void setOnUnmount(SegmentId segmentId, @Nullable Runnable hook);
+
+  /**
+   * Run the {@link #setOnUnmount} hooks of every segment id that {@code segmentIds} accepts right away, without
+   * waiting for the entry to be purged, and forget them so that they do not run a second time. Hooks of the remaining
+   * segment ids are left in place.
+   * <p>
+   * This is for an entry that serves more than one segment id. A hook normally has to wait for the purge because it
+   * cleans up something that must outlive the entry's files; once another segment id has taken over that role, the
+   * hooks of segment ids that have gone away have nothing left to wait for.
+   */
+  void runOnUnmountHooksEarly(Predicate<SegmentId> segmentIds);
 
   /**
    * Whether every byte the segment needs is already on local disk. Complete entries always return {@code true} once

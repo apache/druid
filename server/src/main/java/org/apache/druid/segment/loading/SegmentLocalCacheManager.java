@@ -21,6 +21,7 @@ package org.apache.druid.segment.loading;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Throwables;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
@@ -79,6 +80,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /**
  *
@@ -94,6 +96,28 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
 
   private final SegmentLoaderConfig config;
   private final ObjectMapper jsonMapper;
+
+  /**
+   * Whether cache entries are named after the deep storage location of a segment rather than after its
+   * {@link SegmentId}, see {@link #identifierFor(DataSegment)}. This is
+   * {@link SegmentLoaderConfig#isDeepStoragePathCacheEntries()}, except that an ephemeral cache never does it.
+   */
+  private final boolean deepStoragePathCacheEntries;
+
+  /**
+   * The segments this node has been told to serve, and the cache entry each of them is served out of. Only populated
+   * when {@link #deepStoragePathCacheEntries} is set, which is the only time a segment's entry cannot be worked out
+   * from its {@link SegmentId} alone, and the only time an entry can serve more than one segment.
+   * <p>
+   * A segment is added by {@link #load} and {@link #bootstrap}, whether or not any of it is on disk yet, and removed
+   * by {@link #drop}. Both maps are only changed while holding the {@link #lock(CacheEntryIdentifier)} of the entry.
+   * <p>
+   * This is kept for every segment the node serves, which under virtual storage is far more than it has on disk, so
+   * it is kept small: the sets are immutable and replaced when they change, since nearly all of them only ever hold
+   * one segment, and a segment that has its entry to itself uses the same identifier instance in both maps.
+   */
+  private final ConcurrentHashMap<SegmentId, CacheEntryIdentifier> referentIdentifiers = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<CacheEntryIdentifier, Set<SegmentId>> referents = new ConcurrentHashMap<>();
 
   private final List<StorageLocation> locations;
 
@@ -149,6 +173,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     this.strategy = strategy;
     this.indexIO = indexIO;
     this.jsonMapper = mapper;
+    this.deepStoragePathCacheEntries = config.isDeepStoragePathCacheEntries() && !config.isVirtualStorageEphemeral();
 
     log.info("Using storage location strategy[%s].", this.strategy.getClass().getSimpleName());
 
@@ -301,9 +326,31 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
       return;
     }
 
+    // Under the lock of the entry: with deepStoragePathCacheEntries the segments being scanned alongside this one may
+    // share its entry, and its directory.
+    final CacheEntryIdentifier id = identifierFor(segment);
+    final ReferenceCountingLock lock = lock(id);
+    synchronized (lock) {
+      try {
+        addFilesToCachedSegments(segment, id, cachedSegments);
+      }
+      finally {
+        unlock(id, lock);
+      }
+    }
+  }
+
+  private void addFilesToCachedSegments(
+      DataSegment segment,
+      CacheEntryIdentifier id,
+      ConcurrentLinkedQueue<DataSegment> cachedSegments
+  ) throws IOException
+  {
+    renameCacheDirectoryOfOtherNamingScheme(segment);
+
     boolean removeInfo = true;
 
-    final CompleteSegmentCacheEntry cacheEntry = new CompleteSegmentCacheEntry(segment, identifierFor(segment));
+    final CompleteSegmentCacheEntry cacheEntry = new CompleteSegmentCacheEntry(segment, id);
     for (StorageLocation location : locations) {
       // check for migrate from old nested local storage path format
       final File legacyPath = new File(location.getPath(), DataSegmentPusher.getDefaultStorageDir(segment, false));
@@ -329,8 +376,8 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           // this layout, so reclaim it now and let the segment be re-downloaded in full on next load, rather than
           // reserving it and failing when a query later tries to acquire it (see acquireExistingSegment). Leave
           // removeInfo true so the segment is treated as uncached and re-loaded. Use the same move-then-delete as the
-          // other cache-dir removals; safe without a segment lock here because bootstrap runs before the node serves,
-          // so nothing concurrently mounts or drops this entry.
+          // other cache-dir removals; nothing concurrently mounts or drops this entry, since bootstrap runs before
+          // the node serves and this runs under the lock of the entry.
           log.info(
               "Deleting on-disk partial-load layout for segment[%s] in [%s] because partial downloads are disabled; "
               + "it will be re-loaded via full download on next access.",
@@ -351,8 +398,9 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
       if (cacheEntry.checkExists(location.getPath())) {
         removeInfo = false;
         // Under virtual storage nothing is reserved here: as with the partial layout above, bootstrap() reserves this
-        // segment and mounts it under the resulting hold. The legacy path reserves it statically, up front.
-        if (!config.isVirtualStorage() && !location.reserve(cacheEntry)) {
+        // segment and mounts it under the resulting hold. The legacy path reserves it statically, up front, unless
+        // another segment that shares the entry already has.
+        if (!config.isVirtualStorage() && !location.isReserved(id) && !location.reserve(cacheEntry)) {
           log.makeAlert(
               "storage[%s:%,d] has more segments than it is allowed. Currently loading Segment[%s:%,d]. Please increase druid.segmentCache.locations maxSize param",
               location.getPath(),
@@ -372,6 +420,92 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     }
   }
 
+  /**
+   * Renames a cache directory that {@code segment} was given under the other naming scheme, so that changing
+   * {@link SegmentLoaderConfig#isDeepStoragePathCacheEntries()} does not throw away what is already on disk. Nothing
+   * inside a cache directory depends on what the directory is called, so this works the same for a complete segment
+   * and for a partial-load layout.
+   * <p>
+   * Turning the config on moves the directory of each segment to the name shared by every segment with the same load
+   * spec. The first one there keeps its copy and the copies of the others are deleted, whichever location they are
+   * in. Turning it off hands a shared directory to the first of its segments to ask for it, and the others have
+   * nothing on disk and get loaded again.
+   */
+  private void renameCacheDirectoryOfOtherNamingScheme(final DataSegment segment)
+  {
+    final CacheEntryIdentifier bySegmentId = new SegmentCacheEntryIdentifier(segment.getId());
+    final CacheEntryIdentifier byLoadSpec = deriveIdentifier(segment);
+    if (byLoadSpec.equals(bySegmentId)) {
+      // named after its id under either scheme
+      return;
+    }
+    final CacheEntryIdentifier from = deepStoragePathCacheEntries ? bySegmentId : byLoadSpec;
+    final CacheEntryIdentifier to = deepStoragePathCacheEntries ? byLoadSpec : bySegmentId;
+    // under the lock of the shared name whichever way this is going, since that is the directory the segments that
+    // are being scanned at the same time as this one are competing for
+    final ReferenceCountingLock lock = lock(byLoadSpec);
+    synchronized (lock) {
+      try {
+        // A segment ends up with one directory out of this, however many locations have one under its other name:
+        // an entry is only ever mounted in one location, and a second directory would never be used or cleaned up.
+        // Whether it already has one is only worth finding out once there is something to rename.
+        Boolean hasDirectory = null;
+        for (StorageLocation location : locations) {
+          final File fromDir = new File(location.getPath(), from.toString());
+          if (!fromDir.isDirectory()) {
+            continue;
+          }
+          if (hasDirectory == null) {
+            hasDirectory = existsInAnyLocation(to);
+          }
+          if (hasDirectory) {
+            if (deepStoragePathCacheEntries) {
+              log.info(
+                  "Deleting cache directory[%s] of segment[%s], its files are already cached as [%s].",
+                  fromDir,
+                  segment.getId(),
+                  to
+              );
+              atomicMoveAndDeleteCacheEntryDirectory(fromDir);
+            }
+            // otherwise this segment has a directory of its own and no use for the shared one, which is left for
+            // another segment to claim
+            continue;
+          }
+          final File toDir = new File(location.getPath(), to.toString());
+          try {
+            Files.move(fromDir.toPath(), toDir.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            hasDirectory = true;
+            log.info("Renamed cache directory[%s] of segment[%s] to [%s].", fromDir, segment.getId(), toDir);
+          }
+          catch (IOException e) {
+            log.warn(e, "Unable to rename cache directory[%s] of segment[%s] to [%s].", fromDir, segment.getId(), toDir);
+            if (deepStoragePathCacheEntries) {
+              // nothing looks for a directory named after a segment id any more, so do not leave it behind
+              atomicMoveAndDeleteCacheEntryDirectory(fromDir);
+            }
+          }
+        }
+      }
+      finally {
+        unlock(byLoadSpec, lock);
+      }
+    }
+  }
+
+  /**
+   * Whether any location has a file or directory named after {@code id}.
+   */
+  private boolean existsInAnyLocation(final CacheEntryIdentifier id)
+  {
+    for (StorageLocation location : locations) {
+      if (new File(location.getPath(), id.toString()).exists()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private File[] retrieveSegmentMetadataFiles() throws IOException
   {
     final File infoDir = getEffectiveInfoDir();
@@ -383,31 +517,178 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   /**
    * The identifier of the cache entry that holds {@code dataSegment}, which is also the name of the entry's directory
    * in a {@link StorageLocation}. Everything that locates, locks or creates a {@link SegmentCacheEntry} gets its
-   * identifier here, or from {@link #identifierFor(SegmentId)} when all it has is the id, so this is the one place
-   * that decides how segments map to cache entries.
+   * identifier here, or from {@link #identifierForLoaded(SegmentId)} when all it has is the id, so this is the one
+   * place that decides how segments map to cache entries.
+   * <p>
+   * Normally that is one entry per {@link SegmentId}. With {@link #deepStoragePathCacheEntries} it is one entry per
+   * deep storage location instead, see {@link #deriveIdentifier}. A segment that this node is already serving keeps
+   * the identifier it was loaded with, so that it is always found where it was put, even if it is handed in again
+   * later with a load spec that has changed in the meantime.
    */
-  private CacheEntryIdentifier identifierFor(final DataSegment dataSegment)
+  @VisibleForTesting
+  CacheEntryIdentifier identifierFor(final DataSegment dataSegment)
   {
-    return identifierFor(dataSegment.getId());
+    if (!deepStoragePathCacheEntries) {
+      return new SegmentCacheEntryIdentifier(dataSegment.getId());
+    }
+    final CacheEntryIdentifier loadedWith = referentIdentifiers.get(dataSegment.getId());
+    return loadedWith != null ? loadedWith : deriveIdentifier(dataSegment);
   }
 
   /**
-   * As {@link #identifierFor(DataSegment)}, for callers that only have the {@link SegmentId}.
+   * As {@link #identifierFor(DataSegment)}, for callers that only have a {@link SegmentId}. With
+   * {@link #deepStoragePathCacheEntries} an id says nothing about where its segment is cached, so this only knows the
+   * answer for segments this node is serving and returns {@code null} for any other. Callers treat that as a cache
+   * miss, and go on to {@link #acquireSegment} with the whole {@link DataSegment} if they have one.
    */
-  private CacheEntryIdentifier identifierFor(final SegmentId segmentId)
+  @Nullable
+  private CacheEntryIdentifier identifierForLoaded(final SegmentId segmentId)
   {
-    return new SegmentCacheEntryIdentifier(segmentId);
+    if (!deepStoragePathCacheEntries) {
+      return new SegmentCacheEntryIdentifier(segmentId);
+    }
+    return referentIdentifiers.get(segmentId);
+  }
+
+  /**
+   * Names a cache entry after the deep storage location of {@code dataSegment}, see
+   * {@link DeepStoragePathCacheEntryIdentifier#forSegment(DataSegment, ObjectMapper)}. A segment that has no such
+   * name, or whose load spec cannot be written out to make one, keeps an identifier made from its {@link SegmentId}
+   * and shares its entry with no other segment.
+   */
+  private CacheEntryIdentifier deriveIdentifier(final DataSegment dataSegment)
+  {
+    try {
+      final CacheEntryIdentifier byLoadSpec = DeepStoragePathCacheEntryIdentifier.forSegment(dataSegment, jsonMapper);
+      return byLoadSpec != null ? byLoadSpec : new SegmentCacheEntryIdentifier(dataSegment.getId());
+    }
+    catch (Exception e) {
+      log.warn(
+          e,
+          "Could not derive a cache entry identifier from the load spec of segment[%s], it will not share its cache "
+          + "entry with other segments.",
+          dataSegment.getId()
+      );
+      return new SegmentCacheEntryIdentifier(dataSegment.getId());
+    }
+  }
+
+  /**
+   * Records that this node now serves {@code segmentId} out of the cache entry {@code identifier}. Does nothing unless
+   * {@link #deepStoragePathCacheEntries} is set. Callers must hold the {@link #lock(CacheEntryIdentifier)} of
+   * {@code identifier}.
+   */
+  private void addReferent(final SegmentId segmentId, final CacheEntryIdentifier identifier)
+  {
+    if (!deepStoragePathCacheEntries) {
+      return;
+    }
+    referents.compute(
+        identifier,
+        (ignored, segmentIds) -> {
+          if (segmentIds == null) {
+            return Set.of(segmentId);
+          } else if (segmentIds.contains(segmentId)) {
+            return segmentIds;
+          }
+          final Set<SegmentId> added = new HashSet<>(segmentIds);
+          added.add(segmentId);
+          return Set.copyOf(added);
+        }
+    );
+    referentIdentifiers.put(segmentId, identifier);
+  }
+
+  /**
+   * Undoes {@link #addReferent}, and reports whether the cache entry {@code identifier} is left with no segment that
+   * this node serves out of it. That is always the case unless {@link #deepStoragePathCacheEntries} is set, since an
+   * entry is otherwise only ever for one segment. Callers must hold the {@link #lock(CacheEntryIdentifier)} of
+   * {@code identifier}.
+   */
+  private boolean removeReferent(final SegmentId segmentId, final CacheEntryIdentifier identifier)
+  {
+    if (!deepStoragePathCacheEntries) {
+      return true;
+    }
+    referentIdentifiers.remove(segmentId, identifier);
+    final Set<SegmentId> remaining = referents.computeIfPresent(
+        identifier,
+        (ignored, segmentIds) -> {
+          if (!segmentIds.contains(segmentId)) {
+            return segmentIds;
+          } else if (segmentIds.size() == 1) {
+            return null;
+          }
+          final Set<SegmentId> removed = new HashSet<>(segmentIds);
+          removed.remove(segmentId);
+          return Set.copyOf(removed);
+        }
+    );
+    return remaining == null;
   }
 
   private File getSegmentInfoFile(final DataSegment segment)
   {
-    return FileUtils.resolveFileWithinDirectory(getEffectiveInfoDir(), segment.getId().toString());
+    return getSegmentInfoFile(segment.getId());
+  }
+
+  private File getSegmentInfoFile(final SegmentId segmentId)
+  {
+    return FileUtils.resolveFileWithinDirectory(getEffectiveInfoDir(), segmentId.toString());
   }
 
   @Override
   public void storeInfoFile(final DataSegment segment) throws IOException
   {
-    writeInfoFile(segment, false);
+    if (!deepStoragePathCacheEntries) {
+      writeInfoFile(segment, false);
+      return;
+    }
+    final CacheEntryIdentifier id = identifierFor(segment);
+    final ReferenceCountingLock lock = lock(id);
+    synchronized (lock) {
+      try {
+        writeInfoFile(segment, false);
+        // this info file may be the one that segments dropped from the same cache entry were waiting for
+        deleteInfoFilesOfDroppedSegments(id);
+      }
+      finally {
+        unlock(id, lock);
+      }
+    }
+  }
+
+  /**
+   * Deletes the info files that segments dropped from the cache entry {@code id} left behind, if the entry no longer
+   * needs them.
+   */
+  private void deleteInfoFilesOfDroppedSegments(final CacheEntryIdentifier id)
+  {
+    final Set<SegmentId> served = referents.get(id);
+    if (served == null) {
+      return;
+    }
+    boolean hasInfoFile = false;
+    for (SegmentId segmentId : served) {
+      try {
+        if (getSegmentInfoFile(segmentId).exists()) {
+          hasInfoFile = true;
+          break;
+        }
+      }
+      catch (IAE e) {
+        // not a usable file name, so this segment has no info file
+      }
+    }
+    if (!hasInfoFile) {
+      return;
+    }
+    for (StorageLocation location : locations) {
+      final CacheEntry entry = location.getCacheEntry(id);
+      if (entry instanceof SegmentCacheEntry segmentEntry) {
+        segmentEntry.runOnUnmountHooksEarly(segmentId -> !served.contains(segmentId));
+      }
+    }
   }
 
   /**
@@ -436,22 +717,35 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   public void removeInfoFile(final DataSegment segment)
   {
     final CacheEntryIdentifier entryId = identifierFor(segment);
-    boolean isCached = false;
-    // defer deleting until the unmount operation of the cache entry, if possible, so that if the process stops before
-    // the segment files are deleted, they can be properly managed on startup (since the info entry still exists)
-    for (StorageLocation location : locations) {
-      final SegmentCacheEntry entry = location.getCacheEntry(entryId);
-      // gate isCached on isMounted() because an unmounted but reserved entry has no on-disk state worth deferring for;
-      // we want isCached = true exactly when there is real cached state that the unmount hook should clean up.
-      if (entry != null && entry.isMounted()) {
-        entry.setOnUnmount(segment.getId(), () -> deleteSegmentInfoFile(segment));
-        isCached = true;
-      }
-    }
+    // under the entry's lock so that this cannot interleave with deleteInfoFilesOfDroppedSegments, which decides
+    // from the info files on disk and the hooks set here whether an info file is still needed
+    final ReferenceCountingLock lock = lock(entryId);
+    synchronized (lock) {
+      try {
+        boolean isCached = false;
+        // defer deleting until the unmount operation of the cache entry, if possible, so that if the process stops
+        // before the segment files are deleted, they can be properly managed on startup (since the info entry still
+        // exists)
+        for (StorageLocation location : locations) {
+          final SegmentCacheEntry entry = location.getCacheEntry(entryId);
+          // gate isCached on isMounted() because an unmounted but reserved entry has no on-disk state worth deferring
+          // for; we want isCached = true exactly when there is real cached state that the unmount hook should clean
+          // up.
+          if (entry != null && entry.isMounted()) {
+            entry.setOnUnmount(segment.getId(), () -> deleteSegmentInfoFile(segment));
+            isCached = true;
+          }
+        }
 
-    // otherwise we are probably deleting for cleanup reasons, so try it anyway if it wasn't present in any location
-    if (!isCached) {
-      deleteSegmentInfoFile(segment);
+        // otherwise we are probably deleting for cleanup reasons, so try it anyway if it wasn't present in any
+        // location
+        if (!isCached) {
+          deleteSegmentInfoFile(segment);
+        }
+      }
+      finally {
+        unlock(entryId, lock);
+      }
     }
   }
 
@@ -583,7 +877,10 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     final boolean ruleHeldOnly = acquireMode == AcquireMode.PARTIAL_RULE_HELD;
     final boolean requireFullyDownloaded =
         acquireMode == AcquireMode.FULL || !config.isVirtualStoragePartialDownloadsEnabled();
-    final CacheEntryIdentifier id = identifierFor(segmentId);
+    final CacheEntryIdentifier id = identifierForLoaded(segmentId);
+    if (id == null) {
+      return Optional.empty();
+    }
     for (StorageLocation location : locations) {
       final SegmentCacheEntry staticEntry = location.getStaticCacheEntry(id);
       if (staticEntry != null) {
@@ -1085,6 +1382,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           }
           // Rule couldn't be applied, nothing partial materialized, so hand back the plain segment; the
           // announcement layer will fall back to segment.getSize() for loadedBytes.
+          addReferent(segmentId, identifier);
           return dataSegment;
         }
 
@@ -1149,6 +1447,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
               priorFingerprint,
               priorSelection
           );
+          addReferent(segmentId, identifier);
           // Wrap the announcement with a DataSegmentAndLoadProfile carrying the historical's realized footprint AFTER
           // eager downloads finished. forAnnouncement reads the profile back via profileOf() and stamps its
           // loadedBytes + fingerprint.
@@ -1378,7 +1677,10 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   @Nullable
   String getRuleFingerprintForSegment(SegmentId segmentId)
   {
-    final CacheEntryIdentifier id = identifierFor(segmentId);
+    final CacheEntryIdentifier id = identifierForLoaded(segmentId);
+    if (id == null) {
+      return null;
+    }
     for (StorageLocation location : locations) {
       final CacheEntry entry = location.getCacheEntry(id);
       if (entry instanceof PartialSegmentMetadataCacheEntry partial) {
@@ -1467,8 +1769,11 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
             if (cacheEntry instanceof PartialSegmentMetadataCacheEntry partial
                 && partial.isRuleHeld(dataSegment.getId())) {
               releaseRuleForFullLoad(dataSegment, partial);
+            } else if (cacheEntry instanceof CompleteSegmentCacheEntry complete) {
+              complete.passLazyLoadCallbackOnTo(dataSegment);
             }
           }
+          addReferent(dataSegment.getId(), cacheEntryIdentifier);
         }
         finally {
           unlock(cacheEntryIdentifier, lock);
@@ -1482,6 +1787,8 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     synchronized (lock) {
       try {
         final CompleteSegmentCacheEntry entry = assignLocationAndMount(cacheEntry, SegmentLazyLoadFailCallback.NOOP);
+        entry.passLazyLoadCallbackOnTo(dataSegment);
+        addReferent(dataSegment.getId(), identifier);
         if (loadOnDownloadExec != null) {
           loadOnDownloadExec.submit(entry::loadIntoPageCache);
         }
@@ -1522,13 +1829,19 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           if (bootstrapHold == null) {
             bootstrapHold = reserveCompleteForBootstrap(dataSegment, id);
           }
+          if (bootstrapHold == null) {
+            // Neither of those reserves anything when the entry is already there, which is what a segment finds when
+            // another segment that shares its entry was restored first. Everything below still has to happen under a
+            // hold.
+            bootstrapHold = holdExistingEntry(id);
+          }
           for (StorageLocation location : locations) {
             final CacheEntry entry = location.getCacheEntry(id);
             if (entry == null) {
               continue;
             }
             if (entry instanceof CompleteSegmentCacheEntry complete) {
-              complete.lazyLoadCallback = loadFailed;
+              complete.addLazyLoadCallback(dataSegment.getId(), loadFailed);
               complete.setOnUnmount(dataSegment.getId(), null);
               complete.mount(location);
             } else if (entry instanceof PartialSegmentMetadataCacheEntry partial) {
@@ -1542,6 +1855,9 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
                     dataSegment.getId()
                 );
               }
+              // The entry takes the info file of this segment with it when it goes. Reserving the entry sets this up
+              // for the segment that the entry is reserved for, any other segment restored onto it needs the same.
+              partial.setOnUnmount(dataSegment.getId(), () -> deleteSegmentInfoFile(dataSegment));
               // If the persisted DataSegment's loadSpec is a partial-load-rule wrapper, reapply the rule so the
               // segment continues to be protected from eviction across the restart AND build the announcement profile.
               // Otherwise (partial downloads disabled at restart, or persisted loadSpec no longer partial), don't
@@ -1572,6 +1888,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
             // the segment
             break;
           }
+          addReferent(dataSegment.getId(), id);
         }
         finally {
           if (bootstrapHold != null) {
@@ -1593,6 +1910,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
             new CompleteSegmentCacheEntry(dataSegment, identifier),
             loadFailed
         );
+        addReferent(dataSegment.getId(), identifier);
         if (loadOnBootstrapExec != null) {
           loadOnBootstrapExec.submit(entry::loadIntoPageCache);
         }
@@ -1646,23 +1964,52 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     final ReferenceCountingLock lock = lock(id);
     synchronized (lock) {
       try {
+        // With deepStoragePathCacheEntries the entry may still be serving other segments, in which case this segment
+        // lets go of it and the entry stays. That is also what makes this safe to call to clean up after a load that
+        // failed: a segment that never got as far as being served takes nothing away from the ones that are.
+        final boolean unreferenced = removeReferent(segment.getId(), id);
         for (StorageLocation location : locations) {
           final CacheEntry entry = location.getCacheEntry(id);
+          if (entry == null) {
+            continue;
+          }
           if (entry instanceof PartialSegmentMetadataCacheEntry partial) {
             // if the segment's cache entry is a partial metadata entry with a rule applied for this segment, clear
             // it. Reclaim of on-disk state is left to eviction.
             partial.clearRule(segment.getId());
+          } else if (entry instanceof CompleteSegmentCacheEntry complete) {
+            complete.removeLazyLoadCallback(segment.getId());
           }
-          if (entry != null) {
-            // static entries are removed from both cache and disk immediately (no-op for weak held entries)
+          // Static entries are removed from both cache and disk immediately (no-op for weak held entries). An entry
+          // that is not mounted goes even if other segments refer to it: nothing is being served out of it, it is
+          // what a failed mount leaves reserved, and all mounting of static entries happens under the lock held here.
+          if (unreferenced || !entry.isMounted()) {
             location.release(entry);
           }
+        }
+        if (!unreferenced) {
+          deleteInfoFilesOfDroppedSegments(id);
         }
       }
       finally {
         unlock(id, lock);
       }
     }
+  }
+
+  /**
+   * Places a hold on the cache entry {@code id} at whichever location has it, or returns {@code null} if none does.
+   */
+  @Nullable
+  private StorageLocation.ReservationHold<SegmentCacheEntry> holdExistingEntry(CacheEntryIdentifier id)
+  {
+    for (StorageLocation location : locations) {
+      final StorageLocation.ReservationHold<SegmentCacheEntry> hold = location.addWeakReservationHoldIfExists(id);
+      if (hold != null) {
+        return hold;
+      }
+    }
+    return null;
   }
 
   /**
@@ -2161,7 +2508,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           if (location.isReserved(cacheEntry.id) || location.reserve(cacheEntry)) {
             final CompleteSegmentCacheEntry entry = checkComplete(location.getCacheEntry(cacheEntry.id), cacheEntry.id);
             if (entry != null) {
-              entry.lazyLoadCallback = segmentLoadFailCallback;
+              entry.addLazyLoadCallback(cacheEntry.dataSegment.getId(), segmentLoadFailCallback);
               entry.setOnUnmount(cacheEntry.dataSegment.getId(), null);
               entry.mount(location);
               return entry;
@@ -2183,7 +2530,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
         try {
           final CompleteSegmentCacheEntry entry = checkComplete(location.getCacheEntry(cacheEntry.id), cacheEntry.id);
           if (entry != null) {
-            entry.lazyLoadCallback = segmentLoadFailCallback;
+            entry.addLazyLoadCallback(cacheEntry.dataSegment.getId(), segmentLoadFailCallback);
             entry.setOnUnmount(cacheEntry.dataSegment.getId(), null);
             entry.mount(location);
             return entry;
@@ -2323,7 +2670,15 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     // the segment this entry was created for: what gets downloaded and mounted, and what names the entry in logs
     private final DataSegment dataSegment;
     private final String relativePathString;
-    private SegmentLazyLoadFailCallback lazyLoadCallback = SegmentLazyLoadFailCallback.NOOP;
+    // Who to tell when a lazily loaded part of the mounted segment turns out to be unreadable: one callback per
+    // segment id, all of which are served by the same mounted segment. Only ever has anything in it when lazy loading
+    // is on. Immutable, and replaced while holding entryLock.
+    private volatile Map<SegmentId, SegmentLazyLoadFailCallback> lazyLoadCallbacks = Map.of();
+    // One of the callbacks that the mounted segment was loaded lazily with, null if it was not loaded lazily. Kept
+    // for as long as that segment is mounted, which can be longer than the callback stays in lazyLoadCallbacks, to
+    // make callbacks out of for segments that start being served by this entry later.
+    @Nullable
+    private volatile SegmentLazyLoadFailCallback lazyLoadCallbackToPassOn = null;
     private StorageLocation location;
     private File storageDir;
     // volatile so isMounted() can read it without blocking behind a concurrent mount()/unmount() holding entryLock.
@@ -2430,11 +2785,16 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           }
           final SegmentizerFactory factory = getSegmentFactory(storageDir);
 
-          @SuppressWarnings("ObjectEquality")
-          final boolean lazy = config.isLazyLoadOnStart() && lazyLoadCallback != SegmentLazyLoadFailCallback.NOOP;
-          final Segment segment = factory.factorize(dataSegment, storageDir, lazy, lazyLoadCallback);
-          // wipe load callback after calling
-          lazyLoadCallback = SegmentLazyLoadFailCallback.NOOP;
+          // The mounted segment is handed one callback that passes a failure on to whichever callbacks are set at
+          // the time, so that a segment id which starts sharing this entry after it was mounted hears about it too.
+          final boolean lazy = config.isLazyLoadOnStart() && !lazyLoadCallbacks.isEmpty();
+          final Segment segment = factory.factorize(
+              dataSegment,
+              storageDir,
+              lazy,
+              lazy ? this::onLazyLoadFailed : SegmentLazyLoadFailCallback.NOOP
+          );
+          lazyLoadCallbackToPassOn = lazy ? lazyLoadCallbacks.values().iterator().next() : null;
           referenceProvider = ReferenceCountedSegmentProvider.of(segment);
         }
         finally {
@@ -2513,6 +2873,9 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
             referenceProvider = null;
             provider.close();
           }
+          // these were for the segment that was just closed
+          lazyLoadCallbacks = Map.of();
+          lazyLoadCallbackToPassOn = null;
           if (!config.isDeleteOnRemove()) {
             return;
           }
@@ -2524,17 +2887,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
             location = null;
           }
 
-          // each hook runs once: take them all out before running any, and don't let one that fails stop the rest
-          final List<Map.Entry<SegmentId, Runnable>> hooks = new ArrayList<>(onUnmountHooks.entrySet());
-          onUnmountHooks.clear();
-          for (Map.Entry<SegmentId, Runnable> hook : hooks) {
-            try {
-              hook.getValue().run();
-            }
-            catch (Throwable t) {
-              log.warn(t, "onUnmount hook of segment[%s] failed for cache entry[%s]", hook.getKey(), id);
-            }
-          }
+          runOnUnmountHooksEarly(segmentId -> true);
         }
         finally {
           entryLock.unlock();
@@ -2580,6 +2933,123 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
       }
       finally {
         entryLock.unlock();
+      }
+    }
+
+    @Override
+    public void runOnUnmountHooksEarly(Predicate<SegmentId> segmentIds)
+    {
+      entryLock.lock();
+      try {
+        // each hook runs once: take them all out before running any, and don't let one that fails stop the rest
+        final Map<SegmentId, Runnable> hooks = new HashMap<>();
+        onUnmountHooks.forEach((segmentId, hook) -> {
+          if (segmentIds.test(segmentId)) {
+            hooks.put(segmentId, hook);
+          }
+        });
+        onUnmountHooks.keySet().removeAll(hooks.keySet());
+        hooks.forEach((segmentId, hook) -> {
+          try {
+            hook.run();
+          }
+          catch (Throwable t) {
+            log.warn(t, "onUnmount hook of segment[%s] failed for cache entry[%s]", segmentId, id);
+          }
+        });
+      }
+      finally {
+        entryLock.unlock();
+      }
+    }
+
+    /**
+     * Adds a callback to run on behalf of {@code segmentId} if the mounted segment fails to load lazily. It stays
+     * until the segment is dropped or the entry is unmounted.
+     * <p>
+     * Does nothing for {@link SegmentLazyLoadFailCallback#NOOP}, which is what a load that is not part of bootstrap
+     * passes. In particular it does not take away a callback that is already there: a segment that was bootstrapped
+     * can be handed to {@link #load} again, and still has to hear about a failure of the segment that is mounted.
+     * Does nothing when lazy loading is off either, since nothing would ever run the callback.
+     *
+     * @see #passLazyLoadCallbackOnTo(DataSegment)
+     */
+    @SuppressWarnings("ObjectEquality")
+    private void addLazyLoadCallback(SegmentId segmentId, SegmentLazyLoadFailCallback callback)
+    {
+      if (!config.isLazyLoadOnStart() || callback == SegmentLazyLoadFailCallback.NOOP) {
+        return;
+      }
+      entryLock.lock();
+      try {
+        final Map<SegmentId, SegmentLazyLoadFailCallback> added = new HashMap<>(lazyLoadCallbacks);
+        added.put(segmentId, callback);
+        lazyLoadCallbacks = Map.copyOf(added);
+      }
+      finally {
+        entryLock.unlock();
+      }
+    }
+
+    /**
+     * Gives {@code segment} a callback of its own if the mounted segment was loaded lazily and it does not have one,
+     * made out of a callback that the mounted segment was loaded with, see
+     * {@link SegmentLazyLoadFailCallback#forSegment(DataSegment)}. This is for a segment that starts being served by
+     * this entry without having been bootstrapped: nothing is loaded lazily on its account, and it fails all the same
+     * when the segment that is mounted does.
+     */
+    private void passLazyLoadCallbackOnTo(DataSegment segment)
+    {
+      entryLock.lock();
+      try {
+        final SegmentLazyLoadFailCallback callback = lazyLoadCallbackToPassOn;
+        if (callback != null && !lazyLoadCallbacks.containsKey(segment.getId())) {
+          addLazyLoadCallback(segment.getId(), callback.forSegment(segment));
+        }
+      }
+      finally {
+        entryLock.unlock();
+      }
+    }
+
+    private void removeLazyLoadCallback(SegmentId segmentId)
+    {
+      if (!lazyLoadCallbacks.containsKey(segmentId)) {
+        return;
+      }
+      entryLock.lock();
+      try {
+        final Map<SegmentId, SegmentLazyLoadFailCallback> removed = new HashMap<>(lazyLoadCallbacks);
+        removed.remove(segmentId);
+        lazyLoadCallbacks = Map.copyOf(removed);
+      }
+      finally {
+        entryLock.unlock();
+      }
+    }
+
+    /**
+     * What the mounted segment calls when it fails to load lazily: runs every callback that is set, and only then
+     * rethrows whatever they threw.
+     */
+    private void onLazyLoadFailed()
+    {
+      Throwable failure = null;
+      for (SegmentLazyLoadFailCallback callback : lazyLoadCallbacks.values()) {
+        try {
+          callback.execute();
+        }
+        catch (Throwable t) {
+          if (failure == null) {
+            failure = t;
+          } else {
+            failure.addSuppressed(t);
+          }
+        }
+      }
+      if (failure != null) {
+        Throwables.throwIfUnchecked(failure);
+        throw new RuntimeException(failure);
       }
     }
 

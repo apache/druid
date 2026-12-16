@@ -58,6 +58,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 /**
  * Lifecycle-focused tests for {@link SegmentLocalCacheManager#acquireSegment}'s hold-handoff choreography: the
@@ -436,6 +437,11 @@ class SegmentLocalCacheManagerAcquireLifecycleTest
 
       @Override
       public void setOnUnmount(SegmentId segmentId, Runnable hook)
+      {
+      }
+
+      @Override
+      public void runOnUnmountHooksEarly(Predicate<SegmentId> segmentIds)
       {
       }
 
