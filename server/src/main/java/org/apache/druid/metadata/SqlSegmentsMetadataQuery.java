@@ -20,6 +20,7 @@
 package org.apache.druid.metadata;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
@@ -423,6 +424,70 @@ public class SqlSegmentsMetadataQuery
         sortOrder,
         maxUsedStatusLastUpdatedTime
     );
+  }
+
+  /**
+   * Streams unused segments ({@code used = false}) and their associated metadata across all datasources, or
+   * optionally restricted to {@code dataSources}.
+   * <p>
+   * Row ordering is unspecified; when {@code limit} is non-null, an arbitrary subset of matching unused segments up to
+   * {@code limit} rows is returned.
+   * <p>
+   * The caller owns the returned {@link CloseableIterator} and must close it (for example, via try-with-resources)
+   * when finished or when terminating iteration early, even though the underlying JDBI {@link ResultIterator} is also
+   * closed automatically upon exhaustion, iteration failure, or mapping failure. Callers must keep the {@link Handle}
+   * open for the entire lifetime of the iterator and must not execute other statements on the same connection while
+   * streaming (for example, MySQL streaming requires a result set to be completely consumed or closed before reusing
+   * the connection).
+   *
+   * @param dataSources optional collection of datasources to filter by; {@code null} retrieves unused segments across
+   *                    all datasources, an empty collection returns an empty iterator, and elements must be non-null.
+   * @param limit       optional maximum number of unused segments to return in an arbitrary order; {@code 0} returns an
+   *                    empty iterator, and negative values are rejected.
+   *
+   * @return a lazy closeable iterator over {@link DataSegmentPlus} rows owned by the caller.
+   */
+  public CloseableIterator<DataSegmentPlus> retrieveAllUnusedSegmentsPlus(
+      @Nullable final Collection<String> dataSources,
+      @Nullable final Integer limit
+  )
+  {
+    if (limit != null && limit < 0) {
+      throw InvalidInput.exception("Invalid limit[%s] specified. Limit must be non-negative.", limit);
+    }
+    if (dataSources != null) {
+      for (final String dataSource : dataSources) {
+        if (dataSource == null) {
+          throw InvalidInput.exception("dataSources must not contain null elements.");
+        }
+      }
+    }
+    if ((dataSources != null && dataSources.isEmpty()) || (limit != null && limit == 0)) {
+      return CloseableIterators.withEmptyBaggage(Collections.emptyIterator());
+    }
+
+    final Query<Map<String, Object>> sql = buildAllUnusedSegmentsQuery(dataSources, limit);
+    final ResultIterator<DataSegmentPlus> resultIterator = sql.map((index, r, ctx) -> {
+      final String segmentId = r.getString("id");
+      try {
+        return new DataSegmentPlus(
+            JacksonUtils.readValue(jsonMapper, r.getBytes("payload"), DataSegment.class),
+            nullAndEmptySafeDate(r.getString("created_date")),
+            nullAndEmptySafeDate(r.getString("used_status_last_updated")),
+            false,
+            null,
+            null,
+            r.getString("upgraded_from_segment_id"),
+            r.getString("indexing_state_fingerprint")
+        );
+      }
+      catch (Throwable t) {
+        log.error(t, "Could not read unused segment with ID[%s]", segmentId);
+        throw t;
+      }
+    }).iterator();
+
+    return wrapUnusedSegmentsResultIterator(resultIterator);
   }
 
   /**
@@ -1837,6 +1902,106 @@ public class SqlSegmentsMetadataQuery
     }
 
     return sql;
+  }
+
+  @VisibleForTesting
+  Query<Map<String, Object>> buildAllUnusedSegmentsQuery(
+      @Nullable final Collection<String> dataSources,
+      @Nullable final Integer limit
+  )
+  {
+    final List<String> dataSourceList = dataSources == null
+                                        ? null
+                                        : dataSources.stream().distinct().toList();
+    final StringBuilder sb = new StringBuilder();
+    sb.append(
+        "SELECT id, payload, created_date, used_status_last_updated,"
+        + " upgraded_from_segment_id, indexing_state_fingerprint"
+        + " FROM %s WHERE used = :used"
+    );
+
+    if (dataSourceList != null) {
+      if (dataSourceList.size() == 1) {
+        sb.append(" AND dataSource = :dataSource");
+      } else {
+        sb.append(getParameterizedInConditionForColumn("dataSource", dataSourceList));
+      }
+    }
+
+    if (limit != null) {
+      sb.append(" ").append(connector.limitClause(limit));
+    }
+
+    final Query<Map<String, Object>> sql = handle
+        .createQuery(StringUtils.format(sb.toString(), dbTables.getSegmentsTable()))
+        .setFetchSize(connector.getStreamingFetchSize())
+        .bind("used", false);
+
+    if (dataSourceList != null) {
+      if (dataSourceList.size() == 1) {
+        sql.bind("dataSource", dataSourceList.get(0));
+      } else {
+        bindColumnValuesToQueryWithInCondition("dataSource", dataSourceList, sql);
+      }
+    }
+
+    if (limit != null) {
+      sql.setMaxRows(limit);
+    }
+
+    return sql;
+  }
+
+  @VisibleForTesting
+  static CloseableIterator<DataSegmentPlus> wrapUnusedSegmentsResultIterator(
+      final ResultIterator<DataSegmentPlus> resultIterator
+  )
+  {
+    return new CloseableIterator<>()
+    {
+      private boolean closed;
+
+      @Override
+      public boolean hasNext()
+      {
+        if (closed) {
+          return false;
+        }
+        try {
+          final boolean hasNext = resultIterator.hasNext();
+          if (!hasNext) {
+            close();
+          }
+          return hasNext;
+        }
+        catch (Throwable t) {
+          throw CloseableUtils.closeAndWrapInCatch(t, this);
+        }
+      }
+
+      @Override
+      public DataSegmentPlus next()
+      {
+        if (!hasNext()) {
+          throw new NoSuchElementException();
+        }
+        try {
+          return resultIterator.next();
+        }
+        catch (Throwable t) {
+          throw CloseableUtils.closeAndWrapInCatch(t, this);
+        }
+      }
+
+      @Override
+      public void close()
+      {
+        if (!closed) {
+          closed = true;
+          resultIterator.close();
+        }
+      }
+    };
   }
 
   /**
