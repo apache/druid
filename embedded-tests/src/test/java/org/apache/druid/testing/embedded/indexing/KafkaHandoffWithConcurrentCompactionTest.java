@@ -99,15 +99,7 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
     Assertions.assertEquals(NUM_BATCH_ROWS, batchSegments.size());
 
     // Pause the Coordinator so that no new segment is loaded on the Historical
-    cluster.callApi().onLeaderCoordinator(
-        c -> c.updateCoordinatorDynamicConfig(
-            CoordinatorDynamicConfig.builder()
-                                    .withPauseCoordination(true)
-                                    .withSmartSegmentLoading(false)
-                                    .withMaxSegmentsInNodeLoadingQueue(1)
-                                    .build()
-        )
-    );
+    updateCoordinatorConfig(true);
 
     // Ingest rows from Kafka into a single realtime segment of the same interval
     final String topic = IdUtils.getRandomId();
@@ -167,14 +159,7 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
 
     // Resume the Coordinator but load at most one segment per run, so that
     // v1 is loaded one partition at a time, highest partition number first
-    cluster.callApi().onLeaderCoordinator(
-        c -> c.updateCoordinatorDynamicConfig(
-            CoordinatorDynamicConfig.builder()
-                                    .withSmartSegmentLoading(false)
-                                    .withMaxSegmentsInNodeLoadingQueue(1)
-                                    .build()
-        )
-    );
+    updateCoordinatorConfig(false);
 
     // Wait for the Kafka task to finish, i.e. for its segment to be considered handed off
     overlord.latchableEmitter().waitForEvent(
@@ -182,6 +167,11 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
                       .hasDimension(DruidMetrics.DATASOURCE, dataSource)
                       .hasDimension(DruidMetrics.TASK_TYPE, "index_kafka")
     );
+
+    // Pause the Coordinator again so that v1 remains partially loaded. Handoff
+    // completed when v1 partition 10 was loaded, and partitions [0, 9] are loaded
+    // only one per run after that, so they cannot all be loaded before the pause.
+    updateCoordinatorConfig(true);
 
     final String rowCountAfterHandoff = cluster.runSql("SELECT COUNT(*) FROM %s", dataSource);
     final String numLoadedCompactedSegments = cluster.runSql(
@@ -210,6 +200,23 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
         )
     );
     Assertions.assertEquals(String.valueOf(NUM_BATCH_ROWS), rowCountAfterHandoff);
+  }
+
+  /**
+   * Updates the Coordinator dynamic config to load at most one segment per run,
+   * and optionally pauses coordination so that no segment is loaded at all.
+   */
+  private void updateCoordinatorConfig(boolean pauseCoordination)
+  {
+    cluster.callApi().onLeaderCoordinator(
+        c -> c.updateCoordinatorDynamicConfig(
+            CoordinatorDynamicConfig.builder()
+                                    .withPauseCoordination(pauseCoordination)
+                                    .withSmartSegmentLoading(false)
+                                    .withMaxSegmentsInNodeLoadingQueue(1)
+                                    .build()
+        )
+    );
   }
 
   private void ingestBatchRowsWithOneRowPerSegment()

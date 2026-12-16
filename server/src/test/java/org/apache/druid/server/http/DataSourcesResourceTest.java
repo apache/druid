@@ -87,6 +87,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -684,6 +685,90 @@ public class DataSourcesResourceTest
     Assertions.assertTrue((boolean) response3.getEntity());
 
     EasyMock.verify(inventoryView, databaseRuleManager);
+  }
+
+  /**
+   * Reproduces a realtime segment being considered handed off while a newer
+   * version of the interval (e.g. created by a concurrent compaction) is only
+   * partially loaded. The realtime segment is overshadowed in the metadata store
+   * and is never loaded on a Historical, and the Broker still queries the older
+   * version since the newer one is incomplete. The rows of the realtime segment
+   * are thus not served by any server once the task stops.
+   * <p>
+   * This test currently asserts the buggy behaviour. Once the bug is fixed, it
+   * should fail and must be updated to assert that handoff is not complete.
+   */
+  @Test
+  public void testIsHandOffCompleteWhenNewerVersionWithSamePartitionNumIsPartiallyLoaded()
+  {
+    final Interval interval = Intervals.of("2025-01-01/P1D");
+    final DruidServerMetadata historical = createHistoricalServerMetadata("historical");
+    final VersionedIntervalTimeline<String, SegmentLoadInfo> timeline =
+        new VersionedIntervalTimeline<>(Comparator.naturalOrder());
+
+    // Version v0 has 10 core partitions [0, 9], all loaded on the Historical
+    for (int partitionNum = 0; partitionNum < 10; partitionNum++) {
+      addToTimeline(timeline, interval, "v0", new NumberedShardSpec(partitionNum, 10), historical);
+    }
+
+    // Realtime segment v0 partition 10 is served only by the task
+    addToTimeline(
+        timeline,
+        interval,
+        "v0",
+        new NumberedShardSpec(10, 10),
+        createRealtimeServerMetadata("peon")
+    );
+
+    // Version v1 has 20 core partitions, of which only [10, 19] are loaded
+    for (int partitionNum = 10; partitionNum < 20; partitionNum++) {
+      addToTimeline(timeline, interval, "v1", new NumberedShardSpec(partitionNum, 20), historical);
+    }
+
+    final MetadataRuleManager databaseRuleManager = EasyMock.createMock(MetadataRuleManager.class);
+    EasyMock.expect(databaseRuleManager.getRulesSnapshot())
+            .andReturn(clusterDefaultRules(new IntervalLoadRule(interval, null, null)))
+            .once();
+    EasyMock.expect(inventoryView.getTimeline(new TableDataSource(TestDataSource.WIKI)))
+            .andReturn(timeline)
+            .once();
+    EasyMock.replay(inventoryView, databaseRuleManager);
+
+    final DataSourcesResource dataSourcesResource = new DataSourcesResource(
+        inventoryView,
+        segmentsMetadataManager,
+        databaseRuleManager,
+        null,
+        null,
+        null,
+        auditManager
+    );
+
+    // Handoff of the realtime segment is considered complete since v1 partition 10
+    // is loaded, even though no Historical serves the rows of v0 partition 10
+    final Response response =
+        dataSourcesResource.isHandOffComplete(TestDataSource.WIKI, interval.toString(), 10, "v0");
+    Assertions.assertTrue((boolean) response.getEntity());
+
+    EasyMock.verify(inventoryView, databaseRuleManager);
+  }
+
+  private static void addToTimeline(
+      VersionedIntervalTimeline<String, SegmentLoadInfo> timeline,
+      Interval interval,
+      String version,
+      NumberedShardSpec shardSpec,
+      DruidServerMetadata server
+  )
+  {
+    final DataSegment segment =
+        DataSegment.builder(SegmentId.of(TestDataSource.WIKI, interval, version, shardSpec.getPartitionNum()))
+                   .shardSpec(shardSpec)
+                   .size(0)
+                   .build();
+    final SegmentLoadInfo segmentLoadInfo = new SegmentLoadInfo(segment);
+    segmentLoadInfo.addServer(server);
+    timeline.add(interval, version, shardSpec.createChunk(segmentLoadInfo));
   }
 
   @Test
