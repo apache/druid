@@ -43,6 +43,9 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
   # maven_args land in a shell line - refuse anything the shell would interpret.
   check:

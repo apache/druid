@@ -24,6 +24,9 @@ on:
   pull_request_review:
     types: [submitted]
 
+permissions:
+  contents: read
+
 jobs:
   prepare:
     if: contains(github.event.review.body, 'STABILITY_MAVEN_ARGS=') && contains(fromJSON('["MEMBER", "OWNER"]'), github.event.review.author_association)

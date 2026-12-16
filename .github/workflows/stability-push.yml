@@ -22,6 +22,9 @@ on:
     branches:
       - "stability/**"
 
+permissions:
+  contents: read
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
