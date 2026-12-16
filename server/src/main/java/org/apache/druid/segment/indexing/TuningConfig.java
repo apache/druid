@@ -24,6 +24,7 @@ import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.segment.IndexSpec;
 import org.apache.druid.segment.incremental.AppendableIndexSpec;
 import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
+import org.apache.druid.utils.RuntimeInfo;
 
 /**
  */
@@ -79,7 +80,7 @@ public interface TuningConfig
     if (maxBytesInMemory > 0) {
       return maxBytesInMemory;
     } else if (maxBytesInMemory == 0) {
-      return getAppendableIndexSpec().getDefaultMaxBytesInMemory();
+      return getAppendableIndexSpec().getDefaultMaxBytesInMemory(new RuntimeInfo());
     } else {
       return Long.MAX_VALUE;
     }

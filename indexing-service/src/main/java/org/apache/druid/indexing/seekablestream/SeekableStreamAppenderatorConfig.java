@@ -56,11 +56,17 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
 
   private final SeekableStreamIndexTaskTuningConfig tuningConfig;
   private final int maxColumnsToMerge;
+  private final RuntimeInfo runtimeInfo;
 
-  private SeekableStreamAppenderatorConfig(SeekableStreamIndexTaskTuningConfig tuningConfig, int maxColumnsToMerge)
+  private SeekableStreamAppenderatorConfig(
+      final SeekableStreamIndexTaskTuningConfig tuningConfig,
+      final int maxColumnsToMerge,
+      final RuntimeInfo runtimeInfo
+  )
   {
     this.tuningConfig = tuningConfig;
     this.maxColumnsToMerge = maxColumnsToMerge;
+    this.runtimeInfo = runtimeInfo;
   }
 
   public static SeekableStreamAppenderatorConfig fromTuningConfig(
@@ -69,12 +75,16 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
       @Nullable final RuntimeInfo runtimeInfo
   )
   {
+    final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
     if (processingConfig == null) {
-      return new SeekableStreamAppenderatorConfig(tuningConfig, tuningConfig.getMaxColumnsToMerge());
+      return new SeekableStreamAppenderatorConfig(
+          tuningConfig,
+          tuningConfig.getMaxColumnsToMerge(),
+          resolvedRuntimeInfo
+      );
     } else {
       final int maxColumnsToMerge;
       if (tuningConfig.getMaxColumnsToMerge() == SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE) {
-        final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
         maxColumnsToMerge = calculateDefaultMaxColumnsToMerge(
             resolvedRuntimeInfo,
             processingConfig,
@@ -84,7 +94,7 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
         maxColumnsToMerge = tuningConfig.getMaxColumnsToMerge();
       }
 
-      return new SeekableStreamAppenderatorConfig(tuningConfig, maxColumnsToMerge);
+      return new SeekableStreamAppenderatorConfig(tuningConfig, maxColumnsToMerge, resolvedRuntimeInfo);
     }
   }
 
@@ -123,7 +133,8 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
   {
     return new SeekableStreamAppenderatorConfig(
         tuningConfig.withBasePersistDirectory(basePersistDirectory),
-        maxColumnsToMerge
+        maxColumnsToMerge,
+        runtimeInfo
     );
   }
 
@@ -149,6 +160,14 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
   public long getMaxBytesInMemory()
   {
     return tuningConfig.getMaxBytesInMemory();
+  }
+
+  @Override
+  public long getMaxBytesInMemoryOrDefault()
+  {
+    return getMaxBytesInMemory() == 0
+           ? getAppendableIndexSpec().getDefaultMaxBytesInMemory(runtimeInfo)
+           : tuningConfig.getMaxBytesInMemoryOrDefault();
   }
 
   @Override
@@ -225,7 +244,7 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
       final TuningConfig tuningConfig
   )
   {
-    final int maxColumnsToMergeBasedOnHeapMemory = getMaxColumnsToMergeBasedOnHeapMemory(tuningConfig);
+    final int maxColumnsToMergeBasedOnHeapMemory = getMaxColumnsToMergeBasedOnHeapMemory(runtimeInfo, tuningConfig);
     final int maxColumnsToMergeBasedOnDirectMemory =
         getMaxColumnsToMergeBasedOnDirectMemory(runtimeInfo, processingConfig);
 
@@ -235,17 +254,18 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
   /**
    * Calculates the value to use for "maxColumnsToMerge" based purely on heap memory.
    */
-  static int getMaxColumnsToMergeBasedOnHeapMemory(TuningConfig tuningConfig)
+  static int getMaxColumnsToMergeBasedOnHeapMemory(final RuntimeInfo runtimeInfo, final TuningConfig tuningConfig)
   {
     final long heapMemoryForMerging;
 
-    if (tuningConfig.getMaxBytesInMemory() >= 0) {
+    if (tuningConfig.getMaxBytesInMemory() > 0) {
       // maxBytesInMemory is active and represents the amount of heap memory used for indexing.
       // Use an equal amount of heap memory for merging.
       heapMemoryForMerging = tuningConfig.getMaxBytesInMemoryOrDefault();
     } else {
-      // maxBytesInMemory was set to unlimited by the user; use what that _would_ be if it was set to automatic.
-      heapMemoryForMerging = tuningConfig.getAppendableIndexSpec().getDefaultMaxBytesInMemory();
+      // maxBytesInMemory is automatic or unlimited; use the index default with the same runtime information
+      // as direct-memory sizing.
+      heapMemoryForMerging = tuningConfig.getAppendableIndexSpec().getDefaultMaxBytesInMemory(runtimeInfo);
     }
 
     return (int) Math.min(heapMemoryForMerging / APPENDERATOR_MERGE_ROUGH_HEAP_MEMORY_PER_COLUMN, Integer.MAX_VALUE);

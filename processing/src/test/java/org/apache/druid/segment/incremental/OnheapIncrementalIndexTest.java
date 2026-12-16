@@ -52,6 +52,7 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.virtual.ExpressionSelectors;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.DateTime;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -76,7 +77,7 @@ public class OnheapIncrementalIndexTest extends InitializedNullHandlingTest
         OnheapIncrementalIndex.Spec.class
     );
     Assertions.assertEquals(spec, fromJson);
-    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, fromJson.getDefaultMaxBytesInMemory());
+    Assertions.assertEquals(Runtime.getRuntime().maxMemory() / 6, fromJson.getDefaultMaxBytesInMemory(new RuntimeInfo()));
   }
 
   @Test

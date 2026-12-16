@@ -71,6 +71,7 @@ import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.segment.realtime.sink.Sink;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
@@ -163,6 +164,7 @@ public class BatchAppenderator implements Appenderator
       String id,
       DataSchema schema,
       AppenderatorConfig tuningConfig,
+      RuntimeInfo runtimeInfo,
       SegmentGenerationMetrics metrics,
       DataSegmentPusher dataSegmentPusher,
       ObjectMapper objectMapper,
@@ -184,7 +186,10 @@ public class BatchAppenderator implements Appenderator
     this.rowIngestionMeters = Preconditions.checkNotNull(rowIngestionMeters, "rowIngestionMeters");
     this.parseExceptionHandler = Preconditions.checkNotNull(parseExceptionHandler, "parseExceptionHandler");
 
-    maxBytesTuningConfig = tuningConfig.getMaxBytesInMemoryOrDefault();
+    Preconditions.checkNotNull(runtimeInfo, "runtimeInfo");
+    maxBytesTuningConfig = tuningConfig.getMaxBytesInMemory() == 0
+                          ? tuningConfig.getAppendableIndexSpec().getDefaultMaxBytesInMemory(runtimeInfo)
+                          : tuningConfig.getMaxBytesInMemoryOrDefault();
     skipBytesInMemoryOverheadCheck = tuningConfig.isSkipBytesInMemoryOverheadCheck();
     maxPendingPersists = tuningConfig.getMaxPendingPersists();
     this.centralizedDatasourceSchemaConfig = centralizedDatasourceSchemaConfig;
@@ -412,6 +417,12 @@ public class BatchAppenderator implements Appenderator
   public List<SegmentIdWithShardSpec> getSegments()
   {
     return ImmutableList.copyOf(sinksMetadata.keySet());
+  }
+
+  @VisibleForTesting
+  long getMaxBytesTuningConfig()
+  {
+    return maxBytesTuningConfig;
   }
 
   @VisibleForTesting

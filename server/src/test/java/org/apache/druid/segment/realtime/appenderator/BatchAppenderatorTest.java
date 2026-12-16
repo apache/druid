@@ -19,6 +19,7 @@
 
 package org.apache.druid.segment.realtime.appenderator;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -32,20 +33,29 @@ import org.apache.druid.indexer.granularity.SegmentGranularitySpec;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.segment.IndexIO;
+import org.apache.druid.segment.IndexMerger;
+import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
+import org.apache.druid.segment.incremental.ParseExceptionHandler;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
 import org.apache.druid.segment.incremental.SimpleRowIngestionMeters;
 import org.apache.druid.segment.indexing.DataSchema;
+import org.apache.druid.segment.loading.DataSegmentPusher;
 import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.ClusterGroupTuples;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.partition.LinearShardSpec;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 import org.joda.time.chrono.ISOChronology;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mockito;
 
 import java.io.File;
 import java.io.IOException;
@@ -62,6 +72,46 @@ public class BatchAppenderatorTest extends InitializedNullHandlingTest
       createSegmentId("2000/2001", "A", 1), // seg_1
       createSegmentId("2001/2002", "A", 0) // seg 2
   );
+
+  @ParameterizedTest
+  @CsvSource({
+      "0, 180000000, 30000000",
+      "0, 360000000, 60000000",
+      "6000000, 180000000, 6000000",
+      "6000000, 360000000, 6000000",
+      "-1, 180000000, 9223372036854775807"
+  })
+  public void testIngestionByteLimit(
+      final long configuredBytes,
+      final long suppliedHeap,
+      final long expectedBytes
+  )
+  {
+    final AppenderatorConfig config = Mockito.mock(AppenderatorConfig.class);
+    Mockito.when(config.getMaxBytesInMemory()).thenReturn(configuredBytes);
+    Mockito.when(config.getMaxBytesInMemoryOrDefault()).thenCallRealMethod();
+    Mockito.when(config.getAppendableIndexSpec()).thenReturn(new OnheapIncrementalIndex.Spec());
+    final RuntimeInfo runtimeInfo = Mockito.mock(RuntimeInfo.class);
+    Mockito.when(runtimeInfo.getMaxHeapSizeBytes()).thenReturn(suppliedHeap);
+
+    final BatchAppenderator appenderator = (BatchAppenderator) Appenderators.createBatch(
+        "task",
+        Mockito.mock(DataSchema.class),
+        config,
+        runtimeInfo,
+        new SegmentGenerationMetrics(),
+        Mockito.mock(DataSegmentPusher.class),
+        new ObjectMapper(),
+        Mockito.mock(IndexIO.class),
+        Mockito.mock(IndexMerger.class),
+        Mockito.mock(RowIngestionMeters.class),
+        Mockito.mock(ParseExceptionHandler.class),
+        null
+    );
+
+    Assertions.assertEquals(expectedBytes, appenderator.getMaxBytesTuningConfig());
+    Assertions.assertEquals(configuredBytes, config.getMaxBytesInMemory());
+  }
 
   @Test
   public void testSimpleIngestion() throws Exception
