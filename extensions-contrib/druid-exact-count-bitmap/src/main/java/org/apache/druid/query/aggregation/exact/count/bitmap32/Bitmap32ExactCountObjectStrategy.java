@@ -43,7 +43,7 @@ public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32
   @Override
   public Bitmap32 fromByteBuffer(ByteBuffer buffer, int numBytes)
   {
-    return fromByteBuffer(buffer, numBytes, false);
+    return RoaringBitmap32Counter.fromStoredBytes(readOnlyView(buffer, numBytes));
   }
 
   /**
@@ -54,19 +54,13 @@ public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32
   @Override
   public Bitmap32 fromByteBufferSafe(ByteBuffer buffer, int numBytes)
   {
-    return fromByteBuffer(buffer, numBytes, true);
+    return RoaringBitmap32Counter.fromExternalBytes(readOnlyView(buffer, numBytes));
   }
 
   /**
-   * Reads the next numBytes bytes of the buffer,
-   * as {@link RoaringBitmap32Counter#fromByteBuffer(ByteBuffer, boolean)} does.
-   * Does not modify the position, limit or order of the buffer.
+   * A read-only view of the next numBytes bytes of the buffer. Does not modify the position, limit or order of the buffer.
    */
-  private static Bitmap32 fromByteBuffer(
-      final ByteBuffer buffer,
-      final int numBytes,
-      final boolean validate
-  )
+  private static ByteBuffer readOnlyView(final ByteBuffer buffer, final int numBytes)
   {
     if (buffer.remaining() < numBytes) {
       throw new IAE(
@@ -76,14 +70,9 @@ public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32
       );
     }
 
-    if (numBytes == 0) {
-      // null and empty counters are stored as no bytes
-      return new RoaringBitmap32Counter();
-    }
-
     final ByteBuffer bytes = buffer.asReadOnlyBuffer();
     bytes.limit(bytes.position() + numBytes);
-    return RoaringBitmap32Counter.fromByteBuffer(bytes, validate);
+    return bytes;
   }
 
   @Nullable

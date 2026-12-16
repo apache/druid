@@ -19,18 +19,20 @@
 
 package org.apache.druid.query.aggregation.exact.count.bitmap64;
 
-import org.apache.druid.java.util.common.logger.Logger;
+import com.fasterxml.jackson.databind.util.ByteBufferBackedInputStream;
+import org.apache.druid.java.util.common.IAE;
 import org.roaringbitmap.longlong.Roaring64NavigableMap;
 
-import java.io.ByteArrayInputStream;
-import java.io.DataInput;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 
 public class RoaringBitmap64Counter implements Bitmap64
 {
-  private static final Logger log = new Logger(RoaringBitmap64Counter.class);
+  private static final String NOT_A_BITMAP_MESSAGE =
+      "Cannot read a Bitmap64 exact count value of [%d] bytes, they are not a 64 bit roaring bitmap in the legacy format"
+      + " of Roaring64NavigableMap. The portable format is not supported.";
 
   private final Roaring64NavigableMap bitmap;
 
@@ -44,24 +46,73 @@ public class RoaringBitmap64Counter implements Bitmap64
     this.bitmap = bitmap;
   }
 
-  public static RoaringBitmap64Counter fromBytes(byte[] bytes)
+  /**
+   * Reads the remaining bytes of the buffer, which were written by Druid, such as a segment value.
+   * They are not validated, and can be followed by zeros, because {@link Bitmap64ExactCountObjectStrategy#toBytes} stores
+   * the whole array that the bitmap was written to.
+   */
+  public static RoaringBitmap64Counter fromStoredBytes(final ByteBuffer buffer)
   {
-    ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-    DataInputStream in = new DataInputStream(inputStream);
-    return fromDataInput(in);
+    if (!buffer.hasRemaining()) {
+      // null counters are stored as no bytes
+      return new RoaringBitmap64Counter();
+    }
+
+    final Roaring64NavigableMap bitmap = new Roaring64NavigableMap();
+    try {
+      bitmap.deserializeLegacy(new DataInputStream(new ByteBufferBackedInputStream(buffer.duplicate())));
+    }
+    catch (IOException | RuntimeException e) {
+      throw new IAE(e, NOT_A_BITMAP_MESSAGE, buffer.remaining());
+    }
+
+    return new RoaringBitmap64Counter(bitmap);
   }
 
-  public static RoaringBitmap64Counter fromDataInput(DataInput in)
+  /**
+   * Reads the remaining bytes of the buffer, which can come from outside Druid.
+   * They are copied and validated: they must be one valid bitmap, and nothing else.
+   * <p>
+   * The bytes must have the format that Druid stores, which is the legacy format of {@link Roaring64NavigableMap}.
+   * Bytes in the portable format of 64 bit roaring bitmaps usually look like an empty bitmap in the legacy format that
+   * is followed by other bytes.
+   * <p>
+   * Two buckets with the same key are not detected, only the last one is kept. No writer produces them.
+   *
+   * @throws IAE if the bytes are not valid
+   */
+  public static RoaringBitmap64Counter fromExternalBytes(final ByteBuffer buffer)
   {
+    final int numBytes = buffer.remaining();
+
+    // reading the bitmap moves the position to its end
+    final ByteBuffer bytes = buffer.duplicate();
+    final Roaring64NavigableMap bitmap = new Roaring64NavigableMap();
     try {
-      Roaring64NavigableMap bitmap = new Roaring64NavigableMap();
-      bitmap.deserialize(in);
-      return new RoaringBitmap64Counter(bitmap);
+      bitmap.deserializeLegacy(new DataInputStream(new ByteBufferBackedInputStream(bytes)));
     }
-    catch (Exception e) {
-      log.error(e, "Failed to deserialize RoaringBitmap64Counter from data input");
-      throw new RuntimeException(e);
+    catch (IOException | RuntimeException e) {
+      throw new IAE(e, NOT_A_BITMAP_MESSAGE, numBytes);
     }
+
+    if (bytes.hasRemaining()) {
+      throw new IAE(
+          "Cannot read a Bitmap64 exact count value of [%d] bytes, the bitmap is followed by [%d] other bytes."
+          + " The portable format of 64 bit roaring bitmaps is not supported.",
+          numBytes,
+          bytes.remaining()
+      );
+    }
+
+    if (!bitmap.validate()) {
+      throw new IAE(
+          "Cannot read a Bitmap64 exact count value of [%d] bytes, its containers are repeated, out of order,"
+          + " or have invalid values",
+          numBytes
+      );
+    }
+
+    return new RoaringBitmap64Counter(bitmap);
   }
 
   @Override
@@ -92,7 +143,7 @@ public class RoaringBitmap64Counter implements Bitmap64
     bitmap.runOptimize();
     try {
       final ExposedByteArrayOutputStream out = new ExposedByteArrayOutputStream();
-      bitmap.serialize(new DataOutputStream(out));
+      bitmap.serializeLegacy(new DataOutputStream(out));
       return out.getBuffer();
     }
     catch (Exception e) {
