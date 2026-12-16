@@ -196,6 +196,9 @@ public final class OnHeapClusteredBaseTable implements ColumnInspector
    * materialize the derived clustering values into {@code key.dims} so a projection grouping on such a column reads
    * that value rather than null (see {@link #materializeDerivedClusteringDims} for why). The returned array is handed
    * back to {@link #addToFacts} so the clustering derivation happens exactly once per row.
+   * <p>
+   * Throws {@link ParseException} if the row has multiple values for a clustering column, in which case the row fits
+   * no cluster group and must not be added.
    */
   Object[] prepareClusteringValues(
       IncrementalIndexRow key,
@@ -252,7 +255,7 @@ public final class OnHeapClusteredBaseTable implements ColumnInspector
     for (int i = 0; i < clusteringColumnNames.length; i++) {
       final String name = clusteringColumnNames[i];
       final ColumnValueSelector<?> selector = virtualSelectorFactory.makeColumnValueSelector(name);
-      final Object raw = selector.getObject();
+      final Object raw = toSingleValue(name, selector.getObject());
       Object coerced;
       try {
         coerced = DimensionHandlerUtils.convertObjectToType(raw, clusteringColumnTypes[i], true, name);
@@ -264,6 +267,34 @@ public final class OnHeapClusteredBaseTable implements ColumnInspector
       clusteringValues[i] = coerced;
     }
     return clusteringValues;
+  }
+
+  /**
+   * Returns the only element of {@code value} if it is a list or array, null if it is an empty one, or {@code value}
+   * itself otherwise. Throws {@link ParseException} if it has more than one element, because a row belongs to exactly
+   * one cluster group.
+   */
+  @Nullable
+  private Object toSingleValue(String column, @Nullable Object value)
+  {
+    final List<?> values;
+    if (value instanceof List<?> list) {
+      values = list;
+    } else if (value instanceof Object[] array) {
+      values = Arrays.asList(array);
+    } else {
+      return value;
+    }
+
+    if (values.size() > 1) {
+      throw new ParseException(
+          IncrementalIndex.getSimplifiedEventStringFromRow(inputRowHolder.getRow()),
+          "Clustering column[%s] has multiple values%s, but must have at most one value per row",
+          column,
+          values
+      );
+    }
+    return values.isEmpty() ? null : values.get(0);
   }
 
   /**
