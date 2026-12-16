@@ -33,7 +33,6 @@ import org.apache.druid.java.util.http.client.response.ClientResponse;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHolder;
 import org.apache.druid.metadata.PasswordProvider;
-import org.joda.time.Duration;
 
 import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
@@ -45,6 +44,7 @@ import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.nio.channels.UnresolvedAddressException;
+import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -136,9 +136,9 @@ public interface RemoteHttpClient extends AutoCloseable
                             .withWorkerCount(1)
                             .withNumConnections(1)
                             .withEagerInitialization(false)
-                            .withConnectTimeout(Duration.millis(connectTimeout))
-                            .withReadTimeout(Duration.millis(readTimeout))
-                            .withSslHandshakeTimeout(Duration.millis(connectTimeout))
+                            .withConnectTimeout(Duration.ofMillis(connectTimeout))
+                            .withReadTimeout(Duration.ofMillis(readTimeout))
+                            .withSslHandshakeTimeout(Duration.ofMillis(connectTimeout))
                             .withSslContext(sslContext)
                             // Druid servers gzip responses on request, which shrinks text results several times over.
                             // The client decompresses them as they stream, so limits apply to the decompressed bytes.
