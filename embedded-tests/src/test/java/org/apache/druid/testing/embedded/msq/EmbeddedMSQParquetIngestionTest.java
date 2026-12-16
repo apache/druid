@@ -157,7 +157,7 @@ public class EmbeddedMSQParquetIngestionTest extends EmbeddedClusterTestBase
         + "FROM TABLE(\n"
         + "  EXTERN(\n"
         + "    '%s',\n"
-        + "    '{\"type\":\"parquet\"}'\n"
+        + "    '{\"type\":\"parquet\",\"pruneColumns\":true}'\n"
         + "  )\n"
         + ") EXTEND (\n"
         + "  \"timestamp\" VARCHAR,\n"

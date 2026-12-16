@@ -75,7 +75,7 @@ class ProjectingGroupReadSupport extends GroupReadSupport
   @Override
   public ReadContext init(InitContext context)
   {
-    if (context.getConfiguration().get(ReadSupport.PARQUET_READ_SCHEMA) != null) {
+    if (context.getParquetConfiguration().get(ReadSupport.PARQUET_READ_SCHEMA) != null) {
       // A read schema set in the Parquet configuration is the user's own projection; GroupReadSupport applies it.
       LOG.info(
           "Parquet column pruning [off] for [%s]: [%s] is set in the Parquet configuration.",

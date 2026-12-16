@@ -240,7 +240,7 @@ public class ParquetHdfsDirectReadTest
         true
     );
     final Result result = new Result();
-    final long bytesBefore = hdfsBytesReadOnThisThread();
+    final long bytesBefore = totalHdfsBytesRead();
     try (CloseableIterator<InputRow> iterator = reader.read()) {
       while (iterator.hasNext()) {
         final InputRow row = iterator.next();
@@ -253,15 +253,14 @@ public class ParquetHdfsDirectReadTest
       }
     }
 
-    result.hdfsBytesRead = hdfsBytesReadOnThisThread() - bytesBefore;
+    result.hdfsBytesRead = totalHdfsBytesRead() - bytesBefore;
     result.processedBytes = meters.getProcessedBytes();
     return result;
   }
 
-  @SuppressWarnings("deprecation")
-  private static long hdfsBytesReadOnThisThread()
+  private static long totalHdfsBytesRead()
   {
-    return FileSystem.getStatistics(fs.getScheme(), fs.getClass()).getThreadStatistics().getBytesRead();
+    return FileSystem.getGlobalStorageStatistics().get(fs.getScheme()).getLong("bytesRead");
   }
 
   /**

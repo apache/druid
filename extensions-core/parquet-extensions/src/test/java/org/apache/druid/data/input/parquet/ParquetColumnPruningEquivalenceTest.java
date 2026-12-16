@@ -33,8 +33,8 @@ import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
-import org.apache.parquet.format.converter.ParquetMetadataConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -71,11 +71,12 @@ public class ParquetColumnPruningEquivalenceTest
   {
     for (String fixture : FIXTURES) {
       final File file = new File(fixture);
-      final List<Type> fields = ParquetFileReader.readFooter(
-          new Configuration(),
-          new Path(file.toURI()),
-          ParquetMetadataConverter.NO_FILTER
-      ).getFileMetaData().getSchema().getFields();
+      final List<Type> fields;
+      try (ParquetFileReader fileReader = ParquetFileReader.open(
+          HadoopInputFile.fromPath(new Path(file.toURI()), new Configuration())
+      )) {
+        fields = fileReader.getFileMetaData().getSchema().getFields();
+      }
 
       // Every other top-level field becomes a dimension, so roughly half of the columns get pruned.
       final List<DimensionSchema> dimensions = new ArrayList<>();

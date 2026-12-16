@@ -42,11 +42,9 @@ public class ParquetInputFormat extends NestedInputFormat
   static final long SCALE_FACTOR = 8L;
   private final boolean binaryAsString;
   /**
-   * Whether to read only the columns the ingestion needs. Null means it isn't set in the spec, which is the same as
-   * true.
+   * Whether to read only the columns the ingestion needs. Off unless the spec turns it on.
    */
-  @Nullable
-  private final Boolean pruneColumns;
+  private final boolean pruneColumns;
   private final Configuration conf;
 
   public ParquetInputFormat(
@@ -68,7 +66,7 @@ public class ParquetInputFormat extends NestedInputFormat
   {
     super(flattenSpec);
     this.binaryAsString = binaryAsString == null ? false : binaryAsString;
-    this.pruneColumns = pruneColumns;
+    this.pruneColumns = pruneColumns == null ? false : pruneColumns;
     this.conf = conf;
   }
 
@@ -99,10 +97,9 @@ public class ParquetInputFormat extends NestedInputFormat
     return binaryAsString;
   }
 
-  @Nullable
   @JsonProperty
-  @JsonInclude(JsonInclude.Include.NON_NULL)
-  public Boolean getPruneColumns()
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean getPruneColumns()
   {
     return pruneColumns;
   }
@@ -128,7 +125,7 @@ public class ParquetInputFormat extends NestedInputFormat
         temporaryDirectory,
         getFlattenSpec(),
         binaryAsString,
-        pruneColumns == null || pruneColumns
+        pruneColumns
     );
   }
 
@@ -151,7 +148,7 @@ public class ParquetInputFormat extends NestedInputFormat
       return false;
     }
     ParquetInputFormat that = (ParquetInputFormat) o;
-    return binaryAsString == that.binaryAsString && Objects.equals(pruneColumns, that.pruneColumns);
+    return binaryAsString == that.binaryAsString && pruneColumns == that.pruneColumns;
   }
 
   @Override

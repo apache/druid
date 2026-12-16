@@ -48,14 +48,16 @@ public class ParquetInputFormatTest
     mapper.registerModules(new ParquetExtensionsModule().getJacksonModules());
     mapper.setInjectableValues(new InjectableValues.Std().addValue(Configuration.class, new Configuration()));
 
-    final ParquetInputFormat disabled =
-        (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\", \"pruneColumns\": false}", InputFormat.class);
-    Assertions.assertEquals(false, disabled.getPruneColumns());
-    Assertions.assertEquals(disabled, mapper.readValue(mapper.writeValueAsString(disabled), InputFormat.class));
+    final ParquetInputFormat enabled =
+        (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\", \"pruneColumns\": true}", InputFormat.class);
+    Assertions.assertTrue(enabled.getPruneColumns());
+    Assertions.assertEquals(enabled, mapper.readValue(mapper.writeValueAsString(enabled), InputFormat.class));
 
-    // A spec that doesn't set the property is written without it, as before.
-    final ParquetInputFormat unset = new ParquetInputFormat(null, false, new Configuration());
-    Assertions.assertNotEquals(unset, disabled);
+    // Off by default, and a spec that doesn't set the property is written without it, as before.
+    final ParquetInputFormat unset =
+        (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\"}", InputFormat.class);
+    Assertions.assertFalse(unset.getPruneColumns());
+    Assertions.assertNotEquals(unset, enabled);
     Assertions.assertFalse(mapper.writeValueAsString(unset).contains("pruneColumns"));
   }
 }

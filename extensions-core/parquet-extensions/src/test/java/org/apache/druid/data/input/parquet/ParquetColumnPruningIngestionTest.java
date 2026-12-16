@@ -225,7 +225,7 @@ public class ParquetColumnPruningIngestionTest
         temporaryFolder,
         dataSchema,
         new LocalInputSource(null, null, ImmutableList.of(file), null),
-        new ParquetInputFormat(null, null, new Configuration()),
+        new ParquetInputFormat(null, null, true, new Configuration()),
         partitionsSpec,
         row -> true,
         meters,
@@ -245,7 +245,7 @@ public class ParquetColumnPruningIngestionTest
   }
 
   @ParameterizedTest
-  @CsvSource({", false", "true, false", "false, true"})
+  @CsvSource({", true", "true, false", "false, true"})
   public void testPruneColumnsProperty(Boolean pruneColumns, boolean expectUnusedColumn) throws Exception
   {
     final DataSchema dataSchema = dataSchema(

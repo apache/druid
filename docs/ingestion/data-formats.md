@@ -319,7 +319,7 @@ Configure the Parquet `inputFormat` to load Parquet data as follows:
 | `type` | String | Set value to `parquet`. | yes |
 | `flattenSpec` | JSON Object | Define a [`flattenSpec`](#flattenspec) to extract nested values from a Parquet file. Only 'path' expressions are supported ('jq' and 'tree' are unavailable). | no (default will auto-discover 'root' level properties) |
 | `binaryAsString` | Boolean | Specifies if the bytes parquet column which is not logically marked as a string or enum type should be treated as a UTF-8 encoded string. | no (default = false) |
-| `pruneColumns` | Boolean | Specifies if only the columns that the ingestion needs are read. Set it to `false` to read every column. | no (default = true) |
+| `pruneColumns` | Boolean | Specifies if only the columns that the ingestion needs are read, instead of every column in the file. | no (default = false) |
 
 For example:
 
@@ -343,8 +343,9 @@ For example:
 }
 ```
 
-When the ingestion lists its columns explicitly, Druid reads only the Parquet columns it needs. It reads every column when
-`pruneColumns` is `false`, when dimensions are discovered from the data, or when it can't tell which columns a `flattenSpec` needs.
+By default, Druid reads every column of a Parquet file. Set `pruneColumns` to `true` to read only the columns that the
+ingestion needs, which is faster when a file has many columns that the ingestion doesn't use. Druid still reads every column
+when dimensions are discovered from the data, or when it can't tell which columns a `flattenSpec` needs.
 
 Druid reads Parquet files on HDFS in place, without first copying them to local disk. It still copies them when Hadoop
 authentication is not `simple`, or when the file name has a compression extension, such as `.gz`.
