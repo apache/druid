@@ -160,6 +160,13 @@
       <scope>test</scope>
       <type>test-jar</type>
     </dependency>
+    <dependency>
+      <!-- InputRowSchemas: builds the columns filter exactly as ingestion tasks do. -->
+      <groupId>org.apache.druid</groupId>
+      <artifactId>druid-indexing-service</artifactId>
+      <version>${project.parent.version}</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
   <profiles>
     <profile>
@@ -179,6 +186,13 @@
           <artifactId>hadoop-client-runtime</artifactId>
           <version>${hadoop.compile.version}</version>
           <scope>runtime</scope>
+        </dependency>
+        <dependency>
+          <!-- MiniDFSCluster: tests reading Parquet files in place from HDFS. -->
+          <groupId>org.apache.hadoop</groupId>
+          <artifactId>hadoop-client-minicluster</artifactId>
+          <version>${hadoop.compile.version}</version>
+          <scope>test</scope>
         </dependency>
       </dependencies>
     </profile>

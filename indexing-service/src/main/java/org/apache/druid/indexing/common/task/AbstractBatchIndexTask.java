@@ -30,6 +30,7 @@ import org.apache.druid.data.input.InputSourceReader;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.indexer.IngestionState;
 import org.apache.druid.indexer.granularity.GranularitySpec;
+import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.indexer.report.IngestionStatsAndErrors;
 import org.apache.druid.indexer.report.IngestionStatsAndErrorsTaskReport;
 import org.apache.druid.indexer.report.TaskContextReport;
@@ -211,12 +212,16 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
    * The returned iterator filters out rows which don't satisfy the given filter or cannot be parsed properly.
    * The returned iterator can throw {@link org.apache.druid.java.util.common.parsers.ParseException}s in
    * {@link Iterator#hasNext()} when it hits {@link ParseExceptionHandler#maxAllowedParseExceptions}.
+   *
+   * @param partitionsSpec how the rows will be partitioned. Its partition dimensions are read even if they aren't
+   *                       dimensions of the datasource.
    */
   public static FilteringCloseableInputRowIterator inputSourceReader(
       File tmpDir,
       DataSchema dataSchema,
       InputSource inputSource,
       @Nullable InputFormat inputFormat,
+      @Nullable PartitionsSpec partitionsSpec,
       Predicate<InputRow> rowFilter,
       RowIngestionMeters ingestionMeters,
       ParseExceptionHandler parseExceptionHandler
@@ -225,7 +230,7 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
     // Same as the streaming path: pass the dimensions spec so generated columns honor it.
     final InputSourceReader inputSourceReader = dataSchema.getTransformSpec().decorate(
         inputSource.reader(
-            InputRowSchemas.fromDataSchema(dataSchema),
+            InputRowSchemas.fromDataSchema(dataSchema, partitionsSpec),
             inputFormat,
             tmpDir
         ),

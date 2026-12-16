@@ -19,6 +19,10 @@
 
 package org.apache.druid.data.input.parquet;
 
+import com.fasterxml.jackson.databind.InjectableValues;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.druid.data.input.InputFormat;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.Assertions;
@@ -35,5 +39,23 @@ public class ParquetInputFormatTest
         unweightedSize * ParquetInputFormat.SCALE_FACTOR,
         format.getWeightedSize("file.parquet", unweightedSize)
     );
+  }
+
+  @Test
+  public void test_serde_pruneColumns() throws Exception
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerModules(new ParquetExtensionsModule().getJacksonModules());
+    mapper.setInjectableValues(new InjectableValues.Std().addValue(Configuration.class, new Configuration()));
+
+    final ParquetInputFormat disabled =
+        (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\", \"pruneColumns\": false}", InputFormat.class);
+    Assertions.assertEquals(false, disabled.getPruneColumns());
+    Assertions.assertEquals(disabled, mapper.readValue(mapper.writeValueAsString(disabled), InputFormat.class));
+
+    // A spec that doesn't set the property is written without it, as before.
+    final ParquetInputFormat unset = new ParquetInputFormat(null, false, new Configuration());
+    Assertions.assertNotEquals(unset, disabled);
+    Assertions.assertFalse(mapper.writeValueAsString(unset).contains("pruneColumns"));
   }
 }

@@ -41,6 +41,8 @@ import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.List;
@@ -280,6 +282,30 @@ public class ReaderUtilsTest extends InitializedNullHandlingTest
     JSONPathSpec flattenSpec = new JSONPathSpec(false, flattenExpr);
 
     Set<String> actual = ReaderUtils.getColumnsRequiredForIngestion(fullInputSchema, timestampSpec, dimensionsSpec, TransformSpec.NONE, new AggregatorFactory[]{}, flattenSpec);
+    Assertions.assertEquals(fullInputSchema, actual);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      // Filters and function arguments can refer to other columns through the root.
+      "$.D[?(@.x > $.E)].x",
+      "$.D.x.concat($.E)",
+      "$.D.x.sum($.E)",
+      // Escaped quotes end the name early when the compiled path is parsed.
+      "$['D\\'s'].x"
+  })
+  public void testGetColumnsRequiredForIngestionWithPathThatMayNeedOtherColumns(String expr)
+  {
+    JSONPathSpec flattenSpec =
+        new JSONPathSpec(false, ImmutableList.of(new JSONPathFieldSpec(JSONPathFieldType.PATH, "D*", expr)));
+    Set<String> actual = ReaderUtils.getColumnsRequiredForIngestion(
+        fullInputSchema,
+        new TimestampSpec("A", "iso", null),
+        new DimensionsSpec(ImmutableList.of(new StringDimensionSchema("D*"))),
+        TransformSpec.NONE,
+        new AggregatorFactory[]{},
+        flattenSpec
+    );
     Assertions.assertEquals(fullInputSchema, actual);
   }
 

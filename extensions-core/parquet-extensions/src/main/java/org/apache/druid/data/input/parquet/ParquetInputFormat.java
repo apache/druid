@@ -41,17 +41,34 @@ public class ParquetInputFormat extends NestedInputFormat
 {
   static final long SCALE_FACTOR = 8L;
   private final boolean binaryAsString;
+  /**
+   * Whether to read only the columns the ingestion needs. Null means it isn't set in the spec, which is the same as
+   * true.
+   */
+  @Nullable
+  private final Boolean pruneColumns;
   private final Configuration conf;
+
+  public ParquetInputFormat(
+      @Nullable JSONPathSpec flattenSpec,
+      @Nullable Boolean binaryAsString,
+      Configuration conf
+  )
+  {
+    this(flattenSpec, binaryAsString, null, conf);
+  }
 
   @JsonCreator
   public ParquetInputFormat(
       @JsonProperty("flattenSpec") @Nullable JSONPathSpec flattenSpec,
       @JsonProperty("binaryAsString") @Nullable Boolean binaryAsString,
+      @JsonProperty("pruneColumns") @Nullable Boolean pruneColumns,
       @JacksonInject @Parquet Configuration conf
   )
   {
     super(flattenSpec);
     this.binaryAsString = binaryAsString == null ? false : binaryAsString;
+    this.pruneColumns = pruneColumns;
     this.conf = conf;
   }
 
@@ -82,6 +99,14 @@ public class ParquetInputFormat extends NestedInputFormat
     return binaryAsString;
   }
 
+  @Nullable
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public Boolean getPruneColumns()
+  {
+    return pruneColumns;
+  }
+
   @Override
   public boolean isSplittable()
   {
@@ -96,7 +121,15 @@ public class ParquetInputFormat extends NestedInputFormat
   )
   {
     initialize(conf);
-    return new ParquetReader(conf, inputRowSchema, source, temporaryDirectory, getFlattenSpec(), binaryAsString);
+    return new ParquetReader(
+        conf,
+        inputRowSchema,
+        source,
+        temporaryDirectory,
+        getFlattenSpec(),
+        binaryAsString,
+        pruneColumns == null || pruneColumns
+    );
   }
 
   @Override
@@ -118,12 +151,12 @@ public class ParquetInputFormat extends NestedInputFormat
       return false;
     }
     ParquetInputFormat that = (ParquetInputFormat) o;
-    return binaryAsString == that.binaryAsString;
+    return binaryAsString == that.binaryAsString && Objects.equals(pruneColumns, that.pruneColumns);
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(super.hashCode(), binaryAsString);
+    return Objects.hash(super.hashCode(), binaryAsString, pruneColumns);
   }
 }
