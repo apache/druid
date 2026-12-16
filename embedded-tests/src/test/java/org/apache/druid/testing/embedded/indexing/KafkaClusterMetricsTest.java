@@ -24,12 +24,16 @@ import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.emitter.kafka.KafkaEmitter;
 import org.apache.druid.emitter.kafka.KafkaEmitterModule;
 import org.apache.druid.indexer.CompactionEngine;
+import org.apache.druid.indexer.granularity.UniformGranularitySpec;
 import org.apache.druid.indexing.compact.CompactionSupervisorSpec;
 import org.apache.druid.indexing.kafka.KafkaIndexTaskModule;
 import org.apache.druid.indexing.kafka.simulate.KafkaResource;
 import org.apache.druid.indexing.kafka.supervisor.KafkaSupervisorSpec;
+import org.apache.druid.indexing.kafka.supervisor.KafkaSupervisorSpecBuilder;
 import org.apache.druid.indexing.overlord.Segments;
 import org.apache.druid.java.util.common.HumanReadableBytes;
+import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.metadata.UnusedSegmentKillerConfig;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.UpdateResponse;
@@ -402,6 +406,80 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
     cluster.callApi().postSupervisor(kafkaSupervisorSpec.createSuspendedSpec());
   }
 
+  @Test
+  @Timeout(120)
+  public void test_rowCountNeverDecreases_whileIngestingWithConcurrentMinorCompaction()
+  {
+    // Disable rollup so that compaction does not change the number of rows
+    final KafkaSupervisorSpec kafkaSupervisorSpec = createKafkaSupervisorBuilder(dataSource + "_supe", 2, 500)
+        .withDataSchema(
+            schema -> schema.withGranularity(
+                new UniformGranularitySpec(Granularities.HOUR, Granularities.NONE, false, null)
+            )
+        )
+        .build(dataSource, TOPIC);
+    cluster.callApi().postSupervisor(kafkaSupervisorSpec);
+
+    // Enable minor compaction of this datasource with concurrent locks
+    final ClusterCompactionConfig originalCompactionConfig = cluster.callApi().onLeaderOverlord(
+        OverlordClient::getClusterCompactionConfig
+    );
+    cluster.callApi().onLeaderOverlord(
+        o -> o.updateClusterCompactionConfig(
+            new ClusterCompactionConfig(
+                1.0,
+                10,
+                new MostFragmentedIntervalFirstPolicy(1, HumanReadableBytes.valueOf(1), null, null, 80, null),
+                true,
+                CompactionEngine.MSQ,
+                null
+            )
+        )
+    );
+    final CompactionSupervisorSpec compactionSupervisorSpec = new CompactionSupervisorSpec(
+        InlineSchemaDataSourceCompactionConfig
+            .builder()
+            .forDataSource(dataSource)
+            .withSkipOffsetFromLatest(Period.seconds(0))
+            .withMaxRowsPerSegment(5000)
+            .withTaskContext(Map.of("useConcurrentLocks", true))
+            .build(),
+        false,
+        null
+    );
+    cluster.callApi().postSupervisor(compactionSupervisorSpec);
+
+    overlord.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName("task/run/time")
+                      .hasDimension(DruidMetrics.TASK_TYPE, "compact")
+                      .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+                      .hasDimension(DruidMetrics.TASK_STATUS, "SUCCESS")
+    );
+
+    // Verify that the row count does not decrease after a Kafka task hands off its segments
+    long previousRowCount = 0;
+    for (int numFinishedTasks = 1; numFinishedTasks <= 20; numFinishedTasks++) {
+      final int expectedNumFinishedTasks = numFinishedTasks;
+      overlord.latchableEmitter().waitForEventAggregate(
+          event -> event.hasMetricName("task/run/time")
+                        .hasDimension(DruidMetrics.TASK_TYPE, "index_kafka")
+                        .hasDimension(DruidMetrics.DATASOURCE, dataSource),
+          agg -> agg.hasCountAtLeast(expectedNumFinishedTasks)
+      );
+
+      final long rowCount = Long.parseLong(cluster.runSql("SELECT COUNT(*) FROM %s", dataSource));
+      Assertions.assertTrue(
+          rowCount >= previousRowCount,
+          StringUtils.format("Row count decreased from [%d] to [%d]", previousRowCount, rowCount)
+      );
+      previousRowCount = rowCount;
+    }
+
+    cluster.callApi().onLeaderOverlord(o -> o.updateClusterCompactionConfig(originalCompactionConfig));
+    cluster.callApi().postSupervisor(compactionSupervisorSpec.createSuspendedSpec());
+    cluster.callApi().postSupervisor(kafkaSupervisorSpec.createSuspendedSpec());
+  }
+
   /**
    * SELECTs the total count of the given metric in the {@link #dataSource} and
    * verifies it against the metrics actually emitted by the server.
@@ -431,6 +509,15 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
       int maxRowsPerSegment
   )
   {
+    return createKafkaSupervisorBuilder(supervisorId, taskCount, maxRowsPerSegment).build(dataSource, TOPIC);
+  }
+
+  private KafkaSupervisorSpecBuilder createKafkaSupervisorBuilder(
+      String supervisorId,
+      int taskCount,
+      int maxRowsPerSegment
+  )
+  {
     return MoreResources.Supervisor.KAFKA_JSON
         .get()
         .withDataSchema(schema -> schema.withTimestamp(new TimestampSpec("timestamp", "iso", null)))
@@ -441,7 +528,6 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
                 .withTaskCount(taskCount)
         )
         .withContext(Map.of("useConcurrentLocks", true))
-        .withId(supervisorId)
-        .build(dataSource, TOPIC);
+        .withId(supervisorId);
   }
 }
