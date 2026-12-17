@@ -233,7 +233,7 @@ public class HeapMemoryTaskStorage implements TaskStorage
 
   private List<TaskInfo> getCompletedTasksInfo(CompleteTaskLookup lookup)
   {
-    final DateTime start = lookup.getTasksCreatedPriorTo();
+    final DateTime start = lookup.getCreatedTimeStart();
     final DateTime end = lookup.getCreatedTimeEnd();
     return getCompletedTasksInfo(
         createdTime -> !createdTime.isBefore(start) && (end == null || createdTime.isBefore(end)),

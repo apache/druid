@@ -88,7 +88,6 @@ import org.easymock.EasyMock;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
 import org.joda.time.Interval;
-import org.joda.time.Period;
 import org.joda.time.chrono.ISOChronology;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -714,11 +713,13 @@ public class OverlordResourceTest
   public void testGetTasksFilterCompleteStateWithInterval()
   {
     expectAuthorizationTokenCheck();
-    Duration duration = new Period("PT86400S").toStandardDuration();
     EasyMock.expect(
         taskStorage.getTaskStatusPlusList(
-            EasyMock.anyObject(),
-            EasyMock.anyObject()
+            ImmutableMap.of(
+                TaskLookupType.COMPLETE,
+                CompleteTaskLookup.withCreatedTimeInterval(null, Intervals.of("2010-01-01/P1D"))
+            ),
+            null
         )
     ).andStubReturn(
             ImmutableList.of(

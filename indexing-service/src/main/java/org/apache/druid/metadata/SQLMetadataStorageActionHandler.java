@@ -314,7 +314,7 @@ public abstract class SQLMetadataStorageActionHandler
                 CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
                 query = createCompletedTaskStreamingQuery(
                     handle,
-                    completeTaskLookup.getTasksCreatedPriorTo(),
+                    completeTaskLookup.getCreatedTimeStart(),
                     completeTaskLookup.getCreatedTimeEnd(),
                     completeTaskLookup.getMaxTaskStatuses(),
                     dataSource
@@ -373,7 +373,7 @@ public abstract class SQLMetadataStorageActionHandler
                 break;
               case COMPLETE:
                 CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
-                DateTime start = completeTaskLookup.getTasksCreatedPriorTo();
+                DateTime start = completeTaskLookup.getCreatedTimeStart();
                 DateTime end = completeTaskLookup.getCreatedTimeEnd();
                 Integer limit = completeTaskLookup.getMaxTaskStatuses();
                 query = fetchPayload

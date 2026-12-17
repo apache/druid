@@ -49,7 +49,7 @@ The endpoint supports a set of optional query parameters to filter results.
 |---|---|---|
 |`state`|String|Filter list of tasks by task state, valid options are `running`, `complete`, `waiting`, and `pending`.|
 | `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval, regardless of their state. The start of the interval is inclusive and the end is exclusive. Use `_` as the delimiter for the interval string. Do not use `/`. For example, `2023-06-27_2023-06-28`.|
+| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. Applies to tasks in every state. The start of the interval is inclusive and the end is exclusive. If not set, complete tasks are limited to those created within [`druid.indexer.storage.recentlyFinishedThreshold`](../configuration/index.md#overlord-operations) (default 24 hours). Use `_` as the delimiter for the interval string. Do not use `/`. For example, `2023-06-27_2023-06-28`.|
 | `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
 | `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
 

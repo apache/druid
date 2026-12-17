@@ -53,7 +53,7 @@ public class TaskLookupTest
       final CompleteTaskLookup lookup = CompleteTaskLookup.of(null, null);
       Assertions.assertNull(lookup.getMaxTaskStatuses());
       Assertions.assertFalse(lookup.hasTaskCreatedTimeFilter());
-      Assertions.assertThrows(AssertionError.class, lookup::getTasksCreatedPriorTo);
+      Assertions.assertThrows(AssertionError.class, lookup::getCreatedTimeStart);
       Assertions.assertFalse(lookup.isNil());
     }
 
@@ -67,8 +67,8 @@ public class TaskLookupTest
           .withMinTimestampIfAbsent(timestampBeforeLookupCreated);
       Assertions.assertNull(lookup.getMaxTaskStatuses());
       Assertions.assertTrue(
-          timestampBeforeLookupCreated.isEqual(lookup.getTasksCreatedPriorTo())
-          || timestampBeforeLookupCreated.isBefore(lookup.getTasksCreatedPriorTo())
+          timestampBeforeLookupCreated.isEqual(lookup.getCreatedTimeStart())
+          || timestampBeforeLookupCreated.isBefore(lookup.getCreatedTimeStart())
       );
       Assertions.assertFalse(lookup.isNil());
     }
@@ -84,7 +84,7 @@ public class TaskLookupTest
       Assertions.assertNull(lookup.getMaxTaskStatuses());
       Assertions.assertEquals(
           DateTimes.of("2000"),
-          lookup.getTasksCreatedPriorTo()
+          lookup.getCreatedTimeStart()
       );
       Assertions.assertFalse(lookup.isNil());
     }
@@ -99,8 +99,8 @@ public class TaskLookupTest
       Assertions.assertEquals(3, lookup.getMaxTaskStatuses().intValue());
       Assertions.assertTrue(lookup.hasTaskCreatedTimeFilter());
       Assertions.assertTrue(
-          timestampBeforeLookupCreated.isEqual(lookup.getTasksCreatedPriorTo())
-          || timestampBeforeLookupCreated.isBefore(lookup.getTasksCreatedPriorTo())
+          timestampBeforeLookupCreated.isEqual(lookup.getCreatedTimeStart())
+          || timestampBeforeLookupCreated.isBefore(lookup.getCreatedTimeStart())
       );
       Assertions.assertFalse(lookup.isNil());
     }
@@ -113,7 +113,7 @@ public class TaskLookupTest
                             .withMinTimestampIfAbsent(DateTimes.of("2000"));
       Assertions.assertEquals(3, lookup.getMaxTaskStatuses());
       Assertions.assertTrue(lookup.hasTaskCreatedTimeFilter());
-      Assertions.assertEquals(DateTimes.of("2021-08-12"), lookup.getTasksCreatedPriorTo());
+      Assertions.assertEquals(DateTimes.of("2021-08-12"), lookup.getCreatedTimeStart());
       Assertions.assertEquals(DateTimes.of("2021-08-13"), lookup.getCreatedTimeEnd());
     }
 

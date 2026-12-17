@@ -72,7 +72,7 @@ public interface TaskLookup
      * Returns only the tasks created at or after the given timestamp.
      */
     @Nullable
-    private final DateTime tasksCreatedPriorTo;
+    private final DateTime createdTimeStart;
 
     /**
      * Returns only the tasks created strictly before the given timestamp. If null, there is no upper bound on the
@@ -111,39 +111,39 @@ public interface TaskLookup
     @VisibleForTesting
     public static CompleteTaskLookup withTasksCreatedPriorTo(
         @Nullable Integer maxTaskStatuses,
-        @Nullable DateTime tasksCreatedPriorTo
+        @Nullable DateTime createdTimeStart
     )
     {
-      return new CompleteTaskLookup(maxTaskStatuses, tasksCreatedPriorTo);
+      return new CompleteTaskLookup(maxTaskStatuses, createdTimeStart);
     }
 
     public CompleteTaskLookup(
         @Nullable Integer maxTaskStatuses,
-        @Nullable DateTime tasksCreatedPriorTo
+        @Nullable DateTime createdTimeStart
     )
     {
-      this(maxTaskStatuses, tasksCreatedPriorTo, null);
+      this(maxTaskStatuses, createdTimeStart, null);
     }
 
     private CompleteTaskLookup(
         @Nullable Integer maxTaskStatuses,
-        @Nullable DateTime tasksCreatedPriorTo,
+        @Nullable DateTime createdTimeStart,
         @Nullable DateTime createdTimeEnd
     )
     {
       this.maxTaskStatuses = maxTaskStatuses;
-      this.tasksCreatedPriorTo = tasksCreatedPriorTo;
+      this.createdTimeStart = createdTimeStart;
       this.createdTimeEnd = createdTimeEnd;
     }
 
     public boolean hasTaskCreatedTimeFilter()
     {
-      return tasksCreatedPriorTo != null;
+      return createdTimeStart != null;
     }
 
     /**
      * If {@link #hasTaskCreatedTimeFilter()}, returns this instance. Otherwise, returns a copy with
-     * {@link #getTasksCreatedPriorTo()} based on the provided duration (before now).
+     * {@link #getCreatedTimeStart()} based on the provided duration (before now).
      */
     public CompleteTaskLookup withMinTimestampIfAbsent(DateTime minTimestamp)
     {
@@ -161,10 +161,10 @@ public interface TaskLookup
           .minus(durationBeforeNow);
     }
 
-    public DateTime getTasksCreatedPriorTo()
+    public DateTime getCreatedTimeStart()
     {
-      assert tasksCreatedPriorTo != null;
-      return tasksCreatedPriorTo;
+      assert createdTimeStart != null;
+      return createdTimeStart;
     }
 
     /**
@@ -205,14 +205,14 @@ public interface TaskLookup
       }
       CompleteTaskLookup that = (CompleteTaskLookup) o;
       return Objects.equals(maxTaskStatuses, that.maxTaskStatuses)
-             && Objects.equals(tasksCreatedPriorTo, that.tasksCreatedPriorTo)
+             && Objects.equals(createdTimeStart, that.createdTimeStart)
              && Objects.equals(createdTimeEnd, that.createdTimeEnd);
     }
 
     @Override
     public int hashCode()
     {
-      return Objects.hash(maxTaskStatuses, tasksCreatedPriorTo, createdTimeEnd);
+      return Objects.hash(maxTaskStatuses, createdTimeStart, createdTimeEnd);
     }
   }
 
