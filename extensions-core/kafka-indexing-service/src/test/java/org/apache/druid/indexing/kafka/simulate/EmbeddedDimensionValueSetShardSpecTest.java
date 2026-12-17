@@ -50,11 +50,11 @@ import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -816,16 +816,22 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
   )
   {
     final String sql = StringUtils.format(sqlTemplate, sqlArgs);
+    final String queryId = IdUtils.getRandomId();
 
     historical.latchableEmitter().flush();
-    Assertions.assertEquals(expectedCount, cluster.runSql(sqlTemplate, sqlArgs), "Wrong COUNT for: " + sql);
+    Assertions.assertEquals(
+        expectedCount,
+        cluster.runSql(sqlTemplate, Map.of(DruidMetrics.QUERY_ID, queryId), sqlArgs),
+        "Wrong COUNT for: " + sql
+    );
     historical.latchableEmitter().waitForEvent(
         m -> m.hasMetricName("query/time")
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+              .hasDimension(DruidMetrics.QUERY_ID, queryId)
     );
     Assertions.assertEquals(
         expectedAll,
-        scannedSegments(dataSource),
+        scannedSegments(dataSource, queryId),
         "Without partitioning every predicate must scan ALL segments (no pruning) for: " + sql
     );
 
@@ -878,20 +884,29 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
 
   private void assertFullPruneWithSentinel(String prunedSql, String sentinelSql, Set<String> sentinelExpected)
   {
+    final String prunedQueryId = IdUtils.getRandomId();
+    final String sentinelQueryId = IdUtils.getRandomId();
     historical.latchableEmitter().flush();
     // Pruned query must return 0 and (if pruning is correct) contact zero historical segments.
-    Assertions.assertEquals("0", cluster.runSql(prunedSql), "Full-prune query should return 0: " + prunedSql);
+    Assertions.assertEquals(
+        "0",
+        cluster.runSql(prunedSql, Map.of(DruidMetrics.QUERY_ID, prunedQueryId)),
+        "Full-prune query should return 0: " + prunedSql
+    );
     // Sentinel: scans a deterministic, non-empty historical set; its query/time fence transitively fences any
     // (erroneous) per-segment emit produced by the pruned query above (same historical, same emitter).
-    cluster.runSql(sentinelSql);
+    cluster.runSql(sentinelSql, Map.of(DruidMetrics.QUERY_ID, sentinelQueryId));
     historical.latchableEmitter().waitForEvent(
         m -> m.hasMetricName("query/time")
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+              .hasDimension(DruidMetrics.QUERY_ID, sentinelQueryId)
     );
+    final Set<String> scanned = new HashSet<>(scannedSegments(dataSource, prunedQueryId));
+    scanned.addAll(scannedSegments(dataSource, sentinelQueryId));
     // If the pruned query wrongly scanned any segment, its id appears here as an EXTRA element → equality fails.
     Assertions.assertEquals(
         sentinelExpected,
-        scannedSegments(dataSource),
+        scanned,
         "Full-prune query must scan zero segments; only the sentinel's segments may appear. pruned=" + prunedSql
     );
   }
@@ -922,18 +937,13 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
     return startToSegmentId;
   }
 
-  private Set<String> scannedSegments(String ds)
-  {
-    return scannedSegments(ds, null);
-  }
-
-  private Set<String> scannedSegments(final String ds, @Nullable final String queryId)
+  private Set<String> scannedSegments(final String ds, final String queryId)
   {
     return historical.latchableEmitter()
         .getMetricEvents("query/segment/time")
         .stream()
         .filter(e -> ds.equals(e.getUserDims().get(DruidMetrics.DATASOURCE)))
-        .filter(e -> queryId == null || queryId.equals(e.getUserDims().get(DruidMetrics.QUERY_ID)))
+        .filter(e -> queryId.equals(e.getUserDims().get(DruidMetrics.QUERY_ID)))
         .map(e -> (String) e.getUserDims().get("segment"))
         .collect(Collectors.toSet());
   }
