@@ -124,7 +124,7 @@ public class ExternalSegment extends RowBasedSegment<InputRow>
               }
             }
         ),
-        reader.rowAdapter(),
+        new ComplexMetricRowAdapter(reader.rowAdapter(), signature),
         signature
     );
     this.signature = signature;

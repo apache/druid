@@ -84,6 +84,28 @@ The input source and format are as above. The columns are expressed as in a SQL 
 Example: `(timestamp VARCHAR, metricType VARCHAR, value BIGINT)`. The optional `EXTEND` keyword
 can precede the column list: `EXTEND (timestamp VARCHAR...)`.
 
+To read a column of serialized sketches, declare it with the complex type of the metric, for example
+`"visitors" TYPE('COMPLEX<HLLSketch>')`. Druid decodes the sketches from binary values or base64 strings. This works for
+the types `HLLSketch`, `thetaSketch`, `arrayOfDoublesSketch`, `quantilesDoublesSketch`, `KllDoublesSketch` and
+`KllFloatsSketch` of the [DataSketches extension](../development/extensions-core/datasketches-extension.md), and for
+`Bitmap32ExactCount` and `Bitmap64ExactCount` of the
+[exact count extension](../development/extensions-contrib/druid-exact-count-bitmap.md). The extension must be loaded. A
+value that cannot be decoded fails the query, regardless of `maxParseExceptions`.
+
+Other complex types are read like native batch ingestion reads the input of the metric, which may not accept serialized
+values. For example, `approximateHistogram` and `variance` only accept numbers. The types `fixedBucketsHistogram`,
+`momentSketch` and `bloom` are not supported: reading such a column fails the query.
+
+The types `ddSketch`, `tDigestSketch` and `spectatorHistogram` only accept serialized sketches here, although native
+batch ingestion also accepts numbers for them. For `ddSketch`, the sketches must be binary values, not base64 strings. Declare a column of numbers with a numeric type instead, such as
+`DOUBLE`, and build the sketch in the query if there is a function for it, for example `TDIGEST_GENERATE_SKETCH`.
+
+`COMPLEX<hyperUnique>` is for raw values, not for serialized sketches: each value is hashed like the `hyperUnique`
+aggregator of native ingestion does. Pass such a column to `APPROX_COUNT_DISTINCT_BUILTIN` if the result is stored in
+a datasource that also has segments from native ingestion. If the column is declared as `VARCHAR` or `BIGINT`,
+`APPROX_COUNT_DISTINCT_BUILTIN` hashes its values differently, and a value that is in both kinds of segments is counted
+twice.
+
 For more information, see [Read external data with EXTERN](concepts.md#read-external-data-with-extern).
 
 #### `EXTERN` to export to a destination
