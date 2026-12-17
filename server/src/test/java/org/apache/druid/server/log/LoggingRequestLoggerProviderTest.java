@@ -20,6 +20,7 @@
 package org.apache.druid.server.log;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -30,7 +31,7 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.guice.QueryableModule;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -81,8 +82,9 @@ public class LoggingRequestLoggerProviderTest
 
   private Injector makeInjector()
   {
-    return Initialization.makeInjectorWithModules(
+    return ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.<Module>of(
             new QueryableModule()
             {

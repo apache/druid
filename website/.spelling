@@ -598,6 +598,7 @@ start_time
 stdout
 storages
 stringDictionaryEncoding
+stringMin
 stringified
 Struct
 structs
@@ -901,6 +902,8 @@ APPROX_COUNT_DISTINCT_DS_THETA
 APPROX_QUANTILE_DS
 DS_QUANTILES_SKETCH
 APPROX_QUANTILE_FIXED_BUCKETS
+FIXED_BUCKETS_HISTOGRAM
+FIXED_BUCKETS_HISTOGRAM_COUNTS
 # Operators
 pivoted
 UNPIVOT
@@ -2709,6 +2712,7 @@ nginx
 
 - ../docs/development/extensions-core/s3.md
 NIO
+passthrough
 checksum
 
 - ../docs/development/extensions-contrib/druid-opa-authorizer.md

@@ -123,7 +123,7 @@ public class DoublesSketchAggregatorFactory extends AggregatorFactory
     }
     this.fieldName = fieldName;
     this.k = k == null ? DEFAULT_K : k;
-    Util.checkIfIntPowerOf2(this.k, "k");
+    Util.checkIfPowerOf2(this.k, "k");
     this.maxStreamLength = maxStreamLength == null ? DEFAULT_MAX_STREAM_LENGTH : maxStreamLength;
     this.shouldFinalize = shouldFinalize == null ? DEFAULT_SHOULD_FINALIZE : shouldFinalize;
     this.cacheTypeId = cacheTypeId;

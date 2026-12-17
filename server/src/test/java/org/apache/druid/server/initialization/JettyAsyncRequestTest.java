@@ -22,6 +22,7 @@ package org.apache.druid.server.initialization;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.SettableFuture;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
@@ -35,7 +36,7 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.http.AsyncRequest;
@@ -85,8 +86,9 @@ public class JettyAsyncRequestTest extends BaseJettyTest
   {
     writeStarted = new CountDownLatch(1);
     dispatchReturned = new CountDownLatch(1);
-    return Initialization.makeInjectorWithModules(
+    return ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.<Module>of(
             new Module()
             {

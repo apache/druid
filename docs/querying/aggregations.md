@@ -96,7 +96,7 @@ Example:
 
 | Property | Description | Required |
 | --- | --- | --- |
-| `type` | Must be "doubleMin", "doubleMax", "floatMin", "floatMax", "longMin", or "longMax". | Yes |
+| `type` | Must be "doubleMin", "doubleMax", "floatMin", "floatMax", "longMin", "longMax", or "stringMin". | Yes |
 | `name` | Output name for the min or max value. | Yes |
 | `fieldName` | Name of the input column to compute the minimum or maximum value over. | No. You must specify `fieldName` or `expression`. |
 | `expression` | You can specify an inline [expression](./math-expr.md) as an alternative to `fieldName`. | No. You must specify `fieldName` or `expression`. |
@@ -153,6 +153,25 @@ Example:
 Example:
 ```json
 { "type" : "longMax", "name" : "maxLong", "fieldName" : "aLong" }
+```
+
+#### `stringMin` aggregator
+
+`stringMin` computes the lexicographical minimum of string values (using Java UTF-16 code unit ordering). `null` values are ignored; if all input values are `null` or no rows match, `stringMin` returns `null`. Empty strings (`""`) are treated as valid non-null strings.
+
+For [multi-value string dimensions](./multi-value-dimensions.md), rows with a single value are compared as that string, empty lists are treated as `null`, and rows with multiple values are compared using their stringified list representation (for example, `"[a, b]"`).
+
+| Property | Description | Required |
+| --- | --- | --- |
+| `type` | Must be `"stringMin"`. | Yes |
+| `name` | Output name for the minimum value. | Yes |
+| `fieldName` | Name of the input column to compute the minimum value over. | No. You must specify `fieldName` or `expression`. |
+| `expression` | Inline [expression](./math-expr.md) as an alternative to `fieldName`. | No. You must specify `fieldName` or `expression`. |
+| `maxStringBytes` | Maximum size in UTF-8 bytes of string values accumulated per group. Values exceeding this limit are truncated. Merging `stringMin` aggregators requires matching `maxStringBytes` values. | No. Defaults to `1024`. |
+
+Example:
+```json
+{ "type" : "stringMin", "name" : "minString", "fieldName" : "aString", "maxStringBytes" : 1024 }
 ```
 
 ### `doubleMean` aggregator

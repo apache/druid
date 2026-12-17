@@ -282,7 +282,6 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
   ```json
   {
-{
     "gopherProxySet": "false",
     "awt.toolkit": "sun.lwawt.macosx.LWCToolkit",
     "druid.monitoring.monitors": "[\"org.apache.druid.java.util.metrics.JvmMonitor\"]",

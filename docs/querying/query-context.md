@@ -202,7 +202,7 @@ The following example shows a native query that sets the `sqlTimeZone` to `Ameri
   "intervals": ["2015-09-12T00:00:00.000/2015-09-13T00:00:00.000"],
   "context": {
     "sqlTimeZone": "America/Los_Angeles",
-    "queryId": "only_query_id_test",
+    "queryId": "only_query_id_test"
   }
 }
 ```

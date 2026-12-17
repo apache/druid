@@ -95,7 +95,7 @@
         <calcite.version>1.42.0</calcite.version>
         <confluent.version>8.4.1</confluent.version>
         <cronutils.version>9.2.1</cronutils.version>
-        <datasketches.version>4.2.0</datasketches.version>
+        <datasketches.version>6.0.0</datasketches.version>
         <datasketches.memory.version>2.2.0</datasketches.memory.version>
         <derby.version>10.17.1.0</derby.version>
         <dropwizard.metrics.version>4.2.40</dropwizard.metrics.version>
@@ -126,7 +126,7 @@
         <jna-platform.version>5.19.1</jna-platform.version>
         <hadoop.compile.version>3.5.0</hadoop.compile.version>
         <graaljs.version>25.6.5.1</graaljs.version>
-        <mockito.version>5.24.0</mockito.version>
+        <mockito.version>5.25.0</mockito.version>
         <!-- AWS SDK v1 is still used as a transitive dependency by Hadoop and Ranger extensions.
              It should be removed once those extensions are upgraded or dropped (see #19109). -->
         <aws.sdk.v1.version>1.12.797</aws.sdk.v1.version>
@@ -467,7 +467,7 @@
             </dependency>
 
             <!-- transitive dependency of kafka-clients and kubernetes client
-            this should get resolved with the update of above depdendencies -->
+            this should get resolved with the update of above dependencies -->
             <dependency>
                 <groupId>org.bitbucket.b_c</groupId>
                 <artifactId>jose4j</artifactId>
@@ -475,7 +475,7 @@
             </dependency>
             <!-- transitive dependency of kafka-clientorg.apache.calcite:calcite-testkit
             and kafka-protobuf-provider
-            this should get resolved with the update of above depdendencies -->
+            this should get resolved with the update of above dependencies -->
             <dependency>
                 <groupId>org.jetbrains.kotlin</groupId>
                 <artifactId>kotlin-stdlib</artifactId>
@@ -1778,7 +1778,7 @@
                     <dependency>
                         <groupId>com.puppycrawl.tools</groupId>
                         <artifactId>checkstyle</artifactId>
-                        <version>14.4.0</version>
+                        <version>14.5.0</version>
                     </dependency>
                 </dependencies>
                 <executions>
@@ -1955,7 +1955,6 @@
                                 <requireUpperBoundDeps>
                                     <excludes>
                                        <!-- upgrading these later -->
-                                       <exclude>org.apache.zookeeper:zookeeper</exclude>
                                        <exclude>com.google.inject.extensions:guice-assistedinject</exclude>
                                        <exclude>com.google.inject:guice</exclude>
                                        <exclude>org.apache.kafka:kafka-clients</exclude>
