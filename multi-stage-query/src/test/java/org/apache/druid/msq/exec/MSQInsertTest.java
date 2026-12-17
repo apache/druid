@@ -64,6 +64,7 @@ import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
@@ -1186,29 +1187,36 @@ public class MSQInsertTest extends MSQTestBase
 
   @MethodSource("data")
   @ParameterizedTest(name = "{index}:with context {0}")
-  public void testInsertOnFoo1WithStringMax(String contextName, Map<String, Object> context)
+  public void testInsertOnFoo1WithStringMinAndMax(String contextName, Map<String, Object> context)
   {
     final List<Object[]> expectedRows = Arrays.asList(
-        new Object[]{946684800000L, "", "a"},
-        new Object[]{946771200000L, "10.1", null},
-        new Object[]{946857600000L, "2", ""},
-        new Object[]{978307200000L, "1", "a"},
-        new Object[]{978393600000L, "def", "abc"},
-        new Object[]{978480000000L, "abc", null}
+        new Object[]{946684800000L, "", "a", "a"},
+        new Object[]{946771200000L, "10.1", null, null},
+        new Object[]{946857600000L, "2", "", ""},
+        new Object[]{978307200000L, "1", "a", "a"},
+        new Object[]{978393600000L, "def", "abc", "abc"},
+        new Object[]{978480000000L, "abc", null, null}
     );
 
     final RowSignature rowSignature = RowSignature.builder()
                                                 .add("__time", ColumnType.LONG)
                                                 .add("dim1", ColumnType.STRING)
+                                                .add("min_dim2", ColumnType.STRING)
                                                 .add("max_dim2", ColumnType.STRING)
                                                 .build();
 
     testIngestQuery().setSql(
-                         "INSERT INTO foo1\n"
-                         + "SELECT __time, dim1, MAX(dim2) AS max_dim2\n"
-                         + "FROM foo\n"
-                         + "GROUP BY 1, 2\n"
-                         + "PARTITIONED BY ALL")
+                         """
+                         INSERT INTO foo1
+                         SELECT
+                           __time,
+                           dim1,
+                           MIN(dim2) AS min_dim2,
+                           MAX(dim2) AS max_dim2
+                         FROM foo
+                         GROUP BY 1, 2
+                         PARTITIONED BY ALL
+                         """)
                      .setExpectedDataSource("foo1")
                      .setQueryContext(context)
                      .setExpectedRowSignature(rowSignature)
@@ -1219,28 +1227,36 @@ public class MSQInsertTest extends MSQTestBase
 
   @MethodSource("data")
   @ParameterizedTest(name = "{index}:with context {0}")
-  public void testRollUpOnFoo1WithStringMax(String contextName, Map<String, Object> context)
+  public void testRollUpOnFoo1WithStringMinAndMax(String contextName, Map<String, Object> context)
   {
     final RowSignature rowSignature = RowSignature.builder()
                                                 .add("__time", ColumnType.LONG)
                                                 .add("dim1", ColumnType.STRING)
+                                                .add("min_dim2", ColumnType.STRING)
                                                 .add("max_dim2", ColumnType.STRING)
                                                 .build();
 
     testIngestQuery().setSql(
-                         "INSERT INTO foo1\n"
-                         + "SELECT __time, dim1, MAX(dim2) AS max_dim2\n"
-                         + "FROM foo\n"
-                         + "GROUP BY 1, 2\n"
-                         + "PARTITIONED BY ALL")
+                         """
+                         INSERT INTO foo1
+                         SELECT
+                           __time,
+                           dim1,
+                           MIN(dim2) AS min_dim2,
+                           MAX(dim2) AS max_dim2
+                         FROM foo
+                         GROUP BY 1, 2
+                         PARTITIONED BY ALL
+                         """)
                      .setExpectedDataSource("foo1")
                      .setQueryContext(QueryContexts.override(context, ROLLUP_CONTEXT_PARAMS))
                      .setExpectedRollUp(true)
+                     .addExpectedAggregatorFactory(new StringMinAggregatorFactory("min_dim2", "min_dim2"))
                      .addExpectedAggregatorFactory(new StringMaxAggregatorFactory("max_dim2", "max_dim2"))
                      .setExpectedRowSignature(rowSignature)
                      .setExpectedExecutionErrorMatcher(
                          ThrowableMatcher.of(ISE.class).expectMessageContains(
-                             "Unable to handle type[STRING] for AggregatorFactory[class org.apache.druid.query.aggregation.StringMaxAggregatorFactory]"
+                             "Unable to handle type[STRING] for AggregatorFactory"
                          )
                      )
                      .verifyExecutionError();
