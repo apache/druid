@@ -2269,24 +2269,41 @@ Returns the following:
 <td>
 
 ```
-### Quantiles DirectCompactDoublesSketch SUMMARY: 
-   Empty                        : false
-   Memory, Capacity bytes       : true, 6128
-   Estimation Mode              : true
-   K                            : 128
-   N                            : 566,138
-   Levels (Needed, Total, Valid): 12, 12, 5
-   Level Bit Pattern            : 100010100011
-   BaseBufferCount              : 122
-   Combined Buffer Capacity     : 762
-   Retained Items               : 762
-   Compact Storage Bytes        : 6,128
-   Updatable Storage Bytes      : 14,368
-   Normalized Rank Error        : 1.406%
-   Normalized Rank Error (PMF)  : 1.711%
-   Min Item                     : 2.400000e+01
-   Max Item                     : 4.962000e+03
+### Classic Quantiles DirectCompactDoublesSketch SUMMARY: 
+    Empty                        : false
+    Memory, Capacity bytes       : true, 6128
+    Estimation Mode              : true
+    K                            : 128
+    N                            : 566,138
+    Levels (Needed, Total, Valid): 12, 12, 5
+    Level Bit Pattern            : 100010100011
+    Base Buffer Count            : 122
+    Combined Buffer Capacity     : 762
+    Retained Items               : 762
+    Preamble Bytes               : 16
+    Compact Storage Bytes        : 6,128
+    Updatable Storage Bytes      : 14,368
+    Normalized Rank Error        : 1.406%
+    Normalized Rank Error (PMF)  : 1.711%
+    Min Item                     : 2.400000e+01
+    Max Item                     : 4.962000e+03
 ### END SKETCH SUMMARY
+
+### DirectCompactDoublesSketch LEVELS ABOVE BASE BUF:
+    Level |  Valid |  Weight
+        0        T         2
+        1        T         4
+        2        F         8
+        3        F        16
+        4        F        32
+        5        T        64
+        6        F       128
+        7        T       256
+        8        F       512
+        9        F      1024
+       10        F      2048
+       11        T      4096
+### END LEVELS ABOVE BASE BUF
 ```
 
 </td>
