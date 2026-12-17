@@ -187,9 +187,7 @@ public class BatchAppenderator implements Appenderator
     this.parseExceptionHandler = Preconditions.checkNotNull(parseExceptionHandler, "parseExceptionHandler");
 
     Preconditions.checkNotNull(runtimeInfo, "runtimeInfo");
-    maxBytesTuningConfig = tuningConfig.getMaxBytesInMemory() == 0
-                          ? tuningConfig.getAppendableIndexSpec().getDefaultMaxBytesInMemory(runtimeInfo)
-                          : tuningConfig.getMaxBytesInMemoryOrDefault();
+    maxBytesTuningConfig = tuningConfig.getMaxBytesInMemoryOrDefault(runtimeInfo);
     skipBytesInMemoryOverheadCheck = tuningConfig.isSkipBytesInMemoryOverheadCheck();
     maxPendingPersists = tuningConfig.getMaxPendingPersists();
     this.centralizedDatasourceSchemaConfig = centralizedDatasourceSchemaConfig;

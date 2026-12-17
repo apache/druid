@@ -111,7 +111,7 @@ public class SeekableStreamAppenderatorConfigTest
   {
     final SeekableStreamIndexTaskTuningConfig tuningConfig = Mockito.mock(SeekableStreamIndexTaskTuningConfig.class);
     Mockito.when(tuningConfig.getMaxBytesInMemory()).thenReturn(configuredBytes);
-    Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault()).thenCallRealMethod();
+    Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault(Mockito.any(RuntimeInfo.class))).thenCallRealMethod();
     Mockito.when(tuningConfig.getAppendableIndexSpec()).thenReturn(new OnheapIncrementalIndex.Spec());
     final SeekableStreamAppenderatorConfig config = SeekableStreamAppenderatorConfig.fromTuningConfig(
         tuningConfig,
@@ -134,6 +134,7 @@ public class SeekableStreamAppenderatorConfigTest
     final SeekableStreamIndexTaskTuningConfig copiedTuningConfig = Mockito.mock(SeekableStreamIndexTaskTuningConfig.class);
     Mockito.when(tuningConfig.withBasePersistDirectory(directory)).thenReturn(copiedTuningConfig);
     Mockito.when(copiedTuningConfig.getMaxBytesInMemory()).thenReturn(0L);
+    Mockito.when(copiedTuningConfig.getMaxBytesInMemoryOrDefault(Mockito.any(RuntimeInfo.class))).thenCallRealMethod();
     Mockito.when(copiedTuningConfig.getAppendableIndexSpec()).thenReturn(new OnheapIncrementalIndex.Spec());
     Mockito.when(copiedTuningConfig.getBasePersistDirectory()).thenReturn(directory);
     final AppenderatorConfig config = SeekableStreamAppenderatorConfig.fromTuningConfig(
@@ -176,6 +177,7 @@ public class SeekableStreamAppenderatorConfigTest
     Mockito.when(tuningConfig.getMaxColumnsToMerge())
            .thenReturn(SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE);
     Mockito.when(tuningConfig.getMaxBytesInMemory()).thenReturn(0L);
+    Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault(Mockito.any(RuntimeInfo.class))).thenCallRealMethod();
     Mockito.when(tuningConfig.getAppendableIndexSpec()).thenReturn(new OnheapIncrementalIndex.Spec());
     final DruidProcessingConfig processingConfig = new MockProcessingConfig(2, 1, 100_000_000);
 
@@ -219,6 +221,7 @@ public class SeekableStreamAppenderatorConfigTest
            .thenReturn(SeekableStreamIndexTaskTuningConfig.DEFAULT_MAX_COLUMNS_TO_MERGE);
     Mockito.when(tuningConfig.getMaxBytesInMemory()).thenReturn(maxBytesInMemory);
     Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault()).thenCallRealMethod();
+    Mockito.when(tuningConfig.getMaxBytesInMemoryOrDefault(Mockito.any(RuntimeInfo.class))).thenCallRealMethod();
     Mockito.when(tuningConfig.getAppendableIndexSpec()).thenReturn(new OnheapIncrementalIndex.Spec());
 
     final SeekableStreamAppenderatorConfig appenderatorConfig = SeekableStreamAppenderatorConfig.fromTuningConfig(

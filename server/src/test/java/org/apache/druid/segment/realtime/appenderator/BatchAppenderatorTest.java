@@ -89,7 +89,7 @@ public class BatchAppenderatorTest extends InitializedNullHandlingTest
   {
     final AppenderatorConfig config = Mockito.mock(AppenderatorConfig.class);
     Mockito.when(config.getMaxBytesInMemory()).thenReturn(configuredBytes);
-    Mockito.when(config.getMaxBytesInMemoryOrDefault()).thenCallRealMethod();
+    Mockito.when(config.getMaxBytesInMemoryOrDefault(Mockito.any(RuntimeInfo.class))).thenCallRealMethod();
     Mockito.when(config.getAppendableIndexSpec()).thenReturn(new OnheapIncrementalIndex.Spec());
     final RuntimeInfo runtimeInfo = Mockito.mock(RuntimeInfo.class);
     Mockito.when(runtimeInfo.getMaxHeapSizeBytes()).thenReturn(suppliedHeap);

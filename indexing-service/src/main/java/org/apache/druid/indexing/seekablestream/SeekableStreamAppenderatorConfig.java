@@ -165,9 +165,7 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
   @Override
   public long getMaxBytesInMemoryOrDefault()
   {
-    return getMaxBytesInMemory() == 0
-           ? getAppendableIndexSpec().getDefaultMaxBytesInMemory(runtimeInfo)
-           : tuningConfig.getMaxBytesInMemoryOrDefault();
+    return tuningConfig.getMaxBytesInMemoryOrDefault(runtimeInfo);
   }
 
   @Override
@@ -261,7 +259,7 @@ public class SeekableStreamAppenderatorConfig implements AppenderatorConfig
     if (tuningConfig.getMaxBytesInMemory() > 0) {
       // maxBytesInMemory is active and represents the amount of heap memory used for indexing.
       // Use an equal amount of heap memory for merging.
-      heapMemoryForMerging = tuningConfig.getMaxBytesInMemoryOrDefault();
+      heapMemoryForMerging = tuningConfig.getMaxBytesInMemoryOrDefault(runtimeInfo);
     } else {
       // maxBytesInMemory is automatic or unlimited; use the index default with the same runtime information
       // as direct-memory sizing.
