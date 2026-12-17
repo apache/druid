@@ -54,7 +54,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -901,13 +900,15 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
               .hasDimension(DruidMetrics.QUERY_ID, sentinelQueryId)
     );
-    final Set<String> scanned = new HashSet<>(scannedSegments(dataSource, prunedQueryId));
-    scanned.addAll(scannedSegments(dataSource, sentinelQueryId));
-    // If the pruned query wrongly scanned any segment, its id appears here as an EXTRA element → equality fails.
+    Assertions.assertEquals(
+        Set.of(),
+        scannedSegments(dataSource, prunedQueryId),
+        "Full-prune query must scan zero segments: " + prunedSql
+    );
     Assertions.assertEquals(
         sentinelExpected,
-        scanned,
-        "Full-prune query must scan zero segments; only the sentinel's segments may appear. pruned=" + prunedSql
+        scannedSegments(dataSource, sentinelQueryId),
+        "Wrong scanned-segment set for sentinel: " + sentinelSql
     );
   }
 
