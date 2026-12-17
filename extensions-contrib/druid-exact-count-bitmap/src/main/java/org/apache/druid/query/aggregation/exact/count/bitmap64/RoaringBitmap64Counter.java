@@ -48,8 +48,7 @@ public class RoaringBitmap64Counter implements Bitmap64
 
   /**
    * Reads the remaining bytes of the buffer, which were written by Druid, such as a segment value.
-   * They are not validated, and can be followed by zeros, because {@link Bitmap64ExactCountObjectStrategy#toBytes} stores
-   * the whole array that the bitmap was written to.
+   * They are not validated, and can be followed by zeros, which older versions of Druid stored after the bitmap.
    */
   public static RoaringBitmap64Counter fromStoredBytes(final ByteBuffer buffer)
   {
@@ -59,8 +58,8 @@ public class RoaringBitmap64Counter implements Bitmap64
     }
 
     final Roaring64NavigableMap bitmap = new Roaring64NavigableMap();
-    try {
-      bitmap.deserializeLegacy(new DataInputStream(new ByteBufferBackedInputStream(buffer.duplicate())));
+    try (DataInputStream in = new DataInputStream(new ByteBufferBackedInputStream(buffer.duplicate()))) {
+      bitmap.deserializeLegacy(in);
     }
     catch (IOException | RuntimeException e) {
       throw new IAE(e, NOT_A_BITMAP_MESSAGE, buffer.remaining());
@@ -88,8 +87,8 @@ public class RoaringBitmap64Counter implements Bitmap64
     // reading the bitmap moves the position to its end
     final ByteBuffer bytes = buffer.duplicate();
     final Roaring64NavigableMap bitmap = new Roaring64NavigableMap();
-    try {
-      bitmap.deserializeLegacy(new DataInputStream(new ByteBufferBackedInputStream(bytes)));
+    try (DataInputStream in = new DataInputStream(new ByteBufferBackedInputStream(bytes))) {
+      bitmap.deserializeLegacy(in);
     }
     catch (IOException | RuntimeException e) {
       throw new IAE(e, NOT_A_BITMAP_MESSAGE, numBytes);
@@ -142,8 +141,10 @@ public class RoaringBitmap64Counter implements Bitmap64
   {
     bitmap.runOptimize();
     try {
-      final ExposedByteArrayOutputStream out = new ExposedByteArrayOutputStream();
-      bitmap.serializeLegacy(new DataOutputStream(out));
+      // the exact size, so that the array of the returned buffer has no unused bytes after the bitmap
+      final ExposedByteArrayOutputStream out =
+          new ExposedByteArrayOutputStream(Math.toIntExact(bitmap.serializedSizeInBytes()));
+      bitmap.serialize(new DataOutputStream(out));
       return out.getBuffer();
     }
     catch (Exception e) {

@@ -82,6 +82,8 @@ public class Bitmap32ExactCountObjectStrategy implements ObjectStrategy<Bitmap32
     if (val == null || val.getCardinality() == 0) {
       return new byte[0];
     }
+
+    // toByteBuffer returns a new copy of the bitmap in an array of its exact size, so it does not have to be copied again
     return val.toByteBuffer().array();
   }
 

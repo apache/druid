@@ -66,10 +66,10 @@ public class RoaringBitmap64CounterTest
   }
 
   /**
-   * The bytes that Druid stores are the whole array the bitmap was written to, so zeros can follow the bitmap.
+   * Druid stores only the bitmap. Older versions stored zeros after it, which have to stay readable.
    */
   @Test
-  public void testReadsStoredBitmapsFollowedByZeros()
+  public void testStoredBitmaps() throws IOException
   {
     for (long[] values : VALUES) {
       final RoaringBitmap64Counter counter = new RoaringBitmap64Counter();
@@ -78,8 +78,10 @@ public class RoaringBitmap64CounterTest
       }
 
       final byte[] stored = Bitmap64ExactCountObjectStrategy.STRATEGY.toBytes(counter);
-      Assertions.assertTrue(stored.length > counter.toByteBuffer().remaining());
-      assertRead(values, Bitmap64ExactCountObjectStrategy.STRATEGY.fromByteBuffer(ByteBuffer.wrap(stored), stored.length));
+      Assertions.assertArrayEquals(legacy(values), stored);
+      for (byte[] bytes : List.of(stored, Arrays.copyOf(stored, stored.length + 27))) {
+        assertRead(values, Bitmap64ExactCountObjectStrategy.STRATEGY.fromByteBuffer(ByteBuffer.wrap(bytes), bytes.length));
+      }
     }
   }
 
@@ -93,7 +95,7 @@ public class RoaringBitmap64CounterTest
     final String bitmap = "AAAAAAIAAAAAOjAAAAEAAAAAAAEAEAAAAAAABQD/////OjAAAAEAAAD//wAAEAAAAP//";
     assertRead(values, (Bitmap64) deserialize(bitmap));
 
-    // the stored value has zeros after the bitmap
+    // older versions stored zeros after the bitmap
     final byte[] stored = Arrays.copyOf(StringUtils.decodeBase64String(bitmap), 64);
     final ByteBuffer column = ByteBuffer.allocateDirect(stored.length + 7).order(ByteOrder.LITTLE_ENDIAN);
     column.position(3);
@@ -114,7 +116,7 @@ public class RoaringBitmap64CounterTest
   }
 
   /**
-   * Nodes send each other bitmaps as JSON, which does not have the zeros that stored bitmaps have.
+   * Nodes send each other bitmaps as JSON, which never had the zeros that older versions stored.
    */
   @Test
   public void testReadsJsonOfOtherNodes() throws IOException
@@ -350,7 +352,8 @@ public class RoaringBitmap64CounterTest
   private static byte[] legacy(final long... values) throws IOException
   {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    Roaring64NavigableMap.bitmapOf(values).serializeLegacy(new DataOutputStream(out));
+    // the legacy format is the default
+    Roaring64NavigableMap.bitmapOf(values).serialize(new DataOutputStream(out));
     return out.toByteArray();
   }
 

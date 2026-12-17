@@ -27,6 +27,11 @@ import java.nio.ByteBuffer;
  */
 public class ExposedByteArrayOutputStream extends ByteArrayOutputStream
 {
+  ExposedByteArrayOutputStream(final int size)
+  {
+    super(size);
+  }
+
   ByteBuffer getBuffer()
   {
     return ByteBuffer.wrap(this.buf, 0, this.count);
