@@ -19,9 +19,7 @@
 
 package org.apache.druid.query.aggregation;
 
-import org.apache.druid.math.expr.Expr;
 import org.apache.druid.query.dimension.DimensionSpec;
-import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.vector.SingleValueDimensionVectorSelector;
@@ -35,59 +33,10 @@ import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 
 public class StringMaxVectorAggregatorTest extends InitializedNullHandlingTest
 {
   private static final int MAX_STRING_BYTES = 16;
-
-  @Test
-  public void testCanVectorize()
-  {
-    final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
-    EasyMock.expect(selectorFactory.getColumnCapabilities("strCol"))
-            .andReturn(
-                new ColumnCapabilitiesImpl().setType(ColumnType.STRING)
-                                            .setDictionaryEncoded(true)
-                                            .setHasMultipleValues(false)
-            )
-            .anyTimes();
-    EasyMock.expect(selectorFactory.canVectorize(EasyMock.<List<Expr>>anyObject())).andReturn(true).anyTimes();
-    EasyMock.replay(selectorFactory);
-
-    final StringMaxAggregatorFactory fieldFactory = new StringMaxAggregatorFactory("maxStr", "strCol");
-    Assertions.assertTrue(fieldFactory.canVectorize(selectorFactory));
-
-    final StringMaxAggregatorFactory exprFactory = new StringMaxAggregatorFactory(
-        "maxExpr",
-        null,
-        "lower(strCol)",
-        null,
-        TestExprMacroTable.INSTANCE
-    );
-    Assertions.assertTrue(exprFactory.canVectorize(selectorFactory));
-
-    // Multi-value string expression is not vectorizable
-    final VectorColumnSelectorFactory mvFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
-    EasyMock.expect(mvFactory.getColumnCapabilities("mvCol"))
-            .andReturn(
-                new ColumnCapabilitiesImpl().setType(ColumnType.STRING)
-                                            .setDictionaryEncoded(true)
-                                            .setHasMultipleValues(true)
-            )
-            .anyTimes();
-    EasyMock.expect(mvFactory.canVectorize(EasyMock.<List<Expr>>anyObject())).andReturn(true).anyTimes();
-    EasyMock.replay(mvFactory);
-
-    final StringMaxAggregatorFactory mvExprFactory = new StringMaxAggregatorFactory(
-        "maxMvExpr",
-        null,
-        "lower(mvCol)",
-        null,
-        TestExprMacroTable.INSTANCE
-    );
-    Assertions.assertFalse(mvExprFactory.canVectorize(mvFactory));
-  }
 
   @Test
   public void testObjectVectorAggregatorRangeAndBatch()

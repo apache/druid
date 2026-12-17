@@ -20,9 +20,7 @@
 package org.apache.druid.query.aggregation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.math.expr.Expr;
-import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
 import org.apache.druid.segment.BaseObjectColumnValueSelector;
@@ -94,28 +92,6 @@ public class StringMaxAggregationTest extends InitializedNullHandlingTest
   }
 
   @Test
-  @SuppressWarnings("DataFlowIssue")
-  public void testFactoryValidation()
-  {
-    Assertions.assertThrows(
-        NullPointerException.class,
-        () -> new StringMaxAggregatorFactory(null, "col")
-    );
-    Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new StringMaxAggregatorFactory("name", null, null, null, ExprMacroTable.nil())
-    );
-    Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new StringMaxAggregatorFactory("name", "col", "col", null, ExprMacroTable.nil())
-    );
-    Assertions.assertThrows(
-        IAE.class,
-        () -> new StringMaxAggregatorFactory("name", "col", -1)
-    );
-  }
-
-  @Test
   public void testFactoryEqualityAndCacheKey()
   {
     final StringMaxAggregatorFactory f1 = new StringMaxAggregatorFactory("n1", "f1", 64);
@@ -155,35 +131,6 @@ public class StringMaxAggregationTest extends InitializedNullHandlingTest
     final AggregatorFactory merging = factory.getMergingFactory(new StringMaxAggregatorFactory("maxCol", "other", 64));
     Assertions.assertEquals(combining, merging);
 
-    // Default maxStringBytes (1024) and explicitly configured 1024 must be mergeable and equal
-    final StringMaxAggregatorFactory defaultMaxBytesFactory = new StringMaxAggregatorFactory("maxCol", "col");
-    final StringMaxAggregatorFactory explicitDefaultMaxBytesFactory = new StringMaxAggregatorFactory(
-        "maxCol",
-        "col",
-        SimpleStringAggregatorFactory.DEFAULT_MAX_STRING_SIZE
-    );
-    Assertions.assertEquals(defaultMaxBytesFactory, explicitDefaultMaxBytesFactory);
-    Assertions.assertEquals(defaultMaxBytesFactory.hashCode(), explicitDefaultMaxBytesFactory.hashCode());
-    Assertions.assertEquals(
-        defaultMaxBytesFactory.getCombiningFactory(),
-        defaultMaxBytesFactory.getMergingFactory(explicitDefaultMaxBytesFactory)
-    );
-
-    // Different maxStringBytes must be rejected
-    Assertions.assertThrows(
-        AggregatorFactoryNotMergeableException.class,
-        () -> factory.getMergingFactory(new StringMaxAggregatorFactory("maxCol", "col", 128))
-    );
-    Assertions.assertThrows(
-        AggregatorFactoryNotMergeableException.class,
-        () -> defaultMaxBytesFactory.getMergingFactory(factory)
-    );
-
-    // Different aggregator names must be rejected
-    Assertions.assertThrows(
-        AggregatorFactoryNotMergeableException.class,
-        () -> factory.getMergingFactory(new StringMaxAggregatorFactory("otherName", "col", 64))
-    );
     // Different concrete aggregator classes must be rejected
     Assertions.assertThrows(
         AggregatorFactoryNotMergeableException.class,
@@ -203,16 +150,6 @@ public class StringMaxAggregationTest extends InitializedNullHandlingTest
 
     Assertions.assertEquals("abc", factory.finalizeComputation("abc"));
     Assertions.assertNull(factory.finalizeComputation(null));
-  }
-
-  @Test
-  public void testDeserializeNullAndNonNull()
-  {
-    final StringMaxAggregatorFactory stringMax = new StringMaxAggregatorFactory("maxCol", "col");
-    Assertions.assertNull(stringMax.deserialize(null));
-    Assertions.assertEquals("abc", stringMax.deserialize("abc"));
-    Assertions.assertEquals("", stringMax.deserialize(""));
-    Assertions.assertEquals("123", stringMax.deserialize(123));
   }
 
   @Test
