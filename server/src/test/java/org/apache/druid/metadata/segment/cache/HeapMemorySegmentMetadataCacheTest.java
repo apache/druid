@@ -32,6 +32,7 @@ import org.apache.druid.metadata.IndexerSqlMetadataStorageCoordinatorTestBase;
 import org.apache.druid.metadata.PendingSegmentRecord;
 import org.apache.druid.metadata.SegmentsMetadataManagerConfig;
 import org.apache.druid.metadata.TestDerbyConnector;
+import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.segment.SchemaPayload;
 import org.apache.druid.segment.SegmentMetadata;
 import org.apache.druid.segment.TestDataSource;
@@ -890,14 +891,17 @@ public class HeapMemorySegmentMetadataCacheTest
   {
     // Start with WIKI and KOALA both populated and synced into the snapshot, so
     // we can also assert that a failed sync does not wreck unrelated datasources.
+    // Each WIKI segment gets its own interval so that the segment IDs are distinct.
     final DataSegmentPlus wikiInitial =
-        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).startingAt("2024-01-01")
+                          .updatedNow().markUsed().asPlus();
     final DataSegmentPlus koalaInitial =
-        CreateDataSegments.ofDatasource(TestDataSource.KOALA).updatedNow().markUsed().asPlus();
+        CreateDataSegments.ofDatasource(TestDataSource.KOALA).startingAt("2024-01-01")
+                          .updatedNow().markUsed().asPlus();
     insertSegmentsInMetadataStore(Set.of(wikiInitial, koalaInitial));
 
     setupAndSyncCache();
-    serviceEmitter.verifyEmitted(Metric.SYNC_DURATION_MILLIS, 2);
+    serviceEmitter.verifyEmitted(Metric.SYNC_DURATION_MILLIS, 1);
     Assertions.assertTrue(
         cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments()
              .contains(wikiInitial.getDataSegment())
@@ -907,7 +911,8 @@ public class HeapMemorySegmentMetadataCacheTest
     // (published by another process; the Coordinator has no write-through for
     // this one).
     final DataSegmentPlus wikiNew =
-        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).startingAt("2024-01-02")
+                          .updatedNow().markUsed().asPlus();
     insertSegmentsInMetadataStore(Set.of(wikiNew));
 
     // Drop pendingSegments so the sync throws after the segment has already been
@@ -965,7 +970,8 @@ public class HeapMemorySegmentMetadataCacheTest
     // After recovery the flag must be cleared, so a subsequent incremental sync
     // still picks up a fresh store change.
     final DataSegmentPlus wikiLater =
-        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).startingAt("2024-01-03")
+                          .updatedNow().markUsed().asPlus();
     insertSegmentsInMetadataStore(Set.of(wikiLater));
     syncCache();
     Assertions.assertTrue(
@@ -979,30 +985,37 @@ public class HeapMemorySegmentMetadataCacheTest
   @Test
   public void testSync_reflectsStoreDeletionInSnapshot_afterFailedSync()
   {
-    // Seed the metadata store with one used segment and sync it into the snapshot.
-    final DataSegmentPlus segment =
-        CreateDataSegments.ofDatasource(TestDataSource.WIKI).updatedNow().markUsed().asPlus();
-    insertSegmentsInMetadataStore(Set.of(segment));
+    // Seed the metadata store with two WIKI segments and one KOALA segment and
+    // sync them into the snapshot. The segments are last updated well before
+    // the sync buffer period, otherwise the sync would not remove them from
+    // the cache when they are found missing from the set of used segments.
+    final DateTime updatedTime = DateTimes.nowUtc().minusHours(1);
+    final DataSegmentPlus wikiRetained =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).startingAt("2024-01-01")
+                          .lastUpdatedOn(updatedTime).markUsed().asPlus();
+    final DataSegmentPlus wikiRemoved =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI).startingAt("2024-01-02")
+                          .lastUpdatedOn(updatedTime).markUsed().asPlus();
+    final DataSegmentPlus koalaRemoved =
+        CreateDataSegments.ofDatasource(TestDataSource.KOALA).startingAt("2024-01-01")
+                          .lastUpdatedOn(updatedTime).markUsed().asPlus();
+    insertSegmentsInMetadataStore(Set.of(wikiRetained, wikiRemoved, koalaRemoved));
     setupAndSyncCache();
-    Assertions.assertTrue(
-        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments()
-             .contains(segment.getDataSegment())
+    Assertions.assertEquals(
+        Set.of(wikiRetained.getDataSegment(), wikiRemoved.getDataSegment()),
+        Set.copyOf(cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments())
+    );
+    Assertions.assertEquals(
+        Set.of(koalaRemoved.getDataSegment()),
+        Set.copyOf(cache.getDataSourcesSnapshot().getDataSource(TestDataSource.KOALA).getSegments())
     );
 
-    // Mark the segment unused in the store (the deletion signal for the sync).
-    final DataSegmentPlus unusedSegment = new DataSegmentPlus(
-        segment.getDataSegment(),
-        segment.getCreatedDate(),
-        DateTimes.nowUtc(),
-        false,
-        segment.getSchemaFingerprint(),
-        segment.getNumRows(),
-        segment.getUpgradedFromSegmentId(),
-        segment.getIndexingStateFingerprint()
-    );
-    updateSegmentInMetadataStore(unusedSegment);
+    // Mark one WIKI segment and the only KOALA segment as unused in the store
+    // (the deletion signal for the sync).
+    updateSegmentInMetadataStore(markUnused(wikiRemoved));
+    updateSegmentInMetadataStore(markUnused(koalaRemoved));
 
-    // Fail the sync after updateSegmentIdsInCache has already removed the id
+    // Fail the sync after updateSegmentIdsInCache has already removed the ids
     // from the cache but before markCacheSynced publishes a new snapshot.
     final String pendingSegmentsTable =
         derbyConnectorRule.metadataTablesConfigSupplier().get().getPendingSegmentsTable();
@@ -1013,17 +1026,46 @@ public class HeapMemorySegmentMetadataCacheTest
     );
     syncCache();
     Assertions.assertEquals(1, serviceEmitter.getAlerts().size());
+    serviceEmitter.verifyValue(Metric.DELETED_SEGMENTS, Map.of(DruidMetrics.DATASOURCE, TestDataSource.WIKI), 1L);
+    serviceEmitter.verifyValue(Metric.DELETED_SEGMENTS, Map.of(DruidMetrics.DATASOURCE, TestDataSource.KOALA), 1L);
+
+    // The failed sync has updated the cache but must not publish a new snapshot
+    Assertions.assertTrue(
+        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments()
+             .contains(wikiRemoved.getDataSegment())
+    );
+    Assertions.assertNotNull(cache.getDataSourcesSnapshot().getDataSource(TestDataSource.KOALA));
 
     derbyConnector.createPendingSegmentsTable();
     syncCache();
 
-    // Without the fix, the second sync sees cache already agreeing with the
-    // store (empty diff), reuses the previous snapshot entry, and the segment
-    // stays "used" in the snapshot forever.
+    // Without the fix, the second sync sees the WIKI cache already agreeing
+    // with the store (empty diff), reuses the previous snapshot entry, and the
+    // removed segment stays "used" in the snapshot forever.
+    Assertions.assertEquals(
+        Set.of(wikiRetained.getDataSegment()),
+        Set.copyOf(cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI).getSegments()),
+        "Segment marked as unused in the metadata store before a failed sync must be "
+        + "removed from the snapshot after the next successful sync"
+    );
     Assertions.assertNull(
-        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.WIKI),
+        cache.getDataSourcesSnapshot().getDataSource(TestDataSource.KOALA),
         "Datasource whose segments all became unused during a failed sync must be "
         + "removed from the snapshot after the next successful sync"
+    );
+  }
+
+  private static DataSegmentPlus markUnused(DataSegmentPlus segment)
+  {
+    return new DataSegmentPlus(
+        segment.getDataSegment(),
+        segment.getCreatedDate(),
+        DateTimes.nowUtc(),
+        false,
+        segment.getSchemaFingerprint(),
+        segment.getNumRows(),
+        segment.getUpgradedFromSegmentId(),
+        segment.getIndexingStateFingerprint()
     );
   }
 
