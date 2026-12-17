@@ -191,14 +191,13 @@ Retrieves an array of completed tasks in the Druid cluster. This is functionally
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
+The endpoint supports the following optional query parameter.
 
 |Parameter|Type|Description|
 |---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
-| `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+| `n`|Integer|Maximum number of tasks to return.|
+
+To use other filters, use [`/druid/indexer/v1/tasks?state=complete`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -305,14 +304,13 @@ Retrieves an array of running task objects in the Druid cluster. It is functiona
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
+The endpoint supports the following optional query parameter.
 
 |Parameter|Type|Description|
 |---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
 | `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+
+To use other filters, use [`/druid/indexer/v1/tasks?state=running`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -394,14 +392,7 @@ Retrieves an array of waiting tasks in the Druid cluster. It is functionally equ
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
-
-|Parameter|Type|Description|
-|---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
-| `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+The endpoint doesn't support any query parameters. To filter the results, use [`/druid/indexer/v1/tasks?state=waiting`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -518,14 +509,7 @@ Retrieves an array of pending tasks in the Druid cluster. It is functionally equ
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
-
-|Parameter|Type|Description|
-|---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
-| `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+The endpoint doesn't support any query parameters. To filter the results, use [`/druid/indexer/v1/tasks?state=pending`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
