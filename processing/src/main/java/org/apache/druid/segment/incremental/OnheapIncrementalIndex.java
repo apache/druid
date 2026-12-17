@@ -40,6 +40,7 @@ import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.query.aggregation.Aggregator;
 import org.apache.druid.query.aggregation.AggregatorAndSize;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.segment.AggregateProjectionMetadata;
@@ -107,6 +108,11 @@ public class OnheapIncrementalIndex extends IncrementalIndex
    */
   @Nullable
   private Map<String, ColumnSelectorFactory> selectors;
+  /**
+   * Shared column selector factory for non-complex aggregators and {@link FilteredAggregatorFactory} filters.
+   */
+  @Nullable
+  private ColumnSelectorFactory nonComplexColumnSelectorFactory;
   /**
    * Aggregator name -> column selector factory for the combining version of that aggregator. Only set when
    * {@link #preserveExistingMetrics} is true.
@@ -243,20 +249,19 @@ public class OnheapIncrementalIndex extends IncrementalIndex
       final InputRowHolder inputRowHolder
   )
   {
-    // All non-complex aggregators share a column selector factory. Helps with value reuse.
-    ColumnSelectorFactory nonComplexColumnSelectorFactory = null;
+    // All non-complex aggregators and filters share a column selector factory. Helps with value reuse.
+    nonComplexColumnSelectorFactory = null;
     selectors = new HashMap<>();
     combiningAggSelectors = new HashMap<>();
     for (AggregatorFactory agg : metrics) {
       final ColumnSelectorFactory factory;
       if (agg.getIntermediateType().is(ValueType.COMPLEX)) {
         factory = new CachingColumnSelectorFactory(makeColumnSelectorFactory(agg, inputRowHolder));
-      } else {
-        if (nonComplexColumnSelectorFactory == null) {
-          nonComplexColumnSelectorFactory =
-              new CachingColumnSelectorFactory(makeColumnSelectorFactory(null, inputRowHolder));
+        if (agg instanceof FilteredAggregatorFactory) {
+          getOrCreateNonComplexSelectorFactory(inputRowHolder);
         }
-        factory = nonComplexColumnSelectorFactory;
+      } else {
+        factory = getOrCreateNonComplexSelectorFactory(inputRowHolder);
       }
       selectors.put(agg.getName(), factory);
     }
@@ -268,15 +273,20 @@ public class OnheapIncrementalIndex extends IncrementalIndex
         if (combiningAgg.getIntermediateType().is(ValueType.COMPLEX)) {
           factory = new CachingColumnSelectorFactory(makeColumnSelectorFactory(combiningAgg, inputRowHolder));
         } else {
-          if (nonComplexColumnSelectorFactory == null) {
-            nonComplexColumnSelectorFactory =
-                new CachingColumnSelectorFactory(makeColumnSelectorFactory(null, inputRowHolder));
-          }
-          factory = nonComplexColumnSelectorFactory;
+          factory = getOrCreateNonComplexSelectorFactory(inputRowHolder);
         }
         combiningAggSelectors.put(combiningAgg.getName(), factory);
       }
     }
+  }
+
+  private ColumnSelectorFactory getOrCreateNonComplexSelectorFactory(final InputRowHolder inputRowHolder)
+  {
+    if (nonComplexColumnSelectorFactory == null) {
+      nonComplexColumnSelectorFactory =
+          new CachingColumnSelectorFactory(makeColumnSelectorFactory(null, inputRowHolder));
+    }
+    return nonComplexColumnSelectorFactory;
   }
 
   @Override
@@ -402,7 +412,11 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     for (int i = 0; i < metrics.length; i++) {
       final AggregatorFactory agg = metrics[i];
       // Creates aggregators to aggregate from input into output fields
-      AggregatorAndSize aggregatorAndSize = agg.factorizeWithSize(selectors.get(agg.getName()));
+      final AggregatorAndSize aggregatorAndSize = factorizeAggWithSize(
+          agg,
+          selectors.get(agg.getName()),
+          nonComplexColumnSelectorFactory
+      );
       aggs[i] = aggregatorAndSize.getAggregator();
       totalInitialSizeBytes += aggregatorAndSize.getInitialSizeBytes();
       totalInitialSizeBytes += aggReferenceSize;
@@ -701,6 +715,7 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     if (selectors != null) {
       selectors.clear();
     }
+    nonComplexColumnSelectorFactory = null;
     if (combiningAggSelectors != null) {
       combiningAggSelectors.clear();
     }
