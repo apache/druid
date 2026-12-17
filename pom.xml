@@ -2468,6 +2468,7 @@
                                 <exclude>**/.project</exclude> <!-- Eclipse -->
                                 <exclude>**/*.iq</exclude> <!-- quidem testfiles -->
                                 <exclude>**/*.iq.out</exclude> <!-- quidem testfiles -->
+                                <exclude>**/.attach_pid*</exclude> <!-- created briefly when a tool such as jstack attaches to a running JVM -->
                             </excludes>
                         </configuration>
                     </plugin>
