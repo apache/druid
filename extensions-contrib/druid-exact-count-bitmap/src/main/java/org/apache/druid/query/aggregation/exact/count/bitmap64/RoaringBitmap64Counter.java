@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.util.ByteBufferBackedInputStream;
 import org.apache.druid.java.util.common.IAE;
 import org.roaringbitmap.longlong.Roaring64NavigableMap;
 
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -149,6 +150,22 @@ public class RoaringBitmap64Counter implements Bitmap64
     }
     catch (Exception e) {
       throw new RuntimeException(e);
+    }
+  }
+
+  /**
+   * Gives access to the array that was written to, without copying it.
+   */
+  private static class ExposedByteArrayOutputStream extends ByteArrayOutputStream
+  {
+    private ExposedByteArrayOutputStream(final int size)
+    {
+      super(size);
+    }
+
+    private ByteBuffer getBuffer()
+    {
+      return ByteBuffer.wrap(buf, 0, count);
     }
   }
 }
