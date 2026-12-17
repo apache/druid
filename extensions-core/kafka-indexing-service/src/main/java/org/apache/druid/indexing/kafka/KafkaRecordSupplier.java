@@ -22,6 +22,7 @@ package org.apache.druid.indexing.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.kafka.KafkaRecordEntity;
 import org.apache.druid.data.input.kafka.KafkaTopicPartition;
@@ -445,6 +446,7 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
     return deserializerObject;
   }
 
+  @SuppressForbidden(reason = "Properties#putAll: Kafka config values are not necessarily Strings")
   public static KafkaConsumer<byte[], byte[]> getKafkaConsumer(
       ObjectMapper sortingMapper,
       Map<String, Object> consumerProperties,
