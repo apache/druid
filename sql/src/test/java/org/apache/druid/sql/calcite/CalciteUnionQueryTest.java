@@ -1354,4 +1354,109 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
     }
   }
 
+  @Test
+  public void testUnionAllTopLevelSameLiteral()
+  {
+    msqIncompatible();
+    final QueryTestBuilder builder = testBuilder()
+        .sql(
+            "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'\n"
+            + "UNION ALL\n"
+            + "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'"
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"x", 1L},
+                new Object[]{"x", 1L}
+            )
+        );
+
+    if (!builder.isDecoupledMode()) {
+      builder.expectedQueries(
+          ImmutableList.of(
+              Druids.newTimeseriesQueryBuilder()
+                    .dataSource(CalciteTests.DATASOURCE1)
+                    .intervals(querySegmentSpec(Filtration.eternity()))
+                    .granularity(Granularities.ALL)
+                    .filters(equality("dim1", "abc", ColumnType.STRING))
+                    .aggregators(aggregators(new CountAggregatorFactory("a0")))
+                    .postAggregators(expressionPostAgg("p0", "'x'", ColumnType.STRING))
+                    .context(QUERY_CONTEXT_DEFAULT)
+                    .build(),
+              Druids.newTimeseriesQueryBuilder()
+                    .dataSource(CalciteTests.DATASOURCE1)
+                    .intervals(querySegmentSpec(Filtration.eternity()))
+                    .granularity(Granularities.ALL)
+                    .filters(equality("dim1", "def", ColumnType.STRING))
+                    .aggregators(aggregators(new CountAggregatorFactory("a0")))
+                    .postAggregators(expressionPostAgg("p0", "'x'", ColumnType.STRING))
+                    .context(QUERY_CONTEXT_DEFAULT)
+                    .build()
+          )
+      );
+    }
+
+    builder.run();
+  }
+
+  @Test
+  public void testUnionAllTopLevelFilterPinnedColumn()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql(
+            "SELECT dim2, COUNT(*) AS n FROM foo WHERE dim2 = 'a' AND dim1 = '' GROUP BY dim2\n"
+            + "UNION ALL\n"
+            + "SELECT dim2, COUNT(*) AS n FROM foo WHERE dim2 = 'a' AND dim1 = '1' GROUP BY dim2"
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"a", 1L},
+                new Object[]{"a", 1L}
+            )
+        )
+        .run();
+  }
+
+  @Test
+  public void testUnionAllTopLevelSameNullLiteral()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql(
+            "SELECT dim1, CAST(NULL AS BIGINT) AS u FROM foo WHERE dim2 = 'a' GROUP BY dim1\n"
+            + "UNION ALL\n"
+            + "SELECT dim1, CAST(NULL AS BIGINT) AS u FROM foo WHERE dim2 = 'abc' GROUP BY dim1"
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"", null},
+                new Object[]{"1", null},
+                new Object[]{"def", null}
+            )
+        )
+        .run();
+  }
+
+  @Test
+  public void testUnionAllTopLevelThreeBranchesFirstTwoShareLiteral()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql(
+            "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'\n"
+            + "UNION ALL\n"
+            + "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'\n"
+            + "UNION ALL\n"
+            + "SELECT 'y' AS k, COUNT(*) AS n FROM foo WHERE dim1 = '1'"
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"x", 1L},
+                new Object[]{"x", 1L},
+                new Object[]{"y", 1L}
+            )
+        )
+        .run();
+  }
 }
