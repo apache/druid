@@ -194,7 +194,6 @@ public class Bitmap64ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   @Test
   public void testExactCountOnBitmapExpression()
   {
-    cannotVectorize();
     testBuilder()
         .sql(
             "SELECT BITMAP64_EXACT_COUNT("
