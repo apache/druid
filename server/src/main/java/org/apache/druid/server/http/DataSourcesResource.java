@@ -807,7 +807,7 @@ public class DataSourcesResource
     for (ImmutableSegmentLoadInfo segmentLoadInfo : servedSegments) {
       if (segmentLoadInfo.getSegment().getInterval().contains(descriptor.getInterval())
           && segmentLoadInfo.getSegment().getShardSpec().getPartitionNum() == descriptor.getPartitionNumber()
-          && segmentLoadInfo.getSegment().getVersion().compareTo(descriptor.getVersion()) >= 0
+          && segmentLoadInfo.getSegment().getVersion().equals(descriptor.getVersion())
           && Iterables.any(
           segmentLoadInfo.getServers(), DruidServerMetadata::isSegmentReplicationTarget
       )) {
