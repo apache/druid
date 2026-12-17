@@ -141,7 +141,7 @@
         <okhttp.version>5.5.1</okhttp.version>
         <kubernetes.client.version>25.0.0-legacy</kubernetes.client.version>
         <zookeeper.version>3.9.7</zookeeper.version>
-        <checkerframework.version>4.4.0</checkerframework.version>
+        <checkerframework.version>4.5.0</checkerframework.version>
         <com.google.apis.compute.version>v1-rev20230606-2.0.0</com.google.apis.compute.version>
         <com.google.cloud.libraries-bom.version>26.94.0</com.google.cloud.libraries-bom.version>
         <jdk.strong.encapsulation.argLine>
@@ -479,7 +479,7 @@
             <dependency>
                 <groupId>org.jetbrains.kotlin</groupId>
                 <artifactId>kotlin-stdlib</artifactId>
-                <version>2.4.21</version>
+                <version>2.5.0</version>
             </dependency>
             <dependency>
                 <groupId>org.jetbrains</groupId>
@@ -1042,7 +1042,7 @@
             <dependency>
                 <groupId>com.amazonaws</groupId>
                 <artifactId>elasticache-java-cluster-client</artifactId>
-                <version>1.2.4</version>
+                <version>1.2.5</version>
             </dependency>
             <dependency>
                 <groupId>org.antlr</groupId>
@@ -1072,7 +1072,7 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.14.1</version>
+                <version>1.15.0</version>
             </dependency>
             <dependency>
                 <groupId>org.xerial.snappy</groupId>
@@ -1203,7 +1203,7 @@
             <dependency>
                 <groupId>org.roaringbitmap</groupId>
                 <artifactId>RoaringBitmap</artifactId>
-                <version>1.6.30</version>
+                <version>1.6.31</version>
             </dependency>
             <dependency>
                 <groupId>org.yaml</groupId>
@@ -1638,7 +1638,7 @@
                 <!-- Resolves ${revision} in installed/deployed POMs so that consumers can resolve parent POMs. -->
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>flatten-maven-plugin</artifactId>
-                <version>1.10.0</version>
+                <version>1.10.1</version>
                 <configuration>
                     <updatePomFile>true</updatePomFile>
                     <flattenMode>resolveCiFriendliesOnly</flattenMode>
@@ -2205,7 +2205,7 @@
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>exec-maven-plugin</artifactId>
-                    <version>3.7.0</version>
+                    <version>3.8.0</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
@@ -2215,7 +2215,7 @@
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>build-helper-maven-plugin</artifactId>
-                    <version>3.8.0</version>
+                    <version>3.9.0</version>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
