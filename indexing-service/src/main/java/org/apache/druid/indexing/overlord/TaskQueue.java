@@ -618,6 +618,10 @@ public class TaskQueue
         prevEntry -> {
           // Remove the task only if it is complete OR it doesn't have a more recent update
           if (prevEntry != null && (prevEntry.isComplete || prevEntry.lastUpdatedTime.isBefore(deleteTime))) {
+            // the active-task snapshot can predate this submission and omit a still-runnable row
+            if (prevEntry.persistFailed && !persistTaskStatus(prevEntry.getTask(), prevEntry.taskInfo.getStatus())) {
+              return prevEntry;
+            }
             removedTask.set(prevEntry.taskInfo);
             // Remove this taskId from activeTasks by mapping it to null
             return null;
