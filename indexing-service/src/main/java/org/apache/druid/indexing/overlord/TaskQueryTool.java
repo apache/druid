@@ -24,6 +24,7 @@ import com.google.common.base.Supplier;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.TaskStatusPlus;
@@ -194,6 +195,8 @@ public class TaskQueryTool
    *                            interval (start inclusive, end exclusive) are returned, whatever their state. If null,
    *                            active tasks are not filtered by created time, and complete tasks are limited to those
    *                            created within the recently finished threshold of the {@link TaskStorage}.
+   *
+   * @throws org.apache.druid.error.DruidException if the start or end of the interval is not between years 0 and 9999
    */
   public List<TaskStatusPlus> getTaskStatusPlusList(
       TaskStateLookup state,
@@ -211,6 +214,13 @@ public class TaskQueryTool
 
     final Interval theInterval =
         createdTimeInterval == null ? null : Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
+    if (theInterval != null && !Intervals.canCompareEndpointsAsStrings(theInterval)) {
+      // Created times are stored and compared as strings in the metadata store
+      throw InvalidInput.exception(
+          "Invalid createdTimeInterval[%s]. The start and end must be between years 0 and 9999.",
+          createdTimeInterval
+      );
+    }
 
     // Ideally, snapshotting in taskStorage and taskRunner should be done atomically,
     // but there is no way to do it today.

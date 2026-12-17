@@ -32,6 +32,7 @@ import org.apache.druid.audit.AuditEntry;
 import org.apache.druid.audit.AuditManager;
 import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.RunnerTaskState;
 import org.apache.druid.indexer.TaskInfo;
@@ -496,6 +497,24 @@ public class OverlordResourceTest
         List.of("complete", "active_at_start"),
         responseObjects.stream().map(TaskStatusPlus::getId).collect(Collectors.toList())
     );
+  }
+
+  @Test
+  public void testGetTasksWithCreatedTimeIntervalNotComparableAsStringsReturnsBadRequest()
+  {
+    replayAll();
+
+    for (String interval : List.of("2023-01-01_10000-01-01", "10000-01-01_10001-01-01", "-0001-01-01_2023-01-01")) {
+      final Response response = overlordResource.getTasks(null, null, interval, null, null, req);
+      Assertions.assertEquals(400, response.getStatus());
+      Assertions.assertEquals(
+          StringUtils.format(
+              "Invalid createdTimeInterval[%s]. The start and end must be between years 0 and 9999.",
+              interval
+          ),
+          ((ErrorResponse) response.getEntity()).getUnderlyingException().getMessage()
+      );
+    }
   }
 
   @Test
