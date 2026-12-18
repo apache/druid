@@ -41,6 +41,7 @@ import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.join.JoinType;
+import org.apache.druid.sql.calcite.DecoupledTestConfig.QuidemTestCaseReason;
 import org.apache.druid.sql.calcite.NotYetSupported.Modes;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
@@ -1357,12 +1358,15 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
   @Test
   public void testUnionAllTopLevelSameLiteral()
   {
+    // #21210: top-level UNION ALL where both branches project the same literal must plan without pulling it up.
     msqIncompatible();
     final QueryTestBuilder builder = testBuilder()
         .sql(
-            "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'\n"
-            + "UNION ALL\n"
-            + "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'"
+            """
+            SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'
+            UNION ALL
+            SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'
+            """
         )
         .expectedResults(
             ImmutableList.of(
@@ -1371,6 +1375,7 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
             )
         );
 
+    // Decoupled mode wraps top-level UNION ALL in a single UnionQuery instead of running separate native queries.
     if (!builder.isDecoupledMode()) {
       builder.expectedQueries(
           ImmutableList.of(
@@ -1402,12 +1407,15 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
   @Test
   public void testUnionAllTopLevelFilterPinnedColumn()
   {
+    // #21210: top-level UNION ALL where WHERE filters pin a grouped column to the same value in both branches.
     msqIncompatible();
     testBuilder()
         .sql(
-            "SELECT dim2, COUNT(*) AS n FROM foo WHERE dim2 = 'a' AND dim1 = '' GROUP BY dim2\n"
-            + "UNION ALL\n"
-            + "SELECT dim2, COUNT(*) AS n FROM foo WHERE dim2 = 'a' AND dim1 = '1' GROUP BY dim2"
+            """
+            SELECT dim2, COUNT(*) AS n FROM foo WHERE dim2 = 'a' AND dim1 = '' GROUP BY dim2
+            UNION ALL
+            SELECT dim2, COUNT(*) AS n FROM foo WHERE dim2 = 'a' AND dim1 = '1' GROUP BY dim2
+            """
         )
         .expectedResults(
             ImmutableList.of(
@@ -1421,12 +1429,15 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
   @Test
   public void testUnionAllTopLevelSameNullLiteral()
   {
+    // #21210: top-level UNION ALL where both branches project the same typed NULL literal.
     msqIncompatible();
     testBuilder()
         .sql(
-            "SELECT dim1, CAST(NULL AS BIGINT) AS u FROM foo WHERE dim2 = 'a' GROUP BY dim1\n"
-            + "UNION ALL\n"
-            + "SELECT dim1, CAST(NULL AS BIGINT) AS u FROM foo WHERE dim2 = 'abc' GROUP BY dim1"
+            """
+            SELECT dim1, CAST(NULL AS BIGINT) AS u FROM foo WHERE dim2 = 'a' GROUP BY dim1
+            UNION ALL
+            SELECT dim1, CAST(NULL AS BIGINT) AS u FROM foo WHERE dim2 = 'abc' GROUP BY dim1
+            """
         )
         .expectedResults(
             ImmutableList.of(
@@ -1438,23 +1449,113 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
         .run();
   }
 
+  @DecoupledTestConfig(quidemReason = QuidemTestCaseReason.UNION_ALL_QUERY)
   @Test
   public void testUnionAllTopLevelThreeBranchesFirstTwoShareLiteral()
   {
+    // #21210: Calcite builds a UNION ALL b UNION ALL c as Union(Union(a, b), c), so sharing a literal in only the
+    // first two branches triggered the bug and prevented UNION_MERGE from flattening the 3-way union in decoupled mode.
     msqIncompatible();
     testBuilder()
         .sql(
-            "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'\n"
-            + "UNION ALL\n"
-            + "SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'\n"
-            + "UNION ALL\n"
-            + "SELECT 'y' AS k, COUNT(*) AS n FROM foo WHERE dim1 = '1'"
+            """
+            SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'
+            UNION ALL
+            SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'
+            UNION ALL
+            SELECT 'y' AS k, COUNT(*) AS n FROM foo WHERE dim1 = '1'
+            """
+        )
+        .expectedQueries(
+            ImmutableList.of(
+                Druids.newTimeseriesQueryBuilder()
+                      .dataSource(CalciteTests.DATASOURCE1)
+                      .intervals(querySegmentSpec(Filtration.eternity()))
+                      .granularity(Granularities.ALL)
+                      .filters(equality("dim1", "abc", ColumnType.STRING))
+                      .aggregators(aggregators(new CountAggregatorFactory("a0")))
+                      .postAggregators(expressionPostAgg("p0", "'x'", ColumnType.STRING))
+                      .context(QUERY_CONTEXT_DEFAULT)
+                      .build(),
+                Druids.newTimeseriesQueryBuilder()
+                      .dataSource(CalciteTests.DATASOURCE1)
+                      .intervals(querySegmentSpec(Filtration.eternity()))
+                      .granularity(Granularities.ALL)
+                      .filters(equality("dim1", "def", ColumnType.STRING))
+                      .aggregators(aggregators(new CountAggregatorFactory("a0")))
+                      .postAggregators(expressionPostAgg("p0", "'x'", ColumnType.STRING))
+                      .context(QUERY_CONTEXT_DEFAULT)
+                      .build(),
+                Druids.newTimeseriesQueryBuilder()
+                      .dataSource(CalciteTests.DATASOURCE1)
+                      .intervals(querySegmentSpec(Filtration.eternity()))
+                      .granularity(Granularities.ALL)
+                      .filters(equality("dim1", "1", ColumnType.STRING))
+                      .aggregators(aggregators(new CountAggregatorFactory("a0")))
+                      .postAggregators(expressionPostAgg("p0", "'y'", ColumnType.STRING))
+                      .context(QUERY_CONTEXT_DEFAULT)
+                      .build()
+            )
         )
         .expectedResults(
             ImmutableList.of(
                 new Object[]{"x", 1L},
                 new Object[]{"x", 1L},
                 new Object[]{"y", 1L}
+            )
+        )
+        .run();
+  }
+
+  @DecoupledTestConfig(quidemReason = QuidemTestCaseReason.IMPROVED_PLAN)
+  @Test
+  public void testUnionAllTablesSharedConstantGroupBy()
+  {
+    // #21210: table UNION ALL with a shared constant under GROUP BY still plans as a single UnionDataSource query,
+    // with AGGREGATE_ANY_PULL_UP_CONSTANTS dropping the constant from the grouping keys. The coupled planner leaves
+    // the unreferenced constant virtual column on each arm; decoupled mode trims it via DruidTrimFieldsProgram.
+    testBuilder()
+        .sql(
+            """
+            SELECT k, dim1, COUNT(*)
+            FROM (SELECT 'x' AS k, dim1 FROM foo UNION ALL SELECT 'x' AS k, dim1 FROM numfoo)
+            GROUP BY k, dim1
+            """
+        )
+        .expectedQueries(
+            ImmutableList.of(
+                GroupByQuery.builder()
+                            .setDataSource(
+                                new UnionDataSource(
+                                    ImmutableList.of(
+                                        new ProjectDataSource(
+                                            new TableDataSource(CalciteTests.DATASOURCE1),
+                                            VirtualColumns.create(expressionVirtualColumn("v0", "'x'", ColumnType.STRING))
+                                        ),
+                                        new ProjectDataSource(
+                                            new TableDataSource(CalciteTests.DATASOURCE3),
+                                            VirtualColumns.create(expressionVirtualColumn("v0", "'x'", ColumnType.STRING))
+                                        )
+                                    )
+                                )
+                            )
+                            .setInterval(querySegmentSpec(Filtration.eternity()))
+                            .setGranularity(Granularities.ALL)
+                            .setDimensions(new DefaultDimensionSpec("dim1", "d0"))
+                            .setAggregatorSpecs(aggregators(new CountAggregatorFactory("a0")))
+                            .setPostAggregatorSpecs(ImmutableList.of(expressionPostAgg("p0", "'x'", ColumnType.STRING)))
+                            .setContext(QUERY_CONTEXT_DEFAULT)
+                            .build()
+            )
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"x", "", 2L},
+                new Object[]{"x", "1", 2L},
+                new Object[]{"x", "10.1", 2L},
+                new Object[]{"x", "2", 2L},
+                new Object[]{"x", "abc", 2L},
+                new Object[]{"x", "def", 2L}
             )
         )
         .run();
