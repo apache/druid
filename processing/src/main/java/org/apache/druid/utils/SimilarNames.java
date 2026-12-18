@@ -64,12 +64,12 @@ public final class SimilarNames
       final char wordSeparator
   )
   {
-    final List<String> words = sortedWords(name, wordSeparator);
+    final List<String> words = splitAndSort(name, wordSeparator);
     final List<String> result = new ArrayList<>();
     if (words.size() > 1) {
       candidates.stream()
                 .filter(candidate -> !candidate.equalsIgnoreCase(name)
-                                     && words.equals(sortedWords(candidate, wordSeparator)))
+                                     && words.equals(splitAndSort(candidate, wordSeparator)))
                 .sorted()
                 .forEach(result::add);
     }
@@ -105,7 +105,7 @@ public final class SimilarNames
                      .toList();
   }
 
-  private static List<String> sortedWords(final String name, final char wordSeparator)
+  private static List<String> splitAndSort(final String name, final char wordSeparator)
   {
     return Splitter.on(wordSeparator)
                    .omitEmptyStrings()

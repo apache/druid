@@ -98,6 +98,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Druid extended SQL validator. (At present, it doesn't actually
@@ -832,12 +833,12 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
     }
 
     final String name = unresolvedFunction.getName();
-    final Set<String> functionNames = new TreeSet<>();
-    for (SqlOperator operator : getOperatorTable().getOperatorList()) {
-      if (DruidOperatorTable.isFunctionSyntax(operator.getSyntax())) {
-        functionNames.add(operator.getName());
-      }
-    }
+    final Set<String> functionNames =
+        getOperatorTable().getOperatorList()
+                          .stream()
+                          .filter(operator -> DruidOperatorTable.isFunctionSyntax(operator.getSyntax()))
+                          .map(SqlOperator::getName)
+                          .collect(Collectors.toCollection(TreeSet::new));
     final List<String> suggestions = SimilarNames.find(name, functionNames, 3, '_');
     final String message = suggestions.isEmpty()
                            ? StringUtils.format("Unknown function [%s].", name)
