@@ -105,6 +105,9 @@ public class KafkaHandoffWithConcurrentCompactionTest extends StreamIndexTestBas
                       .hasDimension(DruidMetrics.DATASOURCE, dataSource),
         agg -> agg.hasSumAtLeast(NUM_KAFKA_ROWS)
     );
+
+    // Wait for the Broker to discover the realtime segment served by the task
+    cluster.callApi().waitForSegmentsToBeQueryable(dataSource, NUM_BATCH_ROWS + 1, 30_000L);
     verifyTotalRowCount(NUM_BATCH_ROWS + NUM_KAFKA_ROWS);
 
     // Suspend the supervisor so that the task publishes its segment and then
