@@ -43,12 +43,12 @@ import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
-import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
 import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.sql.calcite.BaseCalciteQueryTest;
 import org.apache.druid.sql.calcite.SqlTestFrameworkConfig;
 import org.apache.druid.sql.calcite.TempDirProducer;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.DruidModuleCollection;
 import org.apache.druid.sql.calcite.util.SqlTestFramework.StandardComponentSupplier;
@@ -298,7 +298,7 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
     counter.add(2);
     counter.add(3);
     final String base64 = StringUtils.encodeBase64String(counter.toByteBuffer().array());
-    final String base64Value = "'" + StringUtils.replace(base64, "=", "\\u003D") + "'";
+    final String base64Value = DruidExpression.stringLiteral(base64);
 
     // The argument is a bitmap expression, not a direct column, so it is materialized as
     // virtual column v0 for the merge aggregator. Every row contributes the same bitmap
@@ -313,14 +313,13 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
                   .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
                   .granularity(Granularities.ALL)
                   .virtualColumns(
-                      new ExpressionVirtualColumn(
+                      expressionVirtualColumn(
                           "v0",
                           StringUtils.format(
                               "complex_decode_base64('Bitmap32ExactCountMerge',%s)",
                               base64Value
                           ),
-                          ColumnType.ofComplex("Bitmap32ExactCountMerge"),
-                          queryFramework().macroTable()
+                          Bitmap32ExactCountMergeAggregatorFactory.TYPE
                       )
                   )
                   .aggregators(
