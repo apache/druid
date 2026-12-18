@@ -208,10 +208,12 @@ public class ScanQueryFrameProcessor extends BaseLeafFrameProcessor
   {
     if (limitTracker.isSatisfied()) {
       flushFrameWriter();
+      finishSegmentInputEarly();
       return ReturnOrAwait.returnObject(Unit.instance());
     }
 
     if ((cursorPushDownLimit >= 0 && cursorRowsRead >= cursorPushDownLimit)) {
+      finishSegmentInputEarly();
       return ReturnOrAwait.returnObject(Unit.instance());
     }
 

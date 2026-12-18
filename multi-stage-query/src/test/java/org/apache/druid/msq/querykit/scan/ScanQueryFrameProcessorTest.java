@@ -164,6 +164,66 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
   }
 
   @Test
+  public void test_runWithSegments_pushDownLimitReached_countsSegmentAsDone() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns("__time", "market")
+              .limit(5)
+              .build();
+
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
+    final List<List<Object>> rows =
+        runScanOverSegment(queryableIndex, query, ScanLimitTracker.NONE, Integer.MAX_VALUE, fileCounter);
+
+    Assertions.assertEquals(5, rows.size());
+
+    // The segment is finished, adding its rows, even though the limit stopped the scan partway through.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertArrayEquals(new long[]{queryableIndex.getNumRows()}, counters.snapshot().getRows());
+    Assertions.assertNull(counters.snapshot().getActiveFiles());
+  }
+
+  @Test
+  public void test_runWithSegments_sharedLimitSatisfiedBeforeStart_countsSegmentAsSkipped() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns("__time", "market")
+              .limit(13)
+              .build();
+
+    // Other processors have already written every row the query needs.
+    final ScanLimitTracker limitTracker = ScanLimitTracker.create(query);
+    flushRowsFromOtherProcessor(limitTracker, 13);
+
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
+    // runScanOverSegment also checks that the segment reference was released.
+    Assertions.assertEquals(
+        List.of(),
+        runScanOverSegment(queryableIndex, query, limitTracker, Integer.MAX_VALUE, fileCounter)
+    );
+
+    // The segment is skipped, adding no rows.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertNull(counters.snapshot().getRows());
+  }
+
+  @Test
   public void test_runWithSegments_prunableSegment_releasedWithoutReading() throws Exception
   {
     final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();

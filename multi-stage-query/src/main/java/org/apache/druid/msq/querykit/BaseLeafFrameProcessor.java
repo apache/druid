@@ -123,6 +123,28 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
     FrameProcessors.closeAll(inputChannels(), Collections.emptyList(), outputChannelHolder, frameWriterFactoryHolder);
   }
 
+  /**
+   * Marks this processor's segment as done. Subclasses call this when their {@link #runIncrementally} returns
+   * without calling ours. If the segment was being read, it counts as finished; if not, it is released and counts
+   * as skipped.
+   */
+  protected void finishSegmentInputEarly() throws IOException
+  {
+    if (baseInput.hasSegment()) {
+      final SegmentReferenceHolder segmentHolder = baseInput.getSegment();
+      segmentHolder.fileCounter().finishIfActive();
+
+      // Null if processing already claimed the reference, in which case the processor's closer releases it.
+      final SegmentReference segmentReference = segmentHolder.getSegmentReferenceOnce();
+      if (segmentReference != null) {
+        segmentReference.close();
+      }
+
+      // Does nothing if the segment was finished above.
+      segmentHolder.fileCounter().skip();
+    }
+  }
+
   protected FrameWriterFactory getFrameWriterFactory()
   {
     return frameWriterFactoryHolder.get();
