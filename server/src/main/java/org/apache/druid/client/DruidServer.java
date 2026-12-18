@@ -396,15 +396,6 @@ public class DruidServer implements Comparable<DruidServer>
 
   public DruidServer copyWithoutSegments()
   {
-    return new DruidServer(
-        getName(),
-        getHostAndPort(),
-        getHostAndTlsPort(),
-        getMaxSize(),
-        getStorageSize(),
-        getType(),
-        getTier(),
-        getPriority()
-    );
+    return new DruidServer(metadata);
   }
 }

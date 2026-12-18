@@ -24,6 +24,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.data.input.impl.HttpInputSource;
 import org.apache.druid.data.input.impl.HttpInputSourceConfig;
+import org.apache.druid.discovery.DiscoveryDruidNode;
+import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
 import org.apache.druid.indexing.common.task.TaskBuilder;
 import org.apache.druid.jackson.DefaultObjectMapper;
@@ -64,6 +66,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -99,6 +102,7 @@ public class UpgradedSegmentCacheSharingTest extends EmbeddedClusterTestBase
 
   protected final EmbeddedHistorical historical = new EmbeddedHistorical();
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
+  private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
 
   private final CountDownLatch replaceInputRequested = new CountDownLatch(1);
   private final CountDownLatch replaceInputReleased = new CountDownLatch(1);
@@ -128,7 +132,7 @@ public class UpgradedSegmentCacheSharingTest extends EmbeddedClusterTestBase
                                .useLatchableEmitter()
                                .addCommonProperty("druid.monitoring.emissionPeriod", "PT1s")
                                .addServer(overlord)
-                               .addServer(new EmbeddedCoordinator())
+                               .addServer(coordinator)
                                // room for the REPLACE task and the APPEND task to run at the same time
                                .addServer(new EmbeddedIndexer().addProperty("druid.worker.capacity", "2"))
                                .addServer(new EmbeddedBroker())
@@ -177,6 +181,17 @@ public class UpgradedSegmentCacheSharingTest extends EmbeddedClusterTestBase
     if (replaceInputServer != null) {
       replaceInputServer.stop(0);
     }
+  }
+
+  @Test
+  public void test_historical_announcesThatSegmentsWithSameLoadSpecShareCacheEntry()
+  {
+    final Collection<DiscoveryDruidNode> historicals =
+        coordinator.bindings().nodeDiscovery().getForNodeRole(NodeRole.HISTORICAL).getAllNodes();
+    Assertions.assertEquals(1, historicals.size());
+    Assertions.assertTrue(
+        historicals.iterator().next().toDruidServer().getMetadata().isDeepStoragePathCacheEntries()
+    );
   }
 
   @Test
