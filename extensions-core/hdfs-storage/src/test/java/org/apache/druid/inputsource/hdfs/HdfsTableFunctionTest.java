@@ -127,6 +127,18 @@ public class HdfsTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   @Test
+  public void testMissingFormat()
+  {
+    verifyError("paths => ARRAY['" + PATH + "']", "Must provide a value for the [format] parameter");
+  }
+
+  @Test
+  public void testUnknownFormat()
+  {
+    verifyError("paths => ARRAY['" + PATH + "'], format => 'avro'", "Format type [avro] for property [format] is not valid");
+  }
+
+  @Test
   public void testOptionOfAnotherFormatIsRejected()
   {
     verifyError(

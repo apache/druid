@@ -37,17 +37,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Definitions of the file formats which the {@code HDFS} table function supports in addition to the built-in text
- * formats.
+ * Definitions of the file formats which the {@code HDFS} table function supports.
  *
- * <p>The formats live in other extensions, so they are created by their JSON type name instead of by class. This keeps
- * this extension free of a dependency on them; the one which is used must be loaded.
+ * <p>Parquet and ORC live in other extensions, so they are created by their JSON type name instead of by class. This
+ * keeps this extension free of a dependency on them; the one which is used must be loaded.
  */
 public class HdfsInputFormats
 {
   public static final String BINARY_AS_STRING_PARAMETER = "binaryAsString";
 
   static final List<InputFormatDefn> DEFNS = List.of(
+      new InputFormats.CsvFormatDefn(),
+      new InputFormats.DelimitedFormatDefn(),
+      new InputFormats.JsonFormatDefn(),
       new ExtensionFormatDefn("parquet", "druid-parquet-extensions", List.of(BINARY_AS_STRING_PARAMETER)),
       new ExtensionFormatDefn("orc", "druid-orc-extensions", List.of(BINARY_AS_STRING_PARAMETER))
   );

@@ -45,7 +45,8 @@ public class HdfsOperatorConversion extends DruidUserDefinedTableMacroConversion
   }
 
   /**
-   * The injectable registry knows only the built-in sources and formats, and extensions cannot add to it.
+   * The injectable registry knows only the built-in sources and formats, and extensions cannot add to it. This one
+   * holds only the HDFS input source and the formats of {@link HdfsInputFormats}.
    */
   static TableDefnRegistry createRegistry(ObjectMapper jsonMapper)
   {
