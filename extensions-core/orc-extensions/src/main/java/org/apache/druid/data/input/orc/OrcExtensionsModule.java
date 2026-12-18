@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.google.inject.Binder;
 import com.google.inject.Inject;
 import org.apache.druid.data.input.orc.guice.Orc;
+import org.apache.druid.guice.TableDefnBindings;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.hadoop.conf.Configuration;
 
@@ -73,5 +74,6 @@ public class OrcExtensionsModule implements DruidModule
     }
 
     binder.bind(Configuration.class).annotatedWith(Orc.class).toInstance(conf);
+    TableDefnBindings.addInputFormatDefn(binder, OrcFormatDefn.class);
   }
 }

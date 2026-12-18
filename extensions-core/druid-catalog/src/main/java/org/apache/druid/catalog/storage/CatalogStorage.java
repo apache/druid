@@ -32,7 +32,6 @@ import org.apache.druid.catalog.storage.sql.CatalogManager;
 import org.apache.druid.catalog.sync.CatalogSource;
 import org.apache.druid.catalog.sync.CatalogUpdateListener;
 import org.apache.druid.catalog.sync.CatalogUpdateProvider;
-import org.apache.druid.guice.annotations.Json;
 
 import javax.annotation.Nullable;
 import javax.inject.Inject;
@@ -59,11 +58,11 @@ public class CatalogStorage implements CatalogUpdateProvider, CatalogSource
   @Inject
   public CatalogStorage(
       final CatalogManager catalogMgr,
-      @Json final ObjectMapper jsonMapper
+      final TableDefnRegistry tableRegistry
   )
   {
     this.schemaRegistry = new SchemaRegistryImpl();
-    this.tableRegistry = new TableDefnRegistry(jsonMapper);
+    this.tableRegistry = tableRegistry;
     this.catalogMgr = catalogMgr;
   }
 
