@@ -48,8 +48,10 @@ import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.guava.Yielders;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.msq.counters.ChannelCounters;
 import org.apache.druid.msq.exec.DataServerQueryHandler;
 import org.apache.druid.msq.exec.DataServerQueryResult;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.msq.querykit.FrameProcessorTestBase;
 import org.apache.druid.msq.querykit.ReadableInput;
 import org.apache.druid.msq.querykit.SegmentReferenceHolder;
@@ -125,10 +127,18 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
               .columns(cursorFactory.getRowSignature().getColumnNames())
               .build();
 
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
     FrameTestUtil.assertRowsEqual(
         FrameTestUtil.readRowsFromCursorFactory(cursorFactory, cursorFactory.getRowSignature(), false),
-        Sequences.simple(runScanOverSegment(queryableIndex, query))
+        Sequences.simple(runScanOverSegment(queryableIndex, query, ScanLimitTracker.NONE, 1, fileCounter))
     );
+
+    // The segment is finished, adding its rows.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertArrayEquals(new long[]{queryableIndex.getNumRows()}, counters.snapshot().getRows());
   }
 
   @Test
@@ -182,8 +192,16 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
       }
     };
 
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
     // runScanOverSegment also checks that the segment reference was released.
-    Assertions.assertEquals(List.of(), runScanOverSegment(queryableIndex, query, pruneAll, 1));
+    Assertions.assertEquals(List.of(), runScanOverSegment(queryableIndex, query, pruneAll, 1, fileCounter));
+
+    // The segment is skipped, adding no rows.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertNull(counters.snapshot().getRows());
   }
 
   @ParameterizedTest
@@ -669,7 +687,8 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
                     SegmentId.dummy("test").toDescriptor(),
                     segmentReferenceProvider.acquireReference()
                 ),
-                null
+                null,
+                new InputFileCounter(null)
             )
         ),
         SegmentMapFunction.IDENTITY,
@@ -803,6 +822,17 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
       final int maxRowsPerFrame
   ) throws Exception
   {
+    return runScanOverSegment(queryableIndex, query, limitTracker, maxRowsPerFrame, new InputFileCounter(null));
+  }
+
+  private List<List<Object>> runScanOverSegment(
+      final QueryableIndex queryableIndex,
+      final ScanQuery query,
+      final ScanLimitTracker limitTracker,
+      final int maxRowsPerFrame,
+      final InputFileCounter fileCounter
+  ) throws Exception
+  {
     final CursorFactory cursorFactory = new QueryableIndexCursorFactory(queryableIndex);
     final RowSignature signature = cursorFactory.getRowSignature();
 
@@ -831,7 +861,8 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
                     SegmentId.dummy("test").toDescriptor(),
                     segmentReferenceProvider.acquireReference()
                 ),
-                null
+                null,
+                fileCounter
             )
         ),
         SegmentMapFunction.IDENTITY,

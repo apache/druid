@@ -393,10 +393,10 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
     final Optional<Segment> cachedSegment = loadableSegment.acquireIfCached(AcquireMode.PARTIAL);
     Assertions.assertTrue(cachedSegment.isPresent());
 
-    // The file is counted only once the segment is handed out, and only once.
-    Assertions.assertNull(counters.snapshot(), "nothing is counted until the segment is handed out");
-    loadableSegment.countHandedOut();
-    loadableSegment.countHandedOut();
+    // The file is counted only once it is processed.
+    Assertions.assertNull(counters.snapshot(), "nothing is counted until the segment is processed");
+    loadableSegment.fileCounter().start();
+    loadableSegment.fileCounter().finishIfActive();
     Assertions.assertEquals(1, lastValue(counters.snapshot().getFiles()));
     Assertions.assertEquals(1209, lastValue(counters.snapshot().getRows()));
     Assertions.assertEquals(segment.getSize(), lastValue(counters.snapshot().getBytes()));
@@ -665,7 +665,7 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
 
   /**
    * A successful {@link AcquireSegmentAction#release()} counts the load. The file, with the segment's row count, is
-   * counted only by {@link RegularLoadableSegment#countHandedOut()}, at most once.
+   * counted only through {@link RegularLoadableSegment#fileCounter()}.
    */
   @Test
   public void test_countDelivered_accounting() throws Exception
@@ -685,11 +685,12 @@ class RegularLoadableSegmentTest extends InitializedNullHandlingTest
     action.await();
     final AcquireSegmentResult result = action.release();
     Assertions.assertEquals(1, lastValue(counters.snapshot().getLoadFiles()), "the load is counted at release");
-    Assertions.assertEquals(0, lastValue(counters.snapshot().getFiles()), "the file is not counted until handed out");
+    Assertions.assertEquals(0, lastValue(counters.snapshot().getFiles()), "the file is not counted until processed");
+    Assertions.assertEquals(0, lastValue(counters.snapshot().getRows()), "rows are not counted until processed");
 
-    loadableSegment.countHandedOut();
-    loadableSegment.countHandedOut();
-    Assertions.assertEquals(1, lastValue(counters.snapshot().getFiles()), "exactly one file per delivery");
+    loadableSegment.fileCounter().start();
+    loadableSegment.fileCounter().finishIfActive();
+    Assertions.assertEquals(1, lastValue(counters.snapshot().getFiles()));
     Assertions.assertEquals(1209, lastValue(counters.snapshot().getRows()));
 
     try (Segment acquiredSegment = result.getSegment().orElseThrow()) {

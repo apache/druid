@@ -20,10 +20,8 @@
 package org.apache.druid.msq.querykit;
 
 import com.google.common.collect.Sets;
-import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.SettableFuture;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -120,11 +118,10 @@ public class ReadableInputQueue implements Closeable
   private final Queue<NumberedItem<DataServerQueryHandler>> queryableServers = new ArrayDeque<>();
 
   /**
-   * Segments currently being loaded: the acquire handle mapped to the future its delivery (or failure) completes.
+   * Segments currently being loaded.
    */
   @GuardedBy("this")
-  private final LinkedHashMap<AcquireSegmentAction, SettableFuture<NumberedReadableInput>> loadingSegments =
-      new LinkedHashMap<>();
+  private final LinkedHashMap<AcquireSegmentAction, LoadingSegment> loadingSegments = new LinkedHashMap<>();
 
   /**
    * Segments that have been loaded. These are tracked here so we can close them if needed.
@@ -322,9 +319,19 @@ public class ReadableInputQueue implements Closeable
     if (canSkipRemaining()) {
       final List<ListenableFuture<NumberedReadableInput>> skippedFutures;
       synchronized (this) {
-        skippedFutures = new ArrayList<>(pendingNextInputs.keySet());
+        skippedFutures = new ArrayList<>(pendingNextInputs.size());
+        for (Map.Entry<ListenableFuture<NumberedReadableInput>, PendingInput> pendingEntry : pendingNextInputs.entrySet()) {
+          skippedFutures.add(pendingEntry.getKey());
+          pendingEntry.getValue().segment().fileCounter().skip();
+        }
         pendingNextInputs.clear();
         pendingLoadaheadCount = 0;
+
+        // Drop the segments not yet acquired too, counting them as skipped.
+        QueuedSegment queuedSegment;
+        while ((queuedSegment = loadableSegments.poll()) != null) {
+          queuedSegment.segment().fileCounter().skip();
+        }
       }
       releaseSkippedInputs(skippedFutures);
       return null;
@@ -422,7 +429,6 @@ public class ReadableInputQueue implements Closeable
 
     final List<ListenableFuture<NumberedReadableInput>> skippedFutures = new ArrayList<>();
     ListenableFuture<NumberedReadableInput> unskippedFuture = null;
-    LoadableSegment unskippedSegment = null;
 
     synchronized (this) {
       acquireCachedInNextGroup();
@@ -433,11 +439,11 @@ public class ReadableInputQueue implements Closeable
         // before handing it out.
         if (canSkipSegment(selectedInput.segment())) {
           skippedFutures.add(selectedFuture);
+          selectedInput.segment().fileCounter().skip();
           // Skipping may have moved the next input to a new interval group.
           acquireCachedInNextGroup();
         } else {
           unskippedFuture = selectedFuture;
-          unskippedSegment = selectedInput.segment();
         }
       }
     }
@@ -445,10 +451,8 @@ public class ReadableInputQueue implements Closeable
     releaseSkippedInputs(skippedFutures);
 
     final ListenableFuture<NumberedReadableInput> future;
-    final LoadableSegment segment;
     if (unskippedFuture != null) {
       future = unskippedFuture;
-      segment = unskippedSegment;
     } else {
       // Nothing unpruned is pending (loadahead is 0, load-ahead is backing off, or every pending input was skipped), so
       // acquire on demand. The caller has nothing else to work on, which makes this segment part of what the stage
@@ -463,13 +467,9 @@ public class ReadableInputQueue implements Closeable
       }
       registerReadyCallback(acquisition);
       future = acquisition.future();
-      segment = acquisition.segment();
     }
 
-    // Top up load-ahead before registering the count: if that throws, the future is never handed out, so it must not
-    // be counted as read.
     afterHandOut();
-    registerCountOnSuccess(future, segment);
     return future;
   }
 
@@ -513,35 +513,6 @@ public class ReadableInputQueue implements Closeable
       }
       registerReadyCallback(acquisition);
     }
-  }
-
-  /**
-   * Registers a callback that counts {@code segment} as read once {@code future} succeeds, which is when the input is
-   * handed off for processing.
-   */
-  private static void registerCountOnSuccess(
-      final ListenableFuture<NumberedReadableInput> future,
-      final LoadableSegment segment
-  )
-  {
-    Futures.addCallback(
-        future,
-        new FutureCallback<>()
-        {
-          @Override
-          public void onSuccess(final NumberedReadableInput result)
-          {
-            segment.countHandedOut();
-          }
-
-          @Override
-          public void onFailure(final Throwable t)
-          {
-            // Failed inputs are never processed, so there is nothing to count.
-          }
-        },
-        MoreExecutors.directExecutor()
-    );
   }
 
   /**
@@ -621,6 +592,7 @@ public class ReadableInputQueue implements Closeable
              && intervalOrder.compare(nextInterval, nextSegment.segment().descriptor().getInterval()) == 0) {
         loadableSegments.poll();
         if (canSkipSegment(nextSegment.segment())) {
+          nextSegment.segment().fileCounter().skip();
           continue;
         }
         final ListenableFuture<NumberedReadableInput> cachedFuture;
@@ -650,16 +622,16 @@ public class ReadableInputQueue implements Closeable
 
   /**
    * Removes and returns the next segment from {@link #loadableSegments} that {@link #inputPruner} does not rule out,
-   * or null if none remain.
+   * or null if none remain. Segments ruled out along the way are dropped, and counted as skipped.
    */
   @GuardedBy("this")
   @Nullable
   private QueuedSegment pollUnprunedSegment()
   {
     QueuedSegment nextSegment;
-    do {
-      nextSegment = loadableSegments.poll();
-    } while (nextSegment != null && canSkipSegment(nextSegment.segment()));
+    while ((nextSegment = loadableSegments.poll()) != null && canSkipSegment(nextSegment.segment())) {
+      nextSegment.segment().fileCounter().skip();
+    }
     return nextSegment;
   }
 
@@ -729,7 +701,12 @@ public class ReadableInputQueue implements Closeable
   {
     final SettableFuture<NumberedReadableInput> future = SettableFuture.create();
     final AcquireSegmentAction acquireSegmentAction = nextSegment.segment().acquire(acquireMode);
-    loadingSegments.put(acquireSegmentAction, future);
+    loadingSegments.put(acquireSegmentAction, new LoadingSegment(future, nextSegment.segment()));
+    if (!acquireSegmentAction.isReady()) {
+      // Count the file as active while it is fetched. An action that is ready already had nothing to fetch, so like a
+      // cache hit, it stays pending until it is processed.
+      nextSegment.segment().fileCounter().start();
+    }
     return new Acquisition(nextSegment, future, acquireSegmentAction, loadahead);
   }
 
@@ -748,7 +725,8 @@ public class ReadableInputQueue implements Closeable
   {
     final SegmentReferenceHolder holder = new SegmentReferenceHolder(
         new SegmentReference(loadableSegment.descriptor(), segment),
-        loadableSegment.description()
+        loadableSegment.description(),
+        loadableSegment.fileCounter()
     );
     loadedSegments.add(holder);
     return new NumberedReadableInput(inputNumber, ReadableInput.segment(holder));
@@ -824,7 +802,8 @@ public class ReadableInputQueue implements Closeable
     final SettableFuture<NumberedReadableInput> future;
 
     synchronized (this) {
-      future = loadingSegments.remove(acquireSegmentAction);
+      final LoadingSegment loadingSegment = loadingSegments.remove(acquireSegmentAction);
+      future = loadingSegment == null ? null : loadingSegment.future();
       if (future == null) {
         // close() already processed this handle, closing it (and any delivered result) and failed the future; nothing
         // left to do.
@@ -882,6 +861,8 @@ public class ReadableInputQueue implements Closeable
             return;
           }
         }
+        // The failure stands, so the segment will never be processed.
+        loadableSegment.fileCounter().abandonIfActive();
       }
     }
 
@@ -936,6 +917,7 @@ public class ReadableInputQueue implements Closeable
 
     // The failed action handed out no segment, so the segment can be made acquirable again.
     acquisition.segment().abandonFailedAcquisition();
+    acquisition.segment().fileCounter().defer();
 
     // Remove the future last, so that it is still pending if anything before this throws.
     deferLoadahead(acquisition.queued(), failure);
@@ -1103,12 +1085,11 @@ public class ReadableInputQueue implements Closeable
     final Map<AcquireSegmentAction, SettableFuture<NumberedReadableInput>> loadsToCancel = new LinkedHashMap<>();
 
     synchronized (this) {
-      final Iterator<Map.Entry<AcquireSegmentAction, SettableFuture<NumberedReadableInput>>> iterator =
-          loadingSegments.entrySet().iterator();
+      final Iterator<Map.Entry<AcquireSegmentAction, LoadingSegment>> iterator = loadingSegments.entrySet().iterator();
       while (iterator.hasNext()) {
-        final Map.Entry<AcquireSegmentAction, SettableFuture<NumberedReadableInput>> entry = iterator.next();
-        if (pendingSkips.remove(entry.getValue())) {
-          loadsToCancel.put(entry.getKey(), entry.getValue());
+        final Map.Entry<AcquireSegmentAction, LoadingSegment> entry = iterator.next();
+        if (pendingSkips.remove(entry.getValue().future())) {
+          loadsToCancel.put(entry.getKey(), entry.getValue().future());
           iterator.remove();
         }
       }
@@ -1174,6 +1155,7 @@ public class ReadableInputQueue implements Closeable
   {
     final SegmentReference ref = holder.getSegmentReferenceOnce();
     if (ref != null) {
+      holder.fileCounter().abandonIfActive();
       CloseableUtils.closeAndSuppressExceptions(
           ref,
           e -> log.warn(e, "Failed to close loadedSegment[%s]", ref.getSegmentDescriptor())
@@ -1213,8 +1195,13 @@ public class ReadableInputQueue implements Closeable
       queryableServers.clear();
       loadableSegments.clear();
 
-      handlesToClose = new ArrayList<>(loadingSegments.keySet());
-      futuresToFail = new ArrayList<>(loadingSegments.values());
+      handlesToClose = new ArrayList<>(loadingSegments.size());
+      futuresToFail = new ArrayList<>(loadingSegments.size());
+      for (Map.Entry<AcquireSegmentAction, LoadingSegment> entry : loadingSegments.entrySet()) {
+        handlesToClose.add(entry.getKey());
+        futuresToFail.add(entry.getValue().future());
+        entry.getValue().segment().fileCounter().abandonIfActive();
+      }
       loadingSegments.clear();
 
       // Also fail deliveries that are mid-completion (removed from loadingSegments but not yet completed)
@@ -1298,6 +1285,16 @@ public class ReadableInputQueue implements Closeable
     {
       return queued.segment();
     }
+  }
+
+  /**
+   * A segment in {@link #loadingSegments}.
+   *
+   * @param future  future that the load's delivery (or failure) completes
+   * @param segment the segment being loaded
+   */
+  private record LoadingSegment(SettableFuture<NumberedReadableInput> future, LoadableSegment segment)
+  {
   }
 
   /**

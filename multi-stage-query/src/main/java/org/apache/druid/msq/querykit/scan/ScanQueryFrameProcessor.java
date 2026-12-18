@@ -333,6 +333,7 @@ public class ScanQueryFrameProcessor extends BaseLeafFrameProcessor
           if (segmentReference != null) {
             segmentReference.close();
           }
+          segmentHolder.fileCounter().skip();
           return ReturnOrAwait.returnObject(Unit.instance());
         }
 
