@@ -74,6 +74,30 @@ public class HdfsInputSourceDefnTest
     }
   }
 
+  /**
+   * The function declares the arguments of the Parquet and ORC formats even without the extensions that define them, so
+   * that using one gets a meaningful error instead of an unknown argument.
+   */
+  @Test
+  public void testExtensionFormatParametersWithoutExtensions()
+  {
+    final TableFunction fn = registry.inputSourceDefnFor(HdfsInputSourceDefn.TYPE_KEY).adHocTableFn();
+
+    for (String parameter : List.of("binaryAsString", "pruneColumns", "directRead")) {
+      Assertions.assertEquals(1, fn.parameters().stream().filter(param -> parameter.equals(param.name())).count());
+      assertInvalidInput(
+          fn,
+          Map.of("paths", List.of("hdfs://localhost:8020/data"), "format", "parquet", parameter, true),
+          "Format [parquet] requires the [druid-parquet-extensions] extension to be loaded"
+      );
+      assertInvalidInput(
+          fn,
+          Map.of("paths", List.of("hdfs://localhost:8020/data"), "format", "csv", parameter, true),
+          "Format [csv] does not support parameters [" + parameter + "]"
+      );
+    }
+  }
+
   @Test
   public void testCatalogTableIsRejected()
   {
@@ -89,6 +113,16 @@ public class HdfsInputSourceDefnTest
     final DruidException e = Assertions.assertThrows(DruidException.class, table::validate);
     Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
     Assertions.assertEquals("Catalog tables do not support the [hdfs] input source", e.getMessage());
+  }
+
+  private void assertInvalidInput(TableFunction fn, Map<String, Object> args, String message)
+  {
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> fn.apply("hdfs", args, List.of(new ColumnSpec("x", "VARCHAR", null)), mapper)
+    );
+    Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
+    Assertions.assertEquals(message, e.getMessage());
   }
 
   private static ObjectMapper makeMapper()

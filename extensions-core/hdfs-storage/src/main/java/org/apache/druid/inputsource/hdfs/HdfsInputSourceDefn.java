@@ -61,6 +61,16 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   private static final String PATHS_FIELD = "paths";
 
   /**
+   * Arguments of the Parquet and ORC formats. The function always declares them, so that a call which uses one without
+   * those extensions reaches {@link #convertArgsToFormat} and gets an error which says why.
+   */
+  private static final List<ParameterDefn> EXTENSION_FORMAT_PARAMETERS = List.of(
+      new Parameter("binaryAsString", ParameterType.BOOLEAN, true),
+      new Parameter("pruneColumns", ParameterType.BOOLEAN, true),
+      new Parameter("directRead", ParameterType.BOOLEAN, true)
+  );
+
+  /**
    * Formats which the {@code HDFS} function documents but other extensions define, so a missing one gets a hint.
    */
   private static final Map<String, String> FORMAT_EXTENSIONS = Map.of(
@@ -138,6 +148,17 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   }
 
   @Override
+  protected List<ParameterDefn> addFormatParameters(List<ParameterDefn> properties)
+  {
+    final List<ParameterDefn> parameters = super.addFormatParameters(properties);
+    final Set<String> declared = parameters.stream().map(ParameterDefn::name).collect(Collectors.toSet());
+    final List<ParameterDefn> missing = EXTENSION_FORMAT_PARAMETERS.stream()
+                                                                   .filter(param -> !declared.contains(param.name()))
+                                                                   .toList();
+    return CatalogUtils.concatLists(parameters, missing);
+  }
+
+  @Override
   protected void convertArgsToSourceMap(Map<String, Object> jsonMap, Map<String, Object> args)
   {
     final List<String> paths = CatalogUtils.getStringArray(args, PATHS_PARAMETER);
@@ -180,6 +201,10 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
                                                      .map(ParameterDefn::name)
                                                      .filter(args::containsKey)
                                                      .collect(Collectors.toCollection(TreeSet::new));
+    EXTENSION_FORMAT_PARAMETERS.stream()
+                               .map(ParameterDefn::name)
+                               .filter(args::containsKey)
+                               .forEach(unsupported::add);
     format.parameters().forEach(param -> unsupported.remove(param.name()));
     if (!unsupported.isEmpty()) {
       throw new IAE("Format [%s] does not support parameters %s", format.typeValue(), unsupported);
