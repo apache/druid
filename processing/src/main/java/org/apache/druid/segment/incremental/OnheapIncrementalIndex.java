@@ -292,15 +292,22 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     // derived clustering columns into key.dims before projections run so a projection grouping on one reads the derived
     // value rather than null (see OnHeapClusteredBaseTable#materializeDerivedClusteringDims). The computed values are
     // reused by the clustered addToFacts below so the clustering derivation happens exactly once.
-    final Object[] clusteringValues = clusteredBaseTable == null
-        ? null
-        : clusteredBaseTable.prepareClusteringValues(
-            key,
-            this::getDimension,
-            !projections.isEmpty(),
-            parseExceptionMessages,
-            totalSizeInBytes
-        );
+    final Object[] clusteringValues;
+    try {
+      clusteringValues = clusteredBaseTable == null
+          ? null
+          : clusteredBaseTable.prepareClusteringValues(
+              key,
+              this::getDimension,
+              !projections.isEmpty(),
+              parseExceptionMessages,
+              totalSizeInBytes
+          );
+    }
+    catch (ParseException e) {
+      // The row fits no cluster group. Nothing has been added yet, so it can be dropped whole.
+      return new AddToFactsResult(getNumEntries().get(), totalSizeInBytes.get(), parseExceptionMessages, e);
+    }
 
     // Projections read filter, aggregator, and virtual-column inputs from the row, so in clustered mode they get a view
     // that also resolves derived clustering columns.

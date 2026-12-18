@@ -275,6 +275,9 @@ public class ControllerImpl implements Controller
   // For live reports. Written by the main controller thread, read by HTTP threads.
   private final AtomicReference<QueryDefinition> queryDefRef = new AtomicReference<>();
 
+  // Final report. Written by the main controller thread before notifying the query listener, read by HTTP threads.
+  private final AtomicReference<TaskReport.ReportMap> finalReport = new AtomicReference<>();
+
   // Last reported CounterSnapshots per stage per worker
   // For live reports. Written by the main controller thread, read by HTTP threads.
   private final CounterSnapshotsTree taskCountersForLiveReports = new CounterSnapshotsTree();
@@ -373,10 +376,19 @@ public class ControllerImpl implements Controller
     }
     catch (Throwable e) {
       log.error(e, "Controller internal execution encountered exception.");
-      queryListener.onQueryComplete(makeStatusReportForException(e));
+      completeQuery(queryListener, makeStatusReportForException(e));
       throw e;
     }
     // Call onQueryComplete after Closer is fully closed, ensuring no controller-related processing is ongoing.
+    completeQuery(queryListener, reportPayload);
+  }
+
+  /**
+   * Publishes the final report for {@link #getReports()}, then calls {@link QueryListener#onQueryComplete}.
+   */
+  private void completeQuery(final QueryListener queryListener, final MSQTaskReportPayload reportPayload)
+  {
+    finalReport.set(TaskReport.buildTaskReports(new MSQTaskReport(queryId(), reportPayload)));
     queryListener.onQueryComplete(reportPayload);
   }
 
@@ -1078,8 +1090,13 @@ public class ControllerImpl implements Controller
 
   @Override
   @Nullable
-  public TaskReport.ReportMap liveReports()
+  public TaskReport.ReportMap getReports()
   {
+    final TaskReport.ReportMap completeReport = finalReport.get();
+    if (completeReport != null) {
+      return completeReport;
+    }
+
     final QueryDefinition queryDef = queryDefRef.get();
 
     if (queryDef == null) {

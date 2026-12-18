@@ -490,6 +490,8 @@ The `objects` property is:
 To use the HDFS input source, load the extension [`druid-hdfs-storage`](../development/extensions-core/hdfs.md) in your `common.runtime.properties` file.
 :::
 
+In SQL-based ingestion, you can also read from HDFS with the [`HDFS` table function](../multi-stage-query/reference.md#hdfs-function).
+
 The HDFS input source is to support reading files directly
 from HDFS storage. File paths can be specified as an HDFS URI string or a list
 of HDFS URI strings. The HDFS input source is splittable and can be used by the [parallel task](./native-batch.md),
