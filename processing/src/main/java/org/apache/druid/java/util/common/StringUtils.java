@@ -20,9 +20,9 @@
 package org.apache.druid.java.util.common;
 
 import com.google.common.base.Strings;
-import io.netty.util.SuppressForbidden;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.text.StringEscapeUtils;
+import org.apache.druid.annotations.SuppressForbidden;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
