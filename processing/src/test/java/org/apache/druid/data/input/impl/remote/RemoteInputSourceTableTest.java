@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -66,6 +67,7 @@ public class RemoteInputSourceTableTest
   private final AtomicInteger status = new AtomicInteger(200);
   private final AtomicInteger unavailableResponses = new AtomicInteger();
   private final AtomicInteger droppedResponses = new AtomicInteger();
+  private final AtomicInteger responseDelayMillis = new AtomicInteger();
   private final AtomicReference<String> metadataResponse = new AtomicReference<>(
       """
       [{"columns":{"__time":{"typeSignature":"LONG"},
@@ -93,6 +95,16 @@ public class RemoteInputSourceTableTest
         if (droppedResponses.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
           // Accept the query, but close the connection before sending response headers.
           return;
+        }
+        final int delay = responseDelayMillis.get();
+        if (delay > 0) {
+          try {
+            Thread.sleep(delay);
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+          }
         }
         final String response = metadataResponse.get();
         final byte[] bytes = StringUtils.toUtf8(response);
@@ -222,8 +234,8 @@ public class RemoteInputSourceTableTest
     Assertions.assertTrue(exception.getMessage().contains("explicit EXTEND"));
     Assertions.assertEquals(1, requests.size());
 
-    // The source was streaming when the client gave up, so the query is canceled.
-    Assertions.assertEquals(List.of(requests.get(0).path("context").path("queryId").asText()), canceledQueries);
+    // Metadata queries are not canceled, since each one asks the source to stop by its deadline.
+    Assertions.assertEquals(List.of(), canceledQueries);
   }
 
   @Test
@@ -259,9 +271,14 @@ public class RemoteInputSourceTableTest
         new RemoteConnection(URI.create("http://localhost"), recording, 600_000, 900_000, 0, null);
 
     // Schema discovery bounds its waits, so a long configured connect timeout is bounded too, while reads use it.
-    new RemoteMetadataClient(connection, mapper).close();
+    Assertions.assertThrows(
+        UnsupportedOperationException.class,
+        () -> new RemoteMetadataClient(connection, mapper).discoverSchema("events")
+    );
     connection.createClient(connection.getReadTimeout()).close();
-    Assertions.assertEquals(List.of(RemoteMetadataClient.MAX_METADATA_READ_TIMEOUT_MILLIS, 600_000), connectTimeouts);
+    Assertions.assertEquals(2, connectTimeouts.size());
+    Assertions.assertTrue(connectTimeouts.get(0) <= RemoteMetadataClient.MAX_METADATA_READ_TIMEOUT_MILLIS);
+    Assertions.assertEquals(600_000, connectTimeouts.get(1));
   }
 
   @Test
@@ -377,7 +394,7 @@ public class RemoteInputSourceTableTest
   }
 
   @Test
-  public void testCancelsMetadataQueryWhoseResponseNeverArrived() throws IOException
+  public void testRetriesMetadataQueryWhoseResponseNeverArrived() throws IOException
   {
     final List<Integer> readTimeouts = new ArrayList<>();
     final RemoteAuthentication basic = new RemoteAuthentication.Basic("user", new DefaultPasswordProvider("secret"));
@@ -389,15 +406,34 @@ public class RemoteInputSourceTableTest
     droppedResponses.set(1);
     Assertions.assertEquals(List.of("__time", "a", "values"), source().discoverSchema().getColumnNames());
 
-    // The source may have started the first query, so it is canceled before the query is retried.
+    // The source may have started the first query, but that query stops by its deadline, so it is not canceled.
     Assertions.assertEquals(2, requests.size());
-    Assertions.assertEquals(List.of(requests.get(0).path("context").path("queryId").asText()), canceledQueries);
+    Assertions.assertEquals(List.of(), canceledQueries);
 
-    // The cancel has its own short timeout, so a hung source does not add a full metadata timeout to each attempt.
-    Assertions.assertEquals(
-        List.of(RemoteMetadataClient.MAX_METADATA_READ_TIMEOUT_MILLIS, RemoteConnection.CANCEL_TIMEOUT_MILLIS),
-        readTimeouts
-    );
+    // Each attempt waits only for what is left of the deadline, rather than the configured read timeout.
+    Assertions.assertEquals(2, readTimeouts.size());
+    Assertions.assertTrue(readTimeouts.get(0) <= RemoteMetadataClient.MAX_METADATA_READ_TIMEOUT_MILLIS, readTimeouts.toString());
+    Assertions.assertTrue(readTimeouts.get(1) <= readTimeouts.get(0), readTimeouts.toString());
+    for (final JsonNode request : requests) {
+      Assertions.assertTrue(
+          request.path("context").path("timeout").asInt() <= RemoteMetadataClient.MAX_METADATA_READ_TIMEOUT_MILLIS
+      );
+    }
+  }
+
+  @Test
+  public void testMetadataQueryHasOneDeadlineAcrossRetries()
+  {
+    // Every attempt reaches a source that never answers in time.
+    // Without one deadline across attempts, each retry would wait for a full read timeout.
+    config = config(10);
+    responseDelayMillis.set(3_000);
+    final long start = System.nanoTime();
+    final IOException e = Assertions.assertThrows(IOException.class, () -> source().discoverSchema());
+    final long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    Assertions.assertTrue(e.getMessage().contains("did not finish within [1000] ms"), e.getMessage());
+    Assertions.assertTrue(elapsedMillis < 2_500, "took " + elapsedMillis + " ms");
+    Assertions.assertEquals(List.of(), canceledQueries);
   }
 
   @Test

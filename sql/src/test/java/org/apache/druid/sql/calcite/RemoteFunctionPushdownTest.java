@@ -330,6 +330,41 @@ public class RemoteFunctionPushdownTest extends CalciteIngestionDmlTest
   }
 
   @Test
+  public void testAggregationStaysOnTargetForRollupIngestion()
+  {
+    // MSQ stores rollup segments only for a GROUP BY target query with these two settings, as the web console sets them.
+    // The segments need intermediate values, such as the sketch behind APPROX_COUNT_DISTINCT, which a pushed
+    // aggregation would have finalized.
+    final String sql = StringUtils.format(
+        """
+        INSERT INTO dst
+        SELECT TIME_FLOOR(__time, 'PT1H') AS __time, a, SUM(m) AS m, APPROX_COUNT_DISTINCT(a) AS u
+        FROM %s
+        WHERE a <> 'z'
+        GROUP BY 1, 2
+        PARTITIONED BY DAY
+        """,
+        remote("")
+    );
+    final JsonNode rollup = explain(
+        sql,
+        ImmutableMap.of(
+            "sqlQueryId", "dummy",
+            "finalizeAggregations", false,
+            "groupByEnableMultiValueUnnesting", false
+        )
+    );
+    Assertions.assertEquals("groupBy", rollup.path("queryType").asText(), rollup.toString());
+    final String rollupSql = findByType(rollup, "remote").get(0).path("sql").asText();
+    Assertions.assertFalse(rollupSql.contains("GROUP BY"), rollupSql);
+    Assertions.assertTrue(rollupSql.contains("\"a\" <> 'z'"), rollupSql);
+
+    // With multi-value unnesting left on, MSQ does not roll up, so the aggregation is still pushed.
+    final JsonNode notRollup = explain(sql, ImmutableMap.of("sqlQueryId", "dummy", "finalizeAggregations", false));
+    Assertions.assertEquals("scan", notRollup.path("queryType").asText(), notRollup.toString());
+  }
+
+  @Test
   public void testJoinStaysOnTarget()
   {
     final JsonNode query = explainInsert(

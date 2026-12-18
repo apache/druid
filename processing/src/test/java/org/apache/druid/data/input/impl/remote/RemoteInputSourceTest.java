@@ -638,6 +638,9 @@ public class RemoteInputSourceTest
     // A relaunched reader rereads the whole range, so this failure stays retryable for MSQ.
     final UncheckedIOException e = readFailure(UncheckedIOException.class);
     Assertions.assertTrue(e.getMessage().contains("completion marker"), e.getMessage());
+
+    // A source that reached its query timeout ends the result the same way, so the message suggests the fix.
+    Assertions.assertTrue(e.getMessage().contains("query timeout"), e.getMessage());
     Assertions.assertEquals(1, sqlRequests.size());
     Assertions.assertEquals(1, canceledQueries.size());
   }

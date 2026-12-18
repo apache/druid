@@ -92,7 +92,7 @@ final class RemoteLineReader
         if (start == end) {
           return false;
         }
-        throw new IOException("Remote Druid result ended in the middle of a row");
+        throw new IOException("Remote Druid result ended in the middle of a row" + RemoteResultIterator.TRUNCATED_HINT);
       }
       end += read;
     }

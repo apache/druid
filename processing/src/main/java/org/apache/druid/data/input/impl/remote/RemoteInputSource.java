@@ -380,9 +380,7 @@ public class RemoteInputSource extends AbstractInputSource implements Splittable
    */
   public RowSignature discoverSchema() throws IOException
   {
-    try (final RemoteMetadataClient client = new RemoteMetadataClient(connection, mapper)) {
-      return client.discoverSchema(dataSource);
-    }
+    return new RemoteMetadataClient(connection, mapper).discoverSchema(dataSource);
   }
 
   @Override
@@ -406,8 +404,8 @@ public class RemoteInputSource extends AbstractInputSource implements Splittable
     }
 
     final Interval bounds;
-    try (final RemoteMetadataClient client = new RemoteMetadataClient(connection, mapper)) {
-      bounds = client.discoverTimeBounds(dataSource);
+    try {
+      bounds = new RemoteMetadataClient(connection, mapper).discoverTimeBounds(dataSource);
     }
     catch (RemoteStatusException e) {
       if (e.isUserError()) {

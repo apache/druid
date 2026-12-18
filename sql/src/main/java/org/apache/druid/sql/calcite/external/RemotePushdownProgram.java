@@ -88,7 +88,9 @@ import org.apache.calcite.util.Util;
 import org.apache.druid.data.input.impl.remote.RemoteInputSource;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
@@ -367,7 +369,7 @@ public class RemotePushdownProgram implements Program
   private RelNode rewrite(final RelNode node)
   {
     final List<RelNode> chain = pushableChain(node);
-    if (chain != null) {
+    if (chain != null && (!isRollupIngestion() || chain.stream().noneMatch(rel -> rel instanceof Aggregate))) {
       return pushDown(chain);
     }
 
@@ -379,6 +381,20 @@ public class RemotePushdownProgram implements Program
       newInputs.add(newInput);
     }
     return changed ? node.copy(node.getTraitSet(), newInputs) : node;
+  }
+
+  /**
+   * Whether MSQ will store the result as rollup segments, as {@code SegmentGenerationUtils.isRollupQuery} decides.
+   * Rollup segments store the intermediate values of aggregations, such as sketches.
+   * A pushed aggregation returns finalized values instead, and turns the target query into a scan, which MSQ stores
+   * without rollup.
+   * So aggregations stay on the target, while the filters and projections below them are still pushed.
+   */
+  private boolean isRollupIngestion()
+  {
+    final QueryContext context = plannerContext.queryContext();
+    return !context.getOrDefault(QueryContextParameters.FINALIZE_AGGREGATIONS)
+           && !context.getOrDefault(QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING, true);
   }
 
   /**

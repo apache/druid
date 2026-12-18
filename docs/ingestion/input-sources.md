@@ -898,6 +898,8 @@ Druid pushes the following to the source when they sit directly above the remote
 projections, filters, expressions, `GROUP BY`, aggregates, and `HAVING`.
 `LOOKUP` calls, window functions, `ORDER BY`, `LIMIT`, joins, and unions run on the target.
 Filters above a join are pushed into the remote side when possible.
+When the target ingests with rollup, which needs both `finalizeAggregations` and `groupByEnableMultiValueUnnesting` set to `false`,
+as the web console sets them, aggregations run on the target, so the source sends every row that matches the filters.
 The source uses the target query's `sqlTimeZone`, current timestamp, and approximate-aggregation settings.
 
 Multi-value string columns are stored as multi-value strings on the target.
@@ -920,15 +922,20 @@ every range reads the same published segments unless the source publishes or rep
 
 ### Failures and timeouts
 
-- A request that fails before its first row, with a timeout, connection error, or HTTP `408`, `429`, or `5xx`,
+- A request that fails before its first row, with a timeout, connection error, or HTTP `408`, `429`, or `5xx` other than `501`,
   is retried up to `maxRetries` times.
   Invalid responses and configuration errors are not retried.
 - A failure after the first row fails the target worker, which MSQ fault tolerance can retry.
+- Each source query stops at the source's query timeout, `druid.server.http.defaultQueryTimeout`, five minutes by default.
+  A `timeout` in the target query's context is passed to the source instead.
+  It must not exceed the source's `druid.server.http.maxQueryTimeout`, or the source rejects the read.
+  Without `splitDuration`, or with aggregation, the whole read is one source query,
+  so set `timeout` for a copy that takes longer, or use `splitDuration` to read shorter ranges.
 - A worker that stops reading for longer than `readTimeout`, or the source's `druid.server.http.maxIdleTime`,
   loses the connection.
   Both default to five minutes.
 - Metadata requests, for schema discovery and for the time bounds used to split a read,
-  time out after at most 30 seconds, regardless of `readTimeout`.
+  time out after at most 30 seconds, or `readTimeout` if shorter, including their retries.
 
 ### Limitations
 
@@ -967,7 +974,8 @@ Where a remote password appears depends on how it is given:
   This applies to the `password` of `REMOTE` and to the `authentication` of a `remote` input source in `EXTERN`.
   The same text elsewhere in the query, such as in a filter or a comment, is not masked.
 - A password bound with `?` is never part of the SQL text.
-- Either way, the planned input source carries the password for execution, so `EXPLAIN` and task specifications can show it.
+- Either way, the planned input source carries the password for execution, so `EXPLAIN` output and MSQ task reports, which users with read access to the target datasource can fetch, show it.
+  Task payloads are redacted.
 - SQL request logs record the password, in the SQL text or in the bound `parameters`.
 
 Passwords must be given in the query.

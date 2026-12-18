@@ -55,6 +55,12 @@ import java.util.UUID;
  */
 class RemoteResultIterator implements CloseableIterator<Map<String, Object>>
 {
+  /**
+   * Explains the usual cause of a result that ends early: the source stops a query at its query timeout.
+   */
+  static final String TRUNCATED_HINT =
+      "; the source may have reached its query timeout, so set a longer timeout in the query context or use splitDuration";
+
   private static final TypeReference<List<Object>> ROW_TYPE = new TypeReference<>()
   {
   };
@@ -133,7 +139,7 @@ class RemoteResultIterator implements CloseableIterator<Map<String, Object>>
           open();
         }
         if (!body.nextLine()) {
-          throw new IOException("Remote Druid result ended without its completion marker");
+          throw new IOException("Remote Druid result ended without its completion marker" + TRUNCATED_HINT);
         }
         if (body.lineLength() == 0) {
           if (body.hasMoreData()) {
