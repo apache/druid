@@ -28,11 +28,13 @@ import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountBuildAggregatorFactory;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountMergeAggregatorFactory;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountModule;
+import org.apache.druid.query.aggregation.exact.count.bitmap32.RoaringBitmap32Counter;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.groupby.GroupByQuery;
@@ -41,6 +43,7 @@ import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
 import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.sql.calcite.BaseCalciteQueryTest;
@@ -287,20 +290,54 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
     );
   }
 
-
   @Test
   public void testExactCountOnBitmapExpression()
   {
-    testBuilder()
-        .sql(
-            "SELECT BITMAP32_EXACT_COUNT("
-            + "CASE WHEN l1 IS NOT NULL THEN unique_m1_values ELSE unique_m1_values END) "
-            + "FROM " + DATA_SOURCE
+    final RoaringBitmap32Counter counter = new RoaringBitmap32Counter();
+    counter.add(1);
+    counter.add(2);
+    counter.add(3);
+    final String base64 = StringUtils.encodeBase64String(counter.toByteBuffer().array());
+    final String base64Value = "'" + StringUtils.replace(base64, "=", "\\u003D") + "'";
+
+    // The argument is a bitmap expression, not a direct column, so it is materialized as
+    // virtual column v0 for the merge aggregator. Every row contributes the same bitmap
+    // with values 1, 2 and 3, so the exact count is 3.
+    testQuery(
+        "SELECT BITMAP32_EXACT_COUNT(DECODE_BASE64_COMPLEX('Bitmap32ExactCountMerge', '"
+        + base64
+        + "')) FROM " + DATA_SOURCE,
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(DATA_SOURCE)
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      new ExpressionVirtualColumn(
+                          "v0",
+                          StringUtils.format(
+                              "complex_decode_base64('Bitmap32ExactCountMerge',%s)",
+                              base64Value
+                          ),
+                          ColumnType.ofComplex("Bitmap32ExactCountMerge"),
+                          queryFramework().macroTable()
+                      )
+                  )
+                  .aggregators(
+                      ImmutableList.of(
+                          new Bitmap32ExactCountMergeAggregatorFactory(
+                              "a0",
+                              "v0"
+                          )
+                      )
+                  )
+                  .context(Collections.emptyMap())
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{3L}
         )
-        // The argument is a bitmap expression, not a direct column; every row contributes its
-        // pre-aggregated bitmap and the m1 values 1 to 6 are distinct.
-        .expectedResults(ImmutableList.of(new Object[]{6L}))
-        .run();
+    );
   }
 
   @Test
