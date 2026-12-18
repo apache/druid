@@ -3661,7 +3661,7 @@ name: Zstandard
 license_category: binary
 module: java-core
 license_name: BSD-3-Clause License
-version: 1.3.3
+version: 1.6.0
 copyright: Facebook, Inc.
 license_file_path: licenses/bin/zstandard.BSD3
 

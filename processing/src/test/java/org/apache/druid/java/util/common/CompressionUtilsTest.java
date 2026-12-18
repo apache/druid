@@ -434,11 +434,9 @@ public class CompressionUtilsTest
     new Random(42).nextBytes(incompressible);
     final ByteArrayOutputStream zstdBytes = new ByteArrayOutputStream();
     for (byte[] frame : List.of(EXPECTED, incompressible)) {
-      final ByteArrayOutputStream frameBytes = new ByteArrayOutputStream();
-      try (OutputStream out = new ZstdCompressorOutputStream(frameBytes)) {
+      try (OutputStream out = new ZstdCompressorOutputStream(zstdBytes)) {
         out.write(frame);
       }
-      frameBytes.writeTo(zstdBytes);
     }
     final byte[] truncated = Arrays.copyOf(zstdBytes.toByteArray(), zstdBytes.size() - incompressible.length / 2);
 
