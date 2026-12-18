@@ -61,6 +61,13 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   private static final String PATHS_FIELD = "paths";
 
   /**
+   * Argument of the Parquet and ORC formats. The function always declares it, so that a call which uses it without
+   * those extensions reaches {@link #convertArgsToFormat} and gets an error which says why.
+   */
+  private static final ParameterDefn BINARY_AS_STRING_PARAMETER =
+      new Parameter("binaryAsString", ParameterType.BOOLEAN, true);
+
+  /**
    * Formats which the {@code HDFS} function documents but other extensions define, so a missing one gets a hint.
    */
   private static final Map<String, String> FORMAT_EXTENSIONS = Map.of(
@@ -138,6 +145,17 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   }
 
   @Override
+  protected List<ParameterDefn> addFormatParameters(List<ParameterDefn> properties)
+  {
+    final List<ParameterDefn> parameters = super.addFormatParameters(properties);
+    if (parameters.stream().anyMatch(param -> param.name().equals(BINARY_AS_STRING_PARAMETER.name()))) {
+      return parameters;
+    }
+
+    return CatalogUtils.concatLists(parameters, List.of(BINARY_AS_STRING_PARAMETER));
+  }
+
+  @Override
   protected void convertArgsToSourceMap(Map<String, Object> jsonMap, Map<String, Object> args)
   {
     final List<String> paths = CatalogUtils.getStringArray(args, PATHS_PARAMETER);
@@ -180,6 +198,10 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
                                                      .map(ParameterDefn::name)
                                                      .filter(args::containsKey)
                                                      .collect(Collectors.toCollection(TreeSet::new));
+    if (args.containsKey(BINARY_AS_STRING_PARAMETER.name())) {
+      unsupported.add(BINARY_AS_STRING_PARAMETER.name());
+    }
+
     format.parameters().forEach(param -> unsupported.remove(param.name()));
     if (!unsupported.isEmpty()) {
       throw new IAE("Format [%s] does not support parameters %s", format.typeValue(), unsupported);
