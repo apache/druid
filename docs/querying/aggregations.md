@@ -193,6 +193,8 @@ Example:
 { "type" : "stringMax", "name" : "maxString", "fieldName" : "aString", "maxStringBytes" : 1024 }
 ```
 
+**Note**: stringMin and stringMax are not currently supported for rollup ingestion. Using either aggregator in a rollup ingestion task can fail with an error indicating that the STRING intermediate type is unsupported.
+
 ### `doubleMean` aggregator
 
 Computes and returns the arithmetic mean of a column's values as a 64-bit floating point value. 

@@ -1190,17 +1190,12 @@ public class MSQInsertTest extends MSQTestBase
   public void testInsertOnFoo1WithStringMinAndMax(String contextName, Map<String, Object> context)
   {
     final List<Object[]> expectedRows = Arrays.asList(
-        new Object[]{946684800000L, "", "a", "a"},
-        new Object[]{946771200000L, "10.1", null, null},
-        new Object[]{946857600000L, "2", "", ""},
-        new Object[]{978307200000L, "1", "a", "a"},
-        new Object[]{978393600000L, "def", "abc", "abc"},
-        new Object[]{978480000000L, "abc", null, null}
+        new Object[]{946684800000L, "", "a"},
+        new Object[]{978307200000L, "a", "abc"}
     );
 
     final RowSignature rowSignature = RowSignature.builder()
                                                 .add("__time", ColumnType.LONG)
-                                                .add("dim1", ColumnType.STRING)
                                                 .add("min_dim2", ColumnType.STRING)
                                                 .add("max_dim2", ColumnType.STRING)
                                                 .build();
@@ -1209,12 +1204,11 @@ public class MSQInsertTest extends MSQTestBase
                          """
                          INSERT INTO foo1
                          SELECT
-                           __time,
-                           dim1,
+                           FLOOR(__time TO YEAR) AS __time,
                            MIN(dim2) AS min_dim2,
                            MAX(dim2) AS max_dim2
                          FROM foo
-                         GROUP BY 1, 2
+                         GROUP BY 1
                          PARTITIONED BY ALL
                          """)
                      .setExpectedDataSource("foo1")
@@ -1231,7 +1225,6 @@ public class MSQInsertTest extends MSQTestBase
   {
     final RowSignature rowSignature = RowSignature.builder()
                                                 .add("__time", ColumnType.LONG)
-                                                .add("dim1", ColumnType.STRING)
                                                 .add("min_dim2", ColumnType.STRING)
                                                 .add("max_dim2", ColumnType.STRING)
                                                 .build();
@@ -1240,12 +1233,11 @@ public class MSQInsertTest extends MSQTestBase
                          """
                          INSERT INTO foo1
                          SELECT
-                           __time,
-                           dim1,
+                           FLOOR(__time TO YEAR) AS __time,
                            MIN(dim2) AS min_dim2,
                            MAX(dim2) AS max_dim2
                          FROM foo
-                         GROUP BY 1, 2
+                         GROUP BY 1
                          PARTITIONED BY ALL
                          """)
                      .setExpectedDataSource("foo1")
