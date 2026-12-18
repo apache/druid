@@ -19,13 +19,9 @@
 
 package org.apache.druid.inputsource.hdfs;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Inject;
 import org.apache.druid.catalog.model.TableDefnRegistry;
-import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.sql.calcite.external.DruidUserDefinedTableMacroConversion;
-
-import java.util.List;
 
 /**
  * Registers the {@code HDFS} table function, which reads files through {@link HdfsInputSource}:
@@ -33,23 +29,16 @@ import java.util.List;
  * <pre>{@code
  * SELECT * FROM TABLE(HDFS(paths => ARRAY['hdfs://host/dir'], format => 'parquet')) EXTEND (x VARCHAR, y BIGINT)
  * }</pre>
+ *
+ * <p>It accepts every format in the {@link TableDefnRegistry}, such as Parquet and ORC when their extension is loaded.
  */
 public class HdfsOperatorConversion extends DruidUserDefinedTableMacroConversion
 {
   public static final String FUNCTION_NAME = "hdfs";
 
   @Inject
-  public HdfsOperatorConversion(@Json final ObjectMapper jsonMapper)
+  public HdfsOperatorConversion(final TableDefnRegistry registry)
   {
-    super(FUNCTION_NAME, createRegistry(jsonMapper), HdfsInputSourceDefn.TYPE_KEY, jsonMapper);
-  }
-
-  /**
-   * The injectable registry knows only the built-in sources and formats, and extensions cannot add to it. This one
-   * holds only the HDFS input source and the formats of {@link HdfsInputFormats}.
-   */
-  static TableDefnRegistry createRegistry(ObjectMapper jsonMapper)
-  {
-    return new TableDefnRegistry(null, List.of(new HdfsInputSourceDefn()), HdfsInputFormats.DEFNS, jsonMapper);
+    super(FUNCTION_NAME, registry, HdfsInputSourceDefn.TYPE_KEY, registry.jsonMapper());
   }
 }
