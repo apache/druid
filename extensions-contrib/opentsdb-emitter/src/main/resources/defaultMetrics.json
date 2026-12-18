@@ -29,7 +29,7 @@
   ],
   "jetty/numOpenConnections": [],
   "jetty/threadPool/total": [],
-  "jetty/threadPool/ready": [],
+  "jetty/threadPool/reserved": [],
   "jetty/threadPool/utilized": [],
   "jetty/threadPool/utilizationRate": [],
   "jetty/threadPool/idle": [],
