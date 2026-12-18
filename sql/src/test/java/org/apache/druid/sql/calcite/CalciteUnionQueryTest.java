@@ -1355,10 +1355,12 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
     }
   }
 
+  /**
+   * #21210: top-level UNION ALL where both branches project the same literal must plan without pulling it up.
+   */
   @Test
   public void testUnionAllTopLevelSameLiteral()
   {
-    // #21210: top-level UNION ALL where both branches project the same literal must plan without pulling it up.
     msqIncompatible();
     final QueryTestBuilder builder = testBuilder()
         .sql(
@@ -1404,10 +1406,12 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
     builder.run();
   }
 
+  /**
+   * #21210: top-level UNION ALL where WHERE filters pin a grouped column to the same value in both branches.
+   */
   @Test
   public void testUnionAllTopLevelFilterPinnedColumn()
   {
-    // #21210: top-level UNION ALL where WHERE filters pin a grouped column to the same value in both branches.
     msqIncompatible();
     testBuilder()
         .sql(
@@ -1426,10 +1430,12 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
         .run();
   }
 
+  /**
+   * #21210: top-level UNION ALL where both branches project the same typed NULL literal.
+   */
   @Test
   public void testUnionAllTopLevelSameNullLiteral()
   {
-    // #21210: top-level UNION ALL where both branches project the same typed NULL literal.
     msqIncompatible();
     testBuilder()
         .sql(
@@ -1449,12 +1455,14 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
         .run();
   }
 
+  /**
+   * #21210: Calcite builds a UNION ALL b UNION ALL c as Union(Union(a, b), c), so sharing a literal in only the
+   * first two branches triggered the bug and prevented UNION_MERGE from flattening the 3-way union in decoupled mode.
+   */
   @DecoupledTestConfig(quidemReason = QuidemTestCaseReason.UNION_ALL_QUERY)
   @Test
   public void testUnionAllTopLevelThreeBranchesFirstTwoShareLiteral()
   {
-    // #21210: Calcite builds a UNION ALL b UNION ALL c as Union(Union(a, b), c), so sharing a literal in only the
-    // first two branches triggered the bug and prevented UNION_MERGE from flattening the 3-way union in decoupled mode.
     msqIncompatible();
     testBuilder()
         .sql(
@@ -1507,13 +1515,15 @@ public class CalciteUnionQueryTest extends BaseCalciteQueryTest
         .run();
   }
 
+  /**
+   * #21210: table UNION ALL with a shared constant under GROUP BY still plans as a single UnionDataSource query,
+   * with AGGREGATE_ANY_PULL_UP_CONSTANTS dropping the constant from the grouping keys. The coupled planner leaves
+   * the unreferenced constant virtual column on each arm; decoupled mode trims it via DruidTrimFieldsProgram.
+   */
   @DecoupledTestConfig(quidemReason = QuidemTestCaseReason.IMPROVED_PLAN)
   @Test
   public void testUnionAllTablesSharedConstantGroupBy()
   {
-    // #21210: table UNION ALL with a shared constant under GROUP BY still plans as a single UnionDataSource query,
-    // with AGGREGATE_ANY_PULL_UP_CONSTANTS dropping the constant from the grouping keys. The coupled planner leaves
-    // the unreferenced constant virtual column on each arm; decoupled mode trims it via DruidTrimFieldsProgram.
     testBuilder()
         .sql(
             """
