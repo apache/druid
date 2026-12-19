@@ -30,6 +30,7 @@ import org.apache.orc.TypeDescription;
 import org.apache.orc.mapred.OrcList;
 import org.apache.orc.mapred.OrcMap;
 import org.apache.orc.mapred.OrcStruct;
+import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -127,8 +128,11 @@ public class OrcStructFlattenerMaker implements ObjectFlatteners.FlattenerMaker<
     // recursively convert any complex types
     if (o instanceof OrcStruct || o instanceof OrcMap || o instanceof OrcList) {
       return toPlainJavaType(o);
+    } else if (o instanceof DateTime) {
+      // Auto type discovery accepts the serialized date, but not a complex DateTime value.
+      return o.toString();
     } else if (o instanceof WritableComparable) {
-      return converter.tryConvertPrimitive((WritableComparable) o);
+      return finalizeConversion(converter.tryConvertPrimitive((WritableComparable) o));
     }
     return o;
   }
