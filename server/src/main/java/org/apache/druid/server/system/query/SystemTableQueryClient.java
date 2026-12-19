@@ -973,10 +973,7 @@ public class SystemTableQueryClient
       case InDimFilter in -> in.getExtractionFn() == null;
       case BoundDimFilter bound -> bound.getExtractionFn() == null;
       case LikeDimFilter like -> like.getExtractionFn() == null;
-      case EqualityFilter ignored -> true;
-      case TypedInFilter ignored -> true;
-      case NullFilter ignored -> true;
-      case RangeFilter ignored -> true;
+      case EqualityFilter _, TypedInFilter _, NullFilter _, RangeFilter _ -> true;
       case AndDimFilter and -> and.getFields().stream().allMatch(SystemTableQueryClient::canPushToNode);
       case OrDimFilter or -> or.getFields().stream().allMatch(SystemTableQueryClient::canPushToNode);
       case NotDimFilter not -> canPushToNode(not.getField());
