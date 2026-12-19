@@ -47,7 +47,11 @@ public class ScanOperator implements Operator
   private final List<String> projectedColumns;
   private final VirtualColumns virtualColumns;
   private final List<ColumnWithDirection> ordering;
+  private final long maxMaterializedBytes;
 
+  /**
+   * @param maxMaterializedBytes the most bytes that the scanned rows may take if they're materialized
+   */
   public ScanOperator(
       Operator subOperator,
       List<String> projectedColumns,
@@ -55,7 +59,8 @@ public class ScanOperator implements Operator
       Interval timeRange,
       Filter filter,
       List<ColumnWithDirection> ordering,
-      OffsetLimit offsetLimit
+      OffsetLimit offsetLimit,
+      long maxMaterializedBytes
   )
   {
     this.subOperator = subOperator;
@@ -65,6 +70,7 @@ public class ScanOperator implements Operator
     this.filter = filter;
     this.ordering = ordering;
     this.offsetLimit = offsetLimit == null ? OffsetLimit.NONE : offsetLimit;
+    this.maxMaterializedBytes = maxMaterializedBytes;
   }
 
   @Nullable
@@ -101,11 +107,7 @@ public class ScanOperator implements Operator
           decor.setOrdering(ordering);
         }
 
-        if (!(projectedColumns == null || projectedColumns.isEmpty())) {
-          return receiver.push(decor.restrictColumns(projectedColumns));
-        } else {
-          return receiver.push(decor.toRowsAndColumns());
-        }
+        return receiver.push(decor.toRowsAndColumns(projectedColumns, maxMaterializedBytes));
       }
 
       @Override

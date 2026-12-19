@@ -19,32 +19,46 @@
 
 package org.apache.druid.query.rowsandcols.semantic;
 
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.frame.Frame;
 import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.write.FrameWriter;
+import org.apache.druid.frame.write.FrameWriterFactory;
 import org.apache.druid.frame.write.FrameWriters;
+import org.apache.druid.query.BaseQuery;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.column.Column;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.column.RowSignature;
 
-import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class DefaultFrameMaker implements FrameMaker
 {
   private final RowsAndColumns rac;
+  private final int frameCapacity;
 
-  public DefaultFrameMaker(RowsAndColumns rac)
+  public DefaultFrameMaker(final RowsAndColumns rac)
+  {
+    this(rac, 200 << 20);
+  }
+
+  @VisibleForTesting
+  public DefaultFrameMaker(final RowsAndColumns rac, final int frameCapacity)
   {
     this.rac = rac;
+    this.frameCapacity = frameCapacity;
   }
 
   @Override
   public RowSignature computeSignature()
   {
     final RowSignature.Builder signatureBuilder = RowSignature.builder();
-    for (String column : rac.getColumnNames()) {
+    for (final String column : rac.getColumnNames()) {
       final Column racColumn = rac.findColumn(column);
       if (racColumn == null) {
         continue;
@@ -58,24 +72,66 @@ public class DefaultFrameMaker implements FrameMaker
   @Override
   public Frame toColumnBasedFrame()
   {
-    final AtomicInteger rowId = new AtomicInteger(0);
-    final int numRows = rac.numRows();
-    final ColumnSelectorFactoryMaker csfm = ColumnSelectorFactoryMaker.fromRAC(rac);
-    final ColumnSelectorFactory selectorFactory = csfm.make(rowId);
-
-    final HeapMemoryAllocatorFactory memFactory = new HeapMemoryAllocatorFactory(200 << 20); // 200 MB at most
-
-    final FrameWriter frameWriter = FrameWriters.makeColumnBasedFrameWriterFactory(
-        memFactory,
-        computeSignature(),
-        Collections.emptyList()
-    ).newFrameWriter(selectorFactory);
-
-    rowId.set(0);
-    for (; rowId.get() < numRows; rowId.incrementAndGet()) {
-      frameWriter.addSelection();
+    final Iterator<Frame> frames = toColumnBasedFrames().iterator();
+    final Frame frame = frames.next();
+    if (frames.hasNext()) {
+      throw ResourceLimitExceededException.withMessage(
+          "RowsAndColumns exceeds the single frame capacity of [%,d] bytes",
+          frameCapacity
+      );
     }
+    return frame;
+  }
 
-    return Frame.wrap(frameWriter.toByteArray());
+  @Override
+  public Iterable<Frame> toColumnBasedFrames()
+  {
+    final int numRows = rac.numRows();
+    final FrameWriterFactory factory = FrameWriters.makeColumnBasedFrameWriterFactory(
+        new HeapMemoryAllocatorFactory(frameCapacity),
+        computeSignature(),
+        List.of()
+    );
+
+    // Keep only the current output writer alive. A downstream subquery limit may stop consumption after any frame.
+    return () -> new Iterator<>()
+    {
+      private final AtomicInteger rowId = new AtomicInteger();
+      private final ColumnSelectorFactory selectors = ColumnSelectorFactoryMaker.fromRAC(rac).make(rowId);
+      private boolean first = true;
+
+      @Override
+      public boolean hasNext()
+      {
+        // Preserve the signature in one empty frame for an empty batch.
+        return first || rowId.get() < numRows;
+      }
+
+      @Override
+      public Frame next()
+      {
+        if (!hasNext()) {
+          throw new NoSuchElementException();
+        }
+        first = false;
+        try (final FrameWriter writer = factory.newFrameWriter(selectors)) {
+          while (rowId.get() < numRows) {
+            BaseQuery.checkInterrupted();
+            if (!writer.addSelection()) {
+              if (writer.getNumRows() == 0) {
+                throw ResourceLimitExceededException.withMessage(
+                    "A result row exceeds the frame capacity of [%,d] bytes",
+                    frameCapacity
+                );
+              }
+              // Leave rowId on the rejected row so that the next frame starts with it.
+              break;
+            }
+            rowId.incrementAndGet();
+          }
+          return Frame.wrap(writer.toByteArray());
+        }
+      }
+    };
   }
 }

@@ -146,6 +146,17 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 |**Engine**|Native|
 |**Since**|0.18.0|
 
+### `maxBytesMaterializedInWindow`
+
+| | |
+|---|---|
+|**Description**|Maximum number of bytes that a window query can materialize for the rows of one scan, such as the rows of a segment that match the scan's filter, with the columns that it reads. The rows are materialized into frames of at most 200 MiB each. If they take more bytes than this limit, the query fails with a resource limit error. Accepts a number of bytes, or a human-readable size such as `512 MiB`.|
+|**Type**|Long in [1, 9223372036854775807]|
+|**Default**|`1073741824` (1 GiB)|
+|**Query**|JSON, SQL|
+|**Engine**|Native|
+|**Since**|40.0.0|
+
 ### `maxQueuedBytes`
 
 | | |
