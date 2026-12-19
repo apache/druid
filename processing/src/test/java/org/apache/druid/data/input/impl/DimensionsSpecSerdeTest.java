@@ -21,9 +21,12 @@ package org.apache.druid.data.input.impl;
 
 import com.fasterxml.jackson.databind.AnnotationIntrospector;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.guice.DruidSecondaryModule;
 import org.apache.druid.guice.GuiceAnnotationIntrospector;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -89,6 +92,53 @@ public class DimensionsSpecSerdeTest
         expectedSpatials,
         actual.getDimensions().stream().filter(NewSpatialDimensionSchema.class::isInstance).toList()
     );
+  }
+
+  @Test
+  public void testLegacySpatialDimensionsWithDefaultMapper() throws Exception
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    final DimensionsSpec spec = mapper.readValue(
+        "{\"spatialDimensions\":[{\"dimName\":\"coordinates\",\"dims\":[\"x\",\"y\"]},"
+        + "{\"dimName\":\"position\"}]}",
+        DimensionsSpec.class
+    );
+    Assertions.assertEquals(
+        List.of(
+            new NewSpatialDimensionSchema("coordinates", List.of("x", "y")),
+            new NewSpatialDimensionSchema("position", null)
+        ),
+        spec.getDimensions()
+    );
+
+    final JsonNode serialized = mapper.valueToTree(spec);
+    Assertions.assertFalse(serialized.has("spatialDimensions"));
+    Assertions.assertEquals("spatial", serialized.get("dimensions").get(0).get("type").asText());
+    Assertions.assertEquals(spec, mapper.treeToValue(serialized, DimensionsSpec.class));
+  }
+
+  @Test
+  public void testEmptyLegacySpatialDimensions() throws Exception
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    for (final String json : List.of("{}", "{\"spatialDimensions\":null}", "{\"spatialDimensions\":[]}")) {
+      Assertions.assertEquals(List.of(), mapper.readValue(json, DimensionsSpec.class).getDimensions());
+    }
+  }
+
+  @Test
+  public void testLegacySpatialDimensionsRejectDuplicateNames()
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    final JsonMappingException exception = Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue(
+            "{\"dimensions\":[\"coordinates\"],"
+            + "\"spatialDimensions\":[{\"dimName\":\"coordinates\",\"dims\":[\"x\",\"y\"]}]}",
+            DimensionsSpec.class
+        )
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Duplicate column entries found"));
   }
 
   @Test

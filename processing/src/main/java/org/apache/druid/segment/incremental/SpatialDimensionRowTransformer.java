@@ -30,7 +30,6 @@ import com.google.common.collect.Sets;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
-import org.apache.druid.data.input.impl.SpatialDimensionSchema;
 import org.apache.druid.java.util.common.ISE;
 import org.joda.time.DateTime;
 
@@ -54,17 +53,7 @@ public class SpatialDimensionRowTransformer implements Function<InputRow, InputR
   private final Map<String, NewSpatialDimensionSchema> spatialDimensionMap;
   private final Set<String> spatialPartialDimNames;
 
-  public SpatialDimensionRowTransformer(List<SpatialDimensionSchema> spatialDimensions)
-  {
-    this(
-        Iterables.transform(
-            spatialDimensions,
-            spatialDimension -> new NewSpatialDimensionSchema(spatialDimension.getDimName(), spatialDimension.getDims())
-        )
-    );
-  }
-
-  public SpatialDimensionRowTransformer(Iterable<NewSpatialDimensionSchema> spatialDimensions)
+  public SpatialDimensionRowTransformer(final List<NewSpatialDimensionSchema> spatialDimensions)
   {
     this.spatialDimensionMap = new HashMap<>();
     for (final NewSpatialDimensionSchema spatialDimension : spatialDimensions) {
@@ -74,7 +63,7 @@ public class SpatialDimensionRowTransformer implements Function<InputRow, InputR
     }
     this.spatialPartialDimNames = Sets.newHashSet(
         Iterables.concat(
-            Iterables.transform(
+            Lists.transform(
                 spatialDimensions,
                 new Function<NewSpatialDimensionSchema, List<String>>()
                 {
