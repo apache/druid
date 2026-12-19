@@ -20,6 +20,7 @@
 package org.apache.druid.testing.embedded;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Throwables;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -54,7 +55,10 @@ import org.apache.druid.server.security.Escalator;
 import org.apache.druid.sql.http.ResultFormat;
 
 import javax.annotation.Nullable;
+import java.io.IOException;
+import java.net.URI;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -71,6 +75,7 @@ public class EmbeddedServiceClient
   private final EmbeddedDruidCluster cluster;
   private final ServiceClientModule module;
 
+  private final ServiceClientFactory clientFactory;
   private final ServiceClient coordinatorServiceClient;
   private final ServiceClient overlordServiceClient;
   private final ServiceClient brokerServiceClient;
@@ -95,18 +100,18 @@ public class EmbeddedServiceClient
         : escalator.createEscalatedClient(anyServer.bindings().globalHttpClient());
 
     // Create service clients
-    final ServiceClientFactory factory = new ServiceClientFactoryImpl(escalatedHttpClient, clientConnectExec);
+    this.clientFactory = new ServiceClientFactoryImpl(escalatedHttpClient, clientConnectExec);
     this.overlordServiceClient = module.makeServiceClientForOverlord(
-        factory,
+        clientFactory,
         anyServer.bindings().getInstance(ServiceLocator.class, IndexingService.class)
     );
 
     this.brokerServiceClient = module.makeServiceClientForBroker(
-        factory,
+        clientFactory,
         anyServer.bindings().getInstance(ServiceLocator.class, Broker.class)
     );
     this.coordinatorServiceClient = module.makeServiceClientForCoordinator(
-        factory,
+        clientFactory,
         anyServer.bindings().getInstance(ServiceLocator.class, Coordinator.class),
         new CoordinatorClientConfig()
     );
@@ -215,17 +220,30 @@ public class EmbeddedServiceClient
    */
   private BrokerClient createBrokerClientForBroker(EmbeddedBroker targetBroker)
   {
-    final ServiceLocation brokerLocation = ServiceLocation.fromDruidNode(targetBroker.bindings().selfNode());
-    final ServiceClientFactory clientFactory =
-        targetBroker.bindings().getInstance(ServiceClientFactory.class, EscalatedGlobal.class);
-    return new BrokerClientImpl(
-        clientFactory.makeClient(
-            NodeRole.BROKER.getJsonName(),
-            new FixedServiceLocator(brokerLocation),
-            StandardRetryPolicy.noRetries()
-        ),
-        targetBroker.bindings().jsonMapper()
+    final ServerReferencesProvider bindings = targetBroker.bindings();
+    return createBrokerClient(
+        bindings.getInstance(ServiceClientFactory.class, EscalatedGlobal.class),
+        bindings.jsonMapper(),
+        ServiceLocation.fromDruidNode(bindings.selfNode())
     );
+  }
+
+  private static BrokerClient createBrokerClient(
+      final ServiceClientFactory clientFactory,
+      final ObjectMapper mapper,
+      final ServiceLocation location
+  )
+  {
+    return new BrokerClientImpl(fixedClient(clientFactory, NodeRole.BROKER.getJsonName(), location), mapper);
+  }
+
+  private static ServiceClient fixedClient(
+      final ServiceClientFactory factory,
+      final String serviceName,
+      final ServiceLocation location
+  )
+  {
+    return factory.makeClient(serviceName, new FixedServiceLocator(location), StandardRetryPolicy.noRetries());
   }
 
   /**
@@ -246,23 +264,51 @@ public class EmbeddedServiceClient
   )
   {
     try {
-      return onAnyBroker(
-          b -> b.submitSqlQuery(
-              new ClientSqlQuery(
-                  StringUtils.format(sql, args),
-                  ResultFormat.CSV.name(),
-                  false,
-                  false,
-                  false,
-                  context,
-                  null
-              )
-          )
-      ).trim();
+      return onAnyBroker(b -> submitSql(b, StringUtils.format(sql, args), ResultFormat.CSV, context)).trim();
     }
     catch (Exception e) {
       throw new RuntimeException(e);
     }
+  }
+
+  /**
+   * Runs SQL once through a specific Broker or Router and returns the rows as JSON arrays.
+   * The endpoint must be reachable from the test JVM.
+   */
+  public JsonNode runSqlAt(final URI endpoint, final String sql)
+      throws IOException, InterruptedException
+  {
+    final ObjectMapper mapper = cluster.anyServer().bindings().jsonMapper();
+    final BrokerClient client = createBrokerClient(clientFactory, mapper, ServiceLocation.fromUri(endpoint));
+    return mapper.readTree(awaitResponse(endpoint, submitSql(client, sql, ResultFormat.ARRAY, null)));
+  }
+
+  /** Creates a client for an Overlord at a test-JVM-reachable address. */
+  public OverlordClient overlordClientAt(final URI endpoint, final ObjectMapper mapper)
+  {
+    final ServiceClient client = fixedClient(clientFactory, NodeRole.OVERLORD.getJsonName(), ServiceLocation.fromUri(endpoint));
+    return module.makeOverlordClient(mapper, client);
+  }
+
+  private static <T> T awaitResponse(final URI endpoint, final ListenableFuture<T> response)
+      throws IOException, InterruptedException
+  {
+    try {
+      return FutureUtils.get(response, true);
+    }
+    catch (ExecutionException e) {
+      throw new IOException("Request to " + endpoint + " failed: " + e.getCause(), e.getCause());
+    }
+  }
+
+  private static ListenableFuture<String> submitSql(
+      final BrokerClient client,
+      final String sql,
+      final ResultFormat resultFormat,
+      @Nullable final Map<String, Object> context
+  )
+  {
+    return client.submitSqlQuery(new ClientSqlQuery(sql, resultFormat.name(), false, false, false, context, null));
   }
 
   @Nullable
@@ -306,7 +352,7 @@ public class EmbeddedServiceClient
     return module.makeCoordinatorClient(getMapper(EmbeddedCoordinator.class), coordinatorServiceClient);
   }
 
-  private OverlordClient createOverlordClient()
+  OverlordClient createOverlordClient()
   {
     return module.makeOverlordClient(getMapper(EmbeddedOverlord.class), overlordServiceClient);
   }

@@ -20,6 +20,7 @@
 package org.apache.druid.testing.embedded;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -27,6 +28,7 @@ import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.indexing.TaskStatusResponse;
 import org.apache.druid.client.selector.Server;
+import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -54,6 +56,8 @@ import org.joda.time.chrono.ISOChronology;
 import org.junit.jupiter.api.Assertions;
 
 import java.io.Closeable;
+import java.io.IOException;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -162,6 +166,13 @@ public class EmbeddedClusterApis implements EmbeddedResource
     return client.runSql(sql, context, args);
   }
 
+  /** @see EmbeddedServiceClient#runSqlAt(URI, String) */
+  public JsonNode runSqlAt(final URI endpoint, final String sql)
+      throws IOException, InterruptedException
+  {
+    return client.runSqlAt(endpoint, sql);
+  }
+
   /**
    * Runs the given SQL query for a datasource and verifies the result.
    *
@@ -221,10 +232,18 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public void waitForTaskToSucceed(String taskId, LatchableEmitter emitter)
   {
-    Assertions.assertEquals(
-        TaskState.SUCCESS,
-        waitForTaskToFinish(taskId, emitter).getStatusCode()
-    );
+    waitForTaskToSucceed(taskId, emitter, client.createOverlordClient());
+  }
+
+  /** Waits for the completion metric and verifies the persisted status through the specified Overlord. */
+  public static void waitForTaskToSucceed(
+      final String taskId,
+      final LatchableEmitter emitter,
+      final OverlordClient overlord
+  )
+  {
+    final TaskStatus status = waitForTaskToFinish(taskId, emitter, overlord);
+    Assertions.assertEquals(TaskState.SUCCESS, status.getStatusCode(), status::getErrorMsg);
   }
 
   /**
@@ -234,11 +253,20 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public TaskStatus waitForTaskToFinish(String taskId, LatchableEmitter emitter)
   {
+    return waitForTaskToFinish(taskId, emitter, client.createOverlordClient());
+  }
+
+  private static TaskStatus waitForTaskToFinish(
+      final String taskId,
+      final LatchableEmitter emitter,
+      final OverlordClient overlord
+  )
+  {
     emitter.waitForEvent(
         event -> event.hasMetricName(TaskMetrics.RUN_DURATION)
                       .hasDimension(DruidMetrics.TASK_ID, taskId)
     );
-    return getTaskStatus(taskId);
+    return getTaskStatus(taskId, overlord);
   }
 
   /**
@@ -587,7 +615,12 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public TaskStatus getTaskStatus(String taskId)
   {
-    final TaskStatusPlus statusPlus = onLeaderOverlord(o -> o.taskStatus(taskId)).getStatus();
+    return getTaskStatus(taskId, client.createOverlordClient());
+  }
+
+  private static TaskStatus getTaskStatus(final String taskId, final OverlordClient overlord)
+  {
+    final TaskStatusPlus statusPlus = FutureUtils.getUnchecked(overlord.taskStatus(taskId), true).getStatus();
     Assertions.assertNotNull(statusPlus);
 
     return new TaskStatus(
