@@ -70,8 +70,8 @@ Each spatial dimension object in the `spatialDimensions` array is defined by the
 
 |Property|Description|Required|
 |--------|-----------|--------|
-|`dimName`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be an array of coordinate values.|yes|
-|`dims`|The list of dimension names that comprise the spatial dimension.|no|
+|`dimName`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be a single string of comma-separated coordinates, such as `"37.779,-122.417"`.|yes|
+|`dims`|The list of dimension names that comprise the spatial dimension. Druid uses them only when the event has no value for `dimName`. If you omit `dims`, Druid uses only the existing value of `dimName`.|no|
 
 For information on how to use the ingestion spec to configure ingestion, see [Ingestion spec reference](../ingestion/ingestion-spec.md).
 For general information on loading data in Druid, see [Ingestion](../ingestion/index.md).
