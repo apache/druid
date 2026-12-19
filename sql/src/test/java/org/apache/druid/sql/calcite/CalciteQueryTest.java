@@ -12798,6 +12798,38 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
+  @SqlTestFrameworkConfig.NumMergeBuffers(4)
+  @Test
+  public void testGroupingSetsWithExactCountDistinct()
+  {
+    // Regression test for https://github.com/apache/druid/issues/13125.
+    // GROUPING SETS combined with exact COUNT(DISTINCT) must return every grouping-set
+    // row, including the grand total. Before the fix, when useApproximateCountDistinct=false
+    // and useGroupingSetForExactDistinct=false (the defaults), the planner installed
+    // AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN, which drops the grouping-sets
+    // information, so the "()" grand-total row was missing from the result.
+    cannotVectorizeUnlessFallback();
+    msqIncompatible();
+    testBuilder()
+        .plannerConfig(PLANNER_CONFIG_NO_HLL)
+        .sql(
+            "SELECT dim2, COUNT(DISTINCT dim1)\n"
+            + "FROM druid.foo\n"
+            + "GROUP BY GROUPING SETS ((dim2), ())"
+        )
+        .expectedResults(
+            ResultMatchMode.RELAX_NULLS,
+            ImmutableList.of(
+                new Object[]{null, 2L},
+                new Object[]{"", 1L},
+                new Object[]{"a", 2L},
+                new Object[]{"abc", 1L},
+                new Object[]{null, 6L}
+            )
+        )
+        .run();
+  }
+
   @SqlTestFrameworkConfig.NumMergeBuffers(3)
   @Test
   public void testGroupingSetsWithOrderByDimension()
