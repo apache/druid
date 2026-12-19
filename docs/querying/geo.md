@@ -73,6 +73,10 @@ Each spatial dimension object in the `dimensions` array is defined by the follow
 |`name`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be an array of coordinate values.|yes|
 |`dims`|The list of dimension names that comprise the spatial dimension.|no|
 
+For compatibility, Druid still accepts the legacy `spatialDimensions` JSON property and converts its entries into
+spatial objects in `dimensions`. Serialized configurations use the `dimensions` array. New configurations should use
+the format shown above.
+
 For information on how to use the ingestion spec to configure ingestion, see [Ingestion spec reference](../ingestion/ingestion-spec.md).
 For general information on loading data in Druid, see [Ingestion](../ingestion/index.md).
 
