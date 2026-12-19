@@ -369,7 +369,6 @@ public class DimensionsSpec
   {
     private List<DimensionSchema> dimensions;
     private List<String> dimensionExclusions;
-    private List<SpatialDimensionSchema> spatialDimensions;
     private boolean includeAllDimensions;
     private boolean useSchemaDiscovery;
     private Boolean forceSegmentSortByTime;
@@ -406,13 +405,6 @@ public class DimensionsSpec
       return this;
     }
 
-    @Deprecated
-    public Builder setSpatialDimensions(List<SpatialDimensionSchema> spatialDimensions)
-    {
-      this.spatialDimensions = spatialDimensions;
-      return this;
-    }
-
     public Builder setIncludeAllDimensions(boolean includeAllDimensions)
     {
       this.includeAllDimensions = includeAllDimensions;
@@ -436,7 +428,7 @@ public class DimensionsSpec
       return new DimensionsSpec(
           dimensions,
           dimensionExclusions,
-          spatialDimensions,
+          null,
           includeAllDimensions,
           useSchemaDiscovery,
           forceSegmentSortByTime
