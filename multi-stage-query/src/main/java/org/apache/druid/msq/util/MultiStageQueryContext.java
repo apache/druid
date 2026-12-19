@@ -229,6 +229,7 @@ public class MultiStageQueryContext
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_SKETCH_ENCODING_MODE = "sketchEncoding";
+  private static final TypeReference<List<String>> TYPE_REFERENCE_LIST_STRING = new TypeReference<>() {};
   /**
    * @deprecated Use the default value of {@link QueryContextParameters#SKETCH_ENCODING} instead.
    */
@@ -851,7 +852,7 @@ public class MultiStageQueryContext
       try {
         // Not caching this ObjectMapper in a static, because we expect to use it infrequently (once per INSERT
         // query that uses this feature) and there is no need to keep it around longer than that.
-        return new ObjectMapper().readValue(listString, new TypeReference<>() {});
+        return new ObjectMapper().readValue(listString, TYPE_REFERENCE_LIST_STRING);
       }
       catch (JsonProcessingException e) {
         throw QueryContexts.badValueException(keyName, "CSV or JSON array", listString);
