@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.system.query;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Iterables;
 import com.google.inject.Inject;
@@ -53,7 +54,17 @@ import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.filter.AndDimFilter;
+import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.filter.DimFilter;
+import org.apache.druid.query.filter.EqualityFilter;
+import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.filter.LikeDimFilter;
+import org.apache.druid.query.filter.NotDimFilter;
+import org.apache.druid.query.filter.NullFilter;
+import org.apache.druid.query.filter.OrDimFilter;
+import org.apache.druid.query.filter.RangeFilter;
+import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.query.filter.TypedInFilter;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.scan.ScanResultValue;
 import org.apache.druid.query.union.UnionQuery;
@@ -65,7 +76,6 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.SetAndVerifyContextQueryRunner;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.initialization.ServerConfig;
-import org.apache.druid.server.system.table.SystemTableAuthorization;
 import org.apache.druid.server.system.table.SystemTableColumnSelection;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.utils.CloseableUtils;
@@ -931,7 +941,7 @@ public class SystemTableQueryClient
       final Set<String> requiredColumns = conjunct.getRequiredColumns();
       if (requiredColumns.stream().allMatch(tableSignature::contains)
           && requiredColumns.stream().noneMatch(query.getVirtualColumns()::exists)
-          && (!descriptor.hasRowLevelAuthorization() || SystemTableAuthorization.isRowSafeFilter(conjunct))) {
+          && (!descriptor.hasRowLevelAuthorization() || canPushToNode(conjunct))) {
         nodeConjuncts.add(conjunct);
       }
     }
@@ -939,6 +949,28 @@ public class SystemTableQueryClient
       return null;
     }
     return nodeConjuncts.size() == 1 ? nodeConjuncts.getFirst() : new AndDimFilter(nodeConjuncts);
+  }
+
+  /**
+   * Whether a filter may be pushed to the node scans of a table with row-level authorization.
+   * Those scans run with the Broker's escalated identity, so the filter is evaluated on rows the caller can't see.
+   * Only filters that compare raw column values with literals are pushed, since evaluating them on a row can't fail or
+   * have effects that depend on the row, and so can't reveal hidden rows.
+   */
+  @VisibleForTesting
+  static boolean canPushToNode(final DimFilter filter)
+  {
+    return switch (filter) {
+      case SelectorDimFilter selector -> selector.getExtractionFn() == null;
+      case InDimFilter in -> in.getExtractionFn() == null;
+      case BoundDimFilter bound -> bound.getExtractionFn() == null;
+      case LikeDimFilter like -> like.getExtractionFn() == null;
+      case EqualityFilter _, TypedInFilter _, NullFilter _, RangeFilter _ -> true;
+      case AndDimFilter and -> and.getFields().stream().allMatch(SystemTableQueryClient::canPushToNode);
+      case OrDimFilter or -> or.getFields().stream().allMatch(SystemTableQueryClient::canPushToNode);
+      case NotDimFilter not -> canPushToNode(not.getField());
+      default -> false;
+    };
   }
 
   private static DruidServer toDruidServer(final DiscoveryDruidNode discoveryNode)

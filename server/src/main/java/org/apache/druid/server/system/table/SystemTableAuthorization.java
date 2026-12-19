@@ -22,18 +22,6 @@ package org.apache.druid.server.system.table;
 
 import org.apache.druid.error.DruidException;
 import org.apache.druid.query.SystemTableAccess;
-import org.apache.druid.query.filter.AndDimFilter;
-import org.apache.druid.query.filter.BoundDimFilter;
-import org.apache.druid.query.filter.DimFilter;
-import org.apache.druid.query.filter.EqualityFilter;
-import org.apache.druid.query.filter.InDimFilter;
-import org.apache.druid.query.filter.LikeDimFilter;
-import org.apache.druid.query.filter.NotDimFilter;
-import org.apache.druid.query.filter.NullFilter;
-import org.apache.druid.query.filter.OrDimFilter;
-import org.apache.druid.query.filter.RangeFilter;
-import org.apache.druid.query.filter.SelectorDimFilter;
-import org.apache.druid.query.filter.TypedInFilter;
 import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AllowAllAuthorizer;
 import org.apache.druid.server.security.AuthenticationResult;
@@ -66,25 +54,6 @@ public final class SystemTableAuthorization
 
   private SystemTableAuthorization()
   {
-  }
-
-  /**
-   * Whether a filter only compares raw column values with literals, so evaluating it on a row can't fail or have
-   * effects that depend on the row. Such a filter can run before row authorization without revealing hidden rows.
-   */
-  public static boolean isRowSafeFilter(final DimFilter filter)
-  {
-    return switch (filter) {
-      case SelectorDimFilter selector -> selector.getExtractionFn() == null;
-      case InDimFilter in -> in.getExtractionFn() == null;
-      case BoundDimFilter bound -> bound.getExtractionFn() == null;
-      case LikeDimFilter like -> like.getExtractionFn() == null;
-      case EqualityFilter _, TypedInFilter _, NullFilter _, RangeFilter _ -> true;
-      case AndDimFilter and -> and.getFields().stream().allMatch(SystemTableAuthorization::isRowSafeFilter);
-      case OrDimFilter or -> or.getFields().stream().allMatch(SystemTableAuthorization::isRowSafeFilter);
-      case NotDimFilter not -> isRowSafeFilter(not.getField());
-      default -> false;
-    };
   }
 
   /**
