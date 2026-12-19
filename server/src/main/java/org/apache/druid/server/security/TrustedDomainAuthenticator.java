@@ -119,11 +119,11 @@ public class TrustedDomainAuthenticator implements Authenticator
         if (useForwardedHeaders) {
           String forwarded_for = getForwardedAddress(request);
           if (forwarded_for != null) {
-            LOGGER.debug("Forwarded IP Address: %s", remoteAddr);
+            LOGGER.debug("Forwarded IP Address: %s", forwarded_for);
             remoteAddr = forwarded_for;
           }
         }
-        if (remoteAddr.endsWith(domain)) {
+        if (matchesDomain(remoteAddr, domain)) {
           request.setAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT, authenticationResult);
         }
         chain.doFilter(request, response);
@@ -143,10 +143,29 @@ public class TrustedDomainAuthenticator implements Authenticator
     if (request instanceof HttpServletRequest) {
       String forwarded_for = ((HttpServletRequest) request).getHeader(X_FORWARDED_FOR);
       if (!Strings.isNullOrEmpty(forwarded_for)) {
-        return forwarded_for.split(",")[0];
+        // Use the rightmost entry: it is the one appended by the proxy closest to Druid. Entries to its
+        // left were supplied by the client or by upstream hops and cannot be trusted.
+        final String[] hops = forwarded_for.split(",");
+        final String last = hops[hops.length - 1].trim();
+        return last.isEmpty() ? null : last;
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if {@code address} equals {@code domain} or is a subdomain of it, i.e. ends with
+   * {@code "." + domain}. A bare suffix match is not enough: "nottest.com" must not match "test.com".
+   */
+  static boolean matchesDomain(String address, String domain)
+  {
+    if (address == null) {
+      return false;
+    }
+    if (domain.startsWith(".")) {
+      return address.endsWith(domain);
+    }
+    return address.equals(domain) || address.endsWith("." + domain);
   }
 
   @Override
