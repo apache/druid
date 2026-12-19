@@ -86,7 +86,7 @@ The parameters are as follows
 |`firstCacheTimeout`|How long to wait (in ms) for the first run of the cache to populate. 0 indicates to not wait|No|`0` (do not wait)|
 |`injective`|If the underlying map is [injective](./lookups.md#query-rewrites) (keys and values are unique) then optimizations can occur internally by setting this to `true`|No|`false`|
 
-Lookup loading is asynchronous whether or not `firstCacheTimeout` is set: a process accepts the Coordinator's request to load a lookup before the lookup starts, and `firstCacheTimeout` only controls how long the process's lookup loading thread waits for the first cache population. Monitor the logs of the processes using lookups for repeated failures.
+The Coordinator's request to load a lookup returns before the lookup starts, so `firstCacheTimeout` is not related to the Coordinator's request timeout. If `firstCacheTimeout` is non-zero, starting the lookup waits up to that long for the first cache population, and the start fails (and is retried) if the population does not finish successfully in time. If it is `0`, the lookup starts without waiting for the cache. Lookups loaded when a process starts are loaded before the process finishes starting, so a non-zero `firstCacheTimeout` can delay process startup. Monitor the logs of the processes using lookups for failures.
 
 Proper functionality of globally cached lookups requires the following extension to be loaded on the Broker, Peon, and Historical processes:
 `druid-lookups-cached-global`
