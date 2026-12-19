@@ -35,6 +35,11 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
           'Enable smart segment loading mode for optimized performance (default: true)',
       },
       {
+        value: 'preferAssignmentBySegmentLoadSpec',
+        documentation:
+          'Prefer assigning a segment to a Historical already serving a different segment with the same load spec, so it can reuse the cached copy (default: false)',
+      },
+      {
         value: 'maxSegmentsToMove',
         documentation:
           'Maximum segments that can be moved in a Historical tier per run (default: 100)',
@@ -155,6 +160,16 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
     completions: [
       { value: 'true', documentation: 'Use round robin assignment (default)' },
       { value: 'false', documentation: 'Use balancer strategy for assignment' },
+    ],
+  },
+  {
+    path: '$.preferAssignmentBySegmentLoadSpec',
+    completions: [
+      {
+        value: 'true',
+        documentation: 'Prefer assigning to a Historical already serving the same load spec',
+      },
+      { value: 'false', documentation: 'Assign using the normal strategy (default)' },
     ],
   },
   // Numeric values

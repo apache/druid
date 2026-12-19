@@ -40,6 +40,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -67,6 +68,7 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
   private final Set<String> allTiersInCluster;
 
   private final boolean useRoundRobinAssignment;
+  private final boolean preferAssignmentBySegmentLoadSpec;
   private final Map<String, Set<String>> historicalTierAliases;
   private final Map<String, String> tierToAliasName;
 
@@ -89,7 +91,8 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
     this.strategy = strategy;
     this.loadQueueManager = loadQueueManager;
     this.allTiersInCluster = Set.copyOf(cluster.getTierNames());
-    this.replicaCountMap = SegmentReplicaCountMap.create(cluster);
+    this.preferAssignmentBySegmentLoadSpec = loadingConfig.isPreferAssignmentBySegmentLoadSpec();
+    this.replicaCountMap = SegmentReplicaCountMap.create(cluster, preferAssignmentBySegmentLoadSpec);
     this.replicationThrottler = createReplicationThrottler(cluster, loadingConfig);
     this.useRoundRobinAssignment = loadingConfig.isUseRoundRobinSegmentAssignment();
     this.serverSelector = useRoundRobinAssignment ? new RoundRobinServerSelector(cluster) : null;
@@ -1058,20 +1061,36 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
       return 0;
     }
 
-    final List<ServerHolder> eligibleServers = segmentStatus.getServersEligibleToLoad();
+    int numLoadsQueued = 0;
+    if (preferAssignmentBySegmentLoadSpec) {
+      // Try servers already serving a replica with the same load spec first
+      numLoadsQueued = loadReplicasWithMatchingLoadSpec(numToLoad, segment, tier, isAlreadyLoadedOnTier, profile);
+      if (numLoadsQueued >= numToLoad) {
+        return numLoadsQueued;
+      }
+    }
+
+    // Exclude servers already used above, since getServersEligibleToLoad()'s snapshot predates that queuing.
+    final List<ServerHolder> eligibleServers = segmentStatus.getServersEligibleToLoad()
+                                                             .stream()
+                                                             .filter(server -> server.getActionOnSegment(segment) == null)
+                                                             .collect(Collectors.toList());
     if (eligibleServers.isEmpty()) {
-      incrementSkipStat(Stats.Segments.ASSIGN_SKIPPED, "No eligible server", segment, tier);
-      return 0;
+      if (numLoadsQueued == 0) {
+        incrementSkipStat(Stats.Segments.ASSIGN_SKIPPED, "No eligible server", segment, tier);
+      }
+      return numLoadsQueued;
     }
 
     final Iterator<ServerHolder> serverIterator = serversToLoadSegment(segment, tier, eligibleServers);
     if (!serverIterator.hasNext()) {
-      incrementSkipStat(Stats.Segments.ASSIGN_SKIPPED, "No strategic server", segment, tier);
-      return 0;
+      if (numLoadsQueued == 0) {
+        incrementSkipStat(Stats.Segments.ASSIGN_SKIPPED, "No strategic server", segment, tier);
+      }
+      return numLoadsQueued;
     }
 
-    // Load the replicas on this tier
-    int numLoadsQueued = 0;
+    // Load the remaining replicas on this tier
     while (numLoadsQueued < numToLoad && serverIterator.hasNext()) {
       ServerHolder server = serverIterator.next();
       boolean queuedSuccessfully = isAlreadyLoadedOnTier ? replicateSegment(segment, server, profile)
@@ -1080,6 +1099,43 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
     }
 
     return numLoadsQueued;
+  }
+
+  /**
+   * Queues loads of {@code segment} on servers in {@code tier} already serving a replica with the same load spec, so
+   * they can reuse the cached copy instead of a fresh deep-storage download.
+   *
+   * @return Number of loads successfully queued, up to {@code numToLoad}.
+   */
+  private int loadReplicasWithMatchingLoadSpec(
+      int numToLoad,
+      DataSegment segment,
+      String tier,
+      boolean isAlreadyLoadedOnTier,
+      @Nullable PartialLoadProfile profile
+  )
+  {
+    final Map<String, Object> loadSpec = segment.getLoadSpec();
+    if (loadSpec == null || loadSpec.isEmpty()) {
+      return 0;
+    }
+
+    final Set<ServerHolder> candidates = new LinkedHashSet<>();
+    for (SegmentReplicaCountMap.ServerWithSegment candidate : replicaCountMap.getServersWithLoadSpec(tier, loadSpec)) {
+      final ServerHolder server = candidate.server();
+      final DataSegment matched = candidate.segment();
+      // Trust the historical to reuse matched's cached data rather than need full additional space for segment.
+      final boolean eligible = !server.isDecommissioning()
+                               && !server.isLoadQueueFull()
+                               && server.getActionOnSegment(segment) == null
+                               && !server.getServedSegments().contains(segment)
+                               && server.getAvailableSize() + matched.getSize() >= segment.getSize();
+      if (eligible) {
+        candidates.add(server);
+      }
+    }
+
+    return queuePartialLoads(numToLoad, segment, candidates.iterator(), isAlreadyLoadedOnTier, profile);
   }
 
   /**
