@@ -902,17 +902,29 @@ public class SupervisorManager implements SupervisorStatsProvider
       autoscaler = supervisor.createAutoscaler(spec);
 
       supervisor.start();
-      if (autoscaler != null) {
-        autoscaler.start();
-      }
     }
     catch (Exception e) {
-      log.error("Failed to create and start supervisor: [%s]", spec.getId());
+      log.error(e, "Failed to create and start supervisor[%s]", id);
       throw new RuntimeException(e);
     }
 
-    if (persistSpec) {
-      metadataSupervisorManager.insert(id, spec);
+    try {
+      if (autoscaler != null) {
+        try {
+          autoscaler.start();
+        }
+        catch (Exception e) {
+          log.error(e, "Failed to start autoscaler for supervisor[%s]", id);
+          throw new RuntimeException(e);
+        }
+      }
+      if (persistSpec) {
+        metadataSupervisorManager.insert(id, spec);
+      }
+    }
+    catch (RuntimeException e) {
+      stopUnregisteredSupervisor(id, supervisor, autoscaler, e);
+      throw e;
     }
 
     supervisors.put(id, Pair.of(supervisor, spec));
@@ -921,6 +933,36 @@ public class SupervisorManager implements SupervisorStatsProvider
     }
 
     return true;
+  }
+
+  private static void stopUnregisteredSupervisor(
+      final String id,
+      final Supervisor supervisor,
+      @Nullable final SupervisorTaskAutoScaler autoscaler,
+      final RuntimeException failure
+  )
+  {
+    if (autoscaler != null) {
+      try {
+        autoscaler.stop();
+      }
+      catch (Exception e) {
+        if (e != failure) {
+          failure.addSuppressed(e);
+        }
+        log.error(e, "Failed to stop autoscaler for unregistered supervisor[%s]", id);
+      }
+    }
+
+    try {
+      supervisor.stop(false);
+    }
+    catch (Exception e) {
+      if (e != failure) {
+        failure.addSuppressed(e);
+      }
+      log.error(e, "Failed to stop unregistered supervisor[%s]", id);
+    }
   }
 
   private StreamSupervisor requireStreamSupervisor(final String supervisorId, final String operation)
