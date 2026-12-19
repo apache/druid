@@ -146,28 +146,29 @@ public class EmbeddedMSQParquetIngestionTest extends EmbeddedClusterTestBase
                                : StringUtils.format("{\"type\":\"http\",\"uris\":[\"%s\"]}", uri);
 
     final String sql = StringUtils.format(
-        "REPLACE INTO %s OVERWRITE ALL\n"
-        + "SELECT\n"
-        + "  TIME_PARSE(\"timestamp\") AS __time,\n"
-        + "  \"page\",\n"
-        + "  \"added\",\n"
-        + "  \"delta\",\n"
-        + "  \"deleted\",\n"
-        + "  \"namespace\"\n"
-        + "FROM TABLE(\n"
-        + "  EXTERN(\n"
-        + "    '%s',\n"
-        + "    '{\"type\":\"parquet\",\"pruneColumns\":true,\"directRead\":true}'\n"
-        + "  )\n"
-        + ") EXTEND (\n"
-        + "  \"timestamp\" VARCHAR,\n"
-        + "  \"page\" VARCHAR,\n"
-        + "  \"added\" BIGINT,\n"
-        + "  \"delta\" BIGINT,\n"
-        + "  \"deleted\" BIGINT,\n"
-        + "  \"namespace\" VARCHAR\n"
-        + ")\n"
-        + "PARTITIONED BY DAY",
+        """
+        REPLACE INTO %s OVERWRITE ALL
+        SELECT
+          TIME_PARSE("timestamp") AS __time,
+          "page",
+          "added",
+          "delta",
+          "deleted",
+          "namespace"
+        FROM TABLE(
+          EXTERN(
+            '%s',
+            '{"type":"parquet","pruneColumns":true,"directRead":true}'
+          )
+        ) EXTEND (
+          "timestamp" VARCHAR,
+          "page" VARCHAR,
+          "added" BIGINT,
+          "delta" BIGINT,
+          "deleted" BIGINT,
+          "namespace" VARCHAR
+        )
+        PARTITIONED BY DAY""",
         dataSource,
         inputSource
     );
@@ -179,9 +180,10 @@ public class EmbeddedMSQParquetIngestionTest extends EmbeddedClusterTestBase
     cluster.callApi().verifySqlQuery(
         "SELECT __time, page, added, delta, deleted, namespace FROM %s ORDER BY __time",
         dataSource,
-        "2013-08-31T01:02:33.000Z,Gypsy Danger,57,-143,200,article\n"
-        + "2013-08-31T03:32:45.000Z,Striker Eureka,459,330,129,wikipedia\n"
-        + "2013-08-31T07:11:21.000Z,Cherno Alpha,123,111,12,article"
+        """
+        2013-08-31T01:02:33.000Z,Gypsy Danger,57,-143,200,article
+        2013-08-31T03:32:45.000Z,Striker Eureka,459,330,129,wikipedia
+        2013-08-31T07:11:21.000Z,Cherno Alpha,123,111,12,article"""
     );
   }
 }
