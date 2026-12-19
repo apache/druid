@@ -63,6 +63,8 @@ class LookupListeningResource extends ListenerResource
 
   private static final TypeReference<LookupsState<Object>> LOOKUPS_STATE_GENERIC_REFERENCE =
       new TypeReference<>() {};
+  private static final TypeReference<LookupExtractorFactory> LOOKUP_EXTRACTOR_FACTORY_REFERENCE =
+      new TypeReference<>() {};
 
   @Inject
   public LookupListeningResource(
@@ -78,7 +80,7 @@ class LookupListeningResource extends ListenerResource
     super(
         jsonMapper,
         smileMapper,
-        new AbstractListenerHandler<LookupExtractorFactory>(new TypeReference<>() {})
+        new AbstractListenerHandler<LookupExtractorFactory>(LOOKUP_EXTRACTOR_FACTORY_REFERENCE)
         {
           @Override
           public Response handleUpdates(InputStream inputStream, ObjectMapper mapper)
