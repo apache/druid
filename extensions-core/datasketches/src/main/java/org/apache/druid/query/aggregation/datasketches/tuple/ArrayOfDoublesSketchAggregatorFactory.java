@@ -76,7 +76,7 @@ public class ArrayOfDoublesSketchAggregatorFactory extends AggregatorFactory
     this.name = Preconditions.checkNotNull(name, "Must have a valid, non-null aggregator name");
     this.fieldName = Preconditions.checkNotNull(fieldName, "Must have a valid, non-null fieldName");
     this.nominalEntries = nominalEntries == null ? ThetaUtil.DEFAULT_NOMINAL_ENTRIES : nominalEntries;
-    Util.checkIfIntPowerOf2(this.nominalEntries, "nominalEntries");
+    Util.checkIfPowerOf2(this.nominalEntries, "nominalEntries");
     this.metricColumns = metricColumns;
     this.numberOfValues = numberOfValues == null ? (metricColumns == null ? 1 : metricColumns.size()) : numberOfValues;
     if (metricColumns != null && metricColumns.size() != this.numberOfValues) {
