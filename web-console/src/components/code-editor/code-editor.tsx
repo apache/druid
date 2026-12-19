@@ -26,9 +26,19 @@ import {
   indentMore,
 } from '@codemirror/commands';
 import type { LanguageSupport } from '@codemirror/language';
-import { bracketMatching, indentUnit, syntaxHighlighting } from '@codemirror/language';
+import {
+  bracketMatching,
+  codeFolding,
+  ensureSyntaxTree,
+  foldable,
+  foldEffect,
+  foldGutter,
+  foldKeymap,
+  indentUnit,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
-import type { ChangeSpec, Extension } from '@codemirror/state';
+import type { ChangeSpec, Extension, StateEffect } from '@codemirror/state';
 import {
   Annotation,
   Compartment,
@@ -88,6 +98,8 @@ export interface CodeEditorProps {
   /** For a size that changes, the rest is best set with CSS on className. With no height the editor grows with the text */
   style?: React.CSSProperties;
   showLineNumbers?: boolean;
+  /** Shows a gutter to fold and unfold the blocks of the language (the objects and arrays of Hjson) */
+  showFoldGutter?: boolean;
   /** Pads the text on all sides (in px), the default is a bit of horizontal padding */
   padding?: number;
   /** Drops the editor's own background */
@@ -140,6 +152,37 @@ function getTooltipHost(): HTMLElement {
 
 function lineNumbersExtension(showLineNumbers: boolean | undefined): Extension {
   return showLineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [];
+}
+
+function foldGutterExtension(showFoldGutter: boolean | undefined): Extension {
+  return showFoldGutter ? [codeFolding(), foldGutter(), keymap.of(foldKeymap)] : [];
+}
+
+/**
+ * Folds every foldable block except the one that holds the whole text (like the outer object of a JSON document), so
+ * that only its top level properties stay visible. Folds nest: unfolding a block shows its children folded.
+ */
+export function collapseAll(view: EditorView): boolean {
+  const { state } = view;
+  // Fold the whole text, not just the part that has been parsed so far
+  ensureSyntaxTree(state, state.doc.length, 1000);
+
+  const text = state.doc.toString();
+  const firstLine = state.doc.lineAt(text.length - text.trimStart().length).number;
+  const lastLine = state.doc.lineAt(text.trimEnd().length).number;
+
+  const effects: StateEffect<unknown>[] = [];
+  for (let lineNumber = 1; lineNumber <= state.doc.lines; lineNumber++) {
+    const line = state.doc.line(lineNumber);
+    const range = foldable(state, line.from, line.to);
+    if (!range) continue;
+    const enclosesEverything =
+      lineNumber === firstLine && state.doc.lineAt(range.to).number === lastLine;
+    if (!enclosesEverything) effects.push(foldEffect.of(range));
+  }
+  if (!effects.length) return false;
+  view.dispatch({ effects });
+  return true;
 }
 
 function paddingExtension(padding: number | undefined): Extension {
@@ -239,6 +282,7 @@ export function CodeEditor(props: CodeEditorProps) {
     autoFocus,
     style,
     showLineNumbers,
+    showFoldGutter,
     padding,
     transparentBackground,
     placeholder,
@@ -252,6 +296,7 @@ export function CodeEditor(props: CodeEditorProps) {
     language: new Compartment(),
     readOnly: new Compartment(),
     lineNumbers: new Compartment(),
+    foldGutter: new Compartment(),
     padding: new Compartment(),
     transparentBackground: new Compartment(),
     placeholder: new Compartment(),
@@ -288,6 +333,7 @@ export function CodeEditor(props: CodeEditorProps) {
       compartments.language.of(language ?? []),
       compartments.readOnly.of(readOnlyExtension(readOnly)),
       compartments.lineNumbers.of(lineNumbersExtension(showLineNumbers)),
+      compartments.foldGutter.of(foldGutterExtension(showFoldGutter)),
       compartments.placeholder.of(placeholderTextExtension(placeholder)),
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
@@ -371,6 +417,12 @@ export function CodeEditor(props: CodeEditorProps) {
       effects: compartments.lineNumbers.reconfigure(lineNumbersExtension(showLineNumbers)),
     });
   }, [compartments, showLineNumbers]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: compartments.foldGutter.reconfigure(foldGutterExtension(showFoldGutter)),
+    });
+  }, [compartments, showFoldGutter]);
 
   useEffect(() => {
     viewRef.current?.dispatch({

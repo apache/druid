@@ -81,6 +81,23 @@ export const codeEditorTheme = EditorView.theme(
       padding: '0 13px 0 21px',
       minWidth: '0',
     },
+    '.cm-foldGutter .cm-gutterElement': {
+      padding: '0 4px',
+      cursor: 'pointer',
+    },
+    '.cm-foldGutter .cm-gutterElement:hover': {
+      color: '#ffffff',
+    },
+    // A folded object or array, like `{… 12 keys}`
+    '.cm-foldPlaceholder': {
+      backgroundColor: `rgba(${GRAY1}, 0.6)`,
+      border: 'none',
+      borderRadius: '3px',
+      color: GRAY5,
+      padding: '0 4px',
+      margin: '0 2px',
+      cursor: 'pointer',
+    },
     '.cm-placeholder': {
       color: '#657b83',
       opacity: '0.7',

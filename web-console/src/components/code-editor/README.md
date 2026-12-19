@@ -73,6 +73,7 @@ const sqlLanguage = useMemo(() => dsql({ availableSqlFunctions }), [availableSql
 | `className`             | `string`                  | Added to the wrapper `div` (which always has the `code-editor` class). Size the editor with CSS on it.                       |
 | `style`                 | `CSSProperties`           | Inline styles for the wrapper, for a size that changes (like `JsonInput`'s `height`). With no height it grows with the text. |
 | `showLineNumbers`       | `boolean`                 | Shows the line numbers.                                                                                                      |
+| `showFoldGutter`        | `boolean`                 | Shows a gutter to fold objects and arrays (Hjson) and enables the fold shortcuts. See also `collapseAll(view)`.              |
 | `padding`               | `number`                  | Pads the text on all sides (in px). By default there is only a little horizontal padding.                                    |
 | `transparentBackground` | `boolean`                 | Drops the editor's own background.                                                                                           |
 | `placeholder`           | `string`                  | Shown while the editor is empty.                                                                                             |
