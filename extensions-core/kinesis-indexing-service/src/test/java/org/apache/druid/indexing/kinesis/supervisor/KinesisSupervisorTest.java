@@ -315,7 +315,8 @@ public class KinesisSupervisorTest extends EasyMockSupport
     autoScalerConfigMap.put("taskCountMin", 1);
     autoScalerConfigMap.put("scaleInStep", 1);
     autoScalerConfigMap.put("scaleOutStep", 2);
-    autoScalerConfigMap.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfigMap.put("minScaleUpDelay", "PT20M");
+    autoScalerConfigMap.put("minScaleDownDelay", "PT20M");
 
     AutoScalerConfig autoScalerConfig = OBJECT_MAPPER.convertValue(autoScalerConfigMap, AutoScalerConfig.class);
     supervisor = getTestableSupervisor(
@@ -389,7 +390,8 @@ public class KinesisSupervisorTest extends EasyMockSupport
     autoScalerConfigMap.put("taskCountMin", 1);
     autoScalerConfigMap.put("scaleInStep", 1);
     autoScalerConfigMap.put("scaleOutStep", 2);
-    autoScalerConfigMap.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfigMap.put("minScaleUpDelay", "PT20M");
+    autoScalerConfigMap.put("minScaleDownDelay", "PT20M");
 
     AutoScalerConfig autoScalerConfig = OBJECT_MAPPER.convertValue(autoScalerConfigMap, AutoScalerConfig.class);
     supervisor = getTestableSupervisor(
