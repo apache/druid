@@ -58,9 +58,20 @@ import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.extraction.UpperExtractionFn;
 import org.apache.druid.query.filter.AndDimFilter;
+import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.filter.DimFilter;
+import org.apache.druid.query.filter.EqualityFilter;
+import org.apache.druid.query.filter.ExpressionDimFilter;
+import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.filter.LikeDimFilter;
+import org.apache.druid.query.filter.NotDimFilter;
+import org.apache.druid.query.filter.NullFilter;
+import org.apache.druid.query.filter.OrDimFilter;
+import org.apache.druid.query.filter.RangeFilter;
 import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.query.filter.TypedInFilter;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.scan.ScanResultValue;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
@@ -82,11 +93,13 @@ import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableRowGroup;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
+import org.apache.druid.server.system.table.TaskTableDescriptor;
 import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
@@ -165,7 +178,7 @@ public class SystemTableQueryClientTest
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
     final SystemTableNode node = new SystemTableNode(brokerNode);
     node.addNodeRole(brokerNode.getNodeRole());
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(List.of(node));
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(List.of(node));
 
     final SystemTableDataProvider provider = (filters, columns, maxRows) ->
         SystemTableRowGroup.fromRows(List.<Object[]>of(new Object[]{"local"}), columns, maxRows);
@@ -343,7 +356,7 @@ public class SystemTableQueryClientTest
       }
     };
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
-    Mockito.when(nodeLocator.locate(gathered)).thenReturn(List.of());
+    Mockito.when(nodeLocator.locate(Mockito.eq(gathered), Mockito.any())).thenReturn(List.of());
     final SystemTableQueryClient client = newClient(
         nodeLocator,
         Mockito.mock(DirectDruidClientFactory.class),
@@ -375,7 +388,7 @@ public class SystemTableQueryClientTest
     Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, left.getScope());
     Assertions.assertSame(localAccess, left.getAccess());
     Assertions.assertInstanceOf(InlineDataSource.class, children.get(1));
-    Mockito.verify(nodeLocator).locate(gathered);
+    Mockito.verify(nodeLocator).locate(Mockito.eq(gathered), Mockito.any());
     Mockito.verifyNoMoreInteractions(nodeLocator);
   }
 
@@ -787,6 +800,55 @@ public class SystemTableQueryClientTest
   }
 
   /**
+   * A table with row-level authorization keeps conjuncts that could fail on a hidden row, such as an expression, off
+   * the node scans, which run before the caller's access is applied. The resolved query still applies them.
+   */
+  @Test
+  public void testRowAuthorizedTableKeepsUnsafeConjunctsOffNodeScans()
+  {
+    final SystemTableDescriptor descriptor = new TaskTableDescriptor();
+    final EqualityFilter dataSourceFilter = new EqualityFilter("datasource", ColumnType.STRING, "secret", null);
+    final ScanQuery nodeQuery = captureNodeQuery(
+        descriptor,
+        Druids.newScanQueryBuilder()
+              .dataSource(new SystemTableDataSource(descriptor.getTableName()))
+              .eternityInterval()
+              .filters(
+                  new AndDimFilter(
+                      dataSourceFilter,
+                      new ExpressionDimFilter("strlen(error_msg) > 100", ExprMacroTable.nil())
+                  )
+              )
+              .build()
+    );
+
+    Assertions.assertEquals(dataSourceFilter, nodeQuery.getFilter());
+  }
+
+  /**
+   * The node scans of a table with row-level authorization use the server's scatter-gather limit, since a lower limit
+   * set by the caller would fail with the bytes of rows the caller may not see.
+   */
+  @Test
+  public void testRowAuthorizedTableIgnoresCallerScatterGatherLimit()
+  {
+    final SystemTableDescriptor descriptor = new TaskTableDescriptor();
+    final ScanQuery nodeQuery = captureNodeQuery(
+        descriptor,
+        Druids.newScanQueryBuilder()
+              .dataSource(new SystemTableDataSource(descriptor.getTableName()))
+              .eternityInterval()
+              .context(QueryContext.ofMap(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, 1L))
+              .build()
+    );
+
+    Assertions.assertEquals(
+        new ServerConfig().getMaxScatterGatherBytes(),
+        nodeQuery.context().get(QueryContextParameters.MAX_SCATTER_GATHER_BYTES)
+    );
+  }
+
+  /**
    * A virtual column that replaces a column of the table must not reach the node scans: the gathered rows must hold the
    * table's own values, which are authorized on the Broker after they are gathered. Filters on such a column aren't
    * pushed down either.
@@ -1088,7 +1150,7 @@ public class SystemTableQueryClientTest
   )
   {
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(
         discoveryNodes.stream().map(discoveryNode -> {
           final SystemTableNode systemTableNode = new SystemTableNode(discoveryNode);
           systemTableNode.addNodeRole(discoveryNode.getNodeRole());
@@ -1139,7 +1201,7 @@ public class SystemTableQueryClientTest
   )
   {
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(
         discoveryNodes.stream().map(discoveryNode -> {
           final SystemTableNode systemTableNode = new SystemTableNode(discoveryNode);
           systemTableNode.addNodeRole(discoveryNode.getNodeRole());
@@ -1305,7 +1367,7 @@ public class SystemTableQueryClientTest
     final DiscoveryDruidNode discoveryNode = testNode();
     final SystemTableNode systemTableNode = new SystemTableNode(discoveryNode);
     systemTableNode.addNodeRole(discoveryNode.getNodeRole());
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(List.of(systemTableNode));
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(List.of(systemTableNode));
     final DirectDruidClientFactory directClientFactory = Mockito.mock(DirectDruidClientFactory.class);
     Mockito.when(directClientFactory.makeDirectClient(ArgumentMatchers.any())).thenAnswer(ignored -> {
       @SuppressWarnings("unchecked")
@@ -1511,5 +1573,53 @@ public class SystemTableQueryClientTest
     {
       return (authenticationResult, authorizerMapper) -> SystemTableAccess.ALL_ROWS;
     }
+  }
+
+  /**
+   * Only filters that compare raw column values with literals can be pushed to node scans, since node scans read rows
+   * before they are authorized.
+   * An extraction fn or an expression can compute on values of rows the caller can't read, so they are unsafe.
+   * A compound filter is safe only when every child is.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("canPushToNodeFilters")
+  public void testCanPushToNode(final String name, final DimFilter filter, final boolean expectedPushable)
+  {
+    Assertions.assertEquals(expectedPushable, SystemTableQueryClient.canPushToNode(filter));
+  }
+
+  private static Stream<Arguments> canPushToNodeFilters()
+  {
+    final DimFilter safe = new SelectorDimFilter("datasource", "wikipedia", null);
+    final DimFilter expression = new ExpressionDimFilter("strlen(error_msg) > 10", ExprMacroTable.nil());
+    final UpperExtractionFn upper = new UpperExtractionFn(null);
+    return Stream.of(
+        Arguments.of("selector", safe, true),
+        Arguments.of("in", new InDimFilter("datasource", List.of("wikipedia"), null), true),
+        Arguments.of("bound", new BoundDimFilter("datasource", "a", "b", false, false, false, null, null), true),
+        Arguments.of("like", new LikeDimFilter("task_id", "index_%", null, null), true),
+        Arguments.of("equality", new EqualityFilter("datasource", ColumnType.STRING, "wikipedia", null), true),
+        Arguments.of(
+            "typed in",
+            new TypedInFilter("datasource", ColumnType.STRING, List.of("wikipedia"), null, null),
+            true
+        ),
+        Arguments.of("null", new NullFilter("datasource", null), true),
+        Arguments.of("range", new RangeFilter("datasource", ColumnType.STRING, "a", "b", false, false, null), true),
+        Arguments.of("and of safe", new AndDimFilter(safe, safe), true),
+        Arguments.of("or of safe", new OrDimFilter(safe, safe), true),
+        Arguments.of("not of safe", new NotDimFilter(safe), true),
+        Arguments.of("selector with extraction fn", new SelectorDimFilter("datasource", "WIKIPEDIA", upper), false),
+        Arguments.of("in with extraction fn", new InDimFilter("datasource", List.of("WIKIPEDIA"), upper), false),
+        Arguments.of(
+            "bound with extraction fn",
+            new BoundDimFilter("datasource", "A", "B", false, false, false, upper, null),
+            false
+        ),
+        Arguments.of("like with extraction fn", new LikeDimFilter("task_id", "INDEX_%", null, upper), false),
+        Arguments.of("expression", expression, false),
+        Arguments.of("and with expression", new AndDimFilter(safe, expression), false),
+        Arguments.of("not of expression", new NotDimFilter(expression), false)
+    );
   }
 }

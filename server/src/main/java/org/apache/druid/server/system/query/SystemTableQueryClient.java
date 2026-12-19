@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.system.query;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Iterables;
 import com.google.inject.Inject;
@@ -53,7 +54,17 @@ import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.filter.AndDimFilter;
+import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.filter.DimFilter;
+import org.apache.druid.query.filter.EqualityFilter;
+import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.filter.LikeDimFilter;
+import org.apache.druid.query.filter.NotDimFilter;
+import org.apache.druid.query.filter.NullFilter;
+import org.apache.druid.query.filter.OrDimFilter;
+import org.apache.druid.query.filter.RangeFilter;
+import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.query.filter.TypedInFilter;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.scan.ScanResultValue;
 import org.apache.druid.query.union.UnionQuery;
@@ -77,6 +88,7 @@ import java.net.SocketException;
 import java.net.UnknownHostException;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -310,15 +322,31 @@ public class SystemTableQueryClient
                  .limit(Long.MAX_VALUE)
                  .filters(getNodeScanFilter(dataSource, descriptor, owningQuery))
                  .columns(getNodeScanColumns(dataSource, descriptor, owningQuery))
-                 .context(owningQuery.withOverriddenContext(
-                     QueryContext.ofMap(
-                         QueryContextParameters.QUERY_FAIL_TIME,
-                         getNodeFailTime(owningQuery),
-                         QueryContextParameters.BY_SEGMENT,
-                         false
-                     )
-                 ).getContext())
+                 .context(owningQuery.withOverriddenContext(makeNodeContextOverrides(descriptor, owningQuery))
+                                     .getContext())
                  .build();
+  }
+
+  private Map<String, Object> makeNodeContextOverrides(
+      final SystemTableDescriptor descriptor,
+      final Query<?> owningQuery
+  )
+  {
+    final Map<String, Object> overrides = new HashMap<>(
+        QueryContext.ofMap(
+            QueryContextParameters.QUERY_FAIL_TIME,
+            getNodeFailTime(owningQuery),
+            QueryContextParameters.BY_SEGMENT,
+            false
+        )
+    );
+    if (descriptor.hasRowLevelAuthorization()) {
+      // The node scans read rows the caller may not see, so a limit the caller lowered must not report their bytes.
+      overrides.putAll(
+          QueryContext.ofMap(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, serverConfig.getMaxScatterGatherBytes())
+      );
+    }
+    return overrides;
   }
 
   private List<QueryRunner<ScanResultValue>> makeNodeRunners(
@@ -328,7 +356,7 @@ public class SystemTableQueryClient
   )
   {
     final List<QueryRunner<ScanResultValue>> nodeRunners = new ArrayList<>();
-    for (final SystemTableNode node : nodeLocator.locate(descriptor)) {
+    for (final SystemTableNode node : nodeLocator.locate(descriptor, nodeQuery)) {
       nodeRunners.add(
           (queryPlus, responseContext) -> recoverNodeFailure(
               () -> runNodeQuery(nodeQuery, node, nodeSequencesCloser, queryPlus, responseContext),
@@ -920,7 +948,8 @@ public class SystemTableQueryClient
     for (final DimFilter conjunct : conjuncts) {
       final Set<String> requiredColumns = conjunct.getRequiredColumns();
       if (requiredColumns.stream().allMatch(tableSignature::contains)
-          && requiredColumns.stream().noneMatch(query.getVirtualColumns()::exists)) {
+          && requiredColumns.stream().noneMatch(query.getVirtualColumns()::exists)
+          && (!descriptor.hasRowLevelAuthorization() || canPushToNode(conjunct))) {
         nodeConjuncts.add(conjunct);
       }
     }
@@ -928,6 +957,31 @@ public class SystemTableQueryClient
       return null;
     }
     return nodeConjuncts.size() == 1 ? nodeConjuncts.getFirst() : new AndDimFilter(nodeConjuncts);
+  }
+
+  /**
+   * Whether a filter may be pushed to the node scans of a table with row-level authorization.
+   * Those scans run with the Broker's escalated identity, so the filter is evaluated on rows the caller can't see.
+   * Only filters that compare raw column values with literals are pushed, since evaluating them on a row can't fail or
+   * have effects that depend on the row, and so can't reveal hidden rows.
+   */
+  @VisibleForTesting
+  static boolean canPushToNode(final DimFilter filter)
+  {
+    return switch (filter) {
+      case SelectorDimFilter selector -> selector.getExtractionFn() == null;
+      case InDimFilter in -> in.getExtractionFn() == null;
+      case BoundDimFilter bound -> bound.getExtractionFn() == null;
+      case LikeDimFilter like -> like.getExtractionFn() == null;
+      case EqualityFilter ignored -> true;
+      case TypedInFilter ignored -> true;
+      case NullFilter ignored -> true;
+      case RangeFilter ignored -> true;
+      case AndDimFilter and -> and.getFields().stream().allMatch(SystemTableQueryClient::canPushToNode);
+      case OrDimFilter or -> or.getFields().stream().allMatch(SystemTableQueryClient::canPushToNode);
+      case NotDimFilter not -> canPushToNode(not.getField());
+      default -> false;
+    };
   }
 
   private static DruidServer toDruidServer(final DiscoveryDruidNode discoveryNode)
