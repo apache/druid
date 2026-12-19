@@ -19,10 +19,9 @@
 
 package org.apache.druid.server.system.table;
 
-import org.apache.druid.query.SystemTableAccess;
+import com.google.common.collect.Lists;
 import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.AllowAllAuthorizer;
-import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
@@ -31,11 +30,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public class SystemTableAuthorizationTest
 {
-  private static final AuthenticationResult AUTHENTICATION_RESULT =
-      new AuthenticationResult("test-user", AuthConfig.ALLOW_ALL_NAME, null, null);
+  private static final int DATASOURCE_COLUMN = 1;
 
   /**
    * Rows are filtered by READ permission on their datasource, and the authorizer is asked once per datasource.
@@ -55,37 +54,43 @@ public class SystemTableAuthorizationTest
         new Object[]{"s4", "denied"}
     );
 
-    final SystemTableAccess access = SystemTableAuthorization.dataSourceReadRowAuthorizer(1)
-                                                             .authorize(AUTHENTICATION_RESULT, mapper(authorizer));
+    final List<Object> ids = new ArrayList<>();
+    SystemTableAuthorization.dataSourceReadRowAuthorizer(DATASOURCE_COLUMN)
+                            .authorize(
+                                new AuthenticationResult("test", "authorizer", "test", null),
+                                new AuthorizerMapper(Map.of("authorizer", authorizer))
+                            )
+                            .filter(rows)
+                            .forEach(row -> ids.add(row[0]));
 
-    final List<Object> segmentIds = new ArrayList<>();
-    access.filter(rows).forEach(row -> segmentIds.add(row[0]));
-    Assertions.assertEquals(List.of("s1", "s3"), segmentIds);
+    Assertions.assertEquals(List.of("s1", "s3"), ids);
     Assertions.assertEquals(List.of("allowed", "denied"), authorizedDataSources);
   }
 
   /**
-   * The allow-all authorizer allows every row without checking rows one by one.
+   * A row without a datasource has no resource whose permission can be checked, so it is hidden from every caller.
+   * Allow-all authorization takes a shortcut that skips the permission check, so it is tested along with an authorizer
+   * that allows every datasource.
    */
   @Test
-  public void testDataSourceReadRowAuthorizerAllowsAllRowsForAllowAllAuthorizer()
+  public void testDataSourceReadRowAuthorizerDropsRowsWithoutDatasource()
   {
-    Assertions.assertSame(
-        SystemTableAccess.ALL_ROWS,
-        SystemTableAuthorization.dataSourceReadRowAuthorizer(1)
-                                .authorize(AUTHENTICATION_RESULT, mapper(new AllowAllAuthorizer(null)))
-    );
-  }
+    final Authorizer allowsEveryDatasource = (authenticationResult, resource, action) -> Access.OK;
+    final Object[] rowWithoutDatasource = new Object[]{"supervisor-none", null};
+    final Object[] rowWithDatasource = new Object[]{"supervisor-wikipedia", "wikipedia"};
 
-  private static AuthorizerMapper mapper(final Authorizer authorizer)
-  {
-    return new AuthorizerMapper(null)
-    {
-      @Override
-      public Authorizer getAuthorizer(final String name)
-      {
-        return authorizer;
-      }
-    };
+    for (final Authorizer authorizer : List.of(new AllowAllAuthorizer(null), allowsEveryDatasource)) {
+      final List<Object[]> result = Lists.newArrayList(
+          SystemTableAuthorization.dataSourceReadRowAuthorizer(DATASOURCE_COLUMN)
+                                  .authorize(
+                                      new AuthenticationResult("test", "authorizer", "test", null),
+                                      new AuthorizerMapper(Map.of("authorizer", authorizer))
+                                  )
+                                  .filter(List.of(rowWithoutDatasource, rowWithDatasource))
+      );
+
+      Assertions.assertEquals(1, result.size());
+      Assertions.assertSame(rowWithDatasource, result.getFirst());
+    }
   }
 }

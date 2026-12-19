@@ -20,9 +20,11 @@
 package org.apache.druid.sql.calcite.schema;
 
 import org.apache.calcite.plan.RelOptTable;
+import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
+import org.apache.druid.sql.calcite.table.DruidTable;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -30,16 +32,21 @@ import org.junit.jupiter.api.Test;
 public class SystemSchemaDataSourceTableTest
 {
   /**
-   * The segments table offers a native datasource only when the Druid engine is enabled for system tables.
+   * The segment and supervisor tables offer a native datasource only when the Druid engine is enabled for system
+   * tables.
    */
   @Test
-  public void testSegmentsTableOffersDataSourceOnlyWhenEnabled()
+  public void testSystemTablesOfferDataSourceOnlyWhenEnabled()
   {
     Assertions.assertNull(new SystemSchema.SegmentsTable(null, null, null, null, null, false).asDataSourceTable());
     Assertions.assertInstanceOf(
         SegmentsDataSourceTable.class,
         new SystemSchema.SegmentsTable(null, null, null, null, null, true).asDataSourceTable()
     );
+    Assertions.assertNull(new SystemSchema.SupervisorsTable(null, null, null, false).asDataSourceTable());
+    final DruidTable supervisors = new SystemSchema.SupervisorsTable(null, null, null, true).asDataSourceTable();
+    Assertions.assertInstanceOf(SupervisorsDataSourceTable.class, supervisors);
+    Assertions.assertEquals("supervisors", ((SystemTableDataSource) supervisors.getDataSource()).getTable());
   }
 
   /**
