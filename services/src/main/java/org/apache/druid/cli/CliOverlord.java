@@ -113,6 +113,7 @@ import org.apache.druid.indexing.overlord.setup.WorkerBehaviorConfig;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorManager;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorResource;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorsTableDataProvider;
+import org.apache.druid.indexing.overlord.task.TasksTableDataProvider;
 import org.apache.druid.indexing.scheduledbatch.ScheduledBatchTaskManager;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.indexing.worker.shuffle.DeepStorageIntermediaryDataManager;
@@ -148,6 +149,7 @@ import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
+import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.apache.druid.tasklogs.TaskLogStreamer;
 import org.apache.druid.tasklogs.TaskLogs;
@@ -229,6 +231,9 @@ public class CliOverlord extends ServerRunnable
               );
               dataProviderBinder.addBinding(SupervisorTableDescriptor.TABLE_NAME)
                                 .to(SupervisorsTableDataProvider.class)
+                                .in(LazySingleton.class);
+              dataProviderBinder.addBinding(TaskTableDescriptor.TABLE_NAME)
+                                .to(TasksTableDataProvider.class)
                                 .in(LazySingleton.class);
             }
 
