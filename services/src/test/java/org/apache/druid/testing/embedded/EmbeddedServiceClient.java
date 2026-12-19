@@ -306,7 +306,7 @@ public class EmbeddedServiceClient
     return module.makeCoordinatorClient(getMapper(EmbeddedCoordinator.class), coordinatorServiceClient);
   }
 
-  OverlordClient createOverlordClient()
+  private OverlordClient createOverlordClient()
   {
     return module.makeOverlordClient(getMapper(EmbeddedOverlord.class), overlordServiceClient);
   }
