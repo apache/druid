@@ -30,6 +30,7 @@ import org.apache.druid.data.input.InputSourceReader;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.InlineInputSource;
 import org.apache.druid.data.input.impl.LocalInputSource;
+import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
@@ -53,6 +54,7 @@ import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.RowBasedSegment;
 import org.apache.druid.segment.column.ColumnHolder;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.loading.AcquireSegmentResult;
 import org.apache.druid.segment.loading.external.CachedFile;
@@ -138,11 +140,14 @@ public class ExternalInputSliceReader implements InputSliceReader
         new TimestampSpec(ColumnHolder.TIME_COLUMN_NAME, "auto", DateTimes.utc(0)),
         new DimensionsSpec(
             signature.getColumnNames().stream().map(
-                column ->
-                    DimensionSchemaUtils.createDimensionSchemaForExtern(
-                        column,
-                        signature.getColumnType(column).orElse(null)
-                    )
+                column -> {
+                  final ColumnType type = signature.getColumnType(column).orElse(null);
+                  // Complex metrics cannot be dimensions. ComplexMetricRowAdapter reads them from the raw value, so
+                  // only the name of the column matters here.
+                  return ComplexMetricRowAdapter.isComplexMetric(type)
+                         ? new StringDimensionSchema(column)
+                         : DimensionSchemaUtils.createDimensionSchemaForExtern(column, type);
+                }
             ).collect(Collectors.toList())
         ),
         ColumnsFilter.all()
