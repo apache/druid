@@ -21,7 +21,9 @@ package org.apache.druid.indexing.input;
 
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.impl.DimensionSchema;
 import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.segment.indexing.DataSchema;
@@ -79,6 +81,15 @@ public class InputRowSchemas
     final Set<String> transformOutputNames =
         transformSpec.getTransforms().stream().map(Transform::getName).collect(Collectors.toSet());
 
+    // Spatial dimensions are built from input fields that need not be dimensions themselves.
+    final Set<String> spatialInputNames = new HashSet<>();
+    for (DimensionSchema dimension : dimensionsSpec.getDimensions()) {
+      if (dimension instanceof NewSpatialDimensionSchema spatial && spatial.getDims() != null) {
+        spatialInputNames.addAll(spatial.getDims());
+      }
+    }
+    spatialInputNames.removeAll(transformOutputNames);
+
     if (dimensionsSpec.hasFixedDimensions()) {
       // We need an inclusion-based filter.
       final Set<String> inclusions = new HashSet<>();
@@ -95,6 +106,9 @@ public class InputRowSchemas
           inclusions.add(column);
         }
       }
+
+      // Add all spatial dimension inputs that are *not* transform outputs.
+      inclusions.addAll(spatialInputNames);
 
       // Add all aggregator inputs that are *not* transform outputs.
       for (AggregatorFactory aggregator : aggregators) {
@@ -116,6 +130,9 @@ public class InputRowSchemas
 
       // Remove (un-exclude) all transform inputs.
       exclusions.removeAll(transformSpec.getRequiredColumns());
+
+      // Remove (un-exclude) all spatial dimension inputs that are *not* transform outputs.
+      exclusions.removeAll(spatialInputNames);
 
       // Remove (un-exclude) all aggregator inputs that are *not* transform outputs.
       for (AggregatorFactory aggregator : aggregators) {
