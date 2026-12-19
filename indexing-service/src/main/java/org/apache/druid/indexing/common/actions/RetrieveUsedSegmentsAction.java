@@ -67,6 +67,8 @@ import java.util.stream.Collectors;
  */
 public class RetrieveUsedSegmentsAction implements TaskAction<Collection<DataSegment>>
 {
+  private static final TypeReference<Collection<DataSegment>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private static final Logger log = new Logger(RetrieveUsedSegmentsAction.class);
 
   private final String dataSource;
@@ -155,7 +157,7 @@ public class RetrieveUsedSegmentsAction implements TaskAction<Collection<DataSeg
   @Override
   public TypeReference<Collection<DataSegment>> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

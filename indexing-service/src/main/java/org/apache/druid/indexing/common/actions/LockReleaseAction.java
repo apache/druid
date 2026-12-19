@@ -27,6 +27,8 @@ import org.joda.time.Interval;
 
 public class LockReleaseAction implements TaskAction<Void>
 {
+  private static final TypeReference<Void> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final Interval interval;
 
   @JsonCreator
@@ -46,7 +48,7 @@ public class LockReleaseAction implements TaskAction<Void>
   @Override
   public TypeReference<Void> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

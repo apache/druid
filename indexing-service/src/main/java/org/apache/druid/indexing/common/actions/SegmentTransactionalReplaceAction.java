@@ -66,6 +66,8 @@ import java.util.stream.Collectors;
  */
 public class SegmentTransactionalReplaceAction implements TaskAction<SegmentPublishResult>
 {
+  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private static final Logger log = new Logger(SegmentTransactionalReplaceAction.class);
 
   /**
@@ -117,7 +119,7 @@ public class SegmentTransactionalReplaceAction implements TaskAction<SegmentPubl
   @Override
   public TypeReference<SegmentPublishResult> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   /**

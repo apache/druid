@@ -31,6 +31,8 @@ import java.util.Objects;
 
 public class CheckPointDataSourceMetadataAction implements TaskAction<Boolean>
 {
+  private static final TypeReference<Boolean> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String supervisorId;
   private final int taskGroupId;
   private final SeekableStreamDataSourceMetadata checkpointMetadata;
@@ -106,7 +108,7 @@ public class CheckPointDataSourceMetadataAction implements TaskAction<Boolean>
   @Override
   public TypeReference<Boolean> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

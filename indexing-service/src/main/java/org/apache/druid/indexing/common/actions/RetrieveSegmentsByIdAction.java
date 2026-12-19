@@ -34,6 +34,8 @@ import java.util.Set;
  */
 public class RetrieveSegmentsByIdAction implements TaskAction<Set<DataSegment>>
 {
+  private static final TypeReference<Set<DataSegment>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String dataSource;
   private final Set<String> segmentIds;
 
@@ -62,7 +64,7 @@ public class RetrieveSegmentsByIdAction implements TaskAction<Set<DataSegment>>
   @Override
   public TypeReference<Set<DataSegment>> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override
