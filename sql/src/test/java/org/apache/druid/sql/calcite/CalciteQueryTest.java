@@ -68,6 +68,7 @@ import org.apache.druid.query.aggregation.SerializablePairLongDoubleComplexMetri
 import org.apache.druid.query.aggregation.SerializablePairLongFloatComplexMetricSerde;
 import org.apache.druid.query.aggregation.SerializablePairLongLongComplexMetricSerde;
 import org.apache.druid.query.aggregation.SerializablePairLongStringComplexMetricSerde;
+import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
 import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.any.DoubleAnyAggregatorFactory;
 import org.apache.druid.query.aggregation.any.FloatAnyAggregatorFactory;
@@ -5434,6 +5435,98 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                   .filters(equality("dim1", "nonexistent", ColumnType.STRING))
                   .granularity(Granularities.ALL)
                   .aggregators(aggregators(new StringMinAggregatorFactory("a0", "dim2")))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null}
+        )
+    );
+  }
+
+  @Test
+  public void testSimpleStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(dim1), MAX(dim2) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(
+                      new StringMaxAggregatorFactory("a0", "dim1"),
+                      new StringMaxAggregatorFactory("a1", "dim2")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupedStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT dim2, MAX(dim1) FROM druid.foo GROUP BY dim2",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(aggregators(new StringMaxAggregatorFactory("a0", "dim1")))
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, "abc"},
+            new Object[]{"", "2"},
+            new Object[]{"a", "1"},
+            new Object[]{"abc", "def"}
+        )
+    );
+  }
+
+  @Test
+  public void testExpressionAndMultiValueStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(UPPER(dim1)), MAX(dim3) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(expressionVirtualColumn("v0", "upper(\"dim1\")", ColumnType.STRING))
+                  .aggregators(aggregators(
+                      new StringMaxAggregatorFactory("a0", "v0"),
+                      new StringMaxAggregatorFactory("a1", "dim3")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"DEF", "d"}
+        )
+    );
+  }
+
+  @Test
+  public void testEmptyStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(dim2) FROM druid.foo WHERE dim1 = 'nonexistent'",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .filters(equality("dim1", "nonexistent", ColumnType.STRING))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(new StringMaxAggregatorFactory("a0", "dim2")))
                   .context(QUERY_CONTEXT_DEFAULT)
                   .build()
         ),

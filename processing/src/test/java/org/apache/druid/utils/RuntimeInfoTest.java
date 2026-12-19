@@ -17,18 +17,17 @@
  * under the License.
  */
 
-package org.apache.druid.query.aggregation.exact.count.bitmap64;
+package org.apache.druid.utils;
 
-import java.io.ByteArrayOutputStream;
-import java.nio.ByteBuffer;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
-/**
- * This class is used to prevent extra copying of the underlying byte array.
- */
-public class ExposedByteArrayOutputStream extends ByteArrayOutputStream
+public class RuntimeInfoTest
 {
-  ByteBuffer getBuffer()
+  @Test
+  public void testGetMaxDirectMemory()
   {
-    return ByteBuffer.wrap(this.buf, 0, this.count);
+    final long maxMemory = new RuntimeInfo().getDirectMemorySizeBytes();
+    Assertions.assertTrue(maxMemory > 0);
   }
 }

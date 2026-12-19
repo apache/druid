@@ -124,6 +124,7 @@ import org.apache.druid.timeline.partition.HashBasedNumberedShardSpec;
 import org.apache.druid.timeline.partition.NumberedOverwriteShardSpec;
 import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.timeline.partition.PartitionIds;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -1751,6 +1752,7 @@ public abstract class CompactionTaskRunBase
         .taskLogPusher(null)
         .attemptId("1")
         .centralizedTableSchemaConfig(CentralizedDatasourceSchemaConfig.enabled(useCentralizedDatasourceSchema))
+        .runtimeInfo(new RuntimeInfo())
         .build();
   }
 

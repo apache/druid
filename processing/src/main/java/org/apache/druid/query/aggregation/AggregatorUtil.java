@@ -180,6 +180,9 @@ public class AggregatorUtil
   // String MIN aggregator
   public static final byte STRING_MIN_CACHE_TYPE_ID = 0x64;
 
+  // String MAX aggregator
+  public static final byte STRING_MAX_CACHE_TYPE_ID = 0x65;
+
   /**
    * Given a list of PostAggregators and the name of an output column, returns the minimal list of PostAggregators
    * required to compute the output column.

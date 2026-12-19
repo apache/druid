@@ -26,6 +26,8 @@ import org.apache.druid.indexing.common.config.TaskStorageConfig;
 import org.apache.druid.indexing.common.task.NoopTask;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.metadata.TaskLookup;
+import org.joda.time.DateTime;
+import org.joda.time.Interval;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -93,5 +95,26 @@ public class HeapMemoryTaskStorageTest
 
     Assertions.assertEquals(1, taskInfosComplete.size());
     Assertions.assertEquals(task1.getId(), taskInfosComplete.get(0).getTask().getId());
+  }
+
+  @Test
+  public void testGetTaskInfosWithCreatedTimeInterval()
+  {
+    final NoopTask task = NoopTask.create();
+    storage.insert(task, TaskStatus.success(task.getId()));
+    final DateTime createdTime = storage.getTaskInfo(task.getId()).getCreatedTime();
+
+    // Start is inclusive, end is exclusive
+    Assertions.assertEquals(1, getCompleteTasks(new Interval(createdTime, createdTime.plus(1))).size());
+    Assertions.assertEquals(0, getCompleteTasks(new Interval(createdTime.minus(1), createdTime)).size());
+    Assertions.assertEquals(0, getCompleteTasks(new Interval(createdTime.plus(1), createdTime.plus(2))).size());
+  }
+
+  private List<TaskInfo> getCompleteTasks(Interval createdTimeInterval)
+  {
+    return storage.getTaskInfos(
+        TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(null, createdTimeInterval),
+        null
+    );
   }
 }

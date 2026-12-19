@@ -44,6 +44,7 @@ import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentLazyLoadFailCallback;
 import org.apache.druid.segment.file.PartialSegmentFileMapperV10;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 import org.apache.druid.server.coordinator.loading.PartialLoadProfile;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -154,6 +155,13 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   private final IndexIO indexIO;
 
   private final StorageLoadingThreadPool virtualStorageLoadingThreadPool;
+
+  /**
+   * Decides per segment whether {@link #bootstrap} loads its columns lazily.
+   * Only consulted for {@link CompleteSegmentCacheEntry}; partial-segment entries already defer building their index
+   * until first use.
+   */
+  private final HistoricalStartupCacheLoadStrategy startupCacheLoadStrategy;
   private ExecutorService loadOnBootstrapExec = null;
   private ExecutorService loadOnDownloadExec = null;
 
@@ -175,7 +183,18 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     this.jsonMapper = mapper;
     this.deepStoragePathCacheEntries = config.isDeepStoragePathCacheEntries() && !config.isVirtualStorageEphemeral();
 
+    this.startupCacheLoadStrategy = config.getStartupCacheLoadStrategy();
+
     log.info("Using storage location strategy[%s].", this.strategy.getClass().getSimpleName());
+    log.info("Using startup cache load strategy[%s].", startupCacheLoadStrategy);
+    if (config.isLazyLoadOnStart() != null) {
+      log.warn(
+          "druid.segmentCache.lazyLoadOnStart[%s] is deprecated, use druid.segmentCache.startupLoadStrategy.type "
+          + "instead. Using startup cache load strategy[%s].",
+          config.isLazyLoadOnStart(),
+          startupCacheLoadStrategy
+      );
+    }
 
     if (config.isVirtualStorage()) {
       if (config.getNumThreadsToLoadSegmentsIntoPageCacheOnDownload() > 0) {
@@ -2674,8 +2693,8 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     private final DataSegment dataSegment;
     private final String relativePathString;
     // Who to tell when a lazily loaded part of the mounted segment turns out to be unreadable: one callback per
-    // segment id, all of which are served by the same mounted segment. Only ever has anything in it when lazy loading
-    // is on. Immutable, and replaced while holding entryLock.
+    // segment id, all of which are served by the same mounted segment. Only ever has anything in it when the startup
+    // load strategy loads the segment of this entry lazily. Immutable, and replaced while holding entryLock.
     private volatile Map<SegmentId, SegmentLazyLoadFailCallback> lazyLoadCallbacks = Map.of();
     // One of the callbacks that the mounted segment was loaded lazily with, null if it was not loaded lazily. Kept
     // for as long as that segment is mounted, which can be longer than the callback stays in lazyLoadCallbacks, to
@@ -2790,7 +2809,12 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
 
           // The mounted segment is handed one callback that passes a failure on to whichever callbacks are set at
           // the time, so that a segment id which starts sharing this entry after it was mounted hears about it too.
-          final boolean lazy = config.isLazyLoadOnStart() && !lazyLoadCallbacks.isEmpty();
+          // Only bootstrap() adds a callback before the segment is mounted, so the startup load strategy applies only
+          // to segments loaded on startup.
+          final boolean lazy = !lazyLoadCallbacks.isEmpty() && startupCacheLoadStrategy.shouldLoadLazily(dataSegment);
+          if (lazy) {
+            log.debug("Loading segment[%s] lazily on bootstrap.", dataSegment.getId());
+          }
           final Segment segment = factory.factorize(
               dataSegment,
               storageDir,
@@ -2973,14 +2997,15 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
      * Does nothing for {@link SegmentLazyLoadFailCallback#NOOP}, which is what a load that is not part of bootstrap
      * passes. In particular it does not take away a callback that is already there: a segment that was bootstrapped
      * can be handed to {@link #load} again, and still has to hear about a failure of the segment that is mounted.
-     * Does nothing when lazy loading is off either, since nothing would ever run the callback.
+     * Does nothing either when the startup load strategy does not load the segment of this entry lazily, since
+     * nothing would ever run the callback.
      *
      * @see #passLazyLoadCallbackOnTo(DataSegment)
      */
     @SuppressWarnings("ObjectEquality")
     private void addLazyLoadCallback(SegmentId segmentId, SegmentLazyLoadFailCallback callback)
     {
-      if (!config.isLazyLoadOnStart() || callback == SegmentLazyLoadFailCallback.NOOP) {
+      if (callback == SegmentLazyLoadFailCallback.NOOP || !startupCacheLoadStrategy.shouldLoadLazily(dataSegment)) {
         return;
       }
       entryLock.lock();

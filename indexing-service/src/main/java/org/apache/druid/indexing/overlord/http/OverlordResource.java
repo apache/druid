@@ -623,18 +623,23 @@ public class OverlordResource
     return asLeaderWith(
         taskMaster.getTaskRunner(),
         taskRunner -> {
-          final List<TaskStatusPlus> authorizedList = securedTaskStatusPlus(
-              taskQueryTool.getTaskStatusPlusList(
-                  TaskStateLookup.fromString(state),
-                  dataSource,
-                  createdTimeInterval,
-                  maxCompletedTasks,
-                  type
-              ),
-              dataSource,
-              req
-          );
-          return Response.ok(authorizedList).build();
+          try {
+            final List<TaskStatusPlus> authorizedList = securedTaskStatusPlus(
+                taskQueryTool.getTaskStatusPlusList(
+                    TaskStateLookup.fromString(state),
+                    dataSource,
+                    createdTimeInterval,
+                    maxCompletedTasks,
+                    type
+                ),
+                dataSource,
+                req
+            );
+            return Response.ok(authorizedList).build();
+          }
+          catch (DruidException e) {
+            return ServletResourceUtils.buildErrorResponseFrom(e);
+          }
         }
     );
   }
