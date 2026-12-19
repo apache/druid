@@ -49,6 +49,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 /**
@@ -119,10 +120,15 @@ public class SystemQueryContextParametersTable extends AbstractTable
   {
     final SystemTableAccess access = ROW_AUTHORIZER.authorize(authenticationResult, authorizerMapper);
     final List<Object[]> rows = new ArrayList<>();
-    final SystemTableColumnSelection allColumns = SystemTableColumnSelection.all(ROW_SIGNATURE);
+    // The provider doesn't fill the columns whose values the caller may not read, so it doesn't compute them.
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(
+        ROW_SIGNATURE,
+        SystemTableCursorFactory.unmaskedColumns(ROW_SIGNATURE, null, access),
+        Set.of()
+    );
     final Iterable<SystemTableRowGroup> rowGroups =
-        provider.getRowGroups(List.of(), allColumns, SystemTableCursorFactory.ROW_GROUP_SIZE);
-    for (final Object[] row : access.apply(SystemTableRowGroup.toRows(rowGroups, allColumns))) {
+        provider.getRowGroups(List.of(), columns, SystemTableCursorFactory.ROW_GROUP_SIZE);
+    for (final Object[] row : access.apply(SystemTableRowGroup.toRows(rowGroups, columns), ROW_SIGNATURE)) {
       for (final int column : ARRAY_COLUMNS) {
         if (row[column] != null) {
           row[column] = SortableStringList.of((Object[]) row[column]);

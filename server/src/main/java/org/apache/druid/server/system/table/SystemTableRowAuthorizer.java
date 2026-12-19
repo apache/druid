@@ -33,7 +33,8 @@ import org.apache.druid.server.security.ForbiddenException;
  *
  * <p>A table whose access masks values must be {@link SystemTableDescriptor#isLocalOnly() local-only}, since node scans
  * would filter on the values before the Broker masks them, and the rows they return would reveal them.
- * The Broker refuses to gather such a table, and filters aren't pushed down to its provider.</p>
+ * The Broker refuses to gather such a table.
+ * Filters on masked columns aren't pushed down to its provider, which isn't asked to fill those columns either.</p>
  */
 public interface SystemTableRowAuthorizer
 {

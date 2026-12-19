@@ -22,6 +22,7 @@ package org.apache.druid.server.system.table;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.JodaUtils;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.Druids;
@@ -55,6 +56,7 @@ import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.ResourceType;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -85,6 +87,12 @@ public class QueryContextParametersTableNativeQueryTest
       Map.of(TABLE, provider),
       Map.of(TABLE, new QueryContextParametersTableDescriptor())
   );
+
+  @BeforeAll
+  public static void setUpClass()
+  {
+    ExpressionProcessing.initializeForTests();
+  }
 
   /**
    * A caller that may not read the Broker configuration reads every parameter, but no effective default.

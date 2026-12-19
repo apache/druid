@@ -110,7 +110,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 public class SystemTableQueryClientTest
@@ -263,7 +262,7 @@ public class SystemTableQueryClientTest
         Map.of(descriptor.getTableName(), descriptor),
         nonMatchingSelfNode()
     );
-    final SystemTableAccess maskingAccess = new SystemTableAccess(null, UnaryOperator.identity());
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, Map.of("value", "hidden"));
     final ScanQuery query = Druids.ScanQueryBuilder
         .copy(query(descriptor, Collections.emptyMap()))
         .dataSource(
@@ -298,7 +297,7 @@ public class SystemTableQueryClientTest
         Map.of(descriptor.getTableName(), descriptor),
         nonMatchingSelfNode()
     );
-    final SystemTableAccess maskingAccess = new SystemTableAccess(null, UnaryOperator.identity());
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, Map.of("effective_source", "UNAUTHORIZED"));
     final ScanQuery query = Druids.ScanQueryBuilder
         .copy(query(descriptor, Collections.emptyMap()))
         .dataSource(clusterTable(descriptor).withAccess(maskingAccess))

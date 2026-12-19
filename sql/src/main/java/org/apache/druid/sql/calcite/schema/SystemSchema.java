@@ -429,7 +429,8 @@ public class SystemSchema extends AbstractTableSchema
           Iterables.filter(
               SegmentsTableDataProvider.getRawRows(segmentMetadataCache, metadataView, dataSourceFilter, closer),
               Objects::nonNull
-          )
+          ),
+          SegmentsTableDescriptor.ROW_SIGNATURE
       );
       return Linq4j.asEnumerable(() -> wrap(authorizedRows.iterator(), closer))
                    .where(Objects::nonNull)

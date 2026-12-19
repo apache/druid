@@ -31,9 +31,10 @@ import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.function.UnaryOperator;
 
 /**
  * Descriptor for the native {@code sys.query_context_parameters} table, which lists the query context parameters that
@@ -112,11 +113,10 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
    * Hides the effective default of every parameter the same way, so that a user who may not read the Broker
    * configuration can't tell which parameters the operator has configured.
    */
-  private static final UnaryOperator<Object[]> HIDE_EFFECTIVE_DEFAULTS = row -> {
-    row[COL_EFFECTIVE_VALUE.index] = null;
-    row[COL_EFFECTIVE_SOURCE.index] = EffectiveSource.UNAUTHORIZED.name();
-    return row;
-  };
+  private static final SystemTableAccess HIDE_EFFECTIVE_DEFAULTS = new SystemTableAccess(
+      null,
+      hiddenEffectiveDefaults()
+  );
   /**
    * Every user who may read the table may read its rows, which come from the parameters declared in the code.
    * The effective defaults come from the Broker configuration, so they're shown only to users who may read it through
@@ -125,7 +125,7 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
   private static final SystemTableRowAuthorizer ROW_AUTHORIZER = (authenticationResult, authorizerMapper) ->
       canReadConfig(authenticationResult, authorizerMapper)
       ? SystemTableAccess.ALL_ROWS
-      : new SystemTableAccess(null, HIDE_EFFECTIVE_DEFAULTS);
+      : HIDE_EFFECTIVE_DEFAULTS;
 
   @Override
   public String getTableName()
@@ -158,6 +158,15 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
   public SystemTableRowAuthorizer getRowAuthorizer()
   {
     return ROW_AUTHORIZER;
+  }
+
+  private static Map<String, Object> hiddenEffectiveDefaults()
+  {
+    // A map that allows the null replacement of effective_value, which Map.of doesn't.
+    final Map<String, Object> maskedValues = new LinkedHashMap<>();
+    maskedValues.put(COL_EFFECTIVE_VALUE.name, null);
+    maskedValues.put(COL_EFFECTIVE_SOURCE.name, EffectiveSource.UNAUTHORIZED.name());
+    return maskedValues;
   }
 
   private static boolean canReadConfig(
