@@ -309,31 +309,48 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
             rootType
         );
       }
-      if (spec.getExtractionFn() == null) {
-        return new BaseSingleValueDimensionSelector()
-        {
-          @Nullable
-          @Override
-          protected String getValue()
-          {
-            return Evals.asString(rootLiteralSelector.getObject());
-          }
+      return makeRootLiteralDimensionSelector(spec, rootLiteralSelector);
+    }
+    // column has nested data or is of mixed root type, cannot use
+    throw new UOE(
+        "makeDimensionSelector is not supported, column [%s] is [%s] typed and should only use makeColumnValueSelector",
+        spec.getOutputName(),
+        ColumnType.NESTED_DATA
+    );
+  }
 
-          @Override
-          public void inspectRuntimeShape(RuntimeShapeInspector inspector)
-          {
+  /**
+   * Make a {@link DimensionSelector} for a cursor whose frozen view of this column is a scalar type, which is to say
+   * every row the cursor can read holds a root literal value.
+   * <p>
+   * {@link #makeDimensionSelector} decides what to do based on the 'live' state of this indexer, which continues to
+   * change as rows are added. A cursor on an incremental index does not see rows added after it was created, and
+   * reports the column capabilities from that point in time, but a nested value or a second root type may have been
+   * indexed since then, which flips {@link #hasNestedData} and would make {@link #makeDimensionSelector} fail for a
+   * cursor which never has the chance to read that value.
+   */
+  public DimensionSelector makeDimensionSelectorForScalarSnapshot(
+      DimensionSpec spec,
+      IncrementalIndexRowHolder currEntry,
+      IncrementalIndex.DimensionDesc desc
+  )
+  {
+    return makeRootLiteralDimensionSelector(spec, makeRootLiteralValueSelector(currEntry, desc.getIndex()));
+  }
 
-          }
-        };
-      }
+  private static DimensionSelector makeRootLiteralDimensionSelector(
+      DimensionSpec spec,
+      ColumnValueSelector<?> rootLiteralSelector
+  )
+  {
+    if (spec.getExtractionFn() == null) {
       return new BaseSingleValueDimensionSelector()
       {
         @Nullable
         @Override
         protected String getValue()
         {
-          final String s = Evals.asString(rootLiteralSelector.getObject());
-          return spec.getExtractionFn().apply(s);
+          return Evals.asString(rootLiteralSelector.getObject());
         }
 
         @Override
@@ -343,12 +360,22 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
         }
       };
     }
-    // column has nested data or is of mixed root type, cannot use
-    throw new UOE(
-        "makeDimensionSelector is not supported, column [%s] is [%s] typed and should only use makeColumnValueSelector",
-        spec.getOutputName(),
-        ColumnType.NESTED_DATA
-    );
+    return new BaseSingleValueDimensionSelector()
+    {
+      @Nullable
+      @Override
+      protected String getValue()
+      {
+        final String s = Evals.asString(rootLiteralSelector.getObject());
+        return spec.getExtractionFn().apply(s);
+      }
+
+      @Override
+      public void inspectRuntimeShape(RuntimeShapeInspector inspector)
+      {
+
+      }
+    };
   }
 
   @Override
@@ -591,6 +618,14 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
     if (root == null) {
       return null;
     }
+    return makeRootLiteralValueSelector(currEntry, dimIndex);
+  }
+
+  private ColumnValueSelector<?> makeRootLiteralValueSelector(
+      IncrementalIndexRowHolder currEntry,
+      int dimIndex
+  )
+  {
     return new ColumnValueSelector<>()
     {
       @Override

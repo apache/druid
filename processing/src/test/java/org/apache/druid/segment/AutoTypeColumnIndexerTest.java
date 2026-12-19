@@ -27,6 +27,7 @@ import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.guice.BuiltInTypesModule;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.dimension.DimensionSpec;
+import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.IncrementalIndexAddResult;
@@ -34,6 +35,7 @@ import org.apache.druid.segment.incremental.IncrementalIndexCursorFactory;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
 import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.segment.nested.StructuredData;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -638,6 +640,79 @@ public class AutoTypeColumnIndexerTest extends InitializedNullHandlingTest
   }
 
   @Nonnull
+  @Test
+  public void testDimensionSelectorWhenNestedDataArrivesAfterCursorSnapshot()
+  {
+    // the cursor's column capabilities are frozen when it is created, but the indexer tracks nested data live. A nested
+    // value indexed after the cursor was created is not visible to it, so it must not make the dimension selector fail
+    long minTimestamp = System.currentTimeMillis();
+    IncrementalIndex index = makeIncrementalIndex(minTimestamp);
+
+    index.add(makeInputRow(minTimestamp + 1, true, NESTED_COL, "a"));
+    index.add(makeInputRow(minTimestamp + 2, true, NESTED_COL, 2L));
+
+    IncrementalIndexCursorFactory cursorFactory = new IncrementalIndexCursorFactory(index);
+    try (final CursorHolder cursorHolder = cursorFactory.makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+      Cursor cursor = cursorHolder.asCursor();
+      ColumnSelectorFactory columnSelectorFactory = cursor.getColumnSelectorFactory();
+      Assertions.assertEquals(ColumnType.STRING, columnSelectorFactory.getColumnCapabilities(NESTED_COL).toColumnType());
+
+      index.add(makeInputRow(minTimestamp + 3, true, NESTED_COL, ImmutableMap.of("x", 1.1, "y", 2L)));
+
+      final DimensionSpec dimensionSpec = new DefaultDimensionSpec(NESTED_COL, NESTED_COL, ColumnType.STRING);
+      DimensionSelector dimensionSelector = columnSelectorFactory.makeDimensionSelector(dimensionSpec);
+      Assertions.assertEquals("a", dimensionSelector.getObject());
+
+      cursor.advance();
+      Assertions.assertEquals("2", dimensionSelector.getObject());
+
+      cursor.advance();
+      Assertions.assertTrue(cursor.isDone());
+    }
+  }
+
+  @Test
+  public void testExpressionSelectorWhenNestedDataArrivesAfterCursorSnapshot()
+  {
+    // same as above, but through an expression such as the one JSON_VALUE falls back to on realtime data
+    long minTimestamp = System.currentTimeMillis();
+    IncrementalIndex index = makeIncrementalIndex(minTimestamp);
+
+    index.add(makeInputRow(minTimestamp + 1, true, NESTED_COL, "a"));
+    index.add(makeInputRow(minTimestamp + 2, true, NESTED_COL, "b"));
+
+    final CursorBuildSpec buildSpec = CursorBuildSpec
+        .builder()
+        .setVirtualColumns(
+            VirtualColumns.create(
+                new ExpressionVirtualColumn(
+                    "v",
+                    "json_value(\"nested\", '$')",
+                    ColumnType.STRING,
+                    TestExprMacroTable.INSTANCE
+                )
+            )
+        )
+        .build();
+
+    IncrementalIndexCursorFactory cursorFactory = new IncrementalIndexCursorFactory(index);
+    try (final CursorHolder cursorHolder = cursorFactory.makeCursorHolder(buildSpec)) {
+      Cursor cursor = cursorHolder.asCursor();
+      ColumnSelectorFactory columnSelectorFactory = cursor.getColumnSelectorFactory();
+
+      index.add(makeInputRow(minTimestamp + 3, true, NESTED_COL, ImmutableMap.of("x", 1.1, "y", 2L)));
+
+      ColumnValueSelector<?> selector = columnSelectorFactory.makeColumnValueSelector("v");
+      Assertions.assertEquals("a", selector.getObject());
+
+      cursor.advance();
+      Assertions.assertEquals("b", selector.getObject());
+
+      cursor.advance();
+      Assertions.assertTrue(cursor.isDone());
+    }
+  }
+
   private static IncrementalIndex makeIncrementalIndex(long minTimestamp)
   {
     IncrementalIndex index = new OnheapIncrementalIndex.Builder()
