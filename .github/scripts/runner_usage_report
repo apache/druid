@@ -28,7 +28,8 @@
 #   critical path = the chain of `needs` that ends with the last finished job
 #
 # Jobs that got no runner, as they were skipped or cancelled in the queue, and jobs that still run,
-# such as the job that runs this script, are left out.
+# such as the job that runs this script, are left out. So are the jobs that a re-run keeps from an
+# earlier attempt: the API gives them the creation time of the re-run, but their old start time.
 
 set -euo pipefail
 
@@ -42,7 +43,7 @@ jq -r '
   def minutes: . / 60 * 10 | round / 10;
   def sum(f): map(f) | add;
   # A job cancelled in the queue has a started_at, but no runner.
-  def held_runner: (.runner_name // "") != "" and .completed_at != null;
+  def held_runner: (.runner_name // "") != "" and .completed_at != null and .started_at >= .created_at;
   def ran: .started_at != null and .completed_at != null and .conclusion != "skipped";
 
   def job:
@@ -83,7 +84,7 @@ jq -r '
     (.[] | "| \(link) | \(.result | result) | \(.wait | minutes) | \(.executor | minutes) |");
 
   [.[] | select(held_runner) | job]
-  | if length == 0 then error("no finished jobs in run") else sort_by(.started) end
+  | if length == 0 then empty else sort_by(.started) end
   | critical_path as $path
   | "### ⏱️ Runner usage",
     "",
