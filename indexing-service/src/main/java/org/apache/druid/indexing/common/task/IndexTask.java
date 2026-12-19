@@ -738,6 +738,7 @@ public class IndexTask extends AbstractBatchIndexTask implements ChatHandler, Pe
         ingestionSchema.getDataSchema(),
         inputSource,
         inputSource.needsFormat() ? getInputFormat(ingestionSchema) : null,
+        partitionsSpec,
         allowNonNullRowsWithinInputIntervalsOf(granularitySpec),
         determinePartitionsMeters,
         determinePartitionsParseExceptionHandler

@@ -19,6 +19,10 @@
 
 package org.apache.druid.data.input.parquet;
 
+import com.fasterxml.jackson.databind.InjectableValues;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.druid.data.input.InputFormat;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.Assertions;
@@ -35,5 +39,30 @@ public class ParquetInputFormatTest
         unweightedSize * ParquetInputFormat.SCALE_FACTOR,
         format.getWeightedSize("file.parquet", unweightedSize)
     );
+  }
+
+  @Test
+  public void test_serde_pruneColumnsAndDirectRead() throws Exception
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerModules(new ParquetExtensionsModule().getJacksonModules());
+    mapper.setInjectableValues(new InjectableValues.Std().addValue(Configuration.class, new Configuration()));
+
+    final ParquetInputFormat enabled =
+        (ParquetInputFormat) mapper.readValue(
+            "{\"type\": \"parquet\", \"pruneColumns\": true, \"directRead\": true}",
+            InputFormat.class
+        );
+    Assertions.assertTrue(enabled.getPruneColumns());
+    Assertions.assertTrue(enabled.getDirectRead());
+    Assertions.assertEquals(enabled, mapper.readValue(mapper.writeValueAsString(enabled), InputFormat.class));
+
+    // Off by default, and a spec that doesn't set them is written without them, as before.
+    final ParquetInputFormat unset =
+        (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\"}", InputFormat.class);
+    Assertions.assertFalse(unset.getPruneColumns());
+    Assertions.assertFalse(unset.getDirectRead());
+    Assertions.assertNotEquals(unset, enabled);
+    Assertions.assertEquals("{\"type\":\"parquet\"}", mapper.writeValueAsString(unset));
   }
 }
