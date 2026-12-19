@@ -27,6 +27,7 @@ import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.indexing.TaskStatusResponse;
 import org.apache.druid.client.selector.Server;
+import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -221,10 +222,18 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public void waitForTaskToSucceed(String taskId, LatchableEmitter emitter)
   {
-    Assertions.assertEquals(
-        TaskState.SUCCESS,
-        waitForTaskToFinish(taskId, emitter).getStatusCode()
-    );
+    waitForTaskToSucceed(taskId, emitter, client.createOverlordClient());
+  }
+
+  /** Waits for the completion metric and verifies the persisted status through the specified Overlord. */
+  public static void waitForTaskToSucceed(
+      final String taskId,
+      final LatchableEmitter emitter,
+      final OverlordClient overlord
+  )
+  {
+    final TaskStatus status = waitForTaskToFinish(taskId, emitter, overlord);
+    Assertions.assertEquals(TaskState.SUCCESS, status.getStatusCode(), status::getErrorMsg);
   }
 
   /**
@@ -234,11 +243,20 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public TaskStatus waitForTaskToFinish(String taskId, LatchableEmitter emitter)
   {
+    return waitForTaskToFinish(taskId, emitter, client.createOverlordClient());
+  }
+
+  private static TaskStatus waitForTaskToFinish(
+      final String taskId,
+      final LatchableEmitter emitter,
+      final OverlordClient overlord
+  )
+  {
     emitter.waitForEvent(
         event -> event.hasMetricName(TaskMetrics.RUN_DURATION)
                       .hasDimension(DruidMetrics.TASK_ID, taskId)
     );
-    return getTaskStatus(taskId);
+    return getTaskStatus(taskId, overlord);
   }
 
   /**
@@ -587,7 +605,12 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public TaskStatus getTaskStatus(String taskId)
   {
-    final TaskStatusPlus statusPlus = onLeaderOverlord(o -> o.taskStatus(taskId)).getStatus();
+    return getTaskStatus(taskId, client.createOverlordClient());
+  }
+
+  private static TaskStatus getTaskStatus(final String taskId, final OverlordClient overlord)
+  {
+    final TaskStatusPlus statusPlus = FutureUtils.getUnchecked(overlord.taskStatus(taskId), true).getStatus();
     Assertions.assertNotNull(statusPlus);
 
     return new TaskStatus(
