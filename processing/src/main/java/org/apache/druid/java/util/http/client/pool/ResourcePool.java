@@ -21,11 +21,10 @@ package org.apache.druid.java.util.http.client.pool;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Throwables;
-import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.CacheLoader;
-import com.google.common.cache.LoadingCache;
 import com.google.common.util.concurrent.RateLimiter;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
@@ -41,7 +40,6 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -65,15 +63,8 @@ public class ResourcePool<K, V> implements Closeable
   public ResourcePool(final ResourceFactory<K, V> factory, final ResourcePoolConfig config,
                       final boolean eagerInitialization)
   {
-    this.pool = CacheBuilder.newBuilder().build(
-        new CacheLoader<>()
-        {
-          @Override
-          public PooledResources<V> load(K input)
-          {
-            return config.getPoolImplementation().create(config, input, factory, eagerInitialization);
-          }
-        }
+    this.pool = Caffeine.newBuilder().build(
+        input -> config.getPoolImplementation().create(config, input, factory, eagerInitialization)
     );
   }
 
@@ -101,13 +92,7 @@ public class ResourcePool<K, V> implements Closeable
       return null;
     }
 
-    final PooledResources<V> holder;
-    try {
-      holder = pool.get(key);
-    }
-    catch (ExecutionException e) {
-      throw new RuntimeException(e);
-    }
+    final PooledResources<V> holder = pool.get(key);
     final V value = holder.get();
     if (value == null) {
       return null;
