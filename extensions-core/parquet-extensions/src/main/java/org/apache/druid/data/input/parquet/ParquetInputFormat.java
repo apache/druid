@@ -45,6 +45,11 @@ public class ParquetInputFormat extends NestedInputFormat
    * Whether to read only the columns the ingestion needs. Off unless the spec turns it on.
    */
   private final boolean pruneColumns;
+  /**
+   * Whether to open hdfs:// and viewfs:// files in place instead of copying them to local disk first.
+   * Off unless the spec turns it on.
+   */
+  private final boolean directRead;
   private final Configuration conf;
 
   public ParquetInputFormat(
@@ -56,17 +61,29 @@ public class ParquetInputFormat extends NestedInputFormat
     this(flattenSpec, binaryAsString, null, conf);
   }
 
+  public ParquetInputFormat(
+      @Nullable JSONPathSpec flattenSpec,
+      @Nullable Boolean binaryAsString,
+      @Nullable Boolean pruneColumns,
+      Configuration conf
+  )
+  {
+    this(flattenSpec, binaryAsString, pruneColumns, null, conf);
+  }
+
   @JsonCreator
   public ParquetInputFormat(
       @JsonProperty("flattenSpec") @Nullable JSONPathSpec flattenSpec,
       @JsonProperty("binaryAsString") @Nullable Boolean binaryAsString,
       @JsonProperty("pruneColumns") @Nullable Boolean pruneColumns,
+      @JsonProperty("directRead") @Nullable Boolean directRead,
       @JacksonInject @Parquet Configuration conf
   )
   {
     super(flattenSpec);
     this.binaryAsString = binaryAsString == null ? false : binaryAsString;
     this.pruneColumns = pruneColumns == null ? false : pruneColumns;
+    this.directRead = directRead == null ? false : directRead;
     this.conf = conf;
   }
 
@@ -104,6 +121,13 @@ public class ParquetInputFormat extends NestedInputFormat
     return pruneColumns;
   }
 
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean getDirectRead()
+  {
+    return directRead;
+  }
+
   @Override
   public boolean isSplittable()
   {
@@ -125,7 +149,8 @@ public class ParquetInputFormat extends NestedInputFormat
         temporaryDirectory,
         getFlattenSpec(),
         binaryAsString,
-        pruneColumns
+        pruneColumns,
+        directRead
     );
   }
 
@@ -148,12 +173,13 @@ public class ParquetInputFormat extends NestedInputFormat
       return false;
     }
     ParquetInputFormat that = (ParquetInputFormat) o;
-    return binaryAsString == that.binaryAsString && pruneColumns == that.pruneColumns;
+    return binaryAsString == that.binaryAsString && pruneColumns == that.pruneColumns
+           && directRead == that.directRead;
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(super.hashCode(), binaryAsString, pruneColumns);
+    return Objects.hash(super.hashCode(), binaryAsString, pruneColumns, directRead);
   }
 }

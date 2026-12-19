@@ -320,6 +320,7 @@ Configure the Parquet `inputFormat` to load Parquet data as follows:
 | `flattenSpec` | JSON Object | Define a [`flattenSpec`](#flattenspec) to extract nested values from a Parquet file. Only 'path' expressions are supported ('jq' and 'tree' are unavailable). | no (default will auto-discover 'root' level properties) |
 | `binaryAsString` | Boolean | Specifies if the bytes parquet column which is not logically marked as a string or enum type should be treated as a UTF-8 encoded string. | no (default = false) |
 | `pruneColumns` | Boolean | Specifies if only the columns that the ingestion needs are read, instead of every column in the file. | no (default = false) |
+| `directRead` | Boolean | Specifies if files on HDFS are read in place, instead of being copied to local disk first. | no (default = false) |
 
 For example:
 
@@ -344,11 +345,22 @@ For example:
 ```
 
 By default, Druid reads every column of a Parquet file. Set `pruneColumns` to `true` to read only the columns that the
-ingestion needs, which is faster when a file has many columns that the ingestion doesn't use. Druid still reads every column
-when dimensions are discovered from the data, or when it can't tell which columns a `flattenSpec` needs.
+ingestion needs, which is faster when a file has many columns that the ingestion doesn't use. Druid still reads every
+column when:
 
-Druid reads Parquet files on HDFS in place, without first copying them to local disk. It still copies them when Hadoop
-authentication is not `simple`, or when the file name has a compression extension, such as `.gz`.
+- dimensions are discovered from the data, or `includeAllDimensions` is set
+- a `flattenSpec` path uses a filter, a function or a name in double quotes, or starts with a wildcard, an index or a
+  deep scan
+- none of the needed columns exist in the file
+- the sampler is running, since it shows raw rows
+
+If `parquet.read.schema` is set in the Hadoop configuration, Druid reads that schema instead.
+
+By default, Druid copies each Parquet file to local disk before reading it. Set `directRead` to `true` to read files with
+an `hdfs://` or `viewfs://` URI in place, so that only the parts of the file that are needed are transferred. This works
+best together with `pruneColumns`. Druid still copies the files when Hadoop authentication is not `simple`, or when the
+file name has a compression extension, such as `.gz`. Reading in place uses the Hadoop client of the Parquet extension,
+so file systems that only `druid-hdfs-storage` provides, such as `s3a` behind a `viewfs` link, are not available to it.
 
 ### Avro Stream
 

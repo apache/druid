@@ -42,22 +42,27 @@ public class ParquetInputFormatTest
   }
 
   @Test
-  public void test_serde_pruneColumns() throws Exception
+  public void test_serde_pruneColumnsAndDirectRead() throws Exception
   {
     final ObjectMapper mapper = new DefaultObjectMapper();
     mapper.registerModules(new ParquetExtensionsModule().getJacksonModules());
     mapper.setInjectableValues(new InjectableValues.Std().addValue(Configuration.class, new Configuration()));
 
     final ParquetInputFormat enabled =
-        (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\", \"pruneColumns\": true}", InputFormat.class);
+        (ParquetInputFormat) mapper.readValue(
+            "{\"type\": \"parquet\", \"pruneColumns\": true, \"directRead\": true}",
+            InputFormat.class
+        );
     Assertions.assertTrue(enabled.getPruneColumns());
+    Assertions.assertTrue(enabled.getDirectRead());
     Assertions.assertEquals(enabled, mapper.readValue(mapper.writeValueAsString(enabled), InputFormat.class));
 
-    // Off by default, and a spec that doesn't set the property is written without it, as before.
+    // Off by default, and a spec that doesn't set them is written without them, as before.
     final ParquetInputFormat unset =
         (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\"}", InputFormat.class);
     Assertions.assertFalse(unset.getPruneColumns());
+    Assertions.assertFalse(unset.getDirectRead());
     Assertions.assertNotEquals(unset, enabled);
-    Assertions.assertFalse(mapper.writeValueAsString(unset).contains("pruneColumns"));
+    Assertions.assertEquals("{\"type\":\"parquet\"}", mapper.writeValueAsString(unset));
   }
 }

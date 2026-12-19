@@ -90,8 +90,12 @@ public class ReaderUtils
           }
           // Filters and function arguments can refer to other columns through the root ($),
           // and the compiled path does not show which ones.
-          // An escaped character in a name makes the compiled path ambiguous.
-          if (parsedPath.contains("[?") || parsedPath.contains("(") || fields.getExpr().contains("\\")) {
+          // An escaped character in a name makes the compiled path ambiguous,
+          // and so does a name in double quotes, which can hold apostrophes.
+          if (parsedPath.contains("[?")
+              || parsedPath.contains("(")
+              || parsedPath.contains("\"")
+              || fields.getExpr().contains("\\")) {
             return fullInputSchema;
           }
           Matcher jsonPathMatcher = JSON_PATH_PATTERN.matcher(parsedPath);

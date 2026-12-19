@@ -111,8 +111,8 @@ public class ParquetHdfsDirectReadTest
   @Test
   public void testDirectReadMatchesCopyAndSkipsLocalCopy() throws Exception
   {
-    final Result copied = read(new Configuration(), fileUri, false);
-    final Result direct = read(new Configuration(), fileUri, true);
+    final Result copied = read(new Configuration(), fileUri, false, true);
+    final Result direct = read(new Configuration(), fileUri, true, true);
 
     Assertions.assertEquals(ROWS, direct.rows.size());
     Assertions.assertEquals(copied.rows, direct.rows);
@@ -127,13 +127,23 @@ public class ParquetHdfsDirectReadTest
   }
 
   @Test
+  public void testDirectReadOffKeepsLocalCopy() throws Exception
+  {
+    final Result result = read(new Configuration(), fileUri, true, false);
+
+    Assertions.assertEquals(ROWS, result.rows.size());
+    Assertions.assertTrue(result.localFilesDuringRead > 0);
+    Assertions.assertTrue(result.hdfsBytesRead >= fileSize);
+  }
+
+  @Test
   public void testViewfsDirectReadMatchesCopy() throws Exception
   {
     final Configuration conf = new Configuration();
     conf.set("fs.viewfs.mounttable.test.link./mounted", fs.makeQualified(new Path("/wide")).toString());
-    final Result direct = read(conf, URI.create("viewfs://test/mounted/part-0.parquet"), true);
+    final Result direct = read(conf, URI.create("viewfs://test/mounted/part-0.parquet"), true, true);
 
-    Assertions.assertEquals(read(new Configuration(), fileUri, false).rows, direct.rows);
+    Assertions.assertEquals(read(new Configuration(), fileUri, false, true).rows, direct.rows);
     Assertions.assertEquals(0, direct.localFilesDuringRead);
     Assertions.assertEquals(fileSize, direct.processedBytes);
   }
@@ -150,7 +160,7 @@ public class ParquetHdfsDirectReadTest
     CountingFileSystem.OPENED.set(0);
     CountingFileSystem.CLOSED.set(0);
 
-    final Result direct = read(conf, uri, true);
+    final Result direct = read(conf, uri, true, true);
 
     Assertions.assertEquals(ROWS, direct.rows.size());
     Assertions.assertEquals(0, direct.localFilesDuringRead);
@@ -163,7 +173,7 @@ public class ParquetHdfsDirectReadTest
   {
     final Configuration conf = new Configuration();
     final FileSystem shared = FileSystem.get(fileUri, conf);
-    read(conf, fileUri, true);
+    read(conf, fileUri, true, true);
     // Throws "Filesystem closed" if the read closed it.
     Assertions.assertTrue(shared.exists(new Path(fileUri)));
   }
@@ -173,7 +183,7 @@ public class ParquetHdfsDirectReadTest
   {
     final Configuration conf = new Configuration();
     conf.set("hadoop.security.authentication", "kerberos");
-    final Result result = read(conf, fileUri, true);
+    final Result result = read(conf, fileUri, true, true);
     Assertions.assertEquals(ROWS, result.rows.size());
     Assertions.assertTrue(result.localFilesDuringRead > 0);
   }
@@ -227,7 +237,7 @@ public class ParquetHdfsDirectReadTest
     return path.toUri();
   }
 
-  private static Result read(Configuration conf, URI uri, boolean exposeUri) throws Exception
+  private static Result read(Configuration conf, URI uri, boolean exposeUri, boolean directRead) throws Exception
   {
     final File tmp = FileUtils.createTempDirInLocation(temporaryFolder, "read");
     final SimpleRowIngestionMeters meters = new SimpleRowIngestionMeters();
@@ -238,7 +248,8 @@ public class ParquetHdfsDirectReadTest
         tmp,
         JSONPathSpec.DEFAULT,
         false,
-        true
+        true,
+        directRead
     );
     final Result result = new Result();
     final long bytesBefore = totalHdfsBytesRead();

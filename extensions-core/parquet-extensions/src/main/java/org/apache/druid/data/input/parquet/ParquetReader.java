@@ -70,6 +70,7 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
   @Nullable
   private final JSONPathSpec flattenSpec;
   private final boolean pruneColumns;
+  private final boolean directRead;
   // The sampler shows raw rows to users, so it keeps every column.
   private boolean sampling = false;
 
@@ -80,7 +81,8 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
       File temporaryDirectory,
       @Nullable JSONPathSpec flattenSpec,
       boolean binaryAsString,
-      boolean pruneColumns
+      boolean pruneColumns,
+      boolean directRead
   )
   {
     this.conf = conf;
@@ -89,6 +91,7 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
     this.temporaryDirectory = temporaryDirectory;
     this.flattenSpec = flattenSpec;
     this.pruneColumns = pruneColumns;
+    this.directRead = directRead;
     this.flattener = ObjectFlatteners.create(
         flattenSpec,
         new ParquetGroupFlattenerMaker(
@@ -127,7 +130,7 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
 
   private boolean readInPlace(@Nullable URI uri)
   {
-    if (!isDirectReadable(uri)) {
+    if (!directRead || !isDirectReadable(uri)) {
       return false;
     }
 

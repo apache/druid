@@ -119,7 +119,8 @@ public class ParquetColumnPruningEquivalenceTest
         temporaryFolder,
         new JSONPathSpec(true, null),
         false,
-        pruneColumns
+        pruneColumns,
+        false
     );
     final List<String> rows = new ArrayList<>();
     try (CloseableIterator<InputRow> iterator = reader.read()) {

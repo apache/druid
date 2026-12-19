@@ -292,7 +292,9 @@ public class ReaderUtilsTest extends InitializedNullHandlingTest
       "$.D.x.concat($.E)",
       "$.D.x.sum($.E)",
       // Escaped quotes end the name early when the compiled path is parsed.
-      "$['D\\'s'].x"
+      "$['D\\'s'].x",
+      // In double quotes, apostrophes look like the quotes of another name.
+      "$[\"D'E'F\"].x"
   })
   public void testGetColumnsRequiredForIngestionWithPathThatMayNeedOtherColumns(String expr)
   {
