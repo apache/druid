@@ -178,6 +178,7 @@ execution:
 |Table|Source of rows|
 |-----|--------------|
 |[`sys.segments`](#segments-table)|The Broker that receives the SQL query, from its segment metadata cache and its Coordinator metadata view. Other Brokers aren't queried. Exact equality and `IN` filters on `datasource`, `segment_id`, `start`, `end`, and `version` let the Broker skip building rows for segments that don't match.|
+|[`sys.tasks`](#tasks-table)|The leader Overlord, which owns task state. Only the leader is queried. Filters on `task_id`, `group_id`, `type`, `datasource` and `status` are pushed into task storage when the configured metadata store supports it; otherwise only `status` is used, to skip reading active or completed tasks. Rows are authorized by `READ` permission on each task's datasource. Unlike the SQL interpreter, the Druid engine omits tasks that have no datasource when an authorizer other than `allowAll` is used, since no permission can be checked for them.|
 |[`sys.server_properties`](#server_properties-table)|The Druid server processes discovered in the cluster. Every server is queried, and filters on `server` and `service_name` let a server that doesn't match return no rows.|
 
 After Druid retrieves the system-table rows, the native engine applies the remaining filters, expressions,

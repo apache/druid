@@ -42,6 +42,7 @@ import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
 import org.apache.druid.metadata.TaskLookup.CompleteTaskLookup;
+import org.apache.druid.metadata.TaskStorageQueryFilter.Column;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Duration;
@@ -515,6 +516,154 @@ public class SQLMetadataStorageActionHandlerTest
                  .collect(Collectors.toList())
       );
     }
+  }
+
+  @Test
+  public void testGetTaskStatusListWithStorageFilters()
+  {
+    insertStorageFilterTestTasks();
+
+    assertFilteredTaskIds(Set.of("task-1", "task-3"), filter(Map.of(Column.ID, Set.of("task-1", "task-3"))), false);
+    // Rows written before the task migration have NULL group_id and type.
+    // When those are read from the payload, the rows are kept as a superset for the query to filter.
+    assertFilteredTaskIds(
+        Set.of("task-1", "task-3", "task-legacy"),
+        filter(Map.of(Column.GROUP_ID, Set.of("group-a"))),
+        true
+    );
+    assertFilteredTaskIds(Set.of("task-1", "task-legacy"), filter(Map.of(Column.TYPE, Set.of("noop"))), true);
+    // Without the payload, those rows are reported with NULL group_id, which no filter value matches.
+    assertFilteredTaskIds(Set.of("task-1", "task-3"), filter(Map.of(Column.GROUP_ID, Set.of("group-a"))), false);
+    assertFilteredTaskIds(Set.of("task-2"), filter(Map.of(Column.DATASOURCE, Set.of("datasource-b"))), false);
+    // Each predicate excludes a row the other keeps: the datasource matches task-1, task-3 and task-legacy, and the
+    // ids match task-1 and task-2.
+    // Only task-1 matches both, which shows both predicates are applied.
+    assertFilteredTaskIds(
+        Set.of("task-1"),
+        filter(Map.of(Column.DATASOURCE, Set.of("datasource-a"), Column.ID, Set.of("task-1", "task-2"))),
+        false
+    );
+    // A column that must equal one of no values matches no task.
+    assertFilteredTaskIds(Set.of(), filter(Map.of(Column.DATASOURCE, Set.of())), false);
+    assertFilteredTaskIds(
+        Set.of("task-1", "task-legacy"),
+        new TaskStorageQueryFilter(Map.of(), Set.of(TaskState.RUNNING.name())),
+        false
+    );
+    // SUCCESS and FAILED share the completed-task lookup; the query's own filter distinguishes them.
+    assertFilteredTaskIds(
+        Set.of("task-2", "task-3"),
+        new TaskStorageQueryFilter(Map.of(), Set.of(TaskState.SUCCESS.name())),
+        false
+    );
+  }
+
+  /**
+   * Columns past {@link SqlPredicateBuilder#MAX_BOUND_VALUES} bound values in total are left to the query, so long
+   * value lists read more rows instead of exceeding the database's parameter limit.
+   * The id values fit and are filtered in SQL, but the datasource values would exceed the cap and are skipped.
+   * The result is a superset: task-2 is kept although its datasource isn't in the list.
+   */
+  @Test
+  public void testColumnsPastBoundValueCapAreNotFilteredInSql()
+  {
+    insertStorageFilterTestTasks();
+    final int valuesPerColumn = SqlPredicateBuilder.MAX_BOUND_VALUES / 2 + 1;
+    final Set<String> taskIds = new HashSet<>(Set.of("task-1", "task-2"));
+    final Set<String> dataSources = new HashSet<>(Set.of("datasource-a"));
+    for (int i = 0; taskIds.size() < valuesPerColumn; i++) {
+      taskIds.add("missing-task-" + i);
+      dataSources.add("missing-datasource-" + i);
+    }
+
+    assertFilteredTaskIds(
+        Set.of("task-1", "task-2"),
+        filter(Map.of(Column.ID, taskIds, Column.DATASOURCE, dataSources)),
+        false
+    );
+  }
+
+  /**
+   * The legacy datasource argument of {@code getTaskStatusList}, a separate call from the storage filters, keeps only
+   * the tasks of that datasource.
+   */
+  @Test
+  public void testGetTaskStatusListWithLegacyDatasource()
+  {
+    insertStorageFilterTestTasks();
+
+    assertFilteredTaskIds(Set.of("task-1", "task-3", "task-legacy"), "datasource-a");
+  }
+
+  private static TaskStorageQueryFilter filter(final Map<Column, Set<String>> columnValues)
+  {
+    return new TaskStorageQueryFilter(columnValues, null);
+  }
+
+  private void assertFilteredTaskIds(
+      final Set<String> expectedTaskIds,
+      final TaskStorageQueryFilter filter,
+      final boolean fetchPayload
+  )
+  {
+    final Set<String> actualTaskIds = handler
+        .getTaskStatusListWithFilter(taskLookups(), filter, fetchPayload)
+        .stream()
+        .map(taskStatus -> taskStatus.getTaskIdentifier().getId())
+        .collect(Collectors.toSet());
+    Assertions.assertEquals(expectedTaskIds, actualTaskIds);
+  }
+
+  private void assertFilteredTaskIds(final Set<String> expectedTaskIds, final String dataSource)
+  {
+    final Set<String> actualTaskIds = handler.getTaskStatusList(taskLookups(), dataSource, false)
+                                                 .stream()
+                                                 .map(taskStatus -> taskStatus.getTaskIdentifier().getId())
+                                                 .collect(Collectors.toSet());
+    Assertions.assertEquals(expectedTaskIds, actualTaskIds);
+  }
+
+  private static Map<TaskLookup.TaskLookupType, TaskLookup> taskLookups()
+  {
+    final Map<TaskLookup.TaskLookupType, TaskLookup> taskLookups = new HashMap<>();
+    taskLookups.put(TaskLookup.TaskLookupType.ACTIVE, ActiveTaskLookup.getInstance());
+    taskLookups.put(
+        TaskLookup.TaskLookupType.COMPLETE,
+        CompleteTaskLookup.withTasksCreatedPriorTo(null, DateTimes.of("2014-01-01"))
+    );
+    return taskLookups;
+  }
+
+  private void insertStorageFilterTestTasks()
+  {
+    insertTask("task-1", "group-a", "noop", "datasource-a", "2014-01-10", TaskState.RUNNING, true);
+    insertTask("task-2", "group-b", "other", "datasource-b", "2014-01-20", TaskState.SUCCESS, true);
+    insertTask("task-3", "group-a", "other", "datasource-a", "2014-01-30", TaskState.FAILED, true);
+    insertTask("task-legacy", "group-a", "noop", "datasource-a", "2014-01-15", TaskState.RUNNING, false);
+  }
+
+  private void insertTask(
+      final String id,
+      final String groupId,
+      final String storedType,
+      final String dataSource,
+      final String createdTime,
+      final TaskState taskState,
+      final boolean migrated
+  )
+  {
+    final Task task = new NoopTask(id, groupId, dataSource, 1L, 0L, null);
+    final TaskStatus status = new TaskStatus(id, taskState, 0L, null, TaskLocation.unknown());
+    handler.insert(
+        id,
+        DateTimes.of(createdTime),
+        dataSource,
+        task,
+        TaskState.RUNNING.equals(taskState),
+        status,
+        migrated ? storedType : null,
+        migrated ? groupId : null
+    );
   }
 
   private Integer getUnmigratedTaskCount()

@@ -43,6 +43,19 @@ public class SystemSchemaDataSourceTableTest
   }
 
   /**
+   * {@code sys.tasks} offers a native datasource only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testTasksTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(new SystemSchema.TasksTable(null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        TasksDataSourceTable.class,
+        new SystemSchema.TasksTable(null, null, null, true).asDataSourceTable()
+    );
+  }
+
+  /**
    * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
    * and the table has a native datasource.
    * Each case turns off one of these conditions.

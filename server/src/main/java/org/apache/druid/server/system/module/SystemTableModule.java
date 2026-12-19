@@ -31,6 +31,7 @@ import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
+import org.apache.druid.server.system.table.TaskTableDescriptor;
 
 import java.util.Properties;
 
@@ -38,7 +39,8 @@ import java.util.Properties;
  * Registers the segment wrangler that reads system tables, the descriptors of the native system tables, and the
  * {@code sys.server_properties} table.
  *
- * <p>Table-specific integrations contribute their own entries to the native system-table multibinders.</p>
+ * <p>Table-specific integrations contribute their providers to the system-table multibinders on the services that
+ * serve them, such as the {@code sys.tasks} provider on the Overlord.</p>
  */
 public class SystemTableModule implements Module
 {
@@ -69,6 +71,9 @@ public class SystemTableModule implements Module
     // Only Brokers bind the provider of the segments table, which reads the Broker's segment views.
     descriptorBinder.addBinding(SegmentsTableDescriptor.TABLE_NAME)
                     .toInstance(new SegmentsTableDescriptor());
+    // Only the Overlord binds the provider of sys.tasks.
+    descriptorBinder.addBinding(TaskTableDescriptor.TABLE_NAME)
+                    .toInstance(new TaskTableDescriptor());
     final MapBinder<String, SystemTableDataProvider> dataProviderBinder =
         MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
     dataProviderBinder.addBinding(ServerPropertiesTableDescriptor.TABLE_NAME)
