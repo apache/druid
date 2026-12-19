@@ -251,7 +251,7 @@ The function takes the following named arguments:
 |---|---|---|---|---|
 | `paths` | `VARCHAR ARRAY` | All | Required. Files, directories, or glob patterns, as described for the `paths` property of the [HDFS input source](../ingestion/input-sources.md#hdfs-input-source). | None |
 | `format` | `VARCHAR` | All | Required. One of `parquet`, `orc`, `json`, `csv`, or `tsv`. `parquet` requires the `druid-parquet-extensions` extension, and `orc` requires `druid-orc-extensions`. | None |
-| `binaryAsString` | `BOOLEAN` | `parquet`, `orc` | Whether to read binary columns which are not marked as strings as UTF-8 strings. | `FALSE` |
+| `binaryAsString` | `BOOLEAN` | `parquet`, `orc` | Whether to read binary columns which are not marked as strings as UTF-8 strings. Available only when `druid-parquet-extensions` or `druid-orc-extensions` is loaded. | `FALSE` |
 | `listDelimiter` | `VARCHAR` | `csv`, `tsv` | Delimiter between the values of a multi-value column. | Ctrl+A |
 | `skipHeaderRows` | `BIGINT` | `csv`, `tsv` | Number of rows to skip at the start of each file. | `0` |
 | `delimiter` | `VARCHAR` | `tsv` | Delimiter between columns. | Tab |
