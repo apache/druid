@@ -97,12 +97,14 @@ public class QueryContextParametersTableDataProvider implements SystemTableDataP
     private final SystemTableRowGroup group;
     private final Iterator<QueryContextParameter<?>> parameters;
     private final boolean readsEffectiveDefault;
+
     /**
      * The default query context that queries get, the runtime properties merged with the Broker dynamic
      * configuration, or null if the effective default isn't read.
      */
     @Nullable
     private final QueryContext effectiveContext;
+
     /**
      * The Broker dynamic configuration part of {@link #effectiveContext}, to tell where a value comes from.
      */

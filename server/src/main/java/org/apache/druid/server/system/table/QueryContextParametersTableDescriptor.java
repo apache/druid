@@ -88,18 +88,22 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
      * The default declared with the parameter.
      */
     BUILT_IN,
+
     /**
      * The runtime property that is the default of the parameter, as set on this Broker.
      */
     RUNTIME_PROPERTY,
+
     /**
      * A {@code druid.query.default.context.<name>} runtime property.
      */
     DEFAULT_CONTEXT_PROPERTY,
+
     /**
      * The {@code queryContext} of the Broker dynamic configuration.
      */
     BROKER_DYNAMIC_CONFIG,
+
     /**
      * The user may not read the Broker configuration, so the effective default is not shown.
      */
@@ -108,6 +112,7 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
 
   private static final Set<NodeRole> NODE_ROLES = Set.of(NodeRole.BROKER);
   private static final Resource CONFIG_RESOURCE = new Resource("CONFIG", ResourceType.CONFIG);
+
   /**
    * Hides the effective default of every parameter the same way, so that a user who may not read the Broker
    * configuration can't tell which parameters the operator has configured.
