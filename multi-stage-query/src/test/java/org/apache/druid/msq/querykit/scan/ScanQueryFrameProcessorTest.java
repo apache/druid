@@ -70,6 +70,7 @@ import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.QueryableIndexCursorFactory;
 import org.apache.druid.segment.QueryableIndexSegment;
@@ -96,6 +97,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -698,6 +700,132 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
     );
 
     Assertions.assertEquals(Unit.instance(), retVal.get(30, TimeUnit.SECONDS));
+  }
+
+  /**
+   * Verifies that a processor handed a segment with a prefetch folded in (see
+   * {@link SegmentReferenceHolder#attachPrefetch}) processes it like any other, and that closing the segment once
+   * done closes the prefetch along with it. The input queue hands such a segment out once its prefetch is done, so
+   * the prefetch is completed up front here.
+   */
+  @Test
+  public void test_runWithSegments_closesAttachedPrefetch() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+    final CursorFactory cursorFactory = new QueryableIndexCursorFactory(queryableIndex);
+    final RowSignature signature = cursorFactory.getRowSignature();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns(signature.getColumnNames())
+              .build();
+
+    final BlockingQueueFrameChannel outputChannel = BlockingQueueFrameChannel.minimal();
+    final FrameWriterFactory frameWriterFactory = new LimitedFrameWriterFactory(
+        FrameWriters.makeFrameWriterFactory(
+            FrameType.latestRowBased(),
+            new SingleMemoryAllocatorFactory(HeapMemoryAllocator.unlimited()),
+            signature,
+            Collections.emptyList(),
+            false
+        ),
+        1
+    );
+
+    final ReferenceCountedSegmentProvider segmentReferenceProvider =
+        new ReferenceCountedSegmentProvider(new QueryableIndexSegment(queryableIndex, SegmentId.dummy("test")));
+    final SegmentReferenceHolder segmentHolder = new SegmentReferenceHolder(
+        new SegmentReference(SegmentId.dummy("test").toDescriptor(), segmentReferenceProvider.acquireReference()),
+        null
+    );
+    final CursorPrefetch prefetch = new CursorPrefetch(null);
+    final AtomicBoolean prefetchReleased = new AtomicBoolean(false);
+    Assertions.assertEquals(
+        SegmentReferenceHolder.PrefetchAttachment.ATTACHED,
+        segmentHolder.attachPrefetch(segment -> prefetch)
+    );
+    prefetch.set(CursorPrefetch.Stats.NONE, () -> prefetchReleased.set(true));
+
+    final ScanQueryFrameProcessor processor = new ScanQueryFrameProcessor(
+        query,
+        ScanLimitTracker.NONE,
+        new DefaultObjectMapper(),
+        ReadableInput.segment(segmentHolder),
+        SegmentMapFunction.IDENTITY,
+        ResourceHolder.fromCloseable(outputChannel.writable()),
+        new ReferenceCountingResourceHolder<>(frameWriterFactory, () -> {})
+    );
+
+    final ListenableFuture<Object> retVal = exec.runFully(processor, null);
+
+    FrameTestUtil.assertRowsEqual(
+        FrameTestUtil.readRowsFromCursorFactory(cursorFactory, signature, false),
+        FrameTestUtil.readRowsFromFrameChannel(outputChannel.readable(), FrameReader.create(signature))
+    );
+
+    Assertions.assertEquals(Unit.instance(), retVal.get(30, TimeUnit.SECONDS));
+    Assertions.assertTrue(prefetchReleased.get(), "closing the segment must release the prefetch");
+    Assertions.assertEquals(0, segmentReferenceProvider.getNumReferences());
+  }
+
+  /**
+   * A processor owns its segment from the moment it is created, so cleaning up one that never ran (which is what
+   * happens to a processor delivered after the run it belonged to failed or was canceled) must close the segment and
+   * whatever is folded into its reference, such as a prefetch.
+   */
+  @Test
+  public void test_cleanup_withoutRunning_closesSegmentAndAttachedPrefetch() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+    final RowSignature signature = new QueryableIndexCursorFactory(queryableIndex).getRowSignature();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns(signature.getColumnNames())
+              .build();
+
+    final BlockingQueueFrameChannel outputChannel = BlockingQueueFrameChannel.minimal();
+    final FrameWriterFactory frameWriterFactory = FrameWriters.makeFrameWriterFactory(
+        FrameType.latestRowBased(),
+        new SingleMemoryAllocatorFactory(HeapMemoryAllocator.unlimited()),
+        signature,
+        Collections.emptyList(),
+        false
+    );
+
+    final ReferenceCountedSegmentProvider segmentReferenceProvider =
+        new ReferenceCountedSegmentProvider(new QueryableIndexSegment(queryableIndex, SegmentId.dummy("test")));
+    final SegmentReferenceHolder segmentHolder = new SegmentReferenceHolder(
+        new SegmentReference(SegmentId.dummy("test").toDescriptor(), segmentReferenceProvider.acquireReference()),
+        null
+    );
+    final CursorPrefetch prefetch = new CursorPrefetch(null);
+    final AtomicBoolean prefetchReleased = new AtomicBoolean(false);
+    Assertions.assertEquals(
+        SegmentReferenceHolder.PrefetchAttachment.ATTACHED,
+        segmentHolder.attachPrefetch(segment -> prefetch)
+    );
+    prefetch.set(CursorPrefetch.Stats.NONE, () -> prefetchReleased.set(true));
+
+    final ScanQueryFrameProcessor processor = new ScanQueryFrameProcessor(
+        query,
+        ScanLimitTracker.NONE,
+        new DefaultObjectMapper(),
+        ReadableInput.segment(segmentHolder),
+        SegmentMapFunction.IDENTITY,
+        ResourceHolder.fromCloseable(outputChannel.writable()),
+        new ReferenceCountingResourceHolder<>(frameWriterFactory, () -> {})
+    );
+
+    processor.cleanup();
+
+    Assertions.assertTrue(prefetchReleased.get(), "cleanup must release the prefetch folded into the segment");
+    Assertions.assertEquals(0, segmentReferenceProvider.getNumReferences());
+    Assertions.assertNull(segmentHolder.getSegmentReferenceOnce(), "cleanup must take the reference it closed");
   }
 
   /**

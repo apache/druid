@@ -838,6 +838,11 @@ public class MultiStageQueryContext
     return queryContext.get(QueryContextParameters.SEGMENT_LOAD_AHEAD_COUNT);
   }
 
+  public static boolean isSegmentLoadAheadPrefetch(final QueryContext queryContext)
+  {
+    return queryContext.getOrDefault(QueryContextParameters.SEGMENT_LOAD_AHEAD_PREFETCH);
+  }
+
   /**
    * Decodes a list from either a JSON or CSV string.
    */

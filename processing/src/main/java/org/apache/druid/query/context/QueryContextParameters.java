@@ -2241,6 +2241,22 @@ public final class QueryContextParameters
           .visibility(Visibility.HIDDEN)
           .build();
 
+  public static final QueryContextParameter<Boolean> SEGMENT_LOAD_AHEAD_PREFETCH =
+      booleanParameter("segmentLoadAheadPrefetch")
+          .since("40.0.0").query(Query.SQL).engine(Engine.MSQ, Engine.DART)
+          .defaultValue(true)
+          .description(
+              """
+              Whether a worker also loads the parts of a segment that the query reads, such as its columns, while
+              loading the segment ahead of it being needed (see `segmentLoadAheadCount`), so that processing finds them
+              resident. Otherwise they are loaded when processing starts. Only matters for segments that are read by
+              partial download. Intended for testing, debugging and performance comparison.
+              """
+          )
+          .statement(StatementType.SELECT, StatementType.INSERT, StatementType.REPLACE)
+          .visibility(Visibility.HIDDEN)
+          .build();
+
   public static final QueryContextParameter<Boolean> IS_REINDEX =
       booleanParameter("isReindex")
           .since("28.0.0").query(Query.SQL).engine(Engine.MSQ)
