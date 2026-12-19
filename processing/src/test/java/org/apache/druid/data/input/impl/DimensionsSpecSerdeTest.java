@@ -78,14 +78,17 @@ public class DimensionsSpecSerdeTest
         DimensionsSpec.class
     );
 
-    List<SpatialDimensionSchema> expectedSpatials = Arrays.asList(
-        new SpatialDimensionSchema("DDT", null),
-        new SpatialDimensionSchema("DDT2", Arrays.asList("A", "B")),
-        new SpatialDimensionSchema("IMPR", Arrays.asList("S", "P", "Q", "R"))
+    final List<NewSpatialDimensionSchema> expectedSpatials = Arrays.asList(
+        new NewSpatialDimensionSchema("DDT", null),
+        new NewSpatialDimensionSchema("DDT2", Arrays.asList("A", "B")),
+        new NewSpatialDimensionSchema("IMPR", Arrays.asList("S", "P", "Q", "R"))
     );
 
     Assertions.assertEquals(expected, actual);
-    Assertions.assertEquals(expectedSpatials, actual.getSpatialDimensions());
+    Assertions.assertEquals(
+        expectedSpatials,
+        actual.getDimensions().stream().filter(NewSpatialDimensionSchema.class::isInstance).toList()
+    );
   }
 
   @Test
@@ -177,6 +180,5 @@ public class DimensionsSpecSerdeTest
     Assertions.assertEquals(original.isIncludeAllDimensions(), rebuilt.isIncludeAllDimensions());
     Assertions.assertEquals(original.useSchemaDiscovery(), rebuilt.useSchemaDiscovery());
     Assertions.assertEquals(original.isForceSegmentSortByTimeConfigured(), rebuilt.isForceSegmentSortByTimeConfigured());
-    Assertions.assertEquals(original.getSpatialDimensions(), rebuilt.getSpatialDimensions());
   }
 }
