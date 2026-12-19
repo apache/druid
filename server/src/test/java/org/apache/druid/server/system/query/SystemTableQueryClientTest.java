@@ -58,11 +58,21 @@ import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.extraction.UpperExtractionFn;
 import org.apache.druid.query.filter.AndDimFilter;
+import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.filter.ExpressionDimFilter;
+import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.filter.LikeDimFilter;
+import org.apache.druid.query.filter.NotDimFilter;
+import org.apache.druid.query.filter.NullFilter;
+import org.apache.druid.query.filter.OrDimFilter;
+import org.apache.druid.query.filter.RangeFilter;
 import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.query.filter.TypedInFilter;
+import org.apache.druid.query.ordering.StringComparators;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.scan.ScanResultValue;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
@@ -1119,6 +1129,91 @@ public class SystemTableQueryClientTest
                     .toList()
     );
     Assertions.assertSame(failure, thrown);
+  }
+
+  /**
+   * Only filters that compare raw column values with literals can be pushed to node scans, since node scans read rows
+   * before they are authorized.
+   */
+  @Test
+  public void testFiltersOnRawValuesCanBePushedToNode()
+  {
+    final DimFilter pushable = new SelectorDimFilter("supervisor_id", "supervisor-a", null);
+
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(pushable));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new InDimFilter("supervisor_id", Set.of("supervisor-a", "supervisor-b"))
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new EqualityFilter("datasource", ColumnType.STRING, "wikipedia", null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new LikeDimFilter("supervisor_id", "supervisor-%", null, null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(bound(null)));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new TypedInFilter("supervisor_id", ColumnType.STRING, List.of("supervisor-a", "supervisor-b"), null, null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new RangeFilter("supervisor_id", ColumnType.STRING, "supervisor-a", "supervisor-c", null, null, null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(new NullFilter("supervisor_id", null)));
+  }
+
+  /**
+   * Expressions and extraction functions run code on the row, which may fail or reveal a hidden row, so filters that
+   * use them can't be pushed to node scans.
+   */
+  @Test
+  public void testFiltersThatTransformValuesCannotBePushedToNode()
+  {
+    final DimFilter notPushable = new ExpressionDimFilter("strlen(spec) > 10", ExprMacroTable.nil());
+
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(notPushable));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(
+        new SelectorDimFilter("supervisor_id", "SUPERVISOR-A", new UpperExtractionFn(null))
+    ));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(
+        new LikeDimFilter("supervisor_id", "SUPERVISOR-%", null, new UpperExtractionFn(null))
+    ));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(bound(new UpperExtractionFn(null))));
+  }
+
+  /**
+   * NOT, OR and AND filters can be pushed to node scans only if all their children can.
+   * One child that can't be pushed, even under an OR that another child would satisfy, keeps the whole filter back.
+   */
+  @Test
+  public void testCompositeFiltersCanBePushedToNodeOnlyIfAllChildrenCan()
+  {
+    final DimFilter pushable = new SelectorDimFilter("supervisor_id", "supervisor-a", null);
+    final DimFilter notPushable = new ExpressionDimFilter("strlen(spec) > 10", ExprMacroTable.nil());
+
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new AndDimFilter(new OrDimFilter(pushable, bound(null)), new NotDimFilter(pushable))
+    ));
+
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(new NotDimFilter(notPushable)));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(new OrDimFilter(pushable, notPushable)));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(new AndDimFilter(pushable, notPushable)));
+    // The filter that can't be pushed is nested two levels deep.
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(
+        new AndDimFilter(pushable, new OrDimFilter(pushable, new NotDimFilter(notPushable)))
+    ));
+  }
+
+  private static BoundDimFilter bound(@Nullable final UpperExtractionFn extractionFn)
+  {
+    return new BoundDimFilter(
+        "supervisor_id",
+        "supervisor-a",
+        "supervisor-z",
+        false,
+        true,
+        null,
+        extractionFn,
+        StringComparators.LEXICOGRAPHIC
+    );
   }
 
   private static TestClient makeClient(
