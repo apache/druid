@@ -39,6 +39,9 @@ public class SystemTableAuthorizationTest
 
   /**
    * Rows are filtered by READ permission on their datasource, and the authorizer is asked once per datasource.
+   * A row without a datasource, such as a task without one, has no resource to authorize, so it is hidden without
+   * asking the authorizer.
+   * The authorizer isn't an {@link AllowAllAuthorizer}, which would skip row authorization altogether.
    */
   @Test
   public void testDataSourceReadRowAuthorizerAsksOncePerDatasource()
@@ -52,7 +55,8 @@ public class SystemTableAuthorizationTest
         new Object[]{"s1", "allowed"},
         new Object[]{"s2", "denied"},
         new Object[]{"s3", "allowed"},
-        new Object[]{"s4", "denied"}
+        new Object[]{"s4", "denied"},
+        new Object[]{"s5", null}
     );
 
     final SystemTableAccess access = SystemTableAuthorization.dataSourceReadRowAuthorizer(1)

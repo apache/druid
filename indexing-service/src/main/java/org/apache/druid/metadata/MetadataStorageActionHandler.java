@@ -129,6 +129,19 @@ public interface MetadataStorageActionHandler
       @Nullable String datasource
   );
 
+  /**
+   * Returns the statuses of the tasks that may match the filter.
+   * Implementations that don't apply the filter may return a superset, since the caller applies its whole filter to the
+   * returned tasks.
+   */
+  default List<TaskIdStatus> getTaskStatusListWithFilter(
+      final Map<TaskLookupType, TaskLookup> taskLookups,
+      final TaskStorageQueryFilter filter
+  )
+  {
+    return getTaskStatusList(taskLookups, null);
+  }
+
   default List<TaskInfo> getTaskInfos(
       TaskLookup taskLookup,
       @Nullable String datasource
