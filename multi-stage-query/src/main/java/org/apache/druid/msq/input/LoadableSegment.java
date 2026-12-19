@@ -92,8 +92,8 @@ public interface LoadableSegment
    * callbacks (release/get then throw {@link org.apache.druid.common.asyncresource.AsyncResourceCanceledException}).
    * <p>
    * Load accounting is automatic: implementations install an {@link AcquireSegmentAction#setOnRelease} hook on the
-   * returned action, so a successful release counts the load exactly once. The file itself is counted only when the
-   * consumer calls {@link #countHandedOut()}.
+   * returned action, so a successful release counts the load exactly once. The file itself is counted through
+   * {@link #fileCounter()}.
    * <p>
    * The {@code acquireMode} selects how the segment is loaded; see {@link AcquireMode}. With {@link AcquireMode#PARTIAL}
    * the returned {@link Segment} is mounted but, for a partial-download (virtual storage) segment, may not be fully
@@ -125,12 +125,10 @@ public interface LoadableSegment
   void abandonFailedAcquisition();
 
   /**
-   * Counts this segment as a file read, using the row and byte counts recorded when it was acquired. The consumer
-   * should only call this on segments that are handed out for processing to ensure counters don't overcount segments
-   * acquired but subsequently skipped. Does nothing if the segment has not been acquired, or if it has already been
-   * counted.
+   * Returns the counter that tracks this segment as an input file. Acquisition records the segment's row and byte
+   * counts on it; consumers start, finish, skip, or abandon it as they process the segment or decide not to.
    */
-  void countHandedOut();
+  InputFileCounter fileCounter();
 
   /**
    * Returns a future for the {@link DataSegment} object. For {@link RegularLoadableSegment}, the future is created
