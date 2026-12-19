@@ -20,11 +20,13 @@
 package org.apache.druid.testing.embedded.indexing;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.druid.client.indexing.IndexingWorkerInfo;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.testing.DruidCommand.Server;
+import org.apache.druid.testing.embedded.docker.DruidContainerResource;
 import org.apache.druid.testing.embedded.docker.LatestImageDockerTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -38,7 +40,7 @@ public class RollingUpgradeDockerTest extends RollingUpdateTestBase implements L
 
   RollingUpgradeDockerTest()
   {
-    super(Image.RELEASE);
+    super(previousVersionImage(), DruidContainerResource.getTestDruidImageName());
   }
 
   @Test
@@ -46,7 +48,8 @@ public class RollingUpgradeDockerTest extends RollingUpdateTestBase implements L
   {
     final OverlordClient oldOverlordClient = overlordClient(overlord);
     final String originalTask = ingest(oldOverlordClient, "01", "before");
-    awaitItems(router, "before");
+    awaitBrokerSchema(broker, 1);
+    verifyItems(router, "before");
     final JsonNode original = runSql(router, segmentQuery(historical));
     Assertions.assertEquals(1, original.size());
 
@@ -58,29 +61,38 @@ public class RollingUpgradeDockerTest extends RollingUpdateTestBase implements L
     retire(historical);
 
     final ServiceContainer newWorker = startReplacement(Server.MIDDLE_MANAGER);
+    // The Overlord reports capacity by worker category once the worker registers.
+    eventCollector.latchableEmitter().waitForNextEvent(
+        event -> event.hasMetricName("taskSlot/total/count")
+                      .hasHost(overlord.address())
+                      .hasDimension("category", "target")
+    );
     disableWorker();
-    eventCollector.latchableEmitter().waitForEvent(
+    eventCollector.latchableEmitter().waitForNextEvent(
         event -> event.hasMetricName("service/heartbeat")
                       .hasHost(worker.address())
                       .hasDimension(DruidMetrics.STATUS, "Disabled")
     );
-    // Confirm the Overlord sees the old worker drained and the replacement registered before retiring the old worker.
-    cluster.callApi().waitForResult(
-        () -> FutureUtils.get(oldOverlordClient.getWorkers(), true),
-        workers -> workers.stream().anyMatch(
-            info -> worker.address().equals(info.getWorker().getHost()) && info.getRunningTasks().isEmpty()
-        ) && workers.stream().anyMatch(info -> newWorker.address().equals(info.getWorker().getHost()))
-    ).withTimeoutMillis(ROLLOUT_TIMEOUT_MILLIS).go();
+    final List<IndexingWorkerInfo> workers = FutureUtils.get(oldOverlordClient.getWorkers(), true);
+    Assertions.assertTrue(workers.stream().anyMatch(
+        info -> worker.address().equals(info.getWorker().getHost()) && info.getRunningTasks().isEmpty()
+    ), worker::address);
+    Assertions.assertTrue(
+        workers.stream().anyMatch(info -> newWorker.address().equals(info.getWorker().getHost())),
+        newWorker::address
+    );
     retire(worker);
     final String mixedTask = ingest(oldOverlordClient, "02", "mixed");
-    awaitItems(router, "before", "mixed");
+    awaitBrokerSchema(broker, 2);
+    verifyItems(router, "before", "mixed");
 
     final ServiceContainer newBroker = startReplacement(Server.BROKER);
-    awaitItems(newBroker, "before", "mixed");
+    awaitBrokerSchema(newBroker, 2);
+    verifyItems(newBroker, "before", "mixed");
     retire(broker);
 
     final ServiceContainer newRouter = startReplacement(Server.ROUTER);
-    awaitItems(newRouter, "before", "mixed");
+    verifyItems(newRouter, "before", "mixed");
     retire(router);
 
     final ServiceContainer newOverlord = startReplacement(Server.OVERLORD);
@@ -100,7 +112,8 @@ public class RollingUpgradeDockerTest extends RollingUpdateTestBase implements L
     }
 
     ingest(overlordClient(newOverlord), "03", "after");
-    awaitItems(newRouter, "before", "mixed", "after");
+    awaitBrokerSchema(newBroker, 3);
+    verifyItems(newRouter, "before", "mixed", "after");
     final JsonNode finalSegments = runSql(newRouter, segmentQuery(newHistorical));
     Assertions.assertEquals(3, finalSegments.size());
     // Sorted IDs place the original (earliest) interval first.

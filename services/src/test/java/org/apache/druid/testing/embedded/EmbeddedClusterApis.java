@@ -20,7 +20,6 @@
 package org.apache.druid.testing.embedded;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -56,8 +55,6 @@ import org.joda.time.chrono.ISOChronology;
 import org.junit.jupiter.api.Assertions;
 
 import java.io.Closeable;
-import java.io.IOException;
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -164,13 +161,6 @@ public class EmbeddedClusterApis implements EmbeddedResource
   )
   {
     return client.runSql(sql, context, args);
-  }
-
-  /** @see EmbeddedServiceClient#runSqlAt(URI, String) */
-  public JsonNode runSqlAt(final URI endpoint, final String sql)
-      throws IOException, InterruptedException
-  {
-    return client.runSqlAt(endpoint, sql);
   }
 
   /**

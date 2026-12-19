@@ -21,6 +21,7 @@ package org.apache.druid.testing.embedded.indexing;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.druid.testing.DruidCommand.Server;
+import org.apache.druid.testing.embedded.docker.DruidContainerResource;
 import org.apache.druid.testing.embedded.docker.LatestImageDockerTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -30,14 +31,15 @@ public class RollingDowngradeDockerTest extends RollingUpdateTestBase implements
 {
   RollingDowngradeDockerTest()
   {
-    super(Image.CANDIDATE);
+    super(DruidContainerResource.getTestDruidImageName(), previousVersionImage());
   }
 
   @Test
   void testReleaseReadsCandidateSegment() throws Exception
   {
     ingest(overlordClient(overlord), "01", "candidate");
-    awaitItems(broker, "candidate");
+    awaitBrokerSchema(broker, 1);
+    verifyItems(broker, "candidate");
     final JsonNode published = runSql(broker, segmentQuery(historical));
     Assertions.assertEquals(1, published.size());
 
@@ -47,12 +49,13 @@ public class RollingDowngradeDockerTest extends RollingUpdateTestBase implements
     awaitLeader(router, releaseCoordinator);
 
     final ServiceContainer releaseBroker = startReplacement(Server.BROKER);
-    awaitItems(releaseBroker, "candidate");
+    awaitBrokerSchema(releaseBroker, 1);
+    verifyItems(releaseBroker, "candidate");
     retire(broker);
 
     final ServiceContainer releaseHistorical = startReplacement(Server.HISTORICAL);
     awaitSegments(releaseBroker, releaseHistorical, published);
     retire(historical);
-    awaitItems(releaseBroker, "candidate");
+    verifyItems(releaseBroker, "candidate");
   }
 }

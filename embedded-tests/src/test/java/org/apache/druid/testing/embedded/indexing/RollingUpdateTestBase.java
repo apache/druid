@@ -25,20 +25,33 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.google.common.net.HostAndPort;
 import io.netty.handler.codec.http.HttpMethod;
-import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.guice.IndexingServiceTuningConfigModule;
+import org.apache.druid.guice.annotations.EscalatedGlobal;
 import org.apache.druid.indexer.report.IngestionStatsAndErrorsTaskReport;
 import org.apache.druid.indexer.report.TaskReport;
 import org.apache.druid.indexing.common.task.IndexTask;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.java.util.http.client.response.BytesFullResponseHandler;
+import org.apache.druid.java.util.http.client.response.BytesFullResponseHolder;
+import org.apache.druid.query.DruidMetrics;
+import org.apache.druid.query.http.ClientSqlQuery;
+import org.apache.druid.rpc.FixedServiceLocator;
+import org.apache.druid.rpc.IgnoreHttpResponseHandler;
+import org.apache.druid.rpc.RequestBuilder;
+import org.apache.druid.rpc.ServiceClient;
+import org.apache.druid.rpc.ServiceClientFactory;
+import org.apache.druid.rpc.ServiceLocation;
+import org.apache.druid.rpc.StandardRetryPolicy;
 import org.apache.druid.rpc.indexing.OverlordClient;
+import org.apache.druid.rpc.indexing.OverlordClientImpl;
+import org.apache.druid.sql.http.ResultFormat;
 import org.apache.druid.testing.DruidCommand.Server;
 import org.apache.druid.testing.DruidContainer;
 import org.apache.druid.testing.embedded.EmbeddedClusterApis;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
-import org.apache.druid.testing.embedded.auth.HttpUtil;
 import org.apache.druid.testing.embedded.docker.DruidContainerResource;
 import org.apache.druid.testing.embedded.emitter.LatchableEmitterModule;
 import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
@@ -55,20 +68,12 @@ import org.testcontainers.utility.DockerImageName;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Collections;
-import java.util.Locale;
+import java.util.concurrent.ExecutionException;
 
 /** Runs both image versions on a shared Docker network and embedded cluster. */
 abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
 {
-  enum Image
-  {
-    RELEASE,
-    CANDIDATE
-  }
-
-  static final long ROLLOUT_TIMEOUT_MILLIS = 90_000;
-
-  private final Image replacementImage;
+  private final String targetImage;
   private final Closer replacements = Closer.create();
   @AutoClose
   private final Network network = Network.newNetwork();
@@ -82,15 +87,20 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
   final ServiceContainer router;
   private ObjectMapper mapper;
 
-  RollingUpdateTestBase(final Image initialImage)
+  RollingUpdateTestBase(final String sourceImage, final String targetImage)
   {
-    replacementImage = initialImage == Image.RELEASE ? Image.CANDIDATE : Image.RELEASE;
-    coordinator = createService(Server.COORDINATOR, initialImage);
-    overlord = createService(Server.OVERLORD, initialImage);
-    worker = createService(Server.MIDDLE_MANAGER, initialImage);
-    historical = createService(Server.HISTORICAL, initialImage);
-    broker = createService(Server.BROKER, initialImage);
-    router = createService(Server.ROUTER, initialImage);
+    this.targetImage = targetImage;
+    coordinator = createService(Server.COORDINATOR, sourceImage, "source");
+    overlord = createService(Server.OVERLORD, sourceImage, "source");
+    worker = createService(Server.MIDDLE_MANAGER, sourceImage, "source");
+    historical = createService(Server.HISTORICAL, sourceImage, "source");
+    broker = createService(Server.BROKER, sourceImage, "source");
+    router = createService(Server.ROUTER, sourceImage, "source");
+  }
+
+  static String previousVersionImage()
+  {
+    return System.getProperty("druid.test.upgrade.fromImage", "apache/druid:36.0.0");
   }
 
   @Override
@@ -105,7 +115,7 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
         .addResource(new PostgreSQLMetadataResource())
         .addResource(new S3StorageResource())
         .addExtension(LatchableEmitterModule.class)
-        .useDefaultTimeoutForLatchableEmitter(90)
+        .useDefaultTimeoutForLatchableEmitter(60)
         .addCommonProperty("druid.emitter", "http")
         .addCommonProperty("druid.emitter.http.recipientBaseUrl", eventCollector.getMetricsUrl())
         .addCommonProperty("druid.emitter.http.flushMillis", "500")
@@ -128,7 +138,7 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
 
   ServiceContainer startReplacement(final Server command)
   {
-    final ServiceContainer node = createService(command, replacementImage);
+    final ServiceContainer node = createService(command, targetImage, "target");
     replacements.register(node::stop);
     node.beforeStart(cluster);
     node.start();
@@ -142,19 +152,19 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
     replacements.close();
   }
 
-  private ServiceContainer createService(final Server command, final Image image)
+  private ServiceContainer createService(final Server command, final String image, final String generation)
   {
-    final String alias = (image.name() + "-" + command.getName()).toLowerCase(Locale.ROOT);
-    final ServiceContainer service = new ServiceContainer(command, alias);
-    if (image == Image.CANDIDATE) {
-      service.usingTestImage();
-    } else {
-      final String releaseImage = System.getProperty("druid.test.upgrade.fromImage", "apache/druid:36.0.0");
-      service.usingImage(DockerImageName.parse(releaseImage));
-    }
+    final ServiceContainer service = new ServiceContainer(command, generation + "-" + StringUtils.toLowerCase(command.getName()));
+    service.usingImage(DockerImageName.parse(image));
     if (command == Server.MIDDLE_MANAGER || command == Server.OVERLORD || command == Server.COORDINATOR) {
-      service.addProperty("druid.monitoring.monitors", "[\"org.apache.druid.server.metrics.ServiceStatusMonitor\"]");
+      service.addProperty(
+          "druid.monitoring.monitors",
+          "[\"org.apache.druid.server.metrics.ServiceStatusMonitor\",\"org.apache.druid.server.metrics.TaskSlotCountStatsMonitor\"]"
+      );
       service.addProperty("druid.monitoring.emissionPeriod", "PT1S");
+    }
+    if (command == Server.MIDDLE_MANAGER) {
+      service.addProperty("druid.worker.category", generation);
     }
     service.addProperty("druid.processing.numThreads", "1");
     service.addProperty("druid.processing.numMergeBuffers", "2");
@@ -173,24 +183,27 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
     return service;
   }
 
-  JsonNode runSql(final ServiceContainer server, final String query) throws IOException, InterruptedException
+  JsonNode runSql(final ServiceContainer server, final String query)
+      throws IOException, InterruptedException, ExecutionException
   {
-    return cluster.callApi().runSqlAt(server.httpEndpoint, query);
+    final RequestBuilder request = new RequestBuilder(HttpMethod.POST, "/druid/v2/sql/").jsonContent(
+        mapper,
+        new ClientSqlQuery(query, ResultFormat.ARRAY.name(), false, false, false, null, null)
+    );
+    final BytesFullResponseHolder response = server.client.request(request, new BytesFullResponseHandler());
+    return mapper.readTree(response.getContent());
   }
 
   OverlordClient overlordClient(final ServiceContainer server)
   {
-    return cluster.callApi().serviceClient().overlordClientAt(server.httpEndpoint, mapper);
+    return new OverlordClientImpl(server.client, mapper);
   }
 
-  void disableWorker()
+  void disableWorker() throws InterruptedException, ExecutionException
   {
-    HttpUtil.makeRequest(
-        eventCollector.bindings().escalatedHttpClient(),
-        HttpMethod.POST,
-        worker.httpEndpoint.resolve("/druid/worker/v1/disable").toString(),
-        mapper.createObjectNode(),
-        HttpResponseStatus.OK
+    worker.client.request(
+        new RequestBuilder(HttpMethod.POST, "/druid/worker/v1/disable"),
+        IgnoreHttpResponseHandler.INSTANCE
     );
   }
 
@@ -206,7 +219,7 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
   final class ServiceContainer extends DruidContainerResource
   {
     private final HostAndPort advertisedAddress;
-    private URI httpEndpoint;
+    private ServiceClient client;
 
     private ServiceContainer(final Server command, final String alias)
     {
@@ -237,27 +250,37 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
     {
       super.start();
       final int mappedPort = getMappedPort(advertisedAddress.getPort());
-      httpEndpoint = URI.create("http://" + HostAndPort.fromParts(getHost(), mappedPort));
+      final URI endpoint = URI.create("http://" + HostAndPort.fromParts(getHost(), mappedPort));
+      final ServiceClientFactory factory = eventCollector.bindings().getInstance(ServiceClientFactory.class, EscalatedGlobal.class);
+      client = factory.makeClient(
+          address(),
+          new FixedServiceLocator(ServiceLocation.fromUri(endpoint)),
+          StandardRetryPolicy.noRetries()
+      );
     }
   }
 
-  void awaitLeader(final ServiceContainer router, final ServiceContainer server)
+  void awaitLeader(final ServiceContainer router, final ServiceContainer server) throws Exception
   {
     final String sql = "SELECT server FROM sys.servers WHERE is_leader = 1 AND server = '" + server.address() + "'";
-    eventCollector.latchableEmitter().waitForEvent(
+    eventCollector.latchableEmitter().waitForNextEvent(
         event -> event.hasMetricName("service/heartbeat").hasHost(server.address()).hasDimension("leader", 1)
     );
     final ArrayNode expected = JsonNodeFactory.instance.arrayNode();
     expected.addArray().add(server.address());
-    awaitSqlRows(router, sql, expected);
+    Assertions.assertEquals(expected, runSql(router, sql), server::address);
   }
 
   void awaitSegments(final ServiceContainer endpoint, final ServiceContainer historical, final JsonNode expected)
+      throws Exception
   {
-    cluster.callApi().waitForResult(
-        () -> runSql(endpoint, segmentQuery(historical)),
-        expected::equals
-    ).withTimeoutMillis(ROLLOUT_TIMEOUT_MILLIS).go();
+    eventCollector.latchableEmitter().waitForEventAggregate(
+        event -> event.hasMetricName("segment/loadQueue/success")
+                      .hasDimension("server", historical.address())
+                      .hasDimension(DruidMetrics.DATASOURCE, dataSource),
+        aggregate -> aggregate.hasSumAtLeast(expected.size())
+    );
+    Assertions.assertEquals(expected, runSql(endpoint, segmentQuery(historical)), historical::address);
   }
 
   static String segmentQuery(final ServiceContainer historical)
@@ -266,30 +289,24 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
            + historical.address() + "' ORDER BY segment_id";
   }
 
-  void awaitItems(final ServiceContainer service, final String... items)
+  void awaitBrokerSchema(final ServiceContainer broker, final int segments)
+  {
+    eventCollector.latchableEmitter().waitForEventAggregate(
+        event -> event.hasMetricName("segment/schemaCache/refresh/count")
+                      .hasHost(broker.address())
+                      .hasDimension(DruidMetrics.DATASOURCE, dataSource),
+        aggregate -> aggregate.hasSumAtLeast(segments)
+    );
+  }
+
+  void verifyItems(final ServiceContainer service, final String... items) throws Exception
   {
     final ArrayNode expected = JsonNodeFactory.instance.arrayNode();
     for (final String item : items) {
       expected.addArray().add(item);
     }
     final String sql = "SELECT item FROM " + dataSource + " ORDER BY __time";
-    awaitSqlRows(service, sql, expected);
-  }
-
-  void awaitSqlRows(final ServiceContainer service, final String sql, final ArrayNode expected)
-  {
-    cluster.callApi().waitForResult(
-        () -> {
-          try {
-            return runSql(service, sql);
-          }
-          catch (IOException e) {
-            // A new Broker or Router can still be initializing. Preserve the last request error for the timeout.
-            return e;
-          }
-        },
-        expected::equals
-    ).withTimeoutMillis(ROLLOUT_TIMEOUT_MILLIS).go();
+    Assertions.assertEquals(expected, runSql(service, sql), service::address);
   }
 
   String ingest(
