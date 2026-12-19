@@ -201,7 +201,8 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private void createConfigMapForCommonProperties(EmbeddedDruidCluster cluster)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
     commonProperties.remove("druid.extensions.modulesForEmbeddedTests");
     applyConfigMap(
         newConfigMap(COMMON_CONFIG_MAP, commonProperties, "common.runtime.properties")

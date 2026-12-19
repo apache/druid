@@ -435,7 +435,7 @@ public class CliCoordinator extends ServerRunnable
             if (adjustedProps.containsKey(typeProperty)) {
               throw new IAE("'type' property [%s] is reserved.", typeProperty);
             } else {
-              adjustedProps.put(typeProperty, dutyName);
+              adjustedProps.setProperty(typeProperty, dutyName);
             }
             coordinatorCustomDutyProvider.inject(adjustedProps, configurator);
             CoordinatorCustomDuty coordinatorCustomDuty = coordinatorCustomDutyProvider.get();

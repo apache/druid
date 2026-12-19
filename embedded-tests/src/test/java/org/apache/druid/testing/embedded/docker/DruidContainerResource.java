@@ -193,7 +193,8 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
   private void setCommonProperties(DruidContainer container)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
     FORBIDDEN_PROPERTIES.forEach(commonProperties::remove);
 
     commonProperties.setProperty(
