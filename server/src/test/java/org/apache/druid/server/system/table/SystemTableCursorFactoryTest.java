@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.system.table;
 
+import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.filter.EqualityFilter;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SystemTableCursorFactoryTest
 {
@@ -62,7 +64,7 @@ public class SystemTableCursorFactoryTest
     final Filter onTaskId = new EqualityFilter("task_id", ColumnType.STRING, "task1", null);
 
     final List<Object> taskIds = readTaskIds(
-        new SystemTableCursorFactory(provider, SIGNATURE, SystemTableAccess.ALL_ROWS),
+        new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS),
         CursorBuildSpec.builder().setFilter(new AndFilter(List.of(onDatasource, onTaskId))).build()
     );
 
@@ -77,7 +79,7 @@ public class SystemTableCursorFactoryTest
     final RecordingProvider provider = new RecordingProvider();
 
     readTaskIds(
-        new SystemTableCursorFactory(provider, SIGNATURE, SystemTableAccess.ALL_ROWS),
+        new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS),
         CursorBuildSpec.builder()
                        .setVirtualColumns(VirtualColumns.create(spoofedDatasource()))
                        .setFilter(new EqualityFilter("datasource", ColumnType.STRING, "allowed", null))
@@ -97,11 +99,45 @@ public class SystemTableCursorFactoryTest
     final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]));
 
     final List<Object> taskIds = readTaskIds(
-        new SystemTableCursorFactory(new RecordingProvider(), SIGNATURE, access),
+        new SystemTableCursorFactory(new RecordingProvider(), SIGNATURE, Set.of(), access),
         CursorBuildSpec.builder().setVirtualColumns(VirtualColumns.create(spoofedDatasource())).build()
     );
 
     Assertions.assertEquals(List.of("task1"), taskIds);
+  }
+
+  @Test
+  public void testPassesQueriedColumnsToProvider()
+  {
+    final RecordingProvider provider = new RecordingProvider();
+
+    readTaskIds(
+        new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS),
+        CursorBuildSpec.builder().setPhysicalColumns(Set.of("task_id")).build()
+    );
+
+    Assertions.assertEquals(SystemTableColumnSelection.of(SIGNATURE, Set.of("task_id"), Set.of()), provider.columns);
+  }
+
+  /**
+   * A query that stops reading early, like one with a limit, still closes the iterator of the provider's rows.
+   */
+  @Test
+  public void testClosesProviderIteratorWhenQueryStopsEarly()
+  {
+    final AtomicBoolean closed = new AtomicBoolean();
+    final SystemTableDataProvider provider = (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(
+        () -> CloseableIterators.wrap(ROWS.iterator(), () -> closed.set(true)),
+        columns,
+        maxRows
+    );
+
+    try (CursorHolder holder = new SystemTableCursorFactory(provider, SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS)
+        .makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+      Assertions.assertFalse(holder.asCursor().isDone());
+    }
+
+    Assertions.assertTrue(closed.get());
   }
 
   private static ExpressionVirtualColumn spoofedDatasource()
@@ -125,7 +161,8 @@ public class SystemTableCursorFactoryTest
 
   static class RecordingProvider implements SystemTableDataProvider
   {
-    private List<Filter> filters;
+    List<Filter> filters;
+    SystemTableColumnSelection columns;
 
     @Override
     public Set<String> getPushdownColumns()
@@ -134,10 +171,15 @@ public class SystemTableCursorFactoryTest
     }
 
     @Override
-    public Iterable<Object[]> getRows(final List<Filter> filters)
+    public Iterable<SystemTableRowGroup> getRowGroups(
+        final List<Filter> filters,
+        final SystemTableColumnSelection columns,
+        final int maxRows
+    )
     {
       this.filters = filters;
-      return ROWS;
+      this.columns = columns;
+      return SystemTableRowGroup.fromRows(ROWS, columns, maxRows);
     }
   }
 }
