@@ -172,21 +172,28 @@ public final class SegmentId implements Comparable<SegmentId>
    */
   public static List<SegmentId> iteratePossibleParsingsWithDataSource(String dataSource, String segmentId)
   {
-    if (!segmentId.startsWith(dataSource) || segmentId.charAt(dataSource.length()) != DELIMITER) {
+    if (segmentId.length() <= dataSource.length()
+        || !segmentId.startsWith(dataSource)
+        || segmentId.charAt(dataSource.length()) != DELIMITER) {
       return Collections.emptyList();
     }
 
-    String remaining = segmentId.substring(dataSource.length() + 1);
-    List<String> splits = DELIMITER_SPLITTER.splitToList(remaining);
-    if (splits.size() < 3) {
+    final int remainingStart = dataSource.length() + 1;
+
+    final int firstDelimiter = segmentId.indexOf(DELIMITER, remainingStart);
+    if (firstDelimiter < 0) {
+      return Collections.emptyList();
+    }
+    final int secondDelimiter = segmentId.indexOf(DELIMITER, firstDelimiter + 1);
+    if (secondDelimiter < 0) {
       return Collections.emptyList();
     }
 
     DateTime start;
     DateTime end;
     try {
-      start = DateTimes.ISO_DATE_TIME.parse(splits.get(0));
-      end = DateTimes.ISO_DATE_TIME.parse(splits.get(1));
+      start = parseSegmentDateTime(segmentId.substring(remainingStart, firstDelimiter));
+      end = parseSegmentDateTime(segmentId.substring(firstDelimiter + 1, secondDelimiter));
     }
     catch (IllegalArgumentException e) {
       return Collections.emptyList();
@@ -194,18 +201,31 @@ public final class SegmentId implements Comparable<SegmentId>
     if (start.compareTo(end) >= 0) {
       return Collections.emptyList();
     }
-    List<SegmentId> possibleParsings = new ArrayList<>(2);
-    String version = DELIMITER_JOINER.join(splits.subList(2, Math.max(splits.size() - 1, 3)));
-    String trail = splits.size() > 3 ? splits.get(splits.size() - 1) : null;
-    if (trail != null) {
-      Integer possiblePartitionNum = Ints.tryParse(trail);
+
+    final List<SegmentId> possibleParsings = new ArrayList<>(2);
+    final int lastDelimiter = segmentId.lastIndexOf(DELIMITER);
+    if (lastDelimiter <= secondDelimiter) {
+      // Exactly 3 parts after dataSource: start, end, version. No trailing partition-number candidate.
+      final String version = segmentId.substring(secondDelimiter + 1);
+      possibleParsings.add(of(dataSource, new Interval(start, end), version, 0));
+    } else {
+      // More than 3 parts: the last part is a candidate partition number, and the ambiguous case where it's
+      // actually part of the version is also returned (matching the original Splitter/Joiner-based behavior).
+      final String version = segmentId.substring(secondDelimiter + 1, lastDelimiter);
+      final String trail = segmentId.substring(lastDelimiter + 1);
+      final Integer possiblePartitionNum = Ints.tryParse(trail);
       if (possiblePartitionNum != null && possiblePartitionNum > 0) {
         possibleParsings.add(of(dataSource, new Interval(start, end), version, possiblePartitionNum));
       }
-      version = version + '_' + trail;
+      possibleParsings.add(of(dataSource, new Interval(start, end), version + '_' + trail, 0));
     }
-    possibleParsings.add(of(dataSource, new Interval(start, end), version, 0));
     return possibleParsings;
+  }
+
+  private static DateTime parseSegmentDateTime(final String s)
+  {
+    final DateTime fast = DateTimes.tryParseCanonicalUtc(s);
+    return fast != null ? fast : DateTimes.ISO_DATE_TIME.parse(s);
   }
 
   /**
