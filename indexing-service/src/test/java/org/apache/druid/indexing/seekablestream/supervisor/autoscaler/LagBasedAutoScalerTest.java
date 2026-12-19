@@ -22,6 +22,7 @@ package org.apache.druid.indexing.seekablestream.supervisor.autoscaler;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisor;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorIOConfig;
+import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,9 +71,9 @@ public class LagBasedAutoScalerTest
         1,          // scaleInStep
         4,
         true,       // enableTaskAutoScaler
-        6_000_000L, // minTriggerScaleActionFrequencyMillis
-        null,       // minScaleUpDelay
-        null,       // minScaleDownDelay
+        null,       // minTriggerScaleActionFrequencyMillis
+        Duration.millis(6_000_000L), // minScaleUpDelay
+        Duration.millis(6_000_000L), // minScaleDownDelay
         null,       // lagAggregate
         null        // stopTaskCountRatio
     );
