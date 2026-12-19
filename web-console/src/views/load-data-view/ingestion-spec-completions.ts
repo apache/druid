@@ -862,8 +862,12 @@ export const INGESTION_SPEC_COMPLETIONS: JsonCompletionRule[] = [
       { value: 'taskCountMin', documentation: 'Minimum task count' },
       { value: 'taskCountStart', documentation: 'Starting task count' },
       {
-        value: 'minTriggerScaleActionFrequencyMillis',
-        documentation: 'Minimum time between scale actions',
+        value: 'minScaleUpDelay',
+        documentation: 'Minimum cooldown before scaling up, as an ISO-8601 duration',
+      },
+      {
+        value: 'minScaleDownDelay',
+        documentation: 'Minimum cooldown before scaling down, as an ISO-8601 duration',
       },
       { value: 'autoScalerStrategy', documentation: 'Autoscaler strategy' },
     ],
