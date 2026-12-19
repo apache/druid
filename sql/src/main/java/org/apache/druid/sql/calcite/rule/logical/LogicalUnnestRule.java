@@ -36,6 +36,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.sql.calcite.rel.DruidCorrelateUnnestRel;
+import org.apache.druid.sql.calcite.rel.DruidUnnestRel;
 import org.immutables.value.Value;
 
 /**
@@ -165,7 +166,15 @@ public class LogicalUnnestRule extends RelRule<LogicalUnnestRule.Config> impleme
       Filter filter = (Filter) rel;
       UnnestConfiguration conf = unwrapUnnestConfigurationExpression(filter.getInput());
       if (conf != null) {
-        return conf.withFilter(filter.getCondition());
+        // AND with a filter found further down, rather than replacing it.
+        final RexNode condition = conf.condition == null
+                                  ? filter.getCondition()
+                                  : DruidUnnestRel.andConditions(
+                                      filter.getCluster().getRexBuilder(),
+                                      conf.condition,
+                                      filter.getCondition()
+                                  );
+        return conf.withFilter(condition);
       }
     }
     if (rel instanceof Uncollect) {
