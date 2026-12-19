@@ -79,15 +79,15 @@ public class SystemQueryContextParametersTableTest
         rows,
         QueryContextParameters.TIMEOUT,
         "${druid.server.http.defaultQueryTimeout}",
-        null,
+        "UNAUTHORIZED",
         "UNAUTHORIZED"
     );
-    assertEffective(rows, QueryContextParameters.PRIORITY, "0", null, "UNAUTHORIZED");
+    assertEffective(rows, QueryContextParameters.PRIORITY, "0", "UNAUTHORIZED", "UNAUTHORIZED");
     assertEffective(
         rows,
         QueryContextParameters.MAX_ROWS_QUEUED_FOR_ORDERING,
         "${druid.query.scan.maxRowsQueuedForOrdering}",
-        null,
+        "UNAUTHORIZED",
         "UNAUTHORIZED"
     );
   }

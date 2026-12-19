@@ -31,7 +31,6 @@ import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -115,8 +114,12 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
    */
   private static final SystemTableAccess HIDE_EFFECTIVE_DEFAULTS = new SystemTableAccess(
       null,
-      hiddenEffectiveDefaults()
+      Map.of(
+          COL_EFFECTIVE_VALUE.name, EffectiveSource.UNAUTHORIZED.name(),
+          COL_EFFECTIVE_SOURCE.name, EffectiveSource.UNAUTHORIZED.name()
+      )
   );
+
   /**
    * Every user who may read the table may read its rows, which come from the parameters declared in the code.
    * The effective defaults come from the Broker configuration, so they're shown only to users who may read it through
@@ -158,15 +161,6 @@ public class QueryContextParametersTableDescriptor implements SystemTableDescrip
   public SystemTableRowAuthorizer getRowAuthorizer()
   {
     return ROW_AUTHORIZER;
-  }
-
-  private static Map<String, Object> hiddenEffectiveDefaults()
-  {
-    // A map that allows the null replacement of effective_value, which Map.of doesn't.
-    final Map<String, Object> maskedValues = new LinkedHashMap<>();
-    maskedValues.put(COL_EFFECTIVE_VALUE.name, null);
-    maskedValues.put(COL_EFFECTIVE_SOURCE.name, EffectiveSource.UNAUTHORIZED.name());
-    return maskedValues;
   }
 
   private static boolean canReadConfig(

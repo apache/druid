@@ -108,7 +108,7 @@ public class QueryContextParametersTableNativeQueryTest
     Assertions.assertEquals(expectedRows.size(), rows.size());
     for (int i = 0; i < rows.size(); i++) {
       final Object[] expectedRow = expectedRows.get(i);
-      expectedRow[EFFECTIVE_VALUE] = null;
+      expectedRow[EFFECTIVE_VALUE] = "UNAUTHORIZED";
       expectedRow[EFFECTIVE_SOURCE] = "UNAUTHORIZED";
       Assertions.assertArrayEquals(expectedRow, rows.get(i), String.valueOf(expectedRow[0]));
     }

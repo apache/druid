@@ -38,12 +38,29 @@ import java.util.function.Predicate;
  * It is attached to a {@link SystemTableDataSource} on the server that authorized the query and is never serialized,
  * so a client can't supply one.
  *
+ * <p>For example, {@code sys.query_context_parameters} gives a caller without CONFIG READ every row, with its
+ * effective defaults hidden:
+ * <pre>{@code
+ * new SystemTableAccess(null, Map.of("effective_value", "UNAUTHORIZED", "effective_source", "UNAUTHORIZED"));
+ * }</pre>
+ * Showing only {@code name}, {@code default_value}, {@code effective_value} and {@code effective_source}, that caller
+ * reads the row {@code [priority, 0, 7, DEFAULT_CONTEXT_PROPERTY]} as {@code [priority, 0, UNAUTHORIZED, UNAUTHORIZED]}.
+ * A filter {@code effective_source = 'DEFAULT_CONTEXT_PROPERTY'} matches no rows for that caller, and
+ * {@code effective_source = 'UNAUTHORIZED'} matches every row.
+ *
+ * <p>A row predicate drops whole rows instead: {@code sys.segments} keeps only the rows whose {@code datasource} the
+ * caller may read, and masks nothing.
+ * Row predicates and masks combine: rows the predicate rejects are dropped, and the remaining rows are masked.
+ * The predicate reads the real values, so a table can authorize rows on a column it also masks.
+ *
  * @param rowPredicate rows the caller may read, given in the table's row-signature order, or null if the caller may
  *                     read every row
- * @param maskedValues columns whose values the caller may not read, each with the value that replaces it in every row,
- *                     which may be null.
- *                     Queries read the replacement, as a value of the column's type, wherever they read the column,
- *                     filters included.
+ * @param maskedValues the values the caller may not read, keyed by column name.
+ *                     Each key must be a column of the table's row signature.
+ *                     Each value is the constant that replaces that column's value in every row, and may be null.
+ *                     It's converted to the column's type, so {@code "7"} for a LONG column is read as {@code 7L}.
+ *                     Queries read the replacement wherever they read the column, filters included.
+ *                     An empty map masks nothing.
  *                     A table whose access masks values must be local-only: see {@code SystemTableRowAuthorizer}.
  */
 public record SystemTableAccess(@Nullable Predicate<Object[]> rowPredicate, Map<String, Object> maskedValues)

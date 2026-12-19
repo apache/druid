@@ -61,7 +61,7 @@ public class NativeSysQueryContextParametersTest extends EmbeddedClusterTestBase
   private static final String PRIORITY_SQL =
       "SELECT effective_value, effective_source FROM sys.query_context_parameters WHERE name = 'priority'";
   private static final String EFFECTIVE_DEFAULTS_SQL =
-      "SELECT COUNT(*), COUNT(effective_value), COUNT(*) FILTER (WHERE effective_source = 'UNAUTHORIZED') "
+      "SELECT COUNT(*), COUNT(*) FILTER (WHERE effective_value = 'UNAUTHORIZED' AND effective_source = 'UNAUTHORIZED') "
       + "FROM sys.query_context_parameters";
 
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
@@ -141,7 +141,7 @@ public class NativeSysQueryContextParametersTest extends EmbeddedClusterTestBase
     Assertions.assertTrue(nativeScan(configReader).contains("DEFAULT_CONTEXT_PROPERTY"));
 
     final String count = sql(adminClient, "SELECT COUNT(*) FROM sys.query_context_parameters", true);
-    Assertions.assertEquals(count + ",0," + count, sql(noPermissionUser, EFFECTIVE_DEFAULTS_SQL, true));
+    Assertions.assertEquals(count + "," + count, sql(noPermissionUser, EFFECTIVE_DEFAULTS_SQL, true));
     Assertions.assertEquals("0", sql(noPermissionUser, configuredSql, true));
     final String rows = nativeScan(noPermissionUser);
     Assertions.assertTrue(rows.contains("UNAUTHORIZED"), rows);
