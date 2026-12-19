@@ -58,6 +58,7 @@
       <artifactId>jsr305</artifactId>
       <scope>provided</scope>
     </dependency>
+    <!-- Provides @SuppressForbidden at compile time without bundling druid-processing in the driver. -->
     <dependency>
       <groupId>org.apache.druid</groupId>
       <artifactId>druid-processing</artifactId>
