@@ -249,12 +249,8 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
     defaultValue: false,
     info: (
       <>
-        Boolean flag for whether or not additional replication is needed for segments that have
-        failed to load due to the expiry of <Code>druid.coordinator.load.timeout</Code>. If this is
-        set to true, the coordinator will attempt to replicate the failed segment on a different
-        historical server. This helps improve the segment availability if there are a few slow
-        historicals in the cluster. However, the slow historical may still load the segment later
-        and the coordinator may issue drop requests if the segment is over-replicated.
+        Retained for compatibility. The Coordinator accepts this property, but it has no effect on
+        segment replication with HTTP segment loading.
       </>
     ),
   },

@@ -83,7 +83,8 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
       },
       {
         value: 'replicateAfterLoadTimeout',
-        documentation: 'Replicate segments that failed to load due to timeout (default: false)',
+        documentation:
+          'Retained for compatibility; has no effect with HTTP segment loading (default: false)',
       },
       {
         value: 'useRoundRobinSegmentAssignment',
@@ -146,8 +147,15 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
   {
     path: '$.replicateAfterLoadTimeout',
     completions: [
-      { value: 'true', documentation: 'Enable replication after load timeout' },
-      { value: 'false', documentation: 'Disable replication after load timeout (default)' },
+      {
+        value: 'true',
+        documentation: 'Accepted for compatibility; has no effect with HTTP segment loading',
+      },
+      {
+        value: 'false',
+        documentation:
+          'Accepted for compatibility; has no effect with HTTP segment loading (default)',
+      },
     ],
   },
   {
