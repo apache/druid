@@ -884,7 +884,7 @@ Column types depend on how the schema is given:
 |`endpoint`|HTTP(S) endpoint of the source Router or Broker.|yes|
 |`dataSource`|Source datasource to query.|yes|
 |`engine`|Source SQL engine: `native` (default) or `msq-dart`. `native` works with any source that has the SQL API. `msq-dart` runs pushed-down aggregations across the source's data servers rather than merging them on its Broker, and can read only published segments; see `includeSegmentSource`. Dart must be enabled on the source cluster: there is no fallback to `native`, and a source without Dart rejects the query when the ingestion reads it.|no|
-|`splitDuration`|ISO-8601 period without negative fields, such as `P1D`. Reads without aggregation are split into time ranges of this length, aligned to UTC period boundaries, that target workers read in parallel.|no|
+|`splitDuration`|ISO-8601 period without negative fields, such as `P1D`. Reads without a pushed aggregation are split into time ranges of this length, aligned to UTC period boundaries, that target workers read in parallel.|no|
 |`intervals`|Array of ISO-8601 intervals restricting the source read. Overlapping intervals are combined.|no|
 |`includeSegmentSource`|With `engine => 'msq-dart'`, whether the source also reads segments that realtime tasks are still ingesting: `NONE` (default) reads only published segments, and `REALTIME` reads both. Not accepted with `engine => 'native'`, which always reads realtime segments.|no|
 |`authType`|`none` (default) or `basic`. `none` rejects credentials; `basic` requires both `userName` and `password`.|no|
@@ -900,22 +900,23 @@ Druid pushes the following to the source when they sit directly above the remote
 projections, filters, expressions, `GROUP BY`, aggregates, and `HAVING`.
 `LOOKUP` calls, window functions, `ORDER BY`, `LIMIT`, joins, and unions run on the target.
 Filters above a join are pushed into the remote side when possible.
-When the target ingests with rollup, which needs both `finalizeAggregations` and `groupByEnableMultiValueUnnesting` set to `false`,
-as the web console sets them, aggregations run on the target, so the source sends every row that matches the filters.
+A pushed aggregation returns finalized values, not intermediate ones such as sketches,
+so planning fails if `finalizeAggregations` is `false`.
+The web console sets it to `false` for ingestion, so set it to `true` in the query context.
 The source uses the target query's `sqlTimeZone`, current timestamp, and approximate-aggregation settings.
 
 Multi-value string columns are stored as multi-value strings on the target.
-Without aggregation, selected expressions over string columns, such as `UPPER(tags)`, run on the target.
+Without a pushed aggregation, selected expressions over string columns, such as `UPPER(tags)`, run on the target.
 Filters still run on the source, where a multi-value row matches if any of its values does, as on the target.
 A matching row keeps all of its values,
 whereas the same query on a Druid table may keep only the value that an equality filter such as `tags = 'a'` matched.
 
 ### Splitting
 
-Without aggregation, the read is split into time ranges of `splitDuration`, aligned to UTC,
+Without a pushed aggregation, the read is split into time ranges of `splitDuration`, aligned to UTC,
 that target workers read in parallel, up to 10,000 ranges.
 The ranges cover the source's data, narrowed by `intervals` and by `__time` comparisons in the `WHERE` clause.
-With aggregation, the source runs a single query and `splitDuration` does not apply.
+With a pushed aggregation, the source runs a single query and `splitDuration` does not apply.
 
 Reads are not a snapshot: ingestion or replacement on the source can change data between ranges.
 The `native` engine also reads realtime segments, so ranges over the newest data may see it at different points.
@@ -929,21 +930,28 @@ every range reads the same published segments unless the source publishes or rep
   Invalid responses and configuration errors are not retried.
 - A failure after the first row fails the target worker, which MSQ fault tolerance can retry.
 - Each source query stops at the source's query timeout, `druid.server.http.defaultQueryTimeout`, five minutes by default.
-  A `timeout` in the target query's context is passed to the source instead.
+  A `timeout` in the target query's context is passed to each source query instead.
+  It also limits the whole target query, counted from when the Broker accepts it.
   It must not exceed the source's `druid.server.http.maxQueryTimeout`, or the source rejects the read.
-  Without `splitDuration`, or with aggregation, the whole read is one source query,
-  so set `timeout` for a copy that takes longer, or use `splitDuration` to read shorter ranges.
+  Without `splitDuration`, each interval in `intervals` is one source query,
+  or the whole time range if `intervals` is not set.
+  A read with a pushed aggregation is always one source query.
+  Use `splitDuration` to read shorter ranges where it applies.
+  Otherwise, set `timeout` high enough for the whole ingestion,
+  and `readTimeout` above the time a source query takes to return its first row.
 - A worker that stops reading for longer than `readTimeout`, or the source's `druid.server.http.maxIdleTime`,
   loses the connection.
   Both default to five minutes.
 - Metadata requests, for schema discovery and for the time bounds used to split a read,
-  time out after at most 30 seconds, or `readTimeout` if shorter, including their retries.
+  time out after about 30 seconds, or `readTimeout` if shorter, including their retries.
+  A source that sends its response slowly can extend this to at most about twice as long.
 
 ### Limitations
 
 - The source returns stored rows, including any rollup, rather than original events.
 - Complex metrics, such as sketches, and nested columns are not supported.
 - Schema discovery supports only primitive and primitive-array columns.
+- `finalizeAggregations` set to `false` is not supported for aggregations pushed to the source.
 
 ### Security
 

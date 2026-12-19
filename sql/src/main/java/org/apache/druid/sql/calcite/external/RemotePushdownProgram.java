@@ -88,7 +88,6 @@ import org.apache.calcite.util.Util;
 import org.apache.druid.data.input.impl.remote.RemoteInputSource;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.common.Intervals;
-import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.column.ColumnHolder;
@@ -369,7 +368,10 @@ public class RemotePushdownProgram implements Program
   private RelNode rewrite(final RelNode node)
   {
     final List<RelNode> chain = pushableChain(node);
-    if (chain != null && (!isRollupIngestion() || chain.stream().noneMatch(rel -> rel instanceof Aggregate))) {
+    if (chain != null) {
+      if (chain.stream().anyMatch(rel -> rel instanceof Aggregate)) {
+        checkFinalizedAggregations();
+      }
       return pushDown(chain);
     }
 
@@ -384,17 +386,15 @@ public class RemotePushdownProgram implements Program
   }
 
   /**
-   * Whether MSQ will store the result as rollup segments, as {@code SegmentGenerationUtils.isRollupQuery} decides.
-   * Rollup segments store the intermediate values of aggregations, such as sketches.
-   * A pushed aggregation returns finalized values instead, and turns the target query into a scan, which MSQ stores
-   * without rollup.
-   * So aggregations stay on the target, while the filters and projections below them are still pushed.
+   * Rejects a pushed aggregation when the query asks for intermediate values, such as sketches.
+   * With {@code finalizeAggregations} false, MSQ stores intermediate values, but the source returns only finalized
+   * ones, so the stored result would silently differ from the same query over a local table.
    */
-  private boolean isRollupIngestion()
+  private void checkFinalizedAggregations()
   {
-    final QueryContext context = plannerContext.queryContext();
-    return !context.getOrDefault(QueryContextParameters.FINALIZE_AGGREGATIONS)
-           && !context.getOrDefault(QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING, true);
+    if (!plannerContext.queryContext().getOrDefault(QueryContextParameters.FINALIZE_AGGREGATIONS)) {
+      throw InvalidInput.exception("finalizeAggregations of false is not supported now for aggregations over REMOTE");
+    }
   }
 
   /**

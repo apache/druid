@@ -172,7 +172,9 @@ class RemoteMetadataClient
     for (int attempt = 0; ; attempt++) {
       checkInterrupted();
 
-      // The client, the source query, and the reads below all stop by the deadline, so one attempt cannot exceed it.
+      // The client, the source query, and the reads below all stop by the deadline.
+      // A read that is already waiting can still take up to the client's read timeout, so an attempt that receives data
+      // just before the deadline can run past it by up to that much.
       final int remaining = remainingMillis(deadline);
       final Map<String, Object> request = new LinkedHashMap<>(query);
       request.put("context", Map.of(
@@ -185,7 +187,8 @@ class RemoteMetadataClient
            final RemoteHttpClient.Response http = httpClient.execute(connection.getEndpoint(), "POST", requestBytes)) {
         final int status = http.status();
         if (status != 200) {
-          try (final InputStream in = http.body()) {
+          // An error body is read under the same limits, so a source that sends it slowly cannot extend the deadline.
+          try (final InputStream in = new LimitedInputStream(http.body(), MAX_METADATA_BYTES, deadline, timeout)) {
             throw new RemoteStatusException(
                 connection.getEndpoint(),
                 status,
@@ -311,7 +314,10 @@ class RemoteMetadataClient
     public int read(final byte[] bytes, final int offset, final int length) throws IOException
     {
       check();
-      final int read = super.read(bytes, offset, length);
+
+      // The client's stream blocks until it fills the requested length, so ask only for what has arrived.
+      // The deadline is then checked between the bytes of a response that arrives slowly.
+      final int read = super.read(bytes, offset, Math.min(length, Math.max(1, available())));
       if (read > 0) {
         count(read);
       }

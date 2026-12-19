@@ -32,7 +32,6 @@ import org.apache.druid.msq.test.MSQTestBase;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryPlus;
-import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.metadata.metadata.ListColumnIncluderator;
 import org.apache.druid.query.metadata.metadata.SegmentMetadataQuery;
@@ -409,42 +408,6 @@ public class MSQRemoteInputSourceTest extends MSQTestBase
         )
         .setExpectedResultRows(List.<Object[]>of(new Object[]{DateTimes.of("2000-01-01").getMillis(), "abc", 4L, 1L}))
         .verifyResults();
-  }
-
-  @Test
-  public void testRollupIngestionAggregatesOnTarget()
-  {
-    // With the rollup settings, MSQ stores rollup segments only if the target query is a GROUP BY.
-    // A GROUP BY pushed to the source would leave a scan on the target, and the segments would not be rolled up.
-    testIngestQuery()
-        .setSql(StringUtils.format(
-            """
-            INSERT INTO foo1
-            SELECT TIMESTAMP '2000-01-01' AS __time, dim1, SUM(cnt) AS cnt
-            FROM %s
-            WHERE dim1 = 'abc'
-            GROUP BY 1, 2
-            PARTITIONED BY ALL
-            """,
-            remote("")
-        ))
-        .setQueryContext(QueryContext.builder().putAll(DEFAULT_MSQ_CONTEXT).putAll(ROLLUP_CONTEXT_PARAMS).toMap())
-        .setExpectedDataSource("foo1")
-        .setExpectedRollUp(true)
-        .addExpectedAggregatorFactory(new LongSumAggregatorFactory("cnt", "cnt"))
-        .setExpectedRowSignature(
-            RowSignature.builder()
-                        .add("__time", ColumnType.LONG)
-                        .add("dim1", ColumnType.STRING)
-                        .add("cnt", ColumnType.LONG)
-                        .build()
-        )
-        .setExpectedResultRows(List.<Object[]>of(new Object[]{DateTimes.of("2000-01-01").getMillis(), "abc", 1L}))
-        .verifyResults();
-
-    // The filter still runs on the source.
-    Assertions.assertFalse(sourceSql(0).contains("GROUP BY"), sourceSql(0));
-    Assertions.assertTrue(sourceSql(0).contains("'ABC'"), sourceSql(0));
   }
 
   @Test

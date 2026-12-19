@@ -68,6 +68,9 @@ public class RemoteInputSourceTableTest
   private final AtomicInteger unavailableResponses = new AtomicInteger();
   private final AtomicInteger droppedResponses = new AtomicInteger();
   private final AtomicInteger responseDelayMillis = new AtomicInteger();
+
+  // When set, the source sends the response body one byte at a time, this many milliseconds apart.
+  private final AtomicInteger trickleMillis = new AtomicInteger();
   private final AtomicReference<String> metadataResponse = new AtomicReference<>(
       """
       [{"columns":{"__time":{"typeSignature":"LONG"},
@@ -110,6 +113,22 @@ public class RemoteInputSourceTableTest
         final byte[] bytes = StringUtils.toUtf8(response);
         if (unavailableResponses.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
           exchange.sendResponseHeaders(503, -1);
+          return;
+        }
+        final int trickle = trickleMillis.get();
+        if (trickle > 0) {
+          exchange.sendResponseHeaders(status.get(), 0);
+          for (final byte b : bytes) {
+            exchange.getResponseBody().write(b);
+            exchange.getResponseBody().flush();
+            try {
+              Thread.sleep(trickle);
+            }
+            catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              return;
+            }
+          }
           return;
         }
         exchange.sendResponseHeaders(status.get(), bytes.length);
@@ -434,6 +453,22 @@ public class RemoteInputSourceTableTest
     Assertions.assertTrue(e.getMessage().contains("did not finish within [1000] ms"), e.getMessage());
     Assertions.assertTrue(elapsedMillis < 2_500, "took " + elapsedMillis + " ms");
     Assertions.assertEquals(List.of(), canceledQueries);
+  }
+
+  @Test
+  public void testSlowlySentMetadataResponseStopsAtDeadline()
+  {
+    // Each byte arrives well within the read timeout, so only the deadline stops a response that would take seconds.
+    // Error bodies are read under the same deadline.
+    trickleMillis.set(200);
+    for (final int responseStatus : new int[]{200, 503}) {
+      status.set(responseStatus);
+      final long start = System.nanoTime();
+      final IOException e = Assertions.assertThrows(IOException.class, () -> source().discoverSchema());
+      final long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+      Assertions.assertTrue(e.getMessage().contains("did not finish within [1000] ms"), e.getMessage());
+      Assertions.assertTrue(elapsedMillis < 2_500, responseStatus + " took " + elapsedMillis + " ms");
+    }
   }
 
   @Test

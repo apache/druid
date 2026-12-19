@@ -330,39 +330,38 @@ public class RemoteFunctionPushdownTest extends CalciteIngestionDmlTest
   }
 
   @Test
-  public void testAggregationStaysOnTargetForRollupIngestion()
+  public void testPushedAggregationRequiresFinalization()
   {
-    // MSQ stores rollup segments only for a GROUP BY target query with these two settings, as the web console sets them.
-    // The segments need intermediate values, such as the sketch behind APPROX_COUNT_DISTINCT, which a pushed
-    // aggregation would have finalized.
-    final String sql = StringUtils.format(
-        """
-        INSERT INTO dst
-        SELECT TIME_FLOOR(__time, 'PT1H') AS __time, a, SUM(m) AS m, APPROX_COUNT_DISTINCT(a) AS u
-        FROM %s
-        WHERE a <> 'z'
-        GROUP BY 1, 2
-        PARTITIONED BY DAY
-        """,
-        remote("")
-    );
-    final JsonNode rollup = explain(
-        sql,
-        ImmutableMap.of(
-            "sqlQueryId", "dummy",
-            "finalizeAggregations", false,
-            "groupByEnableMultiValueUnnesting", false
+    // Without finalization, MSQ stores intermediate values, such as the sketch behind APPROX_COUNT_DISTINCT.
+    // The source returns only finalized values, so a pushed aggregation is rejected rather than stored differently.
+    final Map<String, Object> context = ImmutableMap.of("sqlQueryId", "dummy", "finalizeAggregations", false);
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> explain(
+            StringUtils.format(
+                """
+                INSERT INTO dst
+                SELECT TIME_FLOOR(__time, 'PT1H') AS __time, a, SUM(m) AS m, APPROX_COUNT_DISTINCT(a) AS u
+                FROM %s
+                GROUP BY 1, 2
+                PARTITIONED BY DAY
+                """,
+                remote("")
+            ),
+            context
         )
     );
-    Assertions.assertEquals("groupBy", rollup.path("queryType").asText(), rollup.toString());
-    final String rollupSql = findByType(rollup, "remote").get(0).path("sql").asText();
-    Assertions.assertFalse(rollupSql.contains("GROUP BY"), rollupSql);
-    Assertions.assertTrue(rollupSql.contains("\"a\" <> 'z'"), rollupSql);
+    Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
+    Assertions.assertTrue(e.getMessage().contains("finalizeAggregations of false is not supported now"), e.getMessage());
 
-    // With multi-value unnesting left on, MSQ does not roll up, so the aggregation is still pushed.
-    final JsonNode notRollup = explain(sql, ImmutableMap.of("sqlQueryId", "dummy", "finalizeAggregations", false));
-    Assertions.assertEquals("scan", notRollup.path("queryType").asText(), notRollup.toString());
+    // A read without aggregation stores the same values either way, so it is accepted.
+    final JsonNode copy = explain(
+        StringUtils.format("INSERT INTO dst SELECT * FROM %s WHERE a <> 'z' PARTITIONED BY DAY", remote("")),
+        context
+    );
+    Assertions.assertEquals("scan", copy.path("queryType").asText(), copy.toString());
   }
+
 
   @Test
   public void testJoinStaysOnTarget()
