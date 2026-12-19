@@ -29,6 +29,7 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.Row;
+import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.SpatialDimensionSchema;
 import org.apache.druid.java.util.common.ISE;
 import org.joda.time.DateTime;
@@ -50,25 +51,35 @@ public class SpatialDimensionRowTransformer implements Function<InputRow, InputR
   private static final Joiner JOINER = Joiner.on(",");
   private static final Splitter SPLITTER = Splitter.on(",");
 
-  private final Map<String, SpatialDimensionSchema> spatialDimensionMap;
+  private final Map<String, NewSpatialDimensionSchema> spatialDimensionMap;
   private final Set<String> spatialPartialDimNames;
 
   public SpatialDimensionRowTransformer(List<SpatialDimensionSchema> spatialDimensions)
   {
+    this(
+        Iterables.transform(
+            spatialDimensions,
+            spatialDimension -> new NewSpatialDimensionSchema(spatialDimension.getDimName(), spatialDimension.getDims())
+        )
+    );
+  }
+
+  public SpatialDimensionRowTransformer(Iterable<NewSpatialDimensionSchema> spatialDimensions)
+  {
     this.spatialDimensionMap = new HashMap<>();
-    for (SpatialDimensionSchema spatialDimension : spatialDimensions) {
-      if (this.spatialDimensionMap.put(spatialDimension.getDimName(), spatialDimension) != null) {
+    for (final NewSpatialDimensionSchema spatialDimension : spatialDimensions) {
+      if (this.spatialDimensionMap.put(spatialDimension.getName(), spatialDimension) != null) {
         throw new ISE("Duplicate spatial dimension names found! Check your schema yo!");
       }
     }
     this.spatialPartialDimNames = Sets.newHashSet(
         Iterables.concat(
-            Lists.transform(
+            Iterables.transform(
                 spatialDimensions,
-                new Function<SpatialDimensionSchema, List<String>>()
+                new Function<NewSpatialDimensionSchema, List<String>>()
                 {
                   @Override
-                  public List<String> apply(SpatialDimensionSchema input)
+                  public List<String> apply(NewSpatialDimensionSchema input)
                   {
                     return input.getDims();
                   }
@@ -153,9 +164,9 @@ public class SpatialDimensionRowTransformer implements Function<InputRow, InputR
       }
     };
 
-    for (Map.Entry<String, SpatialDimensionSchema> entry : spatialDimensionMap.entrySet()) {
+    for (final Map.Entry<String, NewSpatialDimensionSchema> entry : spatialDimensionMap.entrySet()) {
       final String spatialDimName = entry.getKey();
-      final SpatialDimensionSchema spatialDim = entry.getValue();
+      final NewSpatialDimensionSchema spatialDim = entry.getValue();
 
       List<String> dimVals = row.getDimension(spatialDimName);
       if (dimVals != null && !dimVals.isEmpty()) {
