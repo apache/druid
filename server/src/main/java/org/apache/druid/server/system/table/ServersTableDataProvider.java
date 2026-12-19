@@ -43,6 +43,7 @@ import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -290,11 +291,13 @@ public class ServersTableDataProvider implements SystemTableDataProvider
   /**
    * Returns the leader's URI, or an empty string if there's no leader or it can't be found, so that the table can
    * still be read.
+   * The client is called inside the try, so that a client that throws instead of returning a failed future doesn't
+   * fail the query either.
    */
-  private static String findLeader(final ListenableFuture<URI> leaderFuture)
+  private static String findLeader(final Supplier<ListenableFuture<URI>> findCurrentLeader)
   {
     try {
-      return FutureUtils.getUnchecked(leaderFuture, true).toString();
+      return FutureUtils.getUnchecked(findCurrentLeader.get(), true).toString();
     }
     catch (Exception ignored) {
       return "";
@@ -326,8 +329,8 @@ public class ServersTableDataProvider implements SystemTableDataProvider
     {
       if (servers == null) {
         if (columns.isRead(ServersTableDescriptor.COL_IS_LEADER.index)) {
-          coordinatorLeader = findLeader(coordinatorClient.findCurrentLeader());
-          overlordLeader = findLeader(overlordClient.findCurrentLeader());
+          coordinatorLeader = findLeader(coordinatorClient::findCurrentLeader);
+          overlordLeader = findLeader(overlordClient::findCurrentLeader);
         }
         servers = getDruidServers(druidNodeDiscoveryProvider);
       }

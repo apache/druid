@@ -138,6 +138,25 @@ public class ServersTableDataProviderTest
   }
 
   /**
+   * A failed leader lookup doesn't fail the query, whether the client throws or returns a failed future.
+   * The Coordinator and the Overlord are then reported as not leading, as the SQL interpreter has always done.
+   */
+  @Test
+  public void testLeaderLookupFailuresDontFailTheQuery()
+  {
+    Mockito.when(coordinatorClient.findCurrentLeader()).thenThrow(new RuntimeException("client failed"));
+    Mockito.when(overlordClient.findCurrentLeader())
+           .thenReturn(Futures.immediateFailedFuture(new RuntimeException("no leader")));
+
+    final List<Object[]> rows = rows(columns(Set.of("server", "is_leader")), 512);
+
+    Assertions.assertEquals(2, rows.size());
+    for (final Object[] row : rows) {
+      Assertions.assertEquals(0L, row[IS_LEADER]);
+    }
+  }
+
+  /**
    * The provider refills one row group for each group of rows.
    * The Coordinator's row has labels and the Overlord's doesn't, so groups of one row would show the Coordinator's
    * labels again on the Overlord's row if a refill left a column it reads unset.
