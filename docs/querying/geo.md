@@ -37,7 +37,7 @@ For information on other filters supported by Druid, see [Query filters](../quer
 Spatial indexing refers to ingesting data of a spatial data type, such as geometry or geography, into Druid.
 
 Spatial dimensions are string columns that contain coordinates separated by a comma.
-In the ingestion spec, you configure spatial dimensions in the `dimensionsSpec` object of the `dataSchema` component.
+In the ingestion spec, configure spatial dimensions as objects with `"type": "spatial"` in the `dimensionsSpec.dimensions` array of the `dataSchema` component.
 
 You can provide spatial dimensions in any of the [data formats](../ingestion/data-formats.md) supported by Druid.
 The following example shows dimension spec with a spatial dimension named `coordinates`, which is constructed from the input fields `x` and `y`:
@@ -52,11 +52,10 @@ The following example shows dimension spec with a spatial dimension named `coord
   {
    "type": "double",
    "name": "y"
-  }
- ],
- "spatialDimensions": [
+  },
   {
-   "dimName": "coordinates",
+   "type": "spatial",
+   "name": "coordinates",
    "dims": [
     "x",
     "y"
@@ -66,12 +65,17 @@ The following example shows dimension spec with a spatial dimension named `coord
 }
 ```
 
-Each spatial dimension object in the `spatialDimensions` array is defined by the following fields:
+Each spatial dimension object in the `dimensions` array is defined by the following fields:
 
 |Property|Description|Required|
 |--------|-----------|--------|
-|`dimName`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be an array of coordinate values.|yes|
+|`type`|Set to `spatial`.|yes|
+|`name`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be an array of coordinate values.|yes|
 |`dims`|The list of dimension names that comprise the spatial dimension.|no|
+
+For compatibility, Druid still accepts the legacy `spatialDimensions` JSON property and converts its entries into
+spatial objects in `dimensions`. Serialized configurations use the `dimensions` array. New configurations should use
+the format shown above.
 
 For information on how to use the ingestion spec to configure ingestion, see [Ingestion spec reference](../ingestion/ingestion-spec.md).
 For general information on loading data in Druid, see [Ingestion](../ingestion/index.md).
@@ -104,7 +108,7 @@ The following example shows a spatial filter with a rectangular bound type:
     }
 ```
 
-The order of the dimension coordinates in the spatial filter must be equal to the order of the dimension coordinates in the `spatialDimensions` array.
+The order of the dimension coordinates in the spatial filter must match the coordinate order defined by the spatial dimension's `dims` array.
 
 ### Bound types
 
