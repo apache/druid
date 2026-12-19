@@ -43,6 +43,22 @@ public class SystemSchemaDataSourceTableTest
   }
 
   /**
+   * The query context parameters table offers a native datasource only when the Druid engine is enabled for system
+   * tables.
+   */
+  @Test
+  public void testQueryContextParametersTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(
+        new SystemQueryContextParametersTable(null, null, null, null, null, false).asDataSourceTable()
+    );
+    Assertions.assertInstanceOf(
+        QueryContextParametersDataSourceTable.class,
+        new SystemQueryContextParametersTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+  }
+
+  /**
    * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
    * and the table has a native datasource.
    * Each case turns off one of these conditions.
