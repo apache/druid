@@ -82,6 +82,38 @@ See [druid-hdfs-storage extension documentation](../development/extensions-core/
 
 For additional deep storage options, please see our [extensions list](../configuration/extensions.md).
 
+## Segment files in deep storage
+
+Druid pushes each segment to deep storage either as a single archive, such as `index.zip`, or as the raw files without
+any external compression. For the deep storage types listed below, the `druid.storage.compressionFormat` property
+chooses, and the formats offered and the default depend on the type. The older `druid.storage.zip` property is
+deprecated and maps onto it: `true` means `zip` and `false` means `none`. Writing segments as uncompressed files
+requires permission to delete objects under the segment path, so that a push can replace an earlier push of the same
+segment.
+
+Compression bundles the several files of a v9 segment into one object. A [v10 segment](segments.md#v10-segment-file)
+is already a single file, so the deep storage types listed below write it as it is, as one object named
+`druid.segment`, ignoring `druid.storage.compressionFormat`. A Historical can read an uncompressed v10 segment by byte
+range instead of downloading it whole, which is what lets a Historical in virtual storage mode load only the parts of a
+segment that a query needs. When the deep storage type supports range reads, Druid records that in the segment's load
+spec as `"rangeable": true` at push time.
+
+Other deep storage extensions decide for themselves how they push segments. An extension that compresses every segment
+compresses v10 segments too. Such segments load through a full download, like any archived segment, and cannot be read
+by byte range.
+
+|Deep storage|`druid.storage.compressionFormat` values|Default|v10 segments|Range reads of v10 segments|
+|------------|----------------------------------------|-------|------------|---------------------------|
+|Local|`none`, `zip`|`none`|Always uncompressed|Yes|
+|Amazon S3|`zip`, `none`|`zip`|Always uncompressed|Yes|
+|Google Cloud Storage|`zip`, `none`|`zip`|Always uncompressed|Yes|
+|Azure Blob Storage|`zip`, `none`|`zip`|Always uncompressed|Yes|
+|HDFS|`zip`, `lz4`, `none`|`zip`|Always uncompressed|No|
+|Other extensions|Not configurable|Decided by the extension|Decided by the extension|No|
+
+Changing `druid.storage.compressionFormat` only affects segments pushed from then on. To convert existing segments,
+reindex or compact them.
+
 ## Querying from deep storage
 
 Although not as performant as querying segments stored on disk for Historical processes, you can query from deep storage to access segments that you may not need frequently or with the extreme low latency Druid queries traditionally provide. You trade some performance for a total lower storage cost because you can access more of your data without the need to increase the number or capacity of your Historical processes.
