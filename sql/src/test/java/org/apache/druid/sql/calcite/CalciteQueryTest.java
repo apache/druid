@@ -12743,6 +12743,37 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
+  @Test
+  public void testGroupingSetsOnEmptyInput()
+  {
+    msqIncompatible();
+    testQuery(
+        "SELECT dim2, COUNT(*), SUM(cnt), GROUPING(dim2)\n"
+        + "FROM druid.foo\n"
+        + "WHERE dim1 = 'nonexistent'\n"
+        + "GROUP BY GROUPING SETS ( (dim2), () )",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimFilter(equality("dim1", "nonexistent", ColumnType.STRING))
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(
+                            aggregators(
+                                new CountAggregatorFactory("a0"),
+                                new LongSumAggregatorFactory("a1", "cnt"),
+                                new GroupingAggregatorFactory("a2", ImmutableList.of("dim2"))
+                            )
+                        )
+                        .setSubtotalsSpec(ImmutableList.of(ImmutableList.of("d0"), ImmutableList.of()))
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(new Object[]{null, 0L, null, 1L})
+    );
+  }
+
   @SqlTestFrameworkConfig.NumMergeBuffers(3)
   @Test
   public void testGroupingSetsNoSuperset()

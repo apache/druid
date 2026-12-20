@@ -59,6 +59,7 @@ import org.apache.druid.query.QueryWatcher;
 import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.ResultMergeQueryRunner;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.GroupingAggregatorFactory;
 import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
@@ -815,13 +816,13 @@ public class GroupingEngine
         GroupByQuery subtotalQuery = baseSubtotalQuery
             .withLimitSpec(subtotalQueryLimitSpec);
 
+        final Sequence<ResultRow> subtotalResults;
         final GroupByRowProcessor.ResultSupplier resultSupplierOneFinal = resultSupplierOne;
         if (Utils.isPrefix(subtotalSpec, queryDimNamesInOrder)) {
           // Since subtotalSpec is a prefix of base query dimensions, so results from base query are also sorted
           // by subtotalSpec as needed by stream merging.
-          subtotalsResults.add(
-              processSubtotalsResultAndOptionallyClose(() -> resultSupplierOneFinal, subTotalDimensionSpec, subtotalQuery, false)
-          );
+          subtotalResults =
+              processSubtotalsResultAndOptionallyClose(() -> resultSupplierOneFinal, subTotalDimensionSpec, subtotalQuery, false);
         } else {
           // Since subtotalSpec is not a prefix of base query dimensions, so results from base query are not sorted
           // by subtotalSpec. So we first add the result of base query into another resultSupplier which are sorted
@@ -842,10 +843,16 @@ public class GroupingEngine
               perQueryStats
           );
 
-          subtotalsResults.add(
-              processSubtotalsResultAndOptionallyClose(resultSupplierTwo, subTotalDimensionSpec, subtotalQuery, true)
-          );
+          subtotalResults =
+              processSubtotalsResultAndOptionallyClose(resultSupplierTwo, subTotalDimensionSpec, subtotalQuery, true);
         }
+
+        // Like GROUP BY (), the grand total has one row even if the input is empty.
+        subtotalsResults.add(
+            subtotalSpec.isEmpty() && grandTotalSummaryRowPreconditions(query)
+            ? wrapSummaryRow(withGrandTotalGroupings(query), subtotalResults)
+            : subtotalResults
+        );
       }
 
       return Sequences.withBaggage(
@@ -1044,6 +1051,14 @@ public class GroupingEngine
       return process;
     }
 
+    return wrapSummaryRow(query, process);
+  }
+
+  /**
+   * Returns the given sequence, or the summary row of the query if the sequence turns out to be empty.
+   */
+  private static Sequence<ResultRow> wrapSummaryRow(GroupByQuery query, Sequence<ResultRow> process)
+  {
     final AtomicBoolean t = new AtomicBoolean();
 
     return Sequences.concat(
@@ -1078,6 +1093,30 @@ public class GroupingEngine
       return false;
     }
     return true;
+  }
+
+  /**
+   * Whether the empty grouping set of a query with a "subtotalsSpec" should include a summary row. Unlike
+   * {@link #summaryRowPreconditions}, this ignores the limit, which applies to the results of all grouping sets together.
+   */
+  private static boolean grandTotalSummaryRowPreconditions(GroupByQuery query)
+  {
+    return !query.hasDroppedDimensions() && !query.getGranularity().isFinerThan(Granularities.ALL);
+  }
+
+  /**
+   * Makes each {@link GroupingAggregatorFactory} of the query return its value for the empty grouping set.
+   */
+  private static GroupByQuery withGrandTotalGroupings(GroupByQuery query)
+  {
+    return query.withAggregatorSpecs(
+        query.getAggregatorSpecs()
+             .stream()
+             .map(agg -> agg instanceof GroupingAggregatorFactory
+                         ? ((GroupingAggregatorFactory) agg).withKeyDimensions(Set.of())
+                         : agg)
+             .collect(Collectors.toList())
+    );
   }
 
   private static Iterator<ResultRow> summaryRowIterator(GroupByQuery q)
