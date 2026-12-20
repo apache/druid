@@ -209,7 +209,7 @@ On the Overlord and Peon services, set `KAFKA_JAAS_CONFIG` to the following valu
 replacing the placeholders with your Kafka credentials:
 
 ```text
-org.apache.kafka.common.security.scram.ScramLoginModule required username="<USERNAME>" password="<PASSWORD>";
+org.apache.kafka.common.security.scram.ScramLoginModule required username='<USERNAME>' password='<PASSWORD>';
 ```
 
 ##### Amazon MSK with IAM authentication
