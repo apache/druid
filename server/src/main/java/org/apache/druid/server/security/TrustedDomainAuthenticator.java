@@ -37,6 +37,7 @@ import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.EnumSet;
+import java.util.Enumeration;
 import java.util.Map;
 
 /**
@@ -141,11 +142,19 @@ public class TrustedDomainAuthenticator implements Authenticator
   private static String getForwardedAddress(ServletRequest request)
   {
     if (request instanceof HttpServletRequest) {
-      String forwarded_for = ((HttpServletRequest) request).getHeader(X_FORWARDED_FOR);
+      // A proxy may add its own X-Forwarded-For header after any the client sent (e.g. HAProxy's
+      // "option forwardfor"), so use the last header, not the first.
+      final Enumeration<String> headers = ((HttpServletRequest) request).getHeaders(X_FORWARDED_FOR);
+      String forwarded_for = null;
+      while (headers != null && headers.hasMoreElements()) {
+        forwarded_for = headers.nextElement();
+      }
       if (!Strings.isNullOrEmpty(forwarded_for)) {
         // Use the rightmost entry: it is the one appended by the proxy closest to Druid. Entries to its
-        // left were supplied by the client or by upstream hops and cannot be trusted.
-        final String[] hops = forwarded_for.split(",");
+        // left were supplied by the client or by upstream hops and cannot be trusted. The -1 limit keeps
+        // trailing empty entries, so a malformed value such as "a.test.com," falls back to the remote
+        // address instead of using "a.test.com".
+        final String[] hops = forwarded_for.split(",", -1);
         final String last = hops[hops.length - 1].trim();
         return last.isEmpty() ? null : last;
       }

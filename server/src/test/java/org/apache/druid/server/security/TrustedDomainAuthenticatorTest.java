@@ -29,6 +29,9 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 public class TrustedDomainAuthenticatorTest
 {
@@ -106,7 +109,7 @@ public class TrustedDomainAuthenticatorTest
     );
     HttpServletRequest req = EasyMock.createMock(HttpServletRequest.class);
     EasyMock.expect(req.getRemoteAddr()).andReturn("serverA.test2.com");
-    EasyMock.expect(req.getHeader("X-Forwarded-For")).andReturn("serverA.test.com");
+    EasyMock.expect(req.getHeaders("X-Forwarded-For")).andReturn(Collections.enumeration(List.of("serverA.test.com")));
     req.setAttribute(
         AuthConfig.DRUID_AUTHENTICATION_RESULT,
         new AuthenticationResult("myUser", "my-auth", "test-authenticator", null)
@@ -141,7 +144,8 @@ public class TrustedDomainAuthenticatorTest
     );
     HttpServletRequest req = EasyMock.createMock(HttpServletRequest.class);
     EasyMock.expect(req.getRemoteAddr()).andReturn("serverA.test2.com");
-    EasyMock.expect(req.getHeader("X-Forwarded-For")).andReturn("client.other.com, proxy-1.other.com, proxy-2.test.com");
+    EasyMock.expect(req.getHeaders("X-Forwarded-For"))
+        .andReturn(Collections.enumeration(List.of("client.other.com, proxy-1.other.com, proxy-2.test.com")));
     req.setAttribute(
         AuthConfig.DRUID_AUTHENTICATION_RESULT,
         new AuthenticationResult("myUser", "my-auth", "test-authenticator", null)
@@ -179,8 +183,8 @@ public class TrustedDomainAuthenticatorTest
   @Test
   public void testDomainMatchRequiresLabelBoundary() throws IOException, ServletException
   {
-    assertNotAuthenticated("test.com", false, "nottest.com", null);
-    assertNotAuthenticated("internal.example.com", false, "notinternal.example.com", null);
+    assertNotAuthenticated("test.com", false, "nottest.com");
+    assertNotAuthenticated("internal.example.com", false, "notinternal.example.com");
   }
 
   @Test
@@ -192,16 +196,46 @@ public class TrustedDomainAuthenticatorTest
   @Test
   public void testExactDomainMatch() throws IOException, ServletException
   {
-    assertAuthenticated("test.com", false, "test.com", null);
+    assertAuthenticated("test.com", false, "test.com");
   }
 
-  private static void assertAuthenticated(String domain, boolean useForwarded, String remoteAddr, String xff)
+  @Test
+  public void testForwardedForTrailingEmptyEntryFallsBackToRemoteAddress() throws IOException, ServletException
+  {
+    // "evil.test.com," has an empty rightmost entry: it must not be read as "evil.test.com".
+    assertNotAuthenticated("test.com", true, "serverA.test2.com", "evil.test.com,");
+    assertAuthenticated("test.com", true, "serverA.test.com", "evil.other.com,");
+  }
+
+  @Test
+  public void testForwardedForAllEmptyEntriesFallsBackToRemoteAddress() throws IOException, ServletException
+  {
+    assertNotAuthenticated("test.com", true, "serverA.test2.com", ",,");
+    assertAuthenticated("test.com", true, "serverA.test.com", ",,");
+  }
+
+  @Test
+  public void testForwardedForUsesLastOfMultipleHeaders() throws IOException, ServletException
+  {
+    // A proxy that adds its own header line (e.g. HAProxy "option forwardfor") puts it after the client's.
+    assertNotAuthenticated("test.com", true, "serverA.test2.com", "spoofed.test.com", "client.other.com");
+    assertAuthenticated("test.com", true, "serverA.test2.com", "spoofed.other.com", "client.other.com, proxy.test.com");
+  }
+
+  @Test
+  public void testForwardedForNoHeaderFallsBackToRemoteAddress() throws IOException, ServletException
+  {
+    assertAuthenticated("test.com", true, "serverA.test.com");
+    assertNotAuthenticated("test.com", true, "serverA.test2.com");
+  }
+
+  private static void assertAuthenticated(String domain, boolean useForwarded, String remoteAddr, String... xff)
       throws IOException, ServletException
   {
     runFilter(domain, useForwarded, remoteAddr, xff, true);
   }
 
-  private static void assertNotAuthenticated(String domain, boolean useForwarded, String remoteAddr, String xff)
+  private static void assertNotAuthenticated(String domain, boolean useForwarded, String remoteAddr, String... xff)
       throws IOException, ServletException
   {
     runFilter(domain, useForwarded, remoteAddr, xff, false);
@@ -211,7 +245,7 @@ public class TrustedDomainAuthenticatorTest
       String domain,
       boolean useForwarded,
       String remoteAddr,
-      String xff,
+      String[] xff,
       boolean expectAuthenticated
   ) throws IOException, ServletException
   {
@@ -219,7 +253,8 @@ public class TrustedDomainAuthenticatorTest
     HttpServletRequest req = EasyMock.createMock(HttpServletRequest.class);
     EasyMock.expect(req.getRemoteAddr()).andReturn(remoteAddr);
     if (useForwarded) {
-      EasyMock.expect(req.getHeader("X-Forwarded-For")).andReturn(xff);
+      EasyMock.expect(req.getHeaders("X-Forwarded-For"))
+          .andReturn(Collections.enumeration(xff == null ? List.<String>of() : Arrays.asList(xff)));
     }
     if (expectAuthenticated) {
       req.setAttribute(
