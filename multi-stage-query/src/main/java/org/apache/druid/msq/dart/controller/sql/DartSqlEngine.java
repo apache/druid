@@ -59,6 +59,7 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
+import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.sql.SqlLifecycleManager;
 import org.apache.druid.sql.SqlStatementFactory;
 import org.apache.druid.sql.SqlToolbox;
@@ -77,7 +78,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -301,8 +301,10 @@ public class DartSqlEngine implements SqlEngine
     // Set default query timeout if not already specified.
     contextMap.putIfAbsent(QueryContextParameters.TIMEOUT.getName(), serverConfig.getDefaultQueryTimeout());
 
-    // Add execution ID.
-    QueryContextParameters.DART_QUERY_ID.set(contextMap, generateExecutionId());
+    // Add execution ID, and use it as the default queryId.
+    final String executionId = generateExecutionId();
+    QueryContextParameters.DART_QUERY_ID.set(contextMap, executionId);
+    contextMap.putIfAbsent(QueryContextParameters.QUERY_ID.getName(), executionId);
     return QueryContext.of(contextMap);
   }
 
@@ -424,10 +426,7 @@ public class DartSqlEngine implements SqlEngine
       final DartQueryInfo queryInfo
   )
   {
-    return authenticationResult.getAuthenticatedBy() != null
-           && authenticationResult.getIdentity() != null
-           && Objects.equals(authenticationResult.getAuthenticatedBy(), queryInfo.getAuthenticator())
-           && Objects.equals(authenticationResult.getIdentity(), queryInfo.getIdentity());
+    return AuthorizationUtils.isSameUser(authenticationResult, queryInfo.getIdentity(), queryInfo.getAuthenticator());
   }
 
   @Override

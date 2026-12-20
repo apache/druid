@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.indexing.TaskStatusResponse;
+import org.apache.druid.client.selector.Server;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -44,7 +45,9 @@ import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.metadata.Metric;
+import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.metrics.LatchableEmitter;
+import org.apache.druid.server.router.TieredBrokerHostSelector;
 import org.apache.druid.timeline.DataSegment;
 import org.joda.time.Interval;
 import org.joda.time.chrono.ISOChronology;
@@ -148,6 +151,15 @@ public class EmbeddedClusterApis implements EmbeddedResource
   public String runSql(String sql, Object... args)
   {
     return client.runSql(sql, args);
+  }
+
+  public String runSql(
+      final String sql,
+      final Map<String, Object> context,
+      final Object... args
+  )
+  {
+    return client.runSql(sql, context, args);
   }
 
   /**
@@ -491,6 +503,36 @@ public class EmbeddedClusterApis implements EmbeddedResource
                       .hasDimension(DruidMetrics.DATASOURCE, dataSource),
         agg -> agg.hasSumAtLeast(numSegments)
     );
+  }
+
+  /**
+   * Waits until every {@link EmbeddedRouter} in the cluster can route queries to every {@link EmbeddedBroker}
+   * whose service name it routes to.
+   * All of them must have been started.
+   * Routers discover Brokers asynchronously, so a query sent through a Router right after it or a Broker starts may
+   * otherwise fail with "no available brokers".
+   * A Router tracks only the Broker service names in its tier-to-Broker map, so it never discovers a Broker with any
+   * other {@code druid.service}, and there is nothing to wait for.
+   */
+  public void waitForRoutersToDiscoverBrokers()
+  {
+    for (EmbeddedRouter router : cluster.findServersOfType(EmbeddedRouter.class)) {
+      final TieredBrokerHostSelector hostSelector = router.bindings().getInstance(TieredBrokerHostSelector.class);
+      for (EmbeddedBroker broker : cluster.findServersOfType(EmbeddedBroker.class)) {
+        final DruidNode brokerNode = broker.bindings().selfNode();
+        if (!hostSelector.getAllBrokers().containsKey(brokerNode.getServiceName())) {
+          continue;
+        }
+        waitForResult(
+            () -> hostSelector.getAllBrokers()
+                              .get(brokerNode.getServiceName())
+                              .stream()
+                              .map(Server::getHost)
+                              .collect(Collectors.toList()),
+            hosts -> hosts.contains(brokerNode.getHostAndPortToUse())
+        ).withRetryMillis(10).go();
+      }
+    }
   }
 
   /**

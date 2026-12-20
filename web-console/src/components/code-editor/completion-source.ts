@@ -78,7 +78,11 @@ export function tokenBefore(
   state: EditorState,
   pos: number,
 ): { name: string; from: number; to: number } {
-  const { name, from, to } = syntaxTree(state).resolveInner(pos, -1);
+  // The editor parses in the background, so the text up to the cursor might not be parsed yet (for example in a
+  // freshly created state). Parse up to pos first, otherwise resolveInner can return an outer node instead of the
+  // token at the cursor (like a LineComment), and callers would offer completions inside comments/strings.
+  const tree = ensureSyntaxTree(state, pos, 50) ?? syntaxTree(state);
+  const { name, from, to } = tree.resolveInner(pos, -1);
   return { name, from, to };
 }
 

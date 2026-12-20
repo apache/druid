@@ -200,6 +200,18 @@
     ],
     "type": "counter"
   },
+  "ingest/persists/releaseBackPressure": {
+    "dimensions": [
+      "dataSource"
+    ],
+    "type": "gauge"
+  },
+  "ingest/persists/unreleasedBytes": {
+    "dimensions": [
+      "dataSource"
+    ],
+    "type": "gauge"
+  },
   "ingest/handoff/failed": {
     "dimensions": [
       "dataSource"

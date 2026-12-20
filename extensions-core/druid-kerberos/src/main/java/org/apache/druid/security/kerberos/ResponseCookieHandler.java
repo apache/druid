@@ -49,6 +49,12 @@ public class ResponseCookieHandler<Intermediate, Final> implements HttpResponseH
   }
 
   @Override
+  public void requestStarted(TrafficCop trafficCop)
+  {
+    delegate.requestStarted(trafficCop);
+  }
+
+  @Override
   public ClientResponse<Intermediate> handleResponse(HttpResponse httpResponse, TrafficCop trafficCop)
   {
     try {

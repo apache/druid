@@ -58,6 +58,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 public class SeekableStreamIndexTaskClientAsyncImplTest
 {
@@ -487,6 +488,35 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
     Assertions.assertInstanceOf(IllegalStateException.class, e.getCause());
     Assertions.assertTrue(
         e.getCause().getMessage().startsWith("Task [the-task] failed to change its status from [READING] to [PAUSED]")
+    );
+  }
+
+  @Test
+  public void test_pauseAsync_failsWithoutRetryWhenPublishing() throws Exception
+  {
+    // No further /status requests are expected. A retry would fail inside the client's retry executor and leave the
+    // future incomplete, so the bounded get() turns it into a test failure rather than a hang.
+    serviceClient.expectAndRespond(
+        new RequestBuilder(HttpMethod.POST, "/pause").timeout(httpTimeout),
+        HttpResponseStatus.ACCEPTED,
+        Collections.emptyMap(),
+        ByteArrays.EMPTY_ARRAY
+    ).expectAndRespond(
+        new RequestBuilder(HttpMethod.GET, "/status").timeout(httpTimeout),
+        HttpResponseStatus.OK,
+        Collections.emptyMap(),
+        jsonMapper.writeValueAsBytes(SeekableStreamIndexTaskRunner.Status.PUBLISHING)
+    );
+
+    final ExecutionException e = Assertions.assertThrows(
+        ExecutionException.class,
+        () -> client.pauseAsync(TASK_ID).get(10, TimeUnit.SECONDS)
+    );
+
+    Assertions.assertInstanceOf(IllegalStateException.class, e.getCause());
+    Assertions.assertEquals(
+        "Task [the-task] started publishing before it could pause, aborting",
+        e.getCause().getMessage()
     );
   }
 

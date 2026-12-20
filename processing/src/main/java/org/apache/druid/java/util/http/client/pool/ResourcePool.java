@@ -532,7 +532,7 @@ public class ResourcePool<K, V> implements Closeable
           numLentResources--;
           this.notifyAll();
         }
-        Throwables.propagateIfPossible(e);
+        Throwables.throwIfUnchecked(e);
         throw new RuntimeException(e);
       }
 

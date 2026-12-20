@@ -239,13 +239,17 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
   /**
    * Creates the given table and indexes if the table doesn't already exist.
+   *
+   * @return true if the table was created by this call, false if it already
+   * existed or could not be created.
    */
-  public void createTable(final String tableName, final Iterable<String> sql)
+  public boolean createTable(final String tableName, final Iterable<String> sql)
   {
     try {
-      retryWithHandle(handle -> {
+      return retryWithHandle(handle -> {
         if (tableExists(handle, tableName)) {
           log.info("Table[%s] already exists", tableName);
+          return false;
         } else {
           log.info("Creating table[%s]", tableName);
           final Batch batch = handle.createBatch();
@@ -253,12 +257,13 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
             batch.add(s);
           }
           batch.execute();
+          return true;
         }
-        return null;
       });
     }
     catch (Exception e) {
       log.warn(e, "Exception creating table");
+      return false;
     }
   }
 
@@ -380,7 +385,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
     createStatementBuilder.append("PRIMARY KEY (id)\n)");
 
-    createTable(
+    final boolean isNewTable = createTable(
         tableName,
         ImmutableList.of(
             StringUtils.format(
@@ -406,11 +411,15 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     // engines like InnoDB that append the primary key to secondary indexes).
     // Its leading 'used' column also serves plain 'WHERE used = ?' lookups, so a
     // separate IDX_%S_USED index is not created.
-    createIndex(
-        tableName,
-        "IDX_%S_USED_USLU_DATASOURCE",
-        List.of("used", "used_status_last_updated", "dataSource", "id")
-    );
+    // On an existing table, this index is created only by alterSegmentTable()
+    // if migrateSegmentsUsedIndex is enabled.
+    if (isNewTable) {
+      createIndex(
+          tableName,
+          "IDX_%S_USED_USLU_DATASOURCE",
+          List.of("used", "used_status_last_updated", "dataSource", "id")
+      );
+    }
   }
 
   private void createUpgradeSegmentsTable(final String tableName)
@@ -670,16 +679,30 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
         "IDX_%S_DATASOURCE_UPGRADED_FROM_SEGMENT_ID",
         List.of("dataSource", "upgraded_from_segment_id")
     );
-    // Migration for existing tables: covering index backing the used-segment ID
-    // scan on every cache sync (see createSegmentTable).
-    createIndex(
-        tableName,
-        "IDX_%S_USED_USLU_DATASOURCE",
-        List.of("used", "used_status_last_updated", "dataSource", "id")
-    );
-    // The covering index above leads with 'used', so it supersedes the single-column
-    // IDX_%S_USED. Drop the now-redundant index on existing tables.
-    dropIndex(tableName, "IDX_%S_USED", List.of("used"));
+
+    if (tablesConfigSupplier.get().isMigrateSegmentsUsedIndex()) {
+      log.info(
+          "Migrating used segments index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateSegmentsUsedIndex] is enabled.",
+          tableName
+      );
+      // Migration for existing tables: covering index backing the used-segment ID
+      // scan on every cache sync (see createSegmentTable).
+      createIndex(
+          tableName,
+          "IDX_%S_USED_USLU_DATASOURCE",
+          List.of("used", "used_status_last_updated", "dataSource", "id")
+      );
+      // The covering index above leads with 'used', so it supersedes the single-column
+      // IDX_%S_USED. Drop the now-redundant index on existing tables.
+      dropIndex(tableName, "IDX_%S_USED", List.of("used"));
+    } else {
+      log.info(
+          "Skipping migration of used segments index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateSegmentsUsedIndex] is disabled.",
+          tableName
+      );
+    }
   }
 
   @Override

@@ -19,9 +19,9 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.Uncollect;
 import org.apache.calcite.rel.core.Values;
@@ -38,6 +38,7 @@ import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.DruidQueryRel;
 import org.apache.druid.sql.calcite.rel.DruidUnnestRel;
 import org.apache.druid.sql.calcite.table.RowSignatures;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -71,19 +72,24 @@ import java.util.List;
  * This forms the premise of this rule. The goal is to transform the above-mentioned structure in the tree
  * with a new rel {@link DruidUnnestRel} which shall be created here.
  */
-public class DruidUnnestRule extends RelOptRule
+@Value.Enclosing
+public class DruidUnnestRule extends RelRule<DruidUnnestRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public DruidUnnestRule(PlannerContext plannerContext)
   {
-    super(
-        operand(
-            Uncollect.class,
-            operand(Project.class, operand(Values.class, none()))
-        )
+    this(
+        ImmutableDruidUnnestRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
     );
-    this.plannerContext = plannerContext;
+  }
+
+  protected DruidUnnestRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -176,5 +182,30 @@ public class DruidUnnestRule extends RelOptRule
     );
 
     return InlineDataSource.fromIterable(rows, rowSignature);
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Uncollect.class).oneInput(
+          b1 -> b1.operand(Project.class).oneInput(
+              b2 -> b2.operand(Values.class).noInputs()
+          )
+      );
+    }
+
+    @Override
+    default DruidUnnestRule toRule()
+    {
+      return new DruidUnnestRule(this);
+    }
   }
 }

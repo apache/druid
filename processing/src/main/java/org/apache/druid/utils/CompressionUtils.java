@@ -363,29 +363,32 @@ public class CompressionUtils
       throw new ISE("outDir[%s] must exist and be a directory", outDir);
     }
 
-    final LZ4BlockInputStream lz4In = new LZ4BlockInputStream(in);
-    final DataInputStream dataIn = new DataInputStream(lz4In);
+    // Close the stream chain (including the caller-provided input stream) on both success and
+    // failure, so callers that bind resources to the stream (e.g. HdfsFileSystemHandle#bind) do
+    // not leak them.
+    try (final DataInputStream dataIn = new DataInputStream(new LZ4BlockInputStream(in))) {
 
-    final int fileCount = dataIn.readInt();
-    final FileUtils.FileCopyResult result = new FileUtils.FileCopyResult();
+      final int fileCount = dataIn.readInt();
+      final FileUtils.FileCopyResult result = new FileUtils.FileCopyResult();
 
-    for (int i = 0; i < fileCount; i++) {
-      final int fileNameLength = dataIn.readInt();
-      final byte[] fileNameBytes = new byte[fileNameLength];
-      dataIn.readFully(fileNameBytes);
-      final String fileName = new String(fileNameBytes, StandardCharsets.UTF_8);
+      for (int i = 0; i < fileCount; i++) {
+        final int fileNameLength = dataIn.readInt();
+        final byte[] fileNameBytes = new byte[fileNameLength];
+        dataIn.readFully(fileNameBytes);
+        final String fileName = new String(fileNameBytes, StandardCharsets.UTF_8);
 
-      final long fileSize = dataIn.readLong();
+        final long fileSize = dataIn.readLong();
 
-      // Write to file
-      final File outFile = new File(outDir, fileName);
-      validateZipOutputFile("", outFile, outDir);
+        // Write to file
+        final File outFile = new File(outDir, fileName);
+        validateZipOutputFile("", outFile, outDir);
 
-      NativeIO.chunkedCopy(ByteStreams.limit(dataIn, fileSize), outFile);
-      result.addFile(outFile);
+        NativeIO.chunkedCopy(ByteStreams.limit(dataIn, fileSize), outFile);
+        result.addFile(outFile);
+      }
+
+      return result;
     }
-
-    return result;
   }
 
   /**
@@ -423,7 +426,8 @@ public class CompressionUtils
         throw e;
       }
       catch (Exception e) {
-        throw Throwables.propagate(e);
+        Throwables.throwIfUnchecked(e);
+        throw new RuntimeException(e);
       }
     } else {
       final File tmpFile = File.createTempFile("compressionUtilZipCache", Format.ZIP.getSuffix());

@@ -47,11 +47,13 @@ import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.granularity.AllGranularity;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.query.DruidProcessingConfigTest.MockRuntimeInfo;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.NoopTaskLogs;
 import org.apache.druid.testing.TemporaryFolderExtension;
+import org.apache.druid.utils.RuntimeInfo;
 import org.assertj.core.util.Lists;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
@@ -260,6 +262,70 @@ public class ForkingTaskRunnerTest
   }
 
   @Test
+  public void testGetTaskLocation() throws Exception
+  {
+    // Regression test for https://github.com/apache/druid/issues: SeekableStreamSupervisor uses
+    // TaskRunner#getTaskLocation to locate the peon chat server of a running task. Prior to the fix,
+    // ForkingTaskRunner did not override this method, so the supervisor's
+    // SeekableStreamTaskLocator always saw an unknown location under the local runner and
+    // Kafka/Kinesis tasks never rotated on taskDuration.
+    final TaskConfig taskConfig = makeDefaultTaskConfigBuilder().build();
+    final WorkerConfig workerConfig = new WorkerConfig();
+    final Task task = NoopTask.create();
+    final AtomicReference<TaskLocation> locationWhileRunning = new AtomicReference<>(null);
+    final ObjectMapper mapper = new DefaultObjectMapper();
+
+    ForkingTaskRunner forkingTaskRunner = new ForkingTaskRunner(
+        new ForkingTaskRunnerConfig(),
+        taskConfig,
+        workerConfig,
+        new Properties(),
+        new NoopTaskLogs(),
+        mapper,
+        new DruidNode("middleManager", "host", false, 8091, null, true, false),
+        new SensitiveProperties(null, null),
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
+    )
+    {
+      @Override
+      ProcessHolder runTaskProcess(List<String> command, File logFile, TaskLocation taskLocation) throws IOException
+      {
+        for (String param : command) {
+          if (param.endsWith(task.getId())) {
+            final String basePath = getTracker().pickStorageSlot(task.getId()).getDirectory().getAbsolutePath();
+            mapper.writeValue(
+                Paths.get(basePath, task.getId(), "attempt", "1", "status.json").toFile(),
+                TaskStatus.success(task.getId())
+            );
+            break;
+          }
+        }
+
+        return makeTestProcessHolder(logFile, taskLocation);
+      }
+
+      @Override
+      int waitForTaskProcessToComplete(Task task, ProcessHolder processHolder, File logFile, File reportsFile)
+      {
+        // While the task process is alive, its location must be visible via getTaskLocation.
+        locationWhileRunning.set(this.getTaskLocation(task.getId()));
+        return 0;
+      }
+    };
+
+    Assertions.assertEquals(TaskLocation.unknown(), forkingTaskRunner.getTaskLocation(task.getId()));
+    forkingTaskRunner.setNumProcessorsPerTask();
+    forkingTaskRunner.run(task).get();
+
+    final TaskLocation location = locationWhileRunning.get();
+    Assertions.assertNotNull(location);
+    Assertions.assertEquals("host", location.getHost());
+    Assertions.assertTrue(location.getPort() > 0);
+    Assertions.assertEquals(-1, location.getTlsPort());
+  }
+
+  @Test
   public void testTaskStatusWhenTaskProcessFails() throws ExecutionException, InterruptedException
   {
     TaskConfig taskConfig = makeDefaultTaskConfigBuilder()
@@ -274,7 +340,8 @@ public class ForkingTaskRunnerTest
         new DefaultObjectMapper(),
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -326,7 +393,8 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -385,7 +453,8 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        dirTracker
+        dirTracker,
+        new RuntimeInfo()
     )
     {
       @Override
@@ -496,7 +565,7 @@ public class ForkingTaskRunnerTest
     final AtomicInteger xmxJavaOptsArrayIndex = new AtomicInteger(-1);
     TaskConfig taskConfig = makeDefaultTaskConfigBuilder()
         .build();
-    final WorkerConfig workerConfig = new WorkerConfig();
+    final WorkerConfig workerConfig = new WorkerConfig().setCapacity(2);
     ForkingTaskRunner forkingTaskRunner = new ForkingTaskRunner(
         new ForkingTaskRunnerConfig(),
         taskConfig,
@@ -506,12 +575,14 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new MockRuntimeInfo(8, 0, 0)
     )
     {
       @Override
       ProcessHolder runTaskProcess(List<String> command, File logFile, TaskLocation taskLocation)
       {
+        Assertions.assertTrue(command.contains("-XX:ActiveProcessorCount=4"));
         xmxJavaOptsIndex.set(command.indexOf("-Xmx1g"));
         xmxJavaOptsArrayIndex.set(command.indexOf("-Xmx10g"));
 
@@ -557,7 +628,8 @@ public class ForkingTaskRunnerTest
         OBJECT_MAPPER,
         new DruidNode("middleManager", "host", false, 8091, null, null, true, false, null, 9443),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -624,7 +696,8 @@ public class ForkingTaskRunnerTest
         OBJECT_MAPPER,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override
@@ -680,7 +753,8 @@ public class ForkingTaskRunnerTest
         new DefaultObjectMapper(),
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        dirTracker
+        dirTracker,
+        new RuntimeInfo()
     )
     {
       @Override
@@ -727,7 +801,8 @@ public class ForkingTaskRunnerTest
             mapper,
             new DruidNode("middleManager", "host", false, 8091, null, true, false),
             new SensitiveProperties(null, null),
-            TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+            TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+            new RuntimeInfo()
     )
     {
       @Override
@@ -793,7 +868,8 @@ public class ForkingTaskRunnerTest
         mapper,
         new DruidNode("middleManager", "host", false, 8091, null, true, false),
         new SensitiveProperties(null, null),
-        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig)
+        TaskStorageDirTracker.fromConfigs(workerConfig, taskConfig),
+        new RuntimeInfo()
     )
     {
       @Override

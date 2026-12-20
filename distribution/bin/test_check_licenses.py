@@ -37,8 +37,8 @@ EXCLUDED = ["extensions-contrib/", TESTCONTAINERS]
 GAV = check_licenses.get_dep_key("org.example", "a", "1.0")
 
 
-def find_missing(reporting_modules, registered_modules, skipping=None):
-    reported = {GAV: (APACHE, reporting_modules[0])}
+def find_missing(reporting_modules, registered_modules, skipping=None, reported_license=APACHE):
+    reported = {GAV: (reported_license, reporting_modules[0])}
     registered = {GAV: set(registered_modules)} if registered_modules else {}
     return check_licenses.find_missing_licenses(reported, {GAV: set(reporting_modules)}, registered, skipping or {}, EXCLUDED)
 
@@ -58,6 +58,15 @@ class FindMissingLicensesTest(unittest.TestCase):
 
     def test_skipped_dependency_is_not_missing(self):
         self.assertEqual([], find_missing([AZURE], [], skipping={GAV: {}}))
+
+    def test_unregistered_without_reported_license_is_missing(self):
+        self.assertEqual([(AZURE,) + GAV + ("-",)], find_missing([AZURE], [], reported_license="-"))
+
+    def test_registered_without_reported_license_is_not_missing(self):
+        self.assertEqual([], find_missing([AZURE], [AZURE], reported_license="-"))
+
+    def test_registered_only_under_excluded_module_without_reported_license_is_missing_when_shipped(self):
+        self.assertEqual([(AZURE,) + GAV + ("-",)], find_missing([AZURE], [RANGER], reported_license="-"))
 
 
 class SplitStaleVersionsTest(unittest.TestCase):
@@ -80,8 +89,8 @@ class SplitStaleVersionsTest(unittest.TestCase):
             missing, reported_modules, registered_dep_to_licenses, registered_modules, EXCLUDED
         )
 
-    def assertStale(self, registered_versions, split, module=AZURE):
-        self.assertEqual(([(module,) + self.NEW + (APACHE, registered_versions)], []), split)
+    def assertStale(self, registered_versions, split, module=AZURE, reported_license=APACHE):
+        self.assertEqual(([(module,) + self.NEW + (reported_license, registered_versions)], []), split)
 
     def assertMissing(self, split, reported_license=APACHE):
         self.assertEqual(([], [(AZURE,) + self.NEW + (reported_license,)]), split)
@@ -129,6 +138,14 @@ class SplitStaleVersionsTest(unittest.TestCase):
 
     def test_unknown_reported_license_is_missing(self):
         self.assertMissing(self.split([("1.0", APACHE, [AZURE])], reported_license=None), reported_license=None)
+
+    def test_no_reported_license_with_one_registered_license_is_stale(self):
+        self.assertStale("1.0", self.split([("1.0", APACHE, [AZURE])], reported_license="-"), reported_license="-")
+
+    def test_no_reported_license_with_different_registered_licenses_is_missing(self):
+        self.assertMissing(
+            self.split([("1.0", APACHE, [AZURE]), ("0.9", self.MIT, ["java-core"])], reported_license="-"), reported_license="-"
+        )
 
 
 def find_unknown(license, reporting_modules, skipping=None):

@@ -32,17 +32,12 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Install xmllint
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-utils
 
       - name: Add milestone to PR
         env:

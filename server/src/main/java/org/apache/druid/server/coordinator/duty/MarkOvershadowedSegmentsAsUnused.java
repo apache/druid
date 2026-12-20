@@ -115,11 +115,14 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
 
     // Mark all segments overshadowed by served segments as unused
     final Map<String, Set<SegmentId>> datasourceToUnusedSegments = new HashMap<>();
+    final Set<DataSegment> overshadowedButServed = new HashSet<>();
     for (DataSegment dataSegment : allOvershadowedSegments) {
       SegmentTimeline timeline = timelines.get(dataSegment.getDataSource());
       if (timeline != null && timeline.isOvershadowed(dataSegment)) {
         datasourceToUnusedSegments.computeIfAbsent(dataSegment.getDataSource(), ds -> new HashSet<>())
                                   .add(dataSegment.getId());
+      } else if (timeline != null && isServed(dataSegment, timeline)) {
+        overshadowedButServed.add(dataSegment);
       }
     }
 
@@ -138,7 +141,15 @@ public class MarkOvershadowedSegmentsAsUnused implements CoordinatorDuty
         }
     );
 
-    return params;
+    return params.buildFromExisting()
+                 .withOvershadowedButServedSegments(overshadowedButServed)
+                 .build();
+  }
+
+  private static boolean isServed(DataSegment segment, SegmentTimeline timeline)
+  {
+    return timeline.findChunk(segment.getInterval(), segment.getVersion(), segment.getShardSpec().getPartitionNum())
+           != null;
   }
 
   private void addSegmentsFromServer(

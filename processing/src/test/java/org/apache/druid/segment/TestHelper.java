@@ -44,6 +44,7 @@ import org.apache.druid.segment.column.ColumnConfig;
 import org.apache.druid.segment.join.JoinableFactoryWrapper;
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
 import org.apache.druid.timeline.DataSegment.PruneSpecsHolder;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 
 import java.io.IOException;
@@ -111,15 +112,16 @@ public class TestHelper
     };
   }
 
-  public static ObjectMapper makeJsonMapper()
+  public static DefaultObjectMapper makeJsonMapper()
   {
-    final ObjectMapper mapper = new DefaultObjectMapper();
+    final DefaultObjectMapper mapper = new DefaultObjectMapper();
     final AnnotationIntrospector introspector = makeAnnotationIntrospector();
     DruidSecondaryModule.setupAnnotationIntrospector(mapper, introspector);
 
     mapper.setInjectableValues(
         new InjectableValues.Std()
             .addValue(ExprMacroTable.class.getName(), TestExprMacroTable.INSTANCE)
+            .addValue(RuntimeInfo.class, new RuntimeInfo())
             .addValue(ObjectMapper.class.getName(), mapper)
             .addValue(PruneSpecsHolder.class, PruneSpecsHolder.DEFAULT)
     );
@@ -135,6 +137,7 @@ public class TestHelper
     mapper.setInjectableValues(
         new InjectableValues.Std()
             .addValue(ExprMacroTable.class.getName(), TestExprMacroTable.INSTANCE)
+            .addValue(RuntimeInfo.class, new RuntimeInfo())
             .addValue(ObjectMapper.class.getName(), mapper)
             .addValue(PruneSpecsHolder.class, PruneSpecsHolder.DEFAULT)
             .addValue(JoinableFactoryWrapper.class, joinableFactoryWrapper)
@@ -149,6 +152,7 @@ public class TestHelper
     mapper.setInjectableValues(
         new InjectableValues.Std()
             .addValue(ExprMacroTable.class.getName(), TestExprMacroTable.INSTANCE)
+            .addValue(RuntimeInfo.class, new RuntimeInfo())
             .addValue(ObjectMapper.class.getName(), mapper)
     );
     return mapper;

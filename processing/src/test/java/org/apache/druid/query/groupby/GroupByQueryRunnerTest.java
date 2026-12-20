@@ -39,7 +39,6 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.DurationGranularity;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
@@ -57,11 +56,13 @@ import org.apache.druid.query.ChainedExecutionQueryRunner;
 import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryToolChest;
@@ -167,7 +168,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 @ParameterizedClass
@@ -477,7 +477,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   {
     this.config = config;
     this.factory = factory;
-    this.runner = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+    this.runner = factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     this.originalRunner = runner;
     this.vectorize = vectorize;
     this.statsProvider = statsProvider;
@@ -9540,10 +9540,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9553,7 +9553,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
 
@@ -9611,10 +9611,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9624,7 +9624,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
   @Test
@@ -9681,10 +9681,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9694,7 +9694,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment-dim-extraction"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
   // Extraction Filters testing
@@ -10249,10 +10249,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -10262,7 +10262,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment-filter"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
   @Test
@@ -12705,7 +12705,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         ImmutableList.of(runner, runner)
     );
 
-    QueryRunner<ResultRow> mergingRunner = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(ceqr));
+    final QueryRunner<ResultRow> mergingRunner = factory.mergeRunners(
+        DirectQueryProcessingPool.INSTANCE,
+        ImmutableList.of(ceqr)
+    );
 
     if (vectorize) {
       final RuntimeException exception = Assertions.assertThrows(

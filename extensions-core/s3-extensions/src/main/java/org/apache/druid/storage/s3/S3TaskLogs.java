@@ -195,7 +195,7 @@ public class S3TaskLogs implements TaskLogs
       );
     }
     catch (Exception e) {
-      Throwables.propagateIfInstanceOf(e, IOException.class);
+      Throwables.throwIfInstanceOf(e, IOException.class);
       throw new RuntimeException(e);
     }
   }

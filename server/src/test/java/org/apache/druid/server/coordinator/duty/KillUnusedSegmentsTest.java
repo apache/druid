@@ -972,6 +972,42 @@ public class KillUnusedSegmentsTest
     validateLastKillStateAndReset(DS1, secondHalfEternity);
   }
 
+  /**
+   * A long segment that starts before short segments but ends after them must not be skipped.
+   * Unused segments are found in order of end time, one per run here, so the short segments are killed first.
+   * The month segment starts before the end of the last killed interval, so a cursor on start time would skip it until
+   * a run found nothing, which never happens while later unused segments keep existing.
+   * The cursor is on end time, so the month segment is found once the short segments ending before it are done.
+   */
+  @Test
+  public void testKillLongSegmentThatStartsBeforeLastKilledInterval()
+  {
+    configBuilder.withIgnoreDurationToRetain(true).withMaxSegmentsToKill(1);
+
+    final Interval month = Intervals.of("2020-01-01/2020-02-01");
+    final Interval day1 = Intervals.of("2020-01-10/2020-01-11");
+    final Interval day2 = Intervals.of("2020-01-11/2020-01-12");
+    final Interval laterDay = Intervals.of("2020-02-05/2020-02-06");
+    createAndAddUnusedSegment(DS1, month, VERSION, NOW.minusDays(1));
+    createAndAddUnusedSegment(DS1, day1, VERSION, NOW.minusDays(1));
+    createAndAddUnusedSegment(DS1, day2, VERSION, NOW.minusDays(1));
+    createAndAddUnusedSegment(DS1, laterDay, VERSION, NOW.minusDays(1));
+
+    initDuty();
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, day1);
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, day2);
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, month);
+
+    runDutyAndGetStats();
+    validateLastKillStateAndReset(DS1, laterDay);
+  }
+
   @Test
   public void testKillLargeIntervalSegments()
   {

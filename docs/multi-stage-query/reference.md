@@ -228,6 +228,39 @@ Supported arguments for the function:
 
 For more information, see [Export external data with EXTERN](concepts.md#write-to-an-external-destination-with-extern).
 
+### `HDFS` function
+
+Use the `HDFS` function to read files from HDFS. It is a shorter alternative to `EXTERN` with the
+[HDFS input source](../ingestion/input-sources.md#hdfs-input-source), and plans to the same query.
+It requires the [`druid-hdfs-storage`](../development/extensions-core/hdfs.md) extension.
+
+```sql
+SELECT
+ <column>
+FROM TABLE(
+  HDFS(
+    paths => ARRAY['hdfs://namenode_host/foo/day=1', 'hdfs://namenode_host/foo/day=2'],
+    format => 'parquet'
+  )
+) EXTEND (<columns>)
+```
+
+The function takes the following named arguments:
+
+| Argument | Type | Formats | Description | Default |
+|---|---|---|---|---|
+| `paths` | `VARCHAR ARRAY` | All | Required. Files, directories, or glob patterns, as described for the `paths` property of the [HDFS input source](../ingestion/input-sources.md#hdfs-input-source). | None |
+| `format` | `VARCHAR` | All | Required. One of `parquet`, `orc`, `json`, `csv`, or `tsv`. `parquet` requires the `druid-parquet-extensions` extension, and `orc` requires `druid-orc-extensions`. | None |
+| `binaryAsString` | `BOOLEAN` | `parquet`, `orc` | Whether to read binary columns which are not marked as strings as UTF-8 strings. | `FALSE` |
+| `listDelimiter` | `VARCHAR` | `csv`, `tsv` | Delimiter between the values of a multi-value column. | Ctrl+A |
+| `skipHeaderRows` | `BIGINT` | `csv`, `tsv` | Number of rows to skip at the start of each file. | `0` |
+| `delimiter` | `VARCHAR` | `tsv` | Delimiter between columns. | Tab |
+
+The query fails if you set an argument to a non-null value and the chosen format does not support it. To use other formats, or properties such
+as `flattenSpec`, use `EXTERN`.
+
+The function requires the same permission as `EXTERN`. See [Security](security.md).
+
 ### `INSERT`
 
 Use the `INSERT` statement to insert data.
@@ -380,7 +413,7 @@ For more information about clustering, see [Clustering](concepts.md#clustering).
 
 <a name="context"></a>
 
-## Query context parameters {#context-parameters}
+## Query context parameters {/* #context-parameters */}
 
 The multi-stage query task engine supports the [SQL context parameters](../querying/sql-query-context.md), as well as its own context parameters described in this section. Use these parameters to tailor how Druid executes your query.
 

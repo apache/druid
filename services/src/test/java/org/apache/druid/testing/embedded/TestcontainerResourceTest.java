@@ -20,6 +20,7 @@
 package org.apache.druid.testing.embedded;
 
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.testcontainers.nginx.NginxContainer;
@@ -59,7 +60,7 @@ public class TestcontainerResourceTest
 
   private String fetchUrl(String urlString) throws IOException
   {
-    final URL url = new URL(urlString);
+    final URL url = URIs.toURL(urlString);
     final HttpURLConnection connection = (HttpURLConnection) url.openConnection();
     connection.setRequestMethod("GET");
 

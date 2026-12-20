@@ -400,7 +400,7 @@ def find_missing_licenses(reported_dep_to_licenses, reported_modules, registered
     # A dependency that ships in the release needs at least one entry outside the excluded modules.
     missing_licenses = []
     for key, reported_license_druid_module in reported_dep_to_licenses.items():
-        if reported_license_druid_module[0] == "-" or key in skipping_licenses:
+        if key in skipping_licenses:
             continue
         shipped_modules = sorted(m for m in reported_modules[key] if not is_excluded_module(m, exclude_module_prefixes))
         released = any(not is_excluded_module(m, exclude_module_prefixes) for m in registered_modules.get(key, ()))
@@ -417,6 +417,7 @@ def split_stale_versions(missing_licenses, reported_modules, registered_dep_to_l
     # A missing dependency only has a stale version when its own version is in no licenses.yaml entry, its groupId and
     # artifactId are registered under other versions, all with the reported license, and one of those versions is no
     # longer reported. If it ships in the release, only registrations outside the excluded modules count.
+    # A reported "-" (the report lists no license) matches any single registered license.
     # Returns the stale ones, each with its registered versions appended, and the rest.
     stale_licenses = []
     remaining_licenses = []
@@ -425,10 +426,11 @@ def split_stale_versions(missing_licenses, reported_modules, registered_dep_to_l
         others = [k for k in registered_dep_to_licenses if k[:2] == key[:2]]
         if any(not is_excluded_module(m, exclude_module_prefixes) for m in reported_modules[key]):
             others = [k for k in others if any(not is_excluded_module(m, exclude_module_prefixes) for m in registered_modules[k])]
+        registered_licenses = {registered_dep_to_licenses[k] for k in others}
         if (
             key not in registered_dep_to_licenses
-            and others
-            and all(registered_dep_to_licenses[k] == reported_license for k in others)
+            and len(registered_licenses) == 1
+            and reported_license in registered_licenses | {"-"}
             and any(k not in reported_modules for k in others)
         ):
             stale_licenses.append(missing_license + (", ".join(sorted(k[2] for k in others)),))
@@ -612,6 +614,8 @@ def check_licenses(license_yaml, dependency_reports_root, exclude_module_prefixe
         print_log_to_stderr("Error: found {} missing licenses. These licenses are reported, but missing in the registry".format(len(missing_licenses)))
         for missing_license in missing_licenses:
             print_log_to_stderr("druid_module: {}, groupId: {}, artifactId: {}, version: {}, license: {}".format(missing_license[0], missing_license[1], missing_license[2], missing_license[3], missing_license[4]))
+        if any(missing_license[4] == "-" for missing_license in missing_licenses):
+            print_log_to_stderr("A license of - means the report could not read the dependency's POM. Register the license its POM declares.")
         print_log_to_stderr("")
 
     # Let's find unknown licenses, which are reported by released modules but not in compatible_license_names.

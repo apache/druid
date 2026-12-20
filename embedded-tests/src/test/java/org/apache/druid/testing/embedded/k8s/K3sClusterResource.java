@@ -35,6 +35,7 @@ import io.fabric8.kubernetes.client.utils.Serialization;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
@@ -396,7 +397,7 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   {
     final URL url;
     try {
-      url = new URL(service.getHealthCheckUrl());
+      url = URIs.toURL(service.getHealthCheckUrl());
     }
     catch (Exception e) {
       throw new ISE(e, "Could not construct URL for service[%s]", service.getName());

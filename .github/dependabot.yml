@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "maven"
     directory: "/"
+    labels: ["Area - Dependencies"]
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 20
@@ -49,12 +50,16 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "com.google.inject.extensions:*"
         update-types: ["version-update:semver-major"]
+      # plexus-xml 4 targets Maven 4 and adds Maven 4 RC and Woodstox jars to lib/; pull-deps uses Maven 3 libraries
+      - dependency-name: "org.codehaus.plexus:plexus-xml"
+        update-types: ["version-update:semver-major"]
 
   # Security updates only for website and web-console: every version update is ignored.
   - package-ecosystem: "npm"
     directories:
       - "/website/"
       - "/web-console/"
+    labels: ["Area - Dependencies"]
     schedule:
       interval: "weekly"
     commit-message:
@@ -71,6 +76,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    labels: ["Area - GitHub Actions"]
     schedule:
       interval: "weekly"
     cooldown:

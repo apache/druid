@@ -27,6 +27,7 @@ import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.http.client.response.ClientResponse;
 import org.apache.druid.java.util.http.client.response.HttpResponseHandler;
@@ -118,7 +119,7 @@ public class FriendlyServersTest
           .go(
               new Request(
                   HttpMethod.GET,
-                  new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
+                  URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
               ),
               StatusResponseHandler.getInstance()
           ).get();
@@ -188,7 +189,7 @@ public class FriendlyServersTest
           .go(
               new Request(
                   HttpMethod.GET,
-                  new URL("http://anotherHost:8080/")
+                  URIs.toURL("http://anotherHost:8080/")
               ),
               StatusResponseHandler.getInstance()
           ).get();
@@ -255,7 +256,7 @@ public class FriendlyServersTest
           .go(
               new Request(
                   HttpMethod.GET,
-                  new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
+                  URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
               ),
               StatusResponseHandler.getInstance()
           ).get();
@@ -314,7 +315,7 @@ public class FriendlyServersTest
             .go(
                 new Request(
                     HttpMethod.GET,
-                    new URL(StringUtils.format("https://localhost:%d/", sslConnector.getLocalPort()))
+                    URIs.toURL(StringUtils.format("https://localhost:%d/", sslConnector.getLocalPort()))
                 ),
                 StatusResponseHandler.getInstance()
             ).get().getStatus();
@@ -327,7 +328,7 @@ public class FriendlyServersTest
             .go(
                 new Request(
                     HttpMethod.GET,
-                    new URL(StringUtils.format("https://127.0.0.1:%d/", sslConnector.getLocalPort()))
+                    URIs.toURL(StringUtils.format("https://127.0.0.1:%d/", sslConnector.getLocalPort()))
                 ),
                 StatusResponseHandler.getInstance()
             );
@@ -353,7 +354,7 @@ public class FriendlyServersTest
             .go(
                 new Request(
                     HttpMethod.GET,
-                    new URL(StringUtils.format("https://localhost:%d/", sslConnector.getLocalPort()))
+                    URIs.toURL(StringUtils.format("https://localhost:%d/", sslConnector.getLocalPort()))
                 ),
                 StatusResponseHandler.getInstance()
             );
@@ -390,7 +391,7 @@ public class FriendlyServersTest
       {
         final HttpResponseStatus status = client
             .go(
-                new Request(HttpMethod.GET, new URL("https://httpbin.org/get")),
+                new Request(HttpMethod.GET, URIs.toURL("https://httpbin.org/get")),
                 StatusResponseHandler.getInstance()
             ).get().getStatus();
 
@@ -400,7 +401,7 @@ public class FriendlyServersTest
       {
         final HttpResponseStatus status = client
             .go(
-                new Request(HttpMethod.POST, new URL("https://httpbin.org/post"))
+                new Request(HttpMethod.POST, URIs.toURL("https://httpbin.org/post"))
                     .setContent(new byte[]{'a', 'b', 'c', 1, 2, 3}),
                 StatusResponseHandler.getInstance()
             ).get().getStatus();
@@ -487,7 +488,7 @@ public class FriendlyServersTest
     final Lifecycle lifecycle = new Lifecycle();
     try {
       final HttpClient client = HttpClientInit.createClient(HttpClientConfig.builder().build(), lifecycle);
-      final URL url = new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
+      final URL url = URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
       final byte[] payload = "hello-body".getBytes(StandardCharsets.UTF_8);
 
       final Request request = new Request(HttpMethod.POST, url).setContent(payload);
@@ -563,7 +564,7 @@ public class FriendlyServersTest
     final Lifecycle lifecycle = new Lifecycle();
     try {
       final HttpClient client = HttpClientInit.createClient(HttpClientConfig.builder().build(), lifecycle);
-      final URL url = new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
+      final URL url = URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
 
       // Caller sets Host and Accept-Encoding using conventional (title-case) HTTP header names.
       // Netty 4's HttpHeaderNames constants are lowercase; a naive case-sensitive presence check
@@ -642,7 +643,7 @@ public class FriendlyServersTest
     final Lifecycle lifecycle = new Lifecycle();
     try {
       final HttpClient client = HttpClientInit.createClient(HttpClientConfig.builder().build(), lifecycle);
-      final URL url = new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
+      final URL url = URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
 
       // A header value with a CR is rejected by Netty 4 during headers().add(); Netty 3 accepted it.
       final Request badRequest = new Request(HttpMethod.GET, url).setHeader("X-Bad", "value\rwith-cr");
@@ -708,7 +709,7 @@ public class FriendlyServersTest
     final Lifecycle lifecycle = new Lifecycle();
     try {
       final HttpClient client = HttpClientInit.createClient(HttpClientConfig.builder().build(), lifecycle);
-      final URL url = new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
+      final URL url = URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()));
 
       final ListenableFuture<String> future = client.go(
           new Request(HttpMethod.GET, url),
@@ -781,7 +782,7 @@ public class FriendlyServersTest
       );
       final Request request = new Request(
           HttpMethod.GET,
-          new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
+          URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
       );
 
       final CapturingTrafficCop<StringFullResponseHolder, StringFullResponseHolder> first =
@@ -825,7 +826,7 @@ public class FriendlyServersTest
       );
       final Request request = new Request(
           HttpMethod.GET,
-          new URL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
+          URIs.toURL(StringUtils.format("http://localhost:%d/", serverSocket.getLocalPort()))
       );
 
       // The first request suspends too: only then does its late resume pass its own watermark and reach the channel.

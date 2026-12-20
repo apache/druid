@@ -25,8 +25,6 @@ import jdk.incubator.vector.VectorMask;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleBivariateDoubleLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (double[], long[]) -> double[]} addition. The op is hardcoded to
  * {@link DoubleVector#add} so the JIT statically resolves it to the platform's double-add intrinsic.
@@ -66,7 +64,6 @@ public final class SimdDoubleLongAddProcessor extends SimdDoubleLongProcessor
       for (; i < currentSize; i++) {
         outValues[i] = scalarFallback.process(leftInput[i], rightInput[i]);
       }
-      Arrays.fill(outNulls, 0, currentSize, false);
     } else {
       for (; i < upperBound; i += laneCount) {
         final VectorMask<Double> nm;

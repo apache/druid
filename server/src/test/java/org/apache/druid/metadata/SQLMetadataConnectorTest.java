@@ -329,6 +329,7 @@ public class SQLMetadataConnectorTest
         "druidTest",
         null, null, null, null, null, null, null, null, null, null, null,
         true,
+        null,
         null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
@@ -367,6 +368,7 @@ public class SQLMetadataConnectorTest
         "druidTest",
         null, null, null, null, null, null, null, null, null, null, null,
         false,
+        null,
         null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
@@ -405,6 +407,7 @@ public class SQLMetadataConnectorTest
         "druidTest",
         null, null, null, null, null, null, null, null, null, null, null,
         true,
+        null,
         null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
@@ -432,6 +435,7 @@ public class SQLMetadataConnectorTest
         "druidTest",
         null, null, null, null, null, null, null, null, null, null, null,
         false,
+        null,
         null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
@@ -449,6 +453,79 @@ public class SQLMetadataConnectorTest
     assertIndicesPresentOnTable(segmentsTable, expectedIndices);
     dropTable(segmentsTable);
     connector.tearDown();
+  }
+
+  @Test
+  public void test_migrateSegmentsUsedIndex_default_existingTable_isNotMigrated()
+  {
+    tablesConfig = MetadataStorageTablesConfig.fromBase("druidTest");
+    Assertions.assertFalse(tablesConfig.isMigrateSegmentsUsedIndex());
+
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
+    final String segmentsTable = tablesConfig.getSegmentsTable();
+
+    createSegmentsTableWithLegacyUsedIndex(segmentsTable);
+
+    // Run the full startup path for an existing segments table
+    connector.createSegmentTable();
+
+    assertIndicesPresentOnTable(
+        segmentsTable,
+        Set.of(
+            "IDX_DRUIDTEST_SEGMENTS_USED",
+            "IDX_DRUIDTEST_SEGMENTS_DATASOURCE_USED_END_START",
+            "IDX_DRUIDTEST_SEGMENTS_DATASOURCE_UPGRADED_FROM_SEGMENT_ID"
+        )
+    );
+
+    dropTable(segmentsTable);
+    connector.tearDown();
+  }
+
+  @Test
+  public void test_migrateSegmentsUsedIndex_true_existingTable_isMigrated()
+  {
+    tablesConfig = new MetadataStorageTablesConfig(
+        "druidTest",
+        null, null, null, null, null, null, null, null, null, null, null,
+        false,
+        null,
+        true
+    );
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
+    final String segmentsTable = tablesConfig.getSegmentsTable();
+
+    createSegmentsTableWithLegacyUsedIndex(segmentsTable);
+
+    // Run the full startup path for an existing segments table
+    connector.createSegmentTable();
+
+    assertIndicesPresentOnTable(
+        segmentsTable,
+        Set.of(
+            "IDX_DRUIDTEST_SEGMENTS_USED_USLU_DATASOURCE",
+            "IDX_DRUIDTEST_SEGMENTS_DATASOURCE_USED_END_START",
+            "IDX_DRUIDTEST_SEGMENTS_DATASOURCE_UPGRADED_FROM_SEGMENT_ID"
+        )
+    );
+
+    dropTable(segmentsTable);
+    connector.tearDown();
+  }
+
+  /**
+   * Creates a segments table which has the legacy {@code IDX_<table>_USED} index
+   * instead of the covering index, as is the case for tables created by older
+   * Druid versions.
+   */
+  private void createSegmentsTableWithLegacyUsedIndex(String segmentsTable)
+  {
+    connector.createSegmentTable(segmentsTable);
+    connector.getDBI().withHandle(handle -> {
+      handle.execute(StringUtils.format("DROP INDEX IDX_%S_USED_USLU_DATASOURCE", segmentsTable));
+      handle.execute(StringUtils.format("CREATE INDEX IDX_%1$S_USED ON %1$s(used)", segmentsTable));
+      return null;
+    });
   }
 
   private void assertIndicesPresentOnTable(String tableName, Set<String> expectedIndices)

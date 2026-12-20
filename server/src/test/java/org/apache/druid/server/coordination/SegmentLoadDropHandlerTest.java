@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
@@ -50,6 +52,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -447,6 +450,40 @@ public class SegmentLoadDropHandlerTest
   }
 
   /**
+   * The coordinator sends a drop again while the delayed drop from the first request is still pending. The second
+   * request must report success, and the segment files must be dropped once.
+   */
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testProcessBatchDuplicateDropRequestWhileDropIsPendingShouldSucceed() throws Exception
+  {
+    final SegmentManager segmentManager = Mockito.mock(SegmentManager.class);
+    Mockito.doNothing().when(segmentManager).dropSegment(ArgumentMatchers.any());
+
+    final SegmentLoadDropHandler handler = initSegmentLoadDropHandler(segmentManager);
+
+    final DataSegment segment = makeSegment("batchtest1", "1", Intervals.of("P1d/2011-04-01"));
+    final List<DataSegmentChangeRequest> batch = ImmutableList.of(new SegmentChangeRequestDrop(segment));
+
+    // Request 1: the drop is scheduled, but the scheduled runnable does not run yet.
+    List<DataSegmentChangeResponse> result = handler.processBatch(batch, SegmentLoadingMode.NORMAL).get();
+    Assertions.assertEquals(SegmentChangeStatus.success(), result.get(0).getStatus());
+    Assertions.assertEquals(1, scheduledRunnable.size());
+    Assertions.assertEquals(ImmutableList.of(segment), ImmutableList.copyOf(handler.getSegmentsToDelete()));
+
+    // Request 2: the same drop arrives while the first drop is pending.
+    result = handler.processBatch(batch, SegmentLoadingMode.NORMAL).get();
+    Assertions.assertEquals(SegmentChangeStatus.success(), result.get(0).getStatus());
+    Assertions.assertEquals(1, scheduledRunnable.size(), "The duplicate drop must not schedule another drop");
+
+    for (Runnable runnable : scheduledRunnable) {
+      runnable.run();
+    }
+    Mockito.verify(segmentManager, Mockito.times(1)).dropSegment(segment);
+    Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty());
+  }
+
+  /**
    * A load finishes, and its callback resolves the waiting futures, after {@code processBatch()} has seen it as
    * pending but before the future for the batch has been registered. The future must still be resolved right away,
    * rather than waiting for another request to finish or for the HTTP request to time out.
@@ -504,6 +541,50 @@ public class SegmentLoadDropHandlerTest
       Assertions.assertEquals(expectedStatusMap.get(requestAndStatus.getRequest()), requestAndStatus.getStatus());
     }
     Assertions.assertEquals(ImmutableList.of(segment1), segmentAnnouncer.getObservedSegments());
+  }
+
+  @ParameterizedTest
+  @EnumSource(SegmentLoadingMode.class)
+  public void testDefaultStatusCacheRetainsPendingRequests(SegmentLoadingMode mode) throws Exception
+  {
+    final List<Runnable> submittedLoads = new ArrayList<>();
+    scheduledExecutorFactory = (corePoolSize, nameFormat) ->
+        new ScheduledThreadPoolExecutor(corePoolSize, Execs.makeThreadFactory(nameFormat))
+        {
+          @Override
+          public Future<?> submit(Runnable task)
+          {
+            final FutureTask<?> future = new FutureTask<>(task, null);
+            submittedLoads.add(future);
+            return future;
+          }
+        };
+    final SegmentManager segmentManager = new SegmentManager(new TestSegmentCacheManager());
+    final SegmentLoadDropHandler handler = initSegmentLoadDropHandler(segmentManager);
+    final List<DataSegmentChangeRequest> batch = new ArrayList<>();
+    for (int i = 0; i < 100; i++) {
+      batch.add(new SegmentChangeRequestLoad(makeSegment("batch" + i, "1", Intervals.of("P1d/2011-04-01"))));
+    }
+
+    final ListenableFuture<List<DataSegmentChangeResponse>> first = handler.processBatch(batch, mode);
+    final ListenableFuture<List<DataSegmentChangeResponse>> second = handler.processBatch(batch, mode);
+    // Both loading executors hold submitted tasks so repeated polls see only pending requests.
+    Assertions.assertEquals(100, submittedLoads.size());
+    Assertions.assertFalse(first.isDone());
+    Assertions.assertFalse(second.isDone());
+    for (final Runnable runnable : submittedLoads) {
+      runnable.run();
+    }
+    // Each long poll resolves on the first completion, returning the remaining requests as pending.
+    for (final List<DataSegmentChangeResponse> responses : ImmutableList.of(
+        first.get(1, TimeUnit.SECONDS),
+        second.get(1, TimeUnit.SECONDS)
+    )) {
+      Assertions.assertEquals(100, responses.size());
+      Assertions.assertEquals(1, responses.stream().filter(r -> r.getStatus().getState() == State.SUCCESS).count());
+      Assertions.assertEquals(99, responses.stream().filter(r -> r.getStatus().getState() == State.PENDING).count());
+    }
+    Assertions.assertEquals(100, segmentAnnouncer.getObservedSegments().size());
   }
 
   private SegmentLoadDropHandler initSegmentLoadDropHandler(SegmentManager segmentManager)

@@ -137,7 +137,7 @@ public class RetryUtils
             awaitNextRetry(e, messageOnRetry, nTry, maxRetries, nTry <= quietTries);
           }
         } else {
-          Throwables.propagateIfInstanceOf(e, Exception.class);
+          Throwables.throwIfInstanceOf(e, Exception.class);
           throw new RuntimeException(e);
         }
       }

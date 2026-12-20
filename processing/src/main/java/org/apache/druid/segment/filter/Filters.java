@@ -26,7 +26,6 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.DefaultBitmapResultFactory;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.context.QueryContextParameters;
-import org.apache.druid.query.filter.BooleanFilter;
 import org.apache.druid.query.filter.ColumnIndexSelector;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.DruidPredicateFactory;
@@ -46,6 +45,7 @@ import org.apache.druid.segment.index.AllUnknownBitmapColumnIndex;
 import org.apache.druid.segment.index.BitmapColumnIndex;
 import org.apache.druid.segment.index.semantic.DictionaryEncodedStringValueIndex;
 import org.apache.druid.segment.index.semantic.DruidPredicateIndexes;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.apache.druid.segment.join.filter.AllNullColumnSelectorFactory;
 
 import javax.annotation.Nullable;
@@ -56,6 +56,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -132,6 +134,30 @@ public class Filters
     // missing column -> match all rows if the predicate matches null; match no rows otherwise
     final DruidPredicateMatch match = predicateFactory.makeStringPredicate().apply(null);
     return makeMissingColumnNullIndex(match, selector);
+  }
+
+  /**
+   * Returns the column's {@link RegexMatchIndexes#forPattern} index for {@code pattern} and {@code predicate}, or null
+   * if the column is missing, has no {@link RegexMatchIndexes}, or cannot index this pattern. Unlike
+   * {@link #makePredicateIndex}, a missing column returns null.
+   */
+  @Nullable
+  public static BitmapColumnIndex makeRegexMatchIndex(
+      final String column,
+      final ColumnIndexSelector selector,
+      final Pattern pattern,
+      @Nullable final Predicate<String> predicate
+  )
+  {
+    final ColumnIndexSupplier indexSupplier = selector.getIndexSupplier(column);
+    if (indexSupplier == null) {
+      return null;
+    }
+    final RegexMatchIndexes regexMatchIndexes = indexSupplier.as(RegexMatchIndexes.class);
+    if (regexMatchIndexes == null) {
+      return null;
+    }
+    return regexMatchIndexes.forPattern(pattern, predicate);
   }
 
   public static BitmapColumnIndex makeMissingColumnNullIndex(
@@ -391,21 +417,6 @@ public class Filters
     }
 
     return retVal;
-  }
-
-  public static int countNumberOfFilters(@Nullable Filter filter)
-  {
-    if (filter == null) {
-      return 0;
-    }
-    if (filter instanceof BooleanFilter) {
-      return ((BooleanFilter) filter).getFilters()
-                                     .stream()
-                                     .map(f -> countNumberOfFilters(f))
-                                     .mapToInt(Integer::intValue)
-                                     .sum();
-    }
-    return 1;
   }
 
   public static Filter conjunction(Filter... filters)

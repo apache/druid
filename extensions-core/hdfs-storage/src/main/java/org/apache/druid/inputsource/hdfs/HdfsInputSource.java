@@ -45,6 +45,7 @@ import org.apache.druid.guice.Hdfs;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.storage.hdfs.HdfsFileSystemHandle;
 import org.apache.druid.storage.hdfs.HdfsStorageDruidModule;
 import org.apache.druid.utils.Streams;
 import org.apache.hadoop.conf.Configuration;
@@ -160,17 +161,19 @@ public class HdfsInputSource
       final String[] splitPaths = org.apache.hadoop.util.StringUtils.split(inputPath);
       for (final String singlePath : splitPaths) {
         final Path p = new Path(singlePath);
-        final FileSystem fs = p.getFileSystem(configuration);
-        final FileStatus[] statuses = fs.globStatus(p);
-        if (statuses != null) {
-          for (final FileStatus status : statuses) {
-            if (isHiddenPath(status.getPath())) {
-              continue;
-            }
-            if (status.isDirectory()) {
-              addFilesFromDirectory(fs, status.getPath(), paths);
-            } else if (status.getLen() > 0) {
-              paths.add(status.getPath());
+        try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(p, configuration)) {
+          final FileSystem fs = handle.get();
+          final FileStatus[] statuses = fs.globStatus(p);
+          if (statuses != null) {
+            for (final FileStatus status : statuses) {
+              if (isHiddenPath(status.getPath())) {
+                continue;
+              }
+              if (status.isDirectory()) {
+                addFilesFromDirectory(fs, status.getPath(), paths);
+              } else if (status.getLen() > 0) {
+                paths.add(status.getPath());
+              }
             }
           }
         }
@@ -255,8 +258,8 @@ public class HdfsInputSource
     final Iterator<List<Path>> splitIterator = getSplitHintSpecOrDefault(splitHintSpec).split(
         cachedPaths.iterator(),
         path -> {
-          try {
-            final long size = path.getFileSystem(configuration).getFileStatus(path).getLen();
+          try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, configuration)) {
+            final long size = handle.get().getFileStatus(path).getLen();
             return new InputFileAttribute(size);
           }
           catch (IOException e) {

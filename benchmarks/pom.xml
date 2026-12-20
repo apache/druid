@@ -245,6 +245,12 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <groupId>org.apache.druid.extensions.contrib</groupId>
+      <artifactId>druid-exact-count-bitmap</artifactId>
+      <version>${project.parent.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <!-- Needed by the MSQ test framework that MSQ benchmarks run on -->
       <groupId>org.apache.druid.extensions.contrib</groupId>
       <artifactId>druid-compressed-bigdecimal</artifactId>

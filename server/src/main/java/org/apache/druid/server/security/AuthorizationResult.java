@@ -38,6 +38,8 @@ import java.util.Optional;
  * <ul>
  *   <li>a boolean allow or deny access results for checking permissions on a list of resource actions.
  *   <li>a failure message if deny access. It's null when access is allowed.
+ *   <li>the first resource-action that was denied, if known. It's never part of the failure message, so callers decide
+ *   whether naming it is safe.
  *   <li>a map of table name with optional {@link Policy} restriction. An empty value means there's no restriction
  *   enforced on the table.
  * </ul>
@@ -77,15 +79,29 @@ public class AuthorizationResult
 
   private final Map<String, Optional<Policy>> policyRestrictions;
 
+  @Nullable
+  private final ResourceAction deniedResourceAction;
+
   AuthorizationResult(
       Permission permission,
       @Nullable String failureMessage,
       Map<String, Optional<Policy>> policyRestrictions
   )
   {
+    this(permission, failureMessage, policyRestrictions, null);
+  }
+
+  private AuthorizationResult(
+      Permission permission,
+      @Nullable String failureMessage,
+      Map<String, Optional<Policy>> policyRestrictions,
+      @Nullable ResourceAction deniedResourceAction
+  )
+  {
     this.permission = permission;
     this.failureMessage = failureMessage;
     this.policyRestrictions = policyRestrictions;
+    this.deniedResourceAction = deniedResourceAction;
 
     // sanity check
     switch (permission) {
@@ -109,6 +125,21 @@ public class AuthorizationResult
   public static AuthorizationResult deny(@Nonnull String failureMessage)
   {
     return new AuthorizationResult(Permission.DENY, failureMessage, Collections.emptyMap());
+  }
+
+  /**
+   * Denies access and records which resource-action was denied. The resource-action is not added to the failure
+   * message: some callers check resources the requester did not name (e.g. a task's datasource looked up by task id),
+   * and naming those would disclose them.
+   */
+  public static AuthorizationResult deny(@Nonnull String failureMessage, @Nonnull ResourceAction deniedResourceAction)
+  {
+    return new AuthorizationResult(
+        Permission.DENY,
+        failureMessage,
+        Collections.emptyMap(),
+        Preconditions.checkNotNull(deniedResourceAction, "deniedResourceAction")
+    );
   }
 
   public static AuthorizationResult allowWithRestriction(Map<String, Optional<Policy>> policyRestrictions)
@@ -159,6 +190,15 @@ public class AuthorizationResult
   }
 
   /**
+   * Returns the first resource-action that was denied, if this result denies access and the authorization check
+   * recorded it. Only expose it to the requester when every checked resource came from the request itself.
+   */
+  public Optional<ResourceAction> getDeniedResourceAction()
+  {
+    return Optional.ofNullable(deniedResourceAction);
+  }
+
+  /**
    * Returns a map of table and {@link Policy} restriction on the table. Empty value means the table doesn't have any
    * restriction.
    */
@@ -179,13 +219,14 @@ public class AuthorizationResult
     AuthorizationResult that = (AuthorizationResult) o;
     return Objects.equals(permission, that.permission) &&
            Objects.equals(failureMessage, that.failureMessage) &&
-           Objects.equals(policyRestrictions, that.policyRestrictions);
+           Objects.equals(policyRestrictions, that.policyRestrictions) &&
+           Objects.equals(deniedResourceAction, that.deniedResourceAction);
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(permission, failureMessage, policyRestrictions);
+    return Objects.hash(permission, failureMessage, policyRestrictions, deniedResourceAction);
   }
 
   @Override
@@ -197,6 +238,7 @@ public class AuthorizationResult
            + failureMessage
            + ", policyRestrictions="
            + policyRestrictions
+           + (deniedResourceAction == null ? "" : ", deniedResourceAction=" + deniedResourceAction)
            + "]";
   }
 

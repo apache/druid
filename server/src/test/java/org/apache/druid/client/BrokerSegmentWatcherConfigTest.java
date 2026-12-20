@@ -22,6 +22,7 @@ package org.apache.druid.client;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableSet;
 import org.apache.druid.segment.TestHelper;
+import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -77,5 +78,19 @@ public class BrokerSegmentWatcherConfigTest
     Assertions.assertEquals(ImmutableSet.of("t3", "t4"), config.getIgnoredTiers());
     Assertions.assertEquals(ImmutableSet.of("ds1", "ds2"), config.getWatchedDataSources());
     Assertions.assertTrue(config.isWatchRealtimeTasks());
+  }
+
+  @Test
+  public void testFailRequestsOfRemovedServerAfter() throws Exception
+  {
+    Assertions.assertEquals(
+        Period.seconds(30),
+        MAPPER.readValue("{}", BrokerSegmentWatcherConfig.class).getFailRequestsOfRemovedServerAfter()
+    );
+    Assertions.assertEquals(
+        Period.minutes(2),
+        MAPPER.readValue("{\"failRequestsOfRemovedServerAfter\":\"PT2M\"}", BrokerSegmentWatcherConfig.class)
+              .getFailRequestsOfRemovedServerAfter()
+    );
   }
 }

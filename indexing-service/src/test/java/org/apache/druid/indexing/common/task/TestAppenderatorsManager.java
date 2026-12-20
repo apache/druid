@@ -47,6 +47,7 @@ import org.apache.druid.segment.realtime.appenderator.AppenderatorsManager;
 import org.apache.druid.segment.realtime.appenderator.TaskDirectory;
 import org.apache.druid.segment.realtime.appenderator.TaskIntervalUnlocker;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Interval;
 
 public class TestAppenderatorsManager implements AppenderatorsManager
@@ -111,6 +112,7 @@ public class TestAppenderatorsManager implements AppenderatorsManager
       String taskId,
       DataSchema schema,
       AppenderatorConfig config,
+      final RuntimeInfo runtimeInfo,
       TaskDirectory taskDirectory,
       SegmentGenerationMetrics metrics,
       DataSegmentPusher dataSegmentPusher,
@@ -126,6 +128,7 @@ public class TestAppenderatorsManager implements AppenderatorsManager
         taskId,
         schema,
         config,
+        runtimeInfo,
         metrics,
         dataSegmentPusher,
         objectMapper,
