@@ -58,7 +58,7 @@ jobs:
     needs: [ci]
     permissions:
       actions: read
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     if: ${{ !cancelled() }}
     steps:
       # Third-party actions must be pinned to a SHA on the ASF allowlist

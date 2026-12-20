@@ -1,5 +1,8 @@
 com.fasterxml.jackson.databind.ObjectMapper#reader(com.fasterxml.jackson.core.type.TypeReference) @ Use ObjectMapper#readerFor instead
 com.fasterxml.jackson.databind.ObjectMapper#reader(com.fasterxml.jackson.databind.JavaType) @ Use ObjectMapper#readerFor instead
+com.fasterxml.jackson.databind.ObjectMapper#configure(com.fasterxml.jackson.databind.MapperFeature,boolean) @ Use JsonMapper.builder() or JsonMapper.rebuild() instead
+com.fasterxml.jackson.databind.ObjectMapper#enable(com.fasterxml.jackson.databind.MapperFeature[]) @ Use JsonMapper.builder() or JsonMapper.rebuild() instead
+com.fasterxml.jackson.databind.ObjectMapper#disable(com.fasterxml.jackson.databind.MapperFeature[]) @ Use JsonMapper.builder() or JsonMapper.rebuild() instead
 com.fasterxml.jackson.databind.ObjectMapper#reader(java.lang.Class) @ Use ObjectMapper#readerFor instead
 com.fasterxml.jackson.databind.ObjectMapper#writeValue(com.fasterxml.jackson.core.JsonGenerator, java.lang.Object) @ Use JacksonUtils#writeObjectUsingSerializerProvider to allow SerializerProvider reuse
 com.fasterxml.jackson.databind.ObjectMapper#writerWithType(com.fasterxml.jackson.core.type.TypeReference) @ Use ObjectMapper#writeFor instead
@@ -39,6 +42,7 @@ java.lang.Byte#<init>(byte) @ Use primitive byte, or Byte.valueOf(byte) instead.
 java.lang.Byte#<init>(java.lang.String) @ Use parseByte(String) to convert a string to a byte primitive, or use valueOf(String) to convert a string to a Byte object.
 java.lang.Character#<init>(char) @ Use Character.valueOf(char) instead.
 java.lang.Class#getCanonicalName() @ Class.getCanonicalName can return null for anonymous types, use Class.getName instead.
+java.lang.Class#newInstance() @ Use getDeclaredConstructor().newInstance() and handle constructor failures wrapped in InvocationTargetException.
 java.lang.Double#<init>(double) @ Use primitive double, or Double.valueOf(double) instead.
 java.lang.Double#<init>(java.lang.String) @ Use parseDouble(String) to convert a string to a double primitive, or use valueOf(String) to convert a string to a Double object.
 java.lang.Float#<init>(double) @ Use primitive float, or Float.valueOf(float) instead.
@@ -108,6 +112,7 @@ org.apache.commons.io.FileUtils#deleteDirectory(java.io.File) @ Use org.apache.d
 org.apache.commons.io.FileUtils#forceMkdir(java.io.File) @ Use org.apache.druid.java.util.common.FileUtils.mkdirp instead
 org.apache.curator.shaded.** @ Use regular classes, not shaded versions
 org.apache.datasketches.memory.Memory#wrap(byte[], int, int, java.nio.ByteOrder) @ The implementation isn't correct in datasketches-memory-2.2.0. Please refer to https://github.com/apache/datasketches-memory/issues/178. Use wrap(byte[]) and modify the offset by the callers instead
+org.apache.druid.indexing.seekablestream.supervisor.autoscaler.AutoScalerConfig#getMinTriggerScaleActionFrequencyMillis() @ Use getMinScaleUpDelay() and getMinScaleDownDelay() instead; the legacy getter is retained for compatibility.
 org.apache.druid.testing.simulate.EmbeddedMiddleManager#<init>() @ Middle Managers should be used for local embedded tests only and not pushed as they are slower and launch tasks as child processes. Use EmbeddedIndexer instead.
 org.apache.hadoop.fs.FileSystem#isDirectory(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isDirectory() instead.
 org.apache.hadoop.fs.FileSystem#isFile(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isPath instead.

@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.ProvisionException;
@@ -29,7 +30,7 @@ import org.apache.druid.discovery.DataNodeService;
 import org.apache.druid.error.ExceptionMatcher;
 import org.apache.druid.guice.annotations.EphemeralStorageLoading;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.loading.StorageLoadingThreadPool;
@@ -199,8 +200,9 @@ public class StorageNodeModuleTest
 
   private Injector makeInjector(boolean withServerTypeConfig)
   {
-    return Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), (ImmutableList.of(Modules.override(
+    return ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), (ImmutableList.of(Modules.override(
             (binder) -> {
               binder.bind(DruidNode.class).annotatedWith(Self.class).toInstance(self);
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("test");

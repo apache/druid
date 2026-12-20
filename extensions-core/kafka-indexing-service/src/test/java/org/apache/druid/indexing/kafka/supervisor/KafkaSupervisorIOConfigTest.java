@@ -482,7 +482,6 @@ public class KafkaSupervisorIOConfigTest
     autoScalerConfig.put("taskCountMin", 1);
     autoScalerConfig.put("scaleInStep", 1);
     autoScalerConfig.put("scaleOutStep", 2);
-    autoScalerConfig.put("minTriggerScaleActionFrequencyMillis", 1200000);
     autoScalerConfig.put("minScaleUpDelay", "PT20M");
     autoScalerConfig.put("minScaleDownDelay", "PT20M");
 
@@ -523,8 +522,12 @@ public class KafkaSupervisorIOConfigTest
     Assertions.assertEquals(1, kafkaSupervisorIOConfig1.getAutoScalerConfig().getTaskCountMin());
     Assertions.assertEquals(10, kafkaSupervisorIOConfig1.getAutoScalerConfig().getTaskCountMax());
     Assertions.assertEquals(
-        1200000,
-        kafkaSupervisorIOConfig1.getAutoScalerConfig().getMinTriggerScaleActionFrequencyMillis()
+        Duration.millis(1200000),
+        kafkaSupervisorIOConfig1.getAutoScalerConfig().getMinScaleUpDelay()
+    );
+    Assertions.assertEquals(
+        Duration.millis(1200000),
+        kafkaSupervisorIOConfig1.getAutoScalerConfig().getMinScaleDownDelay()
     );
 
     autoScalerConfig.put("taskCountStart", 5);

@@ -176,18 +176,18 @@ public class ConnectionUriUtilsTest
     @Test
     public void testMySqlFallbackMySqlNoDrivers()
     {
-      MockedStatic<ConnectionUriUtils> utils = Mockito.mockStatic(ConnectionUriUtils.class);
-      utils.when(() -> ConnectionUriUtils.tryParseJdbcUriParameters(MYSQL_URI, false)).thenCallRealMethod();
-      utils.when(() -> ConnectionUriUtils.tryParseMySqlConnectionUri(MYSQL_URI)).thenThrow(ClassNotFoundException.class);
-      utils.when(() -> ConnectionUriUtils.tryParseMariaDb2xConnectionUri(MYSQL_URI)).thenThrow(ClassNotFoundException.class);
+      try (MockedStatic<ConnectionUriUtils> utils = Mockito.mockStatic(ConnectionUriUtils.class)) {
+        utils.when(() -> ConnectionUriUtils.tryParseJdbcUriParameters(MYSQL_URI, false)).thenCallRealMethod();
+        utils.when(() -> ConnectionUriUtils.tryParseMySqlConnectionUri(MYSQL_URI)).thenThrow(ClassNotFoundException.class);
+        utils.when(() -> ConnectionUriUtils.tryParseMariaDb2xConnectionUri(MYSQL_URI)).thenThrow(ClassNotFoundException.class);
+        utils.when(() -> ConnectionUriUtils.tryParseMariaDb3xConnectionUri(MYSQL_URI)).thenThrow(ClassNotFoundException.class);
 
-      try {
-        ConnectionUriUtils.tryParseJdbcUriParameters(MYSQL_URI, false);
-      }
-      catch (RuntimeException e) {
+        RuntimeException e = Assertions.assertThrows(
+            RuntimeException.class,
+            () -> ConnectionUriUtils.tryParseJdbcUriParameters(MYSQL_URI, false)
+        );
         Assertions.assertTrue(e.getMessage().contains("Failed to find MySQL driver class"));
       }
-      utils.close();
     }
 
     @Test

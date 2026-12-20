@@ -184,6 +184,12 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
   }
 
   @Override
+  public long retrieveUnusedSegmentCount(String dataSource)
+  {
+    return inReadOnlyTransaction(sql -> sql.retrieveUnusedSegmentCount(dataSource));
+  }
+
+  @Override
   public Set<DataSegment> retrieveUsedSegmentsForIntervals(
       final String dataSource,
       final List<Interval> intervals,

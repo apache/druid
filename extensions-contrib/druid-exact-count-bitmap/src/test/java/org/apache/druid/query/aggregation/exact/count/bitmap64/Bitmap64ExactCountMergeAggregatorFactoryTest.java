@@ -19,16 +19,30 @@
 
 package org.apache.druid.query.aggregation.exact.count.bitmap64;
 
+import com.google.common.collect.ImmutableMap;
+import org.apache.druid.data.input.MapBasedInputRow;
+import org.apache.druid.data.input.Row;
+import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.TestObjectColumnSelector;
+import org.apache.druid.query.filter.NotDimFilter;
+import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.incremental.IncrementalIndex;
+import org.apache.druid.segment.incremental.IncrementalIndexSchema;
+import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
+import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-public class Bitmap64ExactCountMergeAggregatorFactoryTest
+import java.util.List;
+
+public class Bitmap64ExactCountMergeAggregatorFactoryTest extends InitializedNullHandlingTest
 {
   private static final String NAME = "exactCountMergeTestName";
   private static final String FIELD_NAME = "exactCountMergeTestFieldName";
@@ -157,5 +171,43 @@ public class Bitmap64ExactCountMergeAggregatorFactoryTest
         new Bitmap64ExactCountMergeAggregatorFactory("original", "original"),
         original.substituteCombiningFactory(original.withName("stored"))
     );
+  }
+
+  @Test
+  public void testFilteredIngestion() throws Exception
+  {
+    Bitmap64ExactCountModule.registerSerde();
+    // Serialized bitmap holding 4 distinct values.
+    final String validBitmap = "AAAAAAIAAAAAOjAAAAEAAAAAAAIAEAAAAAEAAgADAAAAAAE6MAAAAQAAAAUqAAAQAAAAAPI=";
+    final AggregatorFactory filteredByDim = new FilteredAggregatorFactory(
+        new Bitmap64ExactCountMergeAggregatorFactory("m_dim", "bitmap"),
+        new SelectorDimFilter("dim", "a", null),
+        "m_dim"
+    );
+    final AggregatorFactory filteredBySameCol = new FilteredAggregatorFactory(
+        new Bitmap64ExactCountMergeAggregatorFactory("m_same", "bitmap"),
+        new NotDimFilter(new SelectorDimFilter("bitmap", "not-a-bitmap", null)),
+        "m_same"
+    );
+
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withDimensionsSpec(DimensionsSpec.EMPTY)
+                    .withMetrics(filteredByDim, filteredBySameCol)
+                    .withRollup(true)
+                    .build()
+            )
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      index.add(new MapBasedInputRow(0L, List.of(), ImmutableMap.of("dim", "a", "bitmap", validBitmap)));
+      index.add(new MapBasedInputRow(0L, List.of(), ImmutableMap.of("dim", "b", "bitmap", "not-a-bitmap")));
+
+      final Row row = index.iterator().next();
+      Assertions.assertEquals(4L, filteredByDim.finalizeComputation(row.getRaw("m_dim")));
+      Assertions.assertEquals(4L, filteredBySameCol.finalizeComputation(row.getRaw("m_same")));
+    }
   }
 }

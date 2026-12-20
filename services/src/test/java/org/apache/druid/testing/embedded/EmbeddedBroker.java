@@ -51,6 +51,10 @@ public class EmbeddedBroker extends EmbeddedDruidServer<EmbeddedBroker>
       this.handler = handler;
       addProperty("druid.sql.planner.metadataRefreshPeriod", "PT0.1s");
       addProperty("druid.sql.planner.metadataSegmentPollPeriod", "100");
+      //  RuntimeInfoModule reports 2 processors, which would otherwise disable the parallel merge pool
+      // and reduce the per-query merge budget to 1
+      addProperty("druid.processing.merge.parallelism", "3");
+      addProperty("druid.processing.merge.defaultMaxQueryParallelism", "2");
     }
 
     @Override

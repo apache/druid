@@ -34,6 +34,7 @@ jobs:
           distribution: 'zulu'
           java-version: 25
           cache: 'maven'
+          cache-read-only: true
       - name: Build the Druid distribution for the Docker image
         # Build only what the Docker image needs: the binary distribution tarball.
         # Release-only work and static checks are skipped. Same flags as the builder stage in

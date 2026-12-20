@@ -133,7 +133,7 @@ class OrcStructConverter
       case DATE:
         return DateTimes.utc(((DateWritable) field).get().getTime());
       case BINARY:
-        byte[] bytes = ((BytesWritable) field).getBytes();
+        byte[] bytes = ((BytesWritable) field).copyBytes();
         if (binaryAsString) {
           return StringUtils.fromUtf8(bytes);
         } else {
@@ -190,7 +190,7 @@ class OrcStructConverter
     } else if (field instanceof DateWritable) {
       return DateTimes.utc(((DateWritable) field).get().getTime());
     } else if (field instanceof BytesWritable) {
-      byte[] bytes = ((BytesWritable) field).getBytes();
+      byte[] bytes = ((BytesWritable) field).copyBytes();
       if (binaryAsString) {
         return StringUtils.fromUtf8(bytes);
       } else {

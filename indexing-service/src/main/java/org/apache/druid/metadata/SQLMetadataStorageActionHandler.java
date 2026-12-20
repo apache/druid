@@ -314,7 +314,8 @@ public abstract class SQLMetadataStorageActionHandler
                 CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
                 query = createCompletedTaskStreamingQuery(
                     handle,
-                    completeTaskLookup.getTasksCreatedPriorTo(),
+                    completeTaskLookup.getCreatedTimeStart(),
+                    completeTaskLookup.getCreatedTimeEnd(),
                     completeTaskLookup.getMaxTaskStatuses(),
                     dataSource
                 );
@@ -372,11 +373,12 @@ public abstract class SQLMetadataStorageActionHandler
                 break;
               case COMPLETE:
                 CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
-                DateTime priorTo = completeTaskLookup.getTasksCreatedPriorTo();
+                DateTime start = completeTaskLookup.getCreatedTimeStart();
+                DateTime end = completeTaskLookup.getCreatedTimeEnd();
                 Integer limit = completeTaskLookup.getMaxTaskStatuses();
                 query = fetchPayload
-                        ? createCompletedTaskStreamingQuery(handle, priorTo, limit, dataSource)
-                        : createCompletedTaskSummaryStreamingQuery(handle, priorTo, limit, dataSource);
+                        ? createCompletedTaskStreamingQuery(handle, start, end, limit, dataSource)
+                        : createCompletedTaskSummaryStreamingQuery(handle, start, end, limit, dataSource);
                 taskMetadataInfos.addAll(query.map(resultSetMapper).list());
                 break;
               default:
@@ -419,12 +421,15 @@ public abstract class SQLMetadataStorageActionHandler
    * Recommended for GET /tasks API
    * Uses streaming SQL query to avoid fetching too many rows at once into memory
    * @param handle db handle
+   * @param start inclusive lower bound on the created time of the tasks
+   * @param end exclusive upper bound on the created time of the tasks. null if there is no upper bound
    * @param dataSource datasource to which the tasks belong. null if we don't want to filter
    * @return Query object for TaskStatusPlus for completed tasks of interest
    */
   private Query<Map<String, Object>> createCompletedTaskSummaryStreamingQuery(
       Handle handle,
-      DateTime timestamp,
+      DateTime start,
+      @Nullable DateTime end,
       @Nullable Integer maxNumStatuses,
       @Nullable String dataSource
   )
@@ -440,7 +445,7 @@ public abstract class SQLMetadataStorageActionHandler
         + "FROM "
         + "  %s "
         + "WHERE "
-        + getWhereClauseForInactiveStatusesSinceQuery(dataSource)
+        + getWhereClauseForInactiveStatusesSinceQuery(dataSource, end)
         + "ORDER BY created_date DESC",
         getEntryTable()
     );
@@ -449,9 +454,12 @@ public abstract class SQLMetadataStorageActionHandler
       sql = decorateSqlWithLimit(sql);
     }
     Query<Map<String, Object>> query = handle.createQuery(sql)
-                                             .bind("start", timestamp.toString())
+                                             .bind("start", start.toString())
                                              .setFetchSize(connector.getStreamingFetchSize());
 
+    if (end != null) {
+      query = query.bind("end", end.toString());
+    }
     if (maxNumStatuses != null) {
       query = query.bind("n", maxNumStatuses);
     }
@@ -467,12 +475,15 @@ public abstract class SQLMetadataStorageActionHandler
    * For example for ingestion tasks view before migration of the new columns
    * Uses streaming SQL query to avoid fetching too many rows at once into memory
    * @param handle db handle
+   * @param start inclusive lower bound on the created time of the tasks
+   * @param end exclusive upper bound on the created time of the tasks. null if there is no upper bound
    * @param dataSource datasource to which the tasks belong. null if we don't want to filter
    * @return Query object for completed TaskInfos of interest
    */
   private Query<Map<String, Object>> createCompletedTaskStreamingQuery(
       Handle handle,
-      DateTime timestamp,
+      DateTime start,
+      @Nullable DateTime end,
       @Nullable Integer maxNumStatuses,
       @Nullable String dataSource
   )
@@ -487,7 +498,7 @@ public abstract class SQLMetadataStorageActionHandler
         + "FROM "
         + "  %s "
         + "WHERE "
-        + getWhereClauseForInactiveStatusesSinceQuery(dataSource)
+        + getWhereClauseForInactiveStatusesSinceQuery(dataSource, end)
         + "ORDER BY created_date DESC",
         getEntryTable()
     );
@@ -496,9 +507,12 @@ public abstract class SQLMetadataStorageActionHandler
       sql = decorateSqlWithLimit(sql);
     }
     Query<Map<String, Object>> query = handle.createQuery(sql)
-                                             .bind("start", timestamp.toString())
+                                             .bind("start", start.toString())
                                              .setFetchSize(connector.getStreamingFetchSize());
 
+    if (end != null) {
+      query = query.bind("end", end.toString());
+    }
     if (maxNumStatuses != null) {
       query = query.bind("n", maxNumStatuses);
     }
@@ -510,9 +524,12 @@ public abstract class SQLMetadataStorageActionHandler
 
   protected abstract String decorateSqlWithLimit(String sql);
 
-  private String getWhereClauseForInactiveStatusesSinceQuery(@Nullable String datasource)
+  private String getWhereClauseForInactiveStatusesSinceQuery(@Nullable String datasource, @Nullable DateTime end)
   {
     String sql = StringUtils.format("active = FALSE AND created_date >= :start ");
+    if (end != null) {
+      sql += " AND created_date < :end ";
+    }
     if (datasource != null) {
       sql += " AND datasource = :ds ";
     }
