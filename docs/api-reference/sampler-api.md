@@ -34,7 +34,8 @@ Send a JSON [ingestion spec](../ingestion/ingestion-spec.md) inside the `spec` f
 For batch input, set the top-level `type` to `index`.
 You can set `samplerConfig.numRows` to limit the size of the sample.
 The default is 200 rows and the maximum is 5,000. The sampler can return fewer rows if the input ends
-or the sampling timeout expires.
+or the sampling timeout expires. To allow more time for sampling, increase
+`samplerConfig.timeoutMs` from its default of 10,000 milliseconds.
 
 On clusters with authorization enabled, the request requires `STATE WRITE` permission. If input
 source security is enabled, it also requires read access to the input source type.
