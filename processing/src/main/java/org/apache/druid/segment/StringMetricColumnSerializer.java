@@ -225,7 +225,7 @@ public class StringMetricColumnSerializer implements GenericColumnSerializer<Obj
           segmentWriteOutMedium,
           StringUtils.format("%s.forward_dim", filenameBase),
           cardinality,
-				  Objects.requireNonNull(compressionStrategy),
+          Objects.requireNonNull(compressionStrategy),
           segmentWriteOutMedium.getCloser()
       );
     } else {
