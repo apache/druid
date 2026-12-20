@@ -826,6 +826,7 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     int metricIndex = metricDesc.getIndex();
     switch (metricDesc.getCapabilities().getType()) {
       case STRING:
+        return new StringMetricColumnSelector(rowSelector, currEntry, metricIndex);
       case COMPLEX:
         return new ObjectMetricColumnSelector(rowSelector, currEntry, metricDesc);
       case LONG:
@@ -1419,9 +1420,7 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
       this.currEntry = currEntry;
       this.rowSelector = rowSelector;
       this.metricIndex = metricDesc.getIndex();
-      this.classOfObject = metricDesc.getCapabilities().is(ValueType.STRING)
-                           ? String.class
-                           : ComplexMetrics.getSerdeForType(metricDesc.getType()).getObjectStrategy().getClazz();
+      this.classOfObject = ComplexMetrics.getSerdeForType(metricDesc.getType()).getObjectStrategy().getClazz();
     }
 
     @Nullable
@@ -1435,6 +1434,43 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     public Class<?> classOfObject()
     {
       return classOfObject;
+    }
+
+    @Override
+    public void inspectRuntimeShape(RuntimeShapeInspector inspector)
+    {
+      inspector.visit("index", rowSelector);
+    }
+  }
+
+  private static final class StringMetricColumnSelector extends ObjectColumnSelector<String>
+  {
+    private final IncrementalIndexRowSelector rowSelector;
+    private final IncrementalIndexRowHolder currEntry;
+    private final int metricIndex;
+
+    public StringMetricColumnSelector(
+        IncrementalIndexRowSelector rowSelector,
+        IncrementalIndexRowHolder currEntry,
+        int metricIndex
+    )
+    {
+      this.currEntry = currEntry;
+      this.rowSelector = rowSelector;
+      this.metricIndex = metricIndex;
+    }
+
+    @Nullable
+    @Override
+    public String getObject()
+    {
+      return (String) rowSelector.getMetricObjectValue(currEntry.get().getRowIndex(), metricIndex);
+    }
+
+    @Override
+    public Class<String> classOfObject()
+    {
+      return String.class;
     }
 
     @Override
