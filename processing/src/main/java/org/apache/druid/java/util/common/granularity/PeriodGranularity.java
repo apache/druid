@@ -31,6 +31,7 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.joda.time.Chronology;
 import org.joda.time.DateTime;
+import org.joda.time.DateTimeConstants;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Interval;
 import org.joda.time.Period;
@@ -129,13 +130,20 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
   public long increment(long t)
   {
     if (!hasOrigin && !isCompound && period.getHours() == 1 && truncateImplicitHour(t) == t) {
-      final long nextHour = truncateImplicitHour(chronology.hours().add(t, 1));
+      final long next = chronology.hours().add(t, 1);
       final DateTimeZone zone = chronology.getZone();
+      // Keep ordinary hour addition unless a partial-hour offset change affects this bucket.
+      if ((zone.getOffset(chronology.hourOfDay().roundFloor(t)) - zone.getOffset(next))
+          % DateTimeConstants.MILLIS_PER_HOUR == 0) {
+        return next;
+      }
+      final long nextHour = truncateImplicitHour(next);
       long cursor = t;
       long nextTransition = zone.nextTransition(cursor);
       while (nextTransition > cursor && nextTransition < nextHour) {
-        // Offset changes start a partial local hour. Name changes alone do not split a bucket.
-        if (zone.getOffset(nextTransition - 1) != zone.getOffset(nextTransition)) {
+        // Only partial-hour offset changes split a bucket.
+        if ((zone.getOffset(nextTransition) - zone.getOffset(nextTransition - 1))
+            % DateTimeConstants.MILLIS_PER_HOUR != 0) {
           return nextTransition;
         }
         cursor = nextTransition;
@@ -617,14 +625,16 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
   }
 
   /**
-   * Round down using the input's UTC offset so repeated local hours remain distinct.
-   * An offset transition within that hour starts a partial bucket.
+   * Preserve ordinary hour rounding, but start a partial bucket when the offset changes by a fraction of an hour.
    */
   private long truncateImplicitHour(final long timestamp)
   {
     final DateTimeZone zone = chronology.getZone();
-    final long localHour = ISOChronology.getInstanceUTC().hourOfDay().roundFloor(zone.convertUTCToLocal(timestamp));
-    final long boundary = localHour - zone.getOffset(timestamp);
+    final long boundary = chronology.hourOfDay().roundFloor(timestamp);
+    // Cached offset lookups avoid transition searches for ordinary hours and whole-hour offset changes.
+    if ((zone.getOffset(timestamp) - zone.getOffset(boundary)) % DateTimeConstants.MILLIS_PER_HOUR == 0) {
+      return boundary;
+    }
     long cursor = timestamp;
     while (cursor > boundary) {
       // Joda returns the millisecond before a transition, or the input if there is no earlier transition.
@@ -632,8 +642,7 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
       if (previous >= cursor || previous < boundary) {
         break;
       }
-      // Timezone name changes alone must not split the hour.
-      if (zone.getOffset(previous) != zone.getOffset(previous + 1)) {
+      if ((zone.getOffset(previous + 1) - zone.getOffset(previous)) % DateTimeConstants.MILLIS_PER_HOUR != 0) {
         return previous + 1;
       }
       cursor = previous;

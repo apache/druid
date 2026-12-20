@@ -982,6 +982,13 @@ public class QueryGranularityTest extends InitializedNullHandlingTest
         {"America/New_York", "2026-11-01T05:00Z", "2026-11-01T06:00Z", "2026-11-01T07:00Z"},
         {"America/Los_Angeles", "2026-03-08T09:00Z", "2026-03-08T10:00Z", "2026-03-08T11:00Z"},
         {"America/Los_Angeles", "2026-11-01T08:00Z", "2026-11-01T09:00Z", "2026-11-01T10:00Z"},
+        // Whole-hour offset changes must retain hourly buckets even when the transition is not on a local hour.
+        {"Pacific/Chatham", "2026-04-04T13:15Z", "2026-04-04T14:15Z", "2026-04-04T15:15Z"},
+        {"Pacific/Chatham", "2026-09-26T13:15Z", "2026-09-26T14:15Z", "2026-09-26T15:15Z"},
+        {"America/Moncton", "2006-10-29T03:00Z", "2006-10-29T04:00Z", "2006-10-29T05:00Z"},
+        {"Asia/Gaza", "2010-03-26T22:00Z", "2010-03-26T23:00Z", "2010-03-27T00:00Z"},
+        {"Antarctica/Casey", "2020-10-03T16:00Z", "2020-10-03T17:00Z", "2020-10-03T18:00Z"},
+        {"Asia/Dhaka", "2009-12-31T16:00Z", "2009-12-31T17:00Z", "2009-12-31T18:00Z"},
         {"Asia/Kathmandu", "1985-12-31T17:30Z", "1985-12-31T18:30Z", "1985-12-31T19:15Z", "1985-12-31T20:15Z"},
         {"Africa/Nairobi", "1936-12-31T20:30Z", "1936-12-31T21:29:59.999Z", "1936-12-31T22:15Z"},
         {"Asia/Kuala_Lumpur", "2026-11-19T16:00Z", "2026-11-19T17:00Z", "2026-11-19T18:00Z"},
