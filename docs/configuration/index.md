@@ -883,11 +883,9 @@ These configuration options control Coordinator lookup management. For configura
 
 |Property|Description|Default|
 |--------|-----------|-------|
-|`druid.manager.lookups.hostDeleteTimeout`|How long to wait for a `DELETE` request to a particular service before considering the `DELETE` a failure.|`PT1S`|
-|`druid.manager.lookups.hostUpdateTimeout`|How long to wait for a `POST` request to a particular service before considering the `POST` a failure.|`PT10S`|
-|`druid.manager.lookups.deleteAllTimeout`|How long to wait for all `DELETE` requests to finish before considering the delete attempt a failure.|`PT10S`|
-|`druid.manager.lookups.updateAllTimeout`|How long to wait for all `POST` requests to finish before considering the attempt a failure.|`PT60S`|
-|`druid.manager.lookups.threadPoolSize`|How many services can be managed concurrently (concurrent `POST` and `DELETE` requests). Requests this limit will wait in a queue until a slot becomes available.|10|
+|`druid.manager.lookups.hostTimeout`|How long to wait for a `GET` or `POST` request to a particular service before considering the request a failure.|`PT2S`|
+|`druid.manager.lookups.allHostTimeout`|How long to wait for lookup management on all services to finish in one management cycle before considering the cycle a failure.|`PT15M`|
+|`druid.manager.lookups.threadPoolSize`|How many services can be managed concurrently (concurrent `GET` and `POST` requests). Requests this limit will wait in a queue until a slot becomes available.|10|
 |`druid.manager.lookups.period`|Number of milliseconds between checks for configuration changes.|120000 (2 minutes)|
 
 ##### Automatic compaction dynamic configuration
