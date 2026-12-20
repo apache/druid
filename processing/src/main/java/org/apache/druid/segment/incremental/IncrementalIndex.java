@@ -825,6 +825,7 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     }
     int metricIndex = metricDesc.getIndex();
     switch (metricDesc.getCapabilities().getType()) {
+      case STRING:
       case COMPLEX:
         return new ObjectMetricColumnSelector(rowSelector, currEntry, metricDesc);
       case LONG:
@@ -833,8 +834,6 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         return new FloatMetricColumnSelector(rowSelector, currEntry, metricIndex);
       case DOUBLE:
         return new DoubleMetricColumnSelector(rowSelector, currEntry, metricIndex);
-      case STRING:
-        throw new IllegalStateException("String is not a metric column type");
       default:
         throw new ISE("Unknown metric value type: %s", metricDesc.getCapabilities().getType());
     }
@@ -1071,6 +1070,11 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
 
       if (valueType.isNumeric()) {
         capabilities = ColumnCapabilitiesImpl.createSimpleNumericColumnCapabilities(valueType);
+        this.type = valueType.toString();
+      } else if (valueType.is(ValueType.STRING)) {
+        capabilities = ColumnCapabilitiesImpl.createDefault()
+                                             .setType(valueType)
+                                             .setHasNulls(ColumnCapabilities.Capable.TRUE);
         this.type = valueType.toString();
       } else if (valueType.is(ValueType.COMPLEX)) {
         ComplexMetricSerde serde = ComplexMetrics.getSerdeForType(valueType.getComplexTypeName());
@@ -1415,7 +1419,9 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
       this.currEntry = currEntry;
       this.rowSelector = rowSelector;
       this.metricIndex = metricDesc.getIndex();
-      this.classOfObject = ComplexMetrics.getSerdeForType(metricDesc.getType()).getObjectStrategy().getClazz();
+      this.classOfObject = metricDesc.getCapabilities().is(ValueType.STRING)
+                           ? String.class
+                           : ComplexMetrics.getSerdeForType(metricDesc.getType()).getObjectStrategy().getClazz();
     }
 
     @Nullable
