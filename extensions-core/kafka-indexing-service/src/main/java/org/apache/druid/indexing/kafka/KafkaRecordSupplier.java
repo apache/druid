@@ -22,7 +22,6 @@ package org.apache.druid.indexing.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
-import io.netty.util.SuppressForbidden;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.kafka.KafkaRecordEntity;
 import org.apache.druid.data.input.kafka.KafkaTopicPartition;
@@ -446,7 +445,6 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
     return deserializerObject;
   }
 
-  @SuppressForbidden(reason = "Properties#putAll: Kafka config values are not necessarily Strings")
   public static KafkaConsumer<byte[], byte[]> getKafkaConsumer(
       ObjectMapper sortingMapper,
       Map<String, Object> consumerProperties,
@@ -468,9 +466,7 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
     );
     props.putIfAbsent("isolation.level", "read_committed");
     props.putIfAbsent("group.id", StringUtils.format("kafka-supervisor-%s", IdUtils.getRandomId()));
-    // Kafka config values are not necessarily Strings, so Properties is intentionally used as a Map<String, Object> here.
-    //noinspection UseOfPropertiesAsHashtable
-    props.putAll(consumerConfigs);
+    consumerConfigs.forEach((configKey, configValue) -> props.setProperty(configKey, String.valueOf(configValue)));
 
     ClassLoader currCtxCl = Thread.currentThread().getContextClassLoader();
     try {
