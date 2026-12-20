@@ -19,22 +19,33 @@
 
 package org.apache.druid.client.cache;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
+import com.google.inject.Guice;
 import com.google.inject.Inject;
 import com.google.inject.Injector;
 import com.google.inject.name.Names;
+import org.apache.druid.guice.DruidSecondaryModule;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.guice.StartupInjectorBuilder;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
+import org.apache.druid.query.DruidProcessingConfigTest.MockRuntimeInfo;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -61,15 +72,16 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   @BeforeEach
   public void setUp()
   {
-    cache = CaffeineCache.create(cacheConfig);
+    cache = CaffeineCache.create(cacheConfig, cacheConfig.createExecutor(), new RuntimeInfo());
   }
 
   @Test
   public void testBasicInjection() throws Exception
   {
     final CaffeineCacheConfig config = new CaffeineCacheConfig();
-    Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test/redis");
               binder.bindConstant().annotatedWith(Names.named("servicePort")).to(0);
@@ -96,8 +108,9 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   {
     final String uuid = UUID.randomUUID().toString();
     System.setProperty(uuid + ".type", "caffeine");
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test/redis");
               binder.bindConstant().annotatedWith(Names.named("servicePort")).to(0);
@@ -111,6 +124,49 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     final CacheProvider cacheProvider = injector.getInstance(CacheProvider.class);
     Assertions.assertNotNull(cacheProvider);
     Assertions.assertEquals(CaffeineCacheProvider.class, cacheProvider.getClass());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "20000000, -1, 1000000",
+      "40000000, -1, 2000000",
+      "40000000000, -1, 1073741824",
+      "20000000, 123, 123",
+      "20000000, 0, 0"
+  })
+  public void testInjectedCacheSize(
+      final long maxHeapSizeBytes,
+      final long configuredSize,
+      final long expectedSize
+  )
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("druid.cache.type", "caffeine");
+    if (configuredSize >= 0) {
+      properties.setProperty("druid.cache.sizeInBytes", Long.toString(configuredSize));
+    }
+    final Injector startupInjector = new StartupInjectorBuilder().withProperties(properties).build();
+    final Injector injector = Guice.createInjector(
+        startupInjector.getInstance(DruidSecondaryModule.class),
+        binder -> {
+          binder.bind(RuntimeInfo.class).toInstance(new MockRuntimeInfo(7, 0, maxHeapSizeBytes));
+          JsonConfigProvider.bind(binder, "druid.cache", CacheProvider.class);
+        }
+    );
+
+    try (final CaffeineCache cache = (CaffeineCache) injector.getInstance(CacheProvider.class).get()) {
+      Assertions.assertEquals(expectedSize, cache.getCache().policy().eviction().orElseThrow().getMaximum());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.druid.guice.RuntimeInfoConfigTest#mappersWithoutRuntimeInfo")
+  public void testMissingRuntimeInfoIsRejected(final ObjectMapper mapper)
+  {
+    Assertions.assertThrows(
+        JsonMappingException.class,
+        () -> mapper.readValue("{\"type\":\"caffeine\"}", CacheProvider.class)
+    );
   }
 
   @Test
@@ -189,7 +245,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run);
+    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     Assertions.assertEquals(0, cache.getCache().stats().evictionWeight());
 
@@ -226,7 +282,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final Cache cache = CaffeineCache.create(config, Runnable::run);
+    final Cache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -271,7 +327,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey(namespace, s1);
     final Cache.NamedKey key2 = new Cache.NamedKey(namespace, s2);
-    final Cache cache = CaffeineCache.create(config, Runnable::run);
+    final Cache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -314,7 +370,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final Cache cache = CaffeineCache.create(config, Runnable::run);
+    final Cache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -351,7 +407,7 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     random.nextBytes(val2);
     final Cache.NamedKey key1 = new Cache.NamedKey("the", s1);
     final Cache.NamedKey key2 = new Cache.NamedKey("the", s2);
-    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run);
+    final CaffeineCache cache = CaffeineCache.create(config, Runnable::run, new RuntimeInfo());
 
     CacheStats stats = cache.getStats();
     Assertions.assertEquals(0L, stats.getNumEntries());
@@ -378,8 +434,9 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     properties.put(keyPrefix + ".expireAfter", "10");
     properties.put(keyPrefix + ".sizeInBytes", "100");
     properties.put(keyPrefix + ".cacheExecutorFactory", "single_thread");
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test");
@@ -409,8 +466,9 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     properties.put(keyPrefix + ".expireAfter", "10");
     properties.put(keyPrefix + ".sizeInBytes", "100");
     properties.put(keyPrefix + ".cacheExecutorFactory", "CoMmON_FjP");
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test");
@@ -437,8 +495,9 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
   {
     final String keyPrefix = "cache.config.prefix";
     final Properties properties = new Properties();
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test");
@@ -474,16 +533,19 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
 class CaffeineCacheProviderWithConfig extends CaffeineCacheProvider
 {
   private final CaffeineCacheConfig config;
+  private final RuntimeInfo runtimeInfo;
 
   @Inject
-  public CaffeineCacheProviderWithConfig(CaffeineCacheConfig config)
+  public CaffeineCacheProviderWithConfig(final CaffeineCacheConfig config, final RuntimeInfo runtimeInfo)
   {
+    super(runtimeInfo);
     this.config = config;
+    this.runtimeInfo = runtimeInfo;
   }
 
   @Override
   public Cache get()
   {
-    return CaffeineCache.create(config);
+    return CaffeineCache.create(config, config.createExecutor(), runtimeInfo);
   }
 }

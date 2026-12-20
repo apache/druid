@@ -207,7 +207,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         null,  // no async client
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
 
     Field transferManagerField = ServerSideEncryptingAmazonS3.class.getDeclaredField("transferManager");
@@ -244,7 +245,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         null,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
     s3.upload("bucket", "key", testFile, null);
 
@@ -279,7 +281,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         null,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
     s3.upload("bucket", "key", testFile, grant);
 
@@ -312,7 +315,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         null,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
     PutObjectResponse response = s3.putObject("bucket", "key", testFile);
 
@@ -335,7 +339,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         mockAsyncClient,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
 
     Field transferManagerField = ServerSideEncryptingAmazonS3.class.getDeclaredField("transferManager");
@@ -363,7 +368,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         mockAsyncClient,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
 
     Field transferManagerField = ServerSideEncryptingAmazonS3.class.getDeclaredField("transferManager");
@@ -615,7 +621,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         mockAsyncClient,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
 
     // Inject the mock transfer manager
@@ -681,7 +688,8 @@ public class ServerSideEncryptingAmazonS3Test
         mockS3Client,
         mockAsyncClient,
         mockServerSideEncryption,
-        mockTransferConfig
+        mockTransferConfig,
+        ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
     );
 
     // Inject mock transfer manager

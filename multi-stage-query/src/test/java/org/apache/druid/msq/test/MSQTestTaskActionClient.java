@@ -93,7 +93,7 @@ public class MSQTestTaskActionClient implements TaskActionClient
           segmentAllocateAction.getDataSource(),
           interval,
           VERSION,
-          segmentAllocateAction.getPartialShardSpec().complete(mapper, newPartitionId.addAndGet(1), 100)
+          segmentAllocateAction.getPartialShardSpec().complete(mapper, newPartitionId.addAndGet(1), 0)
       );
     } else if (taskAction instanceof LockListAction) {
       return (RetType) ImmutableList.of(new TimeChunkLock(

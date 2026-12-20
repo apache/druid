@@ -108,7 +108,7 @@ public class HttpEntity extends RetryingInputEntity
     // Set header for range request.
     // Since we need to set only the start offset, the header is "bytes=<range-start>-".
     // See https://tools.ietf.org/html/rfc7233#section-2.1
-    urlConnection.addRequestProperty(HttpHeaders.RANGE, StringUtils.format("bytes=%d-", offset));
+    urlConnection.setRequestProperty(HttpHeaders.RANGE, StringUtils.format("bytes=%d-", offset));
     final String contentRange = urlConnection.getHeaderField(HttpHeaders.CONTENT_RANGE);
     final boolean withContentRange = contentRange != null && contentRange.startsWith("bytes ");
     if (withContentRange && offset > 0) {

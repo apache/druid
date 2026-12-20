@@ -91,6 +91,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.ParseException;
@@ -102,6 +103,7 @@ import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.java.util.metrics.StubServiceEmitterModule;
 import org.apache.druid.java.util.metrics.TaskHolder;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
 import org.apache.druid.query.Druids;
@@ -109,6 +111,7 @@ import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
+import org.apache.druid.query.Result;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
@@ -123,6 +126,7 @@ import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.query.timeseries.TimeseriesQueryEngine;
 import org.apache.druid.query.timeseries.TimeseriesQueryQueryToolChest;
 import org.apache.druid.query.timeseries.TimeseriesQueryRunnerFactory;
+import org.apache.druid.query.timeseries.TimeseriesResultValue;
 import org.apache.druid.segment.incremental.InputRowFilterResult;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
 import org.apache.druid.segment.incremental.RowIngestionMetersTotals;
@@ -158,6 +162,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.ws.rs.core.Response;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -203,7 +208,8 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
       new KafkaStringHeaderFormat(null),
       INPUT_FORMAT,
       INPUT_FORMAT,
-      "kafka.testheader.", "kafka.key", "kafka.timestamp", "kafka.topic", "kafka.partition", "kafka.offset"
+      "kafka.testheader.", "kafka.key", "kafka.timestamp", "kafka.topic", "kafka.partition", "kafka.offset",
+      null
   );
 
   private static EmbeddedKafkaBroker kafkaServer;
@@ -235,6 +241,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   private Integer maxSavedParseExceptions = null;
   private boolean resetOffsetAutomatically = false;
   private boolean doHandoff = true;
+  private int maxRowsInMemory = 1000;
   private Integer maxRowsPerSegment = null;
   private Long maxTotalRows = null;
   private Period intermediateHandoffPeriod = null;
@@ -296,6 +303,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   @BeforeAll
   public static void setupClass()
   {
+    ExpressionProcessing.initializeForTests();
     kafkaServer = new EmbeddedKafkaBroker(ImmutableMap.of("KAFKA_NUM_PARTITIONS", "2"));
     kafkaServer.start();
 
@@ -2391,6 +2399,76 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
 
   @Test
   @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
+  public void testPauseWhileQueryHoldsPersistedIndexes() throws Exception
+  {
+    // With maxPendingPersists of 0, the heap budget has room for one persist whose indexes queries still hold.
+    maxRowsInMemory = 2;
+    // Each insertData() commits a transaction, whose marker takes an offset: the records land at 0, 2, 4, 6 and 8.
+    final KafkaIndexTask task = createTask(
+        null,
+        new KafkaIndexTaskIOConfig(
+            0,
+            "sequence0",
+            new SeekableStreamStartSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 0L), ImmutableSet.of()),
+            new SeekableStreamEndSequenceNumbers<>(topic, ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 9L)),
+            kafkaServer.consumerProperties(),
+            KafkaSupervisorIOConfig.DEFAULT_POLL_TIMEOUT_MILLIS,
+            true,
+            null,
+            null,
+            INPUT_FORMAT,
+            null,
+            Duration.standardHours(2).getStandardMinutes(),
+            null
+        )
+    );
+    final ListenableFuture<TaskStatus> future = runTask(task);
+
+    insertData(records.subList(0, 1));
+    while (countEvents(task) != 1) {
+      Thread.sleep(25);
+    }
+    final Sequence<Result<TimeseriesResultValue>> heldByFirstQuery = runRowCountQuery(task);
+
+    final SegmentGenerationMetrics metrics = task.getRunner().getSegmentGenerationMetrics();
+    insertData(records.subList(1, 2));
+    while (metrics.numPersists() < 1) {
+      Thread.sleep(25);
+    }
+    insertData(records.subList(2, 3));
+    while (countEvents(task) != 3) {
+      Thread.sleep(25);
+    }
+    final Sequence<Result<TimeseriesResultValue>> heldBySecondQuery = runRowCountQuery(task);
+
+    insertData(records.subList(3, 4));
+    while (metrics.numPersists() < 2) {
+      Thread.sleep(25);
+    }
+    insertData(records.subList(4, 5));
+
+    final Response pauseResponse = task.getRunner().pause();
+    Assertions.assertEquals(Response.Status.OK.getStatusCode(), pauseResponse.getStatus());
+    Assertions.assertEquals(Status.PAUSED, task.getRunner().getStatus());
+    final Map<KafkaTopicPartition, Long> pausedOffsets = OBJECT_MAPPER.readValue(
+        pauseResponse.getEntity().toString(),
+        new TypeReference<>() {}
+    );
+    Assertions.assertEquals(ImmutableMap.of(new KafkaTopicPartition(false, topic, 0), 7L), pausedOffsets);
+
+    task.getRunner().resume();
+    Assertions.assertThrows(TimeoutException.class, () -> future.get(2, TimeUnit.SECONDS));
+    Assertions.assertEquals(4, task.getRunner().getRowIngestionMeters().getProcessed());
+    Assertions.assertTrue(metrics.releaseBackPressureMillis() >= 1000);
+
+    Assertions.assertEquals(1, countRows(heldByFirstQuery));
+    Assertions.assertEquals(3, countRows(heldBySecondQuery));
+    Assertions.assertEquals(TaskState.SUCCESS, future.get().getStatusCode());
+    verifyTaskMetrics(task, RowMeters.with().bytes(getTotalSizeOfRecords(0, 5)).totalProcessed(5));
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS)
   public void testRunWithOffsetOutOfRangeExceptionAndPause() throws Exception
   {
     final KafkaIndexTask task = createTask(
@@ -3102,7 +3180,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
   {
     final KafkaIndexTaskTuningConfig tuningConfig = new KafkaIndexTaskTuningConfig(
         null,
-        1000,
+        maxRowsInMemory,
         null,
         null,
         maxRowsPerSegment,

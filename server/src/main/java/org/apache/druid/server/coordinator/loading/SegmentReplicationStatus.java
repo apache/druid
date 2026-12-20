@@ -23,12 +23,14 @@ import com.google.common.collect.Maps;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import org.apache.druid.server.coordinator.HistoricalReplicationStatus;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * An immutable object that contains information about the under-replicated
@@ -69,6 +71,33 @@ public class SegmentReplicationStatus
   }
 
   /**
+   * Computes the replication status of the given segments, which are loaded on a single historical.
+   *
+   * @param segmentsOnHistorical Segments that are loaded on the historical.
+   * @param minReplicas          Minimum number of loaded replicas of each segment on other historicals.
+   */
+  public HistoricalReplicationStatus computeHistoricalReplicationStatus(
+      Iterable<DataSegment> segmentsOnHistorical,
+      int minReplicas
+  )
+  {
+    int loadedSegments = 0;
+    int underReplicatedSegments = 0;
+
+    for (DataSegment segment : segmentsOnHistorical) {
+      ++loadedSegments;
+      final SegmentReplicaCount replicaCount = totalReplicaCounts.get(segment.getId());
+
+      // The loaded count includes the replica on the historical itself, so exclude it
+      if (replicaCount == null || replicaCount.loadedNotDropping() - 1 < minReplicas) {
+        ++underReplicatedSegments;
+      }
+    }
+
+    return new HistoricalReplicationStatus(underReplicatedSegments == 0, loadedSegments, underReplicatedSegments);
+  }
+
+  /**
    * A segment is unavailable if it has no loaded replicas while still requiring at least one.
    */
   public boolean isUnavailable(SegmentId segmentId)
@@ -89,7 +118,9 @@ public class SegmentReplicationStatus
 
   public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicated(
       Iterable<DataSegment> usedSegments,
-      boolean ignoreMissingServers
+      boolean ignoreMissingServers,
+      boolean queryableSegmentsOnly,
+      Set<SegmentId> overshadowingSegmentIds
   )
   {
     final Map<String, Object2LongMap<String>> tierToUnderReplicated = new HashMap<>();
@@ -97,6 +128,11 @@ public class SegmentReplicationStatus
     for (DataSegment segment : usedSegments) {
       final Map<String, SegmentReplicaCount> tierToReplicaCount = replicaCountsInTier.get(segment.getId());
       if (tierToReplicaCount == null) {
+        continue;
+      }
+      if (queryableSegmentsOnly
+          && (totalReplicaCounts.get(segment.getId()).loadedOnRealtime() > 0
+              || overshadowingSegmentIds.contains(segment.getId()))) {
         continue;
       }
 

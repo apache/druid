@@ -38,6 +38,14 @@ public class SequenceProcessorManager<T, P extends FrameProcessor<T>> implements
 {
   private final Sequence<P> sequence;
   private Yielder<P> yielder;
+
+  /**
+   * Whether the current element of {@link #yielder} has been returned by {@link #next()}. We advance the yielder
+   * lazily, at the start of the following call, so we never pull a processor from the sequence before the call that
+   * returns it.
+   */
+  private boolean currentReturned;
+
   private boolean done;
   private long numProcessors;
 
@@ -59,25 +67,32 @@ public class SequenceProcessorManager<T, P extends FrameProcessor<T>> implements
         // Not closed yet, but done.
         throw new NoSuchElementException();
       }
-    } else if (yielder.isDone()) {
-      done = true;
-      return Futures.immediateFuture(Optional.empty());
-    } else {
-      final P retVal;
-      try {
-        retVal = Preconditions.checkNotNull(yielder.get(), "processor");
+    }
+
+    final P retVal;
+    try {
+      if (currentReturned) {
         yielder = yielder.next(null);
-      }
-      catch (Throwable e) {
-        // Some problem with yielder.get() or yielder.next(null). Close the yielder and mark us as done.
-        done = true;
-        CloseableUtils.closeAndSuppressExceptions(yielder, e::addSuppressed);
-        yielder = null;
-        throw e;
+        currentReturned = false;
       }
 
-      return Futures.immediateFuture(Optional.of(new ProcessorAndCallback<>(retVal, r -> numProcessors++)));
+      if (yielder.isDone()) {
+        done = true;
+        return Futures.immediateFuture(Optional.empty());
+      }
+
+      retVal = Preconditions.checkNotNull(yielder.get(), "processor");
+      currentReturned = true;
     }
+    catch (Throwable e) {
+      // Some problem with yielder.get() or yielder.next(null). Close the yielder and mark us as done.
+      done = true;
+      CloseableUtils.closeAndSuppressExceptions(yielder, e::addSuppressed);
+      yielder = null;
+      throw e;
+    }
+
+    return Futures.immediateFuture(Optional.of(new ProcessorAndCallback<>(retVal, r -> numProcessors++)));
   }
 
   @Override

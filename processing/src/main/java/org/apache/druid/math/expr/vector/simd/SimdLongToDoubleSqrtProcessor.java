@@ -25,8 +25,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (long[]) -> double[]} square root. The long input is widened lane-by-lane to a
  * {@link DoubleVector} via {@code castShape} and then {@code lanewise(VectorOperators.SQRT)} is emitted with the
@@ -54,9 +52,7 @@ public final class SimdLongToDoubleSqrtProcessor extends SimdLongToDoubleUnaryPr
     for (; i < currentSize; i++) {
       outValues[i] = scalarFallback.process(input[i]);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

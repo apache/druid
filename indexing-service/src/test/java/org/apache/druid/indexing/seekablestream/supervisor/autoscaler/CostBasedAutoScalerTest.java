@@ -670,6 +670,7 @@ public class CostBasedAutoScalerTest
                                                                 .enableTaskAutoScaler(true)
                                                                 .build();
     CostBasedAutoScaler scaler = new CostBasedAutoScaler(supervisor, config, spec, emitter);
+    scaler.refreshMetrics();
 
     Assertions.assertEquals(
         -1,
@@ -705,6 +706,7 @@ public class CostBasedAutoScalerTest
                                                                        .enableTaskAutoScaler(true)
                                                                        .build();
     CostBasedAutoScaler scaler = new CostBasedAutoScaler(supervisor, defaultConfig, spec, emitter);
+    scaler.refreshMetrics();
     Assertions.assertEquals(
         -1,
         scaler.computeTaskCountForScaleAction(),
@@ -731,6 +733,7 @@ public class CostBasedAutoScalerTest
                                                                                     .build();
     CostBasedAutoScaler scalerWithoutPollIdleRatio =
         new CostBasedAutoScaler(supervisor, configWithoutPollIdleRatio, spec, emitter);
+    scalerWithoutPollIdleRatio.refreshMetrics();
     Assertions.assertTrue(
         scalerWithoutPollIdleRatio.computeTaskCountForScaleAction() > 0,
         "Scaling should not be skipped when usePollIdleRatio is disabled"

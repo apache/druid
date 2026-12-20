@@ -259,7 +259,7 @@ public class SqlStatementResource
     }
     catch (ForbiddenException e) {
       log.debug("Got forbidden request for reason [%s]", e.getErrorMessage());
-      return buildNonOkResponse(Forbidden.exception());
+      return buildNonOkResponse(Forbidden.exception("%s", e.getErrorMessage()));
     }
     // Calcite throws java.lang.AssertionError at various points in planning/validation.
     catch (AssertionError | Exception e) {

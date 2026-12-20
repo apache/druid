@@ -357,11 +357,10 @@ public class DruidMeta extends MetaImpl
     // never be reclaimed by closeIfEmpty() once a statement exists on it.
     closeConnection(new ConnectionHandle(druidConnection.getConnectionId()));
 
-    // Throw an error. Use the same text that will appear if the user is denied
-    // access to any resource within the query. See mapException(). This consistency
-    // is helpful for users, essential for the ITs, which don't know about the two
-    // separate paths. Throw an Avatica error so Avatica can map the error to the
-    // proper JDBC error code. The error is also logged for use in debugging.
+    // Throw an error with the bare "Unauthorized" text.
+    // A resource denied within the query (see mapException()) gets a message that names the resource instead.
+    // Throw an Avatica error so Avatica can map the error to the proper JDBC error code.
+    // The error is also logged for use in debugging.
     throw logFailure(
         new AvaticaRuntimeException(
           Access.DEFAULT_ERROR_MESSAGE,

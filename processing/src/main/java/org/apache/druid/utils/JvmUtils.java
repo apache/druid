@@ -20,7 +20,6 @@
 package org.apache.druid.utils;
 
 import com.google.common.primitives.Ints;
-import com.google.inject.Inject;
 import com.sun.management.OperatingSystemMXBean;
 
 import java.io.File;
@@ -40,9 +39,6 @@ public class JvmUtils
 {
   public static final int UNKNOWN_VERSION = -1;
   private static final int MAJOR_VERSION = computeMajorVersion();
-
-  @Inject
-  private static RuntimeInfo RUNTIME_INFO = new RuntimeInfo();
 
   private static final ThreadMXBean THREAD_MX_BEAN = ManagementFactory.getThreadMXBean();
   private static final OperatingSystemMXBean OPERATING_SYSTEM_MX_BEAN = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
@@ -70,15 +66,6 @@ public class JvmUtils
   public static int majorVersion()
   {
     return MAJOR_VERSION;
-  }
-
-  /**
-   * Deprecated, inject {@link RuntimeInfo} instead of using this function.
-   */
-  @Deprecated
-  public static RuntimeInfo getRuntimeInfo()
-  {
-    return RUNTIME_INFO;
   }
 
   public static boolean isThreadCpuTimeEnabled()
@@ -150,6 +137,6 @@ public class JvmUtils
    */
   public static long getTotalMemory()
   {
-    return OPERATING_SYSTEM_MX_BEAN.getTotalPhysicalMemorySize();
+    return OPERATING_SYSTEM_MX_BEAN.getTotalMemorySize();
   }
 }

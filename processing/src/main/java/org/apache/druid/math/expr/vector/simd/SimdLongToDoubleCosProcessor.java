@@ -26,8 +26,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (long[]) -> double[]} cosine. See {@link SimdSupportedUnaryOp#COS} for the
  * shared VO_MATHLIB performance notes.
@@ -57,9 +55,7 @@ public final class SimdLongToDoubleCosProcessor extends SimdLongToDoubleUnaryPro
           (DoubleVector) LongVector.fromArray(LONG_SPECIES, input, i, longMask).castShape(DOUBLE_SPECIES, 0);
       va.lanewise(VectorOperators.COS).intoArray(outValues, i, doubleMask);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

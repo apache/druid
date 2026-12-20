@@ -73,9 +73,12 @@ public class HttpEntityTest
   public void testOperationHeadersAndExplicitOverrides() throws Exception
   {
     final List<String> received = new ArrayList<>();
+    final List<List<String>> ranges = new ArrayList<>();
     final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/", exchange -> {
       received.add(exchange.getRequestHeaders().getFirst("X-Druid-Trace-Id"));
+      ranges.add(List.copyOf(exchange.getRequestHeaders().get(HttpHeaders.RANGE)));
+      exchange.getResponseHeaders().set(HttpHeaders.CONTENT_RANGE, "bytes 5-5/6");
       exchange.sendResponseHeaders(200, -1);
       exchange.close();
     });
@@ -83,16 +86,17 @@ public class HttpEntityTest
     try {
       final URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
       try (RequestHeaders.Scope ignored = RequestHeaders.open(
-          new RequestHeaderContextConfig(),
-          Map.of("traceId", "task-trace")
+          new RequestHeaderContextConfig(Map.of("rAnGe", "originalRange", "X-Druid-Trace-Id", "traceId")),
+          Map.of("originalRange", "bytes=0-2", "traceId", "task-trace")
       )) {
-        HttpEntity.openInputStream(endpoint, null, null, 0, null).close();
+        HttpEntity.openInputStream(endpoint, null, null, 5, null).close();
         HttpEntity.openInputStream(endpoint, null, null, 0, Map.of("x-druid-trace-id", "explicit")).close();
       }
       HttpEntity.openInputStream(endpoint, null, null, 0, Map.of()).close();
       Assertions.assertEquals("task-trace", received.get(0));
       Assertions.assertEquals("explicit", received.get(1));
       Assertions.assertNull(received.get(2));
+      Assertions.assertEquals(List.of(List.of("bytes=5-"), List.of("bytes=0-"), List.of("bytes=0-")), ranges);
       Assertions.assertTrue(RequestHeaders.current().isEmpty());
     }
     finally {

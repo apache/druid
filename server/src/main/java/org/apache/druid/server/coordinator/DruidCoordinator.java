@@ -56,6 +56,7 @@ import org.apache.druid.segment.metadata.CoordinatorSegmentMetadataCache;
 import org.apache.druid.server.compaction.CompactionRunSimulator;
 import org.apache.druid.server.compaction.CompactionSimulateResult;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.balancer.BalancerStrategyFactory;
 import org.apache.druid.server.coordinator.config.CoordinatorKillConfigs;
 import org.apache.druid.server.coordinator.config.DruidCoordinatorConfig;
@@ -82,6 +83,7 @@ import org.apache.druid.server.coordinator.duty.MetadataAction;
 import org.apache.druid.server.coordinator.duty.PrepareBalancerAndLoadQueues;
 import org.apache.druid.server.coordinator.duty.RunRules;
 import org.apache.druid.server.coordinator.duty.UnloadUnusedSegments;
+import org.apache.druid.server.coordinator.duty.UpdateQueryableSegmentIds;
 import org.apache.druid.server.coordinator.loading.LoadQueuePeon;
 import org.apache.druid.server.coordinator.loading.LoadQueueTaskMaster;
 import org.apache.druid.server.coordinator.loading.SegmentLoadQueueManager;
@@ -167,6 +169,12 @@ public class DruidCoordinator
    */
   private volatile Set<DataSegment> broadcastSegments = null;
 
+  /**
+   * IDs of the used segments that overshadow a segment which is still being served,
+   * determined in the latest coordinator run of the {@link UpdateQueryableSegmentIds} duty.
+   */
+  private volatile Set<SegmentId> segmentIdsOvershadowingServedSegments = Set.of();
+
   private static final String HISTORICAL_MANAGEMENT_DUTIES_DUTY_GROUP = "HistoricalManagementDuties";
   private static final String METADATA_STORE_MANAGEMENT_DUTIES_DUTY_GROUP = "MetadataStoreManagementDuties";
   private static final String INDEXING_SERVICE_DUTIES_DUTY_GROUP = "IndexingServiceDuties";
@@ -227,10 +235,13 @@ public class DruidCoordinator
     return taskMaster.getAllPeons();
   }
 
-  public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(boolean useClusterView)
+  public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(
+      boolean useClusterView,
+      boolean queryableSegmentsOnly
+  )
   {
     final Iterable<DataSegment> dataSegments = metadataManager.iterateAllUsedSegments();
-    return computeUnderReplicated(dataSegments, useClusterView);
+    return computeUnderReplicated(dataSegments, useClusterView, queryableSegmentsOnly);
   }
 
   public Map<String, Object2LongMap<String>> getTierToDatasourceToUnderReplicatedCount(
@@ -238,7 +249,7 @@ public class DruidCoordinator
       boolean useClusterView
   )
   {
-    return computeUnderReplicated(dataSegments, useClusterView);
+    return computeUnderReplicated(dataSegments, useClusterView, false);
   }
 
   public Object2IntMap<String> getDatasourceToUnavailableSegmentCount()
@@ -428,13 +439,22 @@ public class DruidCoordinator
 
   private Map<String, Object2LongMap<String>> computeUnderReplicated(
       Iterable<DataSegment> dataSegments,
-      boolean computeUsingClusterView
+      boolean computeUsingClusterView,
+      boolean queryableSegmentsOnly
   )
   {
     if (segmentReplicationStatus == null) {
       return Collections.emptyMap();
     } else {
-      return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(dataSegments, !computeUsingClusterView);
+      final Set<SegmentId> overshadowingSegmentIds = queryableSegmentsOnly
+          ? segmentIdsOvershadowingServedSegments
+          : Set.of();
+      return segmentReplicationStatus.getTierToDatasourceToUnderReplicated(
+          dataSegments,
+          !computeUsingClusterView,
+          queryableSegmentsOnly,
+          overshadowingSegmentIds
+      );
     }
   }
 
@@ -571,6 +591,7 @@ public class DruidCoordinator
         new CollectSegmentStats(),
         new UnloadUnusedSegments(loadQueueManager),
         new MarkOvershadowedSegmentsAsUnused(deleteSegments),
+        new UpdateQueryableSegmentIds(segmentIds -> segmentIdsOvershadowingServedSegments = segmentIds),
         new MarkEternityTombstonesAsUnused(deleteSegments),
         new BalanceSegments(config.getCoordinatorPeriod()),
         new CloneHistoricals(loadQueueManager, cloneStatusManager),
@@ -685,11 +706,36 @@ public class DruidCoordinator
   }
 
   /**
+   * Computes the replication status of the segments that are loaded on the given historical.
+   * The replica counts come from the {@link SegmentReplicationStatus} of the last coordinator run.
+   * Thus, the result can be slightly stale.
+   *
+   * @param historical  Host and port of the historical.
+   * @param minReplicas Minimum number of loaded replicas of each segment on historicals other than the given one.
+   * @return null if the server is not a known historical.
+   */
+  @Nullable
+  public HistoricalReplicationStatus getHistoricalReplicationStatus(String historical, int minReplicas)
+  {
+    final DruidServer targetHistorical = serverInventoryView.getInventoryValue(historical);
+    if (segmentReplicationStatus == null
+        || targetHistorical == null
+        || targetHistorical.getType() != ServerType.HISTORICAL) {
+      return null;
+    }
+    return segmentReplicationStatus.computeHistoricalReplicationStatus(
+        targetHistorical.iterateAllSegments(),
+        minReplicas
+    );
+  }
+
+  /**
    * Used by {@link CoordinatorDutyGroup} to check leadership and emit stats.
    */
   public interface DutyGroupHelper
   {
     boolean isLeader();
+
     void emitStat(CoordinatorStat stat, RowKey rowKey, long value);
   }
 

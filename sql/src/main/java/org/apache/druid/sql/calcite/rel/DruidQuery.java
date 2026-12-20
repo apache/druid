@@ -76,6 +76,7 @@ import org.apache.druid.query.groupby.orderby.OrderByColumnSpec;
 import org.apache.druid.query.operator.ColumnWithDirection;
 import org.apache.druid.query.operator.ColumnWithDirection.Direction;
 import org.apache.druid.query.operator.NaiveSortOperatorFactory;
+import org.apache.druid.query.operator.NaiveTopNOperatorFactory;
 import org.apache.druid.query.operator.OperatorFactory;
 import org.apache.druid.query.operator.ScanOperatorFactory;
 import org.apache.druid.query.operator.WindowOperatorQuery;
@@ -1591,25 +1592,25 @@ public class DruidQuery
     RowSignature signature = getOutputRowSignature();
     List<OperatorFactory> operators = new ArrayList<>();
 
-    operators.add(new NaiveSortOperatorFactory(sortColumns));
-
+    // With an offset or a limit, the top-N sort returns only those rows, and needn't sort the others.
+    if (sorting.getOffsetLimit().isNone()) {
+      operators.add(new NaiveSortOperatorFactory(sortColumns));
+    } else {
+      operators.add(new NaiveTopNOperatorFactory(sortColumns, sorting.getOffsetLimit().toOperatorOffsetLimit()));
+    }
 
     final Projection projection = sorting.getProjection();
-
-    final org.apache.druid.query.operator.OffsetLimit offsetLimit = sorting.getOffsetLimit().isNone()
-        ? null
-        : sorting.getOffsetLimit().toOperatorOffsetLimit();
 
     final List<String> projectedColumns = projection == null
         ? null
         : projection.getOutputRowSignature().getColumnNames();
 
-    if (offsetLimit != null || projectedColumns != null) {
+    if (projectedColumns != null) {
       operators.add(
           new ScanOperatorFactory(
               null,
               null,
-              offsetLimit,
+              null,
               projectedColumns,
               null,
               null
@@ -1663,13 +1664,28 @@ public class DruidQuery
       return null;
     }
 
+    final RowSignature scanSignature;
+    final VirtualColumns virtualColumns;
+
     if (outputRowSignature.size() == 0) {
-      // Should never do a scan query without any columns that we're interested in. This is probably a planner bug.
-      this.plannerContext.setPlanningError("Cannot convert to Scan query without any columns.");
-      return null;
+      // Rather than generating a Scan query with an empty column set (which would return *all* columns),
+      // we generate a query that scans a constant virtual column.
+      final String constantColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(
+          DruidExpression.ofLiteral(ColumnType.LONG, DruidExpression.longLiteral(0)),
+          ColumnType.LONG
+      );
+      scanSignature = RowSignature.builder().add(constantColumnName, ColumnType.LONG).build();
+      virtualColumns = VirtualColumns.create(
+          ImmutableList.<VirtualColumn>builder()
+                       .add(computeVirtualColumns(true).getVirtualColumns())
+                       .add(virtualColumnRegistry.getVirtualColumn(constantColumnName))
+                       .build()
+      );
+    } else {
+      scanSignature = outputRowSignature;
+      virtualColumns = computeVirtualColumns(true);
     }
 
-    final VirtualColumns virtualColumns = computeVirtualColumns(true);
     final Pair<DataSource, Filtration> dataSourceFiltrationPair = getFiltration(
         dataSource,
         withTimeCondition(dataSource, filter, plannerContext.getTimeCondition()),
@@ -1728,10 +1744,20 @@ public class DruidQuery
     }
 
     // Deduplicate column list
-    final Set<String> scanColumns = new LinkedHashSet<>(outputRowSignature.getColumnNames());
+    final Set<String> scanColumns = new LinkedHashSet<>(scanSignature.getColumnNames());
     orderByColumns.forEach(column -> scanColumns.add(column.getColumnName()));
 
     final ImmutableList<String> scanColumnsList = ImmutableList.copyOf(scanColumns);
+
+    // Type each scan column from the output signature, falling back to the sort's input signature, since we may
+    // ORDER BY a column that is not in the projected output.
+    final RowSignature sortInputSignature =
+        computeOutputRowSignature(sourceRowSignature, selectProjection, null, null, null);
+    final List<ColumnType> scanColumnTypes = new ArrayList<>(scanColumnsList.size());
+    for (final String column : scanColumnsList) {
+      final RowSignature signature = scanSignature.contains(column) ? scanSignature : sortInputSignature;
+      scanColumnTypes.add(signature.getColumnType(column).orElse(ColumnType.STRING));
+    }
 
     return new ScanQuery(
         newDataSource,
@@ -1746,7 +1772,7 @@ public class DruidQuery
         filtration.getDimFilter(),
         scanColumnsList,
         plannerContext.queryContext().asMap(),
-        outputRowSignature.buildSafeSignature(scanColumnsList).getColumnTypes()
+        scanColumnTypes
     );
   }
 

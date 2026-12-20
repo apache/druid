@@ -301,6 +301,7 @@ public class QueryResourceTest
         NoopPolicyEnforcer.instance(),
         AuthTestUtils.TEST_AUTHORIZER_MAPPER,
         new DefaultQueryConfig(Map.of()),
+        Map.of(),
         null
     );
   }
@@ -470,6 +471,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             overrideConfig,
+            Map.of(),
             null
         )
     );
@@ -539,6 +541,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             queryConfig,
+            Map.of(),
             null
         )
     );
@@ -640,6 +643,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         )
     );
@@ -718,6 +722,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         )
     );
@@ -808,6 +813,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         )
     );
@@ -866,7 +872,19 @@ public class QueryResourceTest
 
     queryResource = createQueryResource(
 
-        new QueryLifecycleFactory(null, null, null, null, null, null, NoopPolicyEnforcer.instance(), null, overrideConfig, null)
+        new QueryLifecycleFactory(
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            NoopPolicyEnforcer.instance(),
+            null,
+            overrideConfig,
+            Map.of(),
+            null
+        )
         {
           @Override
           public QueryLifecycle factorize()
@@ -881,6 +899,7 @@ public class QueryResourceTest
                 new AuthConfig(),
                 NoopPolicyEnforcer.instance(),
                 new QueryConfigSnapshot(overrideConfig.getContext(), null),
+                Map.of(),
                 System.currentTimeMillis(),
                 System.nanoTime()
             )
@@ -931,6 +950,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             overrideConfig,
+            Map.of(),
             null
         )
     );
@@ -1355,7 +1375,7 @@ public class QueryResourceTest
             if (resource.getName().equals("allow")) {
               return Access.allowWithRestriction(RowFilterPolicy.from(new NullFilter("col", null)));
             } else {
-              return new Access(false);
+              return Access.DENIED;
             }
           }
 
@@ -1374,6 +1394,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             authMapper,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         authMapper,
@@ -1449,6 +1470,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         null,
@@ -1527,9 +1549,9 @@ public class QueryResourceTest
                 cancelledCountDownLatch.countDown();
                 throw new QueryInterruptedException(e);
               }
-              return new Access(true);
+              return Access.OK;
             } else {
-              return new Access(true);
+              return Access.OK;
             }
           }
 
@@ -1548,6 +1570,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             authMapper,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         authMapper,
@@ -1634,10 +1657,10 @@ public class QueryResourceTest
               catch (InterruptedException e) {
                 throw new RuntimeException(e);
               }
-              return new Access(true);
+              return Access.OK;
             } else {
               // Deny access to cancel the query
-              return new Access(false);
+              return Access.DENIED;
             }
           }
 
@@ -1656,6 +1679,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             authMapper,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         authMapper,
@@ -2039,6 +2063,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             null
         ),
         null,
@@ -2266,6 +2291,7 @@ public class QueryResourceTest
             NoopPolicyEnforcer.instance(),
             AuthTestUtils.TEST_AUTHORIZER_MAPPER,
             new DefaultQueryConfig(Map.of()),
+            Map.of(),
             brokerViewOfBrokerConfig
         ),
         null,

@@ -205,4 +205,84 @@ public class HdfsDataSegmentPullerTest
       }
     }
   }
+
+  /**
+   * The tracker is exposed under its own scheme (and thus a distinct {@link org.apache.hadoop.fs.FileSystem}
+   * cache key) so tests in other classes cannot pollute the CACHE state observed here.
+   */
+  public static class CloseTrackingPullerFileSystem extends HdfsDataSegmentKillerTest.CloseTrackingFileSystem
+  {
+    public static final String SCHEME = "closetracking-puller";
+
+    @Override
+    public java.net.URI getUri()
+    {
+      return java.net.URI.create(SCHEME + ":///");
+    }
+  }
+
+  @Test
+  public void testOpenInputStreamKeepsCachedFileSystemOpen() throws IOException
+  {
+    assertOpenInputStreamOwnership(false);
+  }
+
+  @Test
+  public void testOpenInputStreamClosesUncachedFileSystemWithStream() throws IOException
+  {
+    assertOpenInputStreamOwnership(true);
+  }
+
+  /**
+   * Verifies the {@link HdfsFileSystemHandle#bind(InputStream)} ownership semantics of the input
+   * stream returned by {@link HdfsDataSegmentPuller#buildFileObject(java.net.URI, Configuration)}:
+   * the shared cached FileSystem stays open, while a fresh uncached FileSystem is closed together
+   * with the stream.
+   */
+  private void assertOpenInputStreamOwnership(final boolean cachingDisabled) throws IOException
+  {
+    HdfsDataSegmentKillerTest.CloseTrackingFileSystem.resetCounters();
+    final File testRoot = FileUtils.createTempDir();
+    final File dataFile = new File(testRoot, "data.txt");
+    Files.copy(new ByteArrayInputStream(pathByteContents), dataFile.toPath());
+
+    final Configuration trackingConf = new Configuration();
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingPullerFileSystem.SCHEME),
+        CloseTrackingPullerFileSystem.class.getName()
+    );
+    if (cachingDisabled) {
+      trackingConf.set(
+          StringUtils.format("fs.%s.impl.disable.cache", CloseTrackingPullerFileSystem.SCHEME),
+          "true"
+      );
+    }
+
+    final java.net.URI uri = java.net.URI.create(
+        StringUtils.format(
+            "%s://%s",
+            CloseTrackingPullerFileSystem.SCHEME,
+            dataFile.getAbsolutePath()
+        )
+    );
+
+    final InputStream in = HdfsDataSegmentPuller.buildFileObject(uri, trackingConf).openInputStream();
+    Assertions.assertEquals(1, HdfsDataSegmentKillerTest.CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(
+        0,
+        HdfsDataSegmentKillerTest.CloseTrackingFileSystem.CLOSED.get(),
+        "FileSystem must not be closed while its stream is open"
+    );
+
+    Assertions.assertArrayEquals(pathByteContents, ByteStreams.toByteArray(in));
+    in.close();
+
+    Assertions.assertEquals(
+        cachingDisabled ? 1 : 0,
+        HdfsDataSegmentKillerTest.CloseTrackingFileSystem.CLOSED.get(),
+        "after stream close, an owned (uncached) FileSystem must be closed, a cached one kept open"
+    );
+
+    FileUtils.deleteDirectory(testRoot);
+  }
 }

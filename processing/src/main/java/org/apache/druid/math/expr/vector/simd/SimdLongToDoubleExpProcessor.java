@@ -26,8 +26,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateLongFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (long[]) -> double[]} natural exponentiation. The long input is widened lane-by-lane
  * to a {@link DoubleVector} via {@code castShape} before {@code lanewise(VectorOperators.EXP)}. Backed by a
@@ -58,9 +56,7 @@ public final class SimdLongToDoubleExpProcessor extends SimdLongToDoubleUnaryPro
           (DoubleVector) LongVector.fromArray(LONG_SPECIES, input, i, longMask).castShape(DOUBLE_SPECIES, 0);
       va.lanewise(VectorOperators.EXP).intoArray(outValues, i, doubleMask);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

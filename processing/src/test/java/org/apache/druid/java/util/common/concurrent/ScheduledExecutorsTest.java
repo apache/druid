@@ -19,9 +19,13 @@
 
 package org.apache.druid.java.util.common.concurrent;
 
+import org.apache.druid.testing.junit.LoggerCaptureExtension;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.LogEvent;
 import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -227,8 +231,46 @@ public class ScheduledExecutorsTest
   }
 
   @Test
+  public void testScheduleWithFixedDelayLogsQuietlyWhenExecutorAlreadyShutdown() throws Exception
+  {
+    logCaptureExtension.clearLogEvents();
+    final Duration initialDelay = Duration.millis(0);
+    final Duration delay = Duration.millis(1000);
+    final ScheduledExecutorService delegate = Execs.scheduledSingleThreaded("testQuietShutdownDelay-%d");
+    final ScheduledExecutorService alreadyShutdownExec = new ShutdownReportingExecutor(delegate);
+
+    try {
+      final CountDownLatch ran = new CountDownLatch(1);
+      ScheduledExecutors.scheduleWithFixedDelay(
+          alreadyShutdownExec,
+          initialDelay,
+          delay,
+          () -> {
+            ran.countDown();
+            throw new RuntimeException("simulated shutdown-ordering failure");
+          }
+      );
+
+      Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
+      // The task is not rescheduled, so termination means its log call has completed.
+      delegate.shutdown();
+      Assertions.assertTrue(delegate.awaitTermination(5, TimeUnit.SECONDS));
+    }
+    finally {
+      delegate.shutdownNow();
+    }
+
+    final List<LogEvent> events = logCaptureExtension.getLogEvents();
+    Assertions.assertFalse(
+        events.stream().anyMatch(e -> e.getLevel().equals(Level.WARN)),
+        "no WARN-level stack trace should be logged when the executor is already shut down"
+    );
+  }
+
+  @Test
   public void testScheduleAtFixedRateNoConcurrentExecutionWithMultipleThreads() throws Exception
   {
+    logCaptureExtension.clearLogEvents();
     final Duration initialDelay = Duration.millis(0);
     final Duration period = Duration.millis(100);
     // Use 4 threads to verify that even with available threads, only one execution runs at a time
@@ -360,6 +402,121 @@ public class ScheduledExecutorsTest
     }
     finally {
       exec.shutdownNow();
+    }
+  }
+
+  @RegisterExtension
+  public final LoggerCaptureExtension logCaptureExtension = new LoggerCaptureExtension(ScheduledExecutors.class);
+
+  @Test
+  public void testScheduleAtFixedRateLogsQuietlyWhenExecutorAlreadyShutdown() throws Exception
+  {
+    final Duration initialDelay = Duration.millis(0);
+    final Duration period = Duration.millis(1000);
+    final ScheduledExecutorService delegate = Execs.scheduledSingleThreaded("testQuietShutdown-%d");
+    final ScheduledExecutorService alreadyShutdownExec = new ShutdownReportingExecutor(delegate);
+
+    try {
+      final CountDownLatch ran = new CountDownLatch(1);
+      ScheduledExecutors.scheduleAtFixedRate(
+          alreadyShutdownExec,
+          initialDelay,
+          period,
+          () -> {
+            ran.countDown();
+            throw new RuntimeException("simulated shutdown-ordering failure");
+          }
+      );
+
+      Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
+      // The task is not rescheduled, so termination means its log call has completed.
+      delegate.shutdown();
+      Assertions.assertTrue(delegate.awaitTermination(5, TimeUnit.SECONDS));
+    }
+    finally {
+      delegate.shutdownNow();
+    }
+
+    final List<LogEvent> events = logCaptureExtension.getLogEvents();
+    Assertions.assertFalse(
+        events.stream().anyMatch(e -> e.getLevel().equals(Level.WARN)),
+        "no WARN-level stack trace should be logged when the executor is already shut down"
+    );
+  }
+
+  /**
+   * Minimal {@link ScheduledExecutorService} that delegates scheduling to a real executor
+   * but always reports {@link #isShutdown()} as {@code true}, for testing shutdown-path
+   * behavior without needing to win a real shutdown race.
+   */
+  private static class ShutdownReportingExecutor extends java.util.concurrent.AbstractExecutorService
+      implements ScheduledExecutorService
+  {
+    private final ScheduledExecutorService delegate;
+
+    ShutdownReportingExecutor(ScheduledExecutorService delegate)
+    {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public boolean isShutdown()
+    {
+      return true;
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit)
+    {
+      return delegate.schedule(command, delay, unit);
+    }
+
+    @Override
+    public <V> java.util.concurrent.ScheduledFuture<V> schedule(java.util.concurrent.Callable<V> callable, long delay, TimeUnit unit)
+    {
+      throw new UnsupportedOperationException("Not used by this test.");
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period, TimeUnit unit)
+    {
+      throw new UnsupportedOperationException("Not used by this test.");
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable command, long initialDelay, long delay, TimeUnit unit)
+    {
+      throw new UnsupportedOperationException("Not used by this test.");
+    }
+
+    @Override
+    public void shutdown()
+    {
+      delegate.shutdown();
+    }
+
+    @Override
+    public List<Runnable> shutdownNow()
+    {
+      return delegate.shutdownNow();
+    }
+
+    @Override
+    public boolean isTerminated()
+    {
+      return delegate.isTerminated();
+    }
+
+    @Override
+    public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException
+    {
+      return delegate.awaitTermination(timeout, unit);
+    }
+
+    @Override
+    public void execute(Runnable command)
+    {
+      delegate.execute(command);
     }
   }
 }

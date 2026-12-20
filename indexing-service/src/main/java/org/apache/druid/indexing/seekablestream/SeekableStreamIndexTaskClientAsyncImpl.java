@@ -389,6 +389,11 @@ public abstract class SeekableStreamIndexTaskClientAsyncImpl<PartitionIdType, Se
         status -> {
           if (status == SeekableStreamIndexTaskRunner.Status.PAUSED) {
             return getCurrentOffsetsAsync(taskId, true);
+          } else if (status == SeekableStreamIndexTaskRunner.Status.PUBLISHING) {
+            // Fail fast, since a publishing task never pauses.
+            return Futures.immediateFailedFuture(
+                new ISE("Task [%s] started publishing before it could pause, aborting", taskId)
+            );
           } else {
             final Duration delay;
 

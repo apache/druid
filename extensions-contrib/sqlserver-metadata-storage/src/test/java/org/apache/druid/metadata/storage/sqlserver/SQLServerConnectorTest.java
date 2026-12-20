@@ -94,6 +94,6 @@ public class SQLServerConnectorTest
         ),
         CentralizedDatasourceSchemaConfig.create()
     );
-    Assertions.assertEquals("FETCH NEXT 100 ROWS ONLY", connector.limitClause(100));
+    Assertions.assertEquals("OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY", connector.limitClause(100));
   }
 }

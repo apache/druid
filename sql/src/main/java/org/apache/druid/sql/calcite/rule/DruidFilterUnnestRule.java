@@ -19,26 +19,28 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.sql.calcite.rel.DruidUnnestRel;
+import org.immutables.value.Value;
 
-public class DruidFilterUnnestRule extends RelOptRule
+@Value.Enclosing
+public class DruidFilterUnnestRule extends RelRule<DruidFilterUnnestRule.Config>
 {
   private static final DruidFilterUnnestRule INSTANCE = new DruidFilterUnnestRule();
 
   private DruidFilterUnnestRule()
   {
-    super(
-        operand(
-            Filter.class,
-            operand(DruidUnnestRel.class, any())
-        )
-    );
+    this(ImmutableDruidFilterUnnestRule.Config.builder().build());
+  }
+
+  private DruidFilterUnnestRule(final Config config)
+  {
+    super(config);
   }
 
   public static DruidFilterUnnestRule instance()
@@ -72,18 +74,18 @@ public class DruidFilterUnnestRule extends RelOptRule
   // So we can skip this LogicalProject only if it is a CAST for strings or LITERALS for other types
   // Extensive unit tests can be found in {@link CalciteArraysQueryTest}
 
-  static class DruidProjectOnUnnestRule extends RelOptRule
+  static class DruidProjectOnUnnestRule extends RelRule<DruidFilterUnnestRule.ProjectOnUnnestConfig>
   {
     private static final DruidProjectOnUnnestRule INSTANCE = new DruidProjectOnUnnestRule();
 
     private DruidProjectOnUnnestRule()
     {
-      super(
-          operand(
-              Project.class,
-              operand(DruidUnnestRel.class, any())
-          )
-      );
+      this(ImmutableDruidFilterUnnestRule.ProjectOnUnnestConfig.builder().build());
+    }
+
+    private DruidProjectOnUnnestRule(final ProjectOnUnnestConfig config)
+    {
+      super(config);
     }
 
     public static DruidProjectOnUnnestRule instance()
@@ -111,6 +113,46 @@ public class DruidFilterUnnestRule extends RelOptRule
     {
       final DruidUnnestRel unnestDatasourceRel = call.rel(1);
       call.transformTo(unnestDatasourceRel);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Filter.class).oneInput(
+          b1 -> b1.operand(DruidUnnestRel.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidFilterUnnestRule toRule()
+    {
+      return new DruidFilterUnnestRule(this);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  interface ProjectOnUnnestConfig extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Project.class).oneInput(
+          b1 -> b1.operand(DruidUnnestRel.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidProjectOnUnnestRule toRule()
+    {
+      return new DruidProjectOnUnnestRule(this);
     }
   }
 }

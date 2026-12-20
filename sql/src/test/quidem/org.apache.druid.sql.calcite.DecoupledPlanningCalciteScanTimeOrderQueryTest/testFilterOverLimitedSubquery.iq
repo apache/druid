@@ -1,0 +1,83 @@
+# testFilterOverLimitedSubquery case-crc:828134ea
+# quidem testcase reason: IMPROVED_PLAN
+!set debug true
+!set defaultTimeout 300000
+!set maxScatterGatherBytes 9223372036854775807
+!set plannerStrategy DECOUPLED
+!set sqlCurrentTimestamp 2000-01-01T00:00:00Z
+!set sqlQueryId dummy
+!set sqlScanTimeOrder descending
+!set outputformat mysql
+!use druidtest:///
+SELECT dim1 FROM (SELECT dim1 FROM foo LIMIT 4) WHERE dim1 <> 'def';
++------+
+| dim1 |
++------+
+| 1    |
+| 2    |
+| abc  |
++------+
+(3 rows)
+
+!ok
+LogicalProject(dim1=[$1])
+  LogicalFilter(condition=[<>($1, 'def')])
+    LogicalSort(sort0=[$0], dir0=[DESC], fetch=[4])
+      LogicalProject(__time=[$0], dim1=[$1])
+        LogicalTableScan(table=[[druid, foo]])
+
+!logicalPlan
+DruidProject(dim1=[$1], druid=[logical])
+  DruidFilter(condition=[<>($1, 'def')])
+    DruidSort(sort0=[$0], dir0=[DESC], fetch=[4], druid=[logical])
+      DruidProject(__time=[$0], dim1=[$1], druid=[logical])
+        DruidTableScan(table=[[druid, foo]], druid=[logical])
+
+!druidPlan
+{
+  "queryType" : "scan",
+  "dataSource" : {
+    "type" : "query",
+    "query" : {
+      "queryType" : "scan",
+      "dataSource" : {
+        "type" : "table",
+        "name" : "foo"
+      },
+      "intervals" : {
+        "type" : "intervals",
+        "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+      },
+      "resultFormat" : "compactedList",
+      "limit" : 4,
+      "order" : "descending",
+      "columns" : [ "__time", "dim1" ],
+      "columnTypes" : [ "LONG", "STRING" ],
+      "granularity" : {
+        "type" : "all"
+      },
+      "legacy" : false
+    }
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "resultFormat" : "compactedList",
+  "filter" : {
+    "type" : "not",
+    "field" : {
+      "type" : "equals",
+      "column" : "dim1",
+      "matchValueType" : "STRING",
+      "matchValue" : "def"
+    }
+  },
+  "columns" : [ "dim1" ],
+  "columnTypes" : [ "STRING" ],
+  "granularity" : {
+    "type" : "all"
+  },
+  "legacy" : false
+}
+!nativePlan

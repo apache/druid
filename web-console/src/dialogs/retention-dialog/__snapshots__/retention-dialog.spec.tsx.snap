@@ -464,7 +464,9 @@ exports[`RetentionDialog matches snapshot 1`] = `
                   </div>
                   <div>
                     <button
-                      class="bp6-button"
+                      class="bp6-button bp6-disabled"
+                      disabled=""
+                      tabindex="-1"
                       type="button"
                     >
                       <span

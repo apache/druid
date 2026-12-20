@@ -21,6 +21,7 @@ package org.apache.druid.data.input.thrift;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.base.Throwables;
 import com.google.common.collect.Iterators;
 import org.apache.commons.io.IOUtils;
 import org.apache.druid.data.input.InputEntity;
@@ -41,6 +42,7 @@ import org.apache.thrift.TException;
 import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.Collections;
@@ -107,7 +109,7 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
   {
     try {
       final Class<TBase> clazz = getThriftClass();
-      final TBase tbase = clazz.newInstance();
+      final TBase tbase = instantiate(clazz);
       ThriftDeserialization.detectAndDeserialize(bytes, tbase);
       final String json = ThriftDeserialization.SERIALIZER_SIMPLE_JSON.get().toString(tbase);
       final JsonNode node = OBJECT_MAPPER.readTree(json);
@@ -116,16 +118,16 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
     catch (TException | IOException e) {
       throw new ParseException(null, e, "Failed to deserialize Thrift data");
     }
-    catch (InstantiationException | IllegalAccessException e) {
-      throw new ParseException(null, e, "Failed to instantiate Thrift class [%s]", thriftClassName);
-    }
     catch (ClassNotFoundException e) {
       throw new ParseException(null, e, "Thrift class [%s] not found", thriftClassName);
+    }
+    catch (ReflectiveOperationException e) {
+      throw new ParseException(null, e, "Failed to instantiate Thrift class [%s]", thriftClassName);
     }
   }
 
   @SuppressWarnings({"unchecked", "ReturnValueIgnored"})
-  private Class<TBase> getThriftClass() throws IOException, ClassNotFoundException, InstantiationException, IllegalAccessException
+  private Class<TBase> getThriftClass() throws IOException, ReflectiveOperationException, TException
   {
     if (thriftClass == null) {
       final Class<TBase> clazz;
@@ -140,9 +142,27 @@ public class ThriftReader extends IntermediateRowParsingReader<byte[]>
         clazz = (Class<TBase>) Class.forName(thriftClassName);
       }
       // Verify the class can be instantiated
-      clazz.newInstance();
+      instantiate(clazz);
       thriftClass = clazz;
     }
     return thriftClass;
+  }
+
+  private static <T> T instantiate(final Class<T> clazz)
+      throws ReflectiveOperationException, TException, IOException
+  {
+    try {
+      return clazz.getDeclaredConstructor().newInstance();
+    }
+    catch (InvocationTargetException e) {
+      final Throwable cause = e.getCause();
+      Throwables.throwIfUnchecked(cause);
+      Throwables.throwIfInstanceOf(cause, TException.class);
+      Throwables.throwIfInstanceOf(cause, IOException.class);
+      Throwables.throwIfInstanceOf(cause, ClassNotFoundException.class);
+      Throwables.throwIfInstanceOf(cause, InstantiationException.class);
+      Throwables.throwIfInstanceOf(cause, IllegalAccessException.class);
+      throw new RuntimeException(cause);
+    }
   }
 }

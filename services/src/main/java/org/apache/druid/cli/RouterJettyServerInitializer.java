@@ -153,10 +153,10 @@ public class RouterJettyServerInitializer implements JettyServerInitializer
 
     final Handler.Sequence handlerList = new Handler.Sequence(
         rewriteHandler,
-        JettyServerInitUtils.wrapWithDefaultGzipHandler(
+        JettyServerInitUtils.wrapWithCompressionHandler(
             root,
-            serverConfig.getInflateBufferSize(),
-            serverConfig.getCompressionLevel()
+            serverConfig.getHttpServerCompression(),
+            serverConfig.getAllowedHttpMethods()
         )
     );
     server.setHandler(handlerList);
@@ -171,8 +171,8 @@ public class RouterJettyServerInitializer implements JettyServerInitializer
 
     //Needs to be set in servlet config or else overridden to default value in AbstractProxyServlet.createHttpClient()
     sh.setInitParameter("maxConnections", Integer.toString(httpClientConfig.getNumConnections()));
-    sh.setInitParameter("idleTimeout", Long.toString(httpClientConfig.getReadTimeout().getMillis()));
-    sh.setInitParameter("timeout", Long.toString(httpClientConfig.getReadTimeout().getMillis()));
+    sh.setInitParameter("idleTimeout", Long.toString(httpClientConfig.getReadTimeout().toMillis()));
+    sh.setInitParameter("timeout", Long.toString(httpClientConfig.getReadTimeout().toMillis()));
     sh.setInitParameter("requestBufferSize", Integer.toString(httpClientConfig.getRequestBuffersize()));
 
     return sh;

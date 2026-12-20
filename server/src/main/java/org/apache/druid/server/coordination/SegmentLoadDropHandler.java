@@ -130,7 +130,11 @@ public class SegmentLoadDropHandler
     this.turboLoadExec.allowCoreThreadTimeOut(true);
 
     this.segmentDropLatches = new ConcurrentHashMap<>();
-    requestStatuses = CacheBuilder.newBuilder().maximumSize(config.getStatusQueueMaxSize()).initialCapacity(8).build();
+    requestStatuses = CacheBuilder.newBuilder()
+        .concurrencyLevel(1)
+        .maximumSize(config.getStatusQueueMaxSize())
+        .initialCapacity(8)
+        .build();
   }
 
   public Map<String, Long> getAverageNumOfRowsPerSegmentForDatasource()
@@ -228,7 +232,8 @@ public class SegmentLoadDropHandler
       final SegmentDropLatch priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
 
       if (priorLatch != null) {
-        log.warn("Cannot drop segment[%s] that already has a drop pending. Ignoring.", segment.getId());
+        log.info("Segment[%s] that already has a drop pending. Ignoring.", segment.getId());
+        result = SegmentChangeStatus.success();
         return;
       }
 

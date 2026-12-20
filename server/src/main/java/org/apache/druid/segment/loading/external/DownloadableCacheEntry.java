@@ -48,7 +48,8 @@ class DownloadableCacheEntry implements CacheEntry
 
   private final StringCacheEntryIdentifier identifier;
   private final long sizeBytes;
-  private final FilePopulator populator;
+  @Nullable
+  private volatile FilePopulator populator;
   private final File locationPath;
 
   private volatile boolean mounted = false;
@@ -123,8 +124,13 @@ class DownloadableCacheEntry implements CacheEntry
         }
       }
 
+      final FilePopulator filePopulator = populator;
+      if (filePopulator == null) {
+        throw DruidException.defensive("Cannot populate file[%s] again, its populator was already released", file);
+      }
+
       try {
-        populator.populate(file);
+        filePopulator.populate(file);
       }
       catch (Throwable e) {
         // Clean up partial file on failure
@@ -146,6 +152,8 @@ class DownloadableCacheEntry implements CacheEntry
 
     this.mountedFile = file;
     this.mounted = true;
+    // Release the populator reference after successful mount so it can be GC'd
+    this.populator = null;
   }
 
   @Override

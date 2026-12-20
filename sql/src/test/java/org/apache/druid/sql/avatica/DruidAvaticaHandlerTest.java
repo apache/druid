@@ -39,6 +39,8 @@ import org.apache.calcite.avatica.Meta;
 import org.apache.calcite.avatica.MissingResultsException;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.avatica.SqlType;
+import org.apache.druid.common.exception.AllowedRegexErrorResponseTransformStrategy;
+import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.StartupInjectorBuilder;
@@ -176,6 +178,10 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
    * Tag of tests that run against a Broker that accepts unknown query context parameters.
    */
   private static final String ACCEPT_UNKNOWN_CONTEXT_PARAMETERS = "acceptUnknownContextParameters";
+  /**
+   * Tag for tests that run with {@code allowedRegex=[]}, which hides error detail from clients.
+   */
+  private static final String EMPTY_ERROR_ALLOWLIST = "emptyErrorAllowlist";
 
   private static QueryRunnerFactoryConglomerate conglomerate;
   private static SpecificSegmentsQuerySegmentWalker walker;
@@ -333,6 +339,18 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
               binder.bind(JoinableFactoryWrapper.class).toInstance(CalciteTests.createJoinableFactoryWrapper());
               binder.bind(CatalogResolver.class).toInstance(CatalogResolver.NULL_RESOLVER);
               binder.bind(CatalogTableWriter.class).toInstance(CatalogTableWriter.NOT_AVAILABLE);
+              if (testInfo.getTags().contains(EMPTY_ERROR_ALLOWLIST)) {
+                binder.bind(ServerConfig.class).toInstance(
+                    new ServerConfig()
+                    {
+                      @Override
+                      public ErrorResponseTransformStrategy getErrorResponseTransformStrategy()
+                      {
+                        return new AllowedRegexErrorResponseTransformStrategy(ImmutableList.of());
+                      }
+                    }
+                );
+              }
             }
         )
         .build();
@@ -434,7 +452,34 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       AvaticaSqlException e = Assertions.assertThrows(AvaticaSqlException.class, () -> {
         stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
       });
-      Assertions.assertTrue(e.getMessage().contains("Remote driver error: Unauthorized"));
+      Assertions.assertTrue(
+          e.getMessage().contains(
+              "Remote driver error: Unauthorized: user[regularUserLA] has no WRITE permission on resource"
+              + " type[QUERY_CONTEXT] name[forbidden-key] in authorizer[allowAll]."
+              + " Ask your administrator to grant this permission to you or your roles."
+          ),
+          e.getMessage()
+      );
+    }
+  }
+
+  /**
+   * Avatica maps a {@link org.apache.druid.server.security.ForbiddenException} with its raw message.
+   * So the statement must already have hidden the detail.
+   */
+  @Test
+  @Tag(ACCEPT_UNKNOWN_CONTEXT_PARAMETERS)
+  @Tag(EMPTY_ERROR_ALLOWLIST)
+  public void testForbiddenContextKey_emptyAllowlistHidesDetail() throws SQLException
+  {
+    final Properties propertiesSetForbiddenKey = new Properties();
+    propertiesSetForbiddenKey.setProperty("user", "regularUserLA");
+    propertiesSetForbiddenKey.setProperty("forbidden-key", "val");
+    try (Statement stmt = DriverManager.getConnection(server.url, propertiesSetForbiddenKey).createStatement()) {
+      AvaticaSqlException e = Assertions.assertThrows(AvaticaSqlException.class, () -> {
+        stmt.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
+      });
+      Assertions.assertTrue(e.getMessage().endsWith("Remote driver error: Unauthorized"), e.getMessage());
     }
   }
 

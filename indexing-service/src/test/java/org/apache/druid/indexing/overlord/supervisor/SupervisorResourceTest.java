@@ -21,6 +21,7 @@ package org.apache.druid.indexing.overlord.supervisor;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -83,7 +84,7 @@ import java.util.Set;
 @ExtendWith(EasyMockExtension.class)
 public class SupervisorResourceTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final TestSupervisorSpec SPEC1 = new TestSupervisorSpec(
       "id1",
       null,
@@ -1561,7 +1562,7 @@ public class SupervisorResourceTest extends EasyMockSupport
 
     newSpec.merge(existingSpec);
 
-    Assertions.assertEquals(5, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(5, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   @Test
@@ -1573,7 +1574,7 @@ public class SupervisorResourceTest extends EasyMockSupport
 
     newSpec.merge(existingSpec);
 
-    Assertions.assertEquals(3, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(3, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   @Test
@@ -1585,12 +1586,12 @@ public class SupervisorResourceTest extends EasyMockSupport
     final TestSeekableStreamSupervisorSpec existingSpec = createTestSpec(null, 1);
     final TestSeekableStreamSupervisorSpec newSpec = createTestSpec(null, 4);
 
-    Assertions.assertEquals(1, existingSpec.getIoConfig().getTaskCount());
-    Assertions.assertEquals(4, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(1, existingSpec.getSpec().getIOConfig().getTaskCount());
+    Assertions.assertEquals(4, newSpec.getSpec().getIOConfig().getTaskCount());
 
     newSpec.merge(existingSpec);
 
-    Assertions.assertEquals(1, newSpec.getIoConfig().getTaskCount());
+    Assertions.assertEquals(1, newSpec.getSpec().getIOConfig().getTaskCount());
   }
 
   @Test
