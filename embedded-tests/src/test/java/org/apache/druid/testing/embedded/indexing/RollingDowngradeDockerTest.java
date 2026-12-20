@@ -38,18 +38,17 @@ public class RollingDowngradeDockerTest extends RollingUpdateTestBase implements
   void testReleaseReadsCandidateSegment() throws Exception
   {
     ingest(overlordClient(overlord), "01", "candidate");
-    awaitBrokerSchema(broker, 1);
+    final JsonNode published = awaitQueryableSegments(broker, historical, 1);
     verifyItems(broker, "candidate");
-    final JsonNode published = runSql(broker, segmentQuery(historical));
-    Assertions.assertEquals(1, published.size());
 
     // The release Coordinator must be leading before it can assign the segment to the release Historical.
     final ServiceContainer releaseCoordinator = startReplacement(Server.COORDINATOR);
     retire(coordinator);
+    awaitRouterDiscovery(router, broker);
     awaitLeader(router, releaseCoordinator);
 
     final ServiceContainer releaseBroker = startReplacement(Server.BROKER);
-    awaitBrokerSchema(releaseBroker, 1);
+    Assertions.assertEquals(published, awaitQueryableSegments(releaseBroker, historical, 1));
     verifyItems(releaseBroker, "candidate");
     retire(broker);
 
