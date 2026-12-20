@@ -198,6 +198,20 @@ When you define the consumer properties in the supervisor spec, use the dynamic 
 
 When connecting to Kafka, Druid replaces the environment variables with their corresponding values.
 
+##### SASL/SCRAM authentication
+
+If your Kafka brokers use SCRAM over TLS, keep `security.protocol` set to `SASL_SSL`
+in `ioConfig.consumerProperties` and set `sasl.mechanism` to match the broker,
+either `SCRAM-SHA-256` or `SCRAM-SHA-512`.
+
+Keep the mapping from `sasl.jaas.config` to `KAFKA_JAAS_CONFIG` in the preceding example.
+On the Overlord and Peon services, set `KAFKA_JAAS_CONFIG` to the following value,
+replacing the placeholders with your Kafka credentials:
+
+```text
+org.apache.kafka.common.security.scram.ScramLoginModule required username="<USERNAME>" password="<PASSWORD>";
+```
+
 ##### Amazon MSK with IAM authentication
 
 The `druid-kafka-indexing-service` extension includes the [Amazon MSK Library for AWS Identity and Access Management](https://github.com/aws/aws-msk-iam-auth), so supervisors can read from an MSK cluster that uses [IAM access control](https://docs.aws.amazon.com/msk/latest/developerguide/iam-access-control.html) with nothing extra to install. Set these consumer properties, pointing `bootstrap.servers` at the cluster's [IAM bootstrap brokers](https://docs.aws.amazon.com/msk/latest/developerguide/msk-get-bootstrap-brokers.html):
