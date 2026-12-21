@@ -1207,13 +1207,14 @@ public class ReadableInputQueue implements Closeable
    * Records the outcome of {@link #startPrefetch} for an input. A cached segment counts toward {@link #loadahead} from
    * the moment its prefetch has started: counted here rather than when the start was decided, so that a start that
    * comes to nothing leaves the budget alone, which is safe because nothing else starts prefetches of cached segments
-   * in between.
+   * in between. A prefetch is a fetch, so it also counts the file as active, as {@link #loadSegment} does for a load.
    */
   @GuardedBy("this")
   private void finishPrefetchStart(final PendingInput input, @Nullable final ListenableFuture<?> prefetchReady)
   {
     if (prefetchReady != null) {
       input.prefetchState = PrefetchState.STARTED;
+      input.segment().fileCounter().start();
       if (!input.counted && pendingNextInputs.get(input.future) == input) {
         input.counted = true;
         pendingLoadaheadCount++;

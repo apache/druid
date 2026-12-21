@@ -2085,11 +2085,18 @@ class ReadableInputQueueTest
     // Three cached segments, load-ahead of 1: one prefetch at a time. Each counts as a load-ahead once its prefetch
     // starts, and handing it out frees the budget for the next.
     final RecordingPrefetcher prefetcher = new RecordingPrefetcher(PrefetchBehavior.PENDING);
-    final ReadableInputQueue queue =
-        makeQueue(1, cachedSegmentOnDay(1), cachedSegmentOnDay(2), cachedSegmentOnDay(3));
+    final TestLoadableSegment day1 = cachedSegmentOnDay(1);
+    final TestLoadableSegment day2 = cachedSegmentOnDay(2);
+    final ReadableInputQueue queue = makeQueue(1, day1, day2, cachedSegmentOnDay(3));
     queue.start(prefetcher);
     Assertions.assertEquals(List.of(descriptorOnDay(1, 0)), prefetcher.descriptorsPrefetched());
     Assertions.assertEquals(3, queue.remaining());
+    Assertions.assertArrayEquals(
+        new long[]{1},
+        day1.counters.snapshot().getActiveFiles(),
+        "a prefetch counts the file as active, like a load"
+    );
+    Assertions.assertNull(day2.counters.snapshot(), "a cached input that is not prefetched stays pending");
 
     // A ready input goes before one whose prefetch is under way, which stays pending and keeps the budget.
     Assertions.assertEquals(descriptorOnDay(2, 0), takeReady(queue));
