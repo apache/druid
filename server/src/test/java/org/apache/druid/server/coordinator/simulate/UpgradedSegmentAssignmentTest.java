@@ -56,9 +56,9 @@ public class UpgradedSegmentAssignmentTest extends CoordinatorSimulationBaseTest
     v1 = segmentOfVersion("1");
     v2 = segmentOfVersion("2");
 
-    historicalT11 = createHistorical(1, Tier.T1, 10_000);
-    historicalT12 = createHistorical(2, Tier.T1, 10_000);
-    historicalT13 = createHistorical(3, Tier.T1, 10_000);
+    historicalT11 = createHistoricalWithDeepStoragePathCacheEntries(1, Tier.T1, 10_000);
+    historicalT12 = createHistoricalWithDeepStoragePathCacheEntries(2, Tier.T1, 10_000);
+    historicalT13 = createHistoricalWithDeepStoragePathCacheEntries(3, Tier.T1, 10_000);
   }
 
   private DataSegment segmentOfVersion(String version)

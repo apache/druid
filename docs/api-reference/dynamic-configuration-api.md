@@ -105,7 +105,7 @@ Host: http://ROUTER_IP:ROUTER_PORT
     "maxNonPrimaryReplicantsToLoad": 2147483647,
     "useRoundRobinSegmentAssignment": true,
     "smartSegmentLoading": true,
-    "preferAssignmentBySegmentLoadSpec": false,
+    "preferAssignmentBySegmentLoadSpec": true,
     "debugDimensions": null,
     "turboLoadingNodes": [],
     "cloneServers": {},

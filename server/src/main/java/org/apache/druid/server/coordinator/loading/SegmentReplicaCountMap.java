@@ -22,6 +22,7 @@ package org.apache.druid.server.coordinator.loading;
 import com.google.common.collect.Sets;
 import org.apache.druid.client.DataSegmentAndLoadProfile;
 import org.apache.druid.client.ImmutableDruidServer;
+import org.apache.druid.segment.loading.PartialLoadSpec;
 import org.apache.druid.server.coordinator.DruidCluster;
 import org.apache.druid.server.coordinator.ServerHolder;
 import org.apache.druid.timeline.DataSegment;
@@ -45,8 +46,8 @@ public class SegmentReplicaCountMap
   private final Map<SegmentId, Map<String, SegmentReplicaCount>> replicaCounts = new HashMap<>();
 
   /**
-   * Full-load replicas currently served, grouped by tier and {@link DataSegment#getLoadSpec()}, so we can assign a
-   * segment to a historical already serving the same load spec.
+   * Full-load replicas currently served, grouped by tier and deep-storage load spec, so a segment can be assigned
+   * to a historical already serving the same underlying data. Tombstones are excluded.
    */
   private final Map<String, Map<Map<String, Object>, List<ServerWithSegment>>> serversByLoadSpec = new HashMap<>();
 
@@ -71,8 +72,9 @@ public class SegmentReplicaCountMap
                   replicaCount.incrementLoaded();
 
                   if (trackLoadSpecs) {
-                    final Map<String, Object> loadSpec = segment.getLoadSpec();
-                    if (loadSpec != null && !loadSpec.isEmpty()) {
+                    final Map<String, Object> loadSpec =
+                        PartialLoadSpec.unwrapToDeepStorageLoadSpec(segment.getLoadSpec());
+                    if (loadSpec != null) {
                       serversByLoadSpec.computeIfAbsent(tier, t -> new HashMap<>())
                                        .computeIfAbsent(loadSpec, ls -> new ArrayList<>())
                                        .add(new ServerWithSegment(segment, serverHolder));
@@ -161,16 +163,17 @@ public class SegmentReplicaCountMap
   }
 
   /**
-   * Servers in {@code tier} already serving a full-load segment with the given {@code loadSpec}, paired with the
-   * matched replica.
+   * Servers in {@code tier} already serving a full-load segment backed by the same deep-storage data as
+   * {@code loadSpec}, paired with the matched replica.
    */
   public List<ServerWithSegment> getServersWithLoadSpec(String tier, Map<String, Object> loadSpec)
   {
-    if (loadSpec == null || loadSpec.isEmpty()) {
+    final Map<String, Object> unwrapped = PartialLoadSpec.unwrapToDeepStorageLoadSpec(loadSpec);
+    if (unwrapped == null) {
       return Collections.emptyList();
     }
     return serversByLoadSpec.getOrDefault(tier, Collections.emptyMap())
-                            .getOrDefault(loadSpec, Collections.emptyList());
+                            .getOrDefault(unwrapped, Collections.emptyList());
   }
 
   /**

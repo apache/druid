@@ -569,7 +569,7 @@ public class CoordinatorDynamicConfig
     static final boolean REPLICATE_AFTER_LOAD_TIMEOUT = false;
     static final boolean USE_ROUND_ROBIN_ASSIGNMENT = true;
     static final boolean SMART_SEGMENT_LOADING = true;
-    static final boolean PREFER_ASSIGNMENT_BY_SEGMENT_LOAD_SPEC = false;
+    static final boolean PREFER_ASSIGNMENT_BY_SEGMENT_LOAD_SPEC = true;
 
     static final double KILL_TASK_SLOT_RATIO = 0.1;
     static final int MAX_KILL_TASK_SLOTS = Integer.MAX_VALUE;

@@ -1102,8 +1102,10 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
   }
 
   /**
-   * Queues loads of {@code segment} on servers in {@code tier} already serving a replica with the same load spec, so
-   * they can reuse the cached copy instead of a fresh deep-storage download.
+   * Queues loads of {@code segment} on servers in {@code tier} already serving a replica backed by the same
+   * deep-storage data, so they can reuse the cached copy instead of a fresh download. Restricted to servers
+   * announcing {@code deepStoragePathCacheEntries}, since that's what makes the historical actually reuse the
+   * cached data instead of just downloading it again under the new segment id.
    *
    * @return Number of loads successfully queued, up to {@code numToLoad}.
    */
@@ -1115,20 +1117,17 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
       @Nullable PartialLoadProfile profile
   )
   {
-    final Map<String, Object> loadSpec = segment.getLoadSpec();
-    if (loadSpec == null || loadSpec.isEmpty()) {
-      return 0;
-    }
-
     final Set<ServerHolder> candidates = new LinkedHashSet<>();
-    for (SegmentReplicaCountMap.ServerWithSegment candidate : replicaCountMap.getServersWithLoadSpec(tier, loadSpec)) {
+    for (SegmentReplicaCountMap.ServerWithSegment candidate :
+        replicaCountMap.getServersWithLoadSpec(tier, segment.getLoadSpec())) {
       final ServerHolder server = candidate.server();
       final DataSegment matched = candidate.segment();
       // Trust the historical to reuse matched's cached data rather than need full additional space for segment.
       final boolean eligible = !server.isDecommissioning()
                                && !server.isLoadQueueFull()
                                && server.getActionOnSegment(segment) == null
-                               && !server.getServedSegments().contains(segment)
+                               && !server.isServingSegment(segment)
+                               && server.getServer().getMetadata().isDeepStoragePathCacheEntries()
                                && server.getAvailableSize() + matched.getSize() >= segment.getSize();
       if (eligible) {
         candidates.add(server);
