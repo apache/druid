@@ -33,6 +33,7 @@ import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.http.TaskStateLookup;
 import org.apache.druid.indexing.overlord.http.TotalWorkerCapacityResponse;
 import org.apache.druid.indexing.overlord.setup.WorkerBehaviorConfig;
+import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTask;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
@@ -44,6 +45,7 @@ import org.joda.time.Interval;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -172,11 +174,13 @@ public class TaskQueryTool
                   taskInfo.getCreatedTime(),
                   taskInfo.getCreatedTime(),
                   status.getStatusCode(),
+                  status.getStatusCode(),
                   null,
                   status.getDuration(),
                   status.getLocation(),
                   task.getDataSource(),
-                  status.getErrorMsg()
+                  status.getErrorMsg(),
+                  extractTaskGroupId(task)
               )
           );
         }
@@ -186,6 +190,16 @@ public class TaskQueryTool
     } else {
       return getTaskStatusPlusList(TaskStateLookup.ALL, null, null, 0, null);
     }
+  }
+
+  @Nullable
+  private static Integer extractTaskGroupId(Task task)
+  {
+    // Only seekable-stream ingestion tasks (Kafka, Kinesis, etc.) carry a supervisor-assigned taskGroupId.
+    if (task instanceof SeekableStreamIndexTask) {
+      return ((SeekableStreamIndexTask<?, ?, ?>) task).getIOConfig().getTaskGroupId();
+    }
+    return null;
   }
 
   /**
@@ -256,6 +270,8 @@ public class TaskQueryTool
     }
     final List<TaskStatusPlus> taskStatusPlusList = taskStatusPlusStream.collect(Collectors.toList());
 
+    final Map<String, Integer> taskGroupIdByTaskId = getActiveTaskGroupIds();
+
     // Separate complete and active tasks from taskStorage.
     // Note that taskStorage can return only either complete tasks or active tasks per TaskLookupType.
     final List<TaskStatusPlus> completeTaskStatusPlusList = new ArrayList<>();
@@ -287,11 +303,13 @@ public class TaskQueryTool
                   statusPlus.getCreatedTime(),
                   runnerWorkItem.getQueueInsertionTime(),
                   statusPlus.getStatusCode(),
+                  statusPlus.getStatusCode(),
                   taskRunner.getRunnerTaskState(statusPlus.getId()), // this is racy for remoteTaskRunner
                   statusPlus.getDuration(),
                   runnerWorkItem.getLocation(), // location in taskInfo is only updated after the task is done.
                   statusPlus.getDataSource(),
-                  statusPlus.getErrorMsg()
+                  statusPlus.getErrorMsg(),
+                  taskGroupIdByTaskId.getOrDefault(statusPlus.getId(), statusPlus.getTaskGroupId())
               )
           );
         }
@@ -299,6 +317,22 @@ public class TaskQueryTool
     });
 
     return taskStatuses;
+  }
+
+  private Map<String, Integer> getActiveTaskGroupIds()
+  {
+    final Optional<TaskQueue> taskQueue = taskMaster.getTaskQueue();
+    if (!taskQueue.isPresent()) {
+      return Collections.emptyMap();
+    }
+    final Map<String, Integer> result = new HashMap<>();
+    for (TaskInfo taskInfo : taskQueue.get().getTaskInfos()) {
+      final Integer taskGroupId = extractTaskGroupId(taskInfo.getTask());
+      if (taskGroupId != null) {
+        result.put(taskInfo.getTask().getId(), taskGroupId);
+      }
+    }
+    return result;
   }
 
   /**
@@ -323,11 +357,13 @@ public class TaskQueryTool
         statusPlus.getCreatedTime(),
         statusPlus.getQueueInsertionTime(),
         statusPlus.getStatusCode(),
+        statusPlus.getStatusCode(),
         statusPlus.getRunnerStatusCode(),
         statusPlus.getDuration(),
         statusPlus.getLocation(),
         statusPlus.getDataSource(),
-        StringUtils.format("Last lock attempt failed: %s", lockFailure)
+        StringUtils.format("Last lock attempt failed: %s", lockFailure),
+        statusPlus.getTaskGroupId()
     );
   }
 
