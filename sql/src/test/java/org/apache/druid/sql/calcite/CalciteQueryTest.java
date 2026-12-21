@@ -8065,7 +8065,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountDistinct()
   {
-    msqIncompatible();
     testQuery(
         "SELECT SUM(cnt), COUNT(distinct dim2), COUNT(distinct unique_dim1) FROM druid.foo",
         ImmutableList.of(
@@ -8185,13 +8184,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
-  @NotYetSupported(Modes.DD_INCORRECT_RESULTS_EMPTY_STRING)
   @Test
   public void testApproxCountDistinctWhenHllDisabled()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     // When HLL is disabled, APPROX_COUNT_DISTINCT is still approximate.
     testQuery(
         PLANNER_CONFIG_NO_HLL,
@@ -8225,9 +8220,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testApproxCountDistinctBuiltin()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     testQuery(
         "SELECT APPROX_COUNT_DISTINCT_BUILTIN(dim2) FROM druid.foo",
         ImmutableList.of(
@@ -8251,6 +8243,40 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{3L}
+        )
+    );
+  }
+
+  @Test
+  public void testApproxCountDistinctBuiltinWithGrouping()
+  {
+    testQuery(
+        "SELECT dim2, APPROX_COUNT_DISTINCT_BUILTIN(dim2) FROM druid.foo GROUP BY 1",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(
+                            aggregators(
+                                new CardinalityAggregatorFactory(
+                                    "a0",
+                                    null,
+                                    dimensions(new DefaultDimensionSpec("dim2", null)),
+                                    false,
+                                    true
+                                )
+                            )
+                        )
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, 0L},
+            new Object[]{"", 1L},
+            new Object[]{"a", 1L},
+            new Object[]{"abc", 1L}
         )
     );
   }
@@ -8543,7 +8569,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testApproxCountDistinct()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
 
     testQuery(
         "SELECT\n"
@@ -9284,9 +9309,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountDistinctArithmetic()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     testQuery(
         "SELECT\n"
         + "  SUM(cnt),\n"
@@ -16639,7 +16661,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testComplexDecodeAgg()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
     testQuery(
         "SELECT APPROX_COUNT_DISTINCT_BUILTIN(COMPLEX_DECODE_BASE64('hyperUnique',PARSE_JSON(TO_JSON_STRING(unique_dim1)))) from druid.foo",
         ImmutableList.of(
@@ -16673,7 +16694,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testComplexDecodeAggWithCastedTypeName()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
     testQuery(
         "SELECT "
         + "APPROX_COUNT_DISTINCT_BUILTIN(COMPLEX_DECODE_BASE64(CAST('hyperUnique' AS VARCHAR),PARSE_JSON(TO_JSON_STRING(unique_dim1)))) "
