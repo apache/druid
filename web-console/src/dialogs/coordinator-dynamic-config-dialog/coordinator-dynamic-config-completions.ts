@@ -37,7 +37,7 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
       {
         value: 'preferAssignmentBySegmentLoadSpec',
         documentation:
-          'Prefer assigning a segment to a Historical already serving a different segment with the same load spec, so it can reuse the cached copy (default: false)',
+          'Prefer assigning a segment to a Historical already serving a different segment with the same load spec, so it can reuse the cached copy (default: true)',
       },
       {
         value: 'maxSegmentsToMove',
@@ -167,9 +167,9 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
     completions: [
       {
         value: 'true',
-        documentation: 'Prefer assigning to a Historical already serving the same load spec',
+        documentation: 'Prefer assigning to a Historical already serving the same load spec (default)',
       },
-      { value: 'false', documentation: 'Assign using the normal strategy (default)' },
+      { value: 'false', documentation: 'Assign using the normal strategy' },
     ],
   },
   // Numeric values
