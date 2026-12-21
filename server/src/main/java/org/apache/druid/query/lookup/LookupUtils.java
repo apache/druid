@@ -19,7 +19,9 @@
 
 package org.apache.druid.query.lookup;
 
+import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import com.google.common.collect.Maps;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 
@@ -74,22 +76,36 @@ public class LookupUtils
 
   @Nullable
   private static LookupExtractorFactoryContainer tryConvertObjectToLookupConfig(
-      String lookupName,
-      Object o,
-      ObjectMapper objectMapper)
+      final String lookupName,
+      final Object o,
+      final ObjectMapper objectMapper
+  )
   {
     try {
-      byte[] lookupConfigBytes = objectMapper.writeValueAsBytes(o);
-      return objectMapper.readValue(
-          lookupConfigBytes,
-          LookupExtractorFactoryContainer.class
+      final byte[] lookupConfigBytes = objectMapper.writeValueAsBytes(o);
+      return objectMapper.readerFor(LookupExtractorFactoryContainer.class)
+                         .without(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
+                         .readValue(lookupConfigBytes);
+    }
+    catch (InvalidTypeIdException e) {
+      // Log only getOriginalMessage() so the warning keeps missing-extension details without raw JSON source snippets.
+      LOG.warn(
+          "Lookup [%s] could not be deserialized due to error [%s]. Please check its configuration.",
+          lookupName,
+          e.getOriginalMessage()
       );
+      LOG.debug(e, "Failed to deserialize lookup [%s].", lookupName);
     }
     catch (IOException e) {
-      LOG.warn("Lookup [%s] could not be serialized properly. Please check its configuration. Error: %s",
-               lookupName,
-               e.getMessage()
+      // Do not log the exception message at WARN level as it may contain sensitive configuration values.
+      LOG.warn(
+          "Lookup [%s] could not be deserialized due to error [%s]. "
+          + "Please check its configuration. Enable debug logging for class [%s] to see the full error.",
+          lookupName,
+          e.getClass().getSimpleName(),
+          LookupUtils.class.getName()
       );
+      LOG.debug(e, "Failed to deserialize lookup [%s].", lookupName);
     }
     return null;
   }
