@@ -24,6 +24,7 @@ import com.google.common.base.Optional;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Inject;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.DataSourceMetadata;
@@ -36,13 +37,16 @@ import org.apache.druid.indexing.overlord.TaskStorage;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorManager;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutors;
+import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 
+import javax.annotation.Nullable;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BiFunction;
 
 public class TaskActionToolbox
 {
+  private static final Logger log = new Logger(TaskActionToolbox.class);
   private final GlobalTaskLockbox taskLockbox;
   private final TaskStorage taskStorage;
   private final SegmentAllocationQueue segmentAllocationQueue;
@@ -156,7 +160,9 @@ public class TaskActionToolbox
   /**
    * Performs the segment publish action when the given task is unblocked for publish.
    * A streaming task must wait for previously created tasks that are
-   * yet to publish offsets for an overlapping set of partitions.
+   * yet to publish offsets for an overlapping set of partitions. If the supervisor
+   * is not found (for example, after termination), proceeds directly with the publish
+   * action without failing retryable offset mismatches as non-retryable.
    */
   public ListenableFuture<SegmentPublishResult> publishSegmentsWhenReady(
       Task task,
@@ -165,16 +171,24 @@ public class TaskActionToolbox
       BiFunction<Task, TaskActionToolbox, SegmentPublishResult> publishAction
   )
   {
-    // Try publishing later if the failure was due to offset mismatch
     final ListenableFuture<Boolean> taskReadyToPublishFuture;
+    final boolean supervisorVerified;
     if (startMetadata == null || supervisorId == null) {
       taskReadyToPublishFuture = Futures.immediateFuture(true);
+      supervisorVerified = false;
     } else {
-      taskReadyToPublishFuture = supervisorManager.isTaskReadyToPublishSegments(
+      final ListenableFuture<Boolean> supervisorFuture = getTaskReadyToPublishFuture(
           supervisorId,
           task.getId(),
           startMetadata
       );
+      if (supervisorFuture == null) {
+        taskReadyToPublishFuture = Futures.immediateFuture(true);
+        supervisorVerified = false;
+      } else {
+        taskReadyToPublishFuture = supervisorFuture;
+        supervisorVerified = true;
+      }
     }
 
     return Futures.transform(
@@ -182,7 +196,7 @@ public class TaskActionToolbox
         readyToPublish -> {
           if (Boolean.TRUE.equals(readyToPublish)) {
             final SegmentPublishResult result = publishAction.apply(task, this);
-            if (result.isOffsetMismatch() && !result.isSuccess() && result.isRetryable()) {
+            if (supervisorVerified && result.isOffsetMismatch() && !result.isSuccess() && result.isRetryable()) {
               // Do not retry offset mismatch failures since task is already
               // unblocked for publish and retrying will not fix the mismatch.
               return SegmentPublishResult.fail("Non-retryable metadata mismatch error: " + result.getErrorMsg());
@@ -195,5 +209,32 @@ public class TaskActionToolbox
         },
         actionExec
     );
+  }
+
+  @Nullable
+  private ListenableFuture<Boolean> getTaskReadyToPublishFuture(
+      String supervisorId,
+      String taskId,
+      DataSourceMetadata startMetadata
+  )
+  {
+    try {
+      return supervisorManager.isTaskReadyToPublishSegments(
+          supervisorId,
+          taskId,
+          startMetadata
+      );
+    }
+    catch (DruidException e) {
+      if (e.getCategory() == DruidException.Category.NOT_FOUND) {
+        log.info(
+            "Supervisor[%s] not found while checking publish readiness for task[%s]. Proceeding with segment publish.",
+            supervisorId,
+            taskId
+        );
+        return null;
+      }
+      throw e;
+    }
   }
 }

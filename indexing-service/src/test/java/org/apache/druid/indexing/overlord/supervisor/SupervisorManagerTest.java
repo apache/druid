@@ -54,6 +54,7 @@ import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.metadata.MetadataSupervisorManager;
 import org.apache.druid.metadata.PendingSegmentRecord;
 import org.apache.druid.segment.indexing.DataSchema;
@@ -72,12 +73,18 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nullable;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @ExtendWith(EasyMockExtension.class)
 public class SupervisorManagerTest extends EasyMockSupport
@@ -1303,6 +1310,255 @@ public class SupervisorManagerTest extends EasyMockSupport
         manager.isTaskReadyToPublishSegments(supervisorId, readyTaskId, startMetadata);
     Assertions.assertTrue(readyTaskFuture.isDone());
     Assertions.assertTrue(readyTaskFuture.get());
+  }
+
+  @Test
+  public void test_isTaskReadyToPublishSegments_returnsFalse_whileSupervisorIsBeingReplaced() throws Exception
+  {
+    final String supervisorId = "supervisor1";
+    final SeekableStreamSupervisor<Integer, String, ByteEntity> oldSupervisor =
+        EasyMock.createMock(SeekableStreamSupervisor.class);
+    final SeekableStreamSupervisor<Integer, String, ByteEntity> newSupervisor =
+        EasyMock.createMock(SeekableStreamSupervisor.class);
+
+    final CountDownLatch stopEntered = new CountDownLatch(1);
+    final CountDownLatch allowStopToFinish = new CountDownLatch(1);
+    final CountDownLatch startEntered = new CountDownLatch(1);
+    final CountDownLatch allowStartToFinish = new CountDownLatch(1);
+
+    final SupervisorSpec initialSpec = new VersionedTestSupervisorSpec(supervisorId, oldSupervisor, 1, true);
+    final SupervisorSpec replacementSpec = new VersionedTestSupervisorSpec(supervisorId, newSupervisor, 2, true);
+
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(Map.of(supervisorId, initialSpec));
+    oldSupervisor.start();
+    EasyMock.expect(oldSupervisor.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    oldSupervisor.stop(true);
+    EasyMock.expectLastCall().andAnswer(() -> {
+      stopEntered.countDown();
+      Assertions.assertTrue(allowStopToFinish.await(10, TimeUnit.SECONDS));
+      return null;
+    });
+
+    newSupervisor.start();
+    EasyMock.expectLastCall().andAnswer(() -> {
+      startEntered.countDown();
+      Assertions.assertTrue(allowStartToFinish.await(10, TimeUnit.SECONDS));
+      return null;
+    });
+    EasyMock.expect(newSupervisor.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    EasyMock.expect(newSupervisor.isTaskReadyToPublishSegments(EasyMock.eq("task1"), EasyMock.anyObject()))
+            .andReturn(Futures.immediateFuture(true))
+            .once();
+    metadataSupervisorManager.insert(EasyMock.eq(supervisorId), EasyMock.eq(replacementSpec));
+
+    replayAll();
+    EasyMock.replay(oldSupervisor, newSupervisor);
+
+    manager.start();
+
+    final DataSourceMetadata startMetadata = TestSeekableStreamDataSourceMetadata.start("topic", Map.of("0", "10"));
+    final ExecutorService executor = Execs.singleThreaded("supervisor-replace-test-%d");
+    try {
+      final Future<SupervisorSpecUpdateResult> replaceFuture = executor.submit(
+          () -> manager.createOrUpdateAndStartSupervisor(replacementSpec, true)
+      );
+
+      // While oldSupervisor.stop() is running, publish readiness is deferred instead of querying the stopping supervisor.
+      Assertions.assertTrue(stopEntered.await(10, TimeUnit.SECONDS));
+      final ListenableFuture<Boolean> duringStop =
+          manager.isTaskReadyToPublishSegments(supervisorId, "task1", startMetadata);
+      Assertions.assertTrue(duringStop.isDone());
+      Assertions.assertFalse(duringStop.get());
+      allowStopToFinish.countDown();
+
+      // While newSupervisor.start() is running, oldSupervisor has already been removed from the map.
+      Assertions.assertTrue(startEntered.await(10, TimeUnit.SECONDS));
+      Assertions.assertFalse(manager.getSupervisorSpec(supervisorId).isPresent());
+      final ListenableFuture<Boolean> duringStart =
+          manager.isTaskReadyToPublishSegments(supervisorId, "task1", startMetadata);
+      Assertions.assertTrue(duringStart.isDone());
+      Assertions.assertFalse(duringStart.get());
+      allowStartToFinish.countDown();
+
+      final SupervisorSpecUpdateResult updateResult = replaceFuture.get(10, TimeUnit.SECONDS);
+      Assertions.assertTrue(updateResult.isRestarted());
+
+      // Once replacement finishes, publish readiness delegates to the new supervisor.
+      final ListenableFuture<Boolean> afterReplace =
+          manager.isTaskReadyToPublishSegments(supervisorId, "task1", startMetadata);
+      Assertions.assertTrue(afterReplace.isDone());
+      Assertions.assertTrue(afterReplace.get());
+    }
+    finally {
+      allowStopToFinish.countDown();
+      allowStartToFinish.countDown();
+      executor.shutdownNow();
+    }
+
+    verifyAll();
+    EasyMock.verify(oldSupervisor, newSupervisor);
+  }
+
+  @Test
+  public void test_isTaskReadyToPublishSegments_clearsRestartingState_whenSuspendFails() throws Exception
+  {
+    final String supervisorId = "supervisor1";
+    final SeekableStreamSupervisor<Integer, String, ByteEntity> oldSupervisor =
+        EasyMock.createMock(SeekableStreamSupervisor.class);
+    final SeekableStreamSupervisor<Integer, String, ByteEntity> failingSuspendedSupervisor =
+        EasyMock.createMock(SeekableStreamSupervisor.class);
+
+    final CountDownLatch startEntered = new CountDownLatch(1);
+    final CountDownLatch allowStartToFail = new CountDownLatch(1);
+
+    final SupervisorSpec initialSpec = new TestSupervisorSpec(
+        supervisorId,
+        oldSupervisor,
+        false,
+        failingSuspendedSupervisor
+    );
+
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(Map.of(supervisorId, initialSpec));
+    oldSupervisor.start();
+    EasyMock.expect(oldSupervisor.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    oldSupervisor.stop(true);
+
+    failingSuspendedSupervisor.start();
+    EasyMock.expectLastCall().andAnswer(() -> {
+      startEntered.countDown();
+      Assertions.assertTrue(allowStartToFail.await(10, TimeUnit.SECONDS));
+      throw new RuntimeException("boom");
+    });
+    EasyMock.expect(failingSuspendedSupervisor.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+
+    replayAll();
+    EasyMock.replay(oldSupervisor, failingSuspendedSupervisor);
+
+    manager.start();
+
+    final DataSourceMetadata startMetadata = TestSeekableStreamDataSourceMetadata.start("topic", Map.of("0", "10"));
+    final ExecutorService executor = Execs.singleThreaded("supervisor-suspend-fail-test-%d");
+    try {
+      final Future<Boolean> suspendFuture = executor.submit(
+          () -> manager.suspendOrResumeSupervisor(supervisorId, true)
+      );
+
+      Assertions.assertTrue(startEntered.await(10, TimeUnit.SECONDS));
+      Assertions.assertFalse(manager.getSupervisorSpec(supervisorId).isPresent());
+      final ListenableFuture<Boolean> duringSuspend =
+          manager.isTaskReadyToPublishSegments(supervisorId, "task1", startMetadata);
+      Assertions.assertTrue(duringSuspend.isDone());
+      Assertions.assertFalse(duringSuspend.get());
+
+      allowStartToFail.countDown();
+      Assertions.assertThrows(Exception.class, () -> suspendFuture.get(10, TimeUnit.SECONDS));
+
+      // After the failed replacement, the restarting flag is cleared and the missing supervisor throws NOT_FOUND.
+      final DruidException exception = Assertions.assertThrows(
+          DruidException.class,
+          () -> manager.isTaskReadyToPublishSegments(supervisorId, "task1", startMetadata)
+      );
+      Assertions.assertEquals(DruidException.Category.NOT_FOUND, exception.getCategory());
+    }
+    finally {
+      allowStartToFail.countDown();
+      executor.shutdownNow();
+    }
+
+    verifyAll();
+    EasyMock.verify(oldSupervisor, failingSuspendedSupervisor);
+  }
+
+  @Test
+  public void test_isTaskReadyToPublishSegments_neverThrowsNotFound_duringConcurrentRestarts() throws Exception
+  {
+    final String supervisorId = "supervisor1";
+    final Supervisor stubSupervisor = new Supervisor()
+    {
+      @Override
+      public void start()
+      {
+      }
+
+      @Override
+      public void stop(boolean stopGracefully)
+      {
+      }
+
+      @Override
+      public SupervisorReport getStatus()
+      {
+        return null;
+      }
+
+      @Override
+      public SupervisorStateManager.State getState()
+      {
+        return null;
+      }
+
+      @Override
+      public void reset(DataSourceMetadata dataSourceMetadata)
+      {
+      }
+    };
+
+    final SupervisorSpec initialSpec = new TestSupervisorSpec(supervisorId, stubSupervisor);
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(Map.of(supervisorId, initialSpec));
+    replayAll();
+
+    manager.start();
+
+    final int numReaders = Math.max(4, Runtime.getRuntime().availableProcessors() + 1);
+    final CountDownLatch workersReady = new CountDownLatch(numReaders + 1);
+    final CountDownLatch startSignal = new CountDownLatch(1);
+    final AtomicBoolean done = new AtomicBoolean(false);
+    final ExecutorService executor = Execs.multiThreaded(numReaders + 1, "supervisor-restart-concurrency-test-%d");
+
+    try {
+      final List<Future<?>> readerFutures = new ArrayList<>();
+      for (int i = 0; i < numReaders; i++) {
+        final String taskId = "task-" + i;
+        readerFutures.add(executor.submit(() -> {
+          workersReady.countDown();
+          Assertions.assertTrue(startSignal.await(10, TimeUnit.SECONDS));
+          while (!done.get()) {
+            final Boolean ready = manager.isTaskReadyToPublishSegments(supervisorId, taskId, null).get();
+            Assertions.assertNotNull(ready);
+          }
+          return null;
+        }));
+      }
+
+      final Future<?> writerFuture = executor.submit(() -> {
+        workersReady.countDown();
+        Assertions.assertTrue(startSignal.await(10, TimeUnit.SECONDS));
+        try {
+          for (int i = 0; i < 100; i++) {
+            manager.createOrUpdateAndStartSupervisor(new TestSupervisorSpec(supervisorId, stubSupervisor), false);
+          }
+        }
+        finally {
+          done.set(true);
+        }
+        return null;
+      });
+
+      Assertions.assertTrue(workersReady.await(10, TimeUnit.SECONDS));
+      startSignal.countDown();
+
+      writerFuture.get(30, TimeUnit.SECONDS);
+      for (Future<?> readerFuture : readerFutures) {
+        readerFuture.get(30, TimeUnit.SECONDS);
+      }
+    }
+    finally {
+      done.set(true);
+      startSignal.countDown();
+      executor.shutdownNow();
+    }
+
+    verifyAll();
   }
 
   @Test
