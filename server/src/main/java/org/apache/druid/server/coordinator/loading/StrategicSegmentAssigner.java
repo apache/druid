@@ -495,8 +495,9 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
   }
 
   /**
-   * Queues matching partial-load requests on up to {@code numToLoad} eligible servers, preferring in-place reloads
-   * over fresh loads.
+   * Queues matching partial-load requests on up to {@code numToLoad} eligible servers, preferring in-place reloads,
+   * then fresh loads on servers already serving the same deep-storage data under a different segment id, then
+   * ordinary fresh loads.
    * <p>
    * A stale-loaded server already holds the segment's metadata plus whatever the previous rule pinned, and the
    * historical honors a partial-load request there by swapping the rule on that cache entry: only the delta the new
@@ -565,9 +566,32 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
       return numLoadsQueued;
     }
 
+    // Among the fresh candidates (no relationship to this segment at all), prefer ones already serving a full-load
+    // replica backed by the same deep-storage data, same as the full-load path.
+    if (preferAssignmentBySegmentLoadSpec) {
+      numLoadsQueued += loadPartialReplicasWithMatchingLoadSpec(
+          numToLoad - numLoadsQueued,
+          segment,
+          tier,
+          new HashSet<>(freshCandidates),
+          isAlreadyLoadedOnTier,
+          profile
+      );
+      if (numLoadsQueued >= numToLoad) {
+        return numLoadsQueued;
+      }
+    }
+
     // Built only once the in-place reloads have fallen short: RoundRobinServerSelector advances its per-tier cursor
     // past ineligible servers as soon as the iterator is constructed, so an unused one still perturbs placement.
-    final Iterator<ServerHolder> freshDestinations = serversToLoadSegment(segment, tier, freshCandidates);
+    // Servers already queued just above are excluded, since the snapshot in freshCandidates predates that queuing.
+    final List<ServerHolder> remainingFreshCandidates =
+        preferAssignmentBySegmentLoadSpec
+        ? freshCandidates.stream()
+                         .filter(server -> server.getActionOnSegment(segment) == null)
+                         .collect(Collectors.toList())
+        : freshCandidates;
+    final Iterator<ServerHolder> freshDestinations = serversToLoadSegment(segment, tier, remainingFreshCandidates);
     if (inPlaceDestinations.isEmpty() && !freshDestinations.hasNext()) {
       incrementSkipStat(Stats.Segments.ASSIGN_SKIPPED, "No eligible server", segment, tier);
       return 0;
@@ -580,6 +604,34 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
         isAlreadyLoadedOnTier,
         profile
     );
+  }
+
+  /**
+   * Queues partial-load requests on up to {@code numToLoad} of {@code freshCandidates} that already serve a
+   * full-load replica backed by the same deep-storage data, so they can reuse the cached copy. Every member of
+   * {@code freshCandidates} already passed {@link ServerHolder#canLoadSegment}, which checks capacity against
+   * {@code segment}'s full size, so no additional capacity check is needed here.
+   *
+   * @return Number of loads successfully queued, up to {@code numToLoad}.
+   */
+  private int loadPartialReplicasWithMatchingLoadSpec(
+      int numToLoad,
+      DataSegment segment,
+      String tier,
+      Set<ServerHolder> freshCandidates,
+      boolean isAlreadyLoadedOnTier,
+      @Nullable PartialLoadProfile profile
+  )
+  {
+    final Set<ServerHolder> candidates = new LinkedHashSet<>();
+    for (SegmentReplicaCountMap.ServerWithSegment candidate :
+        replicaCountMap.getServersWithLoadSpec(tier, segment.getLoadSpec())) {
+      final ServerHolder server = candidate.server();
+      if (freshCandidates.contains(server) && server.getServer().getMetadata().isDeepStoragePathCacheEntries()) {
+        candidates.add(server);
+      }
+    }
+    return queuePartialLoads(numToLoad, segment, candidates.iterator(), isAlreadyLoadedOnTier, profile);
   }
 
   /**
