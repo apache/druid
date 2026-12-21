@@ -1101,19 +1101,22 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
 
   /**
    * If any storage location has a non-{@link PartialSegmentMetadataCacheEntry} cache entry at the identifier of
-   * {@code dataSegment}, attempt to evict it via {@link StorageLocation#removeUnheldWeakEntry}. This handles the
-   * config-flip scenario
-   * where a segment with a {@link PartialLoadSpec} wrapper was previously queried while
-   * {@code virtualStoragePartialDownloadsEnabled=false} ({@link #acquireSegment} created a
-   * {@link CompleteSegmentCacheEntry} at this id, and a subsequent partial-load rule cannot reserve here without
-   * evicting the stale entry first).
+   * {@code dataSegment}, attempt to evict it via {@link StorageLocation#removeUnheldWeakEntry}, since a partial-load
+   * rule cannot reserve a partial entry at an identifier that has one. This handles the config-flip scenario where
+   * the files were previously downloaded in full while {@code virtualStoragePartialDownloadsEnabled=false}
+   * ({@link #acquireSegment} created a {@link CompleteSegmentCacheEntry} at this id).
+   * <p>
+   * The entry is not necessarily left over from {@code dataSegment} itself: with
+   * {@link SegmentLoaderConfig#isDeepStoragePathCacheEntries()} it can be what another segment with the same load
+   * spec is served out of. Evicting it does not take anything away from that segment other than its local copy, as
+   * any eviction of an unheld weak entry does: it is served out of the partial entry that takes this one's place.
    * <p>
    * {@link StorageLocation#removeUnheldWeakEntry} is a no-op when the entry is held (in-flight query), so we
    * detect via {@link StorageLocation#getCacheEntry} whether eviction actually happened. If not, throw a retryable
    * {@link SegmentLoadingException}: the coordinator's load queue retries on the next sync, and by then the query
    * should have released the hold and eviction will succeed.
    */
-  private void evictStaleNonPartialWeakEntry(DataSegment dataSegment) throws SegmentLoadingException
+  private void evictNonPartialWeakEntry(DataSegment dataSegment) throws SegmentLoadingException
   {
     final CacheEntryIdentifier id = identifierFor(dataSegment);
     for (StorageLocation location : locations) {
@@ -1125,17 +1128,19 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
       final CacheEntry stillThere = location.getCacheEntry(id);
       if (stillThere != null) {
         throw new SegmentLoadingException(
-            "Stale non-partial cache entry[%s] at id[%s] on location[%s] blocks partial-load reservation and is "
-            + "currently held; the coordinator's load queue will retry",
+            "Non-partial cache entry[%s] at id[%s] on location[%s] blocks partial-load reservation for segment[%s] "
+            + "and is currently held; the coordinator's load queue will retry",
             stillThere.getClass().getSimpleName(),
             id,
-            location.getPath()
+            location.getPath(),
+            dataSegment.getId()
         );
       }
       log.info(
-          "Evicted stale non-partial cache entry[%s] at location[%s] to make room for partial-load rule on "
+          "Evicted non-partial cache entry[%s] at id[%s] on location[%s] to make room for partial-load rule on "
           + "segment[%s]",
           entry.getClass().getSimpleName(),
+          id,
           location.getPath(),
           dataSegment.getId()
       );
@@ -1408,10 +1413,10 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           return dataSegment;
         }
 
-        // Committed to attempting the rule now. If a stale non-partial cache entry sits at this segment's identifier
+        // Committed to attempting the rule now. If a non-partial cache entry sits at this segment's identifier
         // (a complete created by a prior acquireSegment while virtualStoragePartialDownloadsEnabled=false, for
         // example), evict it before any partial-entry lookup or reservation.
-        evictStaleNonPartialWeakEntry(dataSegment);
+        evictNonPartialWeakEntry(dataSegment);
 
         final ReservedPartial reserved = findOrReservePartial(dataSegment, rangeReader);
         try {
@@ -2078,7 +2083,7 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   /**
    * Whether any location holds a cache entry for {@code id} that is <em>not</em> a
    * {@link PartialSegmentMetadataCacheEntry}. Such an entry never carries a partial-load rule, and it is what
-   * {@link #evictStaleNonPartialWeakEntry} has to clear out of the way before a partial entry can be reserved at the
+   * {@link #evictNonPartialWeakEntry} has to clear out of the way before a partial entry can be reserved at the
    * same id. Callers that are not going to reserve one use this to skip the partial-entry lookup, whose defensive
    * type-check would otherwise throw on it.
    */
@@ -2236,10 +2241,10 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   private void reapplyRuleFromInfoFile(DataSegment dataSegment, PartialSegmentMetadataCacheEntry partial)
       throws SegmentLoadingException
   {
-    // evict any stale non-partial cache entry at this segment's identifier before touching the partial state.
+    // evict any non-partial cache entry at this segment's identifier before touching the partial state.
     // Bootstrap ordering today produces a partial entry for the passed-in `partial`, so this is expected
     // to be a no-op except during a config switch.
-    evictStaleNonPartialWeakEntry(dataSegment);
+    evictNonPartialWeakEntry(dataSegment);
 
     final PartialLoadSpec wrapper = materializePartialLoadSpec(dataSegment);
     final PartialSegmentFileMapperV10 mapper = partial.getFileMapper();

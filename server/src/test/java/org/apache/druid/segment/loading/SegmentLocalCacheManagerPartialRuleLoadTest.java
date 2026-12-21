@@ -1435,6 +1435,90 @@ class SegmentLocalCacheManagerPartialRuleLoadTest
   }
 
   @Test
+  void testRuleOfSegmentSharingAnEntryReplacesNonPartialEntryThatServesTheOtherSegment() throws Exception
+  {
+    // A rule for one segment has to clear a non-partial entry out of the way even when that entry is what another
+    // segment with the same load spec is served out of. Both segments are served out of the partial entry afterwards.
+    deepStoragePathCacheEntries = true;
+    final String upgradedFingerprint = "v1:rule-of-upgraded-segment";
+    final DataSegment original = plainSegment();
+    final DataSegment upgraded = upgradedCopyOf(partialWrapperSegment(List.of(AGG_BUNDLE), upgradedFingerprint));
+
+    // With partial downloads off, a query downloads all of the original into a non-partial entry.
+    final SegmentLocalCacheManager partialsOff = makeManager(true, false);
+    try {
+      partialsOff.load(original);
+      partialsOff.storeInfoFile(original);
+      try (AcquireSegmentAction action = partialsOff.acquireSegment(original, AcquireMode.FULL)) {
+        action.await();
+        action.release().getSegment().orElseThrow().close();
+      }
+    }
+    finally {
+      shutdownManager(partialsOff);
+    }
+
+    // After a restart with partial downloads on, the non-partial entry is back and serves the original.
+    manager = makeManager(true, true);
+    final StorageLocation location = manager.getLocations().get(0);
+    Assertions.assertEquals(List.of(original), manager.getCachedSegments());
+    manager.bootstrap(original, SegmentLazyLoadFailCallback.NOOP);
+    final CacheEntryIdentifier id = manager.identifierFor(original);
+    Assertions.assertEquals(id, manager.identifierFor(upgraded));
+    final CacheEntry nonPartial = location.getCacheEntry(id);
+    Assertions.assertNotNull(nonPartial);
+    Assertions.assertFalse(nonPartial instanceof PartialSegmentMetadataCacheEntry);
+    try {
+      // While a query of the original holds that entry, the rule of the upgraded segment cannot be applied.
+      try (Segment held = manager.acquireCachedSegment(SEGMENT_ID, AcquireMode.FULL).orElseThrow()) {
+        Assertions.assertThrows(SegmentLoadingException.class, () -> manager.load(upgraded));
+        Assertions.assertSame(nonPartial, location.<CacheEntry>getCacheEntry(id));
+        Assertions.assertEquals(4, countRows(held, CursorBuildSpec.FULL_SCAN));
+      }
+
+      // Once nothing holds it, the rule is applied, and a partial entry takes the place of the non-partial one.
+      manager.load(upgraded);
+      manager.storeInfoFile(upgraded);
+      final CacheEntry partial = location.getCacheEntry(id);
+      Assertions.assertInstanceOf(PartialSegmentMetadataCacheEntry.class, partial);
+      Assertions.assertEquals(upgradedFingerprint, manager.getRuleFingerprintForSegment(upgraded.getId()));
+      Assertions.assertNull(manager.getRuleFingerprintForSegment(SEGMENT_ID));
+      Assertions.assertEquals(Set.of(id.toString()), cacheDirectories());
+      Assertions.assertTrue(infoFile(original).exists());
+      Assertions.assertTrue(infoFile(upgraded).exists());
+
+      // The original is still served, under its own id and with all of its rows, out of the partial entry.
+      try (Segment cached = manager.acquireCachedSegment(SEGMENT_ID, AcquireMode.PARTIAL).orElseThrow()) {
+        Assertions.assertEquals(SEGMENT_ID, cached.getId());
+        Assertions.assertEquals(4, countRows(cached, CursorBuildSpec.FULL_SCAN));
+      }
+      try (AcquireSegmentAction action = manager.acquireSegment(original, AcquireMode.FULL)) {
+        action.await();
+        try (Segment acquired = action.release().getSegment().orElseThrow()) {
+          Assertions.assertEquals(SEGMENT_ID, acquired.getId());
+          Assertions.assertEquals(4, countRows(acquired, CursorBuildSpec.FULL_SCAN));
+        }
+      }
+      Assertions.assertSame(partial, location.<CacheEntry>getCacheEntry(id));
+
+      // And so is the upgraded segment: what its rule selects, and all of its rows.
+      try (Segment ruleHeld =
+               manager.acquireCachedSegment(upgraded.getId(), AcquireMode.PARTIAL_RULE_HELD).orElseThrow()) {
+        Assertions.assertEquals(upgraded.getId(), ruleHeld.getId());
+        Assertions.assertEquals(2, countRows(ruleHeld, SUM_BY_DIM1));
+      }
+      try (Segment cached = manager.acquireCachedSegment(upgraded.getId(), AcquireMode.PARTIAL).orElseThrow()) {
+        Assertions.assertEquals(upgraded.getId(), cached.getId());
+        Assertions.assertEquals(4, countRows(cached, CursorBuildSpec.FULL_SCAN));
+      }
+    }
+    finally {
+      manager.drop(original);
+      manager.drop(upgraded);
+    }
+  }
+
+  @Test
   void testEnablingDeepStoragePathCacheEntriesKeepsPartialLayoutOnDisk() throws Exception
   {
     manager = makeManager(true, true);
