@@ -29,6 +29,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.guice.annotations.PublicApi;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.parsers.ParserUtils;
@@ -92,6 +93,7 @@ public class DimensionsSpec
                    .collect(Collectors.toList());
   }
 
+  @SuppressForbidden(reason = "SpatialDimensionSchema")
   public static DimensionSchema convertSpatialSchema(SpatialDimensionSchema spatialSchema)
   {
     return new NewSpatialDimensionSchema(spatialSchema.getDimName(), spatialSchema.getDims());
@@ -266,6 +268,7 @@ public class DimensionsSpec
         new Function<>()
         {
           @Override
+          @SuppressForbidden(reason = "SpatialDimensionSchema")
           public String apply(SpatialDimensionSchema input)
           {
             return input.getDimName();
