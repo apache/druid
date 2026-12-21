@@ -111,7 +111,7 @@ public class DimensionsSpec
   private DimensionsSpec(
       @JsonProperty("dimensions") List<DimensionSchema> dimensions,
       @JsonProperty("dimensionExclusions") List<String> dimensionExclusions,
-      @JsonProperty("spatialDimensions") final List<LegacySpatialDimensionSchema> spatialDimensions,
+      @Deprecated @JsonProperty("spatialDimensions") final List<SpatialDimensionSchema> spatialDimensions,
       @JsonProperty("includeAllDimensions") boolean includeAllDimensions,
       @JsonProperty("useSchemaDiscovery") Boolean useSchemaDiscovery,
       @JsonProperty(PARAMETER_FORCE_TIME_SORT) Boolean forceSegmentSortByTime
@@ -125,9 +125,9 @@ public class DimensionsSpec
                                ? new HashSet<>()
                                : Sets.newHashSet(dimensionExclusions);
 
-    final List<LegacySpatialDimensionSchema> spatialDims = spatialDimensions == null
-                                                         ? new ArrayList<>()
-                                                         : spatialDimensions;
+    final List<SpatialDimensionSchema> spatialDims = spatialDimensions == null
+                                                   ? new ArrayList<>()
+                                                   : spatialDimensions;
 
     verify(spatialDims);
 
@@ -137,8 +137,11 @@ public class DimensionsSpec
       dimensionSchemaMap.put(schema.getName(), schema);
     }
 
-    for (final LegacySpatialDimensionSchema spatialSchema : spatialDims) {
-      final DimensionSchema newSchema = new NewSpatialDimensionSchema(spatialSchema.dimName, spatialSchema.dims);
+    for (final SpatialDimensionSchema spatialSchema : spatialDims) {
+      final DimensionSchema newSchema = new NewSpatialDimensionSchema(
+          spatialSchema.getDimName(),
+          spatialSchema.getDims()
+      );
       this.dimensions.add(newSchema);
       dimensionSchemaMap.put(newSchema.getName(), newSchema);
     }
@@ -248,7 +251,7 @@ public class DimensionsSpec
     );
   }
 
-  private void verify(final List<LegacySpatialDimensionSchema> spatialDimensions)
+  private void verify(final List<SpatialDimensionSchema> spatialDimensions)
   {
     List<String> dimNames = getDimensionNames();
     Preconditions.checkArgument(
@@ -261,9 +264,9 @@ public class DimensionsSpec
         new Function<>()
         {
           @Override
-          public String apply(final LegacySpatialDimensionSchema input)
+          public String apply(final SpatialDimensionSchema input)
           {
-            return input.dimName;
+            return input.getDimName();
           }
         }
     );
@@ -321,26 +324,6 @@ public class DimensionsSpec
   public Builder toBuilder()
   {
     return new Builder(this);
-  }
-
-  /**
-   * Accepts the legacy JSON input without exposing the removed spatial schema Java API.
-   * Entries are converted to {@link NewSpatialDimensionSchema} during construction.
-   */
-  private static final class LegacySpatialDimensionSchema
-  {
-    private final String dimName;
-    private final List<String> dims;
-
-    @JsonCreator
-    private LegacySpatialDimensionSchema(
-        @JsonProperty("dimName") final String dimName,
-        @JsonProperty("dims") final List<String> dims
-    )
-    {
-      this.dimName = dimName;
-      this.dims = dims;
-    }
   }
 
   public static final class Builder
