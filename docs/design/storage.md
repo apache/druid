@@ -92,6 +92,14 @@ The switch appears to happen instantaneously to a user, because Druid handles th
 
 ## Segment lifecycle
 
+A **pending segment** has an allocated identifier, but the ingestion task hasn't published the segment yet.
+For example, when a Kafka task requests a new segment through the [`segmentAllocate` action](../ingestion/tasks.md#task-actions), the Overlord records the allocation in the [pending segments table](../configuration/index.md#metadata-storage).
+This lets a retry of the same request reuse the identifier.
+The allocation alone doesn't tell you whether the segment is available for queries. A realtime task can serve rows from a segment while it's still building it.
+
+A [task with runner status `PENDING`](../ingestion/tasks.md#task-logs) is waiting for a worker slot.
+A running task can have pending segments.
+
 Each segment has a lifecycle that involves the following three major areas:
 
 1. **Metadata store:** Segment metadata (a small JSON payload generally no more than a few KB) is stored in the [metadata store](metadata-storage.md) once a segment is done being constructed. The act of inserting a record for a segment into the metadata store is called publishing. These metadata records have a boolean flag named `used`, which controls whether the segment is intended to be queryable or not. Segments created by realtime tasks will be
