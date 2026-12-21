@@ -29,6 +29,7 @@ import com.google.common.util.concurrent.AbstractFuture;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Inject;
 import org.apache.druid.guice.ManageLifecycle;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
@@ -72,6 +73,10 @@ public class SegmentLoadDropHandler
    * Holder of latches for segments that have drops scheduled, or drops currently being executed.
    */
   private final ConcurrentHashMap<DataSegment, SegmentDropLatch> segmentDropLatches;
+
+  // Coordinates addSegment()'s pending-drop check and announce with removeSegment()'s unannounce and drop-latch
+  // registration so a load that finishes after a drop arrives cannot re-announce a segment that is about to be dropped.
+  private final Object segmentDropLock = new Object();
 
   // Keep history of load/drop request status in a LRU cache to maintain idempotency if same request shows up
   // again and to return status of a completed request. Maximum size of this cache must be significantly greater
@@ -184,18 +189,35 @@ public class SegmentLoadDropHandler
         }
         throw new SegmentLoadingException(e, "Exception loading segment[%s]", segment.getId());
       }
+      final boolean abortedByPendingDrop;
       try {
-        // Announce segment even if the segment file already exists. loadSegment returns a
-        // PartialLoadedDataSegment wrapper when the historical actually materialized a partial-load footprint;
-        // announcing that wrapper lets SegmentChangeRequestLoad.forAnnouncement stamp accurate loadedBytes on
-        // the wire form, so the coordinator's inventory sees the partial footprint rather than segment.getSize().
-        announcer.announceSegment(loaded);
+        synchronized (segmentDropLock) {
+          if (segmentDropLatches.containsKey(segment)) {
+            abortedByPendingDrop = true;
+          } else {
+            // Announce segment even if the segment file already exists. loadSegment returns a
+            // PartialLoadedDataSegment wrapper when the historical actually materialized a partial-load footprint;
+            // announcing that wrapper lets SegmentChangeRequestLoad.forAnnouncement stamp accurate loadedBytes on
+            // the wire form, so the coordinator's inventory sees the partial footprint rather than segment.getSize().
+            announcer.announceSegment(loaded);
+            abortedByPendingDrop = false;
+          }
+        }
       }
       catch (IOException e) {
         throw new SegmentLoadingException(e, "Failed to announce segment[%s]", segment.getId());
       }
 
-      result = SegmentChangeStatus.success(loadingMode);
+      if (abortedByPendingDrop) {
+        final String message = StringUtils.format(
+            "Segment[%s] has a pending drop; skipping announcement.",
+            segment.getId()
+        );
+        log.info(message);
+        result = SegmentChangeStatus.failed(message, loadingMode);
+      } else {
+        result = SegmentChangeStatus.success(loadingMode);
+      }
     }
     catch (Throwable e) {
       log.makeAlert(e, "Failed to load segment")
@@ -226,10 +248,12 @@ public class SegmentLoadDropHandler
   {
     SegmentChangeStatus result = null;
     try {
-      announcer.unannounceSegment(segment);
-
       final SegmentDropLatch dropLatch = new SegmentDropLatch();
-      final SegmentDropLatch priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
+      final SegmentDropLatch priorLatch;
+      synchronized (segmentDropLock) {
+        announcer.unannounceSegment(segment);
+        priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
+      }
 
       if (priorLatch != null) {
         log.info("Segment[%s] that already has a drop pending. Ignoring.", segment.getId());
