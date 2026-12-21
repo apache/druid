@@ -33,6 +33,7 @@ import org.apache.druid.k8s.overlord.common.PeonCommandContext;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.tasklogs.TaskLogs;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
@@ -73,6 +74,31 @@ public class SingleContainerTaskAdapter extends K8sTaskAdapter
         druidNode,
         mapper,
         taskLogs
+    );
+  }
+
+  public SingleContainerTaskAdapter(
+      KubernetesClientApi podSourceClient,
+      String podSourceNamespace,
+      KubernetesClientApi client,
+      KubernetesTaskRunnerConfig taskRunnerConfig,
+      TaskConfig taskConfig,
+      DruidNode druidNode,
+      ObjectMapper mapper,
+      TaskLogs taskLogs,
+      @Nullable String overlordRunnerType
+  )
+  {
+    super(
+        podSourceClient,
+        podSourceNamespace,
+        client,
+        taskRunnerConfig,
+        taskConfig,
+        druidNode,
+        mapper,
+        taskLogs,
+        overlordRunnerType
     );
   }
 

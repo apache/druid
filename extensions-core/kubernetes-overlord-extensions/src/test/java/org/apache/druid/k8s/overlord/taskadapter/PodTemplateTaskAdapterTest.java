@@ -24,6 +24,7 @@ import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
+import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.PodTemplate;
 import io.fabric8.kubernetes.api.model.PodTemplateBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
@@ -586,6 +587,96 @@ public class PodTemplateTaskAdapterTest
       );
       Assertions.assertTrue(e.getMessage().contains("to be a String"), String.valueOf(nonStringTag));
     }
+  }
+
+  @Test
+  public void test_fromTask_passesPeonRequiredProperties() throws IOException
+  {
+    final PodTemplateTaskAdapter adapter = new PodTemplateTaskAdapter(
+        taskRunnerConfig,
+        taskConfig,
+        node,
+        mapper,
+        taskLogs,
+        new TestPodTemplateSelector(podTemplateSpec),
+        "multik8s"
+    );
+
+    final Job job = adapter.fromTask(new NoopTask("id", "id", "datasource", 0, 0, null));
+    final Container container = job.getSpec().getTemplate().getSpec().getContainers().get(0);
+
+    Assertions.assertEquals(List.of("true"), envValues(container, DruidK8sConstants.ENCAPSULATED_TASK_ENV));
+    Assertions.assertEquals(List.of("multik8s"), envValues(container, DruidK8sConstants.RUNNER_TYPE_ENV));
+  }
+
+  @Test
+  public void test_fromTask_keepsTemplateRunnerType_andOverridesEncapsulatedTask() throws IOException
+  {
+    final PodTemplate template = new PodTemplateBuilder(podTemplateSpec)
+        .editTemplate()
+        .editSpec()
+        .editFirstContainer()
+        .addNewEnv()
+        .withName(DruidK8sConstants.RUNNER_TYPE_ENV)
+        .withValue("k8s")
+        .endEnv()
+        .addNewEnv()
+        .withName(DruidK8sConstants.ENCAPSULATED_TASK_ENV)
+        .withValue("false")
+        .endEnv()
+        .endContainer()
+        .endSpec()
+        .endTemplate()
+        .build();
+    final PodTemplate templateCopy = new PodTemplateBuilder(template).build();
+
+    final PodTemplateTaskAdapter adapter = new PodTemplateTaskAdapter(
+        taskRunnerConfig,
+        taskConfig,
+        node,
+        mapper,
+        taskLogs,
+        new TestPodTemplateSelector(template),
+        "multik8s"
+    );
+
+    final Job job = adapter.fromTask(new NoopTask("id", "id", "datasource", 0, 0, null));
+    final Container container = job.getSpec().getTemplate().getSpec().getContainers().get(0);
+
+    Assertions.assertEquals(List.of("k8s"), envValues(container, DruidK8sConstants.RUNNER_TYPE_ENV));
+    Assertions.assertEquals(List.of("true"), envValues(container, DruidK8sConstants.ENCAPSULATED_TASK_ENV));
+    // The adapter must not change the template object that the selector returned.
+    Assertions.assertEquals(templateCopy, template);
+  }
+
+  @Test
+  public void test_fromTask_defaultRunnerType() throws IOException
+  {
+    final PodTemplateTaskAdapter adapter = new PodTemplateTaskAdapter(
+        taskRunnerConfig,
+        taskConfig,
+        node,
+        mapper,
+        taskLogs,
+        new TestPodTemplateSelector(podTemplateSpec)
+    );
+
+    final Job job = adapter.fromTask(new NoopTask("id", "id", "datasource", 0, 0, null));
+    final Container container = job.getSpec().getTemplate().getSpec().getContainers().get(0);
+
+    Assertions.assertEquals(
+        List.of(DruidK8sConstants.DEFAULT_RUNNER_TYPE),
+        envValues(container, DruidK8sConstants.RUNNER_TYPE_ENV)
+    );
+  }
+
+  private static List<String> envValues(Container container, String name)
+  {
+    return container.getEnv()
+                    .stream()
+                    .filter(env -> name.equals(env.getName()))
+                    .map(EnvVar::getValue)
+                    .collect(Collectors.toList());
   }
 
   private record ImageTagCase(

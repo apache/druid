@@ -53,6 +53,12 @@ public class DruidK8sConstants
   public static final String TASK_CONTEXT_MIN_POD_IMAGE_TAG = Tasks.MIN_POD_IMAGE_TAG_KEY;
   public static final long MAX_ENV_VARIABLE_KBS = 130048; // 127 KB
 
+  public static final String RUNNER_TYPE_PROPERTY = "druid.indexer.runner.type";
+  public static final String RUNNER_TYPE_ENV = "druid_indexer_runner_type";
+  public static final String DEFAULT_RUNNER_TYPE = "k8s";
+  public static final String ENCAPSULATED_TASK_PROPERTY = "druid.indexer.task.encapsulatedTask";
+  public static final String ENCAPSULATED_TASK_ENV = "druid_indexer_task_encapsulatedTask";
+
   public static final ImmutableList<String> BLACKLISTED_PEON_POD_ERROR_MESSAGES = ImmutableList.of(
       // Catches limit to ratio constraint: https://github.com/kubernetes/kubernetes/blob/3e39d1074fc717a883aaf57b966dd7a06dfca2ec/plugin/pkg/admission/limitranger/admission.go#L359
       // {resource} max limit to request ratio per Container is {value}, but provided ratio is {value}

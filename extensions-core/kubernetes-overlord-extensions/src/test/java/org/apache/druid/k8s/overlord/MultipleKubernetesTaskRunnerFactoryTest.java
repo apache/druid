@@ -37,6 +37,7 @@ import org.apache.druid.k8s.overlord.execution.KubernetesTaskRunnerDynamicConfig
 import org.apache.druid.k8s.overlord.taskadapter.K8sTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.MultiContainerTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.PodTemplateTaskAdapter;
+import org.apache.druid.k8s.overlord.taskadapter.TaskAdapter;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.tasklogs.NoopTaskLogs;
@@ -93,6 +94,7 @@ public class MultipleKubernetesTaskRunnerFactoryTest
     Assertions.assertSame(factory.getOverlordPodSourceClient(), adapter.getPodSourceClient());
     Assertions.assertEquals("local-overlord-namespace", adapter.getPodSourceNamespace());
     Assertions.assertNotSame(factory.getOverlordPodSourceClient(), delegate.getKubernetesClient());
+    Assertions.assertEquals(MultipleKubernetesTaskRunnerFactory.TYPE_NAME, adapter.getOverlordRunnerType());
 
     multipleRunner.stop();
   }
@@ -130,7 +132,12 @@ public class MultipleKubernetesTaskRunnerFactoryTest
     final TaskRunner taskRunner = factory.build();
     final MultipleKubernetesTaskRunner multipleRunner = (MultipleKubernetesTaskRunner) taskRunner;
 
-    Assertions.assertInstanceOf(PodTemplateTaskAdapter.class, multipleRunner.getTaskRunners().get(0).getRunner().adapter);
+    final TaskAdapter adapter = multipleRunner.getTaskRunners().get(0).getRunner().adapter;
+    Assertions.assertInstanceOf(PodTemplateTaskAdapter.class, adapter);
+    Assertions.assertEquals(
+        MultipleKubernetesTaskRunnerFactory.TYPE_NAME,
+        ((PodTemplateTaskAdapter) adapter).getOverlordRunnerType()
+    );
     Assertions.assertNull(factory.getOverlordPodSourceClient());
 
     multipleRunner.stop();

@@ -33,6 +33,7 @@ import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.PodSpecBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import io.fabric8.kubernetes.api.model.ResourceRequirementsBuilder;
@@ -74,6 +75,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -590,6 +592,161 @@ class K8sTaskAdapterTest
                    .findFirst()
                    .get();
     Assertions.assertEquals(jsonMapper.writeValueAsString(config.getPeonMonitors()), env.getValue());
+  }
+
+  @Test
+  void testPeonRequiredPropertiesArePassedToTaskPod() throws IOException
+  {
+    // The Overlord's own pod has encapsulatedTask=false and no runner type, so the task pod must get both from the
+    // adapter, with encapsulatedTask forced to true.
+    final PodSpec podSpec = new PodSpecBuilder(K8sTestUtils.getDummyPodSpec())
+        .editFirstContainer()
+        .addNewEnv()
+        .withName(DruidK8sConstants.ENCAPSULATED_TASK_ENV)
+        .withValue("false")
+        .endEnv()
+        .endContainer()
+        .build();
+    final KubernetesTaskRunnerStaticConfig config = KubernetesTaskRunnerConfig.builder()
+                                                                              .withNamespace("test")
+                                                                              .build();
+    final TestKubernetesClient testClient = podReturningClient(podSpec);
+    final K8sTaskAdapter adapter = new SingleContainerTaskAdapter(
+        testClient,
+        "test",
+        testClient,
+        config,
+        taskConfig,
+        node,
+        jsonMapper,
+        taskLogs,
+        "k8sAndWorker"
+    );
+
+    final Container container = adapter.fromTask(K8sTestUtils.getTask())
+                                       .getSpec()
+                                       .getTemplate()
+                                       .getSpec()
+                                       .getContainers()
+                                       .get(0);
+
+    Assertions.assertEquals(List.of("true"), envValues(container, DruidK8sConstants.ENCAPSULATED_TASK_ENV));
+    Assertions.assertEquals(List.of("k8sAndWorker"), envValues(container, DruidK8sConstants.RUNNER_TYPE_ENV));
+
+    final List<String> javaOpts = Arrays.asList(
+        envValues(container, DruidK8sConstants.JAVA_OPTS).get(0).split(" ")
+    );
+    Assertions.assertTrue(javaOpts.contains("-Ddruid.indexer.runner.type=k8sAndWorker"), javaOpts.toString());
+    Assertions.assertEquals("-Ddruid.indexer.task.encapsulatedTask=true", Iterables.getLast(javaOpts));
+  }
+
+  @Test
+  void testPeonRequiredPropertiesKeepExplicitRunnerTypeAndOverrideEncapsulatedTask() throws IOException
+  {
+    final PodSpec podSpec = new PodSpecBuilder(K8sTestUtils.getDummyPodSpec())
+        .editFirstContainer()
+        .addNewEnv()
+        .withName(DruidK8sConstants.RUNNER_TYPE_ENV)
+        .withValue("k8s")
+        .endEnv()
+        .endContainer()
+        .build();
+    final KubernetesTaskRunnerStaticConfig config =
+        KubernetesTaskRunnerConfig.builder()
+                                  .withNamespace("test")
+                                  .withJavaOptsArray(
+                                      List.of(
+                                          "-Ddruid.indexer.runner.type=k8s",
+                                          "-Ddruid.indexer.task.encapsulatedTask=false"
+                                      )
+                                  )
+                                  .build();
+    final TestKubernetesClient testClient = podReturningClient(podSpec);
+    final K8sTaskAdapter adapter = new MultiContainerTaskAdapter(
+        testClient,
+        "test",
+        testClient,
+        config,
+        taskConfig,
+        node,
+        jsonMapper,
+        taskLogs,
+        "multik8s"
+    );
+
+    final Container container = adapter.fromTask(K8sTestUtils.getTask())
+                                       .getSpec()
+                                       .getTemplate()
+                                       .getSpec()
+                                       .getContainers()
+                                       .get(0);
+
+    Assertions.assertEquals(List.of("k8s"), envValues(container, DruidK8sConstants.RUNNER_TYPE_ENV));
+    Assertions.assertEquals(List.of("true"), envValues(container, DruidK8sConstants.ENCAPSULATED_TASK_ENV));
+
+    final List<String> javaOpts = Arrays.asList(
+        envValues(container, DruidK8sConstants.JAVA_OPTS).get(0).split(" ")
+    );
+    Assertions.assertEquals(
+        List.of("-Ddruid.indexer.runner.type=k8s"),
+        javaOpts.stream().filter(opt -> opt.startsWith("-Ddruid.indexer.runner.type=")).collect(Collectors.toList())
+    );
+    Assertions.assertEquals(
+        List.of("-Ddruid.indexer.task.encapsulatedTask=true"),
+        javaOpts.stream()
+                .filter(opt -> opt.startsWith("-Ddruid.indexer.task.encapsulatedTask="))
+                .collect(Collectors.toList())
+    );
+  }
+
+  @Test
+  void testPeonRequiredPropertiesDefaultRunnerType() throws IOException
+  {
+    final KubernetesTaskRunnerStaticConfig config = KubernetesTaskRunnerConfig.builder()
+                                                                              .withNamespace("test")
+                                                                              .build();
+    final K8sTaskAdapter adapter = new SingleContainerTaskAdapter(
+        podReturningClient(K8sTestUtils.getDummyPodSpec()),
+        config,
+        taskConfig,
+        node,
+        jsonMapper,
+        taskLogs
+    );
+
+    final Container container = adapter.fromTask(K8sTestUtils.getTask())
+                                       .getSpec()
+                                       .getTemplate()
+                                       .getSpec()
+                                       .getContainers()
+                                       .get(0);
+
+    Assertions.assertEquals(
+        List.of(DruidK8sConstants.DEFAULT_RUNNER_TYPE),
+        envValues(container, DruidK8sConstants.RUNNER_TYPE_ENV)
+    );
+  }
+
+  private TestKubernetesClient podReturningClient(PodSpec podSpec)
+  {
+    return new TestKubernetesClient(client, "test")
+    {
+      @SuppressWarnings("unchecked")
+      @Override
+      public <T> T executeRequest(KubernetesExecutor<T> executor)
+      {
+        return (T) new PodBuilder().withSpec(podSpec).build();
+      }
+    };
+  }
+
+  private static List<String> envValues(Container container, String name)
+  {
+    return container.getEnv()
+                    .stream()
+                    .filter(env -> name.equals(env.getName()))
+                    .map(EnvVar::getValue)
+                    .collect(Collectors.toList());
   }
 
   @Test
