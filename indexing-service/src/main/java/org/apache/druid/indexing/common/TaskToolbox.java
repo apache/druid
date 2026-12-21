@@ -506,6 +506,15 @@ public class TaskToolbox
   }
 
   /**
+   * Returns the baseline {@link RuntimeInfo} supplied to this toolbox, without per-task adjustment.
+   * Use {@link #getAdjustedRuntimeInfo()} for runtime information adjusted for this particular task.
+   */
+  public RuntimeInfo getRuntimeInfo()
+  {
+    return runtimeInfo;
+  }
+
+  /**
    * Get {@link RuntimeInfo} adjusted for this particular task. When running in a task JVM launched by a MiddleManager,
    * this is the same as the baseline {@link RuntimeInfo}. When running in an Indexer, it is adjusted based on
    * {@code druid.worker.capacity}.

@@ -68,6 +68,7 @@ import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.TaskLogPusher;
 import org.apache.druid.tasklogs.TaskLogStreamer;
 import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 
@@ -129,6 +130,7 @@ public class ForkingTaskRunner
   private final PortFinder portFinder;
   private final SensitiveProperties sensitiveProperties;
   private final WorkerConfig workerConfig;
+  private final RuntimeInfo runtimeInfo;
 
   private volatile int numProcessorsPerTask = -1;
   private volatile boolean stopping = false;
@@ -148,7 +150,8 @@ public class ForkingTaskRunner
       ObjectMapper jsonMapper,
       @Self DruidNode node,
       SensitiveProperties sensitiveProperties,
-      TaskStorageDirTracker dirTracker
+      TaskStorageDirTracker dirTracker,
+      final RuntimeInfo runtimeInfo
   )
   {
     super(jsonMapper, taskConfig, dirTracker);
@@ -159,6 +162,7 @@ public class ForkingTaskRunner
     this.portFinder = new PortFinder(config.getStartPort(), config.getEndPort(), config.getPorts());
     this.sensitiveProperties = sensitiveProperties;
     this.workerConfig = workerConfig;
+    this.runtimeInfo = runtimeInfo;
     this.exec = MoreExecutors.listeningDecorator(
         Execs.multiThreaded(workerConfig.getCapacity(), "forking-task-runner-%d")
     );
@@ -876,7 +880,7 @@ public class ForkingTaskRunner
     // This prevents various automatically-sized thread pools from being unreasonably large (we don't want each
     // task to size its pools as if it is the only thing on the entire machine).
 
-    final int availableProcessors = JvmUtils.getRuntimeInfo().getAvailableProcessors();
+    final int availableProcessors = runtimeInfo.getAvailableProcessors();
     numProcessorsPerTask = Math.max(
         1,
         IntMath.divide(availableProcessors, workerConfig.getCapacity(), RoundingMode.CEILING)

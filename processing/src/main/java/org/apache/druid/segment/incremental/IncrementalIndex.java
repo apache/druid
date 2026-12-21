@@ -44,7 +44,9 @@ import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.druid.java.util.common.parsers.UnparseableColumnsParseException;
 import org.apache.druid.query.OrderBy;
+import org.apache.druid.query.aggregation.AggregatorAndSize;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
@@ -136,6 +138,8 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         true
     );
 
+    final AggregatorFactory unwrappedAgg = agg == null ? null : unwrapFilteredAggregator(agg);
+
     class IncrementalIndexInputRowColumnSelectorFactory implements ColumnSelectorFactory
     {
       @Override
@@ -143,13 +147,13 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
       {
         final ColumnValueSelector selector = baseSelectorFactory.makeColumnValueSelector(column);
 
-        if (agg == null || !agg.getIntermediateType().is(ValueType.COMPLEX)) {
+        if (unwrappedAgg == null || !unwrappedAgg.getIntermediateType().is(ValueType.COMPLEX)) {
           return selector;
         } else {
           // Wrap selector in a special one that uses ComplexMetricSerde to modify incoming objects.
           // For complex aggregators that read from multiple columns, we wrap all of them. This is not ideal but it
           // has worked so far.
-          final String complexTypeName = agg.getIntermediateType().getComplexTypeName();
+          final String complexTypeName = unwrappedAgg.getIntermediateType().getComplexTypeName();
           final ComplexMetricSerde serde = ComplexMetrics.getSerdeForType(complexTypeName);
           if (serde == null) {
             throw new ISE("Don't know how to handle type[%s]", complexTypeName);
@@ -193,7 +197,7 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
             public Object getObject()
             {
               // Here is where the magic happens: read from "in" directly, don't go through the normal "selector".
-              return extractor.extractValue(inputRowHolder.getRow(), column, agg);
+              return extractor.extractValue(inputRowHolder.getRow(), column, unwrappedAgg);
             }
 
             @Override
@@ -222,6 +226,30 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     }
 
     return virtualColumns.wrap(new IncrementalIndexInputRowColumnSelectorFactory());
+  }
+
+  private static AggregatorFactory unwrapFilteredAggregator(final AggregatorFactory agg)
+  {
+    AggregatorFactory current = agg;
+    while (current instanceof FilteredAggregatorFactory) {
+      current = ((FilteredAggregatorFactory) current).getAggregator();
+    }
+    return current;
+  }
+
+  static AggregatorAndSize factorizeAggWithSize(
+      final AggregatorFactory agg,
+      final ColumnSelectorFactory metricSelectorFactory,
+      @Nullable final ColumnSelectorFactory filterSelectorFactory
+  )
+  {
+    if (agg instanceof FilteredAggregatorFactory) {
+      return ((FilteredAggregatorFactory) agg).factorizeWithSize(
+          metricSelectorFactory,
+          Preconditions.checkNotNull(filterSelectorFactory, "filterSelectorFactory")
+      );
+    }
+    return agg.factorizeWithSize(metricSelectorFactory);
   }
 
   private final long minTimestamp;
@@ -470,6 +498,14 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         incrementalIndexRowResult.getIncrementalIndexRow(),
         inputRowHolder
     );
+    if (addToFactsResult.getRowRejection() != null) {
+      inputRowHolder.unset();
+      return new IncrementalIndexAddResult(
+          addToFactsResult.getRowCount(),
+          addToFactsResult.getBytesInMemory(),
+          addToFactsResult.getRowRejection()
+      );
+    }
     updateMaxIngestedTime(row.getTimestamp());
     @Nullable ParseException parseException = getCombinedParseException(
         row,
@@ -933,7 +969,7 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     return new IncrementalIndexRowComparator(timePosition, dimensionDescsList);
   }
 
-  private static String getSimplifiedEventStringFromRow(InputRow inputRow)
+  static String getSimplifiedEventStringFromRow(InputRow inputRow)
   {
     if (inputRow instanceof MapBasedInputRow) {
       return ((MapBasedInputRow) inputRow).getEvent().toString();
@@ -1083,6 +1119,8 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     private final int rowCount;
     private final long bytesInMemory;
     private final List<String> parseExceptionMessages;
+    @Nullable
+    private final ParseException rowRejection;
 
     public AddToFactsResult(
         int rowCount,
@@ -1090,9 +1128,20 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         List<String> parseExceptionMessages
     )
     {
+      this(rowCount, bytesInMemory, parseExceptionMessages, null);
+    }
+
+    public AddToFactsResult(
+        int rowCount,
+        long bytesInMemory,
+        List<String> parseExceptionMessages,
+        @Nullable ParseException rowRejection
+    )
+    {
       this.rowCount = rowCount;
       this.bytesInMemory = bytesInMemory;
       this.parseExceptionMessages = parseExceptionMessages;
+      this.rowRejection = rowRejection;
     }
 
     int getRowCount()
@@ -1108,6 +1157,15 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     public List<String> getParseExceptionMessages()
     {
       return parseExceptionMessages;
+    }
+
+    /**
+     * Returns the reason the row was not added, or null if it was added.
+     */
+    @Nullable
+    public ParseException getRowRejection()
+    {
+      return rowRejection;
     }
   }
 

@@ -50,17 +50,16 @@ public final class RegexAnalysis
       null,
       false,
       null,
+      null,
       Collections.emptyList()
   );
 
   /**
    * Flags that do not change how literal characters and the {@code ^} and {@code \z} anchors match.
-   * <p>
-   * {@link Pattern#UNICODE_CASE} is implied by {@link Pattern#UNICODE_CHARACTER_CLASS}. It would be unsafe if paired
-   * with {@link Pattern#CASE_INSENSITIVE}, but the analysis rejects that pattern outright, so it is safe to ignore
-   * here.
    */
   private static final int IGNORABLE_FLAGS =
+      // UNICODE_CASE (also implied by UNICODE_CHARACTER_CLASS) matters only with CASE_INSENSITIVE, which is not
+      // ignorable; analyzeLiteralFlag handles that pair
       Pattern.DOTALL | Pattern.UNIX_LINES | Pattern.UNICODE_CHARACTER_CLASS | Pattern.UNICODE_CASE;
 
   @Nullable
@@ -70,6 +69,8 @@ public final class RegexAnalysis
   private final boolean prefixOnly;
   @Nullable
   private final String containsMatch;
+  @Nullable
+  private final String containsIgnoreCaseMatch;
   private final List<String> requiredLiterals;
 
   private RegexAnalysis(
@@ -77,6 +78,7 @@ public final class RegexAnalysis
       @Nullable String requiredPrefix,
       boolean prefixOnly,
       @Nullable String containsMatch,
+      @Nullable String containsIgnoreCaseMatch,
       List<String> requiredLiterals
   )
   {
@@ -84,6 +86,7 @@ public final class RegexAnalysis
     this.requiredPrefix = requiredPrefix;
     this.prefixOnly = prefixOnly;
     this.containsMatch = containsMatch;
+    this.containsIgnoreCaseMatch = containsIgnoreCaseMatch;
     this.requiredLiterals = requiredLiterals;
   }
 
@@ -106,7 +109,7 @@ public final class RegexAnalysis
     }
     final String exactMatch = computeExactLiteral(atoms);
     if (exactMatch != null) {
-      return new RegexAnalysis(exactMatch, exactMatch, false, null, Collections.emptyList());
+      return new RegexAnalysis(exactMatch, exactMatch, false, null, null, Collections.emptyList());
     }
     final int prefixEnd = computePrefixEnd(atoms);
     final List<String> requiredLiterals = new ArrayList<>();
@@ -121,11 +124,12 @@ public final class RegexAnalysis
           prefix.toString(),
           computePrefixOnly(atoms, prefixEnd),
           null,
+          null,
           requiredLiterals
       );
     }
     collectRequiredLiterals(atoms, requiredLiterals);
-    return new RegexAnalysis(null, null, false, computeContainsLiteral(atoms), requiredLiterals);
+    return new RegexAnalysis(null, null, false, computeContainsLiteral(atoms), null, requiredLiterals);
   }
 
   /**
@@ -157,6 +161,16 @@ public final class RegexAnalysis
   }
 
   /**
+   * Exact fact: if non-null, the pattern matches exactly the values that contain this string, ignoring case as
+   * {@link Pattern#CASE_INSENSITIVE} with {@link Pattern#UNICODE_CASE} does. An empty string means every value matches.
+   */
+  @Nullable
+  public String getContainsIgnoreCaseMatch()
+  {
+    return containsIgnoreCaseMatch;
+  }
+
+  /**
    * Necessary fact: if non-null, every value matched by the pattern starts with this string.
    */
   @Nullable
@@ -175,11 +189,18 @@ public final class RegexAnalysis
   }
 
   /**
-   * A pattern compiled with {@link Pattern#LITERAL} matches values containing the pattern string.
+   * A pattern compiled with {@link Pattern#LITERAL} matches values containing the pattern string, ignoring case if
+   * compiled with {@link Pattern#CASE_INSENSITIVE} and {@link Pattern#UNICODE_CASE}.
    */
   private static RegexAnalysis analyzeLiteralFlag(String literal, int otherFlags)
   {
-    if ((otherFlags & ~IGNORABLE_FLAGS) != 0) {
+    final boolean ignoreCase = (otherFlags & Pattern.CASE_INSENSITIVE) != 0;
+    // getContainsIgnoreCaseMatch promises UNICODE_CASE folding; CASE_INSENSITIVE alone folds only ASCII letters
+    // (K would not match the Kelvin sign)
+    if (ignoreCase && (otherFlags & Pattern.UNICODE_CASE) == 0) {
+      return UNKNOWN;
+    }
+    if ((otherFlags & ~(IGNORABLE_FLAGS | Pattern.CASE_INSENSITIVE)) != 0) {
       return UNKNOWN;
     }
     int i = 0;
@@ -190,8 +211,11 @@ public final class RegexAnalysis
       }
       i += Character.charCount(c);
     }
+    if (ignoreCase) {
+      return new RegexAnalysis(null, null, false, null, literal, Collections.emptyList());
+    }
     final List<String> requiredLiterals = literal.isEmpty() ? Collections.emptyList() : List.of(literal);
-    return new RegexAnalysis(null, null, false, literal, requiredLiterals);
+    return new RegexAnalysis(null, null, false, literal, null, requiredLiterals);
   }
 
   /**

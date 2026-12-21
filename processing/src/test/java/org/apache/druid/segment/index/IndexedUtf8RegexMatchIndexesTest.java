@@ -46,6 +46,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -66,13 +69,29 @@ public class IndexedUtf8RegexMatchIndexesTest
       "abc￿",
       "abc￿x",
       "abd",
+      "ABC",
+      "aBc",
       "b",
       "x.y",
       "x+y",
+      "X+Y",
       "\t",
       "é",
-      "日本"
+      "É",
+      "日本",
+      "\u212A",
+      "ſ",
+      "İ",
+      "ı",
+      "kiss",
+      "abcé"
   );
+
+  /**
+   * ASCII letters, the non-ASCII characters that case-map to them, and characters with no ASCII case mapping.
+   */
+  private static final List<String> CASE_ALPHABET =
+      List.of("a", "A", "k", "K", "\u212A", "s", "S", "ſ", "i", "I", "İ", "ı", "é", "😀");
 
   private static final BitmapFactory BITMAP_FACTORY = new RoaringBitmapFactory();
 
@@ -89,8 +108,13 @@ public class IndexedUtf8RegexMatchIndexesTest
 
   private void setUp(String encoding) throws IOException
   {
+    setUp(encoding, VALUES);
+  }
+
+  private void setUp(String encoding, List<String> values) throws IOException
+  {
     final Comparator<ByteBuffer> comparator = Comparator.nullsFirst(ByteBufferUtils.utf8Comparator());
-    final List<ByteBuffer> sortedUtf8 = VALUES.stream()
+    final List<ByteBuffer> sortedUtf8 = values.stream()
                                               .map(StringUtils::toUtf8ByteBuffer)
                                               .sorted(comparator)
                                               .collect(Collectors.toList());
@@ -324,6 +348,96 @@ public class IndexedUtf8RegexMatchIndexesTest
     }
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodings")
+  public void testContainsIgnoreCasePatternsMatchReference(String encoding) throws IOException
+  {
+    setUp(encoding);
+    for (String needle : new String[]{"abc", "ABC", "aBC", "k", "K", "s", "i", "I", "x+y", "", "\n", "notThere"}) {
+      assertIndexMatchesReference(containsIgnoreCase(needle), true);
+    }
+    for (String needle : new String[]{"é", "\u212A", "ſ", "😀", "abcé"}) {
+      assertIndexMatchesReference(containsIgnoreCase(needle), false);
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodings")
+  public void testContainsIgnoreCaseDoesNotUsePredicate(String encoding) throws IOException
+  {
+    setUp(encoding);
+    for (String needle : new String[]{"k", "I", "s", "abc", "kiss"}) {
+      final Pattern pattern = containsIgnoreCase(needle);
+      final BitmapColumnIndex index = indexes.forPattern(pattern, value -> Assertions.fail("checked " + value));
+      Assertions.assertNotNull(index, needle);
+      final List<Integer> expected = new ArrayList<>();
+      for (int i = 0; i < sortedValues.size(); i++) {
+        if (sortedValues.get(i) != null && pattern.matcher(sortedValues.get(i)).find()) {
+          expected.add(i);
+        }
+      }
+      Assertions.assertEquals(expected, compute(index, false), needle);
+    }
+  }
+
+  @Test
+  public void testNonAsciiCharactersThatCaseMapToAscii()
+  {
+    final StringBuilder nonAscii = new StringBuilder();
+    for (int c = 0x80; c <= Character.MAX_CODE_POINT; c++) {
+      if (c < Character.MIN_SURROGATE || c > Character.MAX_SURROGATE) {
+        nonAscii.appendCodePoint(c);
+      }
+    }
+    final Map<Character, List<Integer>> matches = new TreeMap<>();
+    for (char c = 0; c < 0x80; c++) {
+      final Matcher matcher = containsIgnoreCase(String.valueOf(c)).matcher(nonAscii);
+      while (matcher.find()) {
+        matches.computeIfAbsent(c, k -> new ArrayList<>()).add(matcher.group().codePointAt(0));
+      }
+    }
+    Assertions.assertEquals(
+        Map.of(
+            'I', List.of(0x130, 0x131),
+            'K', List.of(0x212A),
+            'S', List.of(0x17F),
+            'i', List.of(0x130, 0x131),
+            'k', List.of(0x212A),
+            's', List.of(0x17F)
+        ),
+        matches
+    );
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodings")
+  public void testContainsIgnoreCaseExhaustive(String encoding) throws IOException
+  {
+    // every needle of up to two CASE_ALPHABET elements, against Matcher#find over every string of up to three
+    final List<String> values = new ArrayList<>();
+    values.add(null);
+    values.addAll(allStrings(3));
+    setUp(encoding, values);
+    for (String needle : allStrings(2)) {
+      assertIndexMatchesReference(containsIgnoreCase(needle), needle.chars().allMatch(c -> c < 0x80));
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodings")
+  public void testContainsIgnoreCaseEveryAsciiPair(String encoding) throws IOException
+  {
+    final List<String> values = new ArrayList<>();
+    values.add(null);
+    for (char c = 0; c < 0x80; c++) {
+      values.add(String.valueOf(c));
+    }
+    setUp(encoding, values);
+    for (char c = 0; c < 0x80; c++) {
+      assertIndexMatchesReference(containsIgnoreCase(String.valueOf(c)), true);
+    }
+  }
+
   @Test
   public void testIndexOf()
   {
@@ -356,6 +470,12 @@ public class IndexedUtf8RegexMatchIndexesTest
       Assertions.assertNull(indexes.forPattern(Pattern.compile(regex), null), regex);
     }
     Assertions.assertNull(indexes.forPattern(Pattern.compile("^abc\\z", Pattern.CASE_INSENSITIVE), null));
+    Assertions.assertNull(
+        indexes.forPattern(Pattern.compile("abc", Pattern.LITERAL | Pattern.CASE_INSENSITIVE), null)
+    );
+    Assertions.assertNull(
+        indexes.forPattern(Pattern.compile("abc", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE), null)
+    );
   }
 
   /**
@@ -435,6 +555,31 @@ public class IndexedUtf8RegexMatchIndexesTest
     );
     buffer.flip();
     return FrontCodedIndexed.read(buffer, ByteOrder.nativeOrder()).get();
+  }
+
+  private static Pattern containsIgnoreCase(String needle)
+  {
+    return Pattern.compile(needle, Pattern.LITERAL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  }
+
+  /**
+   * Every string of up to {@code maxLength} elements of {@link #CASE_ALPHABET}, including the empty string.
+   */
+  private static List<String> allStrings(int maxLength)
+  {
+    final List<String> strings = new ArrayList<>();
+    strings.add("");
+    int start = 0;
+    for (int length = 1; length <= maxLength; length++) {
+      final int end = strings.size();
+      for (int i = start; i < end; i++) {
+        for (String c : CASE_ALPHABET) {
+          strings.add(strings.get(i) + c);
+        }
+      }
+      start = end;
+    }
+    return strings;
   }
 
   private static ByteBuffer utf8(String s)

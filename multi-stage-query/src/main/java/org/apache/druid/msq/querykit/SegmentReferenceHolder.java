@@ -20,6 +20,7 @@
 package org.apache.druid.msq.querykit;
 
 import com.google.common.base.Preconditions;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.segment.SegmentReference;
 
@@ -36,15 +37,18 @@ public class SegmentReferenceHolder
   @Nullable
   private final String description;
   private final SegmentDescriptor descriptor;
+  private final InputFileCounter fileCounter;
 
   public SegmentReferenceHolder(
       SegmentReference segmentReference,
-      @Nullable String description
+      @Nullable String description,
+      InputFileCounter fileCounter
   )
   {
     this.segmentReference.set(Preconditions.checkNotNull(segmentReference, "segmentReference"));
     this.descriptor = Preconditions.checkNotNull(segmentReference, "segmentReference").getSegmentDescriptor();
     this.description = description;
+    this.fileCounter = Preconditions.checkNotNull(fileCounter, "fileCounter");
   }
 
   /**
@@ -73,5 +77,13 @@ public class SegmentReferenceHolder
   public String description()
   {
     return description;
+  }
+
+  /**
+   * Returns the counter that tracks this segment as an input file.
+   */
+  public InputFileCounter fileCounter()
+  {
+    return fileCounter;
   }
 }

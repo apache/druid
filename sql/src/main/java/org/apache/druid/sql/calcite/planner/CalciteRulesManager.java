@@ -178,11 +178,13 @@ public class CalciteRulesManager
    * 1) {@link CoreRules#UNION_MERGE} since it isn't very effective given how Druid unions currently operate, and is
    * potentially expensive in terms of planning time.
    * 2) {@link DateRangeRules#FILTER_INSTANCE} due to https://issues.apache.org/jira/browse/CALCITE-1601.
+   * 3) {@link CoreRules#UNION_PULL_UP_CONSTANTS} because it rewrites a Union into a Project over a Union and prunes
+   * the original Union (CALCITE-6586), which leaves plans that {@link org.apache.druid.sql.calcite.rel.DruidUnionRel}
+   * cannot plan and prevents {@link CoreRules#UNION_MERGE} from flattening unions in the decoupled planner.
    */
   private static final List<RelOptRule> ABSTRACT_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_ANY_PULL_UP_CONSTANTS,
-          CoreRules.UNION_PULL_UP_CONSTANTS,
           PruneEmptyRules.UNION_INSTANCE,
           PruneEmptyRules.INTERSECT_INSTANCE,
           PruneEmptyRules.MINUS_INSTANCE,

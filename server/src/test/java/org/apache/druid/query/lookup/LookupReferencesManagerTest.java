@@ -33,6 +33,7 @@ import org.apache.druid.rpc.HttpResponseException;
 import org.apache.druid.server.lookup.cache.LookupLoadingSpec;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.testing.TemporaryFolderExtension;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -82,7 +83,7 @@ public class LookupReferencesManagerTest
     container = new LookupExtractorFactoryContainer("v0", lookupExtractorFactory);
     mapper.registerSubtypes(MapLookupExtractorFactory.class);
     lookupReferencesManager = new LookupReferencesManager(
-        new LookupConfig(temporaryFolder.newFolder().getAbsolutePath()),
+        new LookupConfig(temporaryFolder.newFolder().getAbsolutePath(), new RuntimeInfo()),
         mapper,
         coordinatorClient,
         config,
@@ -94,7 +95,7 @@ public class LookupReferencesManagerTest
   public void testStartStop() throws IOException
   {
     lookupReferencesManager = new LookupReferencesManager(
-        new LookupConfig(null),
+        new LookupConfig(null, new RuntimeInfo()),
         mapper, coordinatorClient, config
     );
 
@@ -515,7 +516,7 @@ public class LookupReferencesManagerTest
   public void testRealModeWithMainThread() throws Exception
   {
     LookupReferencesManager lookupReferencesManager = new LookupReferencesManager(
-        new LookupConfig(temporaryFolder.newFolder().getAbsolutePath()),
+        new LookupConfig(temporaryFolder.newFolder().getAbsolutePath(), new RuntimeInfo()),
         mapper, coordinatorClient, config
     );
     Map<String, LookupExtractorFactoryContainer> lookupMap = new HashMap<>();
@@ -717,7 +718,7 @@ public class LookupReferencesManagerTest
   @Test
   public void testLoadLookupOnCoordinatorFailure() throws Exception
   {
-    LookupConfig lookupConfig = new LookupConfig(temporaryFolder.newFolder().getAbsolutePath())
+    LookupConfig lookupConfig = new LookupConfig(temporaryFolder.newFolder().getAbsolutePath(), new RuntimeInfo())
     {
       @Override
       public int getCoordinatorRetryDelay()
@@ -742,7 +743,10 @@ public class LookupReferencesManagerTest
     lookupReferencesManager.add("testMockForLoadLookupOnCoordinatorFailure", container);
     lookupReferencesManager.handlePendingNotices();
     lookupReferencesManager.stop();
-    lookupConfig = new LookupConfig(lookupReferencesManager.lookupSnapshotTaker.getPersistFile(LOOKUP_TIER).getParent())
+    lookupConfig = new LookupConfig(
+        lookupReferencesManager.lookupSnapshotTaker.getPersistFile(LOOKUP_TIER).getParent(),
+        new RuntimeInfo()
+    )
     {
       @Override
       public int getCoordinatorRetryDelay()
@@ -784,7 +788,7 @@ public class LookupReferencesManagerTest
   @Test
   public void testDisableLookupSync() throws Exception
   {
-    LookupConfig lookupConfig = new LookupConfig(null)
+    LookupConfig lookupConfig = new LookupConfig(null, new RuntimeInfo())
     {
       @Override
       public boolean getEnableLookupSyncOnStartup()

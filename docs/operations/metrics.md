@@ -180,11 +180,11 @@ to represent the task ID are deprecated and will be removed in a future release.
 |Metric|Description|Normal value|
 |------|-----------|------------|
 |`jetty/numOpenConnections`|Number of open jetty connections.|Not much higher than number of jetty threads.|
-|`jetty/threadPool/total`|Number of total threads allocated. This includes internal threads and threads that are ready to serve requests.|Equals the total number of threads in the Jetty thread pool. i.e., `jetty/threadPool/ready` + `jetty/threadPool/utilized` + any reserved threads for internal Jetty usage.|
-|`jetty/threadPool/ready`|Number of threads that are ready to serve requests.|Equals the total number of usable threads in the Jetty thread pool to serve requests. i.e., `jetty/threadPool/idle` + any reserved threads for internal Jetty usage.|
-|`jetty/threadPool/utilized`|Number of threads currently in use by the thread pool to serve requests.|Value < `jetty/threadPool/ready`.|
+|`jetty/threadPool/total`|Number of total threads allocated. This includes internal, idle, and reserved threads.|Equals `jetty/threadPool/busy` + `jetty/threadPool/idle` + `jetty/threadPool/reserved`.|
+|`jetty/threadPool/reserved`|Number of available reserved threads for Jetty's internal execution strategy. These are separate from ordinary idle threads.|Varies with workload and reserved-thread capacity.|
+|`jetty/threadPool/utilized`|Number of threads currently in use by the thread pool to serve requests.|Value ≤ `jetty/threadPool/busy`.|
 |`jetty/threadPool/utilizationRate`|Fraction of thread pool capacity currently in use to serve requests.|0.0 ≤ Value ≤ 1. A value of 0.0 means that the thread pool is not utilized, while a value of 1.0 means that the thread pool is fully utilized.|
-|`jetty/threadPool/idle`|Number of idle threads.|Value ≤ (`jetty/threadPool/ready` - any reserved threads for internal Jetty usage). A non-zero value means there is less work to do than configured capacity.|
+|`jetty/threadPool/idle`|Number of idle threads waiting for queued work, excluding reserved threads.|A non-zero value means there is less work to do than configured capacity.|
 |`jetty/threadPool/busy`|Number of busy threads that have work to do from the worker queue.|Value ≤ (`jetty/threadPool/utilized` + any reserved threads for internal Jetty usage).|
 |`jetty/threadPool/isLowOnThreads`|A rough indicator of whether the number of total workable threads allocated is enough to handle the work in the work queue.|0|
 |`jetty/threadPool/min`|Number of minimum threads allocatable.|`druid.server.http.numThreads` plus a small fixed number of threads allocated for Jetty acceptors and selectors.|
@@ -595,6 +595,16 @@ service is restarted.
 |`httpClient/pool/used`|Number of connections in the hands of callers at the time of the emission, that is, the requests in flight to that remote end. A level, not a per period count.|`httpClient`, `server`|&le; `druid.<service>.http.numConnections`. Sitting at that ceiling means requests are waiting for a connection.|
 |`httpClient/pool/idle`|Number of connections parked for the next caller at the time of the emission. A level, not a per period count.|`httpClient`, `server`|&le; `druid.<service>.http.numConnections`|
 
+### Netty event loop groups
+
+These metrics are only available if the `NettyEventLoopGroupMonitor` module is included in `druid.monitoring.monitors`.
+The `owner` dimension is `druidHttpClient` or `awsSdk`. For `awsSdk`, the monitor finds the groups from the thread names, so it does not count a group that has not started a thread.
+
+|Metric|Description|Dimensions|Normal value|
+|------|-----------|----------|------------|
+|`netty/eventLoopGroup/live`|Number of live Netty event loop groups.|`owner`|Steady. A steady increase shows a leak.|
+|`netty/eventLoopGroup/threads`|Number of live threads in these groups.|`owner`|Steady|
+
 ### JVM
 
 These metrics are only available if the `JvmMonitor` module is included in `druid.monitoring.monitors`.
@@ -703,6 +713,16 @@ These metrics are only available if the `druid-s3-extensions` module is included
 |`s3/upload/part/time`|Milliseconds taken to upload a single part of a multi-part upload to S3.|`uploadId`, `partNumber`|Varies|
 |`s3/upload/total/time`|Milliseconds taken for uploading all parts of a multi-part upload to S3.|`uploadId`|Varies|
 |`s3/upload/total/bytes`|Total bytes uploaded to S3 during a multi-part upload.|`uploadId`|Varies|
+
+## S3 clients
+
+These metrics are only available if the `druid-s3-extensions` module is included. The `origin` dimension is `default`, `inputSource` or `export`. The `clientType` dimension is `sync` or `async`.
+
+|Metric|Description|Dimensions|Normal value|
+|------|-----------|----------|------------|
+|`s3/client/live`|Number of live S3 clients.|`origin`, `clientType`|Steady. A steady increase shows a leak.|
+|`s3/client/created`|Number of S3 clients created in the emission period.|`origin`, `clientType`|Varies|
+|`s3/client/closed`|Number of S3 clients closed in the emission period.|`origin`, `clientType`|Varies|
 
 ## Cgroup
 
