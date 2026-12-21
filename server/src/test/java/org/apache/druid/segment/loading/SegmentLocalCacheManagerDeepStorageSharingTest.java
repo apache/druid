@@ -52,6 +52,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -637,6 +638,34 @@ class SegmentLocalCacheManagerDeepStorageSharingTest
     bySegmentId.load(reloaded);
     Assertions.assertEquals(2, CountingLoadSpec.LOADS.get());
     Assertions.assertEquals(Set.of(original.getId().toString(), upgraded.getId().toString()), cacheDirectories());
+  }
+
+  @Test
+  void testDisablingTheConfigDeletesSharedDirectoryThatCannotBeRenamed() throws Exception
+  {
+    final DataSegment segment = segment("v1", "shared");
+    final SegmentLocalCacheManager byLoadSpec = makeManager(true, false);
+    byLoadSpec.load(segment);
+    byLoadSpec.storeInfoFile(segment);
+    Assertions.assertEquals(Set.of(byLoadSpec.identifierFor(segment).toString()), cacheDirectories());
+
+    // A link to nowhere under the name the directory is about to be given: nothing exists there as far as the cache
+    // can tell, and a directory cannot be renamed onto it.
+    final Path inTheWay = new File(cacheRoot, segment.getId().toString()).toPath();
+    Files.createSymbolicLink(inTheWay, Path.of("nowhere"));
+
+    final SegmentLocalCacheManager bySegmentId = makeManager(false, false);
+    Assertions.assertEquals(List.of(), bySegmentId.getCachedSegments());
+
+    // The segment is no longer cached, so nothing would ever look for the shared directory again or delete it.
+    Assertions.assertFalse(infoFile(segment).exists());
+    Assertions.assertEquals(Set.of(), cacheDirectories());
+
+    // It is loaded again like any segment that is not cached.
+    Files.delete(inTheWay);
+    bySegmentId.load(segment);
+    Assertions.assertEquals(2, CountingLoadSpec.LOADS.get());
+    Assertions.assertEquals(Set.of(segment.getId().toString()), cacheDirectories());
   }
 
   @Test

@@ -449,6 +449,8 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
    * spec. The first one there keeps its copy and the copies of the others are deleted, whichever location they are
    * in. Turning it off hands a shared directory to the first of its segments to ask for it, and the others have
    * nothing on disk and get loaded again.
+   * <p>
+   * A directory that cannot be renamed is deleted, whichever way the config changed, and its segment is loaded again.
    *
    * @param id the identifier that {@code segment} has under the naming scheme in use, see {@link #identifierFor}
    */
@@ -502,10 +504,9 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           }
           catch (IOException e) {
             log.warn(e, "Unable to rename cache directory[%s] of segment[%s] to [%s].", fromDir, segment.getId(), toDir);
-            if (deepStoragePathCacheEntries) {
-              // nothing looks for a directory named after a segment id any more, so do not leave it behind
-              atomicMoveAndDeleteCacheEntryDirectory(fromDir);
-            }
+            // Do not leave it behind under a name that is no longer in use. This segment is loaded again under the
+            // name that is, and from then on has a directory of its own, so nothing would ever delete this one.
+            atomicMoveAndDeleteCacheEntryDirectory(fromDir);
           }
         }
       }
