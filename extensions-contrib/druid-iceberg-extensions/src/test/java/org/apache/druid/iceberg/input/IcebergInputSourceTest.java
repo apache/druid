@@ -48,7 +48,6 @@ import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.segment.incremental.SpatialDimensionRowTransformer;
-import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
@@ -77,6 +76,7 @@ import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.avro.AvroParquetWriter;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalOutputFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -563,7 +563,7 @@ public class IcebergInputSourceTest
     final File dataFileOnDisk = new File(tableLocation + "/data/" + UUID.randomUUID() + ".parquet");
     FileUtils.mkdirp(dataFileOnDisk.getParentFile());
     try (ParquetWriter<GenericData.Record> writer =
-             AvroParquetWriter.<GenericData.Record>builder(new Path(dataFileOnDisk.toURI()))
+             AvroParquetWriter.<GenericData.Record>builder(new LocalOutputFile(dataFileOnDisk.toPath()))
                               .withSchema(avroSchema)
                               .build()) {
       for (int i = 1; i <= 3; i++) {
@@ -1618,7 +1618,7 @@ public class IcebergInputSourceTest
     final File dataFileOnDisk = new File(tableLocation + "/data/" + UUID.randomUUID() + ".parquet");
     FileUtils.mkdirp(dataFileOnDisk.getParentFile());
     try (ParquetWriter<GenericData.Record> writer =
-             AvroParquetWriter.<GenericData.Record>builder(new Path(dataFileOnDisk.toURI()))
+             AvroParquetWriter.<GenericData.Record>builder(new LocalOutputFile(dataFileOnDisk.toPath()))
                               .withSchema(avroSchema)
                               .build()) {
       for (int i = 1; i <= 3; i++) {
