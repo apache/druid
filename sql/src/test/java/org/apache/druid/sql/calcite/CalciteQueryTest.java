@@ -10125,7 +10125,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         + "WHERE EXTRACT(YEAR FROM __time) = 2000\n"
         + "AND EXTRACT(MILLISECOND FROM __time) = 695\n"
         + "AND EXTRACT(ISODOW FROM __time) = 6\n"
-        + "AND EXTRACT(ISOYEAR FROM __time) = 2000\n"
+        + "AND EXTRACT(ISOYEAR FROM __time) = 1999\n"
         + "AND EXTRACT(DECADE FROM __time) = 200\n"
         + "AND EXTRACT(CENTURY FROM __time) = 20\n"
         + "AND EXTRACT(MILLENNIUM FROM __time) = 2\n",
@@ -10154,7 +10154,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           equality("v0", 2000L, ColumnType.LONG),
                           equality("v1", 695L, ColumnType.LONG),
                           equality("v2", 6L, ColumnType.LONG),
-                          equality("v3", 2000L, ColumnType.LONG),
+                          equality("v3", 1999L, ColumnType.LONG),
                           equality("v4", 200L, ColumnType.LONG),
                           equality("v5", 20L, ColumnType.LONG),
                           equality("v6", 2L, ColumnType.LONG)
