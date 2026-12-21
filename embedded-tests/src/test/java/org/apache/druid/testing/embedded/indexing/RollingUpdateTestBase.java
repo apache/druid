@@ -73,10 +73,13 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.regex.Pattern;
 
 /** Runs both image versions on a shared Docker network and embedded cluster. */
 abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
 {
+  private static final Pattern RELEASE_TAG_PATTERN = Pattern.compile("\\d+\\.\\d+\\.\\d+");
+
   private final String targetImage;
   private String targetVersion;
   private final Closer replacements = Closer.create();
@@ -99,7 +102,7 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
     final boolean candidate = targetImage.equals(DruidContainerResource.getTestDruidImageName());
     targetVersion = System.getProperty(
         candidate ? "druid.test.upgrade.candidateVersion" : "druid.test.upgrade.fromVersion",
-        tag.matches("\\d+\\.\\d+\\.\\d+") ? tag : null
+        RELEASE_TAG_PATTERN.matcher(tag).matches() ? tag : null
     );
     coordinator = createService(Server.COORDINATOR, sourceImage, "source");
     overlord = createService(Server.OVERLORD, sourceImage, "source");

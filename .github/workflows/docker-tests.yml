@@ -57,9 +57,7 @@ jobs:
             -f - .
       - name: Run Docker tests
         id: run-it
-        run: |
-          candidate_version=$(sed -n "s/^version=//p" server/target/maven-archiver/pom.properties)
-          .github/scripts/run_docker-tests "-Ddruid.test.upgrade.candidateVersion=$candidate_version"
+        run: .github/scripts/run_docker-tests
         timeout-minutes: 60
 
       - name: Tar Druid container logs
