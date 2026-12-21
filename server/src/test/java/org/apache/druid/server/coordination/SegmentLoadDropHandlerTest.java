@@ -902,6 +902,111 @@ public class SegmentLoadDropHandlerTest
     }
   }
 
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testLoadDoesNotAnnounceAfterDropCompletesBeforePostLoadCheck() throws Exception
+  {
+    final File segmentCacheDir = temporaryFolder.newFolder();
+    final DataSegment segment = makeSegment("completed_drop_race", "1", Intervals.of("P1d/2011-04-01"));
+    final CountDownLatch loadStarted = new CountDownLatch(1);
+    final CountDownLatch releaseLoad = new CountDownLatch(1);
+    final List<DataSegment> announced = new CopyOnWriteArrayList<>();
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
+    {
+      @Override
+      public DataSegment load(DataSegment seg) throws SegmentLoadingException
+      {
+        if (seg.equals(segment)) {
+          loadStarted.countDown();
+          try {
+            if (!releaseLoad.await(10, TimeUnit.SECONDS)) {
+              throw new SegmentLoadingException("Timed out waiting to release load for [%s]", seg.getId());
+            }
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SegmentLoadingException(e, "Interrupted while waiting to release load for [%s]", seg.getId());
+          }
+        }
+        return super.load(seg);
+      }
+    };
+
+    final SegmentManager segmentManager = new SegmentManager(cacheManager);
+
+    final DataSegmentAnnouncer announcer = new NoopDataSegmentAnnouncer()
+    {
+      @Override
+      public void announceSegment(DataSegment s)
+      {
+        announced.add(s);
+      }
+
+      @Override
+      public void unannounceSegment(DataSegment s)
+      {
+        announced.remove(s);
+      }
+    };
+
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+        .infoDir(segmentCacheDir)
+        .numLoadingThreads(2)
+        .statusQueueMaxSize(10)
+        .announceIntervalMillis(50)
+        .locations(new StorageLocationConfig(segmentCacheDir, null, null))
+        .dropSegmentDelayMillis(0)
+        .build();
+
+    final ScheduledExecutorService normalExec = new ScheduledThreadPoolExecutor(
+        2,
+        Execs.makeThreadFactory("CompletedDropRaceTest-normal-%d")
+    );
+    final ThreadPoolExecutor turboExec = new ThreadPoolExecutor(
+        1,
+        1,
+        60L,
+        TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(),
+        Execs.makeThreadFactory("CompletedDropRaceTest-turbo-%d")
+    );
+
+    try {
+      final SegmentLoadDropHandler handler = new SegmentLoadDropHandler(
+          config,
+          announcer,
+          segmentManager,
+          normalExec,
+          turboExec
+      );
+
+      final ListenableFuture<List<DataSegmentChangeResponse>> loadFuture = handler.processBatch(
+          ImmutableList.of(new SegmentChangeRequestLoad(segment)),
+          SegmentLoadingMode.NORMAL
+      );
+
+      Assertions.assertTrue(loadStarted.await(10, TimeUnit.SECONDS), "Load should have started");
+
+      // Run a drop to completion (including removing its drop latch) before the in-flight load finishes.
+      handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+      Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty(), "Drop latch should already be removed");
+
+      // Now allow the stale in-flight load to finish and perform its post-load check.
+      releaseLoad.countDown();
+      final SegmentChangeStatus status = loadFuture.get(10, TimeUnit.SECONDS).get(0).getStatus();
+
+      Assertions.assertFalse(
+          announced.contains(segment),
+          "Segment must not be announced after a drop completed while the load was in flight"
+      );
+      Assertions.assertEquals(SegmentChangeStatus.State.FAILED, status.getState());
+    }
+    finally {
+      normalExec.shutdownNow();
+      turboExec.shutdownNow();
+    }
+  }
+
   private SegmentLoadDropHandler initSegmentLoadDropHandler(SegmentManager segmentManager)
   {
     return initSegmentLoadDropHandler(segmentLoaderConfig, segmentManager);

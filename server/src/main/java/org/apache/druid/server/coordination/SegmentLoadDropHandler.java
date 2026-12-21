@@ -43,6 +43,7 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -74,9 +75,20 @@ public class SegmentLoadDropHandler
    */
   private final ConcurrentHashMap<DataSegment, SegmentDropLatch> segmentDropLatches;
 
-  // Coordinates addSegment()'s pending-drop check and announce with removeSegment()'s unannounce and drop-latch
-  // registration so a load that finishes after a drop arrives cannot re-announce a segment that is about to be dropped.
+  // Coordinates addSegment()'s drop check and announce with removeSegment()'s unannounce, drop-generation increment,
+  // and drop-latch registration so a load that finishes after a drop arrives (even if the drop has already completed
+  // and removed its latch) cannot re-announce a dropped segment.
   private final Object segmentDropLock = new Object();
+
+  // Tracks active addSegment() calls and how many drops occurred while they were in flight.
+  // Entries exist only while at least one load for a segment is active, avoiding unbounded memory growth.
+  private final Map<DataSegment, SegmentLoadState> inFlightLoads = new HashMap<>();
+
+  private static final class SegmentLoadState
+  {
+    private int count;
+    private long dropGeneration;
+  }
 
   // Keep history of load/drop request status in a LRU cache to maintain idempotency if same request shows up
   // again and to return status of a completed request. Maximum size of this cache must be significantly greater
@@ -170,47 +182,67 @@ public class SegmentLoadDropHandler
         currentDropLatch.cancelOrAwait();
       }
 
-      final DataSegment loaded;
-      try {
-        loaded = segmentManager.loadSegment(segment);
+      final long startDropGeneration;
+      synchronized (segmentDropLock) {
+        final SegmentLoadState state = inFlightLoads.computeIfAbsent(segment, s -> new SegmentLoadState());
+        state.count++;
+        startDropGeneration = state.dropGeneration;
       }
-      catch (Exception e) {
-        // decides whether to clean up a failed load; a load request for a segment this server already serves is a
-        // reload, not a new load, and we only want to discard the half-materialized state a failed *new* load leaves
-        // behind.
-        if (segmentManager.isSegmentLoaded(segment)) {
-          log.warn(
-              e,
-              "Failed to load segment[%s], but it is serving already; leaving it in place to be retried.",
-              segment.getId()
-          );
-        } else {
-          removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+
+      final boolean abortedByDrop;
+      try {
+        final DataSegment loaded;
+        try {
+          loaded = segmentManager.loadSegment(segment);
         }
-        throw new SegmentLoadingException(e, "Exception loading segment[%s]", segment.getId());
-      }
-      final boolean abortedByPendingDrop;
-      try {
-        synchronized (segmentDropLock) {
-          if (segmentDropLatches.containsKey(segment)) {
-            abortedByPendingDrop = true;
+        catch (Exception e) {
+          // decides whether to clean up a failed load; a load request for a segment this server already serves is a
+          // reload, not a new load, and we only want to discard the half-materialized state a failed *new* load leaves
+          // behind.
+          if (segmentManager.isSegmentLoaded(segment)) {
+            log.warn(
+                e,
+                "Failed to load segment[%s], but it is serving already; leaving it in place to be retried.",
+                segment.getId()
+            );
           } else {
-            // Announce segment even if the segment file already exists. loadSegment returns a
-            // PartialLoadedDataSegment wrapper when the historical actually materialized a partial-load footprint;
-            // announcing that wrapper lets SegmentChangeRequestLoad.forAnnouncement stamp accurate loadedBytes on
-            // the wire form, so the coordinator's inventory sees the partial footprint rather than segment.getSize().
-            announcer.announceSegment(loaded);
-            abortedByPendingDrop = false;
+            removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+          }
+          throw new SegmentLoadingException(e, "Exception loading segment[%s]", segment.getId());
+        }
+        try {
+          synchronized (segmentDropLock) {
+            final SegmentLoadState state = inFlightLoads.get(segment);
+            final boolean droppedDuringLoad = (state != null && state.dropGeneration != startDropGeneration)
+                || segmentDropLatches.containsKey(segment);
+            if (droppedDuringLoad) {
+              abortedByDrop = true;
+            } else {
+              // Announce segment even if the segment file already exists. loadSegment returns a
+              // PartialLoadedDataSegment wrapper when the historical actually materialized a partial-load footprint;
+              // announcing that wrapper lets SegmentChangeRequestLoad.forAnnouncement stamp accurate loadedBytes on
+              // the wire form, so the coordinator's inventory sees the partial footprint rather than segment.getSize().
+              announcer.announceSegment(loaded);
+              abortedByDrop = false;
+            }
+          }
+        }
+        catch (IOException e) {
+          throw new SegmentLoadingException(e, "Failed to announce segment[%s]", segment.getId());
+        }
+      }
+      finally {
+        synchronized (segmentDropLock) {
+          final SegmentLoadState state = inFlightLoads.get(segment);
+          if (state != null && --state.count == 0) {
+            inFlightLoads.remove(segment);
           }
         }
       }
-      catch (IOException e) {
-        throw new SegmentLoadingException(e, "Failed to announce segment[%s]", segment.getId());
-      }
 
-      if (abortedByPendingDrop) {
+      if (abortedByDrop) {
         final String message = StringUtils.format(
-            "Segment[%s] has a pending drop; skipping announcement.",
+            "Segment[%s] has a pending or completed drop; skipping announcement.",
             segment.getId()
         );
         log.info(message);
@@ -252,6 +284,10 @@ public class SegmentLoadDropHandler
       final SegmentDropLatch priorLatch;
       synchronized (segmentDropLock) {
         announcer.unannounceSegment(segment);
+        final SegmentLoadState loadState = inFlightLoads.get(segment);
+        if (loadState != null) {
+          loadState.dropGeneration++;
+        }
         priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
       }
 
