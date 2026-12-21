@@ -318,6 +318,15 @@ One buffer is allocated for each processing thread. A size between 500MiB and 1G
 
 The TopN and GroupBy queries use these buffers to store intermediate computed results. As the buffer size increases, more data can be processed in a single pass.
 
+For a GroupBy query that uses a hash table, each distinct grouping key needs an entry.
+For example, counting requests by both country and URL can produce many more groups than counting the same requests by country alone.
+The size of each entry also matters: a sketch can need more space per group than a simple count.
+More groups or larger entries can fill the same buffer sooner.
+
+Increasing the buffer size increases the direct memory budget for every processing and merge buffer.
+Before raising it, check the [GroupBy buffer metrics](#using-metrics-to-tune-groupby-buffer-configuration) for your workload.
+See [GroupBy memory limits](../querying/groupbyquery.md#memory-tuning-and-resource-limits) for what happens when the merge buffer fills and disk spilling is enabled or disabled.
+
 ### GroupBy merging buffers
 
 If you plan to issue GroupBy queries, `druid.processing.numMergeBuffers` is an important configuration property.
