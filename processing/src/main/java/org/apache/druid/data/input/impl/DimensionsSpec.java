@@ -92,6 +92,11 @@ public class DimensionsSpec
                    .collect(Collectors.toList());
   }
 
+  public static DimensionSchema convertSpatialSchema(SpatialDimensionSchema spatialSchema)
+  {
+    return new NewSpatialDimensionSchema(spatialSchema.getDimName(), spatialSchema.getDims());
+  }
+
   public static Builder builder()
   {
     return new Builder();
@@ -111,7 +116,7 @@ public class DimensionsSpec
   private DimensionsSpec(
       @JsonProperty("dimensions") List<DimensionSchema> dimensions,
       @JsonProperty("dimensionExclusions") List<String> dimensionExclusions,
-      @Deprecated @JsonProperty("spatialDimensions") final List<SpatialDimensionSchema> spatialDimensions,
+      @Deprecated @JsonProperty("spatialDimensions") List<SpatialDimensionSchema> spatialDimensions,
       @JsonProperty("includeAllDimensions") boolean includeAllDimensions,
       @JsonProperty("useSchemaDiscovery") Boolean useSchemaDiscovery,
       @JsonProperty(PARAMETER_FORCE_TIME_SORT) Boolean forceSegmentSortByTime
@@ -125,9 +130,9 @@ public class DimensionsSpec
                                ? new HashSet<>()
                                : Sets.newHashSet(dimensionExclusions);
 
-    final List<SpatialDimensionSchema> spatialDims = spatialDimensions == null
-                                                   ? new ArrayList<>()
-                                                   : spatialDimensions;
+    List<SpatialDimensionSchema> spatialDims = (spatialDimensions == null)
+                                               ? new ArrayList<>()
+                                               : spatialDimensions;
 
     verify(spatialDims);
 
@@ -137,11 +142,8 @@ public class DimensionsSpec
       dimensionSchemaMap.put(schema.getName(), schema);
     }
 
-    for (final SpatialDimensionSchema spatialSchema : spatialDims) {
-      final DimensionSchema newSchema = new NewSpatialDimensionSchema(
-          spatialSchema.getDimName(),
-          spatialSchema.getDims()
-      );
+    for (SpatialDimensionSchema spatialSchema : spatialDims) {
+      DimensionSchema newSchema = DimensionsSpec.convertSpatialSchema(spatialSchema);
       this.dimensions.add(newSchema);
       dimensionSchemaMap.put(newSchema.getName(), newSchema);
     }
@@ -251,7 +253,7 @@ public class DimensionsSpec
     );
   }
 
-  private void verify(final List<SpatialDimensionSchema> spatialDimensions)
+  private void verify(List<SpatialDimensionSchema> spatialDimensions)
   {
     List<String> dimNames = getDimensionNames();
     Preconditions.checkArgument(
@@ -264,7 +266,7 @@ public class DimensionsSpec
         new Function<>()
         {
           @Override
-          public String apply(final SpatialDimensionSchema input)
+          public String apply(SpatialDimensionSchema input)
           {
             return input.getDimName();
           }
