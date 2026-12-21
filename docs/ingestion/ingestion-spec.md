@@ -249,6 +249,10 @@ Dimension objects can have the following components:
 
 #### Inclusions and exclusions
 
+Druid merges entries from the legacy `spatialDimensions` field into `dimensions` before applying the following rules.
+If `dimensions` is empty or null but `spatialDimensions` is non-empty, the combined list is non-empty.
+In this case, when `includeAllDimensions` and `useSchemaDiscovery` are both `false`, Druid ingests only the explicit dimensions.
+
 Druid will interpret a `dimensionsSpec` in two possible ways: _normal_ or _schemaless_.
 
 Normal interpretation occurs when `dimensions` is non-empty. In this case, this list will be taken as the set of dimensions to be ingested, and the list of `dimensionExclusions` will be ignored.
