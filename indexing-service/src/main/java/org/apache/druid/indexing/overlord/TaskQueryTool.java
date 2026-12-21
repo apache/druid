@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -288,10 +289,12 @@ public class TaskQueryTool
 
     activeTaskStatusPlusList.forEach(statusPlus -> {
       final TaskRunnerWorkItem runnerWorkItem = runnerWorkItems.get(statusPlus.getId());
+      final Integer taskGroupId =
+          taskGroupIdByTaskId.getOrDefault(statusPlus.getId(), statusPlus.getTaskGroupId());
       if (runnerWorkItem == null) {
         // a task is assumed to be a waiting task if it exists in taskStorage but not in taskRunner.
         if (state == TaskStateLookup.WAITING || state == TaskStateLookup.ALL) {
-          taskStatuses.add(withLastLockFailure(statusPlus));
+          taskStatuses.add(withLastLockFailure(statusPlus, taskGroupId));
         }
       } else {
         if (state == TaskStateLookup.PENDING || state == TaskStateLookup.RUNNING || state == TaskStateLookup.ALL) {
@@ -309,7 +312,7 @@ public class TaskQueryTool
                   runnerWorkItem.getLocation(), // location in taskInfo is only updated after the task is done.
                   statusPlus.getDataSource(),
                   statusPlus.getErrorMsg(),
-                  taskGroupIdByTaskId.getOrDefault(statusPlus.getId(), statusPlus.getTaskGroupId())
+                  taskGroupId
               )
           );
         }
@@ -336,17 +339,25 @@ public class TaskQueryTool
   }
 
   /**
-   * Returns a copy of the given status of a WAITING task with the error message
-   * set to the reason for its most recent failed lock attempt, if any.
+   * Returns a copy of the given status of a WAITING task with:
+   *   - the error message set to the reason for its most recent failed lock attempt, if any, and
+   *   - {@code taskGroupId} replaced with the value resolved from the in-memory
+   *     {@link TaskQueue}, so waiting seekable-stream tasks carry the supervisor-assigned id
+   *     rather than the {@code null} they inherit from the metadata store.
+   * The original instance is returned unchanged when neither value needs updating.
    */
-  private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus)
+  private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus, @Nullable Integer taskGroupId)
   {
-    if (statusPlus.getErrorMsg() != null || statusPlus.getDataSource() == null) {
-      return statusPlus;
+    String errorMsg = statusPlus.getErrorMsg();
+    if (errorMsg == null && statusPlus.getDataSource() != null) {
+      final String lockFailure = taskLockbox.getLastLockFailure(statusPlus.getDataSource(), statusPlus.getId());
+      if (lockFailure != null) {
+        errorMsg = StringUtils.format("Last lock attempt failed: %s", lockFailure);
+      }
     }
 
-    final String lockFailure = taskLockbox.getLastLockFailure(statusPlus.getDataSource(), statusPlus.getId());
-    if (lockFailure == null) {
+    if (Objects.equals(errorMsg, statusPlus.getErrorMsg())
+        && Objects.equals(taskGroupId, statusPlus.getTaskGroupId())) {
       return statusPlus;
     }
 
@@ -362,8 +373,8 @@ public class TaskQueryTool
         statusPlus.getDuration(),
         statusPlus.getLocation(),
         statusPlus.getDataSource(),
-        StringUtils.format("Last lock attempt failed: %s", lockFailure),
-        statusPlus.getTaskGroupId()
+        errorMsg,
+        taskGroupId
     );
   }
 

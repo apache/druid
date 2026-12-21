@@ -80,6 +80,43 @@ public class TaskStatusPlus
     );
   }
 
+  /**
+   * Preserves the pre-{@code taskGroupId} 12-argument public constructor so downstream
+   * callers that supplied the legacy {@code status} parameter continue to compile and
+   * link against this class. New callers should use the 13-argument form directly.
+   */
+  public TaskStatusPlus(
+      String id,
+      @Nullable String groupId,
+      @Nullable String type, // nullable for backward compatibility
+      DateTime createdTime,
+      DateTime queueInsertionTime,
+      @Nullable TaskState statusCode,
+      @Deprecated @Nullable TaskState status,  // present for backwards compatibility
+      @Nullable RunnerTaskState runnerTaskState,
+      @Nullable Long duration,
+      TaskLocation location,
+      @Nullable String dataSource, // nullable for backward compatibility
+      @Nullable String errorMsg
+  )
+  {
+    this(
+        id,
+        groupId,
+        type,
+        createdTime,
+        queueInsertionTime,
+        statusCode,
+        status,
+        runnerTaskState,
+        duration,
+        location,
+        dataSource,
+        errorMsg,
+        null
+    );
+  }
+
   @JsonCreator
   public TaskStatusPlus(
       @JsonProperty("id") String id,
