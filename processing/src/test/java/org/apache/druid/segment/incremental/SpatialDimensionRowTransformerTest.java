@@ -21,9 +21,11 @@ package org.apache.druid.segment.incremental;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Iterables;
 import org.apache.druid.collections.spatial.search.RectangularBound;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
+import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
@@ -59,9 +61,8 @@ public class SpatialDimensionRowTransformerTest extends InitializedNullHandlingT
   @NullAndEmptySource
   public void testNoDimsUsesExistingValue(final List<String> dims)
   {
-    final InputRow row = transform(dims, ImmutableMap.of("name", "sf", "coordinates", POINT));
+    final Row row = ingest(dims, ImmutableMap.of("name", "sf", "coordinates", POINT));
 
-    Assertions.assertEquals(ImmutableList.of("name", "coordinates"), row.getDimensions());
     Assertions.assertEquals(ImmutableList.of(POINT), row.getDimension("coordinates"));
   }
 
@@ -69,31 +70,29 @@ public class SpatialDimensionRowTransformerTest extends InitializedNullHandlingT
   @NullAndEmptySource
   public void testNoDimsWithoutPointAddsNothing(final List<String> dims)
   {
-    final InputRow row = transform(dims, ImmutableMap.of("name", "nowhere"));
+    final Row row = ingest(dims, ImmutableMap.of("name", "nowhere"));
 
-    Assertions.assertEquals(ImmutableList.of("name"), row.getDimensions());
-    Assertions.assertEquals(ImmutableList.of(), row.getDimension("coordinates"));
+    Assertions.assertEquals(ImmutableList.of("nowhere"), row.getDimension("name"));
+    Assertions.assertNull(row.getRaw("coordinates"));
   }
 
   @Test
   public void testBuildsValueFromInputs()
   {
-    final InputRow row = transform(
+    final Row row = ingest(
         ImmutableList.of("lat", "lon"),
         ImmutableMap.of("name", "sf", "lat", "37.779", "lon", "-122.417")
     );
 
-    Assertions.assertEquals(ImmutableList.of("name", "coordinates"), row.getDimensions());
     Assertions.assertEquals(ImmutableList.of(POINT), row.getDimension("coordinates"));
   }
 
   @Test
   public void testMissingInputAddsNothing()
   {
-    final InputRow row = transform(ImmutableList.of("lat", "lon"), ImmutableMap.of("name", "sf", "lat", "37.779"));
+    final Row row = ingest(ImmutableList.of("lat", "lon"), ImmutableMap.of("name", "sf", "lat", "37.779"));
 
-    Assertions.assertEquals(ImmutableList.of("name"), row.getDimensions());
-    Assertions.assertEquals(ImmutableList.of(), row.getDimension("coordinates"));
+    Assertions.assertNull(row.getRaw("coordinates"));
   }
 
   @ParameterizedTest
@@ -111,13 +110,7 @@ public class SpatialDimensionRowTransformerTest extends InitializedNullHandlingT
     try (final QueryableIndex index =
              IndexBuilder.create()
                          .tmpDir(tempDir)
-                         .schema(
-                             new IncrementalIndexSchema.Builder()
-                                 .withMinTimestamp(START.getMillis())
-                                 .withDimensionsSpec(dimensionsSpec)
-                                 .withRollup(false)
-                                 .build()
-                         )
+                         .schema(schema(dimensionsSpec))
                          .rows(rows)
                          .buildMMappedIndex()) {
       Assertions.assertEquals(4, index.getNumRows());
@@ -144,11 +137,25 @@ public class SpatialDimensionRowTransformerTest extends InitializedNullHandlingT
     }
   }
 
-  private static InputRow transform(final List<String> dims, final Map<String, Object> event)
+  private static Row ingest(final List<String> dims, final Map<String, Object> event)
   {
     final DimensionsSpec dimensionsSpec = dimensionsSpec(dims);
-    return new SpatialDimensionRowTransformer(dimensionsSpec.getSpatialDimensions())
-        .apply(row(dimensionsSpec, 0, event));
+    try (final IncrementalIndex index =
+             IndexBuilder.create()
+                         .schema(schema(dimensionsSpec))
+                         .rows(ImmutableList.of(row(dimensionsSpec, 0, event)))
+                         .buildIncrementalIndex()) {
+      return Iterables.getOnlyElement(index);
+    }
+  }
+
+  private static IncrementalIndexSchema schema(final DimensionsSpec dimensionsSpec)
+  {
+    return new IncrementalIndexSchema.Builder()
+        .withMinTimestamp(START.getMillis())
+        .withDimensionsSpec(dimensionsSpec)
+        .withRollup(false)
+        .build();
   }
 
   private static DimensionsSpec dimensionsSpec(final List<String> dims)
