@@ -2520,4 +2520,31 @@ public class CalciteSelectQueryTest extends BaseCalciteQueryTest
         invalidSqlContains("not permitted in the HAVING clause")
     );
   }
+
+  @Test
+  public void testUnknownFunctionSuggestsSimilarNames()
+  {
+    testQueryThrows(
+        "SELECT JSON_PARSE(dim1) FROM foo",
+        invalidSqlIs("Unknown function [JSON_PARSE]. Did you mean [PARSE_JSON, JSON_PATHS, JSON_VALUE]? (line [1], column [8])")
+    );
+  }
+
+  @Test
+  public void testUnknownFunctionSuggestsNamesWithWordsInDifferentOrder()
+  {
+    testQueryThrows(
+        "SELECT FLOOR_TIME(__time, 'PT1H') FROM foo",
+        invalidSqlIs("Unknown function [FLOOR_TIME]. Did you mean [TIME_FLOOR, LOCALTIME]? (line [1], column [8])")
+    );
+  }
+
+  @Test
+  public void testUnknownFunctionWithoutSimilarNames()
+  {
+    testQueryThrows(
+        "SELECT dim1, XYZZY_PLUGH(dim1) FROM foo",
+        invalidSqlIs("Unknown function [XYZZY_PLUGH]. (line [1], column [14])")
+    );
+  }
 }
