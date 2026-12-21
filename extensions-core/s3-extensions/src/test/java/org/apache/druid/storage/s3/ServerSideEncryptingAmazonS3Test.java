@@ -35,6 +35,7 @@ import org.junit.jupiter.api.io.TempDir;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.retries.api.RetryStrategy;
@@ -423,34 +424,66 @@ public class ServerSideEncryptingAmazonS3Test
   }
 
   @Test
-  public void testEachClientGetsItsOwnRetryStrategy()
+  public void testEachClientGetsItsOwnRetryStrategy() throws Exception
   {
-    final List<RetryStrategy> issued = new ArrayList<>();
     final AWSClientConfig clientConfig = new AWSClientConfig()
     {
       @Override
       public RetryStrategy getRetryStrategy()
       {
-        final RetryStrategy strategy = super.getRetryStrategy();
-        issued.add(strategy);
-        return strategy;
+        return super.getRetryStrategy().toBuilder().maxAttempts(1).build();
       }
     };
 
-    ServerSideEncryptingAmazonS3.builder(
+    final ServerSideEncryptingAmazonS3 s3 = ServerSideEncryptingAmazonS3.builder(
         AnonymousCredentialsProvider.create(),
         new S3StorageConfig(new NoopServerSideEncryption(), new S3TransferConfig()),
         null,
-        null,
+        REGION_CONFIG,
         clientConfig,
         null,
         null,
         null,
         null
-    );
+    ).build();
 
-    Assertions.assertEquals(2, issued.size(), "one strategy per client, sync and async");
-    Assertions.assertNotSame(issued.get(0), issued.get(1));
+    try (StsAssumeRoleCredentialsProvider provider = assumeRoleProvider(
+        ServerSideEncryptingAmazonS3.createAssumeRoleCredentialsProvider(
+            TARGET_ROLE_ARN,
+            null,
+            REGION_CONFIG,
+            AnonymousCredentialsProvider.create(),
+            clientConfig
+        ),
+        "the STS client should assume a role"
+    )) {
+      final Field asyncClientField = ServerSideEncryptingAmazonS3.class.getDeclaredField("s3AsyncClient");
+      asyncClientField.setAccessible(true);
+      final S3AsyncClient async = (S3AsyncClient) asyncClientField.get(s3);
+      final Field stsClientField = StsCredentialsProvider.class.getDeclaredField("stsClient");
+      stsClientField.setAccessible(true);
+      try (StsClient sts = (StsClient) stsClientField.get(provider)) {
+        final List<ClientOverrideConfiguration> overrides = List.of(
+            s3.getS3Client().serviceClientConfiguration().overrideConfiguration(),
+            async.serviceClientConfiguration().overrideConfiguration(),
+            sts.serviceClientConfiguration().overrideConfiguration()
+        );
+        final List<RetryStrategy> strategies = overrides.stream().map(config -> config.retryStrategy().orElseThrow()).toList();
+        Assertions.assertNotSame(strategies.get(0), strategies.get(1));
+        Assertions.assertNotSame(strategies.get(0), strategies.get(2));
+        Assertions.assertNotSame(strategies.get(1), strategies.get(2));
+        for (final ClientOverrideConfiguration config : overrides) {
+          Assertions.assertEquals(1, config.retryStrategy().orElseThrow().maxAttempts());
+          Assertions.assertEquals(
+              1,
+              config.executionInterceptors().stream().filter(S3RequestHeaderInterceptor.class::isInstance).count()
+          );
+        }
+      }
+    }
+    finally {
+      s3.close();
+    }
   }
 
   @Test

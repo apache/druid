@@ -36,6 +36,7 @@ import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.client.builder.SdkClientBuilder;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -511,10 +512,8 @@ public class ServerSideEncryptingAmazonS3
 
     clientBuilder.credentialsProvider(credentialsProvider);
     asyncClientBuilder.credentialsProvider(credentialsProvider);
-    if (RequestHeaders.isEnabled()) {
-      clientBuilder.overrideConfiguration(config -> config.addExecutionInterceptor(new S3RequestHeaderInterceptor()));
-      asyncClientBuilder.overrideConfiguration(config -> config.addExecutionInterceptor(new S3RequestHeaderInterceptor()));
-    }
+    addRequestHeaderInterceptor(clientBuilder);
+    addRequestHeaderInterceptor(asyncClientBuilder);
 
     // Build and wrap in ServerSideEncryptingAmazonS3
     return ServerSideEncryptingAmazonS3.builder()
@@ -524,6 +523,16 @@ public class ServerSideEncryptingAmazonS3
                                        .setIntermediateRoleConfig(intermediateRoleConfig)
                                        .setIntermediateRoleEndpointConfig(intermediateRoleEndpointConfig)
                                        .setOrigin(origin);
+  }
+
+  private static void addRequestHeaderInterceptor(final SdkClientBuilder<?, ?> builder)
+  {
+    if (RequestHeaders.isEnabled()) {
+      // The consumer overload replaces existing overrides, including the retry strategy.
+      builder.overrideConfiguration(
+          builder.overrideConfiguration().toBuilder().addExecutionInterceptor(new S3RequestHeaderInterceptor()).build()
+      );
+    }
   }
 
   /**
@@ -601,9 +610,7 @@ public class ServerSideEncryptingAmazonS3
       stsBuilder.overrideConfiguration(retryOverride(awsClientConfig));
     }
 
-    if (RequestHeaders.isEnabled()) {
-      stsBuilder.overrideConfiguration(config -> config.addExecutionInterceptor(new S3RequestHeaderInterceptor()));
-    }
+    addRequestHeaderInterceptor(stsBuilder);
 
     AssumeRoleRequest.Builder assumeRoleRequestBuilder =
         AssumeRoleRequest.builder().roleArn(assumeRoleArn).roleSessionName(roleSessionName).durationSeconds(3600);
