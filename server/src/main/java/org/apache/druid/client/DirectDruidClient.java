@@ -896,7 +896,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
                 HttpHeaders.Names.CONTENT_TYPE,
                 isSmile ? SmileMediaTypes.APPLICATION_JACKSON_SMILE : MediaType.APPLICATION_JSON
             );
-        requestHeaderConfig.fromContext(query.getContext()).forEach(request::setHeader);
+        addRequestHeaders(request, query);
         future = httpClient.go(request, responseHandler, Duration.millis(timeLeft));
       }
       catch (Exception e) {
@@ -973,6 +973,15 @@ public class DirectDruidClient<T> implements QueryRunner<T>
     return retVal;
   }
 
+  private void addRequestHeaders(final Request request, final Query<?> query)
+  {
+    requestHeaderConfig.fromContext(query.getContext()).forEach((header, value) -> {
+      if (request.getHeaders().keySet().stream().noneMatch(header::equalsIgnoreCase)) {
+        request.setHeader(header, value);
+      }
+    });
+  }
+
   private void cancelQuery(Query<T> query, String cancelUrl)
   {
     Runnable cancelRunnable = () -> {
@@ -980,7 +989,7 @@ public class DirectDruidClient<T> implements QueryRunner<T>
         final Request request = new Request(HttpMethod.DELETE, URIs.toURL(cancelUrl))
             .setContent(objectMapper.writeValueAsBytes(query))
             .setHeader(HttpHeaders.Names.CONTENT_TYPE, isSmile ? SmileMediaTypes.APPLICATION_JACKSON_SMILE : MediaType.APPLICATION_JSON);
-        requestHeaderConfig.fromContext(query.getContext()).forEach(request::setHeader);
+        addRequestHeaders(request, query);
         Future<StatusResponseHolder> responseFuture = httpClient.go(
             request,
             StatusResponseHandler.getInstance(),

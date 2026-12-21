@@ -62,6 +62,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -130,11 +131,14 @@ public class ServerSideEncryptingAmazonS3Test
     }
     final List<String> received = Collections.synchronizedList(new ArrayList<>());
     final List<String> signatures = Collections.synchronizedList(new ArrayList<>());
+    final List<List<String>> grants = Collections.synchronizedList(new ArrayList<>());
     final AtomicInteger attempts = new AtomicInteger();
     final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/", exchange -> {
       received.add(exchange.getRequestHeaders().getFirst("X-Druid-Trace-Id"));
       signatures.add(exchange.getRequestHeaders().getFirst("Authorization"));
+      grants.add(exchange.getRequestHeaders().get("x-amz-grant-full-control"));
+      exchange.getRequestBody().readAllBytes();
       exchange.sendResponseHeaders(attempts.getAndIncrement() == 0 ? 503 : 200, -1);
       exchange.close();
     });
@@ -182,6 +186,29 @@ public class ServerSideEncryptingAmazonS3Test
       for (int i = 0; i < 4; i++) {
         Assertions.assertEquals(RequestHeaders.isEnabled() || i == 3, signatures.get(i).contains("x-druid-trace-id"));
       }
+      final File file = File.createTempFile("trace-upload", ".txt", temporaryFolder);
+      Files.writeString(file.toPath(), "upload content");
+      final S3TransferConfig transferConfig = new S3TransferConfig();
+      transferConfig.setUseTransferManager(true);
+      final ServerSideEncryptingAmazonS3 s3 = new ServerSideEncryptingAmazonS3(
+          sync,
+          async,
+          new NoopServerSideEncryption(),
+          transferConfig,
+          ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
+      );
+      try (RequestHeaders.Scope ignored = RequestHeaders.open(
+          new RequestHeaderContextConfig(Map.of("X-Druid-Trace-Id", "traceId", "X-Amz-Grant-Full-Control", "requestGrant")),
+          Map.of("traceId", "transfer-trace", "requestGrant", "id=\"propagated\"")
+      )) {
+        s3.upload("bucket", "key", file, Grant.builder().grantee(Grantee.builder().id("owner").build()).build());
+      }
+      finally {
+        s3.close();
+      }
+      Assertions.assertEquals(6, received.size());
+      Assertions.assertEquals(propagationEnabled ? "transfer-trace" : null, received.get(5));
+      Assertions.assertEquals(List.of("id=\"owner\""), grants.get(5));
       Assertions.assertTrue(RequestHeaders.current().isEmpty());
     }
     finally {

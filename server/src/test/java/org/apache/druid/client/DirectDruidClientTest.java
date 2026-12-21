@@ -63,6 +63,7 @@ import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.Result;
 import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.query.context.RequestHeaderContextConfig;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
@@ -83,6 +84,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -254,6 +257,55 @@ public class DirectDruidClientTest
         "http://" + hostName + "/druid/v2/some%20query%2Fid%23needing%3Fencoding",
         requests.get(1).getUrl().toString()
     );
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testPropagatedHeadersPreserveContentHeaders(boolean smile)
+  {
+    final ObjectMapper mapper = smile ? new DefaultObjectMapper(new SmileFactory(), null) : objectMapper;
+    final RequestHeaderContextConfig config = new RequestHeaderContextConfig(
+        Map.of("cOnTeNt-TyPe", "requestContentType", "CoNtEnT-LeNgTh", "requestContentLength", "X-Trace", "traceId")
+    );
+    final QueryPlus queryPlus = QueryPlus.wrap(
+        getQueryPlus().getQuery().withOverriddenContext(
+            Map.of("requestContentType", "text/plain", "requestContentLength", "1", "traceId", "query-trace")
+        )
+    );
+    final QueuedTestHttpClient httpClient = new QueuedTestHttpClient();
+    httpClient.enqueue(Futures.immediateCancelledFuture());
+    final DirectDruidClient client = new DirectDruidClient(
+        conglomerateRule.getConglomerate(),
+        QueryRunnerTestHelper.NOOP_QUERYWATCHER,
+        mapper,
+        httpClient,
+        "http",
+        hostName,
+        new NoopServiceEmitter(),
+        queryCancellationExecutor,
+        config
+    );
+
+    client.run(queryPlus, responseContext);
+    blockingExecutorService.finishNextPendingTask();
+
+    final List<Request> requests = httpClient.getRequests();
+    Assertions.assertEquals(List.of(HttpMethod.POST, HttpMethod.DELETE), requests.stream().map(Request::getMethod).toList());
+    for (final Request request : requests) {
+      Assertions.assertEquals(
+          List.of(smile ? SmileMediaTypes.APPLICATION_JACKSON_SMILE : "application/json"),
+          request.getHeaders().entries().stream()
+                 .filter(entry -> "Content-Type".equalsIgnoreCase(entry.getKey()))
+                 .map(Map.Entry::getValue).toList()
+      );
+      Assertions.assertEquals(
+          List.of(String.valueOf(request.getContent().readableBytes())),
+          request.getHeaders().entries().stream()
+                 .filter(entry -> "Content-Length".equalsIgnoreCase(entry.getKey()))
+                 .map(Map.Entry::getValue).toList()
+      );
+      Assertions.assertEquals(List.of("query-trace"), List.copyOf(request.getHeaders().get("X-Trace")));
+    }
   }
 
   @Test

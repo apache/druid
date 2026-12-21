@@ -372,10 +372,9 @@ public class ServerSideEncryptingAmazonS3
       }
       final Map<String, String> headers = RequestHeaders.current();
       if (!headers.isEmpty()) {
-        requestBuilder.overrideConfiguration(overrides -> {
-          headers.forEach(overrides::putHeader);
-          overrides.putExecutionAttribute(S3RequestHeaderInterceptor.HEADERS, headers);
-        });
+        requestBuilder.overrideConfiguration(
+            overrides -> overrides.putExecutionAttribute(S3RequestHeaderInterceptor.HEADERS, headers)
+        );
       }
       PutObjectRequest decoratedRequest = serverSideEncryption.decorate(requestBuilder).build();
 
