@@ -37,4 +37,8 @@
     animation-duration: 0.9s !important;
     animation-direction: normal !important;
   }
+
+  .two-tone .#{$bp-ns}-progress-meter.active {
+    opacity: 0.4;
+  }
 }
