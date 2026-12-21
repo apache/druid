@@ -409,7 +409,7 @@ Host: http://ROUTER_IP:ROUTER_PORT
         }
     ],
     "compactionTaskSlotRatio": 0.1,
-    "maxCompactionTaskSlots": 2147483647,
+    "maxCompactionTaskSlots": 2147483647
 
 }
 ```

@@ -46,8 +46,10 @@ import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.offheap.OffheapBufferGenerator;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
@@ -704,9 +706,10 @@ public class GroupByBenchmark
   public void queryMultiQueryableIndexX(Blackhole blackhole, QueryableIndexState state)
   {
     QueryToolChest<ResultRow, GroupByQuery> toolChest = factory.getToolchest();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
     QueryRunner<ResultRow> theRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
-            factory.mergeRunners(state.executorService, makeMultiRunners(state))
+            factory.mergeRunners(pool, makeMultiRunners(state))
         ),
         (QueryToolChest) toolChest
     );
@@ -726,9 +729,10 @@ public class GroupByBenchmark
   public void queryMultiQueryableIndexTTFR(Blackhole blackhole, QueryableIndexState state) throws IOException
   {
     QueryToolChest<ResultRow, GroupByQuery> toolChest = factory.getToolchest();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
     QueryRunner<ResultRow> theRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
-            factory.mergeRunners(state.executorService, makeMultiRunners(state))
+            factory.mergeRunners(pool, makeMultiRunners(state))
         ),
         (QueryToolChest) toolChest
     );
@@ -744,9 +748,10 @@ public class GroupByBenchmark
   public void queryMultiQueryableIndexWithSpilling(Blackhole blackhole, QueryableIndexState state)
   {
     QueryToolChest<ResultRow, GroupByQuery> toolChest = factory.getToolchest();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
     QueryRunner<ResultRow> theRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
-            factory.mergeRunners(state.executorService, makeMultiRunners(state))
+            factory.mergeRunners(pool, makeMultiRunners(state))
         ),
         (QueryToolChest) toolChest
     );
@@ -770,9 +775,10 @@ public class GroupByBenchmark
   public void queryMultiQueryableIndexWithSpillingTTFR(Blackhole blackhole, QueryableIndexState state) throws IOException
   {
     QueryToolChest<ResultRow, GroupByQuery> toolChest = factory.getToolchest();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
     QueryRunner<ResultRow> theRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
-            factory.mergeRunners(state.executorService, makeMultiRunners(state))
+            factory.mergeRunners(pool, makeMultiRunners(state))
         ),
         (QueryToolChest) toolChest
     );
@@ -797,9 +803,12 @@ public class GroupByBenchmark
             new SerializingQueryRunner(
                 toolChest.decorateObjectMapper(new DefaultObjectMapper(new SmileFactory(), null), query),
                 ResultRow.class,
-                (queryPlus, responseContext) -> toolChest.mergeResults(
-                    factory.mergeRunners(state.executorService, makeMultiRunners(state))
-                ).run(QueryPlus.wrap(ResourceIdPopulatingQueryRunner.populateResourceId(query)))
+                (queryPlus, responseContext) -> {
+                  final QueryProcessingPool pool = new ForwardingQueryProcessingPool(state.executorService);
+                  return toolChest.mergeResults(
+                      factory.mergeRunners(pool, makeMultiRunners(state))
+                  ).run(QueryPlus.wrap(ResourceIdPopulatingQueryRunner.populateResourceId(query)));
+                }
             )
         ),
         (QueryToolChest) toolChest

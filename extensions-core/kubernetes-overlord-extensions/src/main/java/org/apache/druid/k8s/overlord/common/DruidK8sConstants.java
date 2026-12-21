@@ -20,6 +20,7 @@
 package org.apache.druid.k8s.overlord.common;
 
 import com.google.common.collect.ImmutableList;
+import org.apache.druid.indexing.common.task.Tasks;
 
 public class DruidK8sConstants
 {
@@ -48,8 +49,8 @@ public class DruidK8sConstants
   public static final String OVERLORD_NAMESPACE_KEY = "druid.overlord.namespace";
   public static final String DRUID_LABEL_PREFIX = "druid.";
   public static final String BASE_TEMPLATE_NAME = "base";
-  public static final String TASK_CONTEXT_POD_TEMPLATE_SELECTION_KEY = "podTemplateSelectionKey";
-  public static final String TASK_CONTEXT_MIN_POD_IMAGE_TAG = "minPodImageTag";
+  public static final String TASK_CONTEXT_POD_TEMPLATE_SELECTION_KEY = Tasks.POD_TEMPLATE_SELECTION_KEY;
+  public static final String TASK_CONTEXT_MIN_POD_IMAGE_TAG = Tasks.MIN_POD_IMAGE_TAG_KEY;
   public static final long MAX_ENV_VARIABLE_KBS = 130048; // 127 KB
 
   public static final ImmutableList<String> BLACKLISTED_PEON_POD_ERROR_MESSAGES = ImmutableList.of(

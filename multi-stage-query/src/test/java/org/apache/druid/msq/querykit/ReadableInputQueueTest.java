@@ -24,6 +24,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import it.unimi.dsi.fastutil.ints.IntList;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.msq.counters.ChannelCounters;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.msq.input.LoadableSegment;
 import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.stage.ReadablePartitions;
@@ -126,8 +128,9 @@ class ReadableInputQueueTest
     private final SegmentDescriptor descriptor;
     final AtomicInteger countDeliveredCalls = new AtomicInteger();
     final AtomicInteger countAcquires = new AtomicInteger();
-    final AtomicInteger countHandedOutCalls = new AtomicInteger();
     final AtomicInteger abandonCalls = new AtomicInteger();
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
 
     TestLoadableSegment(AcquireSegmentAction action)
     {
@@ -200,9 +203,27 @@ class ReadableInputQueueTest
     }
 
     @Override
-    public void countHandedOut()
+    public InputFileCounter fileCounter()
     {
-      countHandedOutCalls.incrementAndGet();
+      return fileCounter;
+    }
+
+    /**
+     * Returns the number of files counted as done, including skipped files.
+     */
+    long files()
+    {
+      final ChannelCounters.Snapshot snapshot = counters.snapshot();
+      return snapshot == null || snapshot.getFiles() == null ? 0 : snapshot.getFiles()[0];
+    }
+
+    /**
+     * Returns the number of files counted as active.
+     */
+    long activeFiles()
+    {
+      final ChannelCounters.Snapshot snapshot = counters.snapshot();
+      return snapshot == null || snapshot.getActiveFiles() == null ? 0 : snapshot.getActiveFiles()[0];
     }
 
     @Override
@@ -433,7 +454,7 @@ class ReadableInputQueueTest
     Assertions.assertTrue(e.getCause().getMessage().contains("Input queue closed"), e.getCause().getMessage());
     Assertions.assertEquals(1, cancels.get(), "canceler must run exactly once");
     Assertions.assertEquals(0, loadable.countDeliveredCalls.get(), "cancelled loads must not be counted");
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get(), "failed inputs must not be counted as read");
+    Assertions.assertEquals(0, loadable.activeFiles(), "inputs that are never processed must not stay active");
   }
 
   @Test
@@ -503,7 +524,6 @@ class ReadableInputQueueTest
     Assertions.assertEquals(1, segment.closes.get(), "post-release failure must close the delivered segment");
     // release succeeded, so the load was counted, but the failed input was never read
     Assertions.assertEquals(1, loadable.countDeliveredCalls.get());
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get());
 
     // nothing left to close on queue teardown
     queue.close();
@@ -529,7 +549,6 @@ class ReadableInputQueueTest
     result.close();
     Assertions.assertEquals(1, segment.closes.get());
     Assertions.assertEquals(0, loadable.countDeliveredCalls.get());
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get());
   }
 
   @Test
@@ -548,7 +567,6 @@ class ReadableInputQueueTest
     // never call nextInput(): the loaded-but-untransferred segment must be closed by the queue
     queue.close();
     Assertions.assertEquals(1, segment.closes.get());
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get(), "inputs never handed out must not be counted");
   }
 
   @Test
@@ -569,7 +587,8 @@ class ReadableInputQueueTest
     final SegmentReference ref = input.getSegment().getSegmentReferenceOnce();
     Assertions.assertNotNull(ref);
     Assertions.assertEquals(1, loadable.countDeliveredCalls.get());
-    Assertions.assertEquals(1, loadable.countHandedOutCalls.get());
+    Assertions.assertSame(loadable.fileCounter, input.getSegment().fileCounter());
+    Assertions.assertEquals(0, loadable.activeFiles(), "an input that needed no fetch stays pending until processed");
 
     // queue close must not close a transferred reference
     queue.close();
@@ -597,7 +616,23 @@ class ReadableInputQueueTest
     );
     Assertions.assertTrue(e.getCause().getMessage().contains("load went sideways"));
     Assertions.assertEquals(0, loadable.countDeliveredCalls.get(), "failed loads must not be counted");
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get(), "failed loads must not be counted as read");
+    queue.close();
+  }
+
+  @Test
+  void testLoadFailingAfterItStartsDoesNotLeaveTheInputActive()
+  {
+    final AcquireSegmentAction pending = new AcquireSegmentAction();
+    final TestLoadableSegment loadable = new TestLoadableSegment(pending);
+
+    final ReadableInputQueue queue = makeQueue(0, loadable);
+    queue.start();
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> future = queue.nextInput();
+    Assertions.assertEquals(1, loadable.activeFiles(), "a load in flight is active");
+
+    pending.setException(new IllegalStateException("load went sideways"));
+    Assertions.assertTrue(future.isDone());
+    Assertions.assertEquals(0, loadable.activeFiles(), "a failed load must not stay active");
     queue.close();
   }
 
@@ -616,7 +651,6 @@ class ReadableInputQueueTest
     Assertions.assertNotNull(ref);
     Assertions.assertTrue(ref.getSegmentReference().isEmpty());
     Assertions.assertEquals(1, loadable.countDeliveredCalls.get());
-    Assertions.assertEquals(1, loadable.countHandedOutCalls.get());
     ref.close();
     queue.close();
   }
@@ -642,7 +676,6 @@ class ReadableInputQueueTest
     Assertions.assertNotNull(ref);
     Assertions.assertSame(cachedSegment, ref.getSegmentReference().orElseThrow());
     Assertions.assertEquals(0, loadable.countDeliveredCalls.get(), "a cached segment has no delivery to count");
-    Assertions.assertEquals(1, loadable.countHandedOutCalls.get());
     ref.close();
     queue.close();
   }
@@ -680,7 +713,6 @@ class ReadableInputQueueTest
     canSkipRemaining.set(true);
     Assertions.assertNull(queue.nextInput(), "no inputs may be handed out once remaining inputs can be skipped");
     Assertions.assertEquals(1, cachedSegment.closes.get(), "skipped cached segment must be released before close");
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get(), "skipped inputs must not be counted as read");
 
     queue.close();
     Assertions.assertEquals(1, cachedSegment.closes.get(), "skipped cached segment must not be closed twice");
@@ -710,6 +742,8 @@ class ReadableInputQueueTest
     Assertions.assertEquals(1, cachedSegment.closes.get(), "skipped cached segment must not be closed twice");
     Assertions.assertEquals(1, cancels.get(), "skipped load must not be canceled twice");
     Assertions.assertEquals(0, loading.countDeliveredCalls.get(), "canceled loads must not be counted");
+    Assertions.assertEquals(1, cached.files(), "skipped cached segment is counted as a file");
+    Assertions.assertEquals(1, loading.files(), "skipped load is counted as a file");
   }
 
   @Test
@@ -740,11 +774,54 @@ class ReadableInputQueueTest
     skipDay2.set(true);
     Assertions.assertNull(queue.nextInput());
     Assertions.assertEquals(1, day2Segment.closes.get(), "skipped loaded segment must be released before close");
-    Assertions.assertEquals(0, day2.countHandedOutCalls.get(), "skipped loaded segment must not be counted as read");
+    Assertions.assertEquals(1, day2.files(), "skipped loaded segment is counted as a file");
 
     closeHandedOut(day3Future);
     queue.close();
     Assertions.assertEquals(1, day2Segment.closes.get(), "skipped loaded segment must not be closed twice");
+  }
+
+  @Test
+  void testSegmentPrunedBeforeAcquisitionIsCountedAsSkipped()
+  {
+    final TestLoadableSegment day2 =
+        new TestLoadableSegment(new AcquireSegmentAction(), Optional.empty(), false, descriptorOnDay(2, 0));
+    final TestLoadableSegment day3 = cachedSegmentOnDay(3);
+    final ReadableInputQueue queue = makeQueue(
+        0,
+        timeOrderedPruner(Order.DESCENDING, interval -> interval.equals(day(2))),
+        day3,
+        day2
+    );
+    queue.start();
+
+    final ListenableFuture<ReadableInputQueue.NumberedReadableInput> day3Future = queue.nextInput();
+    Assertions.assertEquals(day(3), Futures.getUnchecked(day3Future).input().getSegment().getDescriptor().getInterval());
+    Assertions.assertNull(queue.nextInput());
+    Assertions.assertEquals(0, day2.countAcquires.get(), "pruned segment must not be acquired");
+    Assertions.assertEquals(1, day2.files(), "pruned segment is counted as a file");
+
+    closeHandedOut(day3Future);
+    queue.close();
+  }
+
+  @Test
+  void testCanSkipRemainingCountsUnacquiredSegmentsAsSkipped()
+  {
+    final TestLoadableSegment first = new TestLoadableSegment(new AcquireSegmentAction());
+    final TestLoadableSegment second = new TestLoadableSegment(new AcquireSegmentAction());
+    final AtomicBoolean canSkipRemaining = new AtomicBoolean(false);
+
+    // loadahead=0 and nothing cached: start() acquires nothing, so both segments are still queued.
+    final ReadableInputQueue queue = makeQueue(0, interval -> canSkipRemaining.get(), first, second);
+    queue.start();
+
+    canSkipRemaining.set(true);
+    Assertions.assertNull(queue.nextInput());
+    Assertions.assertEquals(0, first.countAcquires.get() + second.countAcquires.get());
+    Assertions.assertEquals(1, first.files(), "unacquired segments are counted as skipped files");
+    Assertions.assertEquals(1, second.files(), "unacquired segments are counted as skipped files");
+    queue.close();
   }
 
   @Test
@@ -1203,9 +1280,11 @@ class ReadableInputQueueTest
 
     queue.start();
     Assertions.assertEquals(1, segment.acquireCount.get());
+    Assertions.assertArrayEquals(new long[]{1}, segment.counters.snapshot().getActiveFiles(), "loading is active");
     segment.completeLoad(); // no room
     Assertions.assertEquals(1, segment.abandonCount.get());
     Assertions.assertEquals(1, queue.remaining(), "deferred segment must still be counted");
+    Assertions.assertNull(segment.counters.snapshot(), "deferred segment goes back to pending");
 
     // Room frees up; the next request acquires the segment on demand and gets it.
     closeQuietly(foreignReservation);
@@ -1258,6 +1337,7 @@ class ReadableInputQueueTest
     Assertions.assertNull(queue.nextInput());
     for (final CacheBackedLoadableSegment segment : segments) {
       Assertions.assertTrue(segment.acquireCount.get() <= 1, "deferred segments must not be retried after close");
+      Assertions.assertNull(segment.counters.snapshot(), "nothing stays active, and nothing is counted done");
     }
   }
 
@@ -1510,7 +1590,6 @@ class ReadableInputQueueTest
     queue.start();
     final IllegalStateException e = Assertions.assertThrows(IllegalStateException.class, queue::nextInput);
     Assertions.assertEquals("acquire went sideways", e.getMessage());
-    Assertions.assertEquals(0, first.countHandedOutCalls.get(), "an input that was not handed out must not be counted");
 
     queue.close();
     Assertions.assertEquals(1, firstSegment.closes.get());
@@ -1539,7 +1618,6 @@ class ReadableInputQueueTest
     Assertions.assertTrue(e.getCause().getMessage().contains("Input queue closed"), e.getCause().getMessage());
     Assertions.assertEquals(1, cancels.get(), "canceler must run exactly once");
     Assertions.assertEquals(0, loadable.countDeliveredCalls.get());
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get());
     Assertions.assertEquals(0, queue.remaining());
   }
 
@@ -2155,7 +2233,7 @@ class ReadableInputQueueTest
     Assertions.assertTrue(e.getCause().getMessage().contains("Input queue closed"), e.getCause().getMessage());
     Assertions.assertEquals(1, prefetcher.canceled.get());
     Assertions.assertEquals(1, segment.closes.get());
-    Assertions.assertEquals(0, loadable.countHandedOutCalls.get(), "a failed input must not be counted as read");
+    Assertions.assertNull(loadable.counters.snapshot(), "an input that was never processed is not counted as read");
   }
 
   @ParameterizedTest
@@ -2435,6 +2513,8 @@ class ReadableInputQueueTest
     private boolean manual;
     final AtomicInteger acquireCount = new AtomicInteger();
     final AtomicInteger abandonCount = new AtomicInteger();
+    final ChannelCounters counters = new ChannelCounters();
+    private final InputFileCounter fileCounter = new InputFileCounter(counters);
 
     private boolean acquired;
     @Nullable
@@ -2571,9 +2651,9 @@ class ReadableInputQueueTest
     }
 
     @Override
-    public void countHandedOut()
+    public InputFileCounter fileCounter()
     {
-      // not counted
+      return fileCounter;
     }
 
     @Override

@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.SettableFuture;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Unit;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.Segment;
@@ -81,15 +82,18 @@ public class SegmentReferenceHolder
   @Nullable
   private final String description;
   private final SegmentDescriptor descriptor;
+  private final InputFileCounter fileCounter;
 
   public SegmentReferenceHolder(
       SegmentReference segmentReference,
-      @Nullable String description
+      @Nullable String description,
+      InputFileCounter fileCounter
   )
   {
     this.segmentReference = Preconditions.checkNotNull(segmentReference, "segmentReference");
     this.descriptor = segmentReference.getSegmentDescriptor();
     this.description = description;
+    this.fileCounter = Preconditions.checkNotNull(fileCounter, "fileCounter");
   }
 
   /**
@@ -167,5 +171,13 @@ public class SegmentReferenceHolder
   public String description()
   {
     return description;
+  }
+
+  /**
+   * Returns the counter that tracks this segment as an input file.
+   */
+  public InputFileCounter fileCounter()
+  {
+    return fileCounter;
   }
 }

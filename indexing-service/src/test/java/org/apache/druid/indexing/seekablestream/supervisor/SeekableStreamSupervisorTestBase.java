@@ -20,6 +20,7 @@
 package org.apache.druid.indexing.seekablestream.supervisor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.data.input.impl.ByteEntity;
 import org.apache.druid.data.input.impl.DimensionSchema;
@@ -74,7 +75,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 public abstract class SeekableStreamSupervisorTestBase
 {
-  static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   static final String STREAM = "stream";
   static final String DATASOURCE = "testDS";
   static final String SUPERVISOR = "supervisor";
@@ -386,7 +387,7 @@ public abstract class SeekableStreamSupervisorTestBase
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         SeekableStreamIndexTaskClientFactory indexTaskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         ServiceEmitter emitter,
         DruidMonitorSchedulerConfig monitorSchedulerConfig,
         RowIngestionMetersFactory rowIngestionMetersFactory,

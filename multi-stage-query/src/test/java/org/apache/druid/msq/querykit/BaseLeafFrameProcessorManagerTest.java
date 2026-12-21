@@ -26,6 +26,7 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.frame.processor.manager.ProcessorAndCallback;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.msq.exec.FrameContext;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.msq.input.LoadableSegment;
 import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.stage.ReadablePartitions;
@@ -143,6 +144,7 @@ public class BaseLeafFrameProcessorManagerTest extends InitializedNullHandlingTe
   private static class CachedLoadableSegment implements LoadableSegment
   {
     private final Segment segment;
+    private final InputFileCounter fileCounter = new InputFileCounter(null);
 
     CachedLoadableSegment(final Segment segment)
     {
@@ -181,9 +183,9 @@ public class BaseLeafFrameProcessorManagerTest extends InitializedNullHandlingTe
     }
 
     @Override
-    public void countHandedOut()
+    public InputFileCounter fileCounter()
     {
-      // not counted
+      return fileCounter;
     }
 
     @Override

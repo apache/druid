@@ -79,6 +79,7 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Comparators;
+import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.java.util.emitter.EmittingLogger;
@@ -133,7 +134,7 @@ import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.utils.CompressionUtils;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockSupport;
 import org.joda.time.Interval;
@@ -503,6 +504,21 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
 
   protected long countEvents(final Task task)
   {
+    return countRows(runRowCountQuery(task));
+  }
+
+  protected static long countRows(final Sequence<Result<TimeseriesResultValue>> rowCountQuery)
+  {
+    List<Result<TimeseriesResultValue>> results = rowCountQuery.toList();
+
+    return results.isEmpty() ? 0L : DimensionHandlerUtils.nullToZero(results.get(0).getValue().getLongMetric("rows"));
+  }
+
+  /**
+   * Starts a query counting the ingested rows. It holds the segments it reads until the returned sequence is consumed.
+   */
+  protected Sequence<Result<TimeseriesResultValue>> runRowCountQuery(final Task task)
+  {
     // Do a query.
     TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
                                   .dataSource(DATA_SCHEMA.getDataSource())
@@ -514,9 +530,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
                                   .intervals(Intervals.ONLY_ETERNITY)
                                   .build();
 
-    List<Result<TimeseriesResultValue>> results = task.getQueryRunner(query).run(QueryPlus.wrap(query)).toList();
-
-    return results.isEmpty() ? 0L : DimensionHandlerUtils.nullToZero(results.get(0).getValue().getLongMetric("rows"));
+    return task.getQueryRunner(query).run(QueryPlus.wrap(query));
   }
 
   protected void unlockAppenderatorBasePersistDirForTask(SeekableStreamIndexTask task)
@@ -725,7 +739,7 @@ public abstract class SeekableStreamIndexTaskTestBase extends EasyMockSupport
         null,
         "1",
         CentralizedDatasourceSchemaConfig.create(),
-        JvmUtils.getRuntimeInfo()
+        new RuntimeInfo()
     );
   }
 

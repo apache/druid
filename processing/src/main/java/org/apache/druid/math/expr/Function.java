@@ -2886,7 +2886,8 @@ public interface Function extends NamedFunction
 
       if (index < arg.length()) {
         if (length >= 0) {
-          return ExprEval.ofString(arg.substring(index, Math.min(index + length, arg.length())));
+          // add as long: index + length can overflow an int, e.g. when length is Integer.MAX_VALUE
+          return ExprEval.ofString(arg.substring(index, (int) Math.min((long) index + length, arg.length())));
         } else {
           return ExprEval.ofString(arg.substring(index));
         }

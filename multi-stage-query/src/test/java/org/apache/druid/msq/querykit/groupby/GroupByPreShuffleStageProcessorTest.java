@@ -22,6 +22,7 @@ package org.apache.druid.msq.querykit.groupby;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.msq.input.LoadableSegment;
 import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.stage.ReadablePartitions;
@@ -359,6 +360,7 @@ public class GroupByPreShuffleStageProcessorTest extends InitializedNullHandling
     final Interval parsedInterval = Intervals.of(interval);
     final LoadableSegment segment = mock(LoadableSegment.class);
     when(segment.descriptor()).thenReturn(new SegmentDescriptor(parsedInterval, "1", 0));
+    when(segment.fileCounter()).thenReturn(new InputFileCounter(null));
     return segment;
   }
 

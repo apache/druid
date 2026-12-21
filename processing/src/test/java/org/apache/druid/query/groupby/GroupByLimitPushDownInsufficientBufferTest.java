@@ -45,6 +45,7 @@ import org.apache.druid.query.BySegmentQueryRunner;
 import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryPlus;
@@ -501,7 +502,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
     QueryToolChest<ResultRow, GroupByQuery> toolChest = groupByFactory.getToolchest();
     QueryRunner<ResultRow> theRunner = new FinalizeResultsQueryRunner<ResultRow>(
         (queryPlus, responseContext) -> toolChest.mergeResults(
-            groupByFactory.mergeRunners(executorService, getRunner1())
+            groupByFactory.mergeRunners(new ForwardingQueryProcessingPool(executorService), getRunner1())
         ).run(GroupByQueryRunnerTestHelper.populateResourceId(queryPlus), responseContext),
         (QueryToolChest) toolChest
     );
@@ -509,7 +510,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
     QueryToolChest<ResultRow, GroupByQuery> tooSmalltoolChest = tooSmallGroupByFactory.getToolchest();
     QueryRunner<ResultRow> theRunner2 = new FinalizeResultsQueryRunner<ResultRow>(
         (queryPlus, responseContext) -> tooSmalltoolChest.mergeResults(
-            tooSmallGroupByFactory.mergeRunners(executorService, getRunner2())
+            tooSmallGroupByFactory.mergeRunners(new ForwardingQueryProcessingPool(executorService), getRunner2())
         ).run(GroupByQueryRunnerTestHelper.populateResourceId(queryPlus), responseContext),
         (QueryToolChest) tooSmalltoolChest
     );

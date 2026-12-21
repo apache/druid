@@ -59,6 +59,7 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
+import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.sql.SqlLifecycleManager;
 import org.apache.druid.sql.SqlStatementFactory;
 import org.apache.druid.sql.SqlToolbox;
@@ -77,7 +78,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -426,10 +426,7 @@ public class DartSqlEngine implements SqlEngine
       final DartQueryInfo queryInfo
   )
   {
-    return authenticationResult.getAuthenticatedBy() != null
-           && authenticationResult.getIdentity() != null
-           && Objects.equals(authenticationResult.getAuthenticatedBy(), queryInfo.getAuthenticator())
-           && Objects.equals(authenticationResult.getIdentity(), queryInfo.getIdentity());
+    return AuthorizationUtils.isSameUser(authenticationResult, queryInfo.getIdentity(), queryInfo.getAuthenticator());
   }
 
   @Override

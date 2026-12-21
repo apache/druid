@@ -165,6 +165,8 @@ public class GroupByPreShuffleStageProcessor extends BaseLeafStageProcessor
         if ((minInterval != null && segmentInterval.overlaps(minInterval))
             || (maxInterval != null && segmentInterval.overlaps(maxInterval))) {
           kept.add(segment);
+        } else {
+          segment.fileCounter().skip();
         }
       }
 

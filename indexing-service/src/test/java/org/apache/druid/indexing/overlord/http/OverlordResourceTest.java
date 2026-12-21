@@ -32,6 +32,7 @@ import org.apache.druid.audit.AuditEntry;
 import org.apache.druid.audit.AuditManager;
 import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.RunnerTaskState;
 import org.apache.druid.indexer.TaskInfo;
@@ -63,6 +64,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.RE;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.UOE;
 import org.apache.druid.metadata.LockFilterPolicy;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
@@ -86,7 +88,6 @@ import org.easymock.EasyMock;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
 import org.joda.time.Interval;
-import org.joda.time.Period;
 import org.joda.time.chrono.ISOChronology;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -106,6 +107,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 public class OverlordResourceTest
 {
@@ -149,6 +151,8 @@ public class OverlordResourceTest
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(
         Optional.of(taskRunner)
     ).anyTimes();
+    EasyMock.expect(taskLockbox.getLastLockFailure(EasyMock.anyString(), EasyMock.anyString()))
+            .andStubReturn(null);
 
     AuthorizerMapper authMapper = new AuthorizerMapper(null)
     {
@@ -163,19 +167,19 @@ public class OverlordResourceTest
             final String username = authenticationResult.getIdentity();
             switch (resource.getName()) {
               case "allow":
-                return new Access(true);
+                return Access.OK;
               case Datasources.WIKIPEDIA:
                 // Only "Wiki Reader" can read "wikipedia"
-                return new Access(
-                    action == Action.READ && Users.WIKI_READER.equals(username)
-                );
+                return action == Action.READ && Users.WIKI_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED;
               case Datasources.BUZZFEED:
                 // Only "Buzz Reader" can read "buzzfeed"
-                return new Access(
-                    action == Action.READ && Users.BUZZ_READER.equals(username)
-                );
+                return action == Action.READ && Users.BUZZ_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED;
               default:
-                return new Access(false);
+                return Access.DENIED;
             }
           }
 
@@ -456,6 +460,63 @@ public class OverlordResourceTest
   }
 
   @Test
+  public void testGetTasksFilterCreatedTimeInterval()
+  {
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(
+                TaskLookupType.ACTIVE,
+                ActiveTaskLookup.getInstance(),
+                TaskLookupType.COMPLETE,
+                CompleteTaskLookup.withCreatedTimeInterval(
+                    5,
+                    Intervals.of("2021-08-12T23:50:00.000Z/2021-08-13T00:00:00.000Z")
+                )
+            ),
+            null
+        )
+    ).andReturn(
+        ImmutableList.of(
+            createTaskStatusPlus("complete", TaskState.SUCCESS, DateTimes.of("2021-08-12T23:51:23.151Z")),
+            createTaskStatusPlus("active_before", TaskState.RUNNING, DateTimes.of("2021-08-12T23:49:59.999Z")),
+            createTaskStatusPlus("active_at_start", TaskState.RUNNING, DateTimes.of("2021-08-12T23:50:00.000Z")),
+            createTaskStatusPlus("active_at_end", TaskState.RUNNING, DateTimes.of("2021-08-13T00:00:00.000Z"))
+        )
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks())
+            .andReturn(ImmutableList.of());
+
+    replayAll();
+
+    final List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
+        .getTasks(null, null, "2021-08-12T23:50:00.000Z_2021-08-13T00:00:00.000Z", 5, null, req)
+        .getEntity();
+    Assertions.assertEquals(
+        List.of("complete", "active_at_start"),
+        responseObjects.stream().map(TaskStatusPlus::getId).collect(Collectors.toList())
+    );
+  }
+
+  @Test
+  public void testGetTasksWithCreatedTimeIntervalNotComparableAsStringsReturnsBadRequest()
+  {
+    replayAll();
+
+    for (String interval : List.of("2023-01-01_10000-01-01", "10000-01-01_10001-01-01", "-0001-01-01_2023-01-01")) {
+      final Response response = overlordResource.getTasks(null, null, interval, null, null, req);
+      Assertions.assertEquals(400, response.getStatus());
+      Assertions.assertEquals(
+          StringUtils.format(
+              "Invalid createdTimeInterval[%s]. The start and end must be between years 0 and 9999.",
+              interval
+          ),
+          ((ErrorResponse) response.getEntity()).getUnderlyingException().getMessage()
+      );
+    }
+  }
+
+  @Test
   public void testGetTasksFilterWaitingState()
   {
     expectAuthorizationTokenCheck();
@@ -497,6 +558,45 @@ public class OverlordResourceTest
         ).getEntity();
     Assertions.assertEquals(1, responseObjects.size());
     Assertions.assertEquals("id_2", responseObjects.get(0).getId());
+  }
+
+  @Test
+  public void testGetTasksFilterWaitingStateShowsLastLockFailure()
+  {
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(
+                TaskLookupType.ACTIVE,
+                ActiveTaskLookup.getInstance()
+            ),
+            null
+        )
+    ).andStubReturn(
+        ImmutableList.of(
+            createTaskStatusPlus("id_1", TaskState.RUNNING, "allow"),
+            createTaskStatusPlus("id_2", TaskState.RUNNING, "allow")
+        )
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks())
+            .andReturn(ImmutableList.of());
+    EasyMock.expect(taskLockbox.getLastLockFailure("allow", "id_1"))
+            .andReturn("Lock conflicts with tasks[id_0]");
+
+    replayAll();
+
+    List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
+        .getTasks("waiting", null, null, null, null, req)
+        .getEntity();
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals("id_1", responseObjects.get(0).getId());
+    Assertions.assertEquals(RunnerTaskState.WAITING, responseObjects.get(0).getRunnerStatusCode());
+    Assertions.assertEquals(
+        "Last lock attempt failed: Lock conflicts with tasks[id_0]",
+        responseObjects.get(0).getErrorMsg()
+    );
+    Assertions.assertEquals("id_2", responseObjects.get(1).getId());
+    Assertions.assertNull(responseObjects.get(1).getErrorMsg());
   }
 
   @Test
@@ -613,11 +713,13 @@ public class OverlordResourceTest
   public void testGetTasksFilterCompleteStateWithInterval()
   {
     expectAuthorizationTokenCheck();
-    Duration duration = new Period("PT86400S").toStandardDuration();
     EasyMock.expect(
         taskStorage.getTaskStatusPlusList(
-            EasyMock.anyObject(),
-            EasyMock.anyObject()
+            ImmutableMap.of(
+                TaskLookupType.COMPLETE,
+                CompleteTaskLookup.withCreatedTimeInterval(null, Intervals.of("2010-01-01/P1D"))
+            ),
+            null
         )
     ).andStubReturn(
             ImmutableList.of(
@@ -1259,6 +1361,29 @@ public class OverlordResourceTest
   }
 
   @Test
+  public void testHandoffWorkerTasksWhenTaskRunnerIsNotWorkerTaskRunner()
+  {
+    replayAll();
+
+    final Response response = overlordResource.handoffWorkerTasks(
+        "mm-0.svc.ns.svc.cluster.local:8091"
+    );
+
+    Assertions.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), response.getStatus());
+    Assertions.assertEquals(
+        ImmutableMap.of(
+            "error",
+            StringUtils.format(
+                "Task runner type[%s] does not support worker handoff. "
+                + "This API requires a worker-based task runner, such as 'httpRemote' or 'k8sAndWorker'.",
+                taskRunner.getClass().getName()
+            )
+        ),
+        response.getEntity()
+    );
+  }
+
+  @Test
   public void testGetTotalWorkerCapacityNotLeader()
   {
     EasyMock.expect(overlord.isLeader()).andReturn(false);
@@ -1612,13 +1737,29 @@ public class OverlordResourceTest
     return createTaskStatusPlus(taskId, taskState, datasource, "test");
   }
 
+  private TaskStatusPlus createTaskStatusPlus(String taskId, TaskState taskState, DateTime createdTime)
+  {
+    return createTaskStatusPlus(taskId, taskState, "allow", "test", createdTime);
+  }
+
   private TaskStatusPlus createTaskStatusPlus(String taskId, TaskState taskState, String datasource, String taskType)
+  {
+    return createTaskStatusPlus(taskId, taskState, datasource, taskType, DateTime.now(ISOChronology.getInstanceUTC()));
+  }
+
+  private TaskStatusPlus createTaskStatusPlus(
+      String taskId,
+      TaskState taskState,
+      String datasource,
+      String taskType,
+      DateTime createdTime
+  )
   {
     return new TaskStatusPlus(
         taskId,
         null,
         taskType,
-        DateTime.now(ISOChronology.getInstanceUTC()),
+        createdTime,
         DateTimes.EPOCH,
         taskState,
         taskState.isComplete() ? RunnerTaskState.NONE : RunnerTaskState.WAITING,

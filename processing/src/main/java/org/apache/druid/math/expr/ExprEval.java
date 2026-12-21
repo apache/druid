@@ -302,18 +302,6 @@ public abstract class ExprEval<T>
     return new DoubleExprEval(doubleValue);
   }
 
-  /**
-   * Equivalent to {@link #ofString(String)}. Deprecated because the pattern {@code ExprEval.of(null)} for
-   * an "unknown type" null is not recommended-- instead it should be {@link ExprEval#ofMissing()}
-   *
-   * @deprecated use {@link #ofString(String)} instead, which is clearer as to type
-   */
-  @Deprecated
-  public static ExprEval<?> of(@Nullable String stringValue)
-  {
-    return ofString(stringValue);
-  }
-
   public static ExprEval<?> ofString(@Nullable String stringValue)
   {
     if (stringValue == null) {

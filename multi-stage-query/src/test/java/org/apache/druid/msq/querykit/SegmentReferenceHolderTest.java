@@ -22,6 +22,7 @@ package org.apache.druid.msq.querykit;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.Segment;
@@ -82,7 +83,11 @@ class SegmentReferenceHolderTest
 
   private static SegmentReferenceHolder holderOf(final Segment segment)
   {
-    return new SegmentReferenceHolder(new SegmentReference(DESCRIPTOR, Optional.of(segment)), "test");
+    return new SegmentReferenceHolder(
+        new SegmentReference(DESCRIPTOR, Optional.of(segment)),
+        "test",
+        new InputFileCounter(null)
+    );
   }
 
   @Test
@@ -168,7 +173,8 @@ class SegmentReferenceHolderTest
   @Test
   void testAttachToMissingSegmentDoesNothing()
   {
-    final SegmentReferenceHolder holder = new SegmentReferenceHolder(SegmentReference.missing(DESCRIPTOR), null);
+    final SegmentReferenceHolder holder =
+        new SegmentReferenceHolder(SegmentReference.missing(DESCRIPTOR), null, new InputFileCounter(null));
     final AtomicBoolean called = new AtomicBoolean(false);
     Assertions.assertEquals(
         SegmentReferenceHolder.PrefetchAttachment.NONE,

@@ -42,8 +42,7 @@ import java.util.Set;
  * This class is in this package for historical reasons. The proper
  * place is in the same module as {@code GuiceRunnable} since this
  * class should only ever be used by servers. It is here until
- * tests are converted to use the builders, and @{link Initialization}
- * is deleted.
+ * tests are converted to use the builders.
  */
 public class ServerInjectorBuilder
 {
