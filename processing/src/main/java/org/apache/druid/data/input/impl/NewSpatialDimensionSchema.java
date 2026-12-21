@@ -35,10 +35,6 @@ import java.util.List;
  * 
  * This is a stop-gap solution to consolidate the dimension specs and remove the separate spatial 
  * section in DimensionsSpec.
- *
- * Supply these schemas through {@link DimensionsSpec.Builder#setDimensions(List)} and read them through
- * {@link DimensionsSpec#getDimensions()}. To replace the dimensions on an existing spec, use
- * {@link DimensionsSpec#withDimensions(List)} with the complete list of ordinary and spatial dimensions.
  */
 public class NewSpatialDimensionSchema extends DimensionSchema
 {
