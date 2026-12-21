@@ -151,6 +151,11 @@ public class OverlordResourceTest
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(
         Optional.of(taskRunner)
     ).anyTimes();
+    // TaskQueryTool#getTaskStatusPlusList consults the TaskQueue to enrich active tasks
+    // with their SeekableStream taskGroupId. Default to an absent queue so tests that
+    // don't exercise the queue path still verify cleanly; tests that need a real
+    // queue override this with an explicit expect() which takes priority.
+    EasyMock.expect(taskMaster.getTaskQueue()).andStubReturn(Optional.absent());
     EasyMock.expect(taskLockbox.getLastLockFailure(EasyMock.anyString(), EasyMock.anyString()))
             .andStubReturn(null);
 
