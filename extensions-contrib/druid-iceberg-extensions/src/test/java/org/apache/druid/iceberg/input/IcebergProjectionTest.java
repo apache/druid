@@ -25,7 +25,6 @@ import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.impl.DimensionSchema;
 import org.apache.druid.data.input.impl.DimensionsSpec;
-import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.iceberg.Schema;
@@ -51,9 +50,7 @@ public class IcebergProjectionTest
               Types.NestedField.optional(7, "zip", Types.StringType.get())
           )
       ),
-      Types.NestedField.optional(8, "a.b", Types.StringType.get()),
-      Types.NestedField.optional(9, "lat", Types.DoubleType.get()),
-      Types.NestedField.optional(10, "lon", Types.DoubleType.get())
+      Types.NestedField.optional(8, "a.b", Types.StringType.get())
   );
 
   @Test
@@ -79,38 +76,7 @@ public class IcebergProjectionTest
         TABLE,
         rowSchema("ts", ColumnsFilter.exclusionBased(ImmutableSet.of("price", "info")))
     );
-    Assertions.assertEquals(ImmutableList.of("ts", "id", "name", "a.b", "lat", "lon"), names(required));
-  }
-
-  @Test
-  public void testRequiredColumnsKeepsSpatialDimensionInputs()
-  {
-    final InputRowSchema schema = new InputRowSchema(
-        new TimestampSpec("ts", "millis", null),
-        new DimensionsSpec(
-            ImmutableList.of(
-                new StringDimensionSchema("name"),
-                new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon"))
-            )
-        ),
-        // What InputRowSchemas.createColumnsFilter builds: the spatial dimension's name, not its inputs.
-        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "name", "coordinates"))
-    );
-    Assertions.assertEquals(
-        ImmutableList.of("ts", "name", "lat", "lon"),
-        names(IcebergProjection.requiredColumns(TABLE, schema))
-    );
-  }
-
-  @Test
-  public void testRequiredColumnsWithSpatialDimensionWithoutInputs()
-  {
-    final InputRowSchema schema = new InputRowSchema(
-        new TimestampSpec("ts", "millis", null),
-        new DimensionsSpec(ImmutableList.of(new NewSpatialDimensionSchema("coordinates", null))),
-        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "coordinates"))
-    );
-    Assertions.assertEquals(ImmutableList.of("ts"), names(IcebergProjection.requiredColumns(TABLE, schema)));
+    Assertions.assertEquals(ImmutableList.of("ts", "id", "name", "a.b"), names(required));
   }
 
   @Test

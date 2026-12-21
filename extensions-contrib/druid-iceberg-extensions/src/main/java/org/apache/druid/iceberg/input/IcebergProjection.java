@@ -21,8 +21,6 @@ package org.apache.druid.iceberg.input;
 
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
-import org.apache.druid.data.input.impl.DimensionSchema;
-import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
@@ -36,9 +34,7 @@ import java.util.Set;
 /**
  * Chooses the Iceberg columns that ingestion needs, so that readers can skip the rest.
  *
- * <p>A top-level column is needed when the {@link ColumnsFilter} accepts it, when it is the timestamp column, or when
- * it is an input of a spatial dimension. Spatial inputs are added here because the filter only names the spatial
- * dimension itself, not the columns it is built from.
+ * <p>A top-level column is needed when the {@link ColumnsFilter} accepts it or when it is the timestamp column.
  */
 final class IcebergProjection
 {
@@ -54,18 +50,12 @@ final class IcebergProjection
   static List<Types.NestedField> requiredColumns(final Schema schema, final InputRowSchema inputRowSchema)
   {
     final ColumnsFilter filter = inputRowSchema.getColumnsFilter();
-    final Set<String> alwaysRequired = new HashSet<>();
-    alwaysRequired.add(inputRowSchema.getTimestampSpec().getTimestampColumn());
-    for (final DimensionSchema dimension : inputRowSchema.getDimensionsSpec().getDimensions()) {
-      if (dimension instanceof NewSpatialDimensionSchema spatial && spatial.getDims() != null) {
-        alwaysRequired.addAll(spatial.getDims());
-      }
-    }
+    final String timestampColumn = inputRowSchema.getTimestampSpec().getTimestampColumn();
 
     final List<Types.NestedField> columns = schema.columns();
     final List<Types.NestedField> required = new ArrayList<>();
     for (final Types.NestedField column : columns) {
-      if (filter.apply(column.name()) || alwaysRequired.contains(column.name())) {
+      if (filter.apply(column.name()) || column.name().equals(timestampColumn)) {
         required.add(column);
       }
     }

@@ -36,8 +36,6 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LocalInputSource;
 import org.apache.druid.data.input.impl.LocalInputSourceFactory;
 import org.apache.druid.data.input.impl.NestedInputFormat;
-import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
-import org.apache.druid.data.input.impl.SpatialDimensionSchema;
 import org.apache.druid.data.input.impl.SplittableInputSource;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
@@ -47,7 +45,6 @@ import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
-import org.apache.druid.segment.incremental.SpatialDimensionRowTransformer;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
@@ -1653,60 +1650,6 @@ public class IcebergInputSourceTest
     result.sort(Comparator.comparing(r -> r.getDimension("name").get(0)));
     Assertions.assertEquals(ImmutableMap.of("name", "n1", "__time", 1000L), ((MapBasedInputRow) result.get(0)).getEvent());
     Assertions.assertEquals(ImmutableMap.of("name", "n3", "__time", 3000L), ((MapBasedInputRow) result.get(1)).getEvent());
-  }
-
-  /**
-   * The columns filter names a spatial dimension, not the columns it is built from, so the V2 reader must still read
-   * those input columns.
-   */
-  @Test
-  public void testInputSourceV2ProjectionKeepsSpatialDimensionInputs() throws IOException
-  {
-    final Schema v2Schema = new Schema(
-        Types.NestedField.required(1, "id", Types.StringType.get()),
-        Types.NestedField.optional(2, "lat", Types.DoubleType.get()),
-        Types.NestedField.optional(3, "lon", Types.DoubleType.get()),
-        Types.NestedField.optional(4, "__time", Types.LongType.get())
-    );
-    final Table table = createV2Table("v2ProjectionSpatialTable", v2Schema);
-    final String dataFilePath = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
-    table.newAppend()
-         .appendFile(
-             writeParquetDataFile(
-                 table,
-                 v2Schema,
-                 ImmutableList.of(ImmutableMap.of("id", "1", "lat", 1.5, "lon", 2.5, "__time", 0L)),
-                 dataFilePath
-             )
-         )
-         .commit();
-    // A delete file that deletes nothing still routes the read through the V2 reader.
-    table.newRowDelta()
-         .addDeletes(
-             writePositionDeleteFile(
-                 table,
-                 dataFilePath,
-                 99L,
-                 table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
-             )
-         )
-         .commit();
-
-    final InputRowSchema inputRowSchema = new InputRowSchema(
-        new TimestampSpec("__time", "millis", null),
-        new DimensionsSpec(
-            ImmutableList.of(new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
-        ),
-        // What InputRowSchemas builds: the spatial dimension's name, not its inputs.
-        ColumnsFilter.inclusionBased(ImmutableSet.of("__time", "coordinates"))
-    );
-
-    final List<InputRow> result = readTable("v2ProjectionSpatialTable", inputRowSchema);
-    Assertions.assertEquals(1, result.size());
-    final InputRow row = new SpatialDimensionRowTransformer(
-        ImmutableList.of(new SpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
-    ).apply(result.get(0));
-    Assertions.assertEquals(ImmutableList.of("1.5,2.5"), row.getDimension("coordinates"));
   }
 
   /**

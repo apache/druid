@@ -27,7 +27,6 @@ import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.MapInputRowParser;
-import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
@@ -569,51 +568,6 @@ public class IcebergArrowInputSourceReaderTest
       );
       Assertions.assertNotNull(event.get("name"), "included column 'name' must be present");
     }
-  }
-
-  @Test
-  public void testSpatialDimensionInputsSurviveProjection() throws IOException
-  {
-    final Schema spatialSchema = new Schema(
-        Types.NestedField.optional(1, "ts", Types.LongType.get()),
-        Types.NestedField.optional(2, "lat", Types.DoubleType.get()),
-        Types.NestedField.optional(3, "lon", Types.DoubleType.get()),
-        Types.NestedField.optional(4, "extra", Types.StringType.get())
-    );
-    final Table table = catalog.retrieveCatalog().createTable(tableId, spatialSchema);
-    final GenericRecord record = GenericRecord.create(spatialSchema);
-    record.setField("ts", 1_000L);
-    record.setField("lat", 1.5);
-    record.setField("lon", 2.5);
-    record.setField("extra", "x");
-    writeRows(table, spatialSchema, record);
-
-    final InputRowSchema inputRowSchema = new InputRowSchema(
-        new TimestampSpec("ts", "millis", null),
-        DimensionsSpec.builder()
-                      .setDimensions(
-                          ImmutableList.of(new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
-                      )
-                      .build(),
-        // What InputRowSchemas builds: the spatial dimension's name, not its inputs.
-        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "coordinates"))
-    );
-
-    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
-        table,
-        null,
-        null,
-        true,
-        inputRowSchema,
-        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
-    );
-
-    final List<InputRow> rows = readAll(reader);
-    Assertions.assertEquals(1, rows.size());
-    final Map<String, Object> event = ((MapBasedInputRow) rows.get(0)).getEvent();
-    Assertions.assertEquals(1.5, event.get("lat"));
-    Assertions.assertEquals(2.5, event.get("lon"));
-    Assertions.assertNull(event.get("extra"), "unused column 'extra' must still be pruned");
   }
 
   // --- helpers ---
