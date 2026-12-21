@@ -205,6 +205,8 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertExpr("substring(x,y,1)", "o");
     assertExpr("substring(x,0,-1)", "foo");
     assertExpr("substring(x,0,100)", "foo");
+    // index + length overflows an int, the rest of the string is still returned
+    assertExpr("substring(x,1,2147483647)", "oo");
   }
 
   @Test
