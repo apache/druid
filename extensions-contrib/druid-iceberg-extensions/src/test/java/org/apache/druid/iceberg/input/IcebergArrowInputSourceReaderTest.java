@@ -687,7 +687,7 @@ public class IcebergArrowInputSourceReaderTest
   private static GenericRecord record(final Schema schema, final Object... fieldsAndValues)
   {
     final GenericRecord record = GenericRecord.create(schema);
-    for (int i = 0; i < fieldsAndValues.length; i += 2) {
+    for (int i = 0; i < fieldsAndValues.length - 1; i += 2) {
       record.setField((String) fieldsAndValues[i], fieldsAndValues[i + 1]);
     }
     return record;
