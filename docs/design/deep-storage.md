@@ -85,34 +85,28 @@ For additional deep storage options, please see our [extensions list](../configu
 ## Segment files in deep storage
 
 Druid pushes each segment to deep storage either as a single archive, such as `index.zip`, or as the raw files without
-any external compression. For the deep storage types listed below, the `druid.storage.compressionFormat` property
-chooses, and the formats offered and the default depend on the type. The older `druid.storage.zip` property is
-deprecated and maps onto it: `true` means `zip` and `false` means `none`. Writing segments as uncompressed files
-requires permission to delete objects under the segment path, so that a push can replace an earlier push of the same
-segment.
+any external compression. For v9 segments, this is controlled by the `druid.storage.compressionFormat` property for the
+built-in extensions listed in the table below. Writing segments as uncompressed files requires permission to delete
+objects under the segment path, so that a push can replace an earlier push of the same segment.
 
-Compression bundles the several files of a v9 segment into one object. A [v10 segment](segments.md#v10-segment-file)
-is already a single file, so the deep storage types listed below write it as it is, as one object named
-`druid.segment`, ignoring `druid.storage.compressionFormat`. A Historical can read an uncompressed v10 segment by byte
-range instead of downloading it whole, which is what lets a Historical in virtual storage mode load only the parts of a
-segment that a query needs. When the deep storage type supports range reads, Druid records that in the segment's load
-spec as `"rangeable": true` at push time.
+A [v10 segment](segments.md#v10-segment-file) is already a single file, so the built-in extensions store it as one
+object named `druid.segment`, ignoring `druid.storage.compressionFormat`. A Historical in virtual storage mode can then
+read an uncompressed v10 segment by byte range instead of downloading it whole, loading only the parts that a query
+needs.
 
-Other deep storage extensions decide for themselves how they push segments. An extension that compresses every segment
-compresses v10 segments too. Such segments load through a full download, like any archived segment, and cannot be read
-by byte range.
-
-|Deep storage|`druid.storage.compressionFormat` values|Default|v10 segments|Range reads of v10 segments|
+|Deep storage|`druid.storage.compressionFormat` values|v9 default|v10 segments|Range reads of v10 segments|
 |------------|----------------------------------------|-------|------------|---------------------------|
 |Local|`none`, `zip`|`none`|Always uncompressed|Yes|
-|Amazon S3|`zip`, `none`|`zip`|Always uncompressed|Yes|
-|Google Cloud Storage|`zip`, `none`|`zip`|Always uncompressed|Yes|
-|Azure Blob Storage|`zip`, `none`|`zip`|Always uncompressed|Yes|
-|HDFS|`zip`, `lz4`, `none`|`zip`|Always uncompressed|No|
-|Other extensions|Not configurable|Decided by the extension|Decided by the extension|No|
+|Amazon S3|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|Google Cloud Storage|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|Azure Blob Storage|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|HDFS|`lz4`, `none`, `zip`|`zip`|Always uncompressed|No|
 
 Changing `druid.storage.compressionFormat` only affects segments pushed from then on. To convert existing segments,
 reindex or compact them.
+
+For other deep storage extensions, consult their documentation to determine how they store the segments in deep storage,
+whether they offer control over compression, and whether they support partial range reads.
 
 ## Querying from deep storage
 
