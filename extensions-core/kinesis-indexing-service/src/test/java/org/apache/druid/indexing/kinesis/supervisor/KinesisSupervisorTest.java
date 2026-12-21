@@ -19,7 +19,7 @@
 
 package org.apache.druid.indexing.kinesis.supervisor;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -125,7 +125,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class KinesisSupervisorTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final InputFormat INPUT_FORMAT = new JsonInputFormat(
       new JSONPathSpec(true, List.of()),
       ImmutableMap.of(),
@@ -315,7 +315,8 @@ public class KinesisSupervisorTest extends EasyMockSupport
     autoScalerConfigMap.put("taskCountMin", 1);
     autoScalerConfigMap.put("scaleInStep", 1);
     autoScalerConfigMap.put("scaleOutStep", 2);
-    autoScalerConfigMap.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfigMap.put("minScaleUpDelay", "PT20M");
+    autoScalerConfigMap.put("minScaleDownDelay", "PT20M");
 
     AutoScalerConfig autoScalerConfig = OBJECT_MAPPER.convertValue(autoScalerConfigMap, AutoScalerConfig.class);
     supervisor = getTestableSupervisor(
@@ -389,7 +390,8 @@ public class KinesisSupervisorTest extends EasyMockSupport
     autoScalerConfigMap.put("taskCountMin", 1);
     autoScalerConfigMap.put("scaleInStep", 1);
     autoScalerConfigMap.put("scaleOutStep", 2);
-    autoScalerConfigMap.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfigMap.put("minScaleUpDelay", "PT20M");
+    autoScalerConfigMap.put("minScaleDownDelay", "PT20M");
 
     AutoScalerConfig autoScalerConfig = OBJECT_MAPPER.convertValue(autoScalerConfigMap, AutoScalerConfig.class);
     supervisor = getTestableSupervisor(
@@ -4088,6 +4090,70 @@ public class KinesisSupervisorTest extends EasyMockSupport
   }
 
   @Test
+  public void testIsTaskCurrentChecksExclusiveStart()
+  {
+    final DateTime minMessageTime = DateTimes.nowUtc();
+    final DateTime maxMessageTime = minMessageTime.plus(10000);
+    final KinesisSupervisor supervisor = createSupervisor(
+        1,
+        1,
+        true,
+        "PT1H",
+        new Period("P1D"),
+        new Period("P1D"),
+        false,
+        42,
+        dataSchema,
+        tuningConfig
+    );
+    final ImmutableMap<String, String> startingOffsets = ImmutableMap.of(SHARD_ID1, "3");
+    final SeekableStreamEndSequenceNumbers<String, String> endSequenceNumbers = new SeekableStreamEndSequenceNumbers<>(
+        "stream",
+        ImmutableMap.of(SHARD_ID1, KinesisSequenceNumber.NO_END_SEQUENCE_NUMBER)
+    );
+
+    supervisor.addTaskGroupToActivelyReadingTaskGroup(
+        42,
+        startingOffsets,
+        minMessageTime,
+        maxMessageTime,
+        ImmutableSet.of("inclusive", "exclusive"),
+        ImmutableSet.of(SHARD_ID1),
+        null
+    );
+
+    final KinesisIndexTask inclusiveTask = createKinesisIndexTask(
+        "inclusive",
+        0,
+        new SeekableStreamStartSequenceNumbers<>("stream", startingOffsets, ImmutableSet.of()),
+        endSequenceNumbers,
+        minMessageTime,
+        maxMessageTime,
+        dataSchema
+    );
+    final KinesisIndexTask exclusiveTask = createKinesisIndexTask(
+        "exclusive",
+        0,
+        new SeekableStreamStartSequenceNumbers<>("stream", startingOffsets, ImmutableSet.of(SHARD_ID1)),
+        endSequenceNumbers,
+        minMessageTime,
+        maxMessageTime,
+        dataSchema
+    );
+    final Map<String, Task> taskMap = ImmutableMap.of(
+        inclusiveTask.getId(), inclusiveTask,
+        exclusiveTask.getId(), exclusiveTask
+    );
+
+    replayAll();
+
+    Assertions.assertFalse(supervisor.isTaskCurrent(42, inclusiveTask.getId(), taskMap));
+    Assertions.assertTrue(supervisor.isTaskCurrent(42, exclusiveTask.getId(), taskMap));
+
+    verifyAll();
+  }
+
+  @Test
   public void testSequenceNameDoesNotChangeWithTaskId()
   {
     final DateTime minMessageTime = DateTimes.nowUtc();
@@ -4153,6 +4219,69 @@ public class KinesisSupervisorTest extends EasyMockSupport
 
     Assertions.assertNotEquals(task1.getId(), task2.getId());
     Assertions.assertEquals(sequenceTask1, sequenceTask2);
+
+    verifyAll();
+  }
+
+  @Test
+  public void testSequenceNameChangesWithExclusiveStart()
+  {
+    final KinesisSupervisor supervisor = createSupervisor(
+        1,
+        1,
+        true,
+        "PT1H",
+        new Period("P1D"),
+        new Period("P1D"),
+        false,
+        42,
+        dataSchema,
+        tuningConfig
+    );
+    final ImmutableMap<String, String> startingOffsets = ImmutableMap.of(SHARD_ID1, "3");
+
+    replayAll();
+
+    final String inclusiveSequenceName = supervisor.addTaskGroupToActivelyReadingTaskGroup(
+        0,
+        startingOffsets,
+        null,
+        null,
+        ImmutableSet.of(),
+        ImmutableSet.of(),
+        null
+    ).getBaseSequenceName();
+    final String exclusiveSequenceName = supervisor.addTaskGroupToPendingCompletionTaskGroup(
+        0,
+        startingOffsets,
+        null,
+        null,
+        ImmutableSet.of(),
+        ImmutableSet.of(SHARD_ID1),
+        null
+    ).getBaseSequenceName();
+    final String replicaSequenceName = supervisor.addTaskGroupToPendingCompletionTaskGroup(
+        0,
+        startingOffsets,
+        null,
+        null,
+        ImmutableSet.of(),
+        ImmutableSet.of(SHARD_ID1),
+        null
+    ).getBaseSequenceName();
+
+    Assertions.assertNotEquals(inclusiveSequenceName, exclusiveSequenceName);
+    Assertions.assertEquals(exclusiveSequenceName, replicaSequenceName);
+    Assertions.assertEquals(
+        supervisor.generateSequenceName(
+            startingOffsets,
+            null,
+            null,
+            dataSchema,
+            tuningConfig.convertToTaskTuningConfig()
+        ),
+        inclusiveSequenceName
+    );
 
     verifyAll();
   }
@@ -5804,7 +5933,7 @@ public class KinesisSupervisorTest extends EasyMockSupport
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         KinesisIndexTaskClientFactory taskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         KinesisSupervisorSpec spec,
         RowIngestionMetersFactory rowIngestionMetersFactory
     )
@@ -5844,6 +5973,26 @@ public class KinesisSupervisorTest extends EasyMockSupport
     }
 
     @Override
+    protected String generateSequenceName(
+        Map<String, String> startPartitions,
+        DateTime minimumMessageTime,
+        DateTime maximumMessageTime,
+        DataSchema dataSchema,
+        SeekableStreamIndexTaskTuningConfig tuningConfig,
+        @Nullable Set<String> exclusiveStartSequenceNumberPartitions
+    )
+    {
+      // These tests use fixed sequence names to focus on task lifecycle behavior.
+      return generateSequenceName(
+          startPartitions,
+          minimumMessageTime,
+          maximumMessageTime,
+          dataSchema,
+          tuningConfig
+      );
+    }
+
+    @Override
     protected RecordSupplier<String, String, KinesisRecordEntity> setupRecordSupplier()
     {
       return supervisorRecordSupplier;
@@ -5864,7 +6013,7 @@ public class KinesisSupervisorTest extends EasyMockSupport
         TaskMaster taskMaster,
         IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
         KinesisIndexTaskClientFactory taskClientFactory,
-        ObjectMapper mapper,
+        JsonMapper mapper,
         KinesisSupervisorSpec spec,
         RowIngestionMetersFactory rowIngestionMetersFactory,
         boolean isTaskCurrentReturn

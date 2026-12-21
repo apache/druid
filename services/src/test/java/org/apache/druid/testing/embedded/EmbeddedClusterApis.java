@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.indexing.TaskStatusResponse;
+import org.apache.druid.client.selector.Server;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -44,7 +45,9 @@ import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.metadata.Metric;
+import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.metrics.LatchableEmitter;
+import org.apache.druid.server.router.TieredBrokerHostSelector;
 import org.apache.druid.timeline.DataSegment;
 import org.joda.time.Interval;
 import org.joda.time.chrono.ISOChronology;
@@ -148,6 +151,15 @@ public class EmbeddedClusterApis implements EmbeddedResource
   public String runSql(String sql, Object... args)
   {
     return client.runSql(sql, args);
+  }
+
+  public String runSql(
+      final String sql,
+      final Map<String, Object> context,
+      final Object... args
+  )
+  {
+    return client.runSql(sql, context, args);
   }
 
   /**
@@ -399,6 +411,54 @@ public class EmbeddedClusterApis implements EmbeddedResource
         result -> parseCountOrZero(result) >= numSegments
     ).withTimeoutMillis(timeoutMillis).go();
 
+    waitForDataSourceInSqlSchema(escapedDataSource, timeoutMillis);
+  }
+
+  /**
+   * Waits for all non-tombstone used segments of the given datasource to be
+   * served by a Historical, as seen by the Broker, and for the datasource to be
+   * present in the Broker SQL schema, by polling the Broker.
+   * <p>
+   * Unlike {@link #waitForAllSegmentsToBeQueryable}, a segment that is served
+   * only by a realtime task does not count. Use this when the tasks that
+   * published the segments may stop serving them, for example when a task is
+   * killed before it finishes handoff. Until a Historical loads such a segment,
+   * its rows are missing from query results.
+   * <p>
+   * This counts the segments that {@code sys.segments} reports as available
+   * and not realtime.
+   *
+   * @param timeoutMillis maximum time to wait
+   */
+  public void waitForAllSegmentsToBeHandedOff(
+      String dataSource,
+      EmbeddedCoordinator coordinator,
+      long timeoutMillis
+  )
+  {
+    final int numSegments = (int) coordinator
+        .bindings()
+        .segmentsMetadataStorage()
+        .retrieveAllUsedSegments(dataSource, Segments.INCLUDING_OVERSHADOWED)
+        .stream()
+        .filter(segment -> !segment.isTombstone())
+        .count();
+
+    final String escapedDataSource = StringUtils.escapeSql(dataSource);
+
+    waitForResult(
+        () -> runSql(
+            "SELECT COUNT(*) FROM sys.segments WHERE datasource='%s' AND is_available = 1 AND is_realtime = 0",
+            escapedDataSource
+        ),
+        result -> parseCountOrZero(result) >= numSegments
+    ).withTimeoutMillis(timeoutMillis).go();
+
+    waitForDataSourceInSqlSchema(escapedDataSource, timeoutMillis);
+  }
+
+  private void waitForDataSourceInSqlSchema(String escapedDataSource, long timeoutMillis)
+  {
     waitForResult(
         () -> runSql(
             "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = '%s'",
@@ -443,6 +503,36 @@ public class EmbeddedClusterApis implements EmbeddedResource
                       .hasDimension(DruidMetrics.DATASOURCE, dataSource),
         agg -> agg.hasSumAtLeast(numSegments)
     );
+  }
+
+  /**
+   * Waits until every {@link EmbeddedRouter} in the cluster can route queries to every {@link EmbeddedBroker}
+   * whose service name it routes to.
+   * All of them must have been started.
+   * Routers discover Brokers asynchronously, so a query sent through a Router right after it or a Broker starts may
+   * otherwise fail with "no available brokers".
+   * A Router tracks only the Broker service names in its tier-to-Broker map, so it never discovers a Broker with any
+   * other {@code druid.service}, and there is nothing to wait for.
+   */
+  public void waitForRoutersToDiscoverBrokers()
+  {
+    for (EmbeddedRouter router : cluster.findServersOfType(EmbeddedRouter.class)) {
+      final TieredBrokerHostSelector hostSelector = router.bindings().getInstance(TieredBrokerHostSelector.class);
+      for (EmbeddedBroker broker : cluster.findServersOfType(EmbeddedBroker.class)) {
+        final DruidNode brokerNode = broker.bindings().selfNode();
+        if (!hostSelector.getAllBrokers().containsKey(brokerNode.getServiceName())) {
+          continue;
+        }
+        waitForResult(
+            () -> hostSelector.getAllBrokers()
+                              .get(brokerNode.getServiceName())
+                              .stream()
+                              .map(Server::getHost)
+                              .collect(Collectors.toList()),
+            hosts -> hosts.contains(brokerNode.getHostAndPortToUse())
+        ).withRetryMillis(10).go();
+      }
+    }
   }
 
   /**

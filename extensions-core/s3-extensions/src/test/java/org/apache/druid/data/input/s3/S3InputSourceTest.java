@@ -119,7 +119,8 @@ public class S3InputSourceTest extends InitializedNullHandlingTest
       S3_CLIENT,
       null,
       new NoopServerSideEncryption(),
-      new S3TransferConfig()
+      new S3TransferConfig(),
+      ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
   );
   public static final S3InputDataConfig INPUT_DATA_CONFIG;
   private static final int MAX_LISTING_LENGTH = 10;

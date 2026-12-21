@@ -55,7 +55,7 @@ public class SketchSetPostAggregator implements PostAggregator
     this.fields = fields;
     this.func = SketchHolder.Func.valueOf(func);
     this.maxSketchSize = maxSize == null ? SketchAggregatorFactory.DEFAULT_MAX_SKETCH_SIZE : maxSize;
-    Util.checkIfIntPowerOf2(this.maxSketchSize, "size");
+    Util.checkIfPowerOf2(this.maxSketchSize, "size");
 
     if (fields.size() <= 1) {
       throw new IAE("Illegal number of fields[%s], must be > 1", fields.size());

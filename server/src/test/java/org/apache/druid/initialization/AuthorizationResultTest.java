@@ -26,7 +26,11 @@ import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.policy.NoRestrictionPolicy;
 import org.apache.druid.query.policy.RowFilterPolicy;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AuthorizationResult;
+import org.apache.druid.server.security.Resource;
+import org.apache.druid.server.security.ResourceAction;
+import org.apache.druid.server.security.ResourceType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +44,20 @@ public class AuthorizationResultTest
     EqualsVerifier.forClass(AuthorizationResult.class)
                   .usingGetClass()
                   .verify();
+  }
+
+  @Test
+  public void testToStringWithDeniedResourceAction()
+  {
+    final AuthorizationResult result = AuthorizationResult.deny(
+        "Unauthorized",
+        new ResourceAction(new Resource("wikipedia", ResourceType.DATASOURCE), Action.WRITE)
+    );
+    Assertions.assertEquals(
+        "AuthorizationResult [permission=DENY, failureMessage=Unauthorized, policyRestrictions={}, "
+        + "deniedResourceAction={Resource{name='wikipedia', type=DATASOURCE},WRITE}]",
+        result.toString()
+    );
   }
 
   @Test

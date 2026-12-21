@@ -21,8 +21,8 @@ package org.apache.druid.sql.calcite.rule;
 
 import com.google.common.collect.ImmutableList;
 import org.apache.calcite.plan.RelOptCluster;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.AggregateCall;
@@ -41,6 +41,7 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.tools.RelBuilder;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.immutables.value.Value;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -73,14 +74,24 @@ import java.util.List;
  * +-----------------+--------------+----------+------+--------------+
  * </pre>
  */
-public class DruidAggregateCaseToFilterRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class DruidAggregateCaseToFilterRule extends RelRule<DruidAggregateCaseToFilterRule.Config> implements SubstitutionRule
 {
-  private boolean extendedFilteredSumRewrite;
+  private final boolean extendedFilteredSumRewrite;
 
   public DruidAggregateCaseToFilterRule(boolean extendedFilteredSumRewrite)
   {
-    super(operand(Aggregate.class, operand(Project.class, any())));
-    this.extendedFilteredSumRewrite = extendedFilteredSumRewrite;
+    this(
+        ImmutableDruidAggregateCaseToFilterRule.Config.builder()
+            .extendedFilteredSumRewrite(extendedFilteredSumRewrite)
+            .build()
+    );
+  }
+
+  protected DruidAggregateCaseToFilterRule(final Config config)
+  {
+    super(config);
+    this.extendedFilteredSumRewrite = config.extendedFilteredSumRewrite();
   }
 
   @Override
@@ -345,5 +356,27 @@ public class DruidAggregateCaseToFilterRule extends RelOptRule implements Substi
     return rexNode instanceof RexLiteral
         && SqlTypeName.INT_TYPES.contains(rexNode.getType().getSqlTypeName())
         && value.equals(((RexLiteral) rexNode).getValueAs(BigDecimal.class));
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    boolean extendedFilteredSumRewrite();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Aggregate.class).oneInput(
+          b1 -> b1.operand(Project.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidAggregateCaseToFilterRule toRule()
+    {
+      return new DruidAggregateCaseToFilterRule(this);
+    }
   }
 }

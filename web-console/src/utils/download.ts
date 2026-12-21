@@ -126,10 +126,22 @@ export function downloadQueryResults(
   downloadFile(resultString, fileFormat, filename);
 }
 
+export function queryResultsToClipboardString(
+  queryResult: QueryResult,
+  fileFormat: FileFormat,
+): string {
+  const resultString = queryResultsToString(queryResult, fileFormat);
+  if (fileFormat === 'csv' || fileFormat === 'tsv' || fileFormat === 'markdown') {
+    // Windows clipboard text formats truncate at NUL (\0), so replace it with the visible NUL symbol.
+    return resultString.replace(/\0/g, '\u2400');
+  }
+  return resultString;
+}
+
 export function copyQueryResultsToClipboard(
   queryResult: QueryResult,
   fileFormat: FileFormat,
 ): void {
-  const resultString: string = queryResultsToString(queryResult, fileFormat);
+  const resultString = queryResultsToClipboardString(queryResult, fileFormat);
   copyAndAlert(resultString, 'Query results copied to clipboard');
 }

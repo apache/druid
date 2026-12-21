@@ -1287,7 +1287,7 @@ public class CalciteSubqueryTest extends BaseCalciteQueryTest
                                 .limit(1L)
                                 .order(Order.DESCENDING)
                                 .columns("channel", "__time")
-                                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                                .columnTypes(ColumnType.STRING, ColumnType.LONG)
                                 .context(QUERY_CONTEXT_DEFAULT)
                                 .build()
                         ),

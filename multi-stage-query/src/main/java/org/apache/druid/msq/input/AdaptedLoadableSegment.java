@@ -36,7 +36,6 @@ import org.apache.druid.timeline.DataSegment;
 import javax.annotation.Nullable;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -86,11 +85,7 @@ public class AdaptedLoadableSegment implements LoadableSegment
   @Nullable
   private final ChannelCounters inputCounters;
 
-  /**
-   * Row and byte counts recorded at delivery. They are only added to {@link #inputCounters} by
-   * {@link #countHandedOut()}.
-   */
-  private final AtomicReference<LoadableSegmentUtils.FileCounts> uncountedFile = new AtomicReference<>();
+  private final InputFileCounter fileCounter;
 
   /**
    * Creates a wrapper around a supplier of an {@link AcquireSegmentResult}. The lifecycle of the supplied
@@ -103,7 +98,7 @@ public class AdaptedLoadableSegment implements LoadableSegment
    * @param descriptor           descriptor containing the interval to use for filtering
    * @param description          user-oriented description for error messages
    * @param inputCounters        counters for tracking input. Loads are counted at delivery via {@link #countDelivered},
-   *                             and files by {@link #countHandedOut()}.
+   *                             and files by {@link #fileCounter()}.
    */
   public AdaptedLoadableSegment(
       final Supplier<AsyncResource<AcquireSegmentResult>> asyncSegmentSupplier,
@@ -116,6 +111,7 @@ public class AdaptedLoadableSegment implements LoadableSegment
     this.descriptor = descriptor;
     this.description = description;
     this.inputCounters = inputCounters;
+    this.fileCounter = new InputFileCounter(inputCounters);
   }
 
   @Override
@@ -162,24 +158,40 @@ public class AdaptedLoadableSegment implements LoadableSegment
 
     // The supplier starts the underlying work (e.g. VSF file fetches); fromResource folds the resource's lifecycle
     // into the delivered segment's close (and cancels it if the action is closed before readiness).
-    final AcquireSegmentAction action = AcquireSegmentHandles.fromResource(asyncSegmentSupplier.get());
+    final AcquireSegmentAction action;
+    try {
+      action = AcquireSegmentHandles.fromResource(asyncSegmentSupplier.get());
+    }
+    catch (Throwable t) {
+      // Nothing was acquired, so leave the segment acquirable (see LoadableSegment#acquire).
+      acquired.set(false);
+      throw t;
+    }
     action.setOnRelease(this::countDelivered);
     return action;
   }
 
+  /**
+   * Makes {@link #acquire} callable again after a failed acquisition.
+   */
   @Override
-  public void countHandedOut()
+  public void abandonFailedAcquisition()
   {
-    final LoadableSegmentUtils.FileCounts counts = uncountedFile.getAndSet(null);
-    if (counts != null && inputCounters != null) {
-      inputCounters.addFile(counts.rows(), counts.bytes());
+    if (!acquired.compareAndSet(true, false)) {
+      throw DruidException.defensive("Segment with descriptor[%s] is not acquired", descriptor);
     }
+  }
+
+  @Override
+  public InputFileCounter fileCounter()
+  {
+    return fileCounter;
   }
 
   /**
    * Counter accounting for a delivered acquire, installed on the returned action via
    * {@link AcquireSegmentAction#setOnRelease} so it runs exactly once, inside a successful
-   * {@link AcquireSegmentAction#release()}. Counts the load, and records the file for {@link #countHandedOut()}.
+   * {@link AcquireSegmentAction#release()}. Counts the load, and records the file's counts on {@link #fileCounter}.
    */
   private void countDelivered(AcquireSegmentResult result)
   {
@@ -191,6 +203,6 @@ public class AdaptedLoadableSegment implements LoadableSegment
     // Use byteCount = 0 for adapted segments; we can't really tell what it is from the AcquireSegmentResult
     // (the "load size" may not be the entire size if the segment was fully or partially cached). Implementations will
     // call ChannelCounters#incrementBytes if they have something useful to put there.
-    uncountedFile.set(new LoadableSegmentUtils.FileCounts(rowCount, 0));
+    fileCounter.recordAcquired(rowCount, 0);
   }
 }

@@ -23,8 +23,10 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.io.Files;
 import com.google.common.primitives.Ints;
 import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.segment.IndexIO;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -67,11 +69,11 @@ public class LocalDataSegmentPusherTest
   {
     config = new LocalDataSegmentPusherConfig();
     config.storageDirectory = temporaryFolder.newFolder();
-    localDataSegmentPusher = new LocalDataSegmentPusher(config, new DeepStorageSegmentConfig(false));
+    localDataSegmentPusher = new LocalDataSegmentPusher(config, new DeepStorageSegmentConfig(false, null));
 
     configZip = new LocalDataSegmentPusherConfig();
     configZip.storageDirectory = temporaryFolder.newFolder();
-    localDataSegmentPusherZip = new LocalDataSegmentPusher(configZip, new DeepStorageSegmentConfig(true));
+    localDataSegmentPusherZip = new LocalDataSegmentPusher(configZip, new DeepStorageSegmentConfig(true, null));
 
     dataSegmentFiles = temporaryFolder.newFolder();
     Files.asByteSink(new File(dataSegmentFiles, "version.bin")).write(Ints.toByteArray(0x9));
@@ -232,6 +234,55 @@ public class LocalDataSegmentPusherTest
   }
 
   @Test
+  public void testPushZipV10IsPushedUncompressed() throws IOException
+  {
+    // V10 segments do not accept external compression, so the zip pusher writes them as a directory, which
+    // LocalLoadSpec can range-read for partial loads.
+    final File v10SegmentFiles = makeV10SegmentFiles();
+
+    final DataSegment returnSegment = localDataSegmentPusherZip.push(v10SegmentFiles, dataSegment, false);
+    Assertions.assertEquals(IndexIO.V10_VERSION, (int) returnSegment.getBinaryVersion());
+
+    final File outDir = new File(
+        configZip.getStorageDirectory(),
+        localDataSegmentPusherZip.getStorageDir(returnSegment, false)
+    );
+    final File indexDir = new File(outDir, "index");
+    Assertions.assertFalse(new File(outDir, "index.zip").exists());
+    Assertions.assertEquals(indexDir.toURI().getPath(), returnSegment.getLoadSpec().get("path"));
+    Assertions.assertArrayEquals(
+        Files.toByteArray(new File(v10SegmentFiles, IndexIO.V10_FILE_NAME)),
+        Files.toByteArray(new File(indexDir, IndexIO.V10_FILE_NAME))
+    );
+
+    final LocalLoadSpec loadSpec = new LocalLoadSpec(
+        new LocalDataSegmentPuller(),
+        (String) returnSegment.getLoadSpec().get("path")
+    );
+    Assertions.assertNotNull(loadSpec.openRangeReader());
+  }
+
+  @Test
+  public void testPreviouslyZippedV10LoadsThroughFullDownload() throws Exception
+  {
+    // Before V10 segments were exempt from external compression, the zip pusher wrote them as an index.zip. Such a
+    // segment cannot be range-read, but still loads by downloading all of it.
+    final File v10SegmentFiles = makeV10SegmentFiles();
+    final File zipFile = new File(temporaryFolder.newFolder(), "index.zip");
+    CompressionUtils.zip(v10SegmentFiles, zipFile, true);
+
+    final LocalLoadSpec loadSpec = new LocalLoadSpec(new LocalDataSegmentPuller(), zipFile.getAbsolutePath());
+    Assertions.assertNull(loadSpec.openRangeReader());
+
+    final File loadDir = temporaryFolder.newFolder();
+    loadSpec.loadSegment(loadDir);
+    Assertions.assertArrayEquals(
+        Files.toByteArray(new File(v10SegmentFiles, IndexIO.V10_FILE_NAME)),
+        Files.toByteArray(new File(loadDir, IndexIO.V10_FILE_NAME))
+    );
+  }
+
+  @Test
   public void testPushCannotCreateDirectory() throws IOException
   {
     config.storageDirectory = new File(config.storageDirectory, "xxx");
@@ -255,5 +306,89 @@ public class LocalDataSegmentPusherTest
         () -> localDataSegmentPusherZip.push(dataSegmentFiles, dataSegment, false)
     );
     Assertions.assertTrue(exception.getMessage().contains("Cannot create directory"));
+  }
+
+  @Test
+  public void testDefaultCompressionFormatIsNone() throws IOException
+  {
+    final LocalDataSegmentPusherConfig defaultConfig = new LocalDataSegmentPusherConfig();
+    defaultConfig.storageDirectory = temporaryFolder.newFolder();
+    final LocalDataSegmentPusher pusher = new LocalDataSegmentPusher(defaultConfig, new DeepStorageSegmentConfig());
+
+    final DataSegment returnSegment = pusher.push(dataSegmentFiles, dataSegment, false);
+    Assertions.assertNotNull(returnSegment);
+    final File outDir = new File(
+        defaultConfig.getStorageDirectory(),
+        pusher.getStorageDir(returnSegment, false)
+    );
+    Assertions.assertTrue(new File(outDir, "index").isDirectory());
+    Assertions.assertFalse(new File(outDir, "index.zip").exists());
+  }
+
+  @Test
+  public void testPushExplicitZip() throws IOException
+  {
+    final LocalDataSegmentPusherConfig explicitZipConfig = new LocalDataSegmentPusherConfig();
+    explicitZipConfig.storageDirectory = temporaryFolder.newFolder();
+    final LocalDataSegmentPusher pusher = new LocalDataSegmentPusher(
+        explicitZipConfig,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.ZIP)
+    );
+
+    final DataSegment returnSegment = pusher.push(dataSegmentFiles, dataSegment, false);
+    Assertions.assertNotNull(returnSegment);
+    final File outDir = new File(
+        explicitZipConfig.getStorageDirectory(),
+        pusher.getStorageDir(returnSegment, false)
+    );
+    Assertions.assertTrue(new File(outDir, "index.zip").exists());
+    Assertions.assertFalse(new File(outDir, "index").exists());
+  }
+
+  @Test
+  public void testPushExplicitNone() throws IOException
+  {
+    final LocalDataSegmentPusherConfig explicitNoneConfig = new LocalDataSegmentPusherConfig();
+    explicitNoneConfig.storageDirectory = temporaryFolder.newFolder();
+    final LocalDataSegmentPusher pusher = new LocalDataSegmentPusher(
+        explicitNoneConfig,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.NONE)
+    );
+
+    final DataSegment returnSegment = pusher.push(dataSegmentFiles, dataSegment, false);
+    Assertions.assertNotNull(returnSegment);
+    final File outDir = new File(
+        explicitNoneConfig.getStorageDirectory(),
+        pusher.getStorageDir(returnSegment, false)
+    );
+    Assertions.assertTrue(new File(outDir, "index").isDirectory());
+    Assertions.assertFalse(new File(outDir, "index.zip").exists());
+  }
+
+  /**
+   * A stand-in for a V10 segment: a lone {@link IndexIO#V10_FILE_NAME} whose leading byte is the version
+   * {@link org.apache.druid.segment.SegmentUtils#getVersionFromDir} reads. The pusher only copies or zips the bytes,
+   * so they need not be a loadable segment.
+   */
+  private File makeV10SegmentFiles() throws IOException
+  {
+    final File dir = temporaryFolder.newFolder();
+    Files.asByteSink(new File(dir, IndexIO.V10_FILE_NAME)).write(new byte[]{IndexIO.V10_VERSION, 0x1, 0x2, 0x3});
+    return dir;
+  }
+
+  @Test
+  public void testUnsupportedFormatThrows() throws IOException
+  {
+    final LocalDataSegmentPusherConfig badConfig = new LocalDataSegmentPusherConfig();
+    badConfig.storageDirectory = temporaryFolder.newFolder();
+
+    Assertions.assertThrows(
+        IAE.class,
+        () -> new LocalDataSegmentPusher(
+            badConfig,
+            new DeepStorageSegmentConfig(null, CompressionUtils.Format.LZ4)
+        )
+    );
   }
 }

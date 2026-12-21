@@ -417,7 +417,8 @@ public class ServerManager implements QuerySegmentWalker
   /**
    * Returns one runner per spec, in the order of {@code specs}. The ordering is important because
    * {@link QueryRunnerFactory} implementations may rely on it. For example,
-   * {@link ScanQueryRunnerFactory#mergeRunners} matches runners to segment descriptors positionally.
+   * {@link ScanQueryRunnerFactory#mergeRunners(QueryProcessingPool, Iterable)} matches runners to segment descriptors
+   * positionally.
    *
    * <p>The order of {@code segmentReferences} need not match the order of {@code specs}.
    */

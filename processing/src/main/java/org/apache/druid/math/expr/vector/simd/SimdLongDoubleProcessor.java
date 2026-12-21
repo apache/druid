@@ -66,16 +66,30 @@ abstract class SimdLongDoubleProcessor implements ExprVectorProcessor<double[]>
   {
     final ExprEvalVector<long[]> lhs = left.evalVector(bindings);
     final ExprEvalVector<double[]> rhs = right.evalVector(bindings);
+    final boolean[] leftNulls = lhs.getNullVector();
+    final boolean[] rightNulls = rhs.getNullVector();
     processVector(
         lhs.values(),
         rhs.values(),
-        lhs.getNullVector(),
-        rhs.getNullVector(),
+        leftNulls,
+        rightNulls,
         bindings.getCurrentVectorSize()
     );
-    return new ExprEvalDoubleVector(outValues, outNulls);
+
+    return new ExprEvalDoubleVector(
+        outValues,
+        leftNulls == null && rightNulls == null
+        ? null
+        : SimdProcessorUtils.nullVectorOrNull(outNulls, bindings.getCurrentVectorSize())
+    );
   }
 
+  /**
+   * Computes {@link #outValues} for lanes {@code [0, currentSize)}.
+   * When {@code leftNulls} or {@code rightNulls} is non-null, implementations must also write {@link #outNulls}
+   * for every lane in {@code [0, currentSize)}, because {@link #evalVector} then builds the result null vector from it.
+   * When both are null, {@link #outNulls} is never read and may be left untouched.
+   */
   protected abstract void processVector(
       long[] leftInput,
       double[] rightInput,

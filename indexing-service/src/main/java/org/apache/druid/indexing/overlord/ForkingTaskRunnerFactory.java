@@ -27,8 +27,9 @@ import org.apache.druid.indexing.common.config.TaskConfig;
 import org.apache.druid.indexing.overlord.config.ForkingTaskRunnerConfig;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
+import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.TaskLogPusher;
+import org.apache.druid.utils.RuntimeInfo;
 
 import java.util.Properties;
 
@@ -43,8 +44,9 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
   private final ObjectMapper jsonMapper;
   private final TaskLogPusher persistentTaskLogs;
   private final DruidNode node;
-  private final StartupLoggingConfig startupLoggingConfig;
+  private final SensitiveProperties sensitiveProperties;
   private final TaskStorageDirTracker dirTracker;
+  private final RuntimeInfo runtimeInfo;
   private ForkingTaskRunner runner;
 
   @Inject
@@ -56,8 +58,9 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
       final ObjectMapper jsonMapper,
       final TaskLogPusher persistentTaskLogs,
       @Self DruidNode node,
-      final StartupLoggingConfig startupLoggingConfig,
-      final TaskStorageDirTracker dirTracker
+      final SensitiveProperties sensitiveProperties,
+      final TaskStorageDirTracker dirTracker,
+      final RuntimeInfo runtimeInfo
   )
   {
     this.config = config;
@@ -67,8 +70,9 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
     this.jsonMapper = jsonMapper;
     this.persistentTaskLogs = persistentTaskLogs;
     this.node = node;
-    this.startupLoggingConfig = startupLoggingConfig;
+    this.sensitiveProperties = sensitiveProperties;
     this.dirTracker = dirTracker;
+    this.runtimeInfo = runtimeInfo;
   }
 
   @Override
@@ -82,8 +86,9 @@ public class ForkingTaskRunnerFactory implements TaskRunnerFactory<ForkingTaskRu
         persistentTaskLogs,
         jsonMapper,
         node,
-        startupLoggingConfig,
-        dirTracker
+        sensitiveProperties,
+        dirTracker,
+        runtimeInfo
     );
     return runner;
   }

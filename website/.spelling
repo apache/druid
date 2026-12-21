@@ -574,6 +574,7 @@ rsync
 runtime
 schemas
 schemaless
+schemaRegistryWireFormat
 searchable
 secondaryPartitionPruning
 seekable
@@ -597,7 +598,10 @@ start_time
 stdout
 storages
 stringDictionaryEncoding
+stringMax
+stringMin
 stringified
+Struct
 structs
 sub-conditions
 subarray
@@ -648,6 +652,7 @@ unnesting
 unnests
 unparseable
 unparsed
+unpooled
 unsets
 unsetting
 untrusted
@@ -683,6 +688,8 @@ xml
 XOR
 znode
 znodes
+zlib
+zstd
 APPROX_COUNT_DISTINCT
 APPROX_QUANTILE
 ARRAY_AGG
@@ -737,6 +744,7 @@ TINYINT
 VARCHAR
 avg_num_rows
 avg_size
+binary_version
 created_time
 current_size
 default_description
@@ -895,6 +903,8 @@ APPROX_COUNT_DISTINCT_DS_THETA
 APPROX_QUANTILE_DS
 DS_QUANTILES_SKETCH
 APPROX_QUANTILE_FIXED_BUCKETS
+FIXED_BUCKETS_HISTOGRAM
+FIXED_BUCKETS_HISTOGRAM_COUNTS
 # Operators
 pivoted
 UNPIVOT
@@ -1294,6 +1304,8 @@ protoMessageType
 timeAndDims
 tmp
 SigV4
+SigV4A
+STS
 jvm.config
 kms
 s3
@@ -2652,6 +2664,11 @@ SRE
 reachability
 ownership_mismatch
 giveup
+Lezer
+MD5
+Hjson
+spec
+dialog
 retryable
 
 - ../docs/development/extensions-contrib/spectator-histogram.md
@@ -2696,6 +2713,7 @@ nginx
 
 - ../docs/development/extensions-core/s3.md
 NIO
+passthrough
 checksum
 
 - ../docs/development/extensions-contrib/druid-opa-authorizer.md
@@ -2713,6 +2731,10 @@ savepoints
 Scrollable
 updatable
 
+
+- ../docs/release-info/release-notes.md
+dialogs
+
 - ../docs/development/extensions-contrib/tsfile.md
 TsFile
 IoTDB
@@ -2722,3 +2744,4 @@ INT64
 - ../docs/configuration/extensions.md
 druid-tsfile-extensions
 TsFile
+

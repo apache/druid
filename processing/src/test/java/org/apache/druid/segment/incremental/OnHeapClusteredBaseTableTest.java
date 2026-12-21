@@ -607,4 +607,27 @@ class OnHeapClusteredBaseTableTest extends InitializedNullHandlingTest
       );
     }
   }
+
+  @Test
+  void testMultiValueClusteringValueRejectsRow()
+  {
+    final ClusteredValueGroupsBaseTableProjectionSpec spec = ClusteredValueGroupsBaseTableProjectionSpec.builder()
+        .columns(new StringDimensionSchema("tenant"), new LongDimensionSchema("__time"))
+        .clusteringColumns("tenant")
+        .build();
+    try (OnheapIncrementalIndex index = buildIndex(spec)) {
+      final IncrementalIndexAddResult rejected = index.add(row(T0, Map.of("tenant", List.of("acme", "globex"))));
+      Assertions.assertFalse(rejected.isRowAdded());
+      Assertions.assertFalse(rejected.getParseException().isFromPartiallyValidRow());
+      Assertions.assertEquals(
+          "Clustering column[tenant] has multiple values[acme, globex], but must have at most one value per row",
+          rejected.getParseException().getMessage()
+      );
+
+      // A single value in a list is just that value.
+      Assertions.assertTrue(index.add(row(T0, Map.of("tenant", List.of("acme")))).isRowAdded());
+      Assertions.assertEquals(1, index.getClusteredBaseTable().numRows());
+      Assertions.assertEquals(List.of("acme"), index.getClusteredBaseTable().getStringDictionary());
+    }
+  }
 }

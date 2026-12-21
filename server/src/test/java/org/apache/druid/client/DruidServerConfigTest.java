@@ -22,11 +22,12 @@ package org.apache.druid.client;
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Injector;
 import com.google.inject.Module;
 import com.google.inject.name.Names;
 import org.apache.druid.guice.GuiceInjectors;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
@@ -68,8 +69,9 @@ public class DruidServerConfigTest
   @Test
   public void testBasicInjection()
   {
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(SERVER_CONFIG_MODULE)
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(SERVER_CONFIG_MODULE)
     );
     final DruidServerConfig druidServerConfig = injector.getInstance(DruidServerConfig.class);
 
@@ -111,13 +113,9 @@ public class DruidServerConfigTest
   @Test
   public void testServerMaxSizePrecedence() throws Exception
   {
-    String serverConfigWithDefaultSizeStr = "{\"maxSize\":0,\"tier\":\"_default_tier\",\"priority\":0,"
-                                            + "\"hiddenProperties\":[\"druid.metadata.storage.connector.password\","
-                                            + "\"druid.s3.accessKey\",\"druid.s3.secretKey\"]}\n";
+    String serverConfigWithDefaultSizeStr = "{\"maxSize\":0,\"tier\":\"_default_tier\",\"priority\":0}\n";
 
-    String serverConfigWithNonDefaultSizeStr = "{\"maxSize\":123456,\"tier\":\"_default_tier\",\"priority\":0,"
-                                               + "\"hiddenProperties\":[\"druid.metadata.storage.connector.password\","
-                                               + "\"druid.s3.accessKey\",\"druid.s3.secretKey\"]}\n";
+    String serverConfigWithNonDefaultSizeStr = "{\"maxSize\":123456,\"tier\":\"_default_tier\",\"priority\":0}\n";
 
     final List<StorageLocationConfig> locations = new ArrayList<>();
     final StorageLocationConfig locationConfig1 = new StorageLocationConfig(testSegmentCacheDir1, 10000000000L, null);

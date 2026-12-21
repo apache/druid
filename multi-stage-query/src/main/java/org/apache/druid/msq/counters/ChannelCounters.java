@@ -54,6 +54,12 @@ public class ChannelCounters implements QueryCounter
   @GuardedBy("this")
   private final LongList files = new LongArrayList();
 
+  /**
+   * Number of files currently being fetched or processed.
+   */
+  @GuardedBy("this")
+  private final LongList activeFiles = new LongArrayList();
+
   @GuardedBy("this")
   private final LongList totalFiles = new LongArrayList();
 
@@ -74,6 +80,20 @@ public class ChannelCounters implements QueryCounter
    */
   @GuardedBy("this")
   private final LongList loadWait = new LongArrayList();
+
+  /**
+   * Maximum time to load a single segment, in nanos. Not part of the {@link Snapshot}, only used for
+   * {@link #getLoadStats()}.
+   */
+  @GuardedBy("this")
+  private long maxLoadTime;
+
+  /**
+   * Maximum time spent waiting to load a single segment, in nanos. Not part of the {@link Snapshot}, only used for
+   * {@link #getLoadStats()}.
+   */
+  @GuardedBy("this")
+  private long maxLoadWait;
 
   @GuardedBy("this")
   private final LongList queries = new LongArrayList();
@@ -96,14 +116,34 @@ public class ChannelCounters implements QueryCounter
     add(NO_PARTITION, 0, bytes, 0, 0);
   }
 
-  public void incrementFileCount()
+  /**
+   * Adds 1 to {@link #activeFiles}.
+   */
+  public void incrementActive()
   {
-    add(NO_PARTITION, 0, 0, 0, 1);
+    synchronized (this) {
+      ensureCapacityForPartition(NO_PARTITION);
+      activeFiles.set(NO_PARTITION, activeFiles.getLong(NO_PARTITION) + 1);
+    }
   }
 
-  public void addFile(final long nRows, final long nBytes)
+  /**
+   * Subtracts 1 from {@link #activeFiles}.
+   */
+  public void decrementActive()
   {
-    add(NO_PARTITION, nRows, nBytes, 0, 1);
+    synchronized (this) {
+      ensureCapacityForPartition(NO_PARTITION);
+      activeFiles.set(NO_PARTITION, activeFiles.getLong(NO_PARTITION) - 1);
+    }
+  }
+
+  /**
+   * Counts a skipped file as done.
+   */
+  public void skipFile()
+  {
+    add(NO_PARTITION, 0, 0, 0, 1);
   }
 
   public void addLoad(AcquireSegmentResult loadResult)
@@ -202,6 +242,25 @@ public class ChannelCounters implements QueryCounter
       loadTime.set(partitionNumber, loadTime.getLong(partitionNumber) + nTime);
       loadWait.set(partitionNumber, loadWait.getLong(partitionNumber) + nWait);
       loadFiles.set(partitionNumber, loadFiles.getLong(partitionNumber) + nFiles);
+      maxLoadTime = Math.max(maxLoadTime, nTime);
+      maxLoadWait = Math.max(maxLoadWait, nWait);
+    }
+  }
+
+  /**
+   * Returns stats for segments loaded through {@link #addLoad}, across all partitions.
+   */
+  public SegmentLoadStats getLoadStats()
+  {
+    synchronized (this) {
+      return new SegmentLoadStats(
+          sum(loadFiles),
+          sum(loadBytes),
+          sum(loadTime),
+          maxLoadTime,
+          sum(loadWait),
+          maxLoadWait
+      );
     }
   }
 
@@ -222,6 +281,10 @@ public class ChannelCounters implements QueryCounter
 
     while (partitionNumber >= files.size()) {
       files.add(0);
+    }
+
+    while (partitionNumber >= activeFiles.size()) {
+      activeFiles.add(0);
     }
 
     while (partitionNumber >= totalFiles.size()) {
@@ -265,6 +328,7 @@ public class ChannelCounters implements QueryCounter
     final long[] bytesArray;
     final long[] framesArray;
     final long[] filesArray;
+    final long[] activeFilesArray;
     final long[] totalFilesArray;
     final long[] loadBytesArray;
     final long[] loadTimeArray;
@@ -278,6 +342,7 @@ public class ChannelCounters implements QueryCounter
       bytesArray = listToArray(bytes);
       framesArray = listToArray(frames);
       filesArray = listToArray(files);
+      activeFilesArray = listToArray(activeFiles);
       totalFilesArray = listToArray(totalFiles);
       loadBytesArray = listToArray(loadBytes);
       loadTimeArray = listToArray(loadTime);
@@ -291,6 +356,7 @@ public class ChannelCounters implements QueryCounter
         && bytesArray == null
         && framesArray == null
         && filesArray == null
+        && activeFilesArray == null
         && totalFilesArray == null
         && loadBytesArray == null
         && loadTimeArray == null
@@ -320,6 +386,7 @@ public class ChannelCounters implements QueryCounter
           bytesArray,
           framesArray,
           filesArray,
+          activeFilesArray,
           totalFilesArray,
           loadBytesArray,
           loadTimeArray,
@@ -329,6 +396,15 @@ public class ChannelCounters implements QueryCounter
           totalQueriesArray
       );
     }
+  }
+
+  private static long sum(final LongList longList)
+  {
+    long sum = 0;
+    for (int i = 0; i < longList.size(); i++) {
+      sum += longList.getLong(i);
+    }
+    return sum;
   }
 
   @Nullable
@@ -357,6 +433,7 @@ public class ChannelCounters implements QueryCounter
     private final long[] bytes;
     private final long[] frames;
     private final long[] files;
+    private final long[] activeFiles;
     private final long[] totalFiles;
     private final long[] loadBytes;
     private final long[] loadTime;
@@ -371,6 +448,7 @@ public class ChannelCounters implements QueryCounter
         @Nullable @JsonProperty("bytes") final long[] bytes,
         @Nullable @JsonProperty("frames") final long[] frames,
         @Nullable @JsonProperty("files") final long[] files,
+        @Nullable @JsonProperty("activeFiles") final long[] activeFiles,
         @Nullable @JsonProperty("totalFiles") final long[] totalFiles,
         @Nullable @JsonProperty("loadBytes") final long[] loadBytes,
         @Nullable @JsonProperty("loadTime") final long[] loadTime,
@@ -384,6 +462,7 @@ public class ChannelCounters implements QueryCounter
       this.bytes = bytes;
       this.frames = frames;
       this.files = files;
+      this.activeFiles = activeFiles;
       this.totalFiles = totalFiles;
       this.loadBytes = loadBytes;
       this.loadTime = loadTime;
@@ -419,6 +498,13 @@ public class ChannelCounters implements QueryCounter
     public long[] getFiles()
     {
       return files;
+    }
+
+    @JsonProperty
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public long[] getActiveFiles()
+    {
+      return activeFiles;
     }
 
     @JsonProperty
@@ -484,6 +570,7 @@ public class ChannelCounters implements QueryCounter
              && Arrays.equals(bytes, snapshot.bytes)
              && Arrays.equals(frames, snapshot.frames)
              && Arrays.equals(files, snapshot.files)
+             && Arrays.equals(activeFiles, snapshot.activeFiles)
              && Arrays.equals(totalFiles, snapshot.totalFiles)
              && Arrays.equals(loadBytes, snapshot.loadBytes)
              && Arrays.equals(loadTime, snapshot.loadTime)
@@ -500,6 +587,7 @@ public class ChannelCounters implements QueryCounter
       result = 31 * result + Arrays.hashCode(bytes);
       result = 31 * result + Arrays.hashCode(frames);
       result = 31 * result + Arrays.hashCode(files);
+      result = 31 * result + Arrays.hashCode(activeFiles);
       result = 31 * result + Arrays.hashCode(totalFiles);
       result = 31 * result + Arrays.hashCode(loadBytes);
       result = 31 * result + Arrays.hashCode(loadTime);
@@ -518,6 +606,7 @@ public class ChannelCounters implements QueryCounter
              ", bytes=" + Arrays.toString(bytes) +
              ", frames=" + Arrays.toString(frames) +
              ", files=" + Arrays.toString(files) +
+             ", activeFiles=" + Arrays.toString(activeFiles) +
              ", totalFiles=" + Arrays.toString(totalFiles) +
              ", loadBytes=" + Arrays.toString(loadBytes) +
              ", loadTime=" + Arrays.toString(loadTime) +

@@ -21,12 +21,14 @@ package org.apache.druid.indexing.input;
 
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.impl.DimensionSchema;
 import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.segment.indexing.DataSchema;
+import org.apache.druid.segment.transform.BaseTransformSpec;
 import org.apache.druid.segment.transform.Transform;
-import org.apache.druid.segment.transform.TransformSpec;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -71,13 +73,22 @@ public class InputRowSchemas
   public static ColumnsFilter createColumnsFilter(
       final TimestampSpec timestampSpec,
       final DimensionsSpec dimensionsSpec,
-      final TransformSpec transformSpec,
+      final BaseTransformSpec transformSpec,
       final AggregatorFactory[] aggregators
   )
   {
     // We'll need to know what fields are generated from transforms, vs. expected from the raw data.
     final Set<String> transformOutputNames =
         transformSpec.getTransforms().stream().map(Transform::getName).collect(Collectors.toSet());
+
+    // Spatial dimensions are built from input fields that need not be dimensions themselves.
+    final Set<String> spatialInputNames = new HashSet<>();
+    for (DimensionSchema dimension : dimensionsSpec.getDimensions()) {
+      if (dimension instanceof NewSpatialDimensionSchema spatial && spatial.getDims() != null) {
+        spatialInputNames.addAll(spatial.getDims());
+      }
+    }
+    spatialInputNames.removeAll(transformOutputNames);
 
     if (dimensionsSpec.hasFixedDimensions()) {
       // We need an inclusion-based filter.
@@ -95,6 +106,9 @@ public class InputRowSchemas
           inclusions.add(column);
         }
       }
+
+      // Add all spatial dimension inputs that are *not* transform outputs.
+      inclusions.addAll(spatialInputNames);
 
       // Add all aggregator inputs that are *not* transform outputs.
       for (AggregatorFactory aggregator : aggregators) {
@@ -116,6 +130,9 @@ public class InputRowSchemas
 
       // Remove (un-exclude) all transform inputs.
       exclusions.removeAll(transformSpec.getRequiredColumns());
+
+      // Remove (un-exclude) all spatial dimension inputs that are *not* transform outputs.
+      exclusions.removeAll(spatialInputNames);
 
       // Remove (un-exclude) all aggregator inputs that are *not* transform outputs.
       for (AggregatorFactory aggregator : aggregators) {

@@ -267,7 +267,7 @@ public class ReadableByteChunksFrameChannel implements ReadableFrameChannel
       if (canReadError()) {
         // This map will be a no-op since we're guaranteed that the next chunk is an error.
         final Throwable t = chunks.remove(0).map(bytes -> null).error();
-        Throwables.propagateIfPossible(t);
+        Throwables.throwIfUnchecked(t);
         throw new RuntimeException(t);
       } else if (canReadFrame()) {
         return nextRAC();

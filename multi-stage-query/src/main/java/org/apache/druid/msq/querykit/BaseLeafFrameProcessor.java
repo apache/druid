@@ -88,13 +88,18 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
     final ReturnOrAwait retVal;
 
     if (baseInput.hasSegment()) {
+      final SegmentReferenceHolder segmentHolder = baseInput.getSegment();
+      segmentHolder.fileCounter().start();
       try {
-        retVal = runWithSegment(baseInput.getSegment());
+        retVal = runWithSegment(segmentHolder);
       }
       catch (Exception e) {
         // Did not want to load the segment for exception handling, hence adding the descriptor in the log to figure out failures.
-        log.error(e, "Error processing segment descriptor: [%s]", baseInput.getSegment().getDescriptor());
+        log.error(e, "Error processing segment descriptor: [%s]", segmentHolder.getDescriptor());
         throw e;
+      }
+      if (retVal.isReturn()) {
+        segmentHolder.fileCounter().finishIfActive();
       }
     } else if (baseInput.hasDataServerQuery()) {
       retVal = runWithDataServerQuery(baseInput.getDataServerQuery());
@@ -109,9 +114,35 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
   @Override
   public void cleanup() throws IOException
   {
+    if (baseInput.hasSegment()) {
+      baseInput.getSegment().fileCounter().abandonIfActive();
+    }
+
     // Don't close the output channel, because multiple workers write to the same channel.
     // The channel should be closed by the caller.
     FrameProcessors.closeAll(inputChannels(), Collections.emptyList(), outputChannelHolder, frameWriterFactoryHolder);
+  }
+
+  /**
+   * Marks this processor's segment as done. Subclasses call this when their {@link #runIncrementally} returns
+   * without calling ours. If the segment was being read, it counts as finished; if not, it is released and counts
+   * as skipped.
+   */
+  protected void finishSegmentInputEarly() throws IOException
+  {
+    if (baseInput.hasSegment()) {
+      final SegmentReferenceHolder segmentHolder = baseInput.getSegment();
+      segmentHolder.fileCounter().finishIfActive();
+
+      // Null if processing already claimed the reference, in which case the processor's closer releases it.
+      final SegmentReference segmentReference = segmentHolder.getSegmentReferenceOnce();
+      if (segmentReference != null) {
+        segmentReference.close();
+      }
+
+      // Does nothing if the segment was finished above.
+      segmentHolder.fileCounter().skip();
+    }
   }
 
   protected FrameWriterFactory getFrameWriterFactory()

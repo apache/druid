@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.segment.file.PartialSegmentFileMapperV10;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 import org.apache.druid.utils.RuntimeInfo;
 
 import javax.annotation.Nullable;
@@ -39,7 +40,7 @@ import java.util.stream.Collectors;
  */
 public class SegmentLoaderConfig
 {
-  private static final boolean DEFAULT_LAZY_LOAD_ON_START = false;
+  private static final String INFO_DIR_NAME = "info_dir";
   private static final boolean DEFAULT_DELETE_ON_REMOVE = true;
   private static final int DEFAULT_DROP_SEGMENT_DELAY_MILLIS = (int) TimeUnit.SECONDS.toMillis(30);
   private static final int DEFAULT_ANNOUNCE_INTERVAL_MILLIS = 0; // do not background announce
@@ -55,8 +56,23 @@ public class SegmentLoaderConfig
 
   @JsonProperty("locations")
   private final List<StorageLocationConfig> locations;
+  /**
+   * Null when not configured, so that setting it at all can be reported as deprecated.
+   *
+   * @deprecated Use {@link #startupLoadStrategy} instead.
+   */
+  @Deprecated
   @JsonProperty("lazyLoadOnStart")
-  private final boolean lazyLoadOnStart;
+  @Nullable
+  private final Boolean lazyLoadOnStart;
+  /**
+   * Strategy used on startup.
+   * When null, falls back to {@link HistoricalStartupCacheLoadStrategy.Lazy} or
+   * {@link HistoricalStartupCacheLoadStrategy.Eager} depending on {@link #lazyLoadOnStart}.
+   */
+  @JsonProperty("startupLoadStrategy")
+  @Nullable
+  private final HistoricalStartupCacheLoadStrategy startupLoadStrategy;
   @JsonProperty("deleteOnRemove")
   private final boolean deleteOnRemove;
   @JsonProperty("dropSegmentDelayMillis")
@@ -151,6 +167,7 @@ public class SegmentLoaderConfig
       @JacksonInject @Nullable RuntimeInfo runtimeInfo,
       @JsonProperty("locations") @Nullable List<StorageLocationConfig> locations,
       @JsonProperty("lazyLoadOnStart") @Nullable Boolean lazyLoadOnStart,
+      @JsonProperty("startupLoadStrategy") @Nullable HistoricalStartupCacheLoadStrategy startupLoadStrategy,
       @JsonProperty("deleteOnRemove") @Nullable Boolean deleteOnRemove,
       @JsonProperty("dropSegmentDelayMillis") @Nullable Integer dropSegmentDelayMillis,
       @JsonProperty("announceIntervalMillis") @Nullable Integer announceIntervalMillis,
@@ -175,7 +192,8 @@ public class SegmentLoaderConfig
     final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
     this.runtimeInfo = resolvedRuntimeInfo;
     this.locations = locations == null ? Collections.emptyList() : List.copyOf(locations);
-    this.lazyLoadOnStart = Configs.valueOrDefault(lazyLoadOnStart, DEFAULT_LAZY_LOAD_ON_START);
+    this.lazyLoadOnStart = lazyLoadOnStart;
+    this.startupLoadStrategy = startupLoadStrategy;
     this.deleteOnRemove = Configs.valueOrDefault(deleteOnRemove, DEFAULT_DELETE_ON_REMOVE);
     this.dropSegmentDelayMillis = Configs.valueOrDefault(dropSegmentDelayMillis, DEFAULT_DROP_SEGMENT_DELAY_MILLIS);
     this.announceIntervalMillis = Configs.valueOrDefault(announceIntervalMillis, DEFAULT_ANNOUNCE_INTERVAL_MILLIS);
@@ -227,9 +245,32 @@ public class SegmentLoaderConfig
     return locations;
   }
 
-  public boolean isLazyLoadOnStart()
+  /**
+   * Returns {@code lazyLoadOnStart} as configured, or null when it is not set.
+   * Removing this requires {@link #getStartupCacheLoadStrategy()} to default to
+   * {@link HistoricalStartupCacheLoadStrategy.Eager} when {@link #startupLoadStrategy} is null.
+   *
+   * @deprecated Use {@link #getStartupCacheLoadStrategy()} instead.
+   */
+  @Deprecated
+  @Nullable
+  public Boolean isLazyLoadOnStart()
   {
     return lazyLoadOnStart;
+  }
+
+  /**
+   * Returns the configured {@code startupLoadStrategy}, or the strategy implied by the deprecated
+   * {@code lazyLoadOnStart} when none is configured.
+   */
+  public HistoricalStartupCacheLoadStrategy getStartupCacheLoadStrategy()
+  {
+    if (startupLoadStrategy != null) {
+      return startupLoadStrategy;
+    }
+    return Boolean.TRUE.equals(lazyLoadOnStart)
+           ? HistoricalStartupCacheLoadStrategy.Lazy.INSTANCE
+           : HistoricalStartupCacheLoadStrategy.Eager.INSTANCE;
   }
 
   public boolean isDeleteOnRemove()
@@ -273,6 +314,22 @@ public class SegmentLoaderConfig
   public File getInfoDir()
   {
     return infoDir;
+  }
+
+  /**
+   * Returns the info directory determined by this config alone: {@link #getInfoDir()} if set, otherwise
+   * {@code info_dir} under the first entry of {@link #getLocations()}. Returns null if neither is set.
+   */
+  @Nullable
+  public File getEffectiveInfoDir()
+  {
+    if (infoDir != null) {
+      return infoDir;
+    } else if (!locations.isEmpty()) {
+      return new File(locations.getFirst().getPath(), INFO_DIR_NAME);
+    } else {
+      return null;
+    }
   }
 
   public int getStatusQueueMaxSize()
@@ -338,7 +395,8 @@ public class SegmentLoaderConfig
     return toBuilder()
         .virtualStorage(true)
         .virtualStorageIsEphemeral(true)
-        .lazyLoadOnStart(false)
+        .lazyLoadOnStart(null)
+        .startupLoadStrategy(null)
         .infoDir(null)
         .numThreadsToLoadSegmentsIntoPageCacheOnDownload(0)
         .numThreadsToLoadSegmentsIntoPageCacheOnBootstrap(null)
@@ -375,6 +433,7 @@ public class SegmentLoaderConfig
         .runtimeInfo(runtimeInfo)
         .locations(locations)
         .lazyLoadOnStart(lazyLoadOnStart)
+        .startupLoadStrategy(startupLoadStrategy)
         .deleteOnRemove(deleteOnRemove)
         .dropSegmentDelayMillis(dropSegmentDelayMillis)
         .announceIntervalMillis(announceIntervalMillis)
@@ -400,6 +459,7 @@ public class SegmentLoaderConfig
     return "SegmentLoaderConfig{" +
            "locations=" + locations +
            ", lazyLoadOnStart=" + lazyLoadOnStart +
+           ", startupLoadStrategy=" + startupLoadStrategy +
            ", deleteOnRemove=" + deleteOnRemove +
            ", dropSegmentDelayMillis=" + dropSegmentDelayMillis +
            ", announceIntervalMillis=" + announceIntervalMillis +
@@ -438,6 +498,8 @@ public class SegmentLoaderConfig
     private List<StorageLocationConfig> locations;
     @Nullable
     private Boolean lazyLoadOnStart;
+    @Nullable
+    private HistoricalStartupCacheLoadStrategy startupLoadStrategy;
     @Nullable
     private Boolean deleteOnRemove;
     @Nullable
@@ -491,9 +553,19 @@ public class SegmentLoaderConfig
       return this;
     }
 
-    public Builder lazyLoadOnStart(boolean lazyLoadOnStart)
+    /**
+     * @deprecated Use {@link #startupLoadStrategy(HistoricalStartupCacheLoadStrategy)} instead.
+     */
+    @Deprecated
+    public Builder lazyLoadOnStart(@Nullable Boolean lazyLoadOnStart)
     {
       this.lazyLoadOnStart = lazyLoadOnStart;
+      return this;
+    }
+
+    public Builder startupLoadStrategy(@Nullable HistoricalStartupCacheLoadStrategy startupLoadStrategy)
+    {
+      this.startupLoadStrategy = startupLoadStrategy;
       return this;
     }
 
@@ -605,6 +677,7 @@ public class SegmentLoaderConfig
           runtimeInfo,
           locations,
           lazyLoadOnStart,
+          startupLoadStrategy,
           deleteOnRemove,
           dropSegmentDelayMillis,
           announceIntervalMillis,

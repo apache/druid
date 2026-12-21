@@ -123,16 +123,14 @@ public class CalciteRulesManager
    * and {@link CoreRules#FILTER_INTO_JOIN}, which are part of {@link #FANCY_JOIN_RULES}.
    * 4) {@link CoreRules#PROJECT_FILTER_TRANSPOSE} because PartialDruidQuery would like to have the Project on top of the Filter -
    * this rule could create a lot of non-useful plans.
-   * 5) {@link CoreRules#PROJECT_MERGE} added later with bloat parameter configured from query context as a workaround for Calcite exception
-   * (there are not enough rules to produce a node with desired properties) thrown while running complex sql-queries with
-   * big amount of subqueries.
+   * 5) {@link CoreRules#PROJECT_MERGE} and {@link CoreRules#FILTER_PROJECT_TRANSPOSE} added later with bloat parameter
+   * configured from query context.
    */
   private static final List<RelOptRule> BASE_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_STAR_TABLE,
           CoreRules.AGGREGATE_PROJECT_STAR_TABLE,
           CoreRules.FILTER_SCAN,
-          CoreRules.FILTER_PROJECT_TRANSPOSE,
           CoreRules.JOIN_PUSH_EXPRESSIONS,
           CoreRules.AGGREGATE_EXPAND_WITHIN_DISTINCT,
           CoreRules.FILTER_AGGREGATE_TRANSPOSE,
@@ -180,11 +178,13 @@ public class CalciteRulesManager
    * 1) {@link CoreRules#UNION_MERGE} since it isn't very effective given how Druid unions currently operate, and is
    * potentially expensive in terms of planning time.
    * 2) {@link DateRangeRules#FILTER_INSTANCE} due to https://issues.apache.org/jira/browse/CALCITE-1601.
+   * 3) {@link CoreRules#UNION_PULL_UP_CONSTANTS} because it rewrites a Union into a Project over a Union and prunes
+   * the original Union (CALCITE-6586), which leaves plans that {@link org.apache.druid.sql.calcite.rel.DruidUnionRel}
+   * cannot plan and prevents {@link CoreRules#UNION_MERGE} from flattening unions in the decoupled planner.
    */
   private static final List<RelOptRule> ABSTRACT_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_ANY_PULL_UP_CONSTANTS,
-          CoreRules.UNION_PULL_UP_CONSTANTS,
           PruneEmptyRules.UNION_INSTANCE,
           PruneEmptyRules.INTERSECT_INSTANCE,
           PruneEmptyRules.MINUS_INSTANCE,
@@ -298,18 +298,18 @@ public class CalciteRulesManager
     builder.addRuleCollection(baseRuleSet(plannerContext, false));
     builder.addRuleInstance(CoreRules.UNION_MERGE);
     builder.addRuleInstance(FilterCorrelateRule.Config.DEFAULT.toRule());
-    builder.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(filterProjectTransposeRule(plannerContext));
     builder.addRuleInstance(JoinExtractFilterRule.Config.DEFAULT.toRule());
     builder.addRuleInstance(FilterIntoJoinRuleConfig.DEFAULT.withPredicate(DruidJoinRule::isSupportedPredicate).toRule());
-    builder.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(filterProjectTransposeRule(plannerContext));
     builder.addRuleInstance(new LogicalUnnestRule());
     builder.addRuleInstance(new UnnestInputCleanupRule());
-    builder.addRuleInstance(ProjectMergeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(projectMergeRule(plannerContext));
     builder.addRuleInstance(ProjectRemoveRule.Config.DEFAULT.toRule());
 
     final HepProgramBuilder cleanupRules = HepProgram.builder();
-    cleanupRules.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
-    cleanupRules.addRuleInstance(CoreRules.PROJECT_MERGE);
+    cleanupRules.addRuleInstance(filterProjectTransposeRule(plannerContext));
+    cleanupRules.addRuleInstance(projectMergeRule(plannerContext));
     cleanupRules.addRuleInstance(AggregateProjectMergeRule.Config.DEFAULT.toRule());
     return Programs.sequence(
         Programs.of(builder.build(), true, DefaultRelMetadataProvider.INSTANCE),
@@ -500,9 +500,14 @@ public class CalciteRulesManager
                         .build();
   }
 
-  public List<RelOptRule> configurableRuleSet(PlannerContext plannerContext)
+  private ProjectMergeRule projectMergeRule(PlannerContext plannerContext)
   {
-    return ImmutableList.of(ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule());
+    return ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
+  }
+
+  private FilterProjectTransposeRule filterProjectTransposeRule(PlannerContext plannerContext)
+  {
+    return FilterProjectTransposeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
   }
 
   private int getBloatProperty(PlannerContext plannerContext)
@@ -520,7 +525,8 @@ public class CalciteRulesManager
     rules.addAll(ABSTRACT_RULES);
     rules.addAll(ABSTRACT_RELATIONAL_RULES);
     rules.add(new DruidAggregateCaseToFilterRule(plannerContext.queryContext().isExtendedFilteredSumRewrite()));
-    rules.addAll(configurableRuleSet(plannerContext));
+    rules.add(projectMergeRule(plannerContext));
+    rules.add(filterProjectTransposeRule(plannerContext));
 
     if (withJoinRules) {
       rules.addAll(FANCY_JOIN_RULES);

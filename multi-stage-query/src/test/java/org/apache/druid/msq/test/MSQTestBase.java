@@ -642,6 +642,7 @@ public class MSQTestBase extends BaseCalciteQueryTest
                 .defaultPolicyOnReadTable(CalciteTests.POLICY_RESTRICTION)
                 .allowIfSuperuser(CalciteTests.TEST_SUPERUSER_NAME)
                 .denyIfResourceNameHasKeyword("forbidden")
+                .denyWriteIfResourceNameHasKeyword("readOnly")
                 .allowIfResourceTypeIs(Set.of(
                     ResourceType.DATASOURCE,
                     ResourceType.VIEW,
@@ -886,7 +887,7 @@ public class MSQTestBase extends BaseCalciteQueryTest
     final DirectStatement stmt = sqlStatementFactory.directStatement(
         SqlQueryPlus.builder()
                     .sql(query)
-                    .queryContext(QueryContextTestUtils.asJsonContext(objectMapper, context))
+                    .queryContext(QueryContext.of(QueryContextTestUtils.asJsonContext(objectMapper, context)))
                     .auth(authenticationResult)
                     .build()
                     .withParameters(parameters)

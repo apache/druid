@@ -29,7 +29,7 @@
   ],
   "jetty/numOpenConnections": [],
   "jetty/threadPool/total": [],
-  "jetty/threadPool/ready": [],
+  "jetty/threadPool/reserved": [],
   "jetty/threadPool/utilized": [],
   "jetty/threadPool/utilizationRate": [],
   "jetty/threadPool/idle": [],
@@ -88,6 +88,12 @@
     "dataSource"
   ],
   "ingest/persists/failed": [
+    "dataSource"
+  ],
+  "ingest/persists/releaseBackPressure": [
+    "dataSource"
+  ],
+  "ingest/persists/unreleasedBytes": [
     "dataSource"
   ],
   "ingest/handoff/failed": [
@@ -163,6 +169,10 @@
   ],
   "task/run/time": [
     "dataSource"
+  ],
+  "task/status/persistFailed/count": [
+    "dataSource",
+    "taskType"
   ],
   "segment/added/bytes": [
     "dataSource"

@@ -60,7 +60,10 @@ import java.util.Map;
 public abstract class StreamIndexTestBase extends EmbeddedClusterTestBase
 {
   protected final EmbeddedOverlord overlord = new EmbeddedOverlord();
-  protected final EmbeddedIndexer indexer = new EmbeddedIndexer();
+  // Allow two concurrent ingestion tasks.
+  protected final EmbeddedIndexer indexer = new EmbeddedIndexer()
+      .setServerMemory(200_000_000L) // 100 MB of configured heap per task slot
+      .addProperty("druid.worker.capacity", "2");
   protected final EmbeddedBroker broker = new EmbeddedBroker();
   protected final EmbeddedHistorical historical = new EmbeddedHistorical();
   protected final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
@@ -209,10 +212,13 @@ public abstract class StreamIndexTestBase extends EmbeddedClusterTestBase
 
   /**
    * Verifies that the row count in {@link #dataSource} matches the {@code expectedRowCount}.
+   * <p>
+   * Waits for handoff first, so that every published row is served by a Historical. A published segment whose task
+   * has already stopped, for example after a completion timeout, is not queryable until a Historical loads it.
    */
   protected void verifyRowCount(int expectedRowCount)
   {
-    cluster.callApi().waitForAllSegmentsToBeAvailable(dataSource, coordinator, broker);
+    cluster.callApi().waitForAllSegmentsToBeHandedOff(dataSource, coordinator, 60_000L);
     cluster.callApi().verifySqlQuery(
         "SELECT COUNT(*) FROM %s",
         dataSource,

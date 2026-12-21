@@ -24,6 +24,7 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.StatusResponseHandler;
@@ -32,7 +33,6 @@ import org.apache.druid.segment.TestHelper;
 
 import javax.annotation.Nullable;
 import javax.ws.rs.core.MediaType;
-import java.net.URL;
 
 public class HttpUtil
 {
@@ -59,7 +59,7 @@ public class HttpUtil
   )
   {
     try {
-      Request request = new Request(method, new URL(url));
+      final Request request = new Request(method, URIs.toURL(url));
       if (content != null) {
         request.setContent(MediaType.APPLICATION_JSON, MAPPER.writeValueAsBytes(content));
       }

@@ -42,6 +42,7 @@ import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
@@ -59,7 +60,6 @@ import org.apache.druid.sql.calcite.schema.NamedDruidSchema;
 import org.apache.druid.sql.calcite.schema.NamedViewSchema;
 import org.apache.druid.sql.calcite.schema.ViewSchema;
 import org.apache.druid.sql.calcite.table.RowSignatures;
-import org.apache.druid.sql.calcite.util.CalciteTestBase;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.apache.druid.testing.InitializedNullHandlingTest;
@@ -126,7 +126,7 @@ public class DruidRexExecutorTest extends InitializedNullHandlingTest
       null, /* Don't need an engine */
       null, /* Don't need an authentication result */
       Collections.emptySet(),
-      Collections.emptyMap(),
+      QueryContext.empty(),
       null
   );
 
@@ -235,7 +235,7 @@ public class DruidRexExecutorTest extends InitializedNullHandlingTest
     Assertions.assertEquals(1, reduced.size());
     Assertions.assertEquals(SqlKind.OTHER_FUNCTION, reduced.get(0).getKind());
     Assertions.assertEquals(
-        CalciteTestBase.makeExpression(ColumnType.ofComplex("hyperUnique"), "hyper_unique()"),
+        DruidExpression.ofFunctionCall(ColumnType.ofComplex("hyperUnique"), "hyper_unique", ImmutableList.of()),
         Expressions.toDruidExpression(
             PLANNER_CONTEXT,
             RowSignature.builder().build(),

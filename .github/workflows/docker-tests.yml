@@ -17,9 +17,12 @@ name: "Docker Tests using Distribution Image"
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   run-docker-tests:
-    name: Run Docker tests
+    name: docker-tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -31,6 +34,7 @@ jobs:
           distribution: 'zulu'
           java-version: 25
           cache: 'maven'
+          cache-read-only: true
       - name: Build the Druid distribution for the Docker image
         # Build only what the Docker image needs: the binary distribution tarball.
         # Release-only work and static checks are skipped. Same flags as the builder stage in
@@ -86,14 +90,9 @@ jobs:
           name: failure-docker-logs
           path: docker-logs.tgz
 
-      - name: Collect failsafe reports on failure
-        if: ${{ failure() && steps.run-it.conclusion == 'failure' }}
-        run: |
-          tar cvzf ./failsafe-logs.tgz ./embedded-tests/target/failsafe-reports
-
       - name: Upload failsafe reports to GitHub
         if: ${{ failure() && steps.run-it.conclusion == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: failure-failsafe-logs
-          path: failsafe-logs.tgz
+          name: docker-test-reports
+          path: embedded-tests/target/failsafe-reports

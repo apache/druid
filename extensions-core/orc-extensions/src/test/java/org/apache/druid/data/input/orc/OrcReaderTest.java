@@ -32,6 +32,7 @@ import org.apache.druid.data.input.impl.FileEntity;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldType;
@@ -44,12 +45,20 @@ import org.apache.druid.segment.transform.TransformingInputEntityReader;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.hive.ql.exec.vector.BytesColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.LongColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch;
+import org.apache.orc.OrcFile;
+import org.apache.orc.TypeDescription;
+import org.apache.orc.Writer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -150,7 +159,7 @@ public class OrcReaderTest extends InitializedNullHandlingTest
       Assertions.assertEquals("9223372036854775807", Iterables.getOnlyElement(row.getDimension("long1")));
       Assertions.assertEquals("1.0", Iterables.getOnlyElement(row.getDimension("float1")));
       Assertions.assertEquals("-15.0", Iterables.getOnlyElement(row.getDimension("double1")));
-      Assertions.assertEquals("AAECAwQAAA==", Iterables.getOnlyElement(row.getDimension("bytes1")));
+      Assertions.assertEquals("AAECAwQ=", Iterables.getOnlyElement(row.getDimension("bytes1")));
       Assertions.assertEquals("hi", Iterables.getOnlyElement(row.getDimension("string1")));
       Assertions.assertEquals("1.23456786547456E7", Iterables.getOnlyElement(row.getDimension("decimal1")));
       Assertions.assertEquals("2", Iterables.getOnlyElement(row.getDimension("struct_list_struct_int")));
@@ -700,6 +709,60 @@ public class OrcReaderTest extends InitializedNullHandlingTest
       Assertions.assertEquals(ImmutableList.of(), row.getDimension("c2"));
       Assertions.assertFalse(iterator.hasNext());
     }
+  }
+
+  /**
+   * The buffer of a {@link org.apache.hadoop.io.BytesWritable} can be larger than its value, and the additional bytes
+   * must not become part of the value.
+   */
+  @Test
+  public void testReadBinaryColumn() throws IOException
+  {
+    final List<String> values = List.of("hello", "a longer value", "x", "");
+    final File file = new File(temporaryFolder.newFolder(), "binary.orc");
+    writeBinaryColumn(file, values);
+
+    Assertions.assertEquals(values, readBinaryColumn(file, true));
+
+    final List<Object> actual = readBinaryColumn(file, false);
+    Assertions.assertEquals(values.size(), actual.size());
+    for (int i = 0; i < values.size(); i++) {
+      Assertions.assertArrayEquals(StringUtils.toUtf8(values.get(i)), (byte[]) actual.get(i), values.get(i));
+    }
+  }
+
+  private static void writeBinaryColumn(File file, List<String> values) throws IOException
+  {
+    final Configuration conf = new Configuration();
+    final TypeDescription schema = TypeDescription.fromString("struct<ts:bigint,data:binary>");
+    try (Writer writer = OrcFile.createWriter(new Path(file.toURI()), OrcFile.writerOptions(conf).setSchema(schema))) {
+      final VectorizedRowBatch batch = schema.createRowBatch();
+      for (String value : values) {
+        final int row = batch.size++;
+        ((LongColumnVector) batch.cols[0]).vector[row] = row;
+        ((BytesColumnVector) batch.cols[1]).setVal(row, StringUtils.toUtf8(value));
+      }
+
+      writer.addRowBatch(batch);
+    }
+  }
+
+  private List<Object> readBinaryColumn(File file, boolean binaryAsString) throws IOException
+  {
+    final InputEntityReader reader = createReader(
+        new TimestampSpec("ts", "millis", null),
+        new DimensionsSpec(ImmutableList.of(new StringDimensionSchema("data"))),
+        new OrcInputFormat(null, binaryAsString, new Configuration()),
+        file.getPath()
+    );
+    final List<Object> values = new ArrayList<>();
+    try (CloseableIterator<InputRow> iterator = reader.read()) {
+      while (iterator.hasNext()) {
+        values.add(iterator.next().getRaw("data"));
+      }
+    }
+
+    return values;
   }
 
   private InputEntityReader createReader(

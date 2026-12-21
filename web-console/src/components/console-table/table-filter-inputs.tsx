@@ -134,6 +134,8 @@ export function suggestibleFilterInput(suggestions: string[]) {
         placement="bottom-start"
         animation="minimal"
         arrow={false}
+        autoFocus={false}
+        enforceFocus={false}
         content={
           <Menu>
             {filterMap(suggestions, (suggestion, i) => {

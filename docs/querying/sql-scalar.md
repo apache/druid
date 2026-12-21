@@ -69,6 +69,7 @@ to FLOAT. At runtime, Druid will widen 32-bit floats to 64-bit for most expressi
 |`ACOS(expr)`|Arc cosine of `expr`.|
 |`ATAN(expr)`|Arc tangent of `expr`.|
 |`ATAN2(y, x)`|Angle theta from the conversion of rectangular coordinates (x, y) to polar * coordinates (r, theta).|
+|`HYPOT(x, y)`|Square root of the sum of squares (`sqrt(x*x + y*y)`), computed without intermediate overflow or underflow.|
 |`SINH(expr)`|Hyperbolic sine of `expr`.|
 |`COSH(expr)`|Hyperbolic cosine of `expr`.|
 |`TANH(expr)`|Hyperbolic tangent of `expr`.|
@@ -270,6 +271,16 @@ The [DataSketches extension](../development/extensions-core/datasketches-extensi
 |`DS_TUPLE_DOUBLES_INTERSECT(expr, ...[, nominalEntries])`|Returns an intersection of tuple sketches, where each input expression must return a tuple sketch which contains an array of double values as its Summary Object. The values contained in the Summary Objects are summed when combined. If the last value of the array is a numeric literal, Druid assumes that the value is an override parameter for [nominal entries](../development/extensions-core/datasketches-tuple.md).|
 |`DS_TUPLE_DOUBLES_NOT(expr, ...[, nominalEntries])`|Returns a set difference of tuple sketches, where each input expression must return a tuple sketch which contains an array of double values as its Summary Object. The values contained in the Summary Object are preserved as is. If the last value of the array is a numeric literal, Druid assumes that the value is an override parameter for [nominal entries](../development/extensions-core/datasketches-tuple.md).|
 |`DS_TUPLE_DOUBLES_UNION(expr, ...[, nominalEntries])`|Returns a union of tuple sketches, where each input expression must return a tuple sketch which contains an array of double values as its Summary Object. The values contained in the Summary Objects are summed when combined. If the last value of the array is a numeric literal, Druid assumes that the value is an override parameter for [nominal entries](../development/extensions-core/datasketches-tuple.md).|
+
+
+### Fixed buckets histogram functions
+
+The following functions operate on [fixed buckets histograms](../development/extensions-core/approximate-histograms.md#fixed-buckets-histogram).
+The [approximate histogram extension](../development/extensions-core/approximate-histograms.md) must be loaded to use the following functions.
+
+|Function|Notes|
+|--------|-----|
+|`FIXED_BUCKETS_HISTOGRAM_COUNTS(expr)`|Returns the bucket counts of a fixed buckets histogram as an `ARRAY<BIGINT>`, ordered from the lowest bucket to the highest. `expr` must be a [`FIXED_BUCKETS_HISTOGRAM`](sql-aggregations.md) aggregation.|
 
 
 ## Other scalar functions

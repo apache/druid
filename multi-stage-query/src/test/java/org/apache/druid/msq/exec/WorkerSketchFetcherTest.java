@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedMap;
 import com.google.common.util.concurrent.Futures;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.msq.kernel.StageDefinition;
 import org.apache.druid.msq.kernel.StageId;
@@ -342,6 +343,36 @@ public class WorkerSketchFetcherTest
 
   }
 
+
+  @Test
+  public void test_SequentialRetryDisabled_failureBeforeAllFetchesSubmitted()
+  {
+    doReturn(true).when(completeKeyStatisticsInformation).isComplete();
+    target = spy(new WorkerSketchFetcher(workerClient, workerManager, false, SketchEncoding.OCTET_STREAM));
+
+    workersWithFailedFetchSequential(ImmutableSet.of(TASK_1));
+
+    // Hold back the submission of TASK_2's fetch until TASK_1's failure has shut down the executor.
+    doAnswer(invocation -> {
+      Assertions.assertTrue(target.executorService.awaitTermination(1, TimeUnit.MINUTES));
+      return 2;
+    }).when(workerManager).getWorkerNumber(TASK_2);
+
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> target.sequentialTimeChunkMerging(
+            kernelConsumer -> kernelConsumer.accept(kernel),
+            completeKeyStatisticsInformation,
+            stageDefinition.getId(),
+            ImmutableSet.copyOf(TASK_IDS),
+            (queryKernel, integer, msqFault) -> {
+              throw new ISE("Should not be here");
+            }
+        )
+    );
+    Assertions.assertTrue(e.getMessage().contains("Task fetch failed"));
+    Assertions.assertTrue(target.getError().getMessage().contains(TASK_1));
+  }
 
   private void workersWithFailedFetchSequential(Set<String> failedTasks)
   {

@@ -334,10 +334,6 @@ const Redirects=[
     "to": "/docs/latest/querying/sql-jdbc-avatica"
   },
   {
-    "from":  "/docs/latest/querying/sql-jdbc.html",
-    "to": "/docs/latest/querying/sql-jdbc"
-  },
-  {
     "from":  "/docs/latest/multi-stage-query/api.html",
     "to": "/docs/latest/api-reference/sql-ingestion-api"
   },

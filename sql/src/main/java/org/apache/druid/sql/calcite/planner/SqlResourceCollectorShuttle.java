@@ -35,7 +35,7 @@ import org.apache.druid.sql.calcite.expression.AuthorizableOperator;
 import org.apache.druid.sql.calcite.schema.NamedLookupSchema;
 import org.apache.druid.sql.calcite.view.ViewManager;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -62,7 +62,8 @@ public class SqlResourceCollectorShuttle extends SqlShuttle
   public SqlResourceCollectorShuttle(SqlValidator validator, PlannerContext plannerContext)
   {
     this.validator = validator;
-    this.resourceActions = new HashSet<>();
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
+    this.resourceActions = new LinkedHashSet<>();
     this.plannerContext = plannerContext;
   }
 

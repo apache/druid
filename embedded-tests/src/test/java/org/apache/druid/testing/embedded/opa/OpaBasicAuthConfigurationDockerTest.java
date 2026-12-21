@@ -40,7 +40,9 @@ public class OpaBasicAuthConfigurationDockerTest extends AbstractAuthConfigurati
   private static final String AUTHORIZER_NAME = "opaauth";
 
   private static final String EXPECTED_AVATICA_AUTH_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
-  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE;
+  private static final String EXPECTED_AVATICA_AUTHZ_ERROR = "Error while executing SQL \"SELECT * FROM INFORMATION_SCHEMA.COLUMNS\": Remote driver error: " + Access.DEFAULT_ERROR_MESSAGE
+      + ": user[datasourceOnlyUser] has no WRITE permission on resource type[QUERY_CONTEXT] name[auth_test_ctx]"
+      + " in authorizer[" + AUTHORIZER_NAME + "]. Ask your administrator to grant this permission to you or your roles.";
 
   @Override
   protected void setupDatasourceOnlyUser()

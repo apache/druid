@@ -47,6 +47,14 @@ A segment is considered fully loaded when:
 - Druid has replicated it the number of times configured in the corresponding load rule.
 - Or the number of replicas for the segment in each tier where it is configured to be replicated equals the available nodes of a service type that are currently allowed to load the segment in the tier.
 
+`GET /druid/coordinator/v1/loadstatus?full&queryableSegmentsOnly`
+
+Returns the same result as `loadstatus?full`, but skips these segments:
+- Segments that are currently being served by a realtime task and are waiting for handoff.
+- Segments that overwrite other used segments but are not available to queries yet. For example, immediately after compaction of an interval, queries use the original segments in that interval until all the compacted segments have been loaded.
+
+All other segments count as usual, including new segments from batch ingestion and segments that lost their replicas.
+
 `GET /druid/coordinator/v1/loadqueue`
 
 Returns the ids of segments to load and drop for each Historical process.
@@ -118,7 +126,7 @@ Returns a list of all segments for each datasource with the full segment metadat
 
 `GET /druid/coordinator/v1/metadata/segments?includeOvershadowedStatus&includeRealtimeSegments`
 
-Returns a list of all published and realtime segments for each datasource with the full segment metadata and extra fields `overshadowed`,`realtime` & `numRows`. Realtime segments are returned only when `druid.centralizedDatasourceSchema.enabled` is set on the Coordinator. 
+Returns a list of all published and realtime segments for each datasource with the full segment metadata and extra fields `overshadowed`, `realtime`, `published` & `numRows`. Realtime segments are returned only when `druid.centralizedDatasourceSchema.enabled` is set on the Coordinator. In that case the list also includes segments that are no longer used but that a Historical still serves. `published` is false for these and for realtime segments.
 
 `GET /druid/coordinator/v1/metadata/segments?includeOvershadowedStatus&datasources={dataSourceName1}&datasources={dataSourceName2}`
 
@@ -126,7 +134,7 @@ Returns a list of all segments for one or more specific datasources with the ful
 
 `GET /druid/coordinator/v1/metadata/segments?includeOvershadowedStatus&includeRealtimeSegments&datasources={dataSourceName1}&datasources={dataSourceName2}`
 
-Returns a list of all published and realtime segments for the specified datasources with the full segment metadata and extra fields `overshadwed`,`realtime` & `numRows`. Realtime segments are returned only when `druid.centralizedDatasourceSchema.enabled` is set on the Coordinator.
+Returns a list of all published and realtime segments for the specified datasources with the full segment metadata and extra fields `overshadowed`, `realtime`, `published` & `numRows`. Realtime segments are returned only when `druid.centralizedDatasourceSchema.enabled` is set on the Coordinator. In that case the list also includes segments that are no longer used but that a Historical still serves. `published` is false for these and for realtime segments.
 
 `GET /druid/coordinator/v1/metadata/datasources`
 

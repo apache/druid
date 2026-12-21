@@ -22,9 +22,12 @@ package org.apache.druid.segment.loading;
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.io.File;
 
 class SegmentLoaderConfigTest
 {
@@ -117,7 +120,8 @@ class SegmentLoaderConfigTest
     final SegmentLoaderConfig virtual = node.toEphemeralVirtualStorage();
 
     // Classic on-disk-cache settings are reset to virtual-storage-safe values...
-    Assertions.assertFalse(virtual.isLazyLoadOnStart());
+    Assertions.assertNull(virtual.isLazyLoadOnStart());
+    Assertions.assertSame(HistoricalStartupCacheLoadStrategy.Eager.INSTANCE, virtual.getStartupCacheLoadStrategy());
     Assertions.assertTrue(virtual.isDeleteOnRemove());
     Assertions.assertNull(virtual.getInfoDir());
     Assertions.assertEquals(0, virtual.getNumThreadsToLoadSegmentsIntoPageCacheOnDownload());
@@ -135,5 +139,36 @@ class SegmentLoaderConfigTest
     Assertions.assertTrue(plainCopy.isLazyLoadOnStart());
     Assertions.assertFalse(plainCopy.isDeleteOnRemove());
     Assertions.assertEquals(4, plainCopy.getNumThreadsToLoadSegmentsIntoPageCacheOnDownload());
+  }
+
+  @Test
+  void testEffectiveInfoDirUsesConfiguredInfoDir()
+  {
+    final File infoDir = new File("/configured/info");
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+                                                          .infoDir(infoDir)
+                                                          .locations(new StorageLocationConfig(new File("/loc"), 1L, null))
+                                                          .build();
+
+    Assertions.assertEquals(infoDir, config.getEffectiveInfoDir());
+  }
+
+  @Test
+  void testEffectiveInfoDirUsesFirstConfiguredLocation()
+  {
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+                                                          .locations(
+                                                              new StorageLocationConfig(new File("/loc1"), 1L, null),
+                                                              new StorageLocationConfig(new File("/loc2"), 1L, null)
+                                                          )
+                                                          .build();
+
+    Assertions.assertEquals(new File("/loc1", "info_dir"), config.getEffectiveInfoDir());
+  }
+
+  @Test
+  void testEffectiveInfoDirIsNullWithoutInfoDirOrLocations()
+  {
+    Assertions.assertNull(SegmentLoaderConfig.builder().build().getEffectiveInfoDir());
   }
 }

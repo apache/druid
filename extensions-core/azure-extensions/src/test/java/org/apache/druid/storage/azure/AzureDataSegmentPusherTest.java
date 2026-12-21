@@ -26,6 +26,7 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.io.Files;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.MapUtils;
 import org.apache.druid.java.util.common.StringUtils;
@@ -35,12 +36,15 @@ import org.apache.druid.segment.loading.DeepStorageSegmentConfig;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.LinearShardSpec;
+import org.apache.druid.utils.CompressionUtils;
 import org.easymock.Capture;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -68,8 +72,8 @@ public class AzureDataSegmentPusherTest extends EasyMockSupport
                                                              .binaryVersion(0)
                                                              .size(1)
                                                              .build();
-  private static final DeepStorageSegmentConfig ZIP_CONFIG = new DeepStorageSegmentConfig(true);
-  private static final DeepStorageSegmentConfig NO_ZIP_CONFIG = new DeepStorageSegmentConfig(false);
+  private static final DeepStorageSegmentConfig ZIP_CONFIG = new DeepStorageSegmentConfig(true, null);
+  private static final DeepStorageSegmentConfig NO_ZIP_CONFIG = new DeepStorageSegmentConfig(false, null);
   private static final byte[] DATA = new byte[]{0x0, 0x0, 0x0, 0x1};
   private static final String UNIQUE_MATCHER_NO_PREFIX = "foo/20150101T000000\\.000Z_20160101T000000\\.000Z/0/0/[A-Za-z0-9-]{36}/index\\.zip";
   private static final String UNIQUE_MATCHER_PREFIX = PREFIX + "/" + UNIQUE_MATCHER_NO_PREFIX;
@@ -284,11 +288,20 @@ public class AzureDataSegmentPusherTest extends EasyMockSupport
     verifyAll();
   }
 
-  @Test
-  public void test_pushNoZip_v10_stampsRangeableTrue(@TempDir Path tempPath) throws Exception
+  /**
+   * V10 segments do not accept external compression, so with zip on they are pushed exactly as with zip off, keeping
+   * them range-readable for partial loads.
+   */
+  @ParameterizedTest(name = "zip={0}")
+  @ValueSource(booleans = {false, true})
+  public void test_push_v10_isUncompressedAndStampsRangeableTrue(boolean zip, @TempDir Path tempPath) throws Exception
   {
-    AzureDataSegmentPusher pusher =
-        new AzureDataSegmentPusher(azureStorage, azureAccountConfig, segmentConfigWithPrefix, NO_ZIP_CONFIG);
+    AzureDataSegmentPusher pusher = new AzureDataSegmentPusher(
+        azureStorage,
+        azureAccountConfig,
+        segmentConfigWithPrefix,
+        zip ? ZIP_CONFIG : NO_ZIP_CONFIG
+    );
 
     // A real V10 segment rather than a hand-made file, so the layout under test is whatever IndexMergerV10 actually
     // writes: one druid.segment whose leading byte is the version getVersionFromDir reads.
@@ -573,5 +586,55 @@ public class AzureDataSegmentPusherTest extends EasyMockSupport
     DataSegment withColons = DATA_SEGMENT.withVersion("2018-01-05T14:54:09.295Z");
     String segmentPath = pusher.getStorageDir(withColons, false);
     assertFalse(segmentPath.contains(":"), "Path should not contain any columns");
+  }
+
+  @Test
+  public void testUnsupportedCompressionFormatThrows()
+  {
+    assertThrows(
+        IAE.class,
+        () -> new AzureDataSegmentPusher(
+            azureStorage,
+            azureAccountConfig,
+            segmentConfigWithPrefix,
+            new DeepStorageSegmentConfig(null, CompressionUtils.Format.LZ4)
+        )
+    );
+  }
+
+  @Test
+  public void testExplicitCompressionFormatZip()
+  {
+    final AzureDataSegmentPusher pusher = new AzureDataSegmentPusher(
+        azureStorage,
+        azureAccountConfig,
+        segmentConfigWithPrefix,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.ZIP)
+    );
+    assertNotNull(pusher);
+  }
+
+  @Test
+  public void testExplicitCompressionFormatNone()
+  {
+    final AzureDataSegmentPusher pusher = new AzureDataSegmentPusher(
+        azureStorage,
+        azureAccountConfig,
+        segmentConfigWithPrefix,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.NONE)
+    );
+    assertNotNull(pusher);
+  }
+
+  @Test
+  public void testDefaultCompressionFormatIsZip()
+  {
+    final AzureDataSegmentPusher pusher = new AzureDataSegmentPusher(
+        azureStorage,
+        azureAccountConfig,
+        segmentConfigWithPrefix,
+        new DeepStorageSegmentConfig()
+    );
+    assertNotNull(pusher);
   }
 }
