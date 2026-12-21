@@ -258,6 +258,7 @@
           "api-reference/sql-api",
           "api-reference/sql-ingestion-api",
           "api-reference/json-querying-api",
+          "api-reference/sampler-api",
           "api-reference/tasks-api",
           "api-reference/supervisor-api",
           "api-reference/retention-rules-api",
