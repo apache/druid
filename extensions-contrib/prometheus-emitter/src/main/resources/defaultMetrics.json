@@ -38,7 +38,7 @@
 
   "jetty/numOpenConnections" : { "dimensions" : [], "type" : "gauge", "help": "Number of open jetty connections."},
   "jetty/threadPool/total" : { "dimensions" : [], "type" : "gauge", "help": "Number of total workable threads allocated."},
-  "jetty/threadPool/ready" : { "dimensions" : [], "type" : "gauge", "help": "Number of threads that are ready to serve requests."},
+  "jetty/threadPool/reserved" : { "dimensions" : [], "type" : "gauge", "help": "Number of available reserved threads for Jetty's internal execution strategy."},
   "jetty/threadPool/utilized" : { "dimensions" : [], "type" : "gauge", "help": "Number of threads currently in use to serve requests."},
   "jetty/threadPool/utilizationRate" : { "dimensions" : [], "type" : "gauge", "help": "Fraction of thread pool capacity currently in use to serve requests."},
   "jetty/threadPool/idle" : { "dimensions" : [], "type" : "gauge", "help": "Number of idle threads."},

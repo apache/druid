@@ -19,11 +19,12 @@
 
 package org.apache.druid.query.lookup;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 
 import java.util.Objects;
 
@@ -39,7 +40,7 @@ public class LookupConfig
 
   @Min(1)
   @JsonProperty("numLookupLoadingThreads")
-  private int numLookupLoadingThreads = Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() / 2);
+  private int numLookupLoadingThreads;
 
   @Min(1)
   @JsonProperty("coordinatorFetchRetries")
@@ -59,12 +60,15 @@ public class LookupConfig
   /**
    * @param snapshotWorkingDir working directory to store lookups snapshot file, passing null or empty string will
    *                           disable the snapshot utility
+   * @param runtimeInfo runtime information used to calculate the default lookup-loading thread count
    */
   @JsonCreator
   public LookupConfig(
-      @JsonProperty("snapshotWorkingDir") String snapshotWorkingDir
+      @JsonProperty("snapshotWorkingDir") final String snapshotWorkingDir,
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
+    this.numLookupLoadingThreads = Math.max(1, runtimeInfo.getAvailableProcessors() / 2);
     this.snapshotWorkingDir = StringUtils.nullToEmptyNonDruidDataString(snapshotWorkingDir);
   }
 

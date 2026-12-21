@@ -721,7 +721,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTable() throws Exception
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     final Set<SegmentStatusInCluster> publishedSegments = new HashSet<>(Arrays.asList(
         new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false, true),
         new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false, true),
@@ -844,7 +844,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableIsRealtimeForPublishedSegments()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     // The Coordinator reports every published segment as not realtime.
     final List<SegmentStatusInCluster> publishedSegments = List.of(
         // Served by a Historical only.
@@ -898,7 +898,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableWithUnpublishedSegmentsFromCoordinator()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     // With centralized datasource schema, the Coordinator also returns the segments that are served but not published.
     final List<SegmentStatusInCluster> segmentsFromCoordinator = List.of(
         // Published, served by a Historical.
@@ -941,7 +941,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableWithProjection() throws JsonProcessingException
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     final Set<SegmentStatusInCluster> publishedSegments = new HashSet<>(Arrays.asList(
         new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false, true),
         new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false, true),
@@ -1018,7 +1018,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableReleasesTheCoordinatorResponseWhenClosedEarly()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     final List<SegmentStatusInCluster> publishedSegments = List.of(
         new SegmentStatusInCluster(segment1, true, 2, null, false, true),
         new SegmentStatusInCluster(segment2, false, 0, null, false, true)
@@ -1042,7 +1042,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableDefersTheCoordinatorFetchUntilRowsAreRead()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
 
     EasyMock.replay(request, responseHolder, responseHandler, metadataView);
     segmentsTable.scan(createDataContext(), Collections.emptyList(), null).enumerator().close();
