@@ -332,7 +332,7 @@ class PartialSegmentRestoreFromDiskTest
 
     final StorageLocation location = Mockito.spy(new StorageLocation(cacheDir, ESTIMATE * 8, null));
     final PartialSegmentBundleCacheEntryIdentifier aggId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
     // Refuse only the aggregate bundle's reservation, so the restore fails with __base already mounted.
     Mockito.doReturn(null)
            .when(location)
@@ -343,7 +343,7 @@ class PartialSegmentRestoreFromDiskTest
     // Pins that __base really did mount and then got removed, rather than the rollback loop being empty because the
     // restore failed before mounting anything.
     Mockito.verify(location).removeUnheldWeakEntry(
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
     );
     Assertions.assertEquals(
         0,
@@ -542,6 +542,7 @@ class PartialSegmentRestoreFromDiskTest
   {
     final StorageLocation seedLocation = new StorageLocation(cacheDir, ESTIMATE * 8, null);
     final PartialSegmentMetadataCacheEntry seedMeta = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -602,6 +603,7 @@ class PartialSegmentRestoreFromDiskTest
   ) throws IOException
   {
     final PartialSegmentMetadataCacheEntry metadata = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -641,5 +643,10 @@ class PartialSegmentRestoreFromDiskTest
         PartialSegmentFileMapperV10.DEFAULT_COALESCE_GAP_BYTES,
         PartialSegmentFileMapperV10.DEFAULT_MAX_FETCH_RUN_BYTES
     );
+  }
+
+  private static PartialSegmentBundleCacheEntryIdentifier bundleId(SegmentId segmentId, String bundleName)
+  {
+    return new PartialSegmentBundleCacheEntryIdentifier(new SegmentCacheEntryIdentifier(segmentId), bundleName);
   }
 }

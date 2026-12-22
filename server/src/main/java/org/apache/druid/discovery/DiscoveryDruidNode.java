@@ -29,6 +29,7 @@ import org.apache.druid.client.DruidServer;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.server.DruidNode;
+import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.utils.JvmUtils;
 import org.joda.time.DateTime;
 
@@ -200,14 +201,17 @@ public class DiscoveryDruidNode
     }
 
     return new DruidServer(
-        druidNode.getHostAndPortToUse(),
-        druidNode.getHostAndPort(),
-        druidNode.getHostAndTlsPort(),
-        dataNodeService.getMaxSize(),
-        dataNodeService.getStorageSize(),
-        dataNodeService.getServerType(),
-        dataNodeService.getTier(),
-        dataNodeService.getPriority()
+        new DruidServerMetadata(
+            druidNode.getHostAndPortToUse(),
+            druidNode.getHostAndPort(),
+            druidNode.getHostAndTlsPort(),
+            dataNodeService.getMaxSize(),
+            dataNodeService.getStorageSize(),
+            dataNodeService.getServerType(),
+            dataNodeService.getTier(),
+            dataNodeService.getPriority(),
+            dataNodeService.isDeepStoragePathCacheEntries()
+        )
     );
   }
 
