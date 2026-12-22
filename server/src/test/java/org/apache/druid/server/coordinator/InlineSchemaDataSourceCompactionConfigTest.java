@@ -21,6 +21,7 @@ package org.apache.druid.server.coordinator;
 
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.data.input.SegmentsSplitHintSpec;
@@ -30,6 +31,8 @@ import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
+import org.apache.druid.indexer.partitions.HashedPartitionsSpec;
+import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.Intervals;
@@ -53,6 +56,9 @@ import org.joda.time.Duration;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.List;
@@ -66,6 +72,116 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     OBJECT_MAPPER.setInjectableValues(
         new InjectableValues.Std().addValue(ExprMacroTable.class, TestExprMacroTable.INSTANCE)
     );
+  }
+
+  private static InlineSchemaDataSourceCompactionConfig readLegacyConfig(
+      final Integer maxRowsPerSegment,
+      final UserCompactionTaskQueryTuningConfig tuningConfig
+  ) throws IOException
+  {
+    final ObjectNode json = OBJECT_MAPPER.createObjectNode()
+        .put("dataSource", "dataSource")
+        .put("maxRowsPerSegment", maxRowsPerSegment);
+    if (tuningConfig != null) {
+      json.set("tuningConfig", OBJECT_MAPPER.valueToTree(tuningConfig));
+    }
+    return OBJECT_MAPPER.treeToValue(json, InlineSchemaDataSourceCompactionConfig.class);
+  }
+
+  @ParameterizedTest
+  @CsvSource(value = {
+      "5000000, null, 5000000",
+      "5000000, 20000000, 5000000",
+      "null, 20000000, 5000000",
+      "-1, null, 5000000",
+      "5000000, -1, 5000000"
+  }, nullValues = "null")
+  public void testConvertLegacyPartitionsSpec(
+      final Integer maxRowsPerSegment,
+      final Long maxTotalRows,
+      final int expectedMaxRowsPerSegment
+  ) throws IOException
+  {
+    final UserCompactionTaskQueryTuningConfig tuningConfig = UserCompactionTaskQueryTuningConfig.builder()
+        .maxTotalRows(maxTotalRows)
+        .maxRowsInMemory(12345)
+        .maxNumConcurrentSubTasks(3)
+        .build();
+    final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(maxRowsPerSegment, tuningConfig);
+
+    Assertions.assertEquals(
+        tuningConfig.toBuilder()
+                    .partitionsSpec(new DynamicPartitionsSpec(expectedMaxRowsPerSegment, maxTotalRows))
+                    .build(),
+        config.getTuningConfig()
+    );
+    Assertions.assertNull(tuningConfig.getPartitionsSpec());
+    final InlineSchemaDataSourceCompactionConfig roundTrip = OBJECT_MAPPER.readValue(
+        OBJECT_MAPPER.writeValueAsBytes(config),
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(config, roundTrip);
+    Assertions.assertEquals(config.hashCode(), roundTrip.hashCode());
+    Assertions.assertEquals(config, config.toBuilder().build());
+  }
+
+  @Test
+  public void testConvertLegacyPartitionsSpecWithoutTuningConfig() throws IOException
+  {
+    final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(12345, null);
+    Assertions.assertEquals(new DynamicPartitionsSpec(12345, null), config.getTuningConfig().getPartitionsSpec());
+  }
+
+  @Test
+  public void testUnspecifiedPartitionsSpecRemainsUnspecified()
+  {
+    final InlineSchemaDataSourceCompactionConfig config = InlineSchemaDataSourceCompactionConfig.builder()
+        .forDataSource("dataSource")
+        .build();
+    Assertions.assertNull(config.getTuningConfig());
+
+    final UserCompactionTaskQueryTuningConfig tuningConfig = UserCompactionTaskQueryTuningConfig.builder()
+        .maxRowsInMemory(12345)
+        .build();
+    Assertions.assertSame(tuningConfig, config.toBuilder().withTuningConfig(tuningConfig).build().getTuningConfig());
+    Assertions.assertNull(tuningConfig.getPartitionsSpec());
+  }
+
+  @Test
+  public void testExplicitPartitionsSpecTakesPrecedenceOverLegacyLimits() throws IOException
+  {
+    for (final PartitionsSpec partitionsSpec : List.of(
+        new DynamicPartitionsSpec(100, null),
+        new HashedPartitionsSpec(null, 2, null)
+    )) {
+      final UserCompactionTaskQueryTuningConfig tuningConfig = UserCompactionTaskQueryTuningConfig.builder()
+          .partitionsSpec(partitionsSpec)
+          .maxTotalRows(20_000_000L)
+          .build();
+      final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(10, tuningConfig);
+      Assertions.assertEquals(tuningConfig, config.getTuningConfig());
+      Assertions.assertEquals(partitionsSpec, config.getTuningConfig().getPartitionsSpec());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testLegacyJsonRetainsOmittedTotalRowLimitForMsq(final boolean hasTuningConfig) throws IOException
+  {
+    final InlineSchemaDataSourceCompactionConfig config = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"dataSource\",\"engine\":\"msq\",\"maxRowsPerSegment\":12345"
+        + (hasTuningConfig ? ",\"tuningConfig\":{}" : "")
+        + "}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(new DynamicPartitionsSpec(12345, null), config.getTuningConfig().getPartitionsSpec());
+    Assertions.assertTrue(config.validate(ClusterCompactionConfig.builder().build()).isValid());
+    final InlineSchemaDataSourceCompactionConfig roundTrip = OBJECT_MAPPER.readValue(
+        OBJECT_MAPPER.writeValueAsBytes(config),
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(config, roundTrip);
+    Assertions.assertTrue(roundTrip.validate(ClusterCompactionConfig.builder().build()).isValid());
   }
 
 
@@ -85,7 +201,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(100_000_000_000_000L, fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getSkipIntervals(), fromJson.getSkipIntervals());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
@@ -97,11 +213,9 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
   @Test
   public void testSerdeWithMaxRowsPerSegment() throws IOException
   {
-    final InlineSchemaDataSourceCompactionConfig config = InlineSchemaDataSourceCompactionConfig
-        .builder()
-        .forDataSource("dataSource")
+    final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(30, null)
+        .toBuilder()
         .withInputSegmentSizeBytes(500L)
-        .withMaxRowsPerSegment(30)
         .withSkipOffsetFromLatest(new Period(3600))
         .withSkipIntervals(List.of(Intervals.of("2024-01-01/2024-01-02")))
         .withEngine(CompactionEngine.MSQ)
@@ -113,7 +227,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -138,7 +252,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -148,11 +262,9 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
   @Test
   public void testSerdeMaxTotalRowsWithMaxRowsPerSegment() throws IOException
   {
-    final InlineSchemaDataSourceCompactionConfig config = InlineSchemaDataSourceCompactionConfig
-        .builder()
-        .forDataSource("dataSource")
+    final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(10000, null)
+        .toBuilder()
         .withInputSegmentSizeBytes(500L)
-        .withMaxRowsPerSegment(10000)
         .withSkipOffsetFromLatest(new Period(3600))
         .withSkipIntervals(List.of(Intervals.of("2024-04-01/2024-04-02")))
         .withTaskContext(ImmutableMap.of("key", "val"))
@@ -163,7 +275,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -265,7 +377,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -290,7 +402,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -317,7 +429,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -342,7 +454,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -367,7 +479,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -396,7 +508,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -423,7 +535,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -453,7 +565,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -490,7 +602,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());
@@ -515,7 +627,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(config.getDataSource(), fromJson.getDataSource());
     Assertions.assertEquals(25, fromJson.getTaskPriority());
     Assertions.assertEquals(config.getInputSegmentSizeBytes(), fromJson.getInputSegmentSizeBytes());
-    Assertions.assertEquals(config.getMaxRowsPerSegment(), fromJson.getMaxRowsPerSegment());
+    Assertions.assertEquals(config, fromJson);
     Assertions.assertEquals(config.getSkipOffsetFromLatest(), fromJson.getSkipOffsetFromLatest());
     Assertions.assertEquals(config.getTuningConfig(), fromJson.getTuningConfig());
     Assertions.assertEquals(config.getTaskContext(), fromJson.getTaskContext());

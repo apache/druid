@@ -305,18 +305,15 @@ public class CompactionStatus
   @Nullable
   public static PartitionsSpec findPartitionsSpecFromConfig(ClientCompactionTaskQueryTuningConfig tuningConfig)
   {
-    final PartitionsSpec partitionsSpecFromTuningConfig = tuningConfig.getPartitionsSpec();
+    final PartitionsSpec partitionsSpecFromTuningConfig = ClientCompactionTaskQueryTuningConfig.resolvePartitionsSpec(
+        tuningConfig,
+        null
+    );
     if (partitionsSpecFromTuningConfig == null) {
-      final Long maxTotalRows = tuningConfig.getMaxTotalRows();
-      final Integer maxRowsPerSegment = tuningConfig.getMaxRowsPerSegment();
-
-      if (maxTotalRows == null && maxRowsPerSegment == null) {
-        // If not specified, return null so that partitionsSpec is not compared
-        return null;
-      } else {
-        return new DynamicPartitionsSpec(maxRowsPerSegment, maxTotalRows);
-      }
-    } else if (partitionsSpecFromTuningConfig instanceof DynamicPartitionsSpec) {
+      // If not specified, return null so that partitionsSpec is not compared
+      return null;
+    }
+    if (partitionsSpecFromTuningConfig instanceof DynamicPartitionsSpec) {
       return new DynamicPartitionsSpec(
           partitionsSpecFromTuningConfig.getMaxRowsPerSegment(),
           ((DynamicPartitionsSpec) partitionsSpecFromTuningConfig).getMaxTotalRowsOr(Long.MAX_VALUE)

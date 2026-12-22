@@ -23,11 +23,14 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.Preconditions;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.client.indexing.ClientCompactionRunnerInfo;
+import org.apache.druid.client.indexing.ClientCompactionTaskQueryTuningConfig;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.BaseTableProjectionSpec;
 import org.apache.druid.indexer.CompactionEngine;
+import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.segment.transform.CompactionTransformSpec;
@@ -110,7 +113,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
     this.maxRowsPerSegment = maxRowsPerSegment;
     this.skipOffsetFromLatest = skipOffsetFromLatest == null ? DEFAULT_SKIP_OFFSET_FROM_LATEST : skipOffsetFromLatest;
     this.skipIntervals = Configs.valueOrDefault(skipIntervals, List.of());
-    this.tuningConfig = tuningConfig;
+    this.tuningConfig = convertLegacyPartitionsSpec(maxRowsPerSegment, tuningConfig);
     this.ioConfig = ioConfig;
     this.granularitySpec = granularitySpec;
     this.metricsSpec = metricsSpec;
@@ -120,6 +123,28 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
     this.baseTable = baseTable;
     this.taskContext = taskContext;
     this.engine = engine;
+  }
+
+  @Nullable
+  private static UserCompactionTaskQueryTuningConfig convertLegacyPartitionsSpec(
+      @Nullable final Integer maxRowsPerSegment,
+      @Nullable final UserCompactionTaskQueryTuningConfig tuningConfig
+  )
+  {
+    final PartitionsSpec partitionsSpec = ClientCompactionTaskQueryTuningConfig.resolvePartitionsSpec(
+        tuningConfig,
+        maxRowsPerSegment
+    );
+    if (partitionsSpec == null || (tuningConfig != null && partitionsSpec == tuningConfig.getPartitionsSpec())) {
+      return tuningConfig;
+    }
+
+    final UserCompactionTaskQueryTuningConfig.Builder builder = tuningConfig == null
+                                                               ? UserCompactionTaskQueryTuningConfig.builder()
+                                                               : tuningConfig.toBuilder();
+    // Keep an omitted total-row limit unresolved: native compaction supplies its default during execution,
+    // while MSQ requires this setting to be absent.
+    return builder.partitionsSpec(partitionsSpec).build();
   }
 
   @JsonProperty
@@ -316,6 +341,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
    * Creates a builder initialized with all fields from this config.
    * Useful for creating modified copies of an existing config.
    */
+  @SuppressForbidden(reason = "InlineSchemaDataSourceCompactionConfig.Builder#withMaxRowsPerSegment")
   public Builder toBuilder()
   {
     return new Builder()
