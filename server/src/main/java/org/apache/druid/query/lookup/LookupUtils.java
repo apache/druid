@@ -87,22 +87,16 @@ public class LookupUtils
                          .without(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
                          .readValue(lookupConfigBytes);
     }
-    catch (InvalidTypeIdException e) {
-      // Log only getOriginalMessage() so the warning keeps missing-extension details without raw JSON source snippets.
-      LOG.warn(
-          "Lookup [%s] could not be deserialized due to error [%s]. Please check its configuration.",
-          lookupName,
-          e.getOriginalMessage()
-      );
-      LOG.debug(e, "Failed to deserialize lookup [%s].", lookupName);
-    }
     catch (IOException e) {
-      // Do not log the exception message at WARN level as it may contain sensitive configuration values.
+      // Only the unknown-type message is safe to log at WARN level, other messages may contain sensitive configuration values.
+      final String error = e instanceof InvalidTypeIdException
+                           ? ((InvalidTypeIdException) e).getOriginalMessage()
+                           : e.getClass().getSimpleName();
       LOG.warn(
           "Lookup [%s] could not be deserialized due to error [%s]. "
           + "Please check its configuration. Enable debug logging for class [%s] to see the full error.",
           lookupName,
-          e.getClass().getSimpleName(),
+          error,
           LookupUtils.class.getName()
       );
       LOG.debug(e, "Failed to deserialize lookup [%s].", lookupName);

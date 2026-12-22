@@ -73,6 +73,7 @@ public class LookupUtilsLoggingTest
     Assertions.assertTrue(message.contains("bad-jdbc-lookup"), message);
     Assertions.assertTrue(message.contains("cachedNamespace"), message);
     Assertions.assertTrue(message.contains(LookupExtractorFactory.class.getName()), message);
+    Assertions.assertTrue(message.contains(LookupUtils.class.getName()), message);
     Assertions.assertFalse(message.contains("at [Source:"), message);
     assertDoesNotContainSecrets(message);
   }
