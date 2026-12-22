@@ -16,13 +16,50 @@
  * limitations under the License.
  */
 
-import { Intent, Label, ProgressBar } from '@blueprintjs/core';
+import { Classes, Intent, Label, ProgressBar } from '@blueprintjs/core';
+import classNames from 'classnames';
 import React, { useState } from 'react';
 
+import type { ProgressParts } from '../../../druid-models';
 import { Execution } from '../../../druid-models';
 import { CancelQueryDialog } from '../cancel-query-dialog/cancel-query-dialog';
 
 import './execution-progress-bar-pane.scss';
+
+function formatPercent(fraction: number): string {
+  return `${Math.min(Math.max(fraction, 0), 1) * 100}%`;
+}
+
+/**
+ * Progress bar in the style of Blueprint's ProgressBar, with work under way shown in a lighter tone after work done.
+ */
+export function TwoToneProgressBar(props: { className?: string; progress: ProgressParts }) {
+  const { className, progress } = props;
+  const { done, active } = progress;
+  return (
+    <div
+      className={classNames(
+        Classes.PROGRESS_BAR,
+        Classes.PROGRESS_NO_STRIPES,
+        'two-tone',
+        className,
+      )}
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(Math.min(Math.max(done + active, 0), 1) * 100)}
+    >
+      <div
+        className={classNames(Classes.PROGRESS_METER, 'active')}
+        style={{ width: formatPercent(done + active) }}
+      />
+      <div
+        className={classNames(Classes.PROGRESS_METER, 'done')}
+        style={{ width: formatPercent(done) }}
+      />
+    </div>
+  );
+}
 
 export interface ExecutionProgressBarPaneProps {
   execution: Execution | undefined;
@@ -85,10 +122,9 @@ export const ExecutionProgressBarPane = React.memo(function ExecutionProgressBar
       {stages && idx >= 0 && (
         <>
           <Label>{`Current stage (${idx + 1} of ${stages.stageCount()})`}</Label>
-          <ProgressBar
+          <TwoToneProgressBar
             className="stage"
-            stripes={false}
-            value={stages.stageProgress(stages.getStage(idx))}
+            progress={stages.stageProgressParts(stages.getStage(idx))}
           />
           {onToggleLiveReports && (
             <Label className="toggle-live-reports" onClick={onToggleLiveReports}>

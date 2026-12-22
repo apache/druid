@@ -43,6 +43,16 @@ public class SystemSchemaDataSourceTableTest
   }
 
   /**
+   * {@code sys.servers} offers a native datasource only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testServersTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(serversTable(false).asDataSourceTable());
+    Assertions.assertInstanceOf(ServersDataSourceTable.class, serversTable(true).asDataSourceTable());
+  }
+
+  /**
    * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
    * and the table has a native datasource.
    * Each case turns off one of these conditions.
@@ -84,5 +94,10 @@ public class SystemSchemaDataSourceTableTest
     Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(nativeTable, bindableContext));
     Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(bindableOnlyTable, enabledContext));
     Assertions.assertTrue(SystemSchema.canUseSystemTableDataSource(nativeTable, enabledContext));
+  }
+
+  private static SystemSchema.ServersTable serversTable(final boolean enableDruidEngineForSystemTables)
+  {
+    return new SystemSchema.ServersTable(null, null, null, null, null, null, null, enableDruidEngineForSystemTables);
   }
 }
