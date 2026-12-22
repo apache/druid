@@ -190,6 +190,7 @@ class SegmentLocalCacheManagerPartialDropTest extends InitializedNullHandlingTes
   private HeldMetadata registerMountedMetadata()
   {
     final PartialSegmentMetadataCacheEntry metadata = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,

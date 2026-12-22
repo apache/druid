@@ -6583,7 +6583,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
       consumerConfigs.put("metadata.max.age.ms", "1");
       final Properties props = new Properties();
       KafkaRecordSupplier.addConsumerPropertiesFromConfig(props, sortingMapper, consumerProperties);
-      props.putAll(consumerConfigs);
+      consumerConfigs.forEach((configKey, configValue) -> props.setProperty(configKey, String.valueOf(configValue)));
       Deserializer keyDeserializerObject = new ByteArrayDeserializer();
       Deserializer valueDeserializerObject = new ByteArrayDeserializer();
       return new KafkaRecordSupplier(

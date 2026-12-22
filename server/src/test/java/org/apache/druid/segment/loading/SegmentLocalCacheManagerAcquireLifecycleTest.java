@@ -58,6 +58,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 /**
  * Lifecycle-focused tests for {@link SegmentLocalCacheManager#acquireSegment}'s hold-handoff choreography: the
@@ -416,7 +417,8 @@ class SegmentLocalCacheManagerAcquireLifecycleTest
   @Test
   void testEmptyDeliveryFromFoldClosesExtraOnClose()
   {
-    // unit-level coverage of the fold contract: acquireReference(extraOnClose) owns the extra closeable on a miss
+    // unit-level coverage of the fold contract: acquireReference(requestedId, extraOnClose) owns the extra closeable
+    // on a miss
     final AtomicInteger closes = new AtomicInteger();
     final Closeable hold = closes::incrementAndGet;
     final SegmentCacheEntry unmounted = new SegmentCacheEntry()
@@ -428,13 +430,18 @@ class SegmentLocalCacheManagerAcquireLifecycleTest
       }
 
       @Override
-      public Optional<Segment> acquireReference()
+      public Optional<Segment> acquireReference(SegmentId requestedId)
       {
         return Optional.empty();
       }
 
       @Override
-      public void setOnUnmount(Runnable hook)
+      public void setOnUnmount(SegmentId segmentId, Runnable hook)
+      {
+      }
+
+      @Override
+      public void runOnUnmountHooksEarly(Predicate<SegmentId> segmentIds)
       {
       }
 
@@ -472,7 +479,7 @@ class SegmentLocalCacheManagerAcquireLifecycleTest
       {
       }
     };
-    Assertions.assertTrue(unmounted.acquireReference(hold).isEmpty());
+    Assertions.assertTrue(unmounted.acquireReference(unmounted.getSegmentId(), hold).isEmpty());
     Assertions.assertEquals(1, closes.get(), "fold must close extraOnClose on a miss");
   }
 

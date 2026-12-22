@@ -128,7 +128,7 @@ public class AuthorizerMapperModule implements DruidModule
         if (adjustedProps.containsKey(nameProperty)) {
           throw new IAE("Name property [%s] is reserved.", nameProperty);
         } else {
-          adjustedProps.put(nameProperty, authorizerName);
+          adjustedProps.setProperty(nameProperty, authorizerName);
         }
 
         authorizerProvider.inject(adjustedProps, configurator);

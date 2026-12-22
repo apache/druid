@@ -202,7 +202,8 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private void createConfigMapForCommonProperties(EmbeddedDruidCluster cluster)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
     commonProperties.remove(ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY);
     applyConfigMap(
         newConfigMap(COMMON_CONFIG_MAP, commonProperties, "common.runtime.properties")
