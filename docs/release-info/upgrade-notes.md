@@ -26,6 +26,27 @@ The upgrade notes assume that you are upgrading from the Druid version that imme
 
 For the full release notes for a specific version, see the [releases page](https://github.com/apache/druid/releases).
 
+## 40.0.0
+
+### Deprecations
+
+#### Legacy compaction row limits
+
+The top-level `maxRowsPerSegment` and `tuningConfig.maxTotalRows` properties in automatic compaction configurations are deprecated and will be removed in a future release. Existing configurations remain supported in this release. Configure row limits through `tuningConfig.partitionsSpec` instead:
+
+| Legacy property | Replacement |
+|---|---|
+| `maxRowsPerSegment` | `tuningConfig.partitionsSpec.maxRowsPerSegment` |
+| `tuningConfig.maxTotalRows` | `tuningConfig.partitionsSpec.maxTotalRows` |
+
+Keep `maxTotalRows` omitted if it was not explicitly configured. MSQ compaction does not support setting this property. An explicitly supplied `tuningConfig.partitionsSpec` takes precedence over the legacy properties.
+
+Druid now converts legacy row limits to `partitionsSpec` when loading compaction configurations. This can change compaction fingerprints. Detailed settings comparisons avoid unnecessary compaction when the previous settings are available. During a rolling upgrade, an old-version Overlord can unnecessarily compact segments carrying new fingerprints if the stored configuration still uses legacy properties. Suspend affected compaction supervisors until all Overlords have been upgraded.
+
+See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) for an example.
+
+[#21275](https://github.com/apache/druid/pull/21275)
+
 ## 39.0.0
 
 ### Upgrade notes

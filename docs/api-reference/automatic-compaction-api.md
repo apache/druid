@@ -37,6 +37,8 @@ Instead of the automatic compaction API, you can use the supervisor API to submi
 
 In this topic, `http://ROUTER_IP:ROUTER_PORT` is a placeholder for your Router service address and port. Replace it with the information for your deployment. For example, use `http://localhost:8888` for quickstart deployments.
 
+Configure row limits through `tuningConfig.partitionsSpec`. The response examples omit deprecated row-limit properties that remain present for compatibility. See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) for migration details.
+
 ## Manage automatic compaction
 
 ### Create or update automatic compaction configuration
@@ -323,13 +325,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
             "dataSource": "wikipedia_hour",
             "taskPriority": 25,
             "inputSegmentSizeBytes": 100000000000000,
-            "maxRowsPerSegment": null,
             "skipOffsetFromLatest": "PT0S",
             "tuningConfig": {
                 "maxRowsInMemory": null,
                 "appendableIndexSpec": null,
                 "maxBytesInMemory": null,
-                "maxTotalRows": null,
                 "splitHintSpec": null,
                 "partitionsSpec": {
                     "type": "dynamic",
@@ -367,13 +367,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
             "dataSource": "wikipedia",
             "taskPriority": 25,
             "inputSegmentSizeBytes": 100000000000000,
-            "maxRowsPerSegment": null,
             "skipOffsetFromLatest": "PT0S",
             "tuningConfig": {
                 "maxRowsInMemory": null,
                 "appendableIndexSpec": null,
                 "maxBytesInMemory": null,
-                "maxTotalRows": null,
                 "splitHintSpec": null,
                 "partitionsSpec": {
                     "type": "dynamic",
@@ -478,13 +476,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
     "dataSource": "wikipedia_hour",
     "taskPriority": 25,
     "inputSegmentSizeBytes": 100000000000000,
-    "maxRowsPerSegment": null,
     "skipOffsetFromLatest": "PT0S",
     "tuningConfig": {
         "maxRowsInMemory": null,
         "appendableIndexSpec": null,
         "maxBytesInMemory": null,
-        "maxTotalRows": null,
         "splitHintSpec": null,
         "partitionsSpec": {
             "type": "dynamic",
@@ -608,7 +604,6 @@ Host: http://ROUTER_IP:ROUTER_PORT
             "dataSource": "wikipedia_hour",
             "taskPriority": 25,
             "inputSegmentSizeBytes": 100000000000000,
-            "maxRowsPerSegment": null,
             "skipOffsetFromLatest": "P1D",
             "tuningConfig": null,
             "granularitySpec": {
@@ -643,13 +638,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
             "dataSource": "wikipedia_hour",
             "taskPriority": 25,
             "inputSegmentSizeBytes": 100000000000000,
-            "maxRowsPerSegment": null,
             "skipOffsetFromLatest": "PT0S",
             "tuningConfig": {
                 "maxRowsInMemory": null,
                 "appendableIndexSpec": null,
                 "maxBytesInMemory": null,
-                "maxTotalRows": null,
                 "splitHintSpec": null,
                 "partitionsSpec": {
                     "type": "dynamic",
@@ -1117,13 +1110,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
             "dataSource": "wikipedia_hour",
             "taskPriority": 25,
             "inputSegmentSizeBytes": 100000000000000,
-            "maxRowsPerSegment": null,
             "skipOffsetFromLatest": "PT0S",
             "tuningConfig": {
                 "maxRowsInMemory": null,
                 "appendableIndexSpec": null,
                 "maxBytesInMemory": null,
-                "maxTotalRows": null,
                 "splitHintSpec": null,
                 "partitionsSpec": {
                     "type": "dynamic",
@@ -1161,13 +1152,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
             "dataSource": "wikipedia",
             "taskPriority": 25,
             "inputSegmentSizeBytes": 100000000000000,
-            "maxRowsPerSegment": null,
             "skipOffsetFromLatest": "PT0S",
             "tuningConfig": {
                 "maxRowsInMemory": null,
                 "appendableIndexSpec": null,
                 "maxBytesInMemory": null,
-                "maxTotalRows": null,
                 "splitHintSpec": null,
                 "partitionsSpec": {
                     "type": "dynamic",
@@ -1269,13 +1258,11 @@ Host: http://ROUTER_IP:ROUTER_PORT
     "dataSource": "wikipedia_hour",
     "taskPriority": 25,
     "inputSegmentSizeBytes": 100000000000000,
-    "maxRowsPerSegment": null,
     "skipOffsetFromLatest": "PT0S",
     "tuningConfig": {
         "maxRowsInMemory": null,
         "appendableIndexSpec": null,
         "maxBytesInMemory": null,
-        "maxTotalRows": null,
         "splitHintSpec": null,
         "partitionsSpec": {
             "type": "dynamic",
