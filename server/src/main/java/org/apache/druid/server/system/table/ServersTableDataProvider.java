@@ -20,6 +20,7 @@
 package org.apache.druid.server.system.table;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.base.Strings;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Inject;
 import org.apache.druid.client.DruidServer;
@@ -58,11 +59,6 @@ public class ServersTableDataProvider implements SystemTableDataProvider
   // Maybe we can remove this and return nulls instead when we remove the bindable query path which is currently
   // used to query system tables.
   private static final long UNKNOWN_SIZE = 0L;
-
-  /**
-   * Rows per row group when the Broker's SQL interpreter reads the table.
-   */
-  private static final int INTERPRETER_ROW_GROUP_SIZE = 512;
 
   private final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider;
   private final FilteredServerInventoryView serverInventoryView;
@@ -109,7 +105,9 @@ public class ServersTableDataProvider implements SystemTableDataProvider
   public Iterable<Object[]> getAllRows()
   {
     final SystemTableColumnSelection columns = SystemTableColumnSelection.all(ServersTableDescriptor.ROW_SIGNATURE);
-    return SystemTableRowGroup.toRows(getRowGroups(List.of(), columns, INTERPRETER_ROW_GROUP_SIZE), columns);
+
+    // One row per group, so that rows are built on demand: the interpreter may stop early, e.g. at a LIMIT.
+    return SystemTableRowGroup.toRows(getRowGroups(List.of(), columns, 1), columns);
   }
 
   /**
@@ -220,7 +218,7 @@ public class ServersTableDataProvider implements SystemTableDataProvider
           columns,
           ServersTableDescriptor.COL_IS_LEADER,
           row,
-          leader == null ? null : (leader.contains(node.getHostAndPortToUse()) ? 1L : 0L)
+          leader == null ? null : (leader.equals(node.getHostAndPortToUse()) ? 1L : 0L)
       );
     }
 
@@ -289,15 +287,17 @@ public class ServersTableDataProvider implements SystemTableDataProvider
   }
 
   /**
-   * Returns the leader's URI, or an empty string if there's no leader or it can't be found, so that the table can
-   * still be read.
+   * Returns the leader's host and port, or an empty string if there's no leader or it can't be found, so that the
+   * table can still be read.
+   * A leader's URI is its scheme followed by its {@link DruidNode#getHostAndPortToUse()}, so the result equals that
+   * value of the leader's node only.
    * The client is called inside the try, so that a client that throws instead of returning a failed future doesn't
    * fail the query either.
    */
   private static String findLeader(final Supplier<ListenableFuture<URI>> findCurrentLeader)
   {
     try {
-      return FutureUtils.getUnchecked(findCurrentLeader.get(), true).toString();
+      return Strings.nullToEmpty(FutureUtils.getUnchecked(findCurrentLeader.get(), true).getAuthority());
     }
     catch (Exception ignored) {
       return "";

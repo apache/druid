@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.system.table;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.Futures;
 import org.apache.druid.client.FilteredServerInventoryView;
@@ -38,6 +39,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import java.net.URI;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,16 +71,6 @@ public class ServersTableDataProviderTest
   @BeforeEach
   public void setUp()
   {
-    // The discoveries are mocked before the provider is stubbed, since Mockito can't stub one mock while stubbing
-    // another.
-    final DruidNodeDiscovery emptyDiscovery = discovery(List.of());
-    final DruidNodeDiscovery coordinatorDiscovery = discovery(List.of(coordinator));
-    final DruidNodeDiscovery overlordDiscovery = discovery(List.of(overlord));
-    final DruidNodeDiscoveryProvider discoveryProvider = Mockito.mock(DruidNodeDiscoveryProvider.class);
-    Mockito.when(discoveryProvider.getForNodeRole(ArgumentMatchers.any())).thenReturn(emptyDiscovery);
-    Mockito.when(discoveryProvider.getForNodeRole(NodeRole.COORDINATOR)).thenReturn(coordinatorDiscovery);
-    Mockito.when(discoveryProvider.getForNodeRole(NodeRole.OVERLORD)).thenReturn(overlordDiscovery);
-
     coordinatorClient = Mockito.mock(CoordinatorClient.class);
     Mockito.when(coordinatorClient.findCurrentLeader())
            .thenReturn(Futures.immediateFuture(URI.create("http://localhost:8081")));
@@ -87,13 +79,7 @@ public class ServersTableDataProviderTest
     Mockito.when(overlordClient.findCurrentLeader())
            .thenReturn(Futures.immediateFuture(URI.create("http://otherhost:8090")));
 
-    provider = new ServersTableDataProvider(
-        discoveryProvider,
-        Mockito.mock(FilteredServerInventoryView.class),
-        overlordClient,
-        coordinatorClient,
-        new DefaultObjectMapper()
-    );
+    provider = createProvider(List.of(coordinator), new DefaultObjectMapper());
   }
 
   /**
@@ -175,6 +161,87 @@ public class ServersTableDataProviderTest
     for (int i = 0; i < rows.size(); i++) {
       Assertions.assertArrayEquals(rows.get(i), rowsOfOneRowGroups.get(i));
     }
+  }
+
+  /**
+   * The SQL interpreter may stop reading early, so it must not pay for rows it doesn't read.
+   * Serializing the labels stands for the cost of building a row.
+   */
+  @Test
+  public void testGetAllRowsBuildsRowsOnDemand() throws Exception
+  {
+    final ObjectMapper jsonMapper = Mockito.spy(new DefaultObjectMapper());
+    provider = createProvider(List.of(coordinator, coordinator, coordinator), jsonMapper);
+
+    final Iterator<Object[]> rows = provider.getAllRows().iterator();
+    Assertions.assertEquals("localhost:8081", rows.next()[SERVER]);
+    Mockito.verify(jsonMapper, Mockito.times(1)).writeValueAsString(ArgumentMatchers.any());
+
+    rows.next();
+    Mockito.verify(jsonMapper, Mockito.times(2)).writeValueAsString(ArgumentMatchers.any());
+  }
+
+  /**
+   * The leader's URI contains the host and port of each of the other Coordinators, one as a prefix of the leader's
+   * port and one as a suffix of the leader's host, but only the leader's own row is flagged.
+   */
+  @Test
+  public void testOnlyExactHostAndPortIsLeader()
+  {
+    Mockito.when(coordinatorClient.findCurrentLeader())
+           .thenReturn(Futures.immediateFuture(URI.create("http://standby-node:8081")));
+    provider = createProvider(
+        List.of(coordinator("standby-node", 8081), coordinator("standby-node", 808), coordinator("node", 8081)),
+        new DefaultObjectMapper()
+    );
+
+    final List<Object[]> rows = rows(columns(Set.of("server", "is_leader")), 512);
+
+    // The last row is the Overlord's.
+    Assertions.assertEquals(4, rows.size());
+    Assertions.assertEquals("standby-node:8081", rows.get(0)[SERVER]);
+    Assertions.assertEquals(1L, rows.get(0)[IS_LEADER]);
+    Assertions.assertEquals("standby-node:808", rows.get(1)[SERVER]);
+    Assertions.assertEquals(0L, rows.get(1)[IS_LEADER]);
+    Assertions.assertEquals("node:8081", rows.get(2)[SERVER]);
+    Assertions.assertEquals(0L, rows.get(2)[IS_LEADER]);
+  }
+
+  /**
+   * Creates a provider that discovers the given Coordinators and the Overlord.
+   */
+  private ServersTableDataProvider createProvider(
+      final List<DiscoveryDruidNode> coordinators,
+      final ObjectMapper jsonMapper
+  )
+  {
+    // The discoveries are mocked before the provider is stubbed, since Mockito can't stub one mock while stubbing
+    // another.
+    final DruidNodeDiscovery emptyDiscovery = discovery(List.of());
+    final DruidNodeDiscovery coordinatorDiscovery = discovery(coordinators);
+    final DruidNodeDiscovery overlordDiscovery = discovery(List.of(overlord));
+    final DruidNodeDiscoveryProvider discoveryProvider = Mockito.mock(DruidNodeDiscoveryProvider.class);
+    Mockito.when(discoveryProvider.getForNodeRole(ArgumentMatchers.any())).thenReturn(emptyDiscovery);
+    Mockito.when(discoveryProvider.getForNodeRole(NodeRole.COORDINATOR)).thenReturn(coordinatorDiscovery);
+    Mockito.when(discoveryProvider.getForNodeRole(NodeRole.OVERLORD)).thenReturn(overlordDiscovery);
+
+    return new ServersTableDataProvider(
+        discoveryProvider,
+        Mockito.mock(FilteredServerInventoryView.class),
+        overlordClient,
+        coordinatorClient,
+        jsonMapper
+    );
+  }
+
+  private static DiscoveryDruidNode coordinator(final String host, final int port)
+  {
+    return new DiscoveryDruidNode(
+        new DruidNode("coordinator", host, false, port, null, true, false),
+        NodeRole.COORDINATOR,
+        Map.of(),
+        DateTimes.of("2026-01-01")
+    );
   }
 
   private List<Object[]> rows(final SystemTableColumnSelection columns, final int maxRows)

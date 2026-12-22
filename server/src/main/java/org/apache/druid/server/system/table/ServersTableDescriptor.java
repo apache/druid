@@ -33,8 +33,7 @@ public class ServersTableDescriptor implements SystemTableDescriptor
   public static final String TABLE_NAME = "servers";
   public static final SystemTableColumn COL_SERVER = new SystemTableColumn("server", ColumnType.STRING, 0);
   public static final SystemTableColumn COL_HOST = new SystemTableColumn("host", ColumnType.STRING, 1);
-  public static final SystemTableColumn COL_PLAINTEXT_PORT =
-      new SystemTableColumn("plaintext_port", ColumnType.LONG, 2);
+  public static final SystemTableColumn COL_PLAINTEXT_PORT = new SystemTableColumn("plaintext_port", ColumnType.LONG, 2);
   public static final SystemTableColumn COL_TLS_PORT = new SystemTableColumn("tls_port", ColumnType.LONG, 3);
   public static final SystemTableColumn COL_SERVER_TYPE = new SystemTableColumn("server_type", ColumnType.STRING, 4);
   public static final SystemTableColumn COL_TIER = new SystemTableColumn("tier", ColumnType.STRING, 5);
@@ -44,11 +43,9 @@ public class ServersTableDescriptor implements SystemTableDescriptor
   public static final SystemTableColumn COL_IS_LEADER = new SystemTableColumn("is_leader", ColumnType.LONG, 9);
   public static final SystemTableColumn COL_START_TIME = new SystemTableColumn("start_time", ColumnType.STRING, 10);
   public static final SystemTableColumn COL_VERSION = new SystemTableColumn("version", ColumnType.STRING, 11);
-  public static final SystemTableColumn COL_BUILD_REVISION =
-      new SystemTableColumn("build_revision", ColumnType.STRING, 12);
+  public static final SystemTableColumn COL_BUILD_REVISION = new SystemTableColumn("build_revision", ColumnType.STRING, 12);
   public static final SystemTableColumn COL_LABELS = new SystemTableColumn("labels", ColumnType.STRING, 13);
-  public static final SystemTableColumn COL_AVAILABLE_PROCESSORS =
-      new SystemTableColumn("available_processors", ColumnType.LONG, 14);
+  public static final SystemTableColumn COL_AVAILABLE_PROCESSORS = new SystemTableColumn("available_processors", ColumnType.LONG, 14);
   public static final SystemTableColumn COL_TOTAL_MEMORY = new SystemTableColumn("total_memory", ColumnType.LONG, 15);
 
   public static final RowSignature ROW_SIGNATURE = SystemTableColumn.toRowSignature(
