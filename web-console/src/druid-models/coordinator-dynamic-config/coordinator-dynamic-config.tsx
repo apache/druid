@@ -31,6 +31,7 @@ export interface CoordinatorDynamicConfig {
   killPendingSegmentsSkipList?: string[];
   maxSegmentsInNodeLoadingQueue?: number;
   millisToWaitBeforeDeleting?: number;
+  maxOvershadowedSegmentsToMarkUnusedPerRun?: number;
   replicantLifetime?: number;
   replicationThrottleLimit?: number;
   decommissioningNodes?: string[];
@@ -240,6 +241,18 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
       <>
         How long does the Coordinator need to be a leader before it can start marking overshadowed
         segments as unused in metadata storage.
+      </>
+    ),
+  },
+  {
+    name: 'maxOvershadowedSegmentsToMarkUnusedPerRun',
+    type: 'number',
+    defaultValue: 50000,
+    min: 1,
+    info: (
+      <>
+        The maximum number of overshadowed segments the Coordinator marks as unused in a single run.
+        Remaining overshadowed segments are marked as unused in subsequent runs.
       </>
     ),
   },
