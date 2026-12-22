@@ -320,7 +320,7 @@ Configure the Parquet `inputFormat` to load Parquet data as follows:
 | `flattenSpec` | JSON Object | Define a [`flattenSpec`](#flattenspec) to extract nested values from a Parquet file. Only 'path' expressions are supported ('jq' and 'tree' are unavailable). | no (default will auto-discover 'root' level properties) |
 | `binaryAsString` | Boolean | Specifies if the bytes parquet column which is not logically marked as a string or enum type should be treated as a UTF-8 encoded string. | no (default = false) |
 | `pruneColumns` | Boolean | Specifies if only the columns that the ingestion needs are read, instead of every column in the file. | no (default = false) |
-| `directRead` | Boolean | Specifies if files on HDFS are read in place, instead of being copied to local disk first. | no (default = false) |
+| `directRead` | Boolean | Specifies if files are read in place, instead of being copied to local disk first, when the input source supports it. | no (default = false) |
 
 For example:
 
@@ -356,11 +356,10 @@ column when:
 
 If `parquet.read.schema` is set in the Hadoop configuration, Druid reads that schema instead.
 
-By default, Druid copies each Parquet file to local disk before reading it. Set `directRead` to `true` to read files with
-an `hdfs://` or `viewfs://` URI in place, so that only the parts of the file that are needed are transferred. This works
-best together with `pruneColumns`. Druid still copies the files when Hadoop authentication is not `simple`, or when the
-file name has a compression extension, such as `.gz`. Reading in place uses the Hadoop client of the Parquet extension,
-so file systems that only `druid-hdfs-storage` provides, such as `s3a` behind a `viewfs` link, are not available to it.
+By default, Druid copies each Parquet file to local disk before reading it. Set `directRead` to `true` to read files in
+place, so that only the parts of the file that are needed are transferred. This works best together with `pruneColumns`.
+Only the [HDFS input source](./input-sources.md#hdfs-input-source) supports this. Druid still copies files from other
+input sources, and files whose name has a compression extension, such as `.gz`.
 
 ### Avro Stream
 

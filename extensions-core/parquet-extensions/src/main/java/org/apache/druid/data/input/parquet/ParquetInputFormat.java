@@ -46,7 +46,7 @@ public class ParquetInputFormat extends NestedInputFormat
    */
   private final boolean pruneColumns;
   /**
-   * Whether to open hdfs:// and viewfs:// files in place instead of copying them to local disk first.
+   * Whether to read files in place instead of copying them to local disk first, if the input source supports it.
    * Off unless the spec turns it on.
    */
   private final boolean directRead;

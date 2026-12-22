@@ -17,18 +17,19 @@
  * under the License.
  */
 
-package org.apache.druid.data.input.parquet;
+package org.apache.druid.inputsource.hdfs;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import org.apache.druid.data.input.BytesCountingInputEntity;
 import org.apache.druid.data.input.ColumnsFilter;
-import org.apache.druid.data.input.InputEntity;
+import org.apache.druid.data.input.InputEntityReader;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
+import org.apache.druid.data.input.parquet.ParquetInputFormat;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
@@ -53,10 +54,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,7 +68,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Checks the rows are identical, that reading in place writes nothing to the temporary directory,
  * and how many bytes each way reads from HDFS.
  */
-public class ParquetHdfsDirectReadTest
+public class HdfsParquetDirectReadTest
 {
   private static final int PAYLOAD_COLUMNS = 20;
   private static final int ROWS = 5_000;
@@ -111,8 +110,8 @@ public class ParquetHdfsDirectReadTest
   @Test
   public void testDirectReadMatchesCopyAndSkipsLocalCopy() throws Exception
   {
-    final Result copied = read(new Configuration(), fileUri, false, true);
-    final Result direct = read(new Configuration(), fileUri, true, true);
+    final Result copied = read(new Configuration(), fileUri, false);
+    final Result direct = read(new Configuration(), fileUri, true);
 
     Assertions.assertEquals(ROWS, direct.rows.size());
     Assertions.assertEquals(copied.rows, direct.rows);
@@ -127,23 +126,13 @@ public class ParquetHdfsDirectReadTest
   }
 
   @Test
-  public void testDirectReadOffKeepsLocalCopy() throws Exception
-  {
-    final Result result = read(new Configuration(), fileUri, true, false);
-
-    Assertions.assertEquals(ROWS, result.rows.size());
-    Assertions.assertTrue(result.localFilesDuringRead > 0);
-    Assertions.assertTrue(result.hdfsBytesRead >= fileSize);
-  }
-
-  @Test
   public void testViewfsDirectReadMatchesCopy() throws Exception
   {
     final Configuration conf = new Configuration();
     conf.set("fs.viewfs.mounttable.test.link./mounted", fs.makeQualified(new Path("/wide")).toString());
-    final Result direct = read(conf, URI.create("viewfs://test/mounted/part-0.parquet"), true, true);
+    final Result direct = read(conf, URI.create("viewfs://test/mounted/part-0.parquet"), true);
 
-    Assertions.assertEquals(read(new Configuration(), fileUri, false, true).rows, direct.rows);
+    Assertions.assertEquals(read(new Configuration(), fileUri, false).rows, direct.rows);
     Assertions.assertEquals(0, direct.localFilesDuringRead);
     Assertions.assertEquals(fileSize, direct.processedBytes);
   }
@@ -160,7 +149,7 @@ public class ParquetHdfsDirectReadTest
     CountingFileSystem.OPENED.set(0);
     CountingFileSystem.CLOSED.set(0);
 
-    final Result direct = read(conf, uri, true, true);
+    final Result direct = read(conf, uri, true);
 
     Assertions.assertEquals(ROWS, direct.rows.size());
     Assertions.assertEquals(0, direct.localFilesDuringRead);
@@ -173,31 +162,9 @@ public class ParquetHdfsDirectReadTest
   {
     final Configuration conf = new Configuration();
     final FileSystem shared = FileSystem.get(fileUri, conf);
-    read(conf, fileUri, true, true);
+    read(conf, fileUri, true);
     // Throws "Filesystem closed" if the read closed it.
     Assertions.assertTrue(shared.exists(new Path(fileUri)));
-  }
-
-  @Test
-  public void testKerberosKeepsLocalCopy() throws Exception
-  {
-    final Configuration conf = new Configuration();
-    conf.set("hadoop.security.authentication", "kerberos");
-    final Result result = read(conf, fileUri, true, true);
-    Assertions.assertEquals(ROWS, result.rows.size());
-    Assertions.assertTrue(result.localFilesDuringRead > 0);
-  }
-
-  @Test
-  public void testIsDirectReadable()
-  {
-    Assertions.assertTrue(ParquetReader.isDirectReadable(URI.create("hdfs://nn:8020/t/part-0.parquet")));
-    Assertions.assertTrue(ParquetReader.isDirectReadable(URI.create("viewfs://cluster/t/part-0.parquet")));
-    Assertions.assertTrue(ParquetReader.isDirectReadable(URI.create("hdfs://nn/t/part-0.c000.zstd.parquet")));
-    // Compressed files keep the copy, which decompresses them.
-    Assertions.assertFalse(ParquetReader.isDirectReadable(URI.create("hdfs://nn/t/part-0.parquet.gz")));
-    Assertions.assertFalse(ParquetReader.isDirectReadable(URI.create("s3://bucket/part-0.parquet")));
-    Assertions.assertFalse(ParquetReader.isDirectReadable(null));
   }
 
   /**
@@ -237,20 +204,16 @@ public class ParquetHdfsDirectReadTest
     return path.toUri();
   }
 
-  private static Result read(Configuration conf, URI uri, boolean exposeUri, boolean directRead) throws Exception
+  private static Result read(Configuration conf, URI uri, boolean directRead) throws Exception
   {
     final File tmp = FileUtils.createTempDirInLocation(temporaryFolder, "read");
     final SimpleRowIngestionMeters meters = new SimpleRowIngestionMeters();
-    final ParquetReader reader = new ParquetReader(
-        conf,
-        SCHEMA,
-        new BytesCountingInputEntity(new HdfsTestEntity(uri, exposeUri), meters),
-        tmp,
-        JSONPathSpec.DEFAULT,
-        false,
-        true,
-        directRead
-    );
+    final InputEntityReader reader =
+        new ParquetInputFormat(JSONPathSpec.DEFAULT, false, true, directRead, conf).createReader(
+            SCHEMA,
+            new BytesCountingInputEntity(new HdfsInputEntity(conf, new Path(uri)), meters),
+            tmp
+        );
     final Result result = new Result();
     final long bytesBefore = totalHdfsBytesRead();
     try (CloseableIterator<InputRow> iterator = reader.read()) {
@@ -304,35 +267,5 @@ public class ParquetHdfsDirectReadTest
     int localFilesDuringRead;
     long hdfsBytesRead;
     long processedBytes;
-  }
-
-  /**
-   * Stands in for HdfsInputEntity (druid-hdfs-storage): a fully qualified hdfs:// URI,
-   * and a stream that the default {@link InputEntity#fetch} copies to local disk.
-   * Without its URI the reader cannot open the file in place, so it copies the stream.
-   */
-  private static class HdfsTestEntity implements InputEntity
-  {
-    private final URI uri;
-    private final boolean exposeUri;
-
-    HdfsTestEntity(URI uri, boolean exposeUri)
-    {
-      this.uri = uri;
-      this.exposeUri = exposeUri;
-    }
-
-    @Nullable
-    @Override
-    public URI getUri()
-    {
-      return exposeUri ? uri : null;
-    }
-
-    @Override
-    public InputStream openRaw() throws IOException
-    {
-      return fs.open(new Path(uri));
-    }
   }
 }

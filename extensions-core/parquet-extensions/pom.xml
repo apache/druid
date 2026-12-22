@@ -202,13 +202,6 @@
           <version>${hadoop.compile.version}</version>
           <scope>runtime</scope>
         </dependency>
-        <dependency>
-          <!-- MiniDFSCluster: tests reading Parquet files in place from HDFS. -->
-          <groupId>org.apache.hadoop</groupId>
-          <artifactId>hadoop-client-minicluster</artifactId>
-          <version>${hadoop.compile.version}</version>
-          <scope>test</scope>
-        </dependency>
       </dependencies>
     </profile>
   </profiles>
