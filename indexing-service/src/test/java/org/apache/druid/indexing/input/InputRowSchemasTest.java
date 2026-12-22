@@ -28,7 +28,6 @@ import org.apache.druid.data.input.impl.DoubleDimensionSchema;
 import org.apache.druid.data.input.impl.FloatDimensionSchema;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
-import org.apache.druid.data.input.impl.SpatialDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
@@ -119,26 +118,6 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
         new DimensionsSpec(
             ImmutableList.of(new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
         ),
-        TransformSpec.NONE,
-        new AggregatorFactory[0]
-    );
-
-    Assertions.assertEquals(
-        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "coordinates", "lat", "lon")),
-        columnsFilter
-    );
-  }
-
-  @Test
-  public void test_createColumnsFilter_deprecatedSpatialDimensions()
-  {
-    final ColumnsFilter columnsFilter = InputRowSchemas.createColumnsFilter(
-        new TimestampSpec("ts", "auto", null),
-        DimensionsSpec.builder()
-                      .setSpatialDimensions(
-                          ImmutableList.of(new SpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
-                      )
-                      .build(),
         TransformSpec.NONE,
         new AggregatorFactory[0]
     );

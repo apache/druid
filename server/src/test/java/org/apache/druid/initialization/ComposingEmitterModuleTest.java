@@ -113,7 +113,7 @@ public class ComposingEmitterModuleTest
           public void configure(Binder binder)
           {
             Properties props = new Properties();
-            props.put("druid.emitter.composing.emitters", "[\"" + testEmitterType + "\"]");
+            props.setProperty("druid.emitter.composing.emitters", "[\"" + testEmitterType + "\"]");
             binder.bind(Properties.class).toInstance(props);
             binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
             binder.bind(Emitter.class).annotatedWith(Names.named(testEmitterType)).toInstance(emitter);

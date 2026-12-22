@@ -24,6 +24,22 @@ expect.addSnapshotSerializer({
 });
 
 describe('spec conversion', () => {
+  it('rejects spatial dimensions', () => {
+    expect(() =>
+      convertSpecToSql({
+        type: 'index_parallel',
+        spec: {
+          dataSchema: {
+            timestampSpec: { column: 'timestamp' },
+            dimensionsSpec: {
+              dimensions: [{ type: 'spatial', name: 'coordinates', dims: ['x', 'y'] }],
+            },
+          },
+        },
+      }),
+    ).toThrow('Spatial dimensions are not currently supported in SQL-based ingestion');
+  });
+
   it('converts index_parallel spec (without rollup)', () => {
     const converted = convertSpecToSql({
       type: 'index_parallel',

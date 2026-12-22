@@ -132,12 +132,12 @@ public class KafkaEmitter implements Emitter
       Thread.currentThread().setContextClassLoader(getClass().getClassLoader());
 
       Properties props = new Properties();
-      props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.getBootstrapServers());
-      props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-      props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-      props.put(ProducerConfig.RETRIES_CONFIG, DEFAULT_RETRIES);
-      props.putAll(config.getKafkaProducerConfig());
-      props.putAll(config.getKafkaProducerSecrets().getConfig());
+      props.setProperty(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.getBootstrapServers());
+      props.setProperty(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+      props.setProperty(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+      props.setProperty(ProducerConfig.RETRIES_CONFIG, String.valueOf(DEFAULT_RETRIES));
+      config.getKafkaProducerConfig().forEach(props::setProperty);
+      config.getKafkaProducerSecrets().getConfig().forEach(props::setProperty);
 
       return new KafkaProducer<>(props);
     }
