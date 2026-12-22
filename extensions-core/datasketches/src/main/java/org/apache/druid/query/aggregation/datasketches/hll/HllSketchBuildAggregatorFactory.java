@@ -76,6 +76,12 @@ public class HllSketchBuildAggregatorFactory extends HllSketchAggregatorFactory
   }
 
   @Override
+  public boolean supportsDictionaryOnly(final ColumnCapabilities capabilities)
+  {
+    return capabilities.is(ValueType.STRING) && capabilities.hasMultipleValues().isFalse();
+  }
+
+  @Override
   protected byte getCacheTypeId()
   {
     return AggregatorUtil.HLL_SKETCH_BUILD_CACHE_TYPE_ID;

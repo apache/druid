@@ -688,6 +688,31 @@ public final class QueryContextParameters
           )
           .build();
 
+  public static final QueryContextParameter<Boolean> INDEX_ONLY_AGGREGATION = booleanParameter("indexOnlyAggregation")
+      .since("40.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+      .defaultValue(false)
+      .description(
+          """
+          Use dictionary and bitmap aggregation for eligible immutable segments, preserving existing query results.
+          Otherwise, use the existing execution path.
+          """
+      )
+      .build();
+
+  public static final QueryContextParameter<Integer> INDEX_ONLY_COST_RATIO = integerParameter("indexOnlyCostRatio")
+      .since("40.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+      .defaultValue(32)
+      .constraint(Range.closedRange(1, Integer.MAX_VALUE))
+      .description(
+          """
+          Minimum matching rows per dictionary value for index-only aggregation. Higher values favor row scanning.
+          Filtered queries additionally scale estimated bitmap work by inverse filter selectivity.
+          This controls cost-based selection and does not bypass eligibility checks.
+          """
+      )
+      .visibility(Visibility.HIDDEN)
+      .build();
+
   public static final QueryContextParameter<String> QUERY_RESOURCE_ID =
       stringParameter("queryResourceId")
           .since("30.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
