@@ -31,12 +31,10 @@ import java.util.Set;
 public class SupervisorTableDescriptor implements SystemTableDescriptor
 {
   public static final String TABLE_NAME = "supervisors";
-  public static final SystemTableColumn COL_SUPERVISOR_ID =
-      new SystemTableColumn("supervisor_id", ColumnType.STRING, 0);
+  public static final SystemTableColumn COL_SUPERVISOR_ID = new SystemTableColumn("supervisor_id", ColumnType.STRING, 0);
   public static final SystemTableColumn COL_DATASOURCE = new SystemTableColumn("datasource", ColumnType.STRING, 1);
   public static final SystemTableColumn COL_STATE = new SystemTableColumn("state", ColumnType.STRING, 2);
-  public static final SystemTableColumn COL_DETAILED_STATE =
-      new SystemTableColumn("detailed_state", ColumnType.STRING, 3);
+  public static final SystemTableColumn COL_DETAILED_STATE = new SystemTableColumn("detailed_state", ColumnType.STRING, 3);
   public static final SystemTableColumn COL_HEALTHY = new SystemTableColumn("healthy", ColumnType.LONG, 4);
   public static final SystemTableColumn COL_TYPE = new SystemTableColumn("type", ColumnType.STRING, 5);
   public static final SystemTableColumn COL_SOURCE = new SystemTableColumn("source", ColumnType.STRING, 6);
@@ -55,11 +53,6 @@ public class SupervisorTableDescriptor implements SystemTableDescriptor
       COL_SPEC
   );
 
-  private static final Set<NodeRole> NODE_ROLES = Set.of(NodeRole.OVERLORD);
-  /**
-   * Rows are authorized by their datasource.
-   */
-  private static final Set<String> AUTHORIZATION_COLUMNS = Set.of(COL_DATASOURCE.name);
   private static final SystemTableRowAuthorizer ROW_AUTHORIZER =
       SystemTableAuthorization.dataSourceReadRowAuthorizer(COL_DATASOURCE.index);
 
@@ -72,7 +65,7 @@ public class SupervisorTableDescriptor implements SystemTableDescriptor
   @Override
   public Set<NodeRole> getNodeRoles()
   {
-    return NODE_ROLES;
+    return Set.of(NodeRole.OVERLORD);
   }
 
   @Override
@@ -100,7 +93,7 @@ public class SupervisorTableDescriptor implements SystemTableDescriptor
   @Override
   public Set<String> getAuthorizationColumns()
   {
-    return AUTHORIZATION_COLUMNS;
+    return Set.of(COL_DATASOURCE.name);
   }
 
   /**
