@@ -33,7 +33,10 @@ import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.BitmapResultFactory;
+import org.apache.druid.query.DefaultQueryMetrics;
 import org.apache.druid.query.DruidProcessingConfig;
+import org.apache.druid.query.OrderBy;
+import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -46,6 +49,7 @@ import org.apache.druid.query.filter.ColumnIndexSelector;
 import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.filter.Filter;
+import org.apache.druid.query.filter.FilterBundle;
 import org.apache.druid.query.filter.LikeDimFilter;
 import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.NullFilter;
@@ -92,6 +96,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -442,6 +447,82 @@ public class QueryableIndexCursorFactoryTest
       }
     }
 
+    @ParameterizedTest
+    @CsvSource({"false,true", "true,false", "true,true"})
+    public void testQueryMetrics(final boolean filtered, final boolean count)
+    {
+      try (final QueryableIndex index = buildIndex(false, true)) {
+        final CursorFactory factory = new QueryableIndexCursorFactory(index);
+        for (final boolean enabled : List.of(false, true)) {
+          final Map<String, List<Object>> reports = new HashMap<>();
+          final DefaultQueryMetrics<Query<?>> metrics = new DefaultQueryMetrics<>()
+          {
+            @Override
+            public BitmapResultFactory<?> makeBitmapResultFactory(final BitmapFactory bitmapFactory)
+            {
+              reports.computeIfAbsent("bitmapFactory", ignored -> new ArrayList<>()).add(true);
+              return super.makeBitmapResultFactory(bitmapFactory);
+            }
+
+            @Override
+            public DefaultQueryMetrics<Query<?>> reportSegmentRows(final long numRows)
+            {
+              reports.computeIfAbsent("segmentRows", ignored -> new ArrayList<>()).add(numRows);
+              return this;
+            }
+
+            @Override
+            public DefaultQueryMetrics<Query<?>> reportPreFilteredRows(final long numRows)
+            {
+              reports.computeIfAbsent("preFilteredRows", ignored -> new ArrayList<>()).add(numRows);
+              return this;
+            }
+
+            @Override
+            public DefaultQueryMetrics<Query<?>> reportBitmapConstructionTime(final long timeNs)
+            {
+              reports.computeIfAbsent("bitmapTime", ignored -> new ArrayList<>()).add(timeNs);
+              return this;
+            }
+
+            @Override
+            public void filterBundle(final FilterBundle.BundleInfo bundleInfo)
+            {
+              reports.computeIfAbsent("filterBundle", ignored -> new ArrayList<>()).add(bundleInfo);
+            }
+          };
+          final SelectorFilter filter = filtered ? new SelectorFilter("tenant", "A") : null;
+          final CursorBuildSpec spec = CursorBuildSpec.builder(spec())
+                                                     .setAggregators(count ? List.of(new CountAggregatorFactory("n")) : List.of())
+                                                     .setFilter(filter)
+                                                     .setQueryContext(QueryContext.of(Map.of("indexOnlyAggregation", enabled)))
+                                                     .setQueryMetrics(metrics)
+                                                     .build();
+          try (final CursorHolder holder = factory.makeCursorHolder(spec)) {
+            Assertions.assertEquals(enabled && (!filtered || !count), holder.isPreAggregated());
+            Assertions.assertNotNull(holder.asCursor());
+            Assertions.assertNotNull(holder.asCursor());
+          }
+          Assertions.assertEquals(List.of(1000L), reports.get("segmentRows"));
+          if (filtered) {
+            Assertions.assertNotNull(reports.get("bitmapFactory"));
+            Assertions.assertEquals(List.of(666L), reports.get("preFilteredRows"));
+            Assertions.assertEquals(1, reports.get("bitmapTime").size());
+            Assertions.assertTrue((long) reports.get("bitmapTime").getFirst() >= 0);
+            Assertions.assertEquals(1, reports.get("filterBundle").size());
+            final FilterBundle.BundleInfo info = (FilterBundle.BundleInfo) reports.get("filterBundle").getFirst();
+            Assertions.assertNull(info.getMatcher());
+            Assertions.assertEquals(666, info.getIndex().getSelectionSize());
+            Assertions.assertEquals(filter.toString(), info.getIndex().getFilter());
+          } else {
+            Assertions.assertFalse(reports.containsKey("preFilteredRows"));
+            Assertions.assertFalse(reports.containsKey("bitmapTime"));
+            Assertions.assertFalse(reports.containsKey("filterBundle"));
+          }
+        }
+      }
+    }
+
     @Test
     public void testPolicyFiltersAreApplied()
     {
@@ -542,6 +623,12 @@ public class QueryableIndexCursorFactoryTest
           }
 
           @Override
+          public List<OrderBy> getOrdering()
+          {
+            return index.getOrdering();
+          }
+
+          @Override
           public int getNumRows()
           {
             return index.getNumRows();
@@ -614,6 +701,12 @@ public class QueryableIndexCursorFactoryTest
           public Interval getDataInterval()
           {
             return Intervals.utc(0, START + 1000);
+          }
+
+          @Override
+          public List<OrderBy> getOrdering()
+          {
+            return index.getOrdering();
           }
 
           @Override

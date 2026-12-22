@@ -23,8 +23,11 @@ import org.apache.druid.collections.bitmap.ImmutableBitmap;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.BaseQuery;
+import org.apache.druid.query.BitmapResultFactory;
 import org.apache.druid.query.DefaultBitmapResultFactory;
+import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -33,6 +36,7 @@ import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.extraction.ExtractionFn;
 import org.apache.druid.query.filter.Filter;
+import org.apache.druid.query.filter.FilterBundle;
 import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
@@ -86,6 +90,7 @@ final class IndexOnlyAggregationCursor
         || !spec.getVirtualColumns().isEmpty()
         || !spec.getPreferredOrdering().isEmpty()
         || index instanceof PartialQueryableIndex
+        || Cursors.getTimeOrdering(index.getOrdering()) == Order.DESCENDING
         || spec.getQueryContext().getVectorize() == QueryContexts.Vectorize.FORCE) {
       return null;
     }
@@ -156,25 +161,28 @@ final class IndexOnlyAggregationCursor
       return null;
     }
 
+    final QueryMetrics<?> metrics = spec.getQueryMetrics();
     final Closer closer = Closer.create();
     boolean transferred = false;
     try {
       ImmutableBitmap matchingRows;
+      final FilterBundle.IndexBundleInfo filterInfo;
       final Filter filter = spec.getFilter();
       if (filter == null) {
         matchingRows = null;
+        filterInfo = null;
       } else {
+        final long bitmapConstructionStartNs = metrics == null ? 0 : System.nanoTime();
         final ColumnCache selector = new ColumnCache(index, VirtualColumns.EMPTY, closer);
         final BitmapColumnIndex filterIndex = filter.getBitmapColumnIndex(selector);
         if (filterIndex == null || !filterIndex.getIndexCapabilities().isExact()) {
           return null;
         }
-        matchingRows = filterIndex.computeBitmapResult(
-            new DefaultBitmapResultFactory(index.getBitmapFactoryForDimensions()),
-            index.getNumRows(),
-            index.getNumRows(),
-            false
-        );
+        final BitmapResultFactory<?> bitmapResultFactory = metrics == null
+                                                          ? new DefaultBitmapResultFactory(index.getBitmapFactoryForDimensions())
+                                                          : metrics.makeBitmapResultFactory(index.getBitmapFactoryForDimensions());
+        matchingRows = computeMatchingRows(filterIndex, bitmapResultFactory, index.getNumRows());
+        final long bitmapConstructionTimeNs = metrics == null ? 0 : System.nanoTime() - bitmapConstructionStartNs;
         if (matchingRows == null || matchingRows.isEmpty()) {
           return null;
         }
@@ -183,13 +191,17 @@ final class IndexOnlyAggregationCursor
         if (cardinality > (long) matchingRows.size() * matchingRows.size() / index.getNumRows() / costRatio) {
           return null;
         }
-        if (matchingRows.size() == index.getNumRows()) {
+        final int numMatchingRows = matchingRows.size();
+        if (numMatchingRows == index.getNumRows()) {
           matchingRows = null;
         } else if (countRows) {
           // Counting intersections can lose to vectorized scans even for small dictionaries. Until selection
           // accounts for bitmap layout, keep filtered COUNT on the ordinary path. Presence-only queries avoid it.
           return null;
         }
+        filterInfo = metrics == null
+                     ? null
+                     : new FilterBundle.IndexBundleInfo(filter::toString, numMatchingRows, bitmapConstructionTimeNs, null);
       }
 
       final long[] order = new long[cardinality];
@@ -256,6 +268,14 @@ final class IndexOnlyAggregationCursor
           CloseableUtils.closeAndWrapExceptions(closer);
         }
       };
+      if (metrics != null) {
+        metrics.reportSegmentRows(index.getNumRows());
+        if (filterInfo != null) {
+          metrics.reportBitmapConstructionTime(filterInfo.getBuildTimeNs());
+          metrics.reportPreFilteredRows(filterInfo.getSelectionSize());
+          metrics.filterBundle(new FilterBundle.BundleInfo(filterInfo, null));
+        }
+      }
       transferred = true;
       return result;
     }
@@ -264,6 +284,17 @@ final class IndexOnlyAggregationCursor
         CloseableUtils.closeAndWrapExceptions(closer);
       }
     }
+  }
+
+  @Nullable
+  private static <T> ImmutableBitmap computeMatchingRows(
+      final BitmapColumnIndex filterIndex,
+      final BitmapResultFactory<T> bitmapResultFactory,
+      final int numRows
+  )
+  {
+    final T result = filterIndex.computeBitmapResult(bitmapResultFactory, numRows, numRows, false);
+    return result == null ? null : bitmapResultFactory.toImmutableBitmap(result);
   }
 
   private static int firstMatchingRow(final ImmutableBitmap values, final ImmutableBitmap matches)

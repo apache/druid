@@ -25,6 +25,7 @@ import org.apache.datasketches.hll.HllSketch;
 import org.apache.datasketches.hll.TgtHllType;
 import org.apache.druid.collections.CloseableDefaultBlockingPool;
 import org.apache.druid.collections.CloseableStupidPool;
+import org.apache.druid.collections.bitmap.BitmapFactory;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.DimensionsSpec;
@@ -34,6 +35,7 @@ import org.apache.druid.java.util.common.StringEncoding;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
@@ -56,18 +58,22 @@ import org.apache.druid.query.topn.TopNQuery;
 import org.apache.druid.query.topn.TopNQueryBuilder;
 import org.apache.druid.query.topn.TopNQueryEngine;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.Cursors;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.IndexSpec;
+import org.apache.druid.segment.NoopQueryableIndex;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.QueryableIndexCursorFactory;
 import org.apache.druid.segment.QueryableIndexSegment;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.TestHelper;
+import org.apache.druid.segment.column.BaseColumnHolder;
 import org.apache.druid.segment.column.StringEncodingStrategy;
 import org.apache.druid.segment.data.ConciseBitmapSerdeFactory;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.SegmentId;
+import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -213,6 +219,74 @@ public class HllSketchBuildAggregatorFactoryTest extends InitializedNullHandling
               Assertions.assertEquals(expectedSketch.getEstimate(), actualSketch.getEstimate());
               Assertions.assertArrayEquals(expectedSketch.toCompactByteArray(), actualSketch.toCompactByteArray());
             }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  public void testDescendingTimeOrderPreservesHllState()
+  {
+    try (final QueryableIndex index = buildIndex(300, false);
+         final CloseableStupidPool<ByteBuffer> buffers = new CloseableStupidPool<>(
+             "descending-hll-test", () -> ByteBuffer.allocate(100_000)
+         )) {
+      final QueryableIndex descending = new NoopQueryableIndex()
+      {
+        @Override
+        public List<OrderBy> getOrdering()
+        {
+          return Cursors.descendingTimeOrder();
+        }
+
+        @Override
+        public Interval getDataInterval()
+        {
+          return index.getDataInterval();
+        }
+
+        @Override
+        public int getNumRows()
+        {
+          return index.getNumRows();
+        }
+
+        @Override
+        public BitmapFactory getBitmapFactoryForDimensions()
+        {
+          return index.getBitmapFactoryForDimensions();
+        }
+
+        @Override
+        public BaseColumnHolder getColumnHolder(final String columnName)
+        {
+          return index.getColumnHolder(columnName);
+        }
+      };
+      final QueryableIndexCursorFactory factory = new QueryableIndexCursorFactory(descending);
+      final TimeseriesQueryEngine engine = new TimeseriesQueryEngine(buffers);
+      for (final boolean filtered : List.of(false, true)) {
+        for (final StringEncoding encoding : StringEncoding.values()) {
+          final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                              .dataSource("test")
+                                              .intervals(List.of(Intervals.ETERNITY))
+                                              .granularity(Granularities.ALL)
+                                              .filters(filtered ? new SelectorDimFilter("tenant", "A", null) : null)
+                                              .aggregators(new HllSketchBuildAggregatorFactory(
+                                                  "sketch", "dim", 4, "HLL_4", encoding, false, false
+                                              ))
+                                              .context(Map.of("vectorize", "false"))
+                                              .build();
+          final TimeseriesQuery enabled = query.withOverriddenContext(Map.of(
+              "indexOnlyAggregation", true, "indexOnlyCostRatio", 1
+          ));
+          assertSketchEquals(
+              engine.process(query, factory, null, null).toList().getFirst().getValue().getMetric("sketch"),
+              engine.process(enabled, factory, null, null).toList().getFirst().getValue().getMetric("sketch")
+          );
+          try (final CursorHolder holder = factory.makeCursorHolder(TimeseriesQueryEngine.makeCursorBuildSpec(enabled, null))) {
+            Assertions.assertFalse(holder.isPreAggregated());
           }
         }
       }
