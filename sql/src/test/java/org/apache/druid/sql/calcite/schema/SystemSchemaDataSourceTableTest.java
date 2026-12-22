@@ -30,7 +30,8 @@ import org.junit.jupiter.api.Test;
 public class SystemSchemaDataSourceTableTest
 {
   /**
-   * The segment tables offer a native datasource only when the Druid engine is enabled for system tables.
+   * The {@code sys.segments} and {@code sys.server_segments} tables offer a native datasource only when native execution
+   * is enabled for system tables.
    */
   @Test
   public void testSegmentsTablesOfferDataSourceOnlyWhenEnabled()

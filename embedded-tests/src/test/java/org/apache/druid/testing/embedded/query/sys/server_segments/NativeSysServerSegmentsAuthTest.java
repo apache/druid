@@ -52,13 +52,15 @@ import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * Authorization of {@code sys.server_segments} on the Druid engine, with SQL and native queries, as users with given
- * permissions.
+ * Authorization of {@code sys.server_segments}, with SQL on the Druid engine and on the Broker's SQL interpreter, and
+ * with native queries, as users with given permissions.
  * A caller needs STATE READ, and sees only the segments of the datasources it has DATASOURCE READ on.
  * The cluster holds one segment in each of two datasources, and is queried on the Broker.
  * The SYSTEM_TABLE READ check of {@code druid.auth.authorizeSystemTablesDirectly} is the same for every system table,
@@ -114,21 +116,29 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
   }
 
   /**
-   * SQL on the Druid engine needs STATE READ, and counts only the segments of datasources the caller may read.
+   * SQL needs STATE READ, and counts only the segments of datasources the caller may read, with the same results on the
+   * Druid engine and on the Broker's SQL interpreter.
    * The Historical holds a segment of each datasource, so an unauthorized segment would change the count.
-   * Vectorized and row-by-row queries read the table through different cursors, and each authorizes the rows.
+   * On the Druid engine, vectorized and row-by-row queries read the table through different cursors, and each
+   * authorizes the rows.
    */
-  @Test
-  public void testSqlReturnsSegmentsOfReadableDatasources()
+  @ParameterizedTest(name = "useDruidEngine = {0}")
+  @ValueSource(booleans = {true, false})
+  public void testSqlReturnsSegmentsOfReadableDatasources(final boolean useDruidEngine)
   {
-    assertPlannedOnDruidEngine(SEGMENT_COUNT_SQL);
+    assertPlannedOnDruidEngine(SEGMENT_COUNT_SQL, useDruidEngine);
     for (final Vectorize vectorize : List.of(Vectorize.FORCE, Vectorize.FALSE)) {
-      Assertions.assertEquals("localhost:8083,2", countSegments(adminClient, vectorize));
-      Assertions.assertEquals("localhost:8083,1", countSegments(stateWithDatasourceUser, vectorize));
-      Assertions.assertEquals("", countSegments(stateUser, vectorize));
+      Assertions.assertEquals("localhost:8083,2", countSegments(adminClient, useDruidEngine, vectorize));
+      Assertions.assertEquals("localhost:8083,1", countSegments(stateWithDatasourceUser, useDruidEngine, vectorize));
+      Assertions.assertEquals("", countSegments(stateUser, useDruidEngine, vectorize));
     }
-    final String forbidden =
-        sql(noPermissionUser, SEGMENT_COUNT_SQL, Vectorize.TRUE, HttpResponseStatus.FORBIDDEN).getContent();
+    final String forbidden = sql(
+        noPermissionUser,
+        SEGMENT_COUNT_SQL,
+        useDruidEngine,
+        Vectorize.TRUE,
+        HttpResponseStatus.FORBIDDEN
+    ).getContent();
     Assertions.assertTrue(forbidden.contains("Insufficient permission to view servers"), forbidden);
   }
 
@@ -147,24 +157,25 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
   /**
    * Returns the number of segments that the caller sees on each server, as CSV.
    */
-  private String countSegments(final HttpClient client, final Vectorize vectorize)
+  private String countSegments(final HttpClient client, final boolean useDruidEngine, final Vectorize vectorize)
   {
-    return sql(client, SEGMENT_COUNT_SQL, vectorize, HttpResponseStatus.OK).getContent().trim();
+    return sql(client, SEGMENT_COUNT_SQL, useDruidEngine, vectorize, HttpResponseStatus.OK).getContent().trim();
   }
 
   /**
-   * Sends SQL to the Broker with the Druid engine for system tables, and checks the response status.
+   * Sends SQL to the Broker, with or without the Druid engine for system tables, and checks the response status.
    */
   private StatusResponseHolder sql(
       final HttpClient client,
       final String sql,
+      final boolean useDruidEngine,
       final Vectorize vectorize,
       final HttpResponseStatus expectedStatus
   )
   {
     final Map<String, Object> context = QueryContext.ofMap(
         QueryContextParameters.USE_DRUID_ENGINE_FOR_SYSTEM_TABLES,
-        true,
+        useDruidEngine,
         QueryContextParameters.VECTORIZE,
         vectorize
     );
@@ -183,13 +194,19 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
   }
 
   /**
-   * Checks, as the admin, that the Broker plans the SQL on the Druid engine, so the test can't pass on the Broker's
-   * SQL interpreter, which returns the same rows and errors.
+   * Checks, as the admin, whether the Broker plans the SQL on the Druid engine, so the test can't pass on the wrong
+   * path, since both return the same rows and errors.
    */
-  private void assertPlannedOnDruidEngine(final String sql)
+  private void assertPlannedOnDruidEngine(final String sql, final boolean useDruidEngine)
   {
-    final String plan = sql(adminClient, "EXPLAIN PLAN FOR " + sql, Vectorize.TRUE, HttpResponseStatus.OK).getContent();
-    Assertions.assertTrue(plan.contains("systemTable"), plan);
+    final String plan = sql(
+        adminClient,
+        "EXPLAIN PLAN FOR " + sql,
+        useDruidEngine,
+        Vectorize.TRUE,
+        HttpResponseStatus.OK
+    ).getContent();
+    Assertions.assertEquals(useDruidEngine, plan.contains("systemTable"), plan);
   }
 
   /**
