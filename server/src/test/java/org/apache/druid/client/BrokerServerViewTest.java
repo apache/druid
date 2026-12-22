@@ -262,6 +262,32 @@ public class BrokerServerViewTest
   }
 
   @Test
+  public void testGetDruidServersMatchingFilter() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    segmentAddedLatch = new CountDownLatch(2);
+    segmentRemovedLatch = new CountDownLatch(0);
+
+    setupViews();
+
+    final DruidServer server = setupHistoricalServer("default_tier", "localhost:0", 0);
+    final DruidServer otherServer = setupHistoricalServer("default_tier", "localhost:1", 0);
+    final DataSegment segment = dataSegmentWithIntervalAndVersion("2011-04-01/2011-04-03", "v1");
+    baseView.addSegment(server, segment);
+    baseView.addSegment(otherServer, segment);
+    Assertions.assertTrue(awaitLatch(segmentViewInitLatch));
+    Assertions.assertTrue(awaitLatch(segmentAddedLatch));
+
+    final List<ImmutableDruidServer> servers =
+        brokerServerView.getDruidServers(metadata -> "localhost:0".equals(metadata.getHost()));
+    Assertions.assertEquals(1, servers.size());
+    Assertions.assertEquals(server.getMetadata(), servers.get(0).getMetadata());
+    Assertions.assertEquals(List.of(segment), List.copyOf(servers.get(0).iterateAllSegments()));
+
+    Assertions.assertEquals(List.of(), brokerServerView.getDruidServers(metadata -> false));
+  }
+
+  @Test
   public void testMultipleServerAndBroker() throws Exception
   {
     segmentViewInitLatch = new CountDownLatch(1);

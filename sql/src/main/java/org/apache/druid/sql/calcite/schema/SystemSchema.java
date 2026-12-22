@@ -66,6 +66,7 @@ import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
+import org.apache.druid.server.system.table.ServerSegmentsTableDescriptor;
 import org.apache.druid.server.system.table.ServersTableDataProvider;
 import org.apache.druid.server.system.table.ServersTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableAuthorization;
@@ -96,7 +97,6 @@ import java.util.stream.IntStream;
 public class SystemSchema extends AbstractTableSchema
 {
   public static final String SERVERS_TABLE = "servers";
-  public static final String SERVER_SEGMENTS_TABLE = "server_segments";
   public static final String TASKS_TABLE = "tasks";
   public static final String SUPERVISOR_TABLE = "supervisors";
   public static final String QUERIES_TABLE = "queries";
@@ -132,12 +132,6 @@ public class SystemSchema extends AbstractTableSchema
   }
 
   static final RowSignature SEGMENTS_SIGNATURE = SegmentsTableDescriptor.ROW_SIGNATURE;
-
-  static final RowSignature SERVER_SEGMENTS_SIGNATURE = RowSignature
-      .builder()
-      .add("server", ColumnType.STRING)
-      .add("segment_id", ColumnType.STRING)
-      .build();
 
   static final RowSignature TASKS_SIGNATURE = RowSignature
       .builder()
@@ -269,7 +263,12 @@ public class SystemSchema extends AbstractTableSchema
           authenticationResult,
           SystemTableModule.isEnabled(properties)
       );
-      case SERVER_SEGMENTS_TABLE -> new ServerSegmentsTable(serverView, authorizerMapper, authenticationResult);
+      case ServerSegmentsTableDescriptor.TABLE_NAME -> new ServerSegmentsTable(
+          serverView,
+          authorizerMapper,
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
+      );
       case TASKS_TABLE -> new TasksTable(overlordClient, authorizerMapper, authenticationResult);
       case SUPERVISOR_TABLE -> new SupervisorsTable(overlordClient, authorizerMapper, authenticationResult);
       case SystemServerPropertiesTable.TABLE_NAME -> new SystemServerPropertiesTable(
@@ -491,27 +490,30 @@ public class SystemSchema extends AbstractTableSchema
   /**
    * This table contains row per segment per server.
    */
-  static class ServerSegmentsTable extends AbstractTable implements ScannableTable
+  static class ServerSegmentsTable extends AbstractTable implements ScannableTable, SystemTableDataSourceTable
   {
     private final TimelineServerView serverView;
     private final AuthorizerMapper authorizerMapper;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public ServerSegmentsTable(
         TimelineServerView serverView,
         AuthorizerMapper authorizerMapper,
-        AuthenticationResult authenticationResult
+        AuthenticationResult authenticationResult,
+        boolean enableDruidEngineForSystemTables
     )
     {
       this.serverView = serverView;
       this.authorizerMapper = authorizerMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
     @Override
     public RelDataType getRowType(RelDataTypeFactory typeFactory)
     {
-      return RowSignatures.toRelDataType(SERVER_SEGMENTS_SIGNATURE, typeFactory);
+      return RowSignatures.toRelDataType(ServerSegmentsTableDescriptor.ROW_SIGNATURE, typeFactory);
     }
 
     @Override
@@ -521,13 +523,20 @@ public class SystemSchema extends AbstractTableSchema
     }
 
     @Override
+    @Nullable
+    public DruidTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new ServerSegmentsDataSourceTable() : null;
+    }
+
+    @Override
     public Enumerable<Object[]> scan(DataContext root)
     {
       checkStateReadAccessForServers(authenticationResult, authorizerMapper);
 
       final List<Object[]> rows = new ArrayList<>();
       final List<ImmutableDruidServer> druidServers = serverView.getDruidServers();
-      final int serverSegmentsTableSize = SERVER_SEGMENTS_SIGNATURE.size();
+      final int serverSegmentsTableSize = ServerSegmentsTableDescriptor.ROW_SIGNATURE.size();
       for (ImmutableDruidServer druidServer : druidServers) {
         final Iterable<DataSegment> authorizedServerSegments = AuthorizationUtils.filterAuthorizedResources(
             authenticationResult,
@@ -540,6 +549,7 @@ public class SystemSchema extends AbstractTableSchema
           Object[] row = new Object[serverSegmentsTableSize];
           row[0] = druidServer.getHost();
           row[1] = segment.getId().toString();
+          row[2] = segment.getDataSource();
           rows.add(row);
         }
       }

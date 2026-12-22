@@ -514,4 +514,18 @@ public class BrokerServerView implements TimelineServerView
                   .map(queryableDruidServer -> queryableDruidServer.getServer().toImmutableDruidServer())
                   .collect(Collectors.toList());
   }
+
+  @Override
+  public List<ImmutableDruidServer> getDruidServers(
+      final java.util.function.Predicate<DruidServerMetadata> filter
+  )
+  {
+    // Override default implementation to not copy the segments of servers that don't match.
+    return clients.values()
+                  .stream()
+                  .map(QueryableDruidServer::getServer)
+                  .filter(server -> filter.test(server.getMetadata()))
+                  .map(DruidServer::toImmutableDruidServer)
+                  .toList();
+  }
 }
