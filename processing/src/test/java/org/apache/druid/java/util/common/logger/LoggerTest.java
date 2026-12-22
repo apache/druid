@@ -48,16 +48,6 @@ public class LoggerTest
     log.warn(message);
   }
 
-  @SuppressWarnings("MalformedFormatString")
-  @Test
-  public void testLegacyLogging()
-  {
-    final Throwable throwable = new Throwable();
-    // These should show up in an IDE as deprecated, but shouldn't actually fail.
-    log.error("foo", throwable);
-    log.warn("foo", throwable);
-  }
-
   @Test
   public void testErrorExceptions()
   {

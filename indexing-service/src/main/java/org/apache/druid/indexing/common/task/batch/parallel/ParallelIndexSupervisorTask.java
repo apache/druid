@@ -777,7 +777,7 @@ public class ParallelIndexSupervisorTask extends AbstractBatchIndexTask
                      + " All rows may have invalid timestamps or have been filtered out.";
 
         LOG.warn(msg);
-        return TaskStatus.success(getId(), msg);
+        return TaskStatus.success(getId());
       }
 
       if (partitionsSpec.getNumShards() == null) {
@@ -895,12 +895,12 @@ public class ParallelIndexSupervisorTask extends AbstractBatchIndexTask
         if (getIngestionMode() == IngestionMode.REPLACE) {
           // In REPLACE mode, publish segments (and tombstones, when called for) even when no new data was produced
           publishSegments(toolbox, Collections.emptyMap());
-          TaskStatus taskStatus = TaskStatus.success(getId(), msg);
+          TaskStatus taskStatus = TaskStatus.success(getId());
           updateAndWriteCompletionReports(taskStatus);
           return taskStatus;
         } else {
           LOG.warn(msg);
-          return TaskStatus.success(getId(), msg);
+          return TaskStatus.success(getId());
         }
       }
     }

@@ -1018,6 +1018,11 @@ public class TaskQueue
     final CoordinatorRunStats stats = new CoordinatorRunStats();
     stats.add(Stats.TaskQueue.STATUS_UPDATES_IN_QUEUE, queuedUpdates);
     stats.add(Stats.TaskQueue.HANDLED_STATUS_UPDATES, handledUpdates);
+    getSuccessfulTaskCount().forEach((rowKey, count) -> stats.add(Stats.TaskQueue.SUCCESSFUL_TASKS, rowKey, count));
+    getFailedTaskCount().forEach((rowKey, count) -> stats.add(Stats.TaskQueue.FAILED_TASKS, rowKey, count));
+    getRunningTaskCount().forEach((rowKey, count) -> stats.add(Stats.TaskQueue.RUNNING_TASKS, rowKey, count));
+    getPendingTaskCount().forEach((rowKey, count) -> stats.add(Stats.TaskQueue.PENDING_TASKS, rowKey, count));
+    getWaitingTaskCount().forEach((rowKey, count) -> stats.add(Stats.TaskQueue.WAITING_TASKS, rowKey, count));
     return stats;
   }
 
