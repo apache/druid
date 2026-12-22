@@ -22,6 +22,7 @@ package org.apache.druid.server.system.table;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -36,12 +37,14 @@ import org.apache.druid.segment.vector.VectorCursor;
 import org.apache.druid.segment.vector.VectorObjectSelector;
 import org.apache.druid.segment.vector.VectorValueSelector;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -58,6 +61,12 @@ public class SystemTableVectorCursorTest
       new Object[]{"allowed", null},
       new Object[]{"allowed", 4}
   );
+
+  @BeforeAll
+  public static void setUpClass()
+  {
+    ExpressionProcessing.initializeForTests();
+  }
 
   /**
    * A query with a filter reads rows one at a time, which applies the filter; other queries can vectorize.
@@ -117,6 +126,34 @@ public class SystemTableVectorCursorTest
         List.of(List.of("allowed", 1L), Arrays.asList("allowed", null, "allowed", 4L)),
         batches
     );
+  }
+
+  /**
+   * Masked values are read through constant virtual columns beneath the query, so vectors hold the replacements.
+   * Rows are still authorized on the real values, which the access reads.
+   */
+  @Test
+  public void testReadsMaskedValues()
+  {
+    final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]), Map.of("datasource", "hidden"));
+    final SystemTableCursorFactory cursorFactory = new SystemTableCursorFactory(
+        (filters, columns, maxRows) -> SystemTableRowGroup.fromRows(ROWS, columns, maxRows),
+        SIGNATURE,
+        Set.of("datasource"),
+        access
+    );
+
+    final List<Object> datasources = new ArrayList<>();
+    try (CursorHolder holder = cursorFactory.makeCursorHolder(spec(4, null))) {
+      final VectorCursor cursor = holder.asVectorCursor();
+      final VectorObjectSelector datasource = cursor.getColumnSelectorFactory().makeObjectSelector("datasource");
+      while (!cursor.isDone()) {
+        datasources.addAll(Arrays.asList(datasource.getObjectVector()).subList(0, cursor.getCurrentVectorSize()));
+        cursor.advance();
+      }
+    }
+
+    Assertions.assertEquals(List.of("hidden", "hidden", "hidden"), datasources);
   }
 
   /**

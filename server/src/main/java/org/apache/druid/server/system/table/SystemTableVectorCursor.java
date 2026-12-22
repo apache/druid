@@ -71,7 +71,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
 
   /**
    * @param rowGroups            starts a pass over the provider's row groups, of at most the query's vector size
-   * @param access               the rows the caller may read
+   * @param access               the rows the caller may read; masked values are read through the build spec's virtual columns
    * @param authorizationColumns the columns the caller's access reads
    * @param columns              the columns the provider fills
    */

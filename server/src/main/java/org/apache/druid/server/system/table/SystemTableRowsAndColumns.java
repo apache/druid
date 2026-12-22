@@ -199,11 +199,22 @@ public class SystemTableRowsAndColumns implements RowsAndColumns, CloseableShape
       return new ArrayListRowsAndColumns<>(new ArrayList<>(), cursorFactory.getRowAdapter(), rowSignature);
     }
 
-    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(rowSignature, readColumns, authorizationColumns);
+    final SystemTableColumnSelection columns = SystemTableColumnSelection.of(
+        rowSignature,
+        SystemTableCursorFactory.unmaskedColumns(rowSignature, readColumns, access),
+        authorizationColumns
+    );
+    // These rows are held as they're read, so the values that the caller may not read are replaced in the rows,
+    // before the filter reads them, rather than by virtual columns.
+    // Filters on the replaced columns aren't pushed down, as for the cursor factory.
     Sequence<Object[]> tableRows = SystemTableCursorFactory.makeAuthorizedRowSequence(
         SystemTableRowGroup.toRows(
             provider.getRowGroups(
-                SystemTableCursorFactory.getPushdownFilters(provider, filter, VirtualColumns.EMPTY),
+                SystemTableCursorFactory.getPushdownFilters(
+                    provider,
+                    filter,
+                    SystemTableCursorFactory.maskingVirtualColumns(access, rowSignature)
+                ),
                 columns,
                 SystemTableCursorFactory.ROW_GROUP_SIZE
             ),
@@ -211,6 +222,11 @@ public class SystemTableRowsAndColumns implements RowsAndColumns, CloseableShape
         ),
         access
     );
+    if (access.masksValues()) {
+      final int[] maskedColumns = access.maskedColumns(rowSignature);
+      final Object[] replacements = access.replacements(rowSignature);
+      tableRows = tableRows.map(row -> SystemTableAccess.mask(row, maskedColumns, replacements));
+    }
 
     if (filter != null) {
       final AtomicReference<Object[]> currentRow = new AtomicReference<>();
