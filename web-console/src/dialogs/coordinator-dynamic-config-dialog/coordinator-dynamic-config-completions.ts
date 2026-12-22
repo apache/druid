@@ -167,7 +167,8 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
     completions: [
       {
         value: 'true',
-        documentation: 'Prefer assigning to a Historical already serving the same load spec (default)',
+        documentation:
+          'Prefer assigning to a Historical already serving the same load spec (default)',
       },
       { value: 'false', documentation: 'Assign using the normal strategy' },
     ],
