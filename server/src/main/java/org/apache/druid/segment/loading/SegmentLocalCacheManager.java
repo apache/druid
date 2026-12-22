@@ -43,6 +43,7 @@ import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentLazyLoadFailCallback;
 import org.apache.druid.segment.file.PartialSegmentFileMapperV10;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 import org.apache.druid.server.coordinator.loading.PartialLoadProfile;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -127,6 +128,13 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
   private final IndexIO indexIO;
 
   private final StorageLoadingThreadPool virtualStorageLoadingThreadPool;
+
+  /**
+   * Decides per segment whether {@link #bootstrap} loads its columns lazily.
+   * Only consulted for {@link CompleteSegmentCacheEntry}; partial-segment entries already defer building their index
+   * until first use.
+   */
+  private final HistoricalStartupCacheLoadStrategy startupCacheLoadStrategy;
   private ExecutorService loadOnBootstrapExec = null;
   private ExecutorService loadOnDownloadExec = null;
 
@@ -147,7 +155,18 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
     this.indexIO = indexIO;
     this.jsonMapper = mapper;
 
+    this.startupCacheLoadStrategy = config.getStartupCacheLoadStrategy();
+
     log.info("Using storage location strategy[%s].", this.strategy.getClass().getSimpleName());
+    log.info("Using startup cache load strategy[%s].", startupCacheLoadStrategy);
+    if (config.isLazyLoadOnStart() != null) {
+      log.warn(
+          "druid.segmentCache.lazyLoadOnStart[%s] is deprecated, use druid.segmentCache.startupLoadStrategy.type "
+          + "instead. Using startup cache load strategy[%s].",
+          config.isLazyLoadOnStart(),
+          startupCacheLoadStrategy
+      );
+    }
 
     if (config.isVirtualStorage()) {
       if (config.getNumThreadsToLoadSegmentsIntoPageCacheOnDownload() > 0) {
@@ -2378,8 +2397,14 @@ public class SegmentLocalCacheManager implements SegmentCacheManager
           }
           final SegmentizerFactory factory = getSegmentFactory(storageDir);
 
+          // Only bootstrap() sets a non-NOOP callback.
+          // So the startup strategy applies only to segments loaded on startup.
           @SuppressWarnings("ObjectEquality")
-          final boolean lazy = config.isLazyLoadOnStart() && lazyLoadCallback != SegmentLazyLoadFailCallback.NOOP;
+          final boolean lazy = lazyLoadCallback != SegmentLazyLoadFailCallback.NOOP
+                               && startupCacheLoadStrategy.shouldLoadLazily(dataSegment);
+          if (lazy) {
+            log.debug("Loading segment[%s] lazily on bootstrap.", dataSegment.getId());
+          }
           final Segment segment = factory.factorize(dataSegment, storageDir, lazy, lazyLoadCallback);
           // wipe load callback after calling
           lazyLoadCallback = SegmentLazyLoadFailCallback.NOOP;

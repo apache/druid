@@ -54,7 +54,7 @@
   "jetty/threadPool/max": [],
   "jetty/threadPool/min": [],
   "jetty/threadPool/queueSize": [],
-  "jetty/threadPool/ready": [],
+  "jetty/threadPool/reserved": [],
   "jetty/threadPool/total": [],
   "jetty/threadPool/utilizationRate": [],
   "jetty/threadPool/utilized": [],

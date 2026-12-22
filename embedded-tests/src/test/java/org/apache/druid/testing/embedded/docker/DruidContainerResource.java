@@ -20,6 +20,7 @@
 package org.apache.druid.testing.embedded.docker;
 
 import org.apache.druid.error.InvalidInput;
+import org.apache.druid.guice.ExtensionsConfig;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -63,7 +64,7 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
    * interfere with the functioning of DruidContainer-based services.
    */
   private static final Set<String> FORBIDDEN_PROPERTIES = Set.of(
-      "druid.extensions.modulesForEmbeddedTests"
+      ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY
   );
 
   /**

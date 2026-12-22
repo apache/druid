@@ -68,6 +68,7 @@ import org.apache.druid.query.aggregation.SerializablePairLongDoubleComplexMetri
 import org.apache.druid.query.aggregation.SerializablePairLongFloatComplexMetricSerde;
 import org.apache.druid.query.aggregation.SerializablePairLongLongComplexMetricSerde;
 import org.apache.druid.query.aggregation.SerializablePairLongStringComplexMetricSerde;
+import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
 import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.any.DoubleAnyAggregatorFactory;
 import org.apache.druid.query.aggregation.any.FloatAnyAggregatorFactory;
@@ -5444,6 +5445,98 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testSimpleStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(dim1), MAX(dim2) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(
+                      new StringMaxAggregatorFactory("a0", "dim1"),
+                      new StringMaxAggregatorFactory("a1", "dim2")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupedStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT dim2, MAX(dim1) FROM druid.foo GROUP BY dim2",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(aggregators(new StringMaxAggregatorFactory("a0", "dim1")))
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, "abc"},
+            new Object[]{"", "2"},
+            new Object[]{"a", "1"},
+            new Object[]{"abc", "def"}
+        )
+    );
+  }
+
+  @Test
+  public void testExpressionAndMultiValueStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(UPPER(dim1)), MAX(dim3) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(expressionVirtualColumn("v0", "upper(\"dim1\")", ColumnType.STRING))
+                  .aggregators(aggregators(
+                      new StringMaxAggregatorFactory("a0", "v0"),
+                      new StringMaxAggregatorFactory("a1", "dim3")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"DEF", "d"}
+        )
+    );
+  }
+
+  @Test
+  public void testEmptyStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(dim2) FROM druid.foo WHERE dim1 = 'nonexistent'",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .filters(equality("dim1", "nonexistent", ColumnType.STRING))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(new StringMaxAggregatorFactory("a0", "dim2")))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null}
+        )
+    );
+  }
+
+  @Test
   public void testSimpleAggregations()
   {
     testQuery(
@@ -10032,7 +10125,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         + "WHERE EXTRACT(YEAR FROM __time) = 2000\n"
         + "AND EXTRACT(MILLISECOND FROM __time) = 695\n"
         + "AND EXTRACT(ISODOW FROM __time) = 6\n"
-        + "AND EXTRACT(ISOYEAR FROM __time) = 2000\n"
+        + "AND EXTRACT(ISOYEAR FROM __time) = 1999\n"
         + "AND EXTRACT(DECADE FROM __time) = 200\n"
         + "AND EXTRACT(CENTURY FROM __time) = 20\n"
         + "AND EXTRACT(MILLENNIUM FROM __time) = 2\n",
@@ -10061,7 +10154,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           equality("v0", 2000L, ColumnType.LONG),
                           equality("v1", 695L, ColumnType.LONG),
                           equality("v2", 6L, ColumnType.LONG),
-                          equality("v3", 2000L, ColumnType.LONG),
+                          equality("v3", 1999L, ColumnType.LONG),
                           equality("v4", 200L, ColumnType.LONG),
                           equality("v5", 20L, ColumnType.LONG),
                           equality("v6", 2L, ColumnType.LONG)
@@ -17155,6 +17248,114 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   /**
+   * A subquery ordered by a non-time column is sorted by a window query, whose scan computes the expression columns.
+   * The query has the shape of the web console's segments query, which divides by a column that can be 0 or null.
+   * <p/>
+   * The coupled and decoupled plans differ only in the subquery's scan, so the decoupled planner checks results only.
+   * The coupled planner reads every column of numfoo, as expected below, and the decoupled planner reads only the
+   * columns the query uses.
+   */
+  @DecoupledTestConfig(ignoreExpectedQueriesReason = IgnoreQueriesReason.EQUIV_PLAN)
+  @Test
+  public void testScanAndSortWithExpressionColumn()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql(
+            """
+            WITH s AS (
+              SELECT "dim1", "dim4", "dim5", "m1", "l1",
+                CASE WHEN "l1" <> 0 THEN (1000000 / "l1") ELSE 0 END AS "r"
+              FROM (SELECT * FROM numfoo LIMIT 100)
+            )
+            SELECT * FROM s ORDER BY "dim4" DESC, "dim5" DESC LIMIT 5
+            """
+        )
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    newScanQueryBuilder()
+                        .dataSource(CalciteTests.DATASOURCE3)
+                        .intervals(querySegmentSpec(Filtration.eternity()))
+                        .columns(
+                            "__time", "dim1", "dim2", "dim3", "dim4", "dim5", "dim6", "dbl1", "dbl2", "f1", "f2",
+                            "l1", "l2", "cnt", "m1", "m2", "unique_dim1"
+                        )
+                        .columnTypes(
+                            ColumnType.LONG,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.DOUBLE,
+                            ColumnType.DOUBLE,
+                            ColumnType.FLOAT,
+                            ColumnType.FLOAT,
+                            ColumnType.LONG,
+                            ColumnType.LONG,
+                            ColumnType.LONG,
+                            ColumnType.FLOAT,
+                            ColumnType.DOUBLE,
+                            ColumnType.ofComplex("hyperUnique")
+                        )
+                        .limit(100)
+                        .build()
+                )
+                .setSignature(
+                    RowSignature.builder()
+                        .add("dim1", ColumnType.STRING)
+                        .add("dim4", ColumnType.STRING)
+                        .add("dim5", ColumnType.STRING)
+                        .add("m1", ColumnType.FLOAT)
+                        .add("l1", ColumnType.LONG)
+                        .add("v0", ColumnType.LONG)
+                        .build()
+                )
+                .setOperators(
+                    // Sort, keeping only the first 5 rows.
+                    new NaiveTopNOperatorFactory(
+                        List.of(
+                            new ColumnWithDirection("dim4", ColumnWithDirection.Direction.DESC),
+                            new ColumnWithDirection("dim5", ColumnWithDirection.Direction.DESC)
+                        ),
+                        new OffsetLimit(0, 5)
+                    ),
+                    // After the sort, project the output columns, including v0.
+                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
+                        .setProjectedColumns("dim1", "dim4", "dim5", "m1", "l1", "v0")
+                        .build()
+                )
+                .setLeafOperators(
+                    // Before the sort, read the subquery's rows and compute v0, the CASE expression, for every row.
+                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
+                        .setOffsetLimit(0, Long.MAX_VALUE)
+                        .setProjectedColumns("dim1", "dim4", "dim5", "m1", "l1", "v0")
+                        .setVirtualColumns(
+                            expressionVirtualColumn(
+                                "v0",
+                                "case_searched((\"l1\" != 0),(1000000 / \"l1\"),0)",
+                                ColumnType.LONG
+                            )
+                        )
+                        .build()
+                )
+                .build()
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", "b", "ad", 4.0f, null, 0L},
+                new Object[]{"abc", "b", "ab", 6.0f, null, 0L},
+                new Object[]{"def", "b", "aa", 5.0f, null, 0L},
+                new Object[]{"2", "a", "ba", 3.0f, 0L, 0L},
+                new Object[]{"10.1", "a", "ab", 2.0f, 325323L, 3L}
+            )
+        )
+        .run();
+  }
+
+  /**
    * When the outer query selects fewer columns than the subquery, the top-N sort still applies the limit.
    * No operator after it applies the limit again.
    */
@@ -17184,6 +17385,32 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             Assertions.assertNull(((ScanOperatorFactory) operator).getOffsetLimit());
           }
         })
+        .run();
+  }
+
+  /**
+   * The sort column is not in the output of the sorted subquery, but the sort must still read it.
+   */
+  @Test
+  public void testScanAndSortByColumnTheSubqueryDrops()
+  {
+    msqIncompatible();
+    // The GROUP BY over the window query cannot vectorize.
+    cannotVectorize();
+    testBuilder()
+        .sql(
+            """
+            SELECT d, COUNT(*) FROM (
+              SELECT dim1 AS d FROM (SELECT dim1, m1 FROM foo LIMIT 100) ORDER BY m1 DESC LIMIT 2 OFFSET 1
+            ) GROUP BY d
+            """
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 1L},
+                new Object[]{"def", 1L}
+            )
+        )
         .run();
   }
 

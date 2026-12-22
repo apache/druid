@@ -24,10 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Function;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.Iterables;
-import com.google.common.collect.Sets;
 import com.google.inject.Provider;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.ints.IntSet;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.DefaultEnumerable;
 import org.apache.calcite.linq4j.Enumerable;
@@ -41,42 +38,38 @@ import org.apache.calcite.schema.ProjectableFilterableTable;
 import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractTable;
-import org.apache.druid.client.DruidServer;
 import org.apache.druid.client.FilteredServerInventoryView;
 import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.common.guava.FutureUtils;
-import org.apache.druid.discovery.DataNodeService;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
-import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStatus;
-import org.apache.druid.java.util.common.ISE;
-import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
-import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.query.QueryConfigProvider;
+import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
-import org.apache.druid.segment.column.ValueType;
-import org.apache.druid.segment.metadata.AvailableSegmentMetadata;
-import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizationResult;
 import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
-import org.apache.druid.server.security.ForbiddenException;
 import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 import org.apache.druid.server.system.module.SystemTableModule;
+import org.apache.druid.server.system.table.SegmentsTableDescriptor;
+import org.apache.druid.server.system.table.ServersTableDataProvider;
+import org.apache.druid.server.system.table.ServersTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableAuthorization;
+import org.apache.druid.server.system.table.SystemTableRowAuthorizer;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
@@ -87,58 +80,31 @@ import org.apache.druid.sql.http.GetQueriesResponse;
 import org.apache.druid.sql.http.QueryInfo;
 import org.apache.druid.sql.http.SqlEngineRegistry;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.timeline.SegmentId;
-import org.apache.druid.timeline.SegmentStatusInCluster;
 
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 public class SystemSchema extends AbstractTableSchema
 {
-  public static final String SEGMENTS_TABLE = "segments";
   public static final String SERVERS_TABLE = "servers";
   public static final String SERVER_SEGMENTS_TABLE = "server_segments";
   public static final String TASKS_TABLE = "tasks";
   public static final String SUPERVISOR_TABLE = "supervisors";
   public static final String QUERIES_TABLE = "queries";
 
-  private static final Function<SegmentStatusInCluster, Iterable<ResourceAction>>
-      SEGMENT_STATUS_IN_CLUSTER_RA_GENERATOR = segment ->
-      Collections.singletonList(AuthorizationUtils.DATASOURCE_READ_RA_GENERATOR.apply(
-          segment.getDataSegment().getDataSource())
-      );
-
   private static final Function<DataSegment, Iterable<ResourceAction>> SEGMENT_RA_GENERATOR =
       segment -> Collections.singletonList(AuthorizationUtils.DATASOURCE_READ_RA_GENERATOR.apply(
           segment.getDataSource())
       );
-
-  private static final long REPLICATION_FACTOR_UNKNOWN = -1L;
-
-  /**
-   * Booleans constants represented as long type,
-   * where 1 = true and 0 = false to make it easy to count number of segments
-   * which are published, available etc.
-   */
-  private static final long IS_ACTIVE_FALSE = 0L;
-  private static final long IS_ACTIVE_TRUE = 1L;
-  private static final long IS_PUBLISHED_FALSE = 0L;
-  private static final long IS_PUBLISHED_TRUE = 1L;
-  private static final long IS_AVAILABLE_TRUE = 1L;
-  private static final long IS_OVERSHADOWED_FALSE = 0L;
-  private static final long IS_OVERSHADOWED_TRUE = 1L;
 
   /**
    * Whether a system table is planned as a {@code SystemTableDataSource} instead of on the Bindable path. The native
@@ -165,68 +131,7 @@ public class SystemSchema extends AbstractTableSchema
     return dataSourceTable == null ? null : dataSourceTable.asDataSourceTable();
   }
 
-  static final RowSignature SEGMENTS_SIGNATURE = RowSignature
-      .builder()
-      .add("segment_id", ColumnType.STRING)
-      .add("datasource", ColumnType.STRING)
-      .add("start", ColumnType.STRING)
-      .add("end", ColumnType.STRING)
-      .add("size", ColumnType.LONG)
-      .add("version", ColumnType.STRING)
-      .add("partition_num", ColumnType.LONG)
-      .add("num_replicas", ColumnType.LONG)
-      .add("num_rows", ColumnType.LONG)
-      .add("is_active", ColumnType.LONG)
-      .add("is_published", ColumnType.LONG)
-      .add("is_available", ColumnType.LONG)
-      .add("is_realtime", ColumnType.LONG)
-      .add("is_overshadowed", ColumnType.LONG)
-      .add("shard_spec", ColumnType.STRING)
-      .add("dimensions", ColumnType.STRING)
-      .add("metrics", ColumnType.STRING)
-      .add("projections", ColumnType.STRING)
-      .add("last_compaction_state", ColumnType.STRING)
-      .add("replication_factor", ColumnType.LONG)
-      .add("binary_version", ColumnType.LONG)
-      .build();
-
-  /**
-   * List of [0..n) where n is the size of {@link #SEGMENTS_SIGNATURE}.
-   */
-  private static final int[] SEGMENTS_PROJECT_ALL = IntStream.range(0, SEGMENTS_SIGNATURE.size()).toArray();
-
-  /**
-   * Fields in {@link #SEGMENTS_SIGNATURE} that are serialized with {@link ObjectMapper#writeValueAsString(Object)}.
-   */
-  private static final IntSet SEGMENTS_JSON_FIELDS = new IntOpenHashSet(
-      new int[]{
-          SEGMENTS_SIGNATURE.indexOf("shard_spec"),
-          SEGMENTS_SIGNATURE.indexOf("dimensions"),
-          SEGMENTS_SIGNATURE.indexOf("metrics"),
-          SEGMENTS_SIGNATURE.indexOf("projections"),
-          SEGMENTS_SIGNATURE.indexOf("last_compaction_state")
-      }
-  );
-
-  static final RowSignature SERVERS_SIGNATURE = RowSignature
-      .builder()
-      .add("server", ColumnType.STRING)
-      .add("host", ColumnType.STRING)
-      .add("plaintext_port", ColumnType.LONG)
-      .add("tls_port", ColumnType.LONG)
-      .add("server_type", ColumnType.STRING)
-      .add("tier", ColumnType.STRING)
-      .add("curr_size", ColumnType.LONG)
-      .add("max_size", ColumnType.LONG)
-      .add("storage_size", ColumnType.LONG)
-      .add("is_leader", ColumnType.LONG)
-      .add("start_time", ColumnType.STRING)
-      .add("version", ColumnType.STRING)
-      .add("build_revision", ColumnType.STRING)
-      .add("labels", ColumnType.STRING)
-      .add("available_processors", ColumnType.LONG)
-      .add("total_memory", ColumnType.LONG)
-      .build();
+  static final RowSignature SEGMENTS_SIGNATURE = SegmentsTableDescriptor.ROW_SIGNATURE;
 
   static final RowSignature SERVER_SEGMENTS_SIGNATURE = RowSignature
       .builder()
@@ -346,12 +251,13 @@ public class SystemSchema extends AbstractTableSchema
     }
 
     return switch (name) {
-      case SEGMENTS_TABLE -> new SegmentsTable(
+      case SegmentsTableDescriptor.TABLE_NAME -> new SegmentsTable(
           segmentMetadataCache,
           metadataView,
           jsonMapper,
           authorizerMapper,
-          authenticationResult
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
       );
       case SERVERS_TABLE -> new ServersTable(
           druidNodeDiscoveryProvider,
@@ -360,7 +266,8 @@ public class SystemSchema extends AbstractTableSchema
           overlordClient,
           coordinatorClient,
           jsonMapper,
-          authenticationResult
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
       );
       case SERVER_SEGMENTS_TABLE -> new ServerSegmentsTable(serverView, authorizerMapper, authenticationResult);
       case TASKS_TABLE -> new TasksTable(overlordClient, authorizerMapper, authenticationResult);
@@ -430,22 +337,26 @@ public class SystemSchema extends AbstractTableSchema
   /**
    * This table contains row per segment from metadata store as well as served segments.
    */
-  static class SegmentsTable extends AbstractTable implements ProjectableFilterableTable
+  static class SegmentsTable extends AbstractTable implements ProjectableFilterableTable, SystemTableDataSourceTable
   {
     private static final int DATASOURCE_COLUMN = SEGMENTS_SIGNATURE.indexOf("datasource");
+    private static final SystemTableRowAuthorizer SEGMENTS_ROW_AUTHORIZER =
+        SystemTableAuthorization.dataSourceReadRowAuthorizer(DATASOURCE_COLUMN);
 
     private final BrokerSegmentMetadataCache segmentMetadataCache;
     private final ObjectMapper jsonMapper;
     private final AuthorizerMapper authorizerMapper;
     private final MetadataSegmentView metadataView;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public SegmentsTable(
         BrokerSegmentMetadataCache segmentMetadataCache,
         MetadataSegmentView metadataView,
         ObjectMapper jsonMapper,
         AuthorizerMapper authorizerMapper,
-        AuthenticationResult authenticationResult
+        AuthenticationResult authenticationResult,
+        boolean enableDruidEngineForSystemTables
     )
     {
       this.segmentMetadataCache = segmentMetadataCache;
@@ -453,6 +364,7 @@ public class SystemSchema extends AbstractTableSchema
       this.jsonMapper = jsonMapper;
       this.authorizerMapper = authorizerMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
     @Override
@@ -468,188 +380,32 @@ public class SystemSchema extends AbstractTableSchema
     }
 
     @Override
+    @Nullable
+    public DruidTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new SegmentsDataSourceTable() : null;
+    }
+
+    @Override
     public Enumerable<Object[]> scan(
         final DataContext root,
         final List<RexNode> filters,
         @Nullable final int[] projects
     )
     {
-      // Best-effort push-down of a `datasource` equality/IN filter so we scan only the matching
-      // datasources instead of every segment in the cluster. Null => no usable filter => full scan.
-      // The filters are intentionally left in the list, so Calcite still applies them and correctness
-      // holds even if this extraction is conservative or over-broad.
       final Set<String> dataSourceFilter = getDataSourceFilter(filters);
-
-      // Keep track of which segments we emitted from the publishedSegments iterator, so we don't emit them again
-      // from the availableSegments iterator. When a datasource filter is pushed down we only emit the matching
-      // datasources' segments, so avoid pre-sizing to the whole-cluster segment count (a huge, wasted allocation).
-      final Set<SegmentId> segmentsAlreadySeen =
-          dataSourceFilter == null
-          ? Sets.newHashSetWithExpectedSize(segmentMetadataCache.getTotalSegments())
-          : new HashSet<>();
-
-      // Get segments from metadata segment cache (if enabled in SQL planner config), else directly from
-      // Coordinator. This may include both published and realtime segments. Fetched on first read, so a scan that is
-      // never read holds no Coordinator response.
+      // Segments from the Coordinator are fetched on first read, so a scan that is never read holds no response.
       final Closer closer = Closer.create();
-      final FluentIterable<Object[]> publishedSegments = FluentIterable
-          .from(() -> getAuthorizedPublishedSegments(closer.register(metadataView.getSegments(dataSourceFilter))))
-          .transform(val -> {
-            final DataSegment segment = val.getDataSegment();
-            final AvailableSegmentMetadata availableSegmentMetadata =
-                segmentMetadataCache.getAvailableSegmentMetadata(segment.getDataSource(), segment.getId());
-            segmentsAlreadySeen.add(segment.getId());
-
-            long numReplicas = 0L, isAvailable = 0L;
-            if (availableSegmentMetadata != null) {
-              numReplicas = availableSegmentMetadata.getNumReplicas();
-              isAvailable = availableSegmentMetadata.getNumReplicas() > 0 ? IS_AVAILABLE_TRUE : IS_ACTIVE_FALSE;
-            }
-
-            final long numRows;
-            if (segment.getTotalRows() != null) {
-              // the recent version of DataSegment stores numRows
-              numRows = segment.getTotalRows().longValue();
-            } else if (val.getNumRows() != null) {
-              // If druid.centralizedDatasourceSchema.enabled is set on the Coordinator, SegmentMetadataCache on the
-              // broker might have outdated or no information regarding numRows and rowSignature for a segment.
-              // In that case, we should use {@code numRows} from the segment polled from the coordinator.
-              numRows = val.getNumRows();
-            } else if (availableSegmentMetadata != null) {
-              numRows = availableSegmentMetadata.getNumRows();
-            } else {
-              numRows = 0L;
-            }
-
-            // The Coordinator returns the published segments and, if centralized datasource schema is enabled, the
-            // segments that are served but not published. Those are realtime segments, and segments that are no
-            // longer used but that a Historical has not dropped yet.
-            boolean isPublished = val.isPublished();
-
-            // The flag from the Coordinator does not say who serves a published segment: it is unset even for one
-            // that has not been handed off yet and is served only by realtime tasks. The Broker knows which servers
-            // serve the segment, so prefer what it knows.
-            final long isRealtime;
-            if (availableSegmentMetadata != null && numReplicas > 0) {
-              isRealtime = availableSegmentMetadata.isRealtime();
-            } else {
-              isRealtime = val.isRealtime() ? 1 : 0;
-            }
-
-            // is_active is documented as (is_published = 1 AND is_overshadowed = 0) OR is_realtime = 1
-            final boolean isActive = (isPublished && !val.isOvershadowed()) || isRealtime == 1;
-
-            return new Object[]{
-                segment.getId(),
-                segment.getDataSource(),
-                segment.getInterval().getStart(),
-                segment.getInterval().getEnd(),
-                segment.getSize(),
-                segment.getVersion(),
-                (long) segment.getShardSpec().getPartitionNum(),
-                numReplicas,
-                numRows,
-                isActive ? IS_ACTIVE_TRUE : IS_ACTIVE_FALSE,
-                isPublished ? IS_PUBLISHED_TRUE : IS_PUBLISHED_FALSE,
-                isAvailable,
-                isRealtime,
-                val.isOvershadowed() ? IS_OVERSHADOWED_TRUE : IS_OVERSHADOWED_FALSE,
-                segment.getShardSpec(),
-                segment.getDimensions(),
-                segment.getMetrics(),
-                segment.getProjections(),
-                segment.getLastCompactionState(),
-                // If the segment is unpublished, we won't have this information yet.
-                // If the value is null, the load rules might have not evaluated yet, and we don't know the replication factor.
-                // This should be automatically updated in the next Coordinator poll.
-                val.getReplicationFactor() == null ? REPLICATION_FACTOR_UNKNOWN : (long) val.getReplicationFactor(),
-                // 0 is the placeholder version of realtime segments that have not been handed off yet
-                segment.getBinaryVersion() == null || segment.getBinaryVersion() == 0
-                ? null
-                : (long) segment.getBinaryVersion()
-            };
-          });
-
-      // If druid.centralizedDatasourceSchema.enabled is set on the Coordinator, all the segments in this loop
-      // would be covered in the previous iteration since Coordinator would return realtime segments as well.
-      final FluentIterable<Object[]> availableSegments = FluentIterable
-          .from(() -> getAuthorizedAvailableSegments(segmentMetadataCache.iterateSegmentMetadata(dataSourceFilter)))
-          .transform(val -> {
-            final DataSegment segment = val.getSegment();
-            if (segmentsAlreadySeen.contains(segment.getId())) {
-              return null;
-            }
-            return new Object[]{
-                segment.getId(),
-                segment.getDataSource(),
-                segment.getInterval().getStart(),
-                segment.getInterval().getEnd(),
-                segment.getSize(),
-                segment.getVersion(),
-                (long) segment.getShardSpec().getPartitionNum(),
-                val.getNumReplicas(),
-                segment.getTotalRows() != null ? segment.getTotalRows() : val.getNumRows(),
-                // is_active is true for unpublished segments iff they are realtime
-                val.isRealtime() /* is_active */,
-                // is_published is false for unpublished segments
-                IS_PUBLISHED_FALSE,
-                // is_available is assumed to be always true for segments announced by historicals or realtime tasks
-                IS_AVAILABLE_TRUE,
-                val.isRealtime(),
-                IS_OVERSHADOWED_FALSE,
-                // there is an assumption here that unpublished segments are never overshadowed
-                segment.getShardSpec(),
-                segment.getDimensions(),
-                segment.getMetrics(),
-                segment.getProjections(),
-                null, // unpublished segments from realtime tasks will not be compacted yet
-                REPLICATION_FACTOR_UNKNOWN, // If the segment is unpublished, we won't have this information yet.
-                // 0 is the placeholder version of realtime segments that have not been handed off yet
-                segment.getBinaryVersion() == null || segment.getBinaryVersion() == 0
-                ? null
-                : (long) segment.getBinaryVersion()
-            };
-          });
-
-      final Iterable<Object[]> allSegments = Iterables.unmodifiableIterable(
-          Iterables.concat(publishedSegments, availableSegments)
+      final SystemTableAccess access = SEGMENTS_ROW_AUTHORIZER.authorize(authenticationResult, authorizerMapper);
+      final Iterable<Object[]> authorizedRows = access.filter(
+          Iterables.filter(
+              SegmentsTableDataProvider.getRawRows(segmentMetadataCache, metadataView, dataSourceFilter, closer),
+              Objects::nonNull
+          )
       );
-
-      return Linq4j.asEnumerable(() -> wrap(allSegments.iterator(), closer))
+      return Linq4j.asEnumerable(() -> wrap(authorizedRows.iterator(), closer))
                    .where(Objects::nonNull)
-                   .select(row -> projectSegmentsRow(row, projects, jsonMapper));
-    }
-
-    private Iterator<SegmentStatusInCluster> getAuthorizedPublishedSegments(Iterator<SegmentStatusInCluster> it)
-    {
-      final Iterable<SegmentStatusInCluster> authorizedSegments = AuthorizationUtils
-          .filterAuthorizedResources(
-              authenticationResult,
-              () -> it,
-              SEGMENT_STATUS_IN_CLUSTER_RA_GENERATOR,
-              authorizerMapper
-          );
-      return authorizedSegments.iterator();
-    }
-
-    private Iterator<AvailableSegmentMetadata> getAuthorizedAvailableSegments(
-        Iterator<AvailableSegmentMetadata> availableSegmentEntries
-    )
-    {
-      Function<AvailableSegmentMetadata, Iterable<ResourceAction>> raGenerator = segment ->
-          Collections.singletonList(
-              AuthorizationUtils.DATASOURCE_READ_RA_GENERATOR.apply(segment.getSegment().getDataSource())
-          );
-
-      final Iterable<AvailableSegmentMetadata> authorizedSegments =
-          AuthorizationUtils.filterAuthorizedResources(
-              authenticationResult,
-              () -> availableSegmentEntries,
-              raGenerator,
-              authorizerMapper
-          );
-
-      return authorizedSegments.iterator();
+                   .select(row -> SegmentsTableDataProvider.projectRow(row, projects, jsonMapper));
     }
 
     /**
@@ -666,69 +422,18 @@ public class SystemSchema extends AbstractTableSchema
       return SystemSchemaFilters.extractColumnValues(filters, DATASOURCE_COLUMN);
     }
 
-    private static class PartialSegmentData
-    {
-      private final long isAvailable;
-      private final long isRealtime;
-      private final long numReplicas;
-      private final long numRows;
-
-      public PartialSegmentData(
-          final long isAvailable,
-          final long isRealtime,
-          final long numReplicas,
-          final long numRows
-      )
-
-      {
-        this.isAvailable = isAvailable;
-        this.isRealtime = isRealtime;
-        this.numReplicas = numReplicas;
-        this.numRows = numRows;
-      }
-
-      public long isAvailable()
-      {
-        return isAvailable;
-      }
-
-      public long isRealtime()
-      {
-        return isRealtime;
-      }
-
-      public long getNumReplicas()
-      {
-        return numReplicas;
-      }
-
-      public long getNumRows()
-      {
-        return numRows;
-      }
-    }
   }
 
   /**
    * This table contains row per server. It contains all the discovered servers in Druid cluster.
    * Some columns like tier and size are only applicable to historical nodes which contain segments.
    */
-  static class ServersTable extends AbstractTable implements ScannableTable
+  static class ServersTable extends AbstractTable implements ScannableTable, SystemTableDataSourceTable
   {
-    // This is used for maxSize and currentSize when they are unknown.
-    // The unknown size doesn't have to be 0, it's better to be null.
-    // However, this table is returning 0 for them for some reason and we keep the behavior for backwards compatibility.
-    // Maybe we can remove this and return nulls instead when we remove the bindable query path which is currently
-    // used to query system tables.
-    private static final long UNKNOWN_SIZE = 0L;
-
+    private final ServersTableDataProvider rowsProvider;
     private final AuthorizerMapper authorizerMapper;
-    private final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider;
-    private final FilteredServerInventoryView serverInventoryView;
-    private final OverlordClient overlordClient;
-    private final CoordinatorClient coordinatorClient;
-    private final ObjectMapper jsonMapper;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public ServersTable(
         DruidNodeDiscoveryProvider druidNodeDiscoveryProvider,
@@ -737,22 +442,26 @@ public class SystemSchema extends AbstractTableSchema
         OverlordClient overlordClient,
         CoordinatorClient coordinatorClient,
         ObjectMapper jsonMapper,
-        AuthenticationResult authenticationResult
+        AuthenticationResult authenticationResult,
+        boolean enableDruidEngineForSystemTables
     )
     {
+      this.rowsProvider = new ServersTableDataProvider(
+          druidNodeDiscoveryProvider,
+          serverInventoryView,
+          overlordClient,
+          coordinatorClient,
+          jsonMapper
+      );
       this.authorizerMapper = authorizerMapper;
-      this.druidNodeDiscoveryProvider = druidNodeDiscoveryProvider;
-      this.serverInventoryView = serverInventoryView;
-      this.overlordClient = overlordClient;
-      this.coordinatorClient = coordinatorClient;
-      this.jsonMapper = jsonMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
     @Override
     public RelDataType getRowType(RelDataTypeFactory typeFactory)
     {
-      return RowSignatures.toRelDataType(SERVERS_SIGNATURE, typeFactory);
+      return RowSignatures.toRelDataType(ServersTableDescriptor.ROW_SIGNATURE, typeFactory);
     }
 
     @Override
@@ -761,196 +470,22 @@ public class SystemSchema extends AbstractTableSchema
       return TableType.SYSTEM_TABLE;
     }
 
+    @Nullable
+    @Override
+    public DruidTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new ServersDataSourceTable() : null;
+    }
+
+    /**
+     * Builds the same rows as the native path, after the same STATE READ check its row authorizer applies.
+     */
     @Override
     public Enumerable<Object[]> scan(DataContext root)
     {
-      final Iterator<DiscoveryDruidNode> druidServers = getDruidServers(druidNodeDiscoveryProvider);
       checkStateReadAccessForServers(authenticationResult, authorizerMapper);
-
-      String tmpCoordinatorLeader = "";
-      String tmpOverlordLeader = "";
-
-      try {
-        tmpCoordinatorLeader = FutureUtils.getUnchecked(coordinatorClient.findCurrentLeader(), true).toString();
-      }
-      catch (Exception ignored) {
-        // no reason to kill the results if something is sad and there are no leaders
-      }
-
-      try {
-        tmpOverlordLeader = FutureUtils.getUnchecked(overlordClient.findCurrentLeader(), true).toString();
-      }
-      catch (Exception ignored) {
-        // no reason to kill the results if something is sad and there are no leaders
-      }
-
-      final String coordinatorLeader = tmpCoordinatorLeader;
-      final String overlordLeader = tmpOverlordLeader;
-
-      final FluentIterable<Object[]> results = FluentIterable
-          .from(() -> druidServers)
-          .transform((DiscoveryDruidNode discoveryDruidNode) -> {
-            //noinspection ConstantConditions
-            final boolean isDiscoverableDataServer = isDiscoverableDataServer(
-                discoveryDruidNode.getService(DataNodeService.DISCOVERY_SERVICE_KEY, DataNodeService.class)
-            );
-            final NodeRole serverRole = discoveryDruidNode.getNodeRole();
-
-            if (isDiscoverableDataServer) {
-              final DruidServer druidServer = serverInventoryView.getInventoryValue(
-                  discoveryDruidNode.getDruidNode().getHostAndPortToUse()
-              );
-              if (druidServer != null || NodeRole.HISTORICAL.equals(serverRole)) {
-                // Build a row for the data server if that server is in the server view, or the node type is historical.
-                // The historicals are usually supposed to be found in the server view. If some historicals are
-                // missing, it could mean that there are some problems in them to announce themselves. We just fill
-                // their status with nulls in this case.
-                return buildRowForDiscoverableDataServer(discoveryDruidNode, druidServer);
-              } else {
-                return buildRowForNonDataServer(discoveryDruidNode);
-              }
-            } else if (NodeRole.COORDINATOR.equals(serverRole)) {
-              return buildRowForNonDataServerWithLeadership(
-                  discoveryDruidNode,
-                  coordinatorLeader.contains(discoveryDruidNode.getDruidNode().getHostAndPortToUse())
-              );
-            } else if (NodeRole.OVERLORD.equals(serverRole)) {
-              return buildRowForNonDataServerWithLeadership(
-                  discoveryDruidNode,
-                  overlordLeader.contains(discoveryDruidNode.getDruidNode().getHostAndPortToUse())
-              );
-            } else {
-              return buildRowForNonDataServer(discoveryDruidNode);
-            }
-          });
-      return Linq4j.asEnumerable(results);
+      return Linq4j.asEnumerable(rowsProvider.getAllRows());
     }
-
-
-    /**
-     * Returns a row for all node types which don't serve data. The returned row contains only static information.
-     */
-    private Object[] buildRowForNonDataServer(DiscoveryDruidNode discoveryDruidNode)
-    {
-      final DruidNode node = discoveryDruidNode.getDruidNode();
-      return new Object[]{
-          node.getHostAndPortToUse(),
-          node.getHost(),
-          (long) node.getPlaintextPort(),
-          (long) node.getTlsPort(),
-          StringUtils.toLowerCase(discoveryDruidNode.getNodeRole().toString()),
-          null,
-          UNKNOWN_SIZE,
-          UNKNOWN_SIZE,
-          UNKNOWN_SIZE,
-          null,
-          toStringOrNull(discoveryDruidNode.getStartTime()),
-          node.getVersion(),
-          node.getBuildRevision(),
-          node.getLabels() == null ? null : JacksonUtils.writeValueAsString(jsonMapper, node.getLabels()),
-          (long) discoveryDruidNode.getAvailableProcessors(),
-          discoveryDruidNode.getTotalMemory()
-      };
-    }
-
-    /**
-     * Returns a row for all node types which don't serve data. The returned row contains only static information.
-     */
-    private Object[] buildRowForNonDataServerWithLeadership(
-        DiscoveryDruidNode discoveryDruidNode,
-        boolean isLeader
-    )
-    {
-      final DruidNode node = discoveryDruidNode.getDruidNode();
-      return new Object[]{
-          node.getHostAndPortToUse(),
-          node.getHost(),
-          (long) node.getPlaintextPort(),
-          (long) node.getTlsPort(),
-          StringUtils.toLowerCase(discoveryDruidNode.getNodeRole().toString()),
-          null,
-          UNKNOWN_SIZE,
-          UNKNOWN_SIZE,
-          UNKNOWN_SIZE,
-          isLeader ? 1L : 0L,
-          toStringOrNull(discoveryDruidNode.getStartTime()),
-          node.getVersion(),
-          node.getBuildRevision(),
-          node.getLabels() == null ? null : JacksonUtils.writeValueAsString(jsonMapper, node.getLabels()),
-          (long) discoveryDruidNode.getAvailableProcessors(),
-          discoveryDruidNode.getTotalMemory()
-      };
-    }
-
-    /**
-     * Returns a row for discoverable data server. This method prefers the information from
-     * {@code serverFromInventoryView} if available which is the current state of the server. Otherwise, it
-     * will get the information from {@code discoveryDruidNode} which has only static configurations.
-     */
-    private Object[] buildRowForDiscoverableDataServer(
-        DiscoveryDruidNode discoveryDruidNode,
-        @Nullable DruidServer serverFromInventoryView
-    )
-    {
-      final DruidNode node = discoveryDruidNode.getDruidNode();
-      final DruidServer druidServerToUse = serverFromInventoryView == null
-                                           ? toDruidServer(discoveryDruidNode)
-                                           : serverFromInventoryView;
-      final long currentSize;
-      if (serverFromInventoryView == null) {
-        // If server is missing in serverInventoryView, the currentSize should be unknown
-        currentSize = UNKNOWN_SIZE;
-      } else {
-        currentSize = serverFromInventoryView.getCurrSize();
-      }
-      return new Object[]{
-          node.getHostAndPortToUse(),
-          node.getHost(),
-          (long) node.getPlaintextPort(),
-          (long) node.getTlsPort(),
-          StringUtils.toLowerCase(discoveryDruidNode.getNodeRole().toString()),
-          druidServerToUse.getTier(),
-          currentSize,
-          druidServerToUse.getMaxSize(),
-          druidServerToUse.getStorageSize(),
-          null,
-          toStringOrNull(discoveryDruidNode.getStartTime()),
-          node.getVersion(),
-          node.getBuildRevision(),
-          node.getLabels() == null ? null : JacksonUtils.writeValueAsString(jsonMapper, node.getLabels()),
-          (long) discoveryDruidNode.getAvailableProcessors(),
-          discoveryDruidNode.getTotalMemory()
-      };
-    }
-
-    private static boolean isDiscoverableDataServer(DataNodeService dataNodeService)
-    {
-      return dataNodeService != null && dataNodeService.isDiscoverable();
-    }
-
-    private static DruidServer toDruidServer(DiscoveryDruidNode discoveryDruidNode)
-    {
-      final DruidNode druidNode = discoveryDruidNode.getDruidNode();
-      final DataNodeService dataNodeService = discoveryDruidNode.getService(
-          DataNodeService.DISCOVERY_SERVICE_KEY,
-          DataNodeService.class
-      );
-      if (isDiscoverableDataServer(dataNodeService)) {
-        return new DruidServer(
-            druidNode.getHostAndPortToUse(),
-            druidNode.getHostAndPort(),
-            druidNode.getHostAndTlsPort(),
-            dataNodeService.getMaxSize(),
-            dataNodeService.getStorageSize(),
-            dataNodeService.getServerType(),
-            dataNodeService.getTier(),
-            dataNodeService.getPriority()
-        );
-      } else {
-        throw new ISE("[%s] is not a discoverable data server", discoveryDruidNode);
-      }
-    }
-
   }
 
   /**
@@ -1305,15 +840,7 @@ public class SystemSchema extends AbstractTableSchema
       AuthorizerMapper authorizerMapper
   )
   {
-    final AuthorizationResult authResult = AuthorizationUtils.authorizeAllResourceActions(
-        authenticationResult,
-        Collections.singletonList(new ResourceAction(Resource.STATE_RESOURCE, Action.READ)),
-        authorizerMapper
-    );
-
-    if (!authResult.allowAccessWithNoRestriction()) {
-      throw new ForbiddenException("Insufficient permission to view servers: " + authResult.getErrorMessage());
-    }
+    SystemTableAuthorization.authorizeStateRead(authenticationResult, authorizerMapper);
   }
 
   /**
@@ -1321,50 +848,7 @@ public class SystemSchema extends AbstractTableSchema
    */
   public static Iterator<DiscoveryDruidNode> getDruidServers(DruidNodeDiscoveryProvider druidNodeDiscoveryProvider)
   {
-    return Arrays.stream(NodeRole.values())
-                 .flatMap(nodeRole -> druidNodeDiscoveryProvider.getForNodeRole(nodeRole).getAllNodes().stream())
-                 .collect(Collectors.toList())
-                 .iterator();
-  }
-
-  /**
-   * Project a row using "projects" from {@link SegmentsTable#scan(DataContext, List, int[])}.
-   * <p>
-   * Also, fix up types so {@link ColumnType#STRING} are transformed to Strings if they aren't yet. This defers
-   * computation of {@link ObjectMapper#writeValueAsString(Object)} or {@link Object#toString()} until we know we
-   * actually need it.
-   */
-  private static Object[] projectSegmentsRow(
-      final Object[] row,
-      @Nullable final int[] projects,
-      final ObjectMapper jsonMapper
-  )
-  {
-    final int[] nonNullProjects = projects == null ? SEGMENTS_PROJECT_ALL : projects;
-    final Object[] projectedRow = new Object[nonNullProjects.length];
-
-    for (int i = 0; i < nonNullProjects.length; i++) {
-      final Object o = row[nonNullProjects[i]];
-
-      if (SEGMENTS_SIGNATURE.getColumnType(nonNullProjects[i]).get().is(ValueType.STRING)
-          && o != null
-          && !(o instanceof String)) {
-        // Delay calling toString() or ObjectMapper#writeValueAsString() until we know we actually need this field.
-        if (SEGMENTS_JSON_FIELDS.contains(nonNullProjects[i])) {
-          try {
-            projectedRow[i] = jsonMapper.writeValueAsString(o);
-          }
-          catch (JsonProcessingException e) {
-            throw new RuntimeException(e);
-          }
-        } else {
-          projectedRow[i] = o.toString();
-        }
-      } else {
-        projectedRow[i] = o;
-      }
-    }
-    return projectedRow;
+    return ServersTableDataProvider.getDruidServers(druidNodeDiscoveryProvider);
   }
 
   /**

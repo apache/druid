@@ -113,6 +113,7 @@ import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.NoopEscalator;
 import org.apache.druid.server.security.ResourceType;
+import org.apache.druid.server.system.table.ServersTableDescriptor;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.run.SqlEngine;
 import org.apache.druid.sql.calcite.schema.SystemSchema.QueriesTable;
@@ -145,8 +146,6 @@ import javax.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -721,7 +720,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTable() throws Exception
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     final Set<SegmentStatusInCluster> publishedSegments = new HashSet<>(Arrays.asList(
         new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false, true),
         new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false, true),
@@ -844,7 +843,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableIsRealtimeForPublishedSegments()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     // The Coordinator reports every published segment as not realtime.
     final List<SegmentStatusInCluster> publishedSegments = List.of(
         // Served by a Historical only.
@@ -898,7 +897,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableWithUnpublishedSegmentsFromCoordinator()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     // With centralized datasource schema, the Coordinator also returns the segments that are served but not published.
     final List<SegmentStatusInCluster> segmentsFromCoordinator = List.of(
         // Published, served by a Historical.
@@ -941,7 +940,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableWithProjection() throws JsonProcessingException
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     final Set<SegmentStatusInCluster> publishedSegments = new HashSet<>(Arrays.asList(
         new SegmentStatusInCluster(publishedCompactedSegment1, true, 2, null, false, true),
         new SegmentStatusInCluster(publishedCompactedSegment2, false, 0, null, false, true),
@@ -1018,7 +1017,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableReleasesTheCoordinatorResponseWhenClosedEarly()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
     final List<SegmentStatusInCluster> publishedSegments = List.of(
         new SegmentStatusInCluster(segment1, true, 2, null, false, true),
         new SegmentStatusInCluster(segment2, false, 0, null, false, true)
@@ -1042,7 +1041,7 @@ public class SystemSchemaTest extends CalciteTestBase
   public void testSegmentsTableDefersTheCoordinatorFetchUntilRowsAreRead()
   {
     final SegmentsTable segmentsTable =
-        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER));
+        new SegmentsTable(segmentMetadataCache, metadataView, MAPPER, authMapper, createAuthResult(Users.SUPER), false);
 
     EasyMock.replay(request, responseHolder, responseHandler, metadataView);
     segmentsTable.scan(createDataContext(), Collections.emptyList(), null).enumerator().close();
@@ -1051,7 +1050,7 @@ public class SystemSchemaTest extends CalciteTestBase
   }
 
   @Test
-  public void testServersTable() throws URISyntaxException
+  public void testServersTable()
   {
 
     SystemSchema.ServersTable serversTable = EasyMock.createMockBuilder(SystemSchema.ServersTable.class)
@@ -1062,7 +1061,8 @@ public class SystemSchemaTest extends CalciteTestBase
                                                          overlordClient,
                                                          coordinatorClient,
                                                          MAPPER,
-                                                         createAuthResult(Users.SUPER)
+                                                         createAuthResult(Users.SUPER),
+                                                         false
                                                      )
                                                      .createMock();
     EasyMock.replay(serversTable);
@@ -1109,10 +1109,10 @@ public class SystemSchemaTest extends CalciteTestBase
     EasyMock.expect(indexerNodeDiscovery.getAllNodes()).andReturn(ImmutableList.of(indexer)).once();
 
     EasyMock.expect(coordinatorClient.findCurrentLeader())
-            .andReturn(Futures.immediateFuture(new URI(coordinator.getDruidNode().getHostAndPortToUse())))
+            .andReturn(Futures.immediateFuture(coordinator.getDruidNode().getUriToUse()))
             .once();
     EasyMock.expect(overlordClient.findCurrentLeader())
-            .andReturn(Futures.immediateFuture(new URI(overlord.getDruidNode().getHostAndPortToUse()))).once();
+            .andReturn(Futures.immediateFuture(overlord.getDruidNode().getUriToUse())).once();
 
     final List<DruidServer> servers = new ArrayList<>();
     servers.add(mockDataServer(historical1.getDruidNode().getHostAndPortToUse(), 200L, 1000L, "tier"));
@@ -1449,7 +1449,7 @@ public class SystemSchemaTest extends CalciteTestBase
     }
 
     // Verify value types.
-    verifyTypes(rows, SystemSchema.SERVERS_SIGNATURE);
+    verifyTypes(rows, ServersTableDescriptor.ROW_SIGNATURE);
   }
 
   private DruidServer mockDataServer(String name, long currentSize, long maxSize, String tier)

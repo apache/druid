@@ -63,6 +63,8 @@ import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
@@ -1181,6 +1183,75 @@ public class MSQInsertTest extends MSQTestBase
 
                      .verifyResults();
 
+  }
+
+  @MethodSource("data")
+  @ParameterizedTest(name = "{index}:with context {0}")
+  public void testInsertOnFoo1WithStringMinAndMax(String contextName, Map<String, Object> context)
+  {
+    final List<Object[]> expectedRows = Arrays.asList(
+        new Object[]{946684800000L, "", "a"},
+        new Object[]{978307200000L, "a", "abc"}
+    );
+
+    final RowSignature rowSignature = RowSignature.builder()
+                                                .add("__time", ColumnType.LONG)
+                                                .add("min_dim2", ColumnType.STRING)
+                                                .add("max_dim2", ColumnType.STRING)
+                                                .build();
+
+    testIngestQuery().setSql(
+                         """
+                         INSERT INTO foo1
+                         SELECT
+                           FLOOR(__time TO YEAR) AS __time,
+                           MIN(dim2) AS min_dim2,
+                           MAX(dim2) AS max_dim2
+                         FROM foo
+                         GROUP BY 1
+                         PARTITIONED BY ALL
+                         """)
+                     .setExpectedDataSource("foo1")
+                     .setQueryContext(context)
+                     .setExpectedRowSignature(rowSignature)
+                     .setExpectedSegments(ImmutableSet.of(SegmentId.of("foo1", Intervals.ETERNITY, "test", 0)))
+                     .setExpectedResultRows(expectedRows)
+                     .verifyResults();
+  }
+
+  @MethodSource("data")
+  @ParameterizedTest(name = "{index}:with context {0}")
+  public void testRollUpOnFoo1WithStringMinAndMax(String contextName, Map<String, Object> context)
+  {
+    final RowSignature rowSignature = RowSignature.builder()
+                                                .add("__time", ColumnType.LONG)
+                                                .add("min_dim2", ColumnType.STRING)
+                                                .add("max_dim2", ColumnType.STRING)
+                                                .build();
+
+    testIngestQuery().setSql(
+                         """
+                         INSERT INTO foo1
+                         SELECT
+                           FLOOR(__time TO YEAR) AS __time,
+                           MIN(dim2) AS min_dim2,
+                           MAX(dim2) AS max_dim2
+                         FROM foo
+                         GROUP BY 1
+                         PARTITIONED BY ALL
+                         """)
+                     .setExpectedDataSource("foo1")
+                     .setQueryContext(QueryContexts.override(context, ROLLUP_CONTEXT_PARAMS))
+                     .setExpectedRollUp(true)
+                     .addExpectedAggregatorFactory(new StringMinAggregatorFactory("min_dim2", "min_dim2"))
+                     .addExpectedAggregatorFactory(new StringMaxAggregatorFactory("max_dim2", "max_dim2"))
+                     .setExpectedRowSignature(rowSignature)
+                     .setExpectedExecutionErrorMatcher(
+                         ThrowableMatcher.of(ISE.class).expectMessageContains(
+                             "Unable to handle type[STRING] for AggregatorFactory"
+                         )
+                     )
+                     .verifyExecutionError();
   }
 
   @MethodSource("data")

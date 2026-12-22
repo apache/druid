@@ -390,6 +390,8 @@ public class CliCoordinator extends ServerRunnable
 
   private static class CoordinatorCustomDutyGroupsProvider implements Provider<CoordinatorCustomDutyGroups>
   {
+    private static final TypeReference<List<String>> TYPE_REFERENCE_LIST_STRING = new TypeReference<>() {};
+
     private Properties props;
     private JsonConfigurator configurator;
     private ObjectMapper jsonMapper;
@@ -411,13 +413,16 @@ public class CliCoordinator extends ServerRunnable
           return new CoordinatorCustomDutyGroups(coordinatorCustomDutyGroups);
         }
         List<String> coordinatorCustomDutyGroupNames = jsonMapper.readValue(props.getProperty(
-            "druid.coordinator.dutyGroups"), new TypeReference<>() {});
+            "druid.coordinator.dutyGroups"), TYPE_REFERENCE_LIST_STRING);
         for (String coordinatorCustomDutyGroupName : coordinatorCustomDutyGroupNames) {
           String dutyListProperty = StringUtils.format("druid.coordinator.%s.duties", coordinatorCustomDutyGroupName);
           if (Strings.isNullOrEmpty(props.getProperty(dutyListProperty))) {
             throw new IAE("Coordinator custom duty group given without any duty for group %s", coordinatorCustomDutyGroupName);
           }
-          List<String> dutyForGroup = jsonMapper.readValue(props.getProperty(dutyListProperty), new TypeReference<>() {});
+          List<String> dutyForGroup = jsonMapper.readValue(
+              props.getProperty(dutyListProperty),
+              TYPE_REFERENCE_LIST_STRING
+          );
           List<CoordinatorCustomDuty> coordinatorCustomDuties = new ArrayList<>();
           for (String dutyName : dutyForGroup) {
             final String dutyPropertyBase = StringUtils.format(
