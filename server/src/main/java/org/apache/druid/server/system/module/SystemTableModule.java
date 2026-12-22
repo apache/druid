@@ -29,6 +29,7 @@ import org.apache.druid.server.system.table.SegmentsTableDescriptor;
 import org.apache.druid.server.system.table.ServerPropertiesTableDataProvider;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.server.system.table.ServerSegmentsTableDescriptor;
+import org.apache.druid.server.system.table.ServersTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
@@ -67,11 +68,13 @@ public class SystemTableModule implements Module
     final MapBinder<String, SystemTableDescriptor> descriptorBinder = DruidBinders.systemTableDescriptorBinder(binder);
     descriptorBinder.addBinding(ServerPropertiesTableDescriptor.TABLE_NAME)
                     .toInstance(new ServerPropertiesTableDescriptor());
-    // Only Brokers bind the providers of the segment tables, which read the Broker's segment views.
+    // Only Brokers bind the providers of the segments, server_segments and servers tables, which read the Broker's views.
     descriptorBinder.addBinding(SegmentsTableDescriptor.TABLE_NAME)
                     .toInstance(new SegmentsTableDescriptor());
     descriptorBinder.addBinding(ServerSegmentsTableDescriptor.TABLE_NAME)
                     .toInstance(new ServerSegmentsTableDescriptor());
+    descriptorBinder.addBinding(ServersTableDescriptor.TABLE_NAME)
+                    .toInstance(new ServersTableDescriptor());
     final MapBinder<String, SystemTableDataProvider> dataProviderBinder =
         MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
     dataProviderBinder.addBinding(ServerPropertiesTableDescriptor.TABLE_NAME)

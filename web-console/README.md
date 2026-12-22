@@ -174,8 +174,8 @@ Path parameters are shown in `{braces}`.
 | `POST /druid/v2`                                            | Running native queries                                                       | Query view (native engine), Load data view (reindexing from a Druid datasource) |
 | `DELETE /druid/v2/sql/{queryId}`                            | Cancelling a running SQL query                                               | Query view (native and Dart engines, current Dart queries panel) |
 | `DELETE /druid/v2/{queryId}`                                | Cancelling a running native query                                            | Query view |
-| `GET /druid/v2/sql/queries?includeComplete`                 | Listing current and recent Dart queries                                      | Query view (current Dart queries panel) |
-| `GET /druid/v2/sql/queries/{queryId}/reports`               | Query report / execution details of a Dart query                             | Query view |
+| `GET /druid/v2/sql/queries?engine=msq-dart&includeComplete` | Listing current and recent Dart queries                                      | Query view (current Dart queries panel) |
+| `GET /druid/v2/sql/queries/{queryId}/reports?engine=msq-dart` | Query report / execution details of a Dart query                           | Query view |
 | `POST /druid/v2/sql/task`                                   | Explaining an MSQ query                                                      | Query view (Explain dialog) |
 | `POST /druid/v2/sql/statements`                             | Submitting an MSQ task query                                                 | Query view, SQL data loader |
 | `GET /druid/v2/sql/statements/{queryId}`                    | Status, detail, and result pages of an MSQ query                             | Query view, SQL data loader |

@@ -241,7 +241,7 @@ public class ServerSelectorTest
         new HighestPriorityTierSelectorStrategy(new RandomServerSelectorStrategy()),
         HistoricalFilter.IDENTITY_FILTER
     );
-    final Hasher hasher = Hashing.sha1().newHasher();
+    final Hasher hasher = Hashing.sha256().newHasher();
     selector.putSegmentIdDigest(hasher);
     return hasher.hash();
   }

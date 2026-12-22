@@ -382,10 +382,8 @@ public class CostBasedAutoScalerConfigTest
   }
 
   @Test
-  @SuppressWarnings("deprecation")
   public void testMinTriggerScaleActionFrequencyMillisSerdeCompat() throws Exception
   {
-    final long defaultMinTriggerMillis = -1;
     final Duration defaultUp = DEFAULT_MIN_SCALE_UP_DELAY;
     final Duration defaultDown = DEFAULT_MIN_SCALE_DOWN_DELAY;
 
@@ -395,9 +393,9 @@ public class CostBasedAutoScalerConfigTest
           "{\"autoScalerStrategy\":\"costBased\",\"enableTaskAutoScaler\":true,\"taskCountMax\":10,\"taskCountMin\":1}",
           CostBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(defaultMinTriggerMillis, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(defaultUp, config.getMinScaleUpDelay());
       Assertions.assertEquals(defaultDown, config.getMinScaleDownDelay());
+      Assertions.assertFalse(mapper.valueToTree(config).has("minTriggerScaleActionFrequencyMillis"));
       assertRoundTrips(config);
     }
 
@@ -411,6 +409,7 @@ public class CostBasedAutoScalerConfigTest
       );
       Assertions.assertEquals(defaultUp, config.getMinScaleUpDelay());
       Assertions.assertEquals(defaultDown, config.getMinScaleDownDelay());
+      Assertions.assertFalse(mapper.valueToTree(config).has("minTriggerScaleActionFrequencyMillis"));
       assertRoundTrips(config);
     }
 
@@ -421,9 +420,9 @@ public class CostBasedAutoScalerConfigTest
           + "\"minScaleUpDelay\":\"PT2M\",\"minScaleDownDelay\":\"PT15M\"}",
           CostBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(defaultMinTriggerMillis, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.standardMinutes(15), config.getMinScaleDownDelay());
+      Assertions.assertFalse(mapper.valueToTree(config).has("minTriggerScaleActionFrequencyMillis"));
       assertRoundTrips(config);
     }
 
@@ -438,6 +437,7 @@ public class CostBasedAutoScalerConfigTest
       );
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.standardMinutes(15), config.getMinScaleDownDelay());
+      Assertions.assertFalse(mapper.valueToTree(config).has("minTriggerScaleActionFrequencyMillis"));
       assertRoundTrips(config);
     }
 
@@ -452,6 +452,7 @@ public class CostBasedAutoScalerConfigTest
       );
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
       Assertions.assertEquals(defaultDown, config.getMinScaleDownDelay());
+      Assertions.assertFalse(mapper.valueToTree(config).has("minTriggerScaleActionFrequencyMillis"));
       assertRoundTrips(config);
     }
 
@@ -465,6 +466,7 @@ public class CostBasedAutoScalerConfigTest
       );
       Assertions.assertEquals(defaultUp, config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.standardMinutes(15), config.getMinScaleDownDelay());
+      Assertions.assertFalse(mapper.valueToTree(config).has("minTriggerScaleActionFrequencyMillis"));
       assertRoundTrips(config);
     }
   }

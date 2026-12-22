@@ -20,7 +20,7 @@ import { render } from '@testing-library/react';
 
 import { EXECUTION_INGEST_COMPLETE } from '../../../druid-models/mocks';
 
-import { ExecutionProgressBarPane } from './execution-progress-bar-pane';
+import { ExecutionProgressBarPane, TwoToneProgressBar } from './execution-progress-bar-pane';
 
 describe('ExecutionProgressBarPane', () => {
   it('matches snapshot', () => {
@@ -29,5 +29,16 @@ describe('ExecutionProgressBarPane', () => {
     );
 
     expect(container.firstChild).toMatchSnapshot();
+  });
+});
+
+describe('TwoToneProgressBar', () => {
+  it('shows active work after done work', () => {
+    const { container } = render(<TwoToneProgressBar progress={{ done: 0.25, active: 0.5 }} />);
+
+    const bar = container.firstChild as HTMLElement;
+    expect(bar.getAttribute('aria-valuenow')).toEqual('75');
+    expect((bar.querySelector('.active') as HTMLElement).style.width).toEqual('75%');
+    expect((bar.querySelector('.done') as HTMLElement).style.width).toEqual('25%');
   });
 });
