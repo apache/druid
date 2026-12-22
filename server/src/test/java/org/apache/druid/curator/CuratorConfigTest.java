@@ -34,7 +34,7 @@ public class CuratorConfigTest extends JsonConfigTesterBase<CuratorConfig>
     propertyValues.put(getPropertyKey("pwd"), "test-zk-pwd");
     propertyValues.put(getPropertyKey("authScheme"), "auth");
     propertyValues.put(getPropertyKey("maxZkRetries"), "20");
-    testProperties.putAll(propertyValues);
+    propertyValues.forEach(testProperties::setProperty);
     configProvider.inject(testProperties, configurator);
     CuratorConfig config = configProvider.get();
     Assertions.assertEquals("fooHost", config.getZkHosts());
