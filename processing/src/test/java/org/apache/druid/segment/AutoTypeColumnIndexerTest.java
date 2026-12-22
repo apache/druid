@@ -639,7 +639,6 @@ public class AutoTypeColumnIndexerTest extends InitializedNullHandlingTest
     Assertions.assertEquals(ColumnType.NESTED_DATA, indexer.getLogicalType());
   }
 
-  @Nonnull
   @Test
   public void testDimensionSelectorWhenNestedDataArrivesAfterCursorSnapshot()
   {
@@ -713,6 +712,7 @@ public class AutoTypeColumnIndexerTest extends InitializedNullHandlingTest
     }
   }
 
+  @Nonnull
   private static IncrementalIndex makeIncrementalIndex(long minTimestamp)
   {
     IncrementalIndex index = new OnheapIncrementalIndex.Builder()
