@@ -1007,6 +1007,124 @@ public class SegmentLoadDropHandlerTest
     }
   }
 
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testLoadDoesNotAnnounceWhenDropCompletesDuringInitialDropAwait() throws Exception
+  {
+    final File segmentCacheDir = temporaryFolder.newFolder();
+    final DataSegment segment = makeSegment("initial_handoff_race", "1", Intervals.of("P1d/2011-04-01"));
+    final AtomicInteger dropCalls = new AtomicInteger(0);
+    final CountDownLatch drop1Started = new CountDownLatch(1);
+    final CountDownLatch releaseDrop1 = new CountDownLatch(1);
+    final List<DataSegment> announced = new CopyOnWriteArrayList<>();
+
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
+    {
+      @Override
+      public void drop(DataSegment seg)
+      {
+        if (seg.equals(segment) && dropCalls.incrementAndGet() == 1) {
+          drop1Started.countDown();
+          try {
+            if (!releaseDrop1.await(10, TimeUnit.SECONDS)) {
+              throw new RuntimeException("Timed out waiting to release drop 1 for [" + seg.getId() + "]");
+            }
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+          }
+        }
+        super.drop(seg);
+      }
+    };
+
+    final SegmentManager segmentManager = new SegmentManager(cacheManager);
+    final DataSegmentAnnouncer announcer = new NoopDataSegmentAnnouncer()
+    {
+      @Override
+      public void announceSegment(DataSegment s)
+      {
+        announced.add(s);
+      }
+
+      @Override
+      public void unannounceSegment(DataSegment s)
+      {
+        announced.remove(s);
+      }
+    };
+
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+        .infoDir(segmentCacheDir)
+        .numLoadingThreads(2)
+        .statusQueueMaxSize(10)
+        .announceIntervalMillis(50)
+        .locations(new StorageLocationConfig(segmentCacheDir, null, null))
+        .dropSegmentDelayMillis(0)
+        .build();
+
+    final ScheduledExecutorService normalExec = new ScheduledThreadPoolExecutor(
+        2,
+        Execs.makeThreadFactory("InitialHandoffRaceTest-normal-%d")
+    );
+    final ThreadPoolExecutor turboExec = new ThreadPoolExecutor(
+        1,
+        1,
+        60L,
+        TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(),
+        Execs.makeThreadFactory("InitialHandoffRaceTest-turbo-%d")
+    );
+
+    try {
+      final SegmentLoadDropHandler handler = new SegmentLoadDropHandler(
+          config,
+          announcer,
+          segmentManager,
+          normalExec,
+          turboExec
+      );
+
+      // Start drop 1 and pause it in DROPPING state so addSegment blocks in cancelOrAwait().
+      final Future<?> drop1Future = normalExec.submit(
+          () -> handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false)
+      );
+      Assertions.assertTrue(drop1Started.await(10, TimeUnit.SECONDS), "Drop 1 should have started");
+
+      final ListenableFuture<List<DataSegmentChangeResponse>> loadFuture = handler.processBatch(
+          ImmutableList.of(new SegmentChangeRequestLoad(segment)),
+          SegmentLoadingMode.NORMAL
+      );
+
+      // Wait until addSegment removes drop 1's latch and is awaiting drop 1 completion.
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!handler.getSegmentsToDelete().isEmpty() && System.nanoTime() < deadline) {
+        Thread.sleep(10);
+      }
+      Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty(), "Load should have removed drop 1 latch");
+
+      // Complete a second zero-delay drop while addSegment is paused in cancelOrAwait().
+      handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+      Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty(), "Drop 2 latch should already be removed");
+
+      // Release drop 1 so addSegment proceeds to loadSegment() and its post-load check.
+      releaseDrop1.countDown();
+      drop1Future.get(10, TimeUnit.SECONDS);
+
+      final SegmentChangeStatus status = loadFuture.get(10, TimeUnit.SECONDS).get(0).getStatus();
+      Assertions.assertFalse(
+          announced.contains(segment),
+          "Segment must not be announced after a drop completed during initial load/drop handoff"
+      );
+      Assertions.assertEquals(SegmentChangeStatus.State.FAILED, status.getState());
+    }
+    finally {
+      normalExec.shutdownNow();
+      turboExec.shutdownNow();
+    }
+  }
+
   private SegmentLoadDropHandler initSegmentLoadDropHandler(SegmentManager segmentManager)
   {
     return initSegmentLoadDropHandler(segmentLoaderConfig, segmentManager);

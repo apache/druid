@@ -174,16 +174,10 @@ public class SegmentLoadDropHandler
     try {
       log.info("Loading segment[%s] in mode[%s]", segment.getId(), loadingMode);
 
-      // Cancel any pending drops for this segment, or wait for them if they have already started executing. This is
-      // necessary to prevent delayed drops issued by removeSegment() from dropping a segment while we are trying to
-      // load it.
-      final SegmentDropLatch currentDropLatch = segmentDropLatches.remove(segment);
-      if (currentDropLatch != null) {
-        currentDropLatch.cancelOrAwait();
-      }
-
+      final SegmentDropLatch currentDropLatch;
       final long startDropGeneration;
       synchronized (segmentDropLock) {
+        currentDropLatch = segmentDropLatches.remove(segment);
         final SegmentLoadState state = inFlightLoads.computeIfAbsent(segment, s -> new SegmentLoadState());
         state.count++;
         startDropGeneration = state.dropGeneration;
@@ -191,6 +185,13 @@ public class SegmentLoadDropHandler
 
       final boolean abortedByDrop;
       try {
+        // Cancel any pending drops for this segment, or wait for them if they have already started executing. This is
+        // necessary to prevent delayed drops issued by removeSegment() from dropping a segment while we are trying to
+        // load it.
+        if (currentDropLatch != null) {
+          currentDropLatch.cancelOrAwait();
+        }
+
         final DataSegment loaded;
         try {
           loaded = segmentManager.loadSegment(segment);
