@@ -343,9 +343,8 @@ Druid can emit metrics that help you right-size merge buffers and related GroupB
 
 ##### Sizing `druid.processing.buffer.sizeBytes`
 
-- `mergeBuffer/maxBytesUsed`: peak merge buffer bytes used by any single GroupBy query within the emission period. If this value consistently approaches `druid.processing.buffer.sizeBytes`, consider increasing the buffer size.
-- `groupBy/maxSpilledBytes`: peak bytes spilled to disk by any single GroupBy query. Non-zero values indicate that merge buffers are too small to hold intermediate results in memory, causing disk spill. Increasing `druid.processing.buffer.sizeBytes` reduces spilling. You can also adjust `druid.query.groupBy.maxOnDiskStorage` to control how much spilling is allowed before a query fails.
-- `groupBy/spilledQueries`: number of GroupBy queries spilled to disk within the emission period. Non-zero values may indicate that your buffer size is too small and should be increased to avoid performance issues caused by excessive spilling.
+- `mergeBuffer/maxSpillProximity`: how close any single GroupBy query came to spilling within the emission period, from 0.0 to 1.0. Each merge buffer can be divided into `druid.processing.numThreads` slices, and a query spills as soon as one slice's hash table fills, which this metric reports as 1.0. If the value approaches or reaches 1.0, consider increasing `druid.processing.buffer.sizeBytes`. Do not compare `mergeBuffer/maxBytesUsed` with the buffer size, because it sums usage across slices and can stay well below that size while a query spills.
+- `groupBy/spilledQueries` and `groupBy/maxSpilledBytes`: the number of GroupBy queries that spilled to disk, and the most bytes spilled by any single query, within the emission period. A full merge dictionary also causes spilling. If queries spill while `mergeBuffer/maxSpillProximity` stays below 1.0, check the [dictionary size](#sizing-druidquerygroupbymaxmergingdictionarysize) instead of increasing the buffer size. You can also adjust `druid.query.groupBy.maxOnDiskStorage` to control how much spilling is allowed before a query fails.
 
 ##### Sizing `druid.processing.numMergeBuffers`
 
