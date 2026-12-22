@@ -20,13 +20,16 @@
 package org.apache.druid.server.system.table;
 
 import org.apache.druid.client.DruidServer;
+import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.InDimFilter;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.filter.SelectorFilter;
+import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -37,6 +40,8 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.IntStream;
 
 public class ServerSegmentsTableDataProviderTest
 {
@@ -44,6 +49,9 @@ public class ServerSegmentsTableDataProviderTest
       SystemTableColumnSelection.all(ServerSegmentsTableDescriptor.ROW_SIGNATURE);
   private static final int MAX_ROWS = 512;
 
+  /**
+   * The {@code server} filter is passed to the server view, so that it doesn't snapshot the servers that don't match.
+   */
   @Test
   public void testPushesDownServerSegmentAndDatasourceFilters()
   {
@@ -52,9 +60,14 @@ public class ServerSegmentsTableDataProviderTest
     final DruidServer selectedServer = server("selected:8083", selectedSegment, otherSegment);
     final DruidServer otherServer = server("other:8083", selectedSegment);
     final TimelineServerView serverView = EasyMock.mock(TimelineServerView.class);
-    EasyMock.expect(serverView.getDruidServers()).andReturn(
-        List.of(selectedServer.toImmutableDruidServer(), otherServer.toImmutableDruidServer())
-    ).once();
+    EasyMock.expect(serverView.getDruidServers(EasyMock.anyObject())).andAnswer(() -> {
+      final Predicate<DruidServerMetadata> filter = EasyMock.getCurrentArgument(0);
+      return List.of(selectedServer, otherServer)
+                 .stream()
+                 .filter(server -> filter.test(server.getMetadata()))
+                 .map(DruidServer::toImmutableDruidServer)
+                 .toList();
+    }).once();
     EasyMock.replay(serverView);
 
     final ServerSegmentsTableDataProvider provider = new ServerSegmentsTableDataProvider(serverView);
@@ -150,6 +163,37 @@ public class ServerSegmentsTableDataProviderTest
         3
     ).forEach(group -> groupSizes.add(group.size()));
     Assertions.assertEquals(List.of(3, 1), groupSizes);
+    EasyMock.verify(serverView);
+  }
+
+  /**
+   * A scan whose filter rejects every segment returns no row between which the cursor could notice a cancellation, so
+   * the provider checks for interruption itself.
+   */
+  @Test
+  public void testStopsWhenInterruptedAndNoSegmentMatches()
+  {
+    final DataSegment[] segments =
+        IntStream.range(0, ServerSegmentsTableDataProvider.ROWS_PER_INTERRUPT_CHECK)
+                 .mapToObj(i -> segment("foo", Intervals.utc(i, i + 1).toString()))
+                 .toArray(DataSegment[]::new);
+    final ImmutableDruidServer server = server("historical:8083", segments).toImmutableDruidServer();
+    final TimelineServerView serverView = EasyMock.mock(TimelineServerView.class);
+    EasyMock.expect(serverView.getDruidServers()).andReturn(List.of(server)).once();
+    EasyMock.replay(serverView);
+    final ServerSegmentsTableDataProvider provider = new ServerSegmentsTableDataProvider(serverView);
+
+    Thread.currentThread().interrupt();
+    try {
+      Assertions.assertThrows(
+          QueryInterruptedException.class,
+          () -> read(provider, List.of(new SelectorFilter("segment_id", "missing")), ALL_COLUMNS)
+      );
+    }
+    finally {
+      // Clears the interruption if the provider didn't, so that it doesn't fail other tests.
+      Thread.interrupted();
+    }
     EasyMock.verify(serverView);
   }
 

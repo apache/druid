@@ -19,11 +19,13 @@
 
 package org.apache.druid.server.system.table;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Iterables;
 import com.google.inject.Inject;
 import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.client.TimelineServerView;
+import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.timeline.DataSegment;
 
@@ -46,6 +48,12 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
       ServerSegmentsTableDescriptor.COL_SEGMENT_ID.name,
       ServerSegmentsTableDescriptor.COL_DATASOURCE.name
   );
+
+  /**
+   * How many segments are examined between checks for interruption.
+   */
+  @VisibleForTesting
+  static final int ROWS_PER_INTERRUPT_CHECK = 1_000;
 
   private final TimelineServerView serverView;
 
@@ -83,7 +91,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
     return () -> new RowGroupIterator(
         serverFilter == null
         ? serverView.getDruidServers()
-        : Iterables.filter(serverView.getDruidServers(), server -> serverFilter.contains(server.getHost())),
+        : serverView.getDruidServers(server -> serverFilter.contains(server.getHost())),
         segmentFilter,
         dataSourceFilter,
         columns,
@@ -114,6 +122,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
     private String serverHost;
     private Iterator<DataSegment> serverSegments = Collections.emptyIterator();
     private boolean ready;
+    private int segmentsSinceInterruptCheck;
 
     RowGroupIterator(
         final Iterable<ImmutableDruidServer> servers,
@@ -174,11 +183,18 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
 
     /**
      * Moves to the next server that holds a segment, if the current one holds no more.
+     * Checks for interruption periodically, since the cursor checks only between the rows it's given, and a filter that
+     * rejects every segment gives it none.
      *
      * @return whether {@link #serverSegments} has a next segment
      */
     private boolean nextServerSegment()
     {
+      if (++segmentsSinceInterruptCheck >= ROWS_PER_INTERRUPT_CHECK) {
+        segmentsSinceInterruptCheck = 0;
+        BaseQuery.checkInterrupted();
+      }
+
       while (!serverSegments.hasNext()) {
         if (!servers.hasNext()) {
           return false;

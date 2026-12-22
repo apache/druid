@@ -30,6 +30,7 @@ import org.apache.druid.java.util.http.client.auth.BasicCredentials;
 import org.apache.druid.java.util.http.client.response.StatusResponseHolder;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryContexts.Vectorize;
 import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.scan.ScanQuery;
@@ -67,13 +68,16 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
 {
   private static final String ALLOWED_DATASOURCE = "allowed_datasource";
   private static final String OTHER_DATASOURCE = "other_datasource";
-  private static final String SEGMENT_COUNT_SQL =
-      "SELECT datasource, COUNT(*) FROM sys.server_segments GROUP BY 1 ORDER BY 1";
-  private static final ResourceAction READ_STATE =
-      new ResourceAction(new Resource(".*", ResourceType.STATE), Action.READ);
-  private static final ResourceAction READ_ALLOWED_DATASOURCE =
-      new ResourceAction(new Resource(ALLOWED_DATASOURCE, ResourceType.DATASOURCE), Action.READ);
+
+  /**
+   * Doesn't read {@code datasource}, so rows are authorized by a column that only the table's row authorizer reads.
+   */
+  private static final String SEGMENT_COUNT_SQL = "SELECT server, COUNT(*) FROM sys.server_segments GROUP BY server";
+
   private static final String PASSWORD = "helloworld";
+
+  private static final ResourceAction READ_STATE = new ResourceAction(new Resource(".*", ResourceType.STATE), Action.READ);
+  private static final ResourceAction READ_ALLOWED_DATASOURCE = new ResourceAction(new Resource(ALLOWED_DATASOURCE, ResourceType.DATASOURCE), Action.READ);
 
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
@@ -110,18 +114,21 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
   }
 
   /**
-   * SQL on the Druid engine needs STATE READ, and returns only the segments of datasources the caller may read.
+   * SQL on the Druid engine needs STATE READ, and counts only the segments of datasources the caller may read.
+   * The Historical holds a segment of each datasource, so an unauthorized segment would change the count.
+   * Vectorized and row-by-row queries read the table through different cursors, and each authorizes the rows.
    */
   @Test
   public void testSqlReturnsSegmentsOfReadableDatasources()
   {
     assertPlannedOnDruidEngine(SEGMENT_COUNT_SQL);
-    Assertions.assertEquals(
-        ALLOWED_DATASOURCE + ",1",
-        sql(stateWithDatasourceUser, SEGMENT_COUNT_SQL, HttpResponseStatus.OK).getContent().trim()
-    );
-    Assertions.assertEquals("", sql(stateUser, SEGMENT_COUNT_SQL, HttpResponseStatus.OK).getContent().trim());
-    final String forbidden = sql(noPermissionUser, SEGMENT_COUNT_SQL, HttpResponseStatus.FORBIDDEN).getContent();
+    for (final Vectorize vectorize : List.of(Vectorize.FORCE, Vectorize.FALSE)) {
+      Assertions.assertEquals("localhost:8083,2", countSegments(adminClient, vectorize));
+      Assertions.assertEquals("localhost:8083,1", countSegments(stateWithDatasourceUser, vectorize));
+      Assertions.assertEquals("", countSegments(stateUser, vectorize));
+    }
+    final String forbidden =
+        sql(noPermissionUser, SEGMENT_COUNT_SQL, Vectorize.TRUE, HttpResponseStatus.FORBIDDEN).getContent();
     Assertions.assertTrue(forbidden.contains("Insufficient permission to view servers"), forbidden);
   }
 
@@ -138,17 +145,32 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
   }
 
   /**
+   * Returns the number of segments that the caller sees on each server, as CSV.
+   */
+  private String countSegments(final HttpClient client, final Vectorize vectorize)
+  {
+    return sql(client, SEGMENT_COUNT_SQL, vectorize, HttpResponseStatus.OK).getContent().trim();
+  }
+
+  /**
    * Sends SQL to the Broker with the Druid engine for system tables, and checks the response status.
    */
   private StatusResponseHolder sql(
       final HttpClient client,
       final String sql,
+      final Vectorize vectorize,
       final HttpResponseStatus expectedStatus
   )
   {
+    final Map<String, Object> context = QueryContext.ofMap(
+        QueryContextParameters.USE_DRUID_ENGINE_FOR_SYSTEM_TABLES,
+        true,
+        QueryContextParameters.VECTORIZE,
+        vectorize
+    );
     final Map<String, Object> request = Map.of(
         "query", sql,
-        "context", QueryContext.ofMap(QueryContextParameters.USE_DRUID_ENGINE_FOR_SYSTEM_TABLES, true),
+        "context", context,
         "resultFormat", "csv"
     );
     return HttpUtil.makeRequest(
@@ -166,12 +188,14 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
    */
   private void assertPlannedOnDruidEngine(final String sql)
   {
-    final String plan = sql(adminClient, "EXPLAIN PLAN FOR " + sql, HttpResponseStatus.OK).getContent();
+    final String plan = sql(adminClient, "EXPLAIN PLAN FOR " + sql, Vectorize.TRUE, HttpResponseStatus.OK).getContent();
     Assertions.assertTrue(plan.contains("systemTable"), plan);
   }
 
   /**
    * Sends a native Scan on {@code sys.server_segments} to the Broker, and checks the response status.
+   * The scan reads only {@code segment_id}, which holds the datasource name, and not the {@code datasource} column
+   * that rows are authorized by.
    */
   private StatusResponseHolder nativeQuery(final HttpClient client, final HttpResponseStatus expectedStatus)
   {
@@ -180,7 +204,7 @@ public class NativeSysServerSegmentsAuthTest extends EmbeddedClusterTestBase
                                       new SystemTableDataSource(ServerSegmentsTableDescriptor.TABLE_NAME)
                                   )
                                   .eternityInterval()
-                                  .columns("server", "segment_id", "datasource")
+                                  .columns("segment_id")
                                   .build();
     return HttpUtil.makeRequest(
         client,
