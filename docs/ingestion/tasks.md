@@ -439,7 +439,7 @@ Task actions are overlord actions performed by tasks during their lifecycle. Som
 - `lockAcquire`: acquires a time-chunk lock on an interval for the task
 - `lockRelease`: releases a lock acquired by the task on an interval
 - `segmentTransactionalInsert`: publishes new segments created by a task and optionally overwrites and/or drops existing segments in a single transaction
-- `segmentAllocate`: allocates pending segments to a task to write rows
+- `segmentAllocate`: allocates [pending segments](../design/storage.md#indexing-and-handoff) to a task to write rows
 
 ### Batching `segmentAllocate` actions
 
