@@ -28,7 +28,7 @@ WHERE (s_int IN (0,
                  2)
        OR s_int IS NULL)
   AND (ip4_match(c, c) IS NOT NULL);
-No match found for function signature ip4_match(<NUMERIC>, <NUMERIC>)
+Unknown function [ip4_match]. Did you mean [IPV4_MATCH, IPV6_MATCH]?
 !error
 
 #-------------------------------------------------------------------------
@@ -42,7 +42,7 @@ WHERE (s_int IN (0,
                  2)
        OR s_int IS NULL)
   AND (ip4_match(c, s_int) IS TRUE);
-No match found for function signature ip4_match(<NUMERIC>, <NUMERIC>)
+Unknown function [ip4_match]. Did you mean [IPV4_MATCH, IPV6_MATCH]?
 !error
 
 #-------------------------------------------------------------------------
@@ -56,7 +56,7 @@ WHERE (s_int IN (0,
                  2)
        OR s_int IS NULL)
   AND (ip4_parse(c) IS NOT NULL);
-No match found for function signature ip4_parse(<NUMERIC>)
+Unknown function [ip4_parse]. Did you mean [IPV4_PARSE, TIME_PARSE]?
 !error
 
 #-------------------------------------------------------------------------
@@ -70,7 +70,7 @@ WHERE (s_int IN (0,
                  2)
        OR s_int IS NULL)
   AND (ip4_parse(s_int) IS NOT NULL);
-No match found for function signature ip4_parse(<NUMERIC>)
+Unknown function [ip4_parse]. Did you mean [IPV4_PARSE, TIME_PARSE]?
 !error
 
 #-------------------------------------------------------------------------
@@ -84,7 +84,7 @@ WHERE (s_int IN (0,
                  2)
        OR s_int IS NULL)
   AND (ip4_stringify(c) IS NOT NULL);
-No match found for function signature ip4_stringify(<NUMERIC>)
+Unknown function [ip4_stringify]. Did you mean [IPV4_STRINGIFY]?
 !error
 
 #-------------------------------------------------------------------------
@@ -98,6 +98,6 @@ WHERE (s_int IN (0,
                  2)
        OR s_int IS NULL)
   AND (ip4_stringify(s_int) IS NOT NULL);
-No match found for function signature ip4_stringify(<NUMERIC>)
+Unknown function [ip4_stringify]. Did you mean [IPV4_STRINGIFY]?
 !error
 

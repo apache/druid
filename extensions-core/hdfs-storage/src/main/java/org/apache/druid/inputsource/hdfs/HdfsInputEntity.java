@@ -22,12 +22,15 @@ package org.apache.druid.inputsource.hdfs;
 import com.google.common.base.Predicate;
 import com.google.common.base.Suppliers;
 import org.apache.druid.data.input.RetryingInputEntity;
+import org.apache.druid.data.input.SeekableInput;
 import org.apache.druid.storage.hdfs.HdfsDataSegmentPuller;
+import org.apache.druid.storage.hdfs.HdfsFileSystemHandle;
+import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FSDataInputStream;
-import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -46,8 +49,8 @@ public class HdfsInputEntity extends RetryingInputEntity
     this.uri = Suppliers.memoize(() -> {
       final URI uri0 = path.toUri();
       if (uri0.getScheme() == null || uri0.getAuthority() == null) {
-        try {
-          return path.getFileSystem(conf).makeQualified(path).toUri();
+        try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, conf)) {
+          return handle.get().makeQualified(path).toUri();
         }
         catch (IOException e) {
           throw new RuntimeException(e);
@@ -67,10 +70,30 @@ public class HdfsInputEntity extends RetryingInputEntity
   @Override
   protected InputStream readFrom(long offset) throws IOException
   {
-    final FileSystem fs = path.getFileSystem(conf);
-    final FSDataInputStream inputStream = fs.open(path);
-    inputStream.seek(offset);
-    return inputStream;
+    final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, conf);
+    try {
+      final FSDataInputStream inputStream = handle.get().open(path);
+      inputStream.seek(offset);
+      // Bind the stream to the handle, so that an owned (uncached) FileSystem is closed when the
+      // stream is closed, since the stream outlives this method.
+      return handle.bind(inputStream);
+    }
+    catch (IOException e) {
+      handle.close();
+      throw e;
+    }
+  }
+
+  @Nullable
+  @Override
+  public SeekableInput openSeekable() throws IOException
+  {
+    if (CompressionUtils.Format.fromFileName(path.getName()) != null) {
+      // open() decompresses these, which random access can't.
+      return null;
+    }
+
+    return new HdfsSeekableInput(path, conf, getMaxRetries());
   }
 
   @Override

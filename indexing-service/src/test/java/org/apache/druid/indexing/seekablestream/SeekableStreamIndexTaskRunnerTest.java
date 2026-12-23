@@ -46,6 +46,7 @@ import org.apache.druid.indexing.seekablestream.common.OrderedSequenceNumber;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
@@ -179,6 +180,63 @@ public class SeekableStreamIndexTaskRunnerTest
 
     Assertions.assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
     Assertions.assertEquals("Task must be paused before changing the end offsets", response.getEntity());
+  }
+
+  @Test
+  public void testPauseWhileStartingTakesEffectOnceReading() throws Exception
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
+        ImmutableMap.of("partition", "0"),
+        ImmutableMap.of("partition", "10")
+    );
+    setStatus(runner, SeekableStreamIndexTaskRunner.Status.STARTING);
+
+    final ExecutorService executor = Execs.multiThreaded(2, "SeekableStreamIndexTaskRunnerTest-%d");
+    try {
+      final Future<Response> pauseFuture = executor.submit(runner::pause);
+      final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+      while (!runner.pauseRequested) {
+        if (pauseFuture.isDone()) {
+          Assertions.fail("Pause was rejected with status " + pauseFuture.get().getStatus());
+        }
+        Assertions.assertTrue(System.currentTimeMillis() < deadline, "Timed out waiting for pause request");
+        Thread.sleep(10);
+      }
+
+      // Simulate the main loop beginning to read, which honors the pending pause request.
+      setStatus(runner, SeekableStreamIndexTaskRunner.Status.READING);
+      final Future<Boolean> possiblyPauseFuture = executor.submit(() -> invokePossiblyPause(runner));
+
+      // 202 means that the pause was accepted but had not taken effect within the wait inside pause().
+      final Response response = pauseFuture.get(10, TimeUnit.SECONDS);
+      Assertions.assertTrue(
+          response.getStatus() == Response.Status.OK.getStatusCode()
+          || response.getStatus() == Response.Status.ACCEPTED.getStatusCode(),
+          "Unexpected response status: " + response.getStatus()
+      );
+      waitForStatus(runner, SeekableStreamIndexTaskRunner.Status.PAUSED);
+
+      runner.resume();
+      Assertions.assertTrue(possiblyPauseFuture.get(10, TimeUnit.SECONDS));
+    }
+    finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testPauseReturnsConflictWhenPublishing() throws Exception
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createInitializedRunner(
+        ImmutableMap.of("partition", "0"),
+        ImmutableMap.of("partition", "10")
+    );
+    setStatus(runner, SeekableStreamIndexTaskRunner.Status.PUBLISHING);
+
+    final Response response = runner.pause();
+
+    Assertions.assertEquals(Response.Status.CONFLICT.getStatusCode(), response.getStatus());
+    Assertions.assertFalse(runner.pauseRequested);
   }
 
   @Test

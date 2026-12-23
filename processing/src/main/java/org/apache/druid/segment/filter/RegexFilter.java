@@ -22,6 +22,7 @@ package org.apache.druid.segment.filter;
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.extraction.ExtractionFn;
+import org.apache.druid.query.filter.ColumnIndexSelector;
 import org.apache.druid.query.filter.DruidDoublePredicate;
 import org.apache.druid.query.filter.DruidFloatPredicate;
 import org.apache.druid.query.filter.DruidLongPredicate;
@@ -30,7 +31,9 @@ import org.apache.druid.query.filter.DruidPredicateFactory;
 import org.apache.druid.query.filter.DruidPredicateMatch;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.FilterTuning;
+import org.apache.druid.segment.index.BitmapColumnIndex;
 
+import javax.annotation.Nullable;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -55,6 +58,19 @@ public class RegexFilter extends DimensionPredicateFilter
         filterTuning
     );
     this.pattern = pattern;
+  }
+
+  @Nullable
+  @Override
+  public BitmapColumnIndex getBitmapColumnIndex(ColumnIndexSelector selector)
+  {
+    if (extractionFn == null && Filters.checkFilterTuningUseIndex(dimension, selector, filterTuning)) {
+      final BitmapColumnIndex regexIndex = Filters.makeRegexMatchIndex(dimension, selector, pattern, null);
+      if (regexIndex != null) {
+        return regexIndex;
+      }
+    }
+    return super.getBitmapColumnIndex(selector);
   }
 
   @VisibleForTesting

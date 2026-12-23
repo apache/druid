@@ -3049,7 +3049,7 @@ public class CachingClusteredClientTest
     final ResponseContext responseContext = initializeResponseContext();
 
     getDefaultQueryRunner().run(QueryPlus.wrap(query), responseContext);
-    Assertions.assertEquals("RsQmZHYstvXNeGf86z3pgpk+Wsg=", responseContext.getEntityTag());
+    Assertions.assertEquals("D5wc+qqSHIdTIvo4UgdzjcKFUMplNHdCyb/7yYyA7wU=", responseContext.getEntityTag());
   }
 
   @Test

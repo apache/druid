@@ -72,6 +72,11 @@ public interface LoadableSegment
    * therefore access it through the async API ({@link org.apache.druid.segment.CursorFactory#makeCursorHolderAsync})
    * rather than the synchronous {@code makeCursorHolder}, which refuses to download on a processing thread.
    *
+   * If this method throws, it must leave the segment unacquired, holding nothing, so that it may still be acquired
+   * later. {@link org.apache.druid.msq.querykit.ReadableInputQueue} relies on this: it treats a cached acquisition that
+   * finds no room in the segment cache as a cache miss and loads the segment instead, and it keeps a segment whose
+   * probe failed for any other reason among its unacquired segments.
+   *
    * @return an Optional containing the cached Segment if available, or empty if not cached
    */
   Optional<Segment> acquireIfCached(AcquireMode acquireMode);
@@ -87,8 +92,8 @@ public interface LoadableSegment
    * callbacks (release/get then throw {@link org.apache.druid.common.asyncresource.AsyncResourceCanceledException}).
    * <p>
    * Load accounting is automatic: implementations install an {@link AcquireSegmentAction#setOnRelease} hook on the
-   * returned action, so a successful release counts the load exactly once. The file itself is counted only when the
-   * consumer calls {@link #countHandedOut()}.
+   * returned action, so a successful release counts the load exactly once. The file itself is counted through
+   * {@link #fileCounter()}.
    * <p>
    * The {@code acquireMode} selects how the segment is loaded; see {@link AcquireMode}. With {@link AcquireMode#PARTIAL}
    * the returned {@link Segment} is mounted but, for a partial-download (virtual storage) segment, may not be fully
@@ -96,17 +101,34 @@ public interface LoadableSegment
    * async API ({@link org.apache.druid.segment.CursorFactory#makeCursorHolderAsync}) rather than the
    * synchronous {@code makeCursorHolder}, which refuses to download on a processing thread.
    *
+   * If this method throws, the segment is left unacquired and may be acquired again later. If it returns an action
+   * that then fails (its {@link AcquireSegmentAction#release()} throws), use {@link #abandonFailedAcquisition()} to
+   * make the segment acquirable again.
+   *
    * @throws DruidException if the segment has already been acquired
    */
   AcquireSegmentAction acquire(AcquireMode acquireMode);
 
   /**
-   * Counts this segment as a file read, using the row and byte counts recorded when it was acquired. The consumer
-   * should only call this on segments that are handed out for processing to ensure counters don't overcount segments
-   * acquired but subsequently skipped. Does nothing if the segment has not been acquired, or if it has already been
-   * counted.
+   * Abandon an acquisition that failed to produce a {@link Segment}, so that {@link #acquire(AcquireMode)} may be
+   * called again.
+   *
+   * Only valid when a prior {@link #acquire(AcquireMode)} returned an {@link AcquireSegmentAction} that failed.
+   * Callers must have closed that action, and must be certain it handed out no {@link Segment}. (There is no need to
+   * call this when {@link #acquire(AcquireMode)} itself throws; that leaves the segment unacquired already.)
+   *
+   * Used by {@link org.apache.druid.msq.querykit.ReadableInputQueue} to retry a load-ahead acquisition that ran out
+   * of room in the segment cache, since load-ahead is an optimization that must not fail a query.
+   *
+   * @throws DruidException if the segment is not currently acquired
    */
-  void countHandedOut();
+  void abandonFailedAcquisition();
+
+  /**
+   * Returns the counter that tracks this segment as an input file. Acquisition records the segment's row and byte
+   * counts on it; consumers start, finish, skip, or abandon it as they process the segment or decide not to.
+   */
+  InputFileCounter fileCounter();
 
   /**
    * Returns a future for the {@link DataSegment} object. For {@link RegularLoadableSegment}, the future is created

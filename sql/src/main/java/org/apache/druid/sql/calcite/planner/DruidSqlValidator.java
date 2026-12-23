@@ -38,9 +38,11 @@ import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlNumericLiteral;
+import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.SqlOperatorTable;
 import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.SqlSelectKeyword;
+import org.apache.calcite.sql.SqlSyntax;
 import org.apache.calcite.sql.SqlUpdate;
 import org.apache.calcite.sql.SqlUtil;
 import org.apache.calcite.sql.SqlWindow;
@@ -85,6 +87,7 @@ import org.apache.druid.sql.calcite.run.EngineFeature;
 import org.apache.druid.sql.calcite.table.DatasourceTable;
 import org.apache.druid.sql.calcite.table.RowSignatures;
 import org.apache.druid.utils.CollectionUtils;
+import org.apache.druid.utils.SimilarNames;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.util.ArrayList;
@@ -92,7 +95,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Druid extended SQL validator. (At present, it doesn't actually
@@ -119,11 +125,6 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
   {
     super(opTab, catalogReader, typeFactory, validatorConfig);
     this.plannerContext = plannerContext;
-  }
-
-  public PlannerContext getPlannerContext()
-  {
-    return plannerContext;
   }
 
   @Override
@@ -804,6 +805,49 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
       }
     }
     super.validateCall(call, scope);
+  }
+
+  /**
+   * Replaces Calcite's "No match found for function signature" error for a function name that no operator has with
+   * an error that says the function is unknown and suggests up to three functions with similar names. When an
+   * operator with the name exists, the arguments are wrong rather than the name, so Calcite's error is kept.
+   */
+  @Override
+  public CalciteException handleUnresolvedFunction(
+      SqlCall call,
+      SqlOperator unresolvedFunction,
+      List<RelDataType> argTypes,
+      @Nullable List<String> argNames
+  )
+  {
+    final List<SqlOperator> overloads = new ArrayList<>();
+    getOperatorTable().lookupOperatorOverloads(
+        unresolvedFunction.getNameAsId(),
+        null,
+        SqlSyntax.FUNCTION,
+        overloads,
+        getCatalogReader().nameMatcher()
+    );
+    if (!overloads.isEmpty()) {
+      return super.handleUnresolvedFunction(call, unresolvedFunction, argTypes, argNames);
+    }
+
+    final String name = unresolvedFunction.getName();
+    final Set<String> functionNames =
+        getOperatorTable().getOperatorList()
+                          .stream()
+                          .filter(operator -> DruidOperatorTable.isFunctionSyntax(operator.getSyntax()))
+                          .map(SqlOperator::getName)
+                          .collect(Collectors.toCollection(TreeSet::new));
+    final List<String> suggestions = SimilarNames.find(name, functionNames, 3, '_');
+    final String message = suggestions.isEmpty()
+                           ? StringUtils.format("Unknown function [%s].", name)
+                           : StringUtils.format(
+                               "Unknown function [%s]. Did you mean [%s]?",
+                               name,
+                               String.join(", ", suggestions)
+                           );
+    throw buildCalciteContextException(message, call);
   }
 
   @Override

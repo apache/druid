@@ -43,6 +43,8 @@ import org.easymock.EasyMockSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -286,11 +288,20 @@ public class AzureDataSegmentPusherTest extends EasyMockSupport
     verifyAll();
   }
 
-  @Test
-  public void test_pushNoZip_v10_stampsRangeableTrue(@TempDir Path tempPath) throws Exception
+  /**
+   * V10 segments do not accept external compression, so with zip on they are pushed exactly as with zip off, keeping
+   * them range-readable for partial loads.
+   */
+  @ParameterizedTest(name = "zip={0}")
+  @ValueSource(booleans = {false, true})
+  public void test_push_v10_isUncompressedAndStampsRangeableTrue(boolean zip, @TempDir Path tempPath) throws Exception
   {
-    AzureDataSegmentPusher pusher =
-        new AzureDataSegmentPusher(azureStorage, azureAccountConfig, segmentConfigWithPrefix, NO_ZIP_CONFIG);
+    AzureDataSegmentPusher pusher = new AzureDataSegmentPusher(
+        azureStorage,
+        azureAccountConfig,
+        segmentConfigWithPrefix,
+        zip ? ZIP_CONFIG : NO_ZIP_CONFIG
+    );
 
     // A real V10 segment rather than a hand-made file, so the layout under test is whatever IndexMergerV10 actually
     // writes: one druid.segment whose leading byte is the version getVersionFromDir reads.

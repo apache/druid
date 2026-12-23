@@ -19,22 +19,29 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Sort;
 import org.apache.druid.sql.calcite.planner.OffsetLimit;
+import org.immutables.value.Value;
 
 /**
  * Collapses two adjacent Sort operations together. Useful for queries like
  * {@code SELECT * FROM (SELECT DISTINCT dim2 FROM druid.foo ORDER BY dim2) LIMIT 10}.
  */
-public class SortCollapseRule extends RelOptRule
+@Value.Enclosing
+public class SortCollapseRule extends RelRule<SortCollapseRule.Config>
 {
   private static final SortCollapseRule INSTANCE = new SortCollapseRule();
 
   public SortCollapseRule()
   {
-    super(operand(Sort.class, operand(Sort.class, any())));
+    this(ImmutableSortCollapseRule.Config.builder().build());
+  }
+
+  protected SortCollapseRule(final Config config)
+  {
+    super(config);
   }
 
   public static SortCollapseRule instance()
@@ -61,6 +68,26 @@ public class SortCollapseRule extends RelOptRule
 
       call.transformTo(combined);
       call.getPlanner().prune(outerSort);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Sort.class).oneInput(
+          b1 -> b1.operand(Sort.class).anyInputs()
+      );
+    }
+
+    @Override
+    default SortCollapseRule toRule()
+    {
+      return new SortCollapseRule(this);
     }
   }
 }

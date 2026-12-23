@@ -91,7 +91,6 @@ public @interface NotYetSupported
     DISTINCT_AGGREGATE_NOT_SUPPORTED(Scope.WINDOWING, DruidException.class, "DISTINCT is not supported"),
     NULLS_FIRST_LAST(Scope.WINDOWING, DruidException.class, "NULLS (FIRST|LAST)"),
     BIGINT_TO_DATE(Scope.WINDOWING, DruidException.class, "BIGINT to type (DATE|TIME)"),
-    AGGREGATION_NOT_SUPPORT_TYPE(Scope.WINDOWING, DruidException.class, "Aggregation \\[(MIN|MAX)\\] does not support type \\[STRING\\]"),
     ALLDATA_CSV(Scope.WINDOWING, DruidException.class, "allData.csv"),
     BIGINT_TIME_COMPARE(Scope.WINDOWING, DruidException.class, "Cannot apply '.' to arguments of type"),
     // CREATE starts a catalog DDL statement, so the parser now gets as far as the object being created before
@@ -108,10 +107,13 @@ public @interface NotYetSupported
     UNNEST_INLINED(Scope.DECOUPLED, Exception.class, "Missing conversion is Uncollect"),
     UNNEST_RESULT_MISMATCH(Scope.DECOUPLED, AssertionError.class, "(Result count mismatch|column content mismatch)"),
     UNION_QUERY_OVER_UNION_DATASOURCE(Scope.DECOUPLED, NullPointerException.class, "Number of remaining responses"),
+    UNION_TIME_ORDERED_LIMIT(Scope.DECOUPLED, Exception.class, "Time-ordering on scan queries is only supported for queries with segment specs"),
+    UNION_INPUT_WITH_UNPROJECTED_SORT_COLUMN(Scope.DECOUPLED, ArrayIndexOutOfBoundsException.class, "Index 1 out of bounds"),
+    TIME_ORDERED_SCALAR_SUBQUERY(Scope.DECOUPLED, Exception.class, "Time-ordering on scan queries is only supported for queries with segment specs"),
+    WINDOW_ON_TABLE(Scope.DECOUPLED, DruidException.class, "Cannot convert query parts into an actual query"),
 
     DD_RESTRICTED_DATASOURCE_SUPPORT(Scope.DECOUPLED_DART, DruidException.class, "ForbiddenException: Unauthorized"),
     DD_RESTRICTED_DATASOURCE_SUPPORT2(Scope.DECOUPLED_DART, AssertionError.class, "Unauthorized"),
-    DD_INCORRECT_RESULTS_EMPTY_STRING(Scope.DECOUPLED_DART, AssertionError.class, "column content mismatch at"),
     NO_INFORMATION_SCHEMA_SUPPORT(Scope.DECOUPLED_DART, DruidException.class, "INFORMATION_SCHEMA"),
     DD_NULL_COLUMN_ORDER(Scope.DECOUPLED_DART, DruidException.class, "sort: \\[\\] -> \\[1\\]"),
     DD_UNION(Scope.DECOUPLED_DART, DruidException.class, "DruidUnion.DRUID_LOGICAL"),

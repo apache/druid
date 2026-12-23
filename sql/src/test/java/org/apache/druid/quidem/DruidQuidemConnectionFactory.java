@@ -66,7 +66,7 @@ public class DruidQuidemConnectionFactory implements ConnectionFactory, Property
       }
       // The component supplier selects the test framework, so it is not a query context parameter to send to Druid.
       final Properties connectionProps = new Properties();
-      connectionProps.putAll(props);
+      props.stringPropertyNames().forEach(propertyName -> connectionProps.setProperty(propertyName, props.getProperty(propertyName)));
       connectionProps.remove(COMPONENT_SUPPLIER);
       Connection connection = DriverManager.getConnection(name, connectionProps);
       envs = buildEnvsForConnection(connection);

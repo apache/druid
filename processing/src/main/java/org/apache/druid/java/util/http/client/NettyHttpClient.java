@@ -72,19 +72,19 @@ public class NettyHttpClient extends AbstractHttpClient
   private static final String LAST_HANDLER_NAME = "last-handler";
 
   private final ResourcePool<String, ChannelFuture> pool;
-  private final HttpClientConfig.CompressionCodec compressionCodec;
-  private final Duration defaultReadTimeout;
+  private final String acceptEncoding;
+  private final java.time.Duration defaultReadTimeout;
   private long backPressureStartTimeNs;
 
   NettyHttpClient(
       ResourcePool<String, ChannelFuture> pool,
-      Duration defaultReadTimeout,
-      HttpClientConfig.CompressionCodec compressionCodec
+      java.time.Duration defaultReadTimeout,
+      String acceptEncoding
   )
   {
     this.pool = Preconditions.checkNotNull(pool, "pool");
     this.defaultReadTimeout = defaultReadTimeout;
-    this.compressionCodec = Preconditions.checkNotNull(compressionCodec);
+    this.acceptEncoding = Preconditions.checkNotNull(acceptEncoding, "acceptEncoding");
   }
 
   public ResourcePool<String, ChannelFuture> getPool()
@@ -205,9 +205,9 @@ public class NettyHttpClient extends AbstractHttpClient
         httpRequest.headers().add(HttpHeaderNames.HOST, getHost(url));
       }
 
-      // If Accept-Encoding is set in the Request, use that. Otherwise use the default from "compressionCodec".
+      // If Accept-Encoding is set in the Request, use that. Otherwise use the default from "acceptEncoding".
       if (!httpRequest.headers().contains(HttpHeaderNames.ACCEPT_ENCODING)) {
-        httpRequest.headers().set(HttpHeaderNames.ACCEPT_ENCODING, compressionCodec.getEncodingString());
+        httpRequest.headers().set(HttpHeaderNames.ACCEPT_ENCODING, acceptEncoding);
       }
 
       if (request.hasContent()) {
@@ -242,6 +242,48 @@ public class NettyHttpClient extends AbstractHttpClient
           private long resumeWatermark = -1;
           private boolean returnedToPool = false;
 
+          private final HttpResponseHandler.TrafficCop trafficCop = new HttpResponseHandler.TrafficCop()
+          {
+            @Override
+            public long resume(long resumeChunkNum)
+            {
+              synchronized (watermarkLock) {
+                if (returnedToPool) {
+                  return 0;
+                }
+                resumeWatermark = Math.max(resumeWatermark, resumeChunkNum);
+
+                if (suspendWatermark >= 0 && resumeWatermark >= suspendWatermark) {
+                  suspendWatermark = -1;
+                  channel.config().setAutoRead(true);
+                  channel.read();
+                  long backPressureDuration = System.nanoTime() - backPressureStartTimeNs;
+                  log.debug("[%s] Resumed reads from channel (chunkNum = %,d).", requestDesc, resumeChunkNum);
+                  return backPressureDuration;
+                }
+              }
+
+              return 0; //If we didn't resume, don't know if backpressure was happening
+            }
+
+            @Override
+            public void abort()
+            {
+              // On the event loop, so that it is ordered against finishRequest handing the channel back.
+              if (channel.eventLoop().inEventLoop()) {
+                closeUnlessReturnedToPool();
+              } else {
+                channel.eventLoop().execute(() -> closeUnlessReturnedToPool());
+              }
+            }
+          };
+
+          @Override
+          public void handlerAdded(ChannelHandlerContext ctx)
+          {
+            handler.requestStarted(trafficCop);
+          }
+
           @Override
           protected void channelRead0(ChannelHandlerContext ctx, HttpObject msg)
           {
@@ -268,42 +310,6 @@ public class NettyHttpClient extends AbstractHttpClient
                 if (log.isDebugEnabled()) {
                   log.debug("[%s] Got response: %s", requestDesc, httpResponse.status());
                 }
-
-                HttpResponseHandler.TrafficCop trafficCop = new HttpResponseHandler.TrafficCop()
-                {
-                  @Override
-                  public long resume(long resumeChunkNum)
-                  {
-                    synchronized (watermarkLock) {
-                      if (returnedToPool) {
-                        return 0;
-                      }
-                      resumeWatermark = Math.max(resumeWatermark, resumeChunkNum);
-
-                      if (suspendWatermark >= 0 && resumeWatermark >= suspendWatermark) {
-                        suspendWatermark = -1;
-                        channel.config().setAutoRead(true);
-                        channel.read();
-                        long backPressureDuration = System.nanoTime() - backPressureStartTimeNs;
-                        log.debug("[%s] Resumed reads from channel (chunkNum = %,d).", requestDesc, resumeChunkNum);
-                        return backPressureDuration;
-                      }
-                    }
-
-                    return 0; //If we didn't resume, don't know if backpressure was happening
-                  }
-
-                  @Override
-                  public void abort()
-                  {
-                    // On the event loop, so that it is ordered against finishRequest handing the channel back.
-                    if (channel.eventLoop().inEventLoop()) {
-                      closeUnlessReturnedToPool();
-                    } else {
-                      channel.eventLoop().execute(() -> closeUnlessReturnedToPool());
-                    }
-                  }
-                };
 
                 response = handler.handleResponse(httpResponse, trafficCop);
                 if (response.isFinished()) {
@@ -530,7 +536,7 @@ public class NettyHttpClient extends AbstractHttpClient
     if (requestReadTimeout != null) {
       timeout = requestReadTimeout.getMillis();
     } else if (defaultReadTimeout != null) {
-      timeout = defaultReadTimeout.getMillis();
+      timeout = defaultReadTimeout.toMillis();
     } else {
       timeout = 0;
     }

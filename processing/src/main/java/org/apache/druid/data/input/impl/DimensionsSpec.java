@@ -29,12 +29,12 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.guice.annotations.PublicApi;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.parsers.ParserUtils;
 import org.apache.druid.segment.column.ColumnHolder;
 
-import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -93,6 +93,7 @@ public class DimensionsSpec
                    .collect(Collectors.toList());
   }
 
+  @SuppressForbidden(reason = "SpatialDimensionSchema")
   public static DimensionSchema convertSpatialSchema(SpatialDimensionSchema spatialSchema)
   {
     return new NewSpatialDimensionSchema(spatialSchema.getDimName(), spatialSchema.getDims());
@@ -198,29 +199,6 @@ public class DimensionsSpec
     }
   }
 
-  @Deprecated
-  @JsonIgnore
-  public List<SpatialDimensionSchema> getSpatialDimensions()
-  {
-    Iterable<NewSpatialDimensionSchema> filteredList = Iterables.filter(dimensions, NewSpatialDimensionSchema.class);
-
-    Iterable<SpatialDimensionSchema> transformedList = Iterables.transform(
-        filteredList,
-        new Function<>()
-        {
-          @Nullable
-          @Override
-          public SpatialDimensionSchema apply(NewSpatialDimensionSchema input)
-          {
-            return new SpatialDimensionSchema(input.getName(), input.getDims());
-          }
-        }
-    );
-
-    return Lists.newArrayList(transformedList);
-  }
-
-
   @JsonIgnore
   public List<String> getDimensionNames()
   {
@@ -277,19 +255,6 @@ public class DimensionsSpec
     );
   }
 
-  @Deprecated
-  public DimensionsSpec withSpatialDimensions(List<SpatialDimensionSchema> spatials)
-  {
-    return new DimensionsSpec(
-        dimensions,
-        ImmutableList.copyOf(dimensionExclusions),
-        spatials,
-        includeAllDimensions,
-        useSchemaDiscovery,
-        forceSegmentSortByTime
-    );
-  }
-
   private void verify(List<SpatialDimensionSchema> spatialDimensions)
   {
     List<String> dimNames = getDimensionNames();
@@ -303,6 +268,7 @@ public class DimensionsSpec
         new Function<>()
         {
           @Override
+          @SuppressForbidden(reason = "SpatialDimensionSchema")
           public String apply(SpatialDimensionSchema input)
           {
             return input.getDimName();
@@ -369,7 +335,6 @@ public class DimensionsSpec
   {
     private List<DimensionSchema> dimensions;
     private List<String> dimensionExclusions;
-    private List<SpatialDimensionSchema> spatialDimensions;
     private boolean includeAllDimensions;
     private boolean useSchemaDiscovery;
     private Boolean forceSegmentSortByTime;
@@ -406,13 +371,6 @@ public class DimensionsSpec
       return this;
     }
 
-    @Deprecated
-    public Builder setSpatialDimensions(List<SpatialDimensionSchema> spatialDimensions)
-    {
-      this.spatialDimensions = spatialDimensions;
-      return this;
-    }
-
     public Builder setIncludeAllDimensions(boolean includeAllDimensions)
     {
       this.includeAllDimensions = includeAllDimensions;
@@ -436,7 +394,7 @@ public class DimensionsSpec
       return new DimensionsSpec(
           dimensions,
           dimensionExclusions,
-          spatialDimensions,
+          null,
           includeAllDimensions,
           useSchemaDiscovery,
           forceSegmentSortByTime

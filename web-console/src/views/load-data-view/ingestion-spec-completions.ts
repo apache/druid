@@ -130,7 +130,6 @@ export const INGESTION_SPEC_COMPLETIONS: JsonCompletionRule[] = [
     completions: [
       { value: 'dimensions', documentation: 'List of dimension specifications' },
       { value: 'dimensionExclusions', documentation: 'Dimensions to exclude from ingestion' },
-      { value: 'spatialDimensions', documentation: 'Spatial dimension specifications' },
       { value: 'includeAllDimensions', documentation: 'Include all discovered dimensions' },
       { value: 'useSchemaDiscovery', documentation: 'Enable automatic schema discovery' },
       {
@@ -195,7 +194,15 @@ export const INGESTION_SPEC_COMPLETIONS: JsonCompletionRule[] = [
       { value: 'float', documentation: 'Float dimension' },
       { value: 'double', documentation: 'Double precision dimension' },
       { value: 'json', documentation: 'JSON/nested data dimension' },
+      { value: 'spatial', documentation: 'Spatial dimension' },
     ],
+  },
+  // spatial dimension specific properties
+  {
+    path: '$.spec.dataSchema.dimensionsSpec.dimensions.[]',
+    isObject: true,
+    condition: obj => obj.type === 'spatial',
+    completions: [{ value: 'dims', documentation: 'Input fields defining the coordinate order' }],
   },
   // createBitmapIndex values
   {
@@ -862,8 +869,12 @@ export const INGESTION_SPEC_COMPLETIONS: JsonCompletionRule[] = [
       { value: 'taskCountMin', documentation: 'Minimum task count' },
       { value: 'taskCountStart', documentation: 'Starting task count' },
       {
-        value: 'minTriggerScaleActionFrequencyMillis',
-        documentation: 'Minimum time between scale actions',
+        value: 'minScaleUpDelay',
+        documentation: 'Minimum cooldown before scaling up, as an ISO-8601 duration',
+      },
+      {
+        value: 'minScaleDownDelay',
+        documentation: 'Minimum cooldown before scaling down, as an ISO-8601 duration',
       },
       { value: 'autoScalerStrategy', documentation: 'Autoscaler strategy' },
     ],

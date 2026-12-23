@@ -608,7 +608,7 @@ public interface Function extends NamedFunction
       if (!lhsExpr.asArrayType().equals(rhsExpr.asArrayType())) {
         // try to cast if they types don't match
         ExprEval coerced = rhsExpr.castTo(arrayType);
-        ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), coerced.asArray()));
+        return ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), coerced.asArray()));
       }
 
       return ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), rhsExpr.asArray()));
@@ -2886,7 +2886,8 @@ public interface Function extends NamedFunction
 
       if (index < arg.length()) {
         if (length >= 0) {
-          return ExprEval.ofString(arg.substring(index, Math.min(index + length, arg.length())));
+          // add as long: index + length can overflow an int, e.g. when length is Integer.MAX_VALUE
+          return ExprEval.ofString(arg.substring(index, (int) Math.min((long) index + length, arg.length())));
         } else {
           return ExprEval.ofString(arg.substring(index));
         }

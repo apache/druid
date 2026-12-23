@@ -10,6 +10,8 @@ github:
     rebase: false
 
   pull_requests:
+    # Auto-merge waits for the required quality-gate check from the "Require CI" ruleset.
+    allow_auto_merge: true
     del_branch_on_merge: true
 
   rulesets:
@@ -62,6 +64,8 @@ github:
             strict_required_status_checks_policy: false
             required_status_checks:
               - context: quality-gate
+              # Fails while the PR has a merge-blocking label, such as Do Not Merge.
+              - context: merge-blocking-labels
 
   # Attempt to make the auto-generated github emails more easily readable in email clients.
   # Configuration adapted from https://github.com/apache/plc4x/blob/develop/.asf.yaml.

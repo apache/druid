@@ -23,7 +23,8 @@ mkdir -p target/ci-debug
 while :;do
 	sleep 60
 	t=`date +%s`
-	echo "@ capturing jvm diagnostics $t" >&2
+	echo "@ capturing jvm diagnostics $t; memory: $(free -m | awk '/^Mem:/ {print "used=" $3 "M available=" $7 "M"}')" >&2
+	{ free -m; df -h /; ps -eo pid,rss,etime,args --sort=-rss | head -n 15; } > target/ci-debug/system.$t 2>&1
 	pgrep java | while read pid;do
 		jstack $pid > target/ci-debug/jstack.$pid.$t
 		jcmd $pid GC.heap_info > target/ci-debug/heap.$pid.$t 2>&1

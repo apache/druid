@@ -123,7 +123,7 @@ public class DruidJsonValidator extends GuiceRunnable
     }
     catch (Exception e) {
       LOG.error(e, "INVALID JSON!");
-      Throwables.propagateIfPossible(e);
+      Throwables.throwIfUnchecked(e);
       throw new RuntimeException(e);
     }
   }

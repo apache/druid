@@ -24,8 +24,6 @@ import jdk.incubator.vector.VectorOperators;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleUnivariateDoubleFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (double[]) -> double[]} square root. {@code lanewise(VectorOperators.SQRT)} is
  * emitted with the operator literally inline so the JIT statically resolves it to the platform's double-sqrt
@@ -50,9 +48,7 @@ public final class SimdDoubleSqrtProcessor extends SimdDoubleUnaryProcessor
     for (; i < currentSize; i++) {
       outValues[i] = scalarFallback.process(input[i]);
     }
-    if (inputNulls == null) {
-      Arrays.fill(outNulls, 0, currentSize, false);
-    } else {
+    if (inputNulls != null) {
       System.arraycopy(inputNulls, 0, outNulls, 0, currentSize);
     }
   }

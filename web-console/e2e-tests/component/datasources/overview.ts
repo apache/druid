@@ -17,6 +17,7 @@
  */
 
 import type { Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 
 import {
   clickButton,
@@ -133,8 +134,7 @@ export class DatasourcesOverview {
     { showUnused = false }: { showUnused?: boolean } = {},
   ): Promise<void> {
     await this.open(datasourceName, showUnused);
-    await this.openActionMenu();
-    await clickMenuItem(this.page, action);
+    await this.clickActionMenuItem(action);
 
     const confirmation = this.page.locator('.async-action-dialog');
     await confirmation.waitFor();
@@ -158,8 +158,7 @@ export class DatasourcesOverview {
     comment: string,
   ): Promise<void> {
     await this.open(datasourceName, false);
-    await this.openActionMenu();
-    await clickMenuItem(this.page, 'Edit retention rules');
+    await this.clickActionMenuItem('Edit retention rules');
 
     const dialog = this.page.locator('.retention-dialog');
     // The datasource's rules (the dialog also shows the cluster default rules, which can't be deleted here)
@@ -196,14 +195,23 @@ export class DatasourcesOverview {
     await this.table().locator('.loader').waitFor({ state: 'hidden' });
   }
 
-  private async openActionMenu(): Promise<void> {
-    await this.table().locator('.ct-tbody .action-cell .bp6-icon-more').click();
+  /**
+   * Clicks an item of the datasource's action menu. A re-render of the table can close the menu right after it
+   * opens, so this opens the menu and clicks the item again until the click lands.
+   */
+  private async clickActionMenuItem(text: string): Promise<void> {
+    const moreIcon = this.table().locator('.ct-tbody .action-cell .bp6-icon-more');
+    // Not exact: a menu item's label (like "(debug)") is part of its name
+    const menuItem = this.page.getByRole('menuitem', { name: text });
+    await expect(async () => {
+      if (!(await menuItem.isVisible())) await moreIcon.click();
+      await menuItem.click({ timeout: 2000 });
+    }).toPass({ timeout: 30 * 1000 });
   }
 
   private async openCompactionConfigurationDialog(datasourceName: string) {
     await this.open(datasourceName, false);
-    await this.openActionMenu();
-    await clickMenuItem(this.page, 'Edit compaction configuration');
+    await this.clickActionMenuItem('Edit compaction configuration');
 
     const dialog = this.page.locator('.compaction-config-dialog');
     await dialog.waitFor();

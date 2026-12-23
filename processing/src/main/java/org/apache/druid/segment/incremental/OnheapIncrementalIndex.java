@@ -25,6 +25,7 @@ import com.google.common.collect.Iterables;
 import com.google.common.collect.Iterators;
 import com.google.common.collect.Maps;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
+import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedRow;
 import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
@@ -39,6 +40,7 @@ import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.query.aggregation.Aggregator;
 import org.apache.druid.query.aggregation.AggregatorAndSize;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.segment.AggregateProjectionMetadata;
@@ -56,7 +58,7 @@ import org.apache.druid.segment.projections.Projections;
 import org.apache.druid.segment.projections.QueryableProjection;
 import org.apache.druid.segment.virtual.ExprEvalSelectorCache;
 import org.apache.druid.segment.virtual.ExpressionSelectors;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
@@ -106,6 +108,11 @@ public class OnheapIncrementalIndex extends IncrementalIndex
    */
   @Nullable
   private Map<String, ColumnSelectorFactory> selectors;
+  /**
+   * Shared column selector factory for non-complex aggregators and {@link FilteredAggregatorFactory} filters.
+   */
+  @Nullable
+  private ColumnSelectorFactory nonComplexColumnSelectorFactory;
   /**
    * Aggregator name -> column selector factory for the combining version of that aggregator. Only set when
    * {@link #preserveExistingMetrics} is true.
@@ -242,20 +249,19 @@ public class OnheapIncrementalIndex extends IncrementalIndex
       final InputRowHolder inputRowHolder
   )
   {
-    // All non-complex aggregators share a column selector factory. Helps with value reuse.
-    ColumnSelectorFactory nonComplexColumnSelectorFactory = null;
+    // All non-complex aggregators and filters share a column selector factory. Helps with value reuse.
+    nonComplexColumnSelectorFactory = null;
     selectors = new HashMap<>();
     combiningAggSelectors = new HashMap<>();
     for (AggregatorFactory agg : metrics) {
       final ColumnSelectorFactory factory;
       if (agg.getIntermediateType().is(ValueType.COMPLEX)) {
         factory = new CachingColumnSelectorFactory(makeColumnSelectorFactory(agg, inputRowHolder));
-      } else {
-        if (nonComplexColumnSelectorFactory == null) {
-          nonComplexColumnSelectorFactory =
-              new CachingColumnSelectorFactory(makeColumnSelectorFactory(null, inputRowHolder));
+        if (agg instanceof FilteredAggregatorFactory) {
+          getOrCreateNonComplexSelectorFactory(inputRowHolder);
         }
-        factory = nonComplexColumnSelectorFactory;
+      } else {
+        factory = getOrCreateNonComplexSelectorFactory(inputRowHolder);
       }
       selectors.put(agg.getName(), factory);
     }
@@ -267,15 +273,20 @@ public class OnheapIncrementalIndex extends IncrementalIndex
         if (combiningAgg.getIntermediateType().is(ValueType.COMPLEX)) {
           factory = new CachingColumnSelectorFactory(makeColumnSelectorFactory(combiningAgg, inputRowHolder));
         } else {
-          if (nonComplexColumnSelectorFactory == null) {
-            nonComplexColumnSelectorFactory =
-                new CachingColumnSelectorFactory(makeColumnSelectorFactory(null, inputRowHolder));
-          }
-          factory = nonComplexColumnSelectorFactory;
+          factory = getOrCreateNonComplexSelectorFactory(inputRowHolder);
         }
         combiningAggSelectors.put(combiningAgg.getName(), factory);
       }
     }
+  }
+
+  private ColumnSelectorFactory getOrCreateNonComplexSelectorFactory(final InputRowHolder inputRowHolder)
+  {
+    if (nonComplexColumnSelectorFactory == null) {
+      nonComplexColumnSelectorFactory =
+          new CachingColumnSelectorFactory(makeColumnSelectorFactory(null, inputRowHolder));
+    }
+    return nonComplexColumnSelectorFactory;
   }
 
   @Override
@@ -287,10 +298,40 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     final List<String> parseExceptionMessages = new ArrayList<>();
     final AtomicLong totalSizeInBytes = getBytesInMemory();
 
+    // In clustered mode, derive the clustering values once, up front, and (when projections exist) materialize any
+    // derived clustering columns into key.dims before projections run so a projection grouping on one reads the derived
+    // value rather than null (see OnHeapClusteredBaseTable#materializeDerivedClusteringDims). The computed values are
+    // reused by the clustered addToFacts below so the clustering derivation happens exactly once.
+    final Object[] clusteringValues;
+    try {
+      clusteringValues = clusteredBaseTable == null
+          ? null
+          : clusteredBaseTable.prepareClusteringValues(
+              key,
+              this::getDimension,
+              !projections.isEmpty(),
+              parseExceptionMessages,
+              totalSizeInBytes
+          );
+    }
+    catch (ParseException e) {
+      // The row fits no cluster group. Nothing has been added yet, so it can be dropped whole.
+      return new AddToFactsResult(getNumEntries().get(), totalSizeInBytes.get(), parseExceptionMessages, e);
+    }
+
+    // Projections read filter, aggregator, and virtual-column inputs from the row, so in clustered mode they get a view
+    // that also resolves derived clustering columns.
+    final InputRow projectionRow = clusteringValues == null || projections.isEmpty()
+                                   ? inputRowHolder.getRow()
+                                   : clusteredBaseTable.withDerivedClusteringValues(
+                                       inputRowHolder.getRow(),
+                                       clusteringValues
+                                   );
+
     // add to projections first so if one is chosen by queries the data will always be ahead of the base table since
     // rows are not added atomically to all facts holders at once
     for (OnHeapAggregateProjection projection : projections.values()) {
-      projection.addToFacts(key, inputRowHolder.getRow(), parseExceptionMessages, totalSizeInBytes);
+      projection.addToFacts(key, projectionRow, parseExceptionMessages, totalSizeInBytes);
     }
 
     if (clusteredBaseTable != null) {
@@ -301,6 +342,7 @@ public class OnheapIncrementalIndex extends IncrementalIndex
       final boolean isNewEntry = clusteredBaseTable.addToFacts(
           key,
           inputRowHolder.getRow(),
+          clusteringValues,
           parseExceptionMessages,
           totalSizeInBytes
       );
@@ -370,7 +412,11 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     for (int i = 0; i < metrics.length; i++) {
       final AggregatorFactory agg = metrics[i];
       // Creates aggregators to aggregate from input into output fields
-      AggregatorAndSize aggregatorAndSize = agg.factorizeWithSize(selectors.get(agg.getName()));
+      final AggregatorAndSize aggregatorAndSize = factorizeAggWithSize(
+          agg,
+          selectors.get(agg.getName()),
+          nonComplexColumnSelectorFactory
+      );
       aggs[i] = aggregatorAndSize.getAggregator();
       totalInitialSizeBytes += aggregatorAndSize.getInitialSizeBytes();
       totalInitialSizeBytes += aggReferenceSize;
@@ -669,6 +715,7 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     if (selectors != null) {
       selectors.clear();
     }
+    nonComplexColumnSelectorFactory = null;
     if (combiningAggSelectors != null) {
       combiningAggSelectors.clear();
     }
@@ -788,12 +835,12 @@ public class OnheapIncrementalIndex extends IncrementalIndex
     }
 
     @Override
-    public long getDefaultMaxBytesInMemory()
+    public long getDefaultMaxBytesInMemory(final RuntimeInfo runtimeInfo)
     {
       // We initially estimated this to be 1/3(max jvm memory), but bytesCurrentlyInMemory only
       // tracks active index and not the index being flushed to disk, to account for that
       // we halved default to 1/6(max jvm memory)
-      return JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes() / 6;
+      return runtimeInfo.getMaxHeapSizeBytes() / 6;
     }
 
     @Override

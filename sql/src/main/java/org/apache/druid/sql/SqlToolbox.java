@@ -20,6 +20,8 @@
 package org.apache.druid.sql;
 
 import com.google.common.base.Preconditions;
+import org.apache.druid.common.exception.ErrorResponseTransformStrategy;
+import org.apache.druid.common.exception.NoErrorResponseTransformStrategy;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.log.RequestLogger;
@@ -37,6 +39,7 @@ public class SqlToolbox
   final RequestLogger requestLogger;
   final QueryScheduler queryScheduler;
   final SqlLifecycleManager sqlLifecycleManager;
+  final ErrorResponseTransformStrategy errorResponseTransformStrategy;
 
   public SqlToolbox(
       final SqlEngine engine,
@@ -47,12 +50,44 @@ public class SqlToolbox
       final SqlLifecycleManager sqlLifecycleManager
   )
   {
+    this(
+        engine,
+        plannerFactory,
+        emitter,
+        requestLogger,
+        queryScheduler,
+        sqlLifecycleManager,
+        NoErrorResponseTransformStrategy.INSTANCE
+    );
+  }
+
+  /**
+   * @param errorResponseTransformStrategy applied to error details that statements add themselves, such as the denied
+   *                                       resource in a forbidden error, before they leave the statement
+   */
+  public SqlToolbox(
+      final SqlEngine engine,
+      final PlannerFactory plannerFactory,
+      final ServiceEmitter emitter,
+      final RequestLogger requestLogger,
+      final QueryScheduler queryScheduler,
+      final SqlLifecycleManager sqlLifecycleManager,
+      final ErrorResponseTransformStrategy errorResponseTransformStrategy
+  )
+  {
     this.engine = engine;
     this.plannerFactory = plannerFactory;
     this.emitter = emitter;
     this.requestLogger = requestLogger;
     this.queryScheduler = queryScheduler;
     this.sqlLifecycleManager = Preconditions.checkNotNull(sqlLifecycleManager, "sqlLifecycleManager");
+    this.errorResponseTransformStrategy =
+        Preconditions.checkNotNull(errorResponseTransformStrategy, "errorResponseTransformStrategy");
+  }
+
+  public ErrorResponseTransformStrategy getErrorResponseTransformStrategy()
+  {
+    return errorResponseTransformStrategy;
   }
 
   public SqlToolbox withEngine(final SqlEngine engine)
@@ -63,7 +98,8 @@ public class SqlToolbox
         emitter,
         requestLogger,
         queryScheduler,
-        sqlLifecycleManager
+        sqlLifecycleManager,
+        errorResponseTransformStrategy
     );
   }
 }

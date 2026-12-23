@@ -192,6 +192,7 @@ ORDER BY 1`,
                 <Button
                   icon={IconNames.PLUS}
                   onClick={addRule}
+                  disabled={!tiers.length}
                   intent={currentRules.length ? undefined : Intent.PRIMARY}
                 >
                   New rule

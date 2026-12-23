@@ -24,7 +24,7 @@ sidebar_label: "Storage"
   -->
 
 
-Druid stores data in datasources, which are similar to tables in a traditional RDBMS. Each datasource is partitioned by time and, optionally, further partitioned by other attributes. Each time range is called a chunk (for example, a single day, if your datasource is partitioned by day). Within a chunk, data is partitioned into one or more [segments](../design/segments.md). Each segment is a single file, typically comprising up to a few million rows of data. Since segments are organized into time chunks, it's sometimes helpful to think of segments as living on a timeline like the following:
+Druid stores data in datasources, which are similar to tables in a traditional RDBMS. Each datasource is partitioned by time and, optionally, further partitioned by other attributes. Each time range is called a chunk (for example, a single day, if your datasource is partitioned by day). Within a chunk, data is partitioned into one or more [segments](../design/segments.md). Each segment is a single file or a small set of files, typically comprising up to a few million rows of data. Since segments are organized into time chunks, it's sometimes helpful to think of segments as living on a timeline like the following:
 
 ![Segment timeline](../assets/druid-timeline.png)
 
@@ -49,10 +49,9 @@ Indexing is the mechanism by which new segments are created, and handoff is the 
 
 On the indexing side:
 
-1. An indexing task starts running and building a new segment. It must determine the identifier of the segment before it starts building it. For a task that is appending (like a Kafka task, or an index task in append mode) this is done by calling an "allocate" API on the Overlord to potentially add a new partition to an existing set of segments. For
-a task that is overwriting (an index task not in append mode) this is done by locking an interval and creating a new version number and new set of segments.
+1. An indexing task determines the segment identifier before building the segment. A task that appends data, such as a Kafka task or an index task in append mode, calls the [`segmentAllocate` action](../ingestion/tasks.md#task-actions) on the Overlord to allocate a **pending segment**. This can add a partition to an existing set of segments. The Overlord records its identifier in the [pending segments table](../configuration/index.md#metadata-storage), so a retry of the same allocation request can reuse it. A task that overwrites data instead locks an interval and creates a new version number and set of segments.
 2. If the indexing task is a realtime task (like a Kafka task) then the segment is immediately queryable at this point. It's available, but unpublished.
-3. When the indexing task has finished reading data for the segment, it pushes it to deep storage and then publishes it by writing a record into the metadata store.
+3. When the indexing task has finished reading data for the segment, it pushes it to deep storage and then publishes it by writing a record into the metadata store. A segment allocated in step 1 is no longer pending once it is published.
 4. If the indexing task is a realtime task, then to ensure data is continuously available for queries, it waits for a Historical service to load the segment. If the indexing task is not a realtime task, it exits immediately.
 
 On the Coordinator / Historical side:

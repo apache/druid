@@ -20,6 +20,7 @@
 package org.apache.druid.segment.incremental;
 
 import org.apache.druid.guice.annotations.UnstableApi;
+import org.apache.druid.utils.RuntimeInfo;
 
 /**
  * Describes the in-memory indexing method for data ingestion.
@@ -33,7 +34,8 @@ public interface AppendableIndexSpec
   AppendableIndexBuilder builder();
 
   /**
-   * Returns the default max bytes in memory for this index.
+   * Returns the default max bytes in memory for this index. Runtime-dependent defaults should use the supplied
+   * runtime information.
    */
-  long getDefaultMaxBytesInMemory();
+  long getDefaultMaxBytesInMemory(RuntimeInfo runtimeInfo);
 }

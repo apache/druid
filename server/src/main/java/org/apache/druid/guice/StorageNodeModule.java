@@ -80,7 +80,8 @@ public class StorageNodeModule implements Module
   public DruidServerMetadata getMetadata(
       @Self DruidNode node,
       @Nullable ServerTypeConfig serverTypeConfig,
-      DruidServerConfig config
+      DruidServerConfig config,
+      SegmentLoaderConfig segmentLoaderConfig
   )
   {
     if (serverTypeConfig == null) {
@@ -95,7 +96,8 @@ public class StorageNodeModule implements Module
         config.getStorageSize(),
         serverTypeConfig.getServerType(),
         config.getTier(),
-        config.getPriority()
+        config.getPriority(),
+        isDeepStoragePathCacheEntries(segmentLoaderConfig)
     );
   }
 
@@ -104,6 +106,7 @@ public class StorageNodeModule implements Module
   public DataNodeService getDataNodeService(
       @Nullable ServerTypeConfig serverTypeConfig,
       DruidServerConfig config,
+      SegmentLoaderConfig segmentLoaderConfig,
       @Named(IS_SEGMENT_CACHE_CONFIGURED) Boolean isSegmentCacheConfigured
   )
   {
@@ -126,7 +129,8 @@ public class StorageNodeModule implements Module
         config.getStorageSize(),
         serverTypeConfig.getServerType(),
         config.getPriority(),
-        isSegmentCacheConfigured
+        isSegmentCacheConfigured,
+        isDeepStoragePathCacheEntries(segmentLoaderConfig)
     );
   }
 
@@ -183,5 +187,14 @@ public class StorageNodeModule implements Module
   public static void bindLocationSelectorStrategy(Binder binder)
   {
     JsonConfigProvider.bind(binder, "druid.segmentCache.locationSelector", StorageLocationSelectorStrategy.class);
+  }
+
+  /**
+   * Whether a segment cache keeps a single entry for all the segments that have the same load spec. An ephemeral cache
+   * never does, whatever {@link SegmentLoaderConfig#isDeepStoragePathCacheEntries()} is.
+   */
+  private static boolean isDeepStoragePathCacheEntries(SegmentLoaderConfig segmentLoaderConfig)
+  {
+    return segmentLoaderConfig.isDeepStoragePathCacheEntries() && !segmentLoaderConfig.isVirtualStorageEphemeral();
   }
 }

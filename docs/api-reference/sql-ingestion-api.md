@@ -704,7 +704,7 @@ The response shows an example report for a query.
 
 </details>
 
-<a name="report-response-fields"></a>
+### Report response fields
 
 The following table describes the response fields when you retrieve a report for a MSQ task engine using the `/druid/indexer/v1/task/{taskId}/reports` endpoint:
 

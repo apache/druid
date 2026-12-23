@@ -24,8 +24,6 @@ import jdk.incubator.vector.VectorMask;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
 import org.apache.druid.math.expr.vector.functional.DoubleBivariateDoublesFunction;
 
-import java.util.Arrays;
-
 /**
  * SIMD specialization of {@code (double[], double[]) -> double[]} subtraction. The op is hardcoded to
  * {@link DoubleVector#sub} so the JIT statically resolves it to the platform's double-subtract intrinsic.
@@ -64,7 +62,6 @@ public final class SimdDoubleDoubleSubProcessor extends SimdDoubleDoubleProcesso
       for (; i < currentSize; i++) {
         outValues[i] = scalarFallback.process(leftInput[i], rightInput[i]);
       }
-      Arrays.fill(outNulls, 0, currentSize, false);
     } else {
       for (; i < upperBound; i += laneCount) {
         final VectorMask<Double> nm;

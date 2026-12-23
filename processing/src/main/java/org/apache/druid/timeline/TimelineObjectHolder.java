@@ -26,7 +26,14 @@ import org.joda.time.Interval;
 import java.util.Objects;
 
 /**
-*/
+ * Holds a {@link PartitionHolder} and its associated {@code version} for a logical time interval
+ * in a {@link VersionedIntervalTimeline}.
+ *
+ * <p>As described in {@link LogicalSegment}, {@link #getInterval()} returns the logical interval
+ * of this entry (which may be truncated or split when a segment is partially overshadowed during
+ * a timeline lookup), whereas {@link #getTrueInterval()} returns the unsplit interval of the
+ * underlying segment(s).
+ */
 public class TimelineObjectHolder<VersionType, ObjectType extends Overshadowable<ObjectType>> implements LogicalSegment
 {
   private final Interval interval;
@@ -53,12 +60,19 @@ public class TimelineObjectHolder<VersionType, ObjectType extends Overshadowable
     this.object = object;
   }
 
+  /**
+   * Returns the logical interval for this timeline entry, which may be a sub-interval of
+   * {@link #getTrueInterval()} if the segment is partially overshadowed.
+   */
   @Override
   public Interval getInterval()
   {
     return interval;
   }
 
+  /**
+   * Returns the full, unsplit interval of the underlying segment(s) in this holder.
+   */
   @Override
   public Interval getTrueInterval()
   {

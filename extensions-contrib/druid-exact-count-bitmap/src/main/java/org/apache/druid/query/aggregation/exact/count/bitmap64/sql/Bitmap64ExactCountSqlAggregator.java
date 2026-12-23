@@ -106,9 +106,16 @@ public class Bitmap64ExactCountSqlAggregator implements SqlAggregator
     final AggregatorFactory aggregatorFactory;
     final String aggregatorName = finalizeAggregations ? Calcites.makePrefixedName(name, "a") : name;
 
-    // Create Merge Aggregator if is already Bitmap64 complex type, else create Build Aggregator.
-    if (isBitmap64ComplexType(columnArg, rowSignature)) {
-      aggregatorFactory = new Bitmap64ExactCountMergeAggregatorFactory(aggregatorName, columnArg.getDirectColumn());
+    // Create Merge Aggregator if the argument is already a Bitmap64 complex type, else create Build
+    // Aggregator. The argument may be an expression (e.g. DECODE_BASE64_COMPLEX(...)) rather than a direct
+    // column, so decide from the argument's SQL type instead of only checking direct column access.
+    if (isBitmap64ComplexType(columnRexNode)) {
+      aggregatorFactory = createMergeAggregatorFactory(
+          columnRexNode,
+          columnArg,
+          virtualColumnRegistry,
+          aggregatorName
+      );
     } else {
       rejectImplicitCastsToNumericType(columnRexNode, name);
       aggregatorFactory = createBuildAggregatorFactory(columnRexNode, columnArg, virtualColumnRegistry, aggregatorName);
@@ -117,12 +124,27 @@ public class Bitmap64ExactCountSqlAggregator implements SqlAggregator
     return toAggregation(name, finalizeAggregations, aggregatorFactory);
   }
 
-  private boolean isBitmap64ComplexType(DruidExpression columnArg, RowSignature rowSignature)
+  private boolean isBitmap64ComplexType(RexNode columnRexNode)
   {
-    return columnArg.isDirectColumnAccess()
-           && rowSignature.getColumnType(columnArg.getDirectColumn())
-                          .map(type -> type.is(ValueType.COMPLEX))
-                          .orElse(false);
+    final ColumnType inputType = Calcites.getColumnTypeForRelDataType(columnRexNode.getType());
+    return inputType != null && inputType.is(ValueType.COMPLEX);
+  }
+
+  private AggregatorFactory createMergeAggregatorFactory(
+      final RexNode columnRexNode,
+      final DruidExpression columnArg,
+      final VirtualColumnRegistry virtualColumnRegistry,
+      final String aggregatorName
+  )
+  {
+    final String fieldName;
+    if (columnArg.isDirectColumnAccess()) {
+      fieldName = columnArg.getDirectColumn();
+    } else {
+      // Materialize the bitmap expression as a virtual column for the merge aggregator to read.
+      fieldName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(columnArg, columnRexNode.getType());
+    }
+    return new Bitmap64ExactCountMergeAggregatorFactory(aggregatorName, fieldName);
   }
 
   /**

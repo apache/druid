@@ -803,14 +803,13 @@ public class CoordinatorClientImplTest
             )
         )
     );
-    // try and assert that the root cause is an HttpResponseException
-    try {
-      FutureUtils.getUnchecked(coordinatorClient.findCurrentLeader(), true);
-    }
-    catch (Exception e) {
-      Throwable throwable = Throwables.getRootCause(e);
-      Assertions.assertTrue(throwable instanceof HttpResponseException);
-    }
+    // assert that the root cause is an HttpResponseException
+    Exception e = Assertions.assertThrows(
+        Exception.class,
+        () -> FutureUtils.getUnchecked(coordinatorClient.findCurrentLeader(), true)
+    );
+    Throwable throwable = Throwables.getRootCause(e);
+    Assertions.assertTrue(throwable instanceof HttpResponseException);
   }
 
   @Test

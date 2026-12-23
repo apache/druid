@@ -20,22 +20,21 @@
 package org.apache.druid.segment.loading;
 
 import org.apache.druid.segment.file.SegmentFileBuilder;
-import org.apache.druid.timeline.SegmentId;
 
 /**
  * Identifier for a {@link PartialSegmentBundleCacheEntry}; a named group of containers within a partial-loaded V10
  * segment that gets mounted and evicted as a unit. The {@code bundleName} is the group name declared at write time
  * via {@link SegmentFileBuilder#startFileBundle}.
  * <p>
- * Each partial segment is split across multiple {@link CacheEntry}, with one {@link SegmentCacheEntryIdentifier}-keyed
- * metadata entry plus one of these per bundle.
+ * Each partial segment is split across multiple {@link CacheEntry}, with one {@link PartialSegmentMetadataCacheEntry}
+ * plus one of these per bundle. {@code parentId} is the identifier of that metadata entry.
  */
-public record PartialSegmentBundleCacheEntryIdentifier(SegmentId segmentId, String bundleName)
+public record PartialSegmentBundleCacheEntryIdentifier(CacheEntryIdentifier parentId, String bundleName)
     implements CacheEntryIdentifier
 {
   @Override
   public String toString()
   {
-    return segmentId + ":" + bundleName;
+    return parentId + ":" + bundleName;
   }
 }

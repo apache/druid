@@ -39,6 +39,7 @@ import org.apache.druid.java.util.metrics.MetricsVerifier;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.metadata.segment.cache.NoopSegmentMetadataCache;
 import org.apache.druid.rpc.indexing.NoopOverlordClient;
+import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.rpc.indexing.SegmentUpdateResponse;
 import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
@@ -108,6 +109,7 @@ public class CoordinatorSimulationBuilder
   private final Map<String, List<Rule>> datasourceRules = new HashMap<>();
   private boolean loadImmediately = false;
   private boolean autoSyncInventory = true;
+  private OverlordClient overlordClient;
 
   /**
    * Specifies the balancer strategy to be used.
@@ -170,15 +172,21 @@ public class CoordinatorSimulationBuilder
    * Specifies the CoordinatorDynamicConfig to be used in the simulation.
    * <p>
    * Default values: as specified in {@link CoordinatorDynamicConfig.Builder}.
-   * <p>
-   * Tests that verify balancing behaviour use batched segment sampling.
-   * Otherwise, the segment sampling is random and can produce repeated values
-   * leading to flakiness in the tests. The simulation sets this field to true by
-   * default.
    */
   public CoordinatorSimulationBuilder withDynamicConfig(CoordinatorDynamicConfig dynamicConfig)
   {
     this.dynamicConfig = dynamicConfig;
+    return this;
+  }
+
+  /**
+   * Specifies the {@link OverlordClient} used by the coordinator.
+   * <p>
+   * Default: a client that updates the segments of the simulated cluster.
+   */
+  public CoordinatorSimulationBuilder withOverlordClient(OverlordClient overlordClient)
+  {
+    this.overlordClient = overlordClient;
     return this;
   }
 
@@ -216,7 +224,7 @@ public class CoordinatorSimulationBuilder
         env.coordinatorInventoryView,
         env.serviceEmitter,
         env.executorFactory,
-        new SimOverlordClient(env.segmentManager),
+        overlordClient == null ? new SimOverlordClient(env.segmentManager) : overlordClient,
         env.loadQueueTaskMaster,
         env.loadQueueManager,
         new CoordinatorCustomDutyGroups(Collections.emptySet()),

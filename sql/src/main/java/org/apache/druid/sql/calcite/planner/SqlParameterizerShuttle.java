@@ -69,16 +69,6 @@ public class SqlParameterizerShuttle extends SqlShuttle
   @Override
   public SqlNode visit(SqlDynamicParam param)
   {
-    final SqlNode node = replace(param);
-    if (node != param) {
-      // Lets table functions tell a bound value apart from a literal written in the SQL text.
-      plannerContext.addBoundParameterPosition(param.getParserPosition());
-    }
-    return node;
-  }
-
-  private SqlNode replace(SqlDynamicParam param)
-  {
     if (plannerContext.getParameters().size() <= param.getIndex()) {
       throw unbound(param);
     }

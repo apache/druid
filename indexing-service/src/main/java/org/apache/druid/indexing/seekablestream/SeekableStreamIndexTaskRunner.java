@@ -95,6 +95,8 @@ import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
 import org.apache.druid.segment.realtime.appenderator.SegmentsAndCommitMetadata;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderator;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderatorDriver;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseConfig;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseGate;
 import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.timeline.DataSegment;
@@ -673,8 +675,13 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
           // if stop is requested or task's end sequence is set by call to setEndOffsets method with finish set to true
           final SequenceMetadata<PartitionIdType, SequenceOffsetType> latestSequence = getLastSequenceMetadataOrNull();
-          if (stopRequested.get() || latestSequence == null || latestSequence.isCheckpointed()) {
-            status = Status.PUBLISHING;
+          final boolean stopping = stopRequested.get();
+          if (stopping || latestSequence == null || latestSequence.isCheckpointed()) {
+            if (!stopping || publishOnStop.get()) {
+              // Stay out of PUBLISHING when stopping without publishing, since stopGracefully() interrupts the run
+              // thread in PUBLISHING, which would abort the final persist that a restored task resumes from.
+              status = Status.PUBLISHING;
+            }
             markReadingStopped();
           }
 
@@ -689,6 +696,10 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
           checkPublishAndHandoffFailure();
 
           maybePersistAndPublishSequences(committerSupplier);
+
+          if (!awaitReadyToRead()) {
+            continue;
+          }
 
           // calling getRecord() ensures that exceptions specific to kafka/kinesis like OffsetOutOfRangeException
           // are handled in the subclasses.
@@ -1589,6 +1600,58 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
     return false;
   }
 
+  /**
+   * Holds back reading while queries keep the in-memory indexes of more persists open, after the persists swapped them
+   * out, than the {@link SwappedIndexReleaseGate} of the appenderator allows.
+   *
+   * @return false if a pause or stop request, or the failure of a background thread, cut the wait short
+   */
+  private boolean awaitReadyToRead() throws InterruptedException
+  {
+    final SwappedIndexReleaseConfig releaseConfig = toolbox.getConfig().getSwappedIndexRelease();
+    if (!releaseConfig.isEnabled()) {
+      return true;
+    }
+    final SwappedIndexReleaseGate gate = appenderator.getSwappedIndexReleaseGate();
+    if (gate.isWithinLimit()) {
+      return true;
+    }
+    log.info(
+        "Holding back reading until queries release persisted in-memory indexes, unreleased bytes[%,d], timeout[%s].",
+        segmentGenerationMetrics.unreleasedPersistBytes(),
+        releaseConfig.getTimeout()
+    );
+    final SwappedIndexReleaseGate.WaitResult waitResult;
+    segmentGenerationMetrics.startReleaseBackPressure();
+    try {
+      waitResult = gate.awaitWithinLimit(
+          releaseConfig.getTimeoutNanos(),
+          releaseConfig.getPollNanos(),
+          () -> pauseRequested || stopRequested.get() || backgroundThreadException != null
+      );
+    }
+    finally {
+      log.info("Held back reading for [%,d] millis.", segmentGenerationMetrics.stopReleaseBackPressure());
+    }
+    if (waitResult == SwappedIndexReleaseGate.WaitResult.WITHIN_LIMIT) {
+      return true;
+    }
+    if (waitResult == SwappedIndexReleaseGate.WaitResult.CANCELLED) {
+      return false;
+    }
+    final String message = StringUtils.format(
+        "Queries did not release persisted in-memory indexes within timeout[%s], unreleased bytes[%,d]",
+        releaseConfig.getTimeout(),
+        segmentGenerationMetrics.unreleasedPersistBytes()
+    );
+    if (releaseConfig.getOnTimeout() == SwappedIndexReleaseConfig.TimeoutAction.FAIL) {
+      throw new ISE("%s", message);
+    }
+    log.makeAlert(message).addData("dataSource", task.getDataSource()).emit();
+    gate.untrackAll();
+    return true;
+  }
+
   private boolean isPaused()
   {
     return status == Status.PAUSED;
@@ -2210,13 +2273,15 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   @VisibleForTesting
   public Response pause() throws InterruptedException
   {
-    // Read the volatile status into a variable so that its value does not change while the condition is evaluated
+    // Read the volatile status into a variable so that its value does not change while the condition is evaluated.
+    // A STARTING task is pausable, because the pause takes effect when the main loop begins reading. Otherwise the
+    // supervisor would kill tasks that it tries to checkpoint or stop early before they finish starting up.
     final Status currentStatus = status;
-    if (!(currentStatus == Status.PAUSED || currentStatus == Status.READING)) {
+    if (!(currentStatus == Status.STARTING || currentStatus == Status.PAUSED || currentStatus == Status.READING)) {
       log.error("Cannot pause task[%s] as it is currently in state[%s]", task.getId(), currentStatus);
       return Response.status(Response.Status.CONFLICT)
                      .type(MediaType.TEXT_PLAIN)
-                     .entity(StringUtils.format("Cannot pause task as it is currently in state[%s]. Pausable states are [READING, PAUSED].", currentStatus))
+                     .entity(StringUtils.format("Cannot pause task as it is currently in state[%s]. Pausable states are [STARTING, READING, PAUSED].", currentStatus))
                      .build();
     }
 

@@ -19,8 +19,22 @@
 
 package org.apache.druid.segment;
 
+import org.apache.druid.timeline.DataSegment;
+
 public interface SegmentLazyLoadFailCallback
 {
   void execute();
+
+  /**
+   * Returns a callback that does for {@code segment} what this one does for the segment it was made for. It is for a
+   * segment that is served out of the same lazily loaded files as that one, and so fails to load when it does.
+   * <p>
+   * The default is {@link #NOOP}, for a callback that is not about any segment in particular.
+   */
+  default SegmentLazyLoadFailCallback forSegment(DataSegment segment)
+  {
+    return NOOP;
+  }
+
   SegmentLazyLoadFailCallback NOOP = () -> {};
 }

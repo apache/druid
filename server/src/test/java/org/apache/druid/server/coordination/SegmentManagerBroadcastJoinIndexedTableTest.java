@@ -355,18 +355,21 @@ public class SegmentManagerBroadcastJoinIndexedTableTest extends InitializedNull
 
   private void assertSegmentIdEquals(SegmentId id, byte[] bytes)
   {
-    // Call byteBuffer.get to skip the type keys
+    // Call byteBuffer.get to skip the type keys, and byteBuffer.getInt to skip the lengths of fixed-size values.
     ByteBuffer byteBuffer = ByteBuffer.wrap(bytes);
     byteBuffer.get(); // skip the cache key prefix
     byteBuffer.get();
+    byteBuffer.getInt();
     long start = byteBuffer.getLong();
     byteBuffer.get();
+    byteBuffer.getInt();
     long end = byteBuffer.getLong();
     byteBuffer.get();
-    String version = StringUtils.fromUtf8(byteBuffer, StringUtils.estimatedBinaryLengthAsUTF8(id.getVersion()));
+    String version = StringUtils.fromUtf8(byteBuffer, byteBuffer.getInt());
     byteBuffer.get();
-    String dataSource = StringUtils.fromUtf8(byteBuffer, StringUtils.estimatedBinaryLengthAsUTF8(id.getDataSource()));
+    String dataSource = StringUtils.fromUtf8(byteBuffer, byteBuffer.getInt());
     byteBuffer.get();
+    byteBuffer.getInt();
     int partition = byteBuffer.getInt();
     Assertions.assertEquals(id, SegmentId.of(dataSource, Intervals.utc(start, end), version, partition));
   }

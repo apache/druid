@@ -21,6 +21,8 @@ package org.apache.druid.java.util.common.guava;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.Closeable;
 import java.util.Arrays;
@@ -68,5 +70,52 @@ public class WrappingSequenceTest
     yieldingSequence.toList();
     Assertions.assertEquals(3, closed1.get());
     Assertions.assertEquals(4, closed2.get());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testAccumulatePreservesFailureAndSuppressedException(final boolean error)
+  {
+    final Throwable failure = error ? new AssertionError("error") : new IllegalStateException("runtime");
+    final Exception suppressed = new Exception("cleanup");
+    final Sequence<Integer> sequence = failingSequence(failure, suppressed);
+
+    Assertions.assertSame(failure, Assertions.assertThrows(failure.getClass(), sequence::toList));
+    Assertions.assertArrayEquals(new Throwable[]{suppressed}, failure.getSuppressed());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testToYielderPreservesFailureAndSuppressedException(final boolean error)
+  {
+    final Throwable failure = error ? new AssertionError("error") : new IllegalStateException("runtime");
+    final Exception suppressed = new Exception("cleanup");
+    final Sequence<Integer> sequence = failingSequence(failure, suppressed);
+
+    Assertions.assertSame(failure, Assertions.assertThrows(failure.getClass(), () -> Yielders.each(sequence)));
+    Assertions.assertArrayEquals(new Throwable[]{suppressed}, failure.getSuppressed());
+  }
+
+  private static Sequence<Integer> failingSequence(final Throwable failure, final Exception suppressed)
+  {
+    return Sequences.wrap(Sequences.simple(List.of(1)), new SequenceWrapper()
+    {
+      @Override
+      public void before()
+      {
+        if (failure instanceof Error) {
+          throw (Error) failure;
+        }
+        throw (RuntimeException) failure;
+      }
+
+      @Override
+      public void after(final boolean isDone, final Throwable thrown) throws Exception
+      {
+        Assertions.assertFalse(isDone);
+        Assertions.assertSame(failure, thrown);
+        throw suppressed;
+      }
+    });
   }
 }

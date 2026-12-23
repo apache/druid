@@ -30,11 +30,11 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.Intervals;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.BySegmentResultValue;
 import org.apache.druid.query.BySegmentResultValueClass;
+import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
 import org.apache.druid.query.InlineDataSource;
@@ -424,7 +424,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -499,7 +499,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -574,7 +574,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -726,7 +726,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -783,7 +783,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -850,7 +850,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -917,7 +917,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -981,7 +981,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -1044,7 +1044,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 Lists.newArrayList(
                     toolChest.preMergeQueryDecoration(runner1),
                     toolChest.preMergeQueryDecoration(runner2)
@@ -1089,7 +1089,7 @@ public class SegmentMetadataQueryTest extends InitializedNullHandlingTest
     QueryRunner myRunner = new FinalizeResultsQueryRunner<>(
         toolChest.mergeResults(
             FACTORY.mergeRunners(
-                Execs.directExecutor(),
+                DirectQueryProcessingPool.INSTANCE,
                 //Note: It is essential to have atleast 2 query runners merged to reproduce the regression bug described in
                 //https://github.com/apache/druid/pull/1172
                 //the bug surfaces only when ordering is used which happens only when you have 2 things to compare

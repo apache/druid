@@ -19,16 +19,20 @@
 
 package org.apache.druid.guice.http;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import org.apache.druid.java.util.common.HumanReadableBytes;
+import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
-import org.apache.druid.utils.JvmUtils;
-import org.joda.time.Duration;
-import org.joda.time.Period;
+import org.apache.druid.utils.RuntimeInfo;
 
-import java.util.concurrent.TimeUnit;
+import javax.annotation.Nullable;
+import java.time.Duration;
 
 /**
  *
@@ -36,7 +40,6 @@ import java.util.concurrent.TimeUnit;
 
 public class DruidHttpClientConfig
 {
-  private static final String DEFAULT_COMPRESSION_CODEC = "gzip";
   private static final double DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION = 0.02; // Per query, so 2% is reasonably safe
   private static final Logger LOG = new Logger(DruidHttpClientConfig.class);
 
@@ -45,31 +48,36 @@ public class DruidHttpClientConfig
   private int numConnections = 20;
 
   @JsonProperty
-  private Period readTimeout = new Period("PT15M");
+  private HumanReadableDuration readTimeout = HumanReadableDuration.ofMinutes(15);
 
   @JsonProperty
   @Min(1)
-  private int numMaxThreads = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 3 / 2 + 1;
+  private int numMaxThreads;
 
   @JsonProperty
   @Min(1)
   private int numRequestsQueued = 1024;
 
+  /**
+   * Single response encoding to ask for, such as "gzip" or "identity". If null, the client asks for zstd first and
+   * gzip second.
+   */
   @JsonProperty
-  private String compressionCodec = DEFAULT_COMPRESSION_CODEC;
+  @Nullable
+  private CompressionCodec compressionCodec = null;
 
   @JsonProperty
   private int requestBuffersize = 8 * 1024;
 
   @JsonProperty
-  private Period unusedConnectionTimeout = new Period("PT4M");
+  private HumanReadableDuration unusedConnectionTimeout = HumanReadableDuration.ofMinutes(4);
 
   /**
    * Maximum number of bytes queued per query before exerting backpressure. Not always used; currently, it's only
    * respected by CachingClusteredClient (broker -> data server communication).
    */
   @JsonProperty
-  private HumanReadableBytes maxQueuedBytes = computeDefaultMaxQueuedBytes();
+  private HumanReadableBytes maxQueuedBytes;
 
   @JsonProperty
   private Boolean eagerInitialization = null;
@@ -78,7 +86,8 @@ public class DruidHttpClientConfig
   private ResourcePool.Implementation poolImplementation = ResourcePool.Implementation.RETAINING;
 
   @JsonProperty
-  private long clientConnectTimeout = TimeUnit.MILLISECONDS.toMillis(500);
+  @NotNull
+  private HumanReadableDuration clientConnectTimeout = HumanReadableDuration.ofMillis(500);
 
   /**
    * Connect timeout for the HTTP client used for direct RPC between Druid services (broker → historical
@@ -88,7 +97,7 @@ public class DruidHttpClientConfig
    * request-forwarding servlets (Router query proxying, management API forwarding).
    */
   @JsonProperty
-  private Period connectTimeout = new Period("PT10S");
+  private HumanReadableDuration connectTimeout = HumanReadableDuration.ofSeconds(10);
 
   /**
    * Netty ByteBufAllocator to use for the direct-RPC HTTP client. One of "adaptive" (default, matches Netty's own
@@ -97,6 +106,20 @@ public class DruidHttpClientConfig
   @JsonProperty
   private String allocator = "adaptive";
 
+  public DruidHttpClientConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public DruidHttpClientConfig(
+      @JacksonInject final RuntimeInfo runtimeInfo
+  )
+  {
+    numMaxThreads = runtimeInfo.getAvailableProcessors() * 3 / 2 + 1;
+    maxQueuedBytes = computeDefaultMaxQueuedBytes(runtimeInfo);
+  }
+
   public int getNumConnections()
   {
     return numConnections;
@@ -104,7 +127,7 @@ public class DruidHttpClientConfig
 
   public Duration getReadTimeout()
   {
-    return readTimeout == null ? null : readTimeout.toStandardDuration();
+    return readTimeout == null ? null : readTimeout.getDuration();
   }
 
   public int getNumMaxThreads()
@@ -112,7 +135,8 @@ public class DruidHttpClientConfig
     return numMaxThreads;
   }
 
-  public String getCompressionCodec()
+  @Nullable
+  public CompressionCodec getCompressionCodec()
   {
     return compressionCodec;
   }
@@ -130,7 +154,7 @@ public class DruidHttpClientConfig
   public Duration getUnusedConnectionTimeout()
   {
     if (unusedConnectionTimeout != null && readTimeout != null
-        && unusedConnectionTimeout.toStandardDuration().compareTo(readTimeout.toStandardDuration()) >= 0) {
+        && unusedConnectionTimeout.getDuration().compareTo(readTimeout.getDuration()) >= 0) {
       LOG.warn(
           "Ohh no! UnusedConnectionTimeout[%s] is longer than readTimeout[%s], please correct"
           + " the configuration, this might not be supported in future.",
@@ -138,7 +162,7 @@ public class DruidHttpClientConfig
           readTimeout
       );
     }
-    return unusedConnectionTimeout == null ? null : unusedConnectionTimeout.toStandardDuration();
+    return unusedConnectionTimeout == null ? null : unusedConnectionTimeout.getDuration();
   }
 
   public long getMaxQueuedBytes()
@@ -161,12 +185,12 @@ public class DruidHttpClientConfig
 
   public long getClientConnectTimeout()
   {
-    return clientConnectTimeout;
+    return clientConnectTimeout.getDuration().toMillis();
   }
 
   public Duration getConnectTimeout()
   {
-    return connectTimeout == null ? null : connectTimeout.toStandardDuration();
+    return connectTimeout == null ? null : connectTimeout.getDuration();
   }
 
   public String getAllocator()
@@ -174,12 +198,12 @@ public class DruidHttpClientConfig
     return allocator;
   }
 
-  private static HumanReadableBytes computeDefaultMaxQueuedBytes()
+  private static HumanReadableBytes computeDefaultMaxQueuedBytes(final RuntimeInfo runtimeInfo)
   {
     return HumanReadableBytes.valueOf(
         Math.max(
             25_000_000,
-            (long) (JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes() * DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION)
+            (long) (runtimeInfo.getMaxHeapSizeBytes() * DEFAULT_MAX_QUEUED_BYTES_HEAP_FRACTION)
         )
     );
   }

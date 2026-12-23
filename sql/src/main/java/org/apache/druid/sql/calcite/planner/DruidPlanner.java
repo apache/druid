@@ -43,7 +43,7 @@ import org.apache.druid.sql.calcite.run.SqlEngine;
 import org.joda.time.DateTimeZone;
 
 import java.io.Closeable;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -263,7 +263,8 @@ public class DruidPlanner implements Closeable
   {
     Preconditions.checkState(state == State.VALIDATED);
     Set<ResourceAction> sqlResourceActions = plannerContext.getResourceActions();
-    Set<ResourceAction> allResourceActions = new HashSet<>(sqlResourceActions);
+    // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
+    Set<ResourceAction> allResourceActions = new LinkedHashSet<>(sqlResourceActions);
     allResourceActions.addAll(extraActions);
     AuthorizationResult authorizationResult = authorizer.apply(allResourceActions);
     plannerContext.setAuthorizationResult(authorizationResult);

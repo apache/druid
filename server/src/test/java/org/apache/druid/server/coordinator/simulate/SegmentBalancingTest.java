@@ -272,8 +272,15 @@ public class SegmentBalancingTest extends CoordinatorSimulationBaseTest
     runCoordinatorCycle();
     verifyNotEmitted(Metric.MOVED_COUNT);
 
-    // Run 4: Load pending segments, more are moved
+    // Run 4: Load pending segments, more are moved.
     loadQueuedSegments();
+    setDynamicConfig(
+        CoordinatorDynamicConfig.builder()
+                                .withSmartSegmentLoading(false)
+                                .withMaxSegmentsToMove(segments.size())
+                                .withMaxSegmentsInNodeLoadingQueue(0)
+                                .build()
+    );
     runCoordinatorCycle();
     Assertions.assertTrue(getValue(Metric.MOVED_COUNT, null).intValue() > 0);
   }

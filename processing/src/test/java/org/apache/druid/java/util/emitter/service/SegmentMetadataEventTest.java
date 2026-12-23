@@ -47,6 +47,7 @@ public class SegmentMetadataEventTest
     Assertions.assertEquals(
         ImmutableMap.<String, Object>builder()
             .put(SegmentMetadataEvent.FEED, "segment_metadata")
+            .put(SegmentMetadataEvent.TIMESTAMP, "2001-01-01T00:00:00.000Z")
             .put(SegmentMetadataEvent.DATASOURCE, "dummy_datasource")
             .put(SegmentMetadataEvent.CREATED_TIME, DateTimes.of("2001-01-01T00:00:00.000Z"))
             .put(SegmentMetadataEvent.START_TIME, DateTimes.of("2001-01-02T00:00:00.000Z"))
@@ -70,6 +71,7 @@ public class SegmentMetadataEventTest
     Assertions.assertEquals(
         EventMap.builder()
                 .put(SegmentMetadataEvent.FEED, "segment_metadata")
+                .put(SegmentMetadataEvent.TIMESTAMP, eventTime.toString())
                 .put(SegmentMetadataEvent.DATASOURCE, segment.getDataSource())
                 .put(SegmentMetadataEvent.CREATED_TIME, eventTime)
                 .put(SegmentMetadataEvent.START_TIME, segment.getInterval().getStart())

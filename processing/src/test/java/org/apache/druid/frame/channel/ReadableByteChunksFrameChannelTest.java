@@ -106,6 +106,23 @@ public class ReadableByteChunksFrameChannelTest
     }
 
     @Test
+    public void testCheckedErrorUnblocksReaderAndPreservesCause()
+    {
+      final IOException failure = new IOException("read failed");
+      try (final ReadableByteChunksFrameChannel channel = ReadableByteChunksFrameChannel.create("test", false, null)) {
+        final ListenableFuture<?> readable = channel.readabilityFuture();
+        Assertions.assertFalse(readable.isDone());
+
+        channel.setError(failure);
+
+        Assertions.assertTrue(readable.isDone());
+        Assertions.assertTrue(channel.canRead());
+        final RuntimeException thrown = Assertions.assertThrowsExactly(RuntimeException.class, channel::read);
+        Assertions.assertSame(failure, thrown.getCause());
+      }
+    }
+
+    @Test
     public void testEmptyFrameFile() throws IOException
     {
       // File with no frames (but still well-formed).

@@ -43,7 +43,6 @@ import org.apache.druid.timeline.partition.PartitionChunk;
 
 import javax.annotation.Nullable;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Implementation of {@link LoadableSegment} for regular Druid segments loaded via {@link SegmentManager}.
@@ -63,11 +62,7 @@ public class RegularLoadableSegment implements LoadableSegment
   @GuardedBy("this")
   private boolean acquired;
 
-  /**
-   * Row and byte counts recorded when the segment is acquired. They are only added to {@link #inputCounters} by
-   * {@link #countHandedOut()}.
-   */
-  private final AtomicReference<LoadableSegmentUtils.FileCounts> uncountedFile = new AtomicReference<>();
+  private final InputFileCounter fileCounter;
 
   /**
    * Cached DataSegment from local timeline, if available. Null if not in local timeline or if isReindex is true.
@@ -95,7 +90,7 @@ public class RegularLoadableSegment implements LoadableSegment
    * @param segmentId         the segment ID to load
    * @param descriptor        segment descriptor for querying
    * @param inputCounters     optional counters for tracking input. Loads are counted at delivery via
-   *                          {@link #countDelivered}, and files by {@link #countHandedOut()}.
+   *                          {@link #countDelivered}, and files by {@link #fileCounter()}.
    * @param coordinatorClient optional client for fetching DataSegment from Coordinator when not available locally
    * @param isReindex         true if this is a DML command writing to the same table it's reading from
    */
@@ -116,6 +111,7 @@ public class RegularLoadableSegment implements LoadableSegment
     this.segmentId = segmentId;
     this.descriptor = descriptor;
     this.inputCounters = inputCounters;
+    this.fileCounter = new InputFileCounter(inputCounters);
     this.coordinatorClient = coordinatorClient;
     this.isReindex = isReindex;
 
@@ -158,7 +154,7 @@ public class RegularLoadableSegment implements LoadableSegment
       if (inputCounters != null) {
         final int rowCount = LoadableSegmentUtils.getSegmentRowCount(cachedSegment.get());
         final long byteCount = cachedDataSegment != null ? cachedDataSegment.getSize() : 0;
-        uncountedFile.set(new LoadableSegmentUtils.FileCounts(rowCount, byteCount));
+        fileCounter.recordAcquired(rowCount, byteCount);
       }
     }
     return cachedSegment;
@@ -171,8 +167,28 @@ public class RegularLoadableSegment implements LoadableSegment
       throw DruidException.defensive("Segment with descriptor[%s] is already acquired", descriptor);
     }
 
+    // Only mark the segment acquired once an action has been created successfully. Creating one can throw (the cached
+    // path reserves cache space up front, which fails when the cache is full) and in that case nothing was acquired,
+    // so the segment remains available to try again later.
+    final AcquireSegmentAction action = createAcquireSegmentAction(acquireMode);
     acquired = true;
+    return action;
+  }
 
+  @Override
+  public synchronized void abandonFailedAcquisition()
+  {
+    if (!acquired) {
+      throw DruidException.defensive("Segment with descriptor[%s] is not acquired", descriptor);
+    }
+
+    // The memoized dataSegmentFutureSupplier is deliberately left in place: a retry should reuse the DataSegment
+    // rather than making another call to the Coordinator.
+    acquired = false;
+  }
+
+  private AcquireSegmentAction createAcquireSegmentAction(AcquireMode acquireMode)
+  {
     if (cachedDataSegment != null) {
       // if we have a DataSegment object we can go through the SegmentManager directly
       final AcquireSegmentAction action = segmentManager.acquireSegment(cachedDataSegment, acquireMode);
@@ -254,29 +270,25 @@ public class RegularLoadableSegment implements LoadableSegment
   }
 
   @Override
-  public void countHandedOut()
+  public InputFileCounter fileCounter()
   {
-    final LoadableSegmentUtils.FileCounts counts = uncountedFile.getAndSet(null);
-    if (counts != null && inputCounters != null) {
-      inputCounters.addFile(counts.rows(), counts.bytes());
-    }
+    return fileCounter;
   }
 
   /**
    * Counter accounting for a delivered acquire, installed on the returned action via
    * {@link AcquireSegmentAction#setOnRelease} so it runs exactly once, inside a successful
-   * {@link AcquireSegmentAction#release()}. Counts the load, and records the file for {@link #countHandedOut()}.
+   * {@link AcquireSegmentAction#release()}.
    */
   private void countDelivered(AcquireSegmentResult result)
   {
     if (inputCounters == null) {
       return;
     }
-    inputCounters.addLoad(result);
     final int rowCount = result.getSegment().map(LoadableSegmentUtils::getSegmentRowCount).orElse(0);
     final DataSegment sizeSource = cachedDataSegment != null ? cachedDataSegment : fetchedDataSegment;
-    // Parity with the old countedLoad: an empty delivery still counts as a file, with rowCount 0.
-    uncountedFile.set(new LoadableSegmentUtils.FileCounts(rowCount, sizeSource == null ? 0 : sizeSource.getSize()));
+    inputCounters.addLoad(result);
+    fileCounter.recordAcquired(rowCount, sizeSource == null ? 0 : sizeSource.getSize());
   }
 
   /**

@@ -21,9 +21,9 @@ package org.apache.druid.sql.calcite.rule;
 
 import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Correlate;
 import org.apache.calcite.rel.core.CorrelationId;
@@ -43,6 +43,9 @@ import org.apache.druid.sql.calcite.rel.DruidCorrelateUnnestRel;
 import org.apache.druid.sql.calcite.rel.DruidRel;
 import org.apache.druid.sql.calcite.rel.DruidUnnestRel;
 import org.apache.druid.sql.calcite.rel.PartialDruidQuery;
+import org.immutables.value.Value;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -70,21 +73,24 @@ import java.util.List;
  * This forms the premise of this rule. The goal is to transform the above-mentioned structure in the tree
  * with a new rel {@link DruidCorrelateUnnestRel} which shall be created here.
  */
-public class DruidCorrelateUnnestRule extends RelOptRule
+@Value.Enclosing
+public class DruidCorrelateUnnestRule extends RelRule<DruidCorrelateUnnestRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public DruidCorrelateUnnestRule(final PlannerContext plannerContext)
   {
-    super(
-        operand(
-            Correlate.class,
-            operand(DruidRel.class, any()),
-            operand(DruidUnnestRel.class, any())
-        )
+    this(
+        ImmutableDruidCorrelateUnnestRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
     );
+  }
 
-    this.plannerContext = plannerContext;
+  protected DruidCorrelateUnnestRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -231,6 +237,30 @@ public class DruidCorrelateUnnestRule extends RelOptRule
       }
 
       return super.visitFieldAccess(fieldAccess);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Correlate.class).inputs(
+          b1 -> b1.operand(DruidRel.class).anyInputs(),
+          b2 -> b2.operand(DruidUnnestRel.class).anyInputs()
+      );
+    }
+
+    @Override
+    default DruidCorrelateUnnestRule toRule()
+    {
+      return new DruidCorrelateUnnestRule(this);
     }
   }
 }
