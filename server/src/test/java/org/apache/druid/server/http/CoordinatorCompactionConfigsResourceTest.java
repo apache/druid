@@ -230,6 +230,39 @@ public class CoordinatorCompactionConfigsResourceTest
   }
 
   @Test
+  public void testUpdatePersistsExplicitPartitionsSpecEquivalentToLegacyLimit() throws Exception
+  {
+    final InlineSchemaDataSourceCompactionConfig legacyConfig = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"wiki\",\"maxRowsPerSegment\":100}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    verifyStatus(
+        Response.Status.OK,
+        resource.addOrUpdateDatasourceCompactionConfig(legacyConfig, mockHttpServletRequest)
+    );
+
+    final InlineSchemaDataSourceCompactionConfig explicitConfig = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"wiki\",\"maxRowsPerSegment\":100,"
+        + "\"tuningConfig\":{\"partitionsSpec\":{\"type\":\"dynamic\",\"maxRowsPerSegment\":100}}}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(legacyConfig.getTuningConfig(), explicitConfig.getTuningConfig());
+    verifyStatus(
+        Response.Status.OK,
+        resource.addOrUpdateDatasourceCompactionConfig(explicitConfig, mockHttpServletRequest)
+    );
+
+    final InlineSchemaDataSourceCompactionConfig fetchedConfig = verifyAndGetPayload(
+        resource.getDatasourceCompactionConfig("wiki"),
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(
+        OBJECT_MAPPER.valueToTree(explicitConfig),
+        OBJECT_MAPPER.valueToTree(fetchedConfig)
+    );
+  }
+
+  @Test
   public void testDeleteDatasourceConfig()
   {
     final DataSourceCompactionConfig datasourceConfig

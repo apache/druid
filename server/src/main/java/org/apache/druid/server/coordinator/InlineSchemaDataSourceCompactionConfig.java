@@ -345,7 +345,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
            Objects.equals(maxRowsPerSegment, that.maxRowsPerSegment) &&
            Objects.equals(skipOffsetFromLatest, that.skipOffsetFromLatest) &&
            Objects.equals(skipIntervals, that.skipIntervals) &&
-           Objects.equals(effectiveTuningConfig, that.effectiveTuningConfig) &&
+           Objects.equals(tuningConfig, that.tuningConfig) &&
            Objects.equals(granularitySpec, that.granularitySpec) &&
            Objects.equals(dimensionsSpec, that.dimensionsSpec) &&
            Arrays.equals(metricsSpec, that.metricsSpec) &&
@@ -367,7 +367,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
         maxRowsPerSegment,
         skipOffsetFromLatest,
         skipIntervals,
-        effectiveTuningConfig,
+        tuningConfig,
         granularitySpec,
         dimensionsSpec,
         transformSpec,
