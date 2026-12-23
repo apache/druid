@@ -591,7 +591,8 @@ public class SystemSchemaTest extends CalciteTestBase
             "tasks",
             "supervisors",
             "server_properties",
-            "query_context_parameters"
+            "query_context_parameters",
+            "threads"
         ),
         schema.getTableNames()
     );
@@ -604,7 +605,8 @@ public class SystemSchemaTest extends CalciteTestBase
             "tasks",
             "supervisors",
             "server_properties",
-            "query_context_parameters"
+            "query_context_parameters",
+            "threads"
         ),
         schema.tables().getNames(LikePattern.any())
     );

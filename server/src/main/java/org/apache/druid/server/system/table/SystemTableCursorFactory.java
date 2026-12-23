@@ -138,7 +138,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       public Cursor asCursor()
       {
         final Iterable<Object[]> rows = SystemTableRowGroup.toRows(
-            dataProvider.getRowGroups(pushdownFilters, columns, ROW_GROUP_SIZE),
+            dataProvider.getRowGroups(pushdownFilters, columns, ROW_GROUP_SIZE, spec.getQueryContext()),
             columns
         );
         final CursorHolder rowCursorHolder = closer.register(
@@ -163,7 +163,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
         final int vectorSize = spec.getQueryContext().getVectorSize();
         return closer.register(
             new SystemTableVectorCursor(
-                () -> dataProvider.getRowGroups(pushdownFilters, columns, vectorSize).iterator(),
+                () -> dataProvider.getRowGroups(pushdownFilters, columns, vectorSize, spec.getQueryContext()).iterator(),
                 access,
                 authorizationColumns,
                 columns,

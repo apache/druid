@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.system.table;
 
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.filter.Filter;
 
 import java.util.List;
@@ -72,4 +73,26 @@ public interface SystemTableDataProvider
   Iterable<SystemTableRowGroup> getRowGroups(List<Filter> filters,
                                              SystemTableColumnSelection columns,
                                              int maxRows);
+
+  /**
+   * Returns the table's row groups like {@link #getRowGroups(List, SystemTableColumnSelection, int)},
+   * for a query with the given context.
+   * Providers with options that the query sets through its context override this method;
+   * the default ignores the context.
+   *
+   * @param filters      filters that read only {@link #getPushdownColumns() pushdown columns},
+   *                     as for {@link #getRowGroups(List, SystemTableColumnSelection, int)}
+   * @param columns      the columns to fill, as for {@link #getRowGroups(List, SystemTableColumnSelection, int)}
+   * @param maxRows      the number of rows that a row group may hold at most
+   * @param queryContext context of the query that reads the table
+   */
+  default Iterable<SystemTableRowGroup> getRowGroups(
+      final List<Filter> filters,
+      final SystemTableColumnSelection columns,
+      final int maxRows,
+      final QueryContext queryContext
+  )
+  {
+    return getRowGroups(filters, columns, maxRows);
+  }
 }

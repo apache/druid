@@ -24,8 +24,10 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.DruidNode;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Descriptor for the native {@code sys.server_properties} table.
@@ -44,6 +46,10 @@ public class ServerPropertiesTableDescriptor implements SystemTableDescriptor
       .build();
 
   private static final Set<NodeRole> NODE_ROLES = Set.of(NodeRole.values());
+  private static final Map<String, Function<DruidNode, String>> NODE_COLUMNS = Map.of(
+      "server", DruidNode::getHostAndPortToUse,
+      "service_name", DruidNode::getServiceName
+  );
 
   @Override
   public String getTableName()
@@ -67,6 +73,12 @@ public class ServerPropertiesTableDescriptor implements SystemTableDescriptor
   public SystemTableRowAuthorizer getRowAuthorizer()
   {
     return SystemTableAuthorization.STATE_READ_ROW_AUTHORIZER;
+  }
+
+  @Override
+  public Map<String, Function<DruidNode, String>> getNodeColumns()
+  {
+    return NODE_COLUMNS;
   }
 
   @Override

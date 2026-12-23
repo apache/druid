@@ -182,6 +182,7 @@ execution:
 - [`sys.supervisors`](#supervisors-table)
 - [`sys.query_context_parameters`](#query_context_parameters-table)
 - [`sys.server_properties`](#server_properties-table)
+- [`sys.threads`](#threads-table)
 
 The parameter defaults to `false`. During a rolling upgrade, leave the server property and the parameter disabled
 until all services have been upgraded. After the upgrade, you can enable it by query or set
@@ -433,6 +434,98 @@ For example, to list the deprecated parameters and their replacements, use the q
 SELECT name, deprecation
 FROM sys.query_context_parameters
 WHERE deprecation IS NOT NULL
+```
+
+### THREADS table
+
+The `threads` table exposes an on-demand snapshot of the live Java platform threads in Druid server processes,
+including their stack traces, similar to the output of `jstack`.
+Virtual threads are not included.
+
+The table always appears in the `sys` schema,
+but it is available only through [native system-table execution](#native-query-execution).
+You can query it only when `druid.query.enableDruidEngineForSystemTables` is set on all services,
+and the query sets `useDruidEngineForSystemTables` to `true` with the `native` SQL engine.
+Otherwise, the query fails with an error that explains these requirements.
+The query also fails with this error when it combines `threads` with a system table that doesn't support native query execution,
+because Druid then runs the whole query on the Broker's SQL interpreter.
+
+The query must contain an equality or `IN` filter on `server`,
+whose value is the server's `host:port` address and aligns with `sys.servers.server`.
+Druid rejects a query without this filter before it queries any server.
+The filter must apply directly to the scan of `threads`.
+In joins and subqueries, filter `threads` on `server` in its own subquery.
+Druid queries only the servers that the equality filters, `IN` filters, and `OR`s of equalities on `server` and `service_name` match.
+A value that matches no server returns no rows.
+
+`UNION ALL` of `sys.threads` queries isn't supported.
+Query each server in its own statement, or use `server IN (...)`.
+
+A native query sent to the `/druid/v2/` endpoint of a service, with the `systemTable` datasource `threads`,
+returns only the threads of that service, and doesn't require the filter.
+
+The table requires `READ` permission on the `STATE` resource.
+When `druid.auth.authorizeSystemTablesDirectly` is true,
+it also requires `READ` permission on the `SYSTEM_TABLE` resource `threads`.
+Without that property, any user with `STATE` `READ` can query the table.
+Thread names and stacks can expose implementation details and other users' query activity,
+such as datasource names and query IDs,
+and each query collects a thread dump on every server it reaches.
+We recommend that you enable `druid.auth.authorizeSystemTablesDirectly`,
+and grant `SYSTEM_TABLE` `READ` on `threads` only to trusted users.
+
+|Column|Type|Notes|
+|------|-----|-----|
+|server|VARCHAR|Host and port of the server, in the form `host:port`; aligns with `sys.servers.server`|
+|service_name|VARCHAR|Service name of the server, as defined by `druid.service`|
+|node_roles|VARCHAR|Lexicographically sorted list of roles announced by the process, in the same format as `sys.server_properties.node_roles`. A process with multiple roles is represented as, for example, `[coordinator, overlord]`|
+|collected_at|VARCHAR|UTC ISO-8601 timestamp recorded when collection of the server snapshot begins. All successful thread rows from one server snapshot have the same value|
+|thread_id|BIGINT|JVM thread identifier, unique while the platform thread exists|
+|thread_name|VARCHAR|JVM thread name|
+|thread_state|VARCHAR|JVM state of the platform thread, such as `RUNNABLE`, `BLOCKED`, `WAITING`, or `TIMED_WAITING`|
+|daemon|BIGINT|Boolean represented as long type where 1 = true and 0 = false|
+|priority|BIGINT|JVM thread priority|
+|cpu_time_ns|BIGINT|Cumulative thread CPU time in nanoseconds at collection time. Null when unavailable or disabled|
+|user_cpu_time_ns|BIGINT|Cumulative thread user CPU time in nanoseconds at collection time. Null when unavailable or disabled|
+|lock_name|VARCHAR|Name of the object or synchronizer on which the thread is blocked or waiting, when available; otherwise null|
+|lock_owner_id|BIGINT|Identifier of the thread owning the lock, when available|
+|lock_owner_name|VARCHAR|Name of the thread owning the lock, when available|
+|is_deadlocked|BIGINT|Boolean represented as long type where 1 = the JVM reports the thread as part of a deadlock and 0 = it is not reported as deadlocked|
+|stack|VARCHAR|One string in the format of Java's `ThreadInfo.toString()`: a header line with the thread name, priority, ID, and state, followed by up to `maxStackTraceFrameDepth` stack frames with lock and synchronizer annotations. For a blocked or waiting thread, the line after the first frame notes the lock that the thread is blocked on or waiting on. The default is 100 frames. Unlike `ThreadInfo.toString()`, the value is not truncated to eight frames|
+|error_message|VARCHAR|Describes why the snapshot could not be retrieved, such as a connection error. Null for successful thread rows|
+
+The `cpu_time_ns` and `user_cpu_time_ns` values are nullable.
+Do not assume that either value is present,
+because availability depends on JVM support and configuration,
+and a thread can terminate while its snapshot is being collected.
+
+For example, to inspect threads and cumulative CPU time on one Broker:
+
+```sql
+SELECT thread_name, thread_state, cpu_time_ns, user_cpu_time_ns, stack
+FROM sys.threads
+WHERE server = '192.168.1.1:8082'
+```
+
+To select more than one server, use `IN`:
+
+```sql
+SELECT server, service_name, thread_name, stack
+FROM sys.threads
+WHERE server IN ('192.168.1.1:8081', '192.168.1.1:8082')
+```
+
+Use the `maxStackTraceFrameDepth` query context parameter to control the maximum number of frames returned for each thread.
+It defaults to 100 and accepts integers from 10 through 1000.
+Druid rejects other values.
+Like the table, it has no effect unless `druid.query.enableDruidEngineForSystemTables` is set on all services.
+
+```sql
+SET useDruidEngineForSystemTables = true;
+SET maxStackTraceFrameDepth = 250;
+SELECT thread_name, stack
+FROM sys.threads
+WHERE server = '192.168.1.1:8082'
 ```
 
 ### QUERIES table

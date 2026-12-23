@@ -36,12 +36,14 @@ import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
 import org.apache.druid.server.system.table.task.TaskTableDescriptor;
+import org.apache.druid.server.system.table.thread.ThreadsTableDataProvider;
+import org.apache.druid.server.system.table.thread.ThreadsTableDescriptor;
 
 import java.util.Properties;
 
 /**
- * Registers the segment wrangler that reads system tables, the descriptors of the native system tables, and the
- * {@code sys.server_properties} table.
+ * Registers the segment wrangler that reads system tables, the descriptors of the native system tables,
+ * and the {@code sys.server_properties} and {@code sys.threads} tables.
  *
  * <p>Table-specific integrations contribute their providers to the system-table multibinders on the services that
  * serve them, such as the {@code sys.supervisors} and {@code sys.tasks} providers on the Overlord.</p>
@@ -87,10 +89,15 @@ public class SystemTableModule implements Module
                     .toInstance(new SupervisorTableDescriptor());
     descriptorBinder.addBinding(TaskTableDescriptor.TABLE_NAME)
                     .toInstance(new TaskTableDescriptor());
+    descriptorBinder.addBinding(ThreadsTableDescriptor.TABLE_NAME)
+                    .toInstance(new ThreadsTableDescriptor());
     final MapBinder<String, SystemTableDataProvider> dataProviderBinder =
         MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
     dataProviderBinder.addBinding(ServerPropertiesTableDescriptor.TABLE_NAME)
                       .to(ServerPropertiesTableDataProvider.class)
+                      .in(LazySingleton.class);
+    dataProviderBinder.addBinding(ThreadsTableDescriptor.TABLE_NAME)
+                      .to(ThreadsTableDataProvider.class)
                       .in(LazySingleton.class);
   }
 }
