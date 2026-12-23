@@ -31,18 +31,24 @@ import com.google.common.collect.TreeRangeSet;
 import nl.jqno.equalsverifier.EqualsVerifier;
 import nl.jqno.equalsverifier.Mode;
 import org.apache.druid.data.input.InputRow;
+import org.apache.druid.data.input.MapBasedRow;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Pair;
+import org.apache.druid.query.filter.DruidPredicateMatch;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.FilterTuning;
 import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.RangeFilter;
+import org.apache.druid.query.filter.ValueMatcher;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.IndexBuilder;
+import org.apache.druid.segment.RowAdapters;
+import org.apache.druid.segment.RowBasedColumnSelectorFactory;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
@@ -51,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.util.Arrays;
 import java.util.Collections;
@@ -566,12 +573,10 @@ public class RangeFilterTests
     @Test
     public void testNumericMatchNoLowerLimit()
     {
-      // strings are wierd...
       assertFilterMatches(
           new RangeFilter("dim1", ColumnType.LONG, null, 2L, false, true, null),
-          ImmutableList.of("0", "3", "4", "5", "6", "7")
+          ImmutableList.of("3", "6", "7")
       );
-      // numbers are sane though
       assertFilterMatches(
           new RangeFilter("d0", ColumnType.DOUBLE, null, 10.0, false, true, null),
           ImmutableList.of("0", "6")
@@ -592,6 +597,50 @@ public class RangeFilterTests
       assertFilterMatches(
           new RangeFilter("dim1", ColumnType.LONG, -2000L, 3L, true, true, null),
           ImmutableList.of("2", "3", "6", "7")
+      );
+    }
+
+    @Test
+    public void testNumericMatchNonNumericStrings()
+    {
+      // rows 0, 4 and 5 are '', 'abdef' and 'abc', which are not numbers, so neither the filter nor its negation match them
+      assertFilterMatches(
+          new RangeFilter("dim1", ColumnType.DOUBLE, null, 1.0, false, false, null),
+          ImmutableList.of("3", "6", "7")
+      );
+      assertFilterMatches(
+          NotDimFilter.of(new RangeFilter("dim1", ColumnType.DOUBLE, null, 1.0, false, false, null)),
+          ImmutableList.of("1", "2")
+      );
+      assertFilterMatches(
+          new RangeFilter("dim1", ColumnType.LONG, 2L, null, false, false, null),
+          ImmutableList.of("1", "2")
+      );
+      assertFilterMatches(
+          NotDimFilter.of(new RangeFilter("dim1", ColumnType.LONG, 2L, null, false, false, null)),
+          ImmutableList.of("3", "6", "7")
+      );
+      assertFilterMatches(
+          new RangeFilter("dim1", ColumnType.LONG, 1L, 2L, false, false, null),
+          ImmutableList.of("2", "3")
+      );
+      assertFilterMatches(
+          NotDimFilter.of(new RangeFilter("dim1", ColumnType.LONG, 1L, 2L, false, false, null)),
+          ImmutableList.of("1", "6", "7")
+      );
+      // no value of s0 is a number
+      assertFilterMatches(
+          new RangeFilter("s0", ColumnType.LONG, null, 10L, false, false, null),
+          ImmutableList.of()
+      );
+      assertFilterMatches(
+          NotDimFilter.of(new RangeFilter("s0", ColumnType.LONG, null, 10L, false, false, null)),
+          ImmutableList.of()
+      );
+      // comparing as strings still matches everything
+      assertFilterMatches(
+          new RangeFilter("dim1", ColumnType.STRING, null, "z", false, false, null),
+          ImmutableList.of("0", "1", "2", "3", "4", "5", "6", "7")
       );
     }
 
@@ -1715,6 +1764,61 @@ public class RangeFilterTests
 
   public static class RangeFilterNonParameterizedTests extends InitializedNullHandlingTest
   {
+    @Test
+    public void testNumericMatchUsesValueOfStringAsNumber()
+    {
+      final RangeFilter lessThanFive = new RangeFilter("x", ColumnType.LONG, null, 5L, false, true, null);
+      final RangeFilter atLeastOne = new RangeFilter("x", ColumnType.LONG, 1L, null, false, false, null);
+
+      for (String notNumber : Arrays.asList(null, "", "abc", "1,5", "1 2")) {
+        Assertions.assertEquals(DruidPredicateMatch.UNKNOWN, matchString(lessThanFive, notNumber), notNumber);
+        Assertions.assertEquals(DruidPredicateMatch.UNKNOWN, matchString(atLeastOne, notNumber), notNumber);
+      }
+
+      for (String number : List.of("1", "4.9", "true", "4d", "1e0")) {
+        Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(lessThanFive, number), number);
+        Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(atLeastOne, number), number);
+      }
+
+      for (String number : List.of("5", "5.0", "7d", "1e3", "Infinity", "NaN")) {
+        Assertions.assertEquals(DruidPredicateMatch.FALSE, matchString(lessThanFive, number), number);
+        Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(atLeastOne, number), number);
+      }
+
+      for (String number : List.of("0", "0.9", "false", "-7d", "-Infinity")) {
+        Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(lessThanFive, number), number);
+        Assertions.assertEquals(DruidPredicateMatch.FALSE, matchString(atLeastOne, number), number);
+      }
+
+      // 2^53 + 1 and 2^53 are the same double
+      final RangeFilter large = new RangeFilter("x", ColumnType.LONG, 9007199254740992L, null, true, false, null);
+      Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(large, "9007199254740993"));
+      Assertions.assertEquals(DruidPredicateMatch.FALSE, matchString(large, "9007199254740992"));
+      Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(large, "9007199254740993.0"));
+      Assertions.assertEquals(DruidPredicateMatch.FALSE, matchString(large, "9007199254740992.0"));
+
+      final RangeFilter negative = new RangeFilter("x", ColumnType.DOUBLE, null, 0.0, false, true, null);
+      Assertions.assertEquals(DruidPredicateMatch.FALSE, matchString(negative, "-0.0"));
+      Assertions.assertEquals(DruidPredicateMatch.TRUE, matchString(negative, "-0.1"));
+    }
+
+    private static DruidPredicateMatch matchString(RangeFilter filter, @Nullable String value)
+    {
+      final MapBasedRow row = new MapBasedRow(0L, Collections.singletonMap("x", value));
+      final ValueMatcher matcher = filter.makeMatcher(
+          RowBasedColumnSelectorFactory.create(
+              RowAdapters.standardRow(),
+              () -> row,
+              RowSignature.builder().add("x", ColumnType.STRING).build(),
+              false
+          )
+      );
+      if (matcher.matches(false)) {
+        return DruidPredicateMatch.TRUE;
+      }
+      return matcher.matches(true) ? DruidPredicateMatch.UNKNOWN : DruidPredicateMatch.FALSE;
+    }
+
     @Test
     public void testSerde() throws JsonProcessingException
     {

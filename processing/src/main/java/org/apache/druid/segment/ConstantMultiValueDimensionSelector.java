@@ -22,6 +22,7 @@ package org.apache.druid.segment;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.query.filter.DruidObjectPredicate;
 import org.apache.druid.query.filter.DruidPredicateFactory;
+import org.apache.druid.query.filter.DruidPredicateMatch;
 import org.apache.druid.query.filter.ValueMatcher;
 import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
 import org.apache.druid.segment.data.IndexedInts;
@@ -112,7 +113,15 @@ public class ConstantMultiValueDimensionSelector implements HistoricalDimensionS
   public ValueMatcher makeValueMatcher(DruidPredicateFactory predicateFactory)
   {
     final DruidObjectPredicate<String> predicate = predicateFactory.makeStringPredicate();
-    return values.stream().anyMatch(x -> predicate.apply(x).matches(false)) ? ValueMatchers.allTrue() : ValueMatchers.allFalse();
+    boolean hasUnknown = false;
+    for (String value : values) {
+      final DruidPredicateMatch match = predicate.apply(value);
+      if (match == DruidPredicateMatch.TRUE) {
+        return ValueMatchers.allTrue();
+      }
+      hasUnknown = hasUnknown || match == DruidPredicateMatch.UNKNOWN;
+    }
+    return hasUnknown ? ValueMatchers.allUnknown() : ValueMatchers.allFalse();
   }
 
   @Override

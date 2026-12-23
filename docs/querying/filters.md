@@ -308,7 +308,7 @@ Note that the bound filter matches null values if you don't specify a lower boun
 
 ## Range filter
 
-The range filter is a replacement for the bound filter. It compares against any type of column and is designed to have has more SQL compliant behavior than the bound filter. It won't match null values, even if you don't specify a lower bound.
+The range filter is a replacement for the bound filter. It compares against any type of column and is designed to have has more SQL compliant behavior than the bound filter. It won't match null values, even if you don't specify a lower bound. When `matchValueType` is numeric and the column is a `STRING`, values that aren't numbers are treated as null.
 
 Druid's SQL planner uses the range filter by default instead of bound filter unless `sqlUseBoundAndSelectors` is set to true on the [SQL query context](./sql-query-context.md).
 
