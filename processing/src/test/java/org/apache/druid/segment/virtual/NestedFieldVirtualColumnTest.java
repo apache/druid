@@ -28,6 +28,8 @@ import org.apache.druid.segment.nested.NestedPathFinder;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 public class NestedFieldVirtualColumnTest
 {
   private static final ObjectMapper JSON_MAPPER = new DefaultObjectMapper();
@@ -96,6 +98,20 @@ public class NestedFieldVirtualColumnTest
     Assertions.assertEquals(v1.getEquivalanceKey(), v2.getEquivalanceKey());
     Assertions.assertNotEquals(v1, v3);
     Assertions.assertNotEquals(v1.getEquivalanceKey(), v3.getEquivalanceKey());
+  }
+
+  @Test
+  public void testCacheKeyExpectedType()
+  {
+    final NestedFieldVirtualColumn string = new NestedFieldVirtualColumn("nested", "$.x", "v0", ColumnType.STRING);
+    final NestedFieldVirtualColumn array = new NestedFieldVirtualColumn("nested", "$.x", "v0", ColumnType.STRING_ARRAY);
+    final NestedFieldVirtualColumn untyped = new NestedFieldVirtualColumn("nested", "$.x", "v0", null);
+    Assertions.assertArrayEquals(
+        string.getCacheKey(),
+        new NestedFieldVirtualColumn("nested", "$.x", "v0", ColumnType.STRING).getCacheKey()
+    );
+    Assertions.assertFalse(Arrays.equals(string.getCacheKey(), array.getCacheKey()));
+    Assertions.assertFalse(Arrays.equals(string.getCacheKey(), untyped.getCacheKey()));
   }
 
   @Test
