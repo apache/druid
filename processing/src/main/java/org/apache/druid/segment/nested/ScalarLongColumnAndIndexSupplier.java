@@ -30,6 +30,7 @@ import org.apache.druid.annotations.SuppressFBWarnings;
 import org.apache.druid.collections.bitmap.BitmapFactory;
 import org.apache.druid.collections.bitmap.ImmutableBitmap;
 import org.apache.druid.common.guava.GuavaUtils;
+import org.apache.druid.java.util.common.Numbers;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.Evals;
@@ -528,16 +529,16 @@ public class ScalarLongColumnAndIndexSupplier implements Supplier<NestedCommonFo
       if (startValue == null) {
         startLong = null;
       } else if (startStrict) {
-        startLong = (long) Math.floor(startValue.doubleValue());
+        startLong = Numbers.floorToLong(startValue);
       } else {
-        startLong = (long) Math.ceil(startValue.doubleValue());
+        startLong = Numbers.ceilToLong(startValue);
       }
       if (endValue == null) {
         endLong = null;
       } else if (endStrict) {
-        endLong = (long) Math.ceil(endValue.doubleValue());
+        endLong = Numbers.ceilToLong(endValue);
       } else {
-        endLong = (long) Math.floor(endValue.doubleValue());
+        endLong = Numbers.floorToLong(endValue);
       }
       final IntIntPair range = dictionary.getRange(startLong, startStrict, endLong, endStrict);
 

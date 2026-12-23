@@ -31,6 +31,7 @@ import com.google.common.collect.RangeSet;
 import com.google.common.collect.TreeRangeSet;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.common.IAE;
+import org.apache.druid.java.util.common.Numbers;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.Evals;
 import org.apache.druid.math.expr.ExprEval;
@@ -517,10 +518,10 @@ public class RangeFilter extends AbstractOptimizableDimFilter implements Filter
         } else {
           if (lowerOpen) {
             // lower bound is open, so take the floor of the value so that x > 1.1 can match 2 but not 1
-            lowerBound = (long) Math.floor(lowerEval.asDouble());
+            lowerBound = Numbers.floorToLong((Number) lowerEval.value());
           } else {
             // lower bound is closed, tkae the ceil of the value so that x >= 1.1 can match 2 but not 1
-            lowerBound = (long) Math.ceil(lowerEval.asDouble());
+            lowerBound = Numbers.ceilToLong((Number) lowerEval.value());
           }
           hasLowerBound = true;
         }
@@ -539,10 +540,10 @@ public class RangeFilter extends AbstractOptimizableDimFilter implements Filter
         } else {
           if (upperOpen) {
             // upper bound is open, take the ceil so that x < 1.1 can match 1 but not 2
-            upperBound = (long) Math.ceil(upperEval.asDouble());
+            upperBound = Numbers.ceilToLong((Number) upperEval.value());
           } else {
             // upper bound is closed, take the floor so that x <= 1.1 can match 1 but not 2
-            upperBound = (long) Math.floor(upperEval.asDouble());
+            upperBound = Numbers.floorToLong((Number) upperEval.value());
           }
           hasUpperBound = true;
         }
@@ -854,13 +855,13 @@ public class RangeFilter extends AbstractOptimizableDimFilter implements Filter
 
   /**
    * This method is like {@link ExprEval#castTo(ExpressionType)} and {@link ExprEval#asArray()}, but when the target
-   * type is {@link ExpressionType#LONG_ARRAY}, the array elements are treated as decimals and passed to
-   * {@link Math#ceil(double)} before converting to a LONG instead of the typical flooring that would happen when
-   * casting.
+   * type is {@link ExpressionType#LONG_ARRAY} and the value is not already one, the array elements are treated as
+   * decimals and passed to {@link Math#ceil(double)} before converting to a LONG instead of the typical flooring that
+   * would happen when casting.
    */
   private static Object[] castArrayForComparisonWithCeilIfNeeded(ExprEval<?> valueToCast, ExpressionType typeToCastTo)
   {
-    if (ExpressionType.LONG_ARRAY.equals(typeToCastTo)) {
+    if (ExpressionType.LONG_ARRAY.equals(typeToCastTo) && !ExpressionType.LONG_ARRAY.equals(valueToCast.type())) {
       final ExprEval<?> doubleArray = valueToCast.castTo(ExpressionType.DOUBLE_ARRAY);
       final Object[] o = doubleArray.asArray();
       final Object[] ceilArray = new Object[o.length];

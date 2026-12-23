@@ -51,6 +51,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1709,6 +1710,152 @@ public class RangeFilterTests
               null
           ),
           ImmutableList.of("0", "2")
+      );
+    }
+  }
+
+  /**
+   * Values that are adjacent as longs, but not distinguishable once converted to doubles.
+   */
+  @ParameterizedClass
+  @MethodSource("constructors")
+  public static class RangeFilterLargeLongTest extends BaseFilterTest
+  {
+    private static final long TWO_POW_53 = 1L << 53;
+
+    private static final List<InputRow> ROWS = ImmutableList.of(
+        makeRow("0", TWO_POW_53),
+        makeRow("1", TWO_POW_53 + 1),
+        makeRow("2", TWO_POW_53 + 2),
+        makeRow("3", -TWO_POW_53 - 1),
+        makeRow("4", Long.MAX_VALUE - 1),
+        makeRow("5", Long.MAX_VALUE),
+        makeRow("6", Long.MIN_VALUE),
+        makeRow("7", null)
+    );
+
+    public static Stream<Object[]> constructors()
+    {
+      return BaseFilterTest.makeConstructors().stream();
+    }
+
+    private static InputRow makeRow(final String id, @Nullable final Long value)
+    {
+      final Object[] array = value == null ? null : new Object[]{value};
+      return makeDefaultSchemaRow(
+          id,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          value,
+          null,
+          array,
+          null,
+          null,
+          TestHelper.makeMapWithExplicitNull("l0", value, "arrayLong", array)
+      );
+    }
+
+    public RangeFilterLargeLongTest(
+        String testName,
+        IndexBuilder indexBuilder,
+        Function<IndexBuilder, Pair<CursorFactory, Closeable>> finisher,
+        boolean cnf,
+        boolean optimize
+    )
+    {
+      super(testName, ROWS, indexBuilder, finisher, cnf, optimize);
+    }
+
+    @AfterAll
+    public static void tearDown() throws Exception
+    {
+      BaseFilterTest.tearDown(RangeFilterLargeLongTest.class.getName());
+    }
+
+    @Test
+    public void testLongColumn()
+    {
+      assertLongRanges("l0");
+    }
+
+    @Test
+    public void testVirtualColumn()
+    {
+      assertLongRanges("vl0");
+    }
+
+    @Test
+    public void testNestedField()
+    {
+      Assumptions.assumeTrue(canTestArrayColumns());
+      assertLongRanges("nested.l0");
+    }
+
+    @Test
+    public void testLongArray()
+    {
+      Assumptions.assumeTrue(canTestArrayColumns());
+      assertFilterMatches(
+          new RangeFilter("arrayLong", ColumnType.LONG_ARRAY, new Object[]{TWO_POW_53 + 1}, null, false, false, null),
+          ImmutableList.of("1", "2", "4", "5")
+      );
+      assertFilterMatches(
+          new RangeFilter("arrayLong", ColumnType.LONG_ARRAY, new Object[]{TWO_POW_53 + 1}, null, true, false, null),
+          ImmutableList.of("2", "4", "5")
+      );
+      assertFilterMatches(
+          new RangeFilter("arrayLong", ColumnType.LONG_ARRAY, null, new Object[]{TWO_POW_53 + 1}, false, true, null),
+          ImmutableList.of("0", "3", "6")
+      );
+      assertFilterMatches(
+          new RangeFilter("arrayLong", ColumnType.LONG_ARRAY, null, new Object[]{TWO_POW_53 + 1}, false, false, null),
+          ImmutableList.of("0", "1", "3", "6")
+      );
+    }
+
+    private void assertLongRanges(final String column)
+    {
+      // lower bound only
+      assertLongRange(column, TWO_POW_53 + 1, null, false, false, "1", "2", "4", "5");
+      assertLongRange(column, TWO_POW_53 + 1, null, true, false, "2", "4", "5");
+      assertLongRange(column, Long.MAX_VALUE - 1, null, false, false, "4", "5");
+      assertLongRange(column, Long.MAX_VALUE - 1, null, true, false, "5");
+      assertLongRange(column, Long.MAX_VALUE, null, true, false);
+
+      // upper bound only
+      assertLongRange(column, null, TWO_POW_53 + 1, false, false, "0", "1", "3", "6");
+      assertLongRange(column, null, TWO_POW_53 + 1, false, true, "0", "3", "6");
+      assertLongRange(column, null, -TWO_POW_53 - 1, false, false, "3", "6");
+      assertLongRange(column, null, -TWO_POW_53 - 1, false, true, "6");
+      assertLongRange(column, null, Long.MAX_VALUE - 1, false, false, "0", "1", "2", "3", "4", "6");
+      assertLongRange(column, null, Long.MIN_VALUE, false, true);
+
+      // both bounds
+      assertLongRange(column, TWO_POW_53 + 1, TWO_POW_53 + 1, false, false, "1");
+      assertLongRange(column, TWO_POW_53, TWO_POW_53 + 2, true, true, "1");
+      assertLongRange(column, TWO_POW_53 + 1, TWO_POW_53 + 2, true, false, "2");
+      assertFilterMatches(
+          NotDimFilter.of(new RangeFilter(column, ColumnType.LONG, TWO_POW_53 + 1, null, false, false, null)),
+          ImmutableList.of("0", "3", "6")
+      );
+    }
+
+    private void assertLongRange(
+        final String column,
+        @Nullable final Long lower,
+        @Nullable final Long upper,
+        final boolean lowerOpen,
+        final boolean upperOpen,
+        final String... expectedRows
+    )
+    {
+      assertFilterMatches(
+          new RangeFilter(column, ColumnType.LONG, lower, upper, lowerOpen, upperOpen, null),
+          ImmutableList.copyOf(expectedRows)
       );
     }
   }
