@@ -58,8 +58,8 @@ public final class SystemTableAuthorization
 
   /**
    * Row authorizer for tables whose rows belong to datasources, like SQL {@code sys.segments}. The caller may read the
-   * rows whose datasource, read from column {@code dataSourceColumn}, it has {@code DATASOURCE READ} on. A row without
-   * a datasource has no resource to authorize, so it is hidden from every caller.
+   * rows whose datasource, read from column {@code dataSourceColumn}, it has {@code DATASOURCE READ} on.
+   * A row without a datasource has no resource to authorize, so it is hidden unless every row is allowed.
    */
   public static SystemTableRowAuthorizer dataSourceReadRowAuthorizer(final int dataSourceColumn)
   {
@@ -69,7 +69,7 @@ public final class SystemTableAuthorization
         throw DruidException.defensive("No authorizer found with name[%s]", authenticationResult.getAuthorizerName());
       }
       if (authorizer instanceof AllowAllAuthorizer) {
-        return new SystemTableAccess(row -> row[dataSourceColumn] != null);
+        return SystemTableAccess.ALL_ROWS;
       }
       // Rows of one datasource share a decision, so ask the authorizer once per datasource.
       final Map<String, Boolean> readableDataSources = new ConcurrentHashMap<>();

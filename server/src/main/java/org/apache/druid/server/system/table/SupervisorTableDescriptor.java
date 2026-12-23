@@ -82,7 +82,7 @@ public class SupervisorTableDescriptor implements SystemTableDescriptor
 
   /**
    * Shows each supervisor only to callers with {@code DATASOURCE READ} on its {@code datasource}, as the SQL
-   * interpreter does. A supervisor without a datasource is hidden from every caller.
+   * interpreter does. A supervisor without a datasource is hidden unless every row is allowed.
    */
   @Override
   public SystemTableRowAuthorizer getRowAuthorizer()

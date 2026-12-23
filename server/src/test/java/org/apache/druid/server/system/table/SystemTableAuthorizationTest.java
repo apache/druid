@@ -19,9 +19,10 @@
 
 package org.apache.druid.server.system.table;
 
-import com.google.common.collect.Lists;
+import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.AllowAllAuthorizer;
+import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
@@ -30,14 +31,15 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 public class SystemTableAuthorizationTest
 {
-  private static final int DATASOURCE_COLUMN = 1;
+  private static final AuthenticationResult AUTHENTICATION_RESULT =
+      new AuthenticationResult("test-user", AuthConfig.ALLOW_ALL_NAME, null, null);
 
   /**
    * Rows are filtered by READ permission on their datasource, and the authorizer is asked once per datasource.
+   * A row without a datasource has no resource to authorize, so it is hidden without asking the authorizer.
    */
   @Test
   public void testDataSourceReadRowAuthorizerAsksOncePerDatasource()
@@ -51,49 +53,41 @@ public class SystemTableAuthorizationTest
         new Object[]{"s1", "allowed"},
         new Object[]{"s2", "denied"},
         new Object[]{"s3", "allowed"},
-        new Object[]{"s4", "denied"}
+        new Object[]{"s4", "denied"},
+        new Object[]{"s5", null}
     );
 
-    final List<Object> ids = new ArrayList<>();
-    SystemTableAuthorization.dataSourceReadRowAuthorizer(DATASOURCE_COLUMN)
-                            .authorize(
-                                new AuthenticationResult("test", "authorizer", "test", null),
-                                new AuthorizerMapper(Map.of("authorizer", authorizer))
-                            )
-                            .apply(rows, SupervisorTableDescriptor.ROW_SIGNATURE)
-                            .forEach(row -> ids.add(row[0]));
+    final SystemTableAccess access = SystemTableAuthorization.dataSourceReadRowAuthorizer(1)
+                                                             .authorize(AUTHENTICATION_RESULT, mapper(authorizer));
 
-    Assertions.assertEquals(List.of("s1", "s3"), ids);
+    final List<Object> segmentIds = new ArrayList<>();
+    access.apply(rows, SegmentsTableDescriptor.ROW_SIGNATURE).forEach(row -> segmentIds.add(row[0]));
+    Assertions.assertEquals(List.of("s1", "s3"), segmentIds);
     Assertions.assertEquals(List.of("allowed", "denied"), authorizedDataSources);
   }
 
   /**
-   * A row without a datasource has no resource whose permission can be checked, so it is hidden from every caller.
-   * Allow-all authorization takes a shortcut that skips the permission check, so it is tested along with an authorizer
-   * that allows every datasource.
+   * The allow-all authorizer allows every row without checking rows one by one.
    */
   @Test
-  public void testDataSourceReadRowAuthorizerDropsRowsWithoutDatasource()
+  public void testDataSourceReadRowAuthorizerAllowsAllRowsForAllowAllAuthorizer()
   {
-    final Authorizer allowsEveryDatasource = (authenticationResult, resource, action) -> Access.OK;
-    final Object[] rowWithoutDatasource = new Object[]{"supervisor-none", null};
-    final Object[] rowWithDatasource = new Object[]{"supervisor-wikipedia", "wikipedia"};
+    Assertions.assertSame(
+        SystemTableAccess.ALL_ROWS,
+        SystemTableAuthorization.dataSourceReadRowAuthorizer(1)
+                                .authorize(AUTHENTICATION_RESULT, mapper(new AllowAllAuthorizer(null)))
+    );
+  }
 
-    for (final Authorizer authorizer : List.of(new AllowAllAuthorizer(null), allowsEveryDatasource)) {
-      final List<Object[]> result = Lists.newArrayList(
-          SystemTableAuthorization.dataSourceReadRowAuthorizer(DATASOURCE_COLUMN)
-                                  .authorize(
-                                      new AuthenticationResult("test", "authorizer", "test", null),
-                                      new AuthorizerMapper(Map.of("authorizer", authorizer))
-                                  )
-                                  .apply(
-                                      List.of(rowWithoutDatasource, rowWithDatasource),
-                                      SupervisorTableDescriptor.ROW_SIGNATURE
-                                  )
-      );
-
-      Assertions.assertEquals(1, result.size());
-      Assertions.assertSame(rowWithDatasource, result.getFirst());
-    }
+  private static AuthorizerMapper mapper(final Authorizer authorizer)
+  {
+    return new AuthorizerMapper(null)
+    {
+      @Override
+      public Authorizer getAuthorizer(final String name)
+      {
+        return authorizer;
+      }
+    };
   }
 }
