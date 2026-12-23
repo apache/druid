@@ -31,6 +31,8 @@ import org.apache.druid.segment.incremental.IncrementalIndexRowHolder;
 
 import javax.annotation.Nullable;
 
+import java.util.function.Supplier;
+
 /**
  * Processing related interface
  *
@@ -223,6 +225,33 @@ public interface DimensionIndexer<
       IncrementalIndexRowHolder currEntry,
       IncrementalIndex.DimensionDesc desc
   );
+
+  /**
+   * Like {@link #makeDimensionSelector(DimensionSpec, IncrementalIndexRowHolder, IncrementalIndex.DimensionDesc)}, but
+   * for a cursor which has a frozen view of this column's capabilities.
+   * <p>
+   * A cursor on an {@link IncrementalIndex} reports column capabilities from the point in time it was created and
+   * cannot read rows added after that, while an indexer keeps changing as rows are added. An indexer whose selector
+   * depends on its live state can use the snapshot to build a selector consistent with what the cursor can actually
+   * read. The default ignores the snapshot and defers to the live state.
+   * <p>
+   * The snapshot is supplied lazily so that only indexers which actually consult it pay the cost of resolving it.
+   *
+   * @param spec             Specifies the output name of a dimension and any extraction functions to be applied.
+   * @param currEntry        Provides access to the current Row object in the Cursor
+   * @param desc             Descriptor object for this dimension within an IncrementalIndex
+   * @param snapshotSupplier Supplies the capabilities of this column as seen by the cursor; may supply null if unknown
+   * @return A new object that reads rows from currEntry
+   */
+  default DimensionSelector makeDimensionSelector(
+      DimensionSpec spec,
+      IncrementalIndexRowHolder currEntry,
+      IncrementalIndex.DimensionDesc desc,
+      Supplier<ColumnCapabilities> snapshotSupplier
+  )
+  {
+    return makeDimensionSelector(spec, currEntry, desc);
+  }
 
   /**
    * Return an object used to read values from this indexer's column.

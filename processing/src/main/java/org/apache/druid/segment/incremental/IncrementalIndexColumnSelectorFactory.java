@@ -23,7 +23,6 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.extraction.ExtractionFn;
-import org.apache.druid.segment.AutoTypeColumnIndexer;
 import org.apache.druid.segment.ColumnInspector;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
@@ -35,7 +34,6 @@ import org.apache.druid.segment.SingleScanTimeDimensionSelector;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnHolder;
-import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.column.ValueTypes;
 
 import javax.annotation.Nullable;
@@ -145,19 +143,15 @@ class IncrementalIndexColumnSelectorFactory implements ColumnSelectorFactory, Ro
       return DimensionSelector.constant(null, extractionFn);
     } else {
       final DimensionIndexer indexer = dimensionDesc.getIndexer();
-      if (indexer instanceof AutoTypeColumnIndexer) {
-        // the indexer reflects values added after this cursor was created, which it cannot read, so if the column was
-        // scalar when the snapshot was taken, trust the snapshot rather than the indexer's current state
-        final ColumnCapabilities snapshot = getColumnCapabilities(dimension);
-        if (snapshot != null && !snapshot.isArray() && (snapshot.is(ValueType.STRING) || snapshot.isNumeric())) {
-          return ((AutoTypeColumnIndexer) indexer).makeDimensionSelectorForScalarSnapshot(
-              dimensionSpec,
-              rowHolder,
-              dimensionDesc
-          );
-        }
-      }
-      return indexer.makeDimensionSelector(dimensionSpec, rowHolder, dimensionDesc);
+      // the indexer may reflect values added after this cursor was created, which it cannot read, so let the indexer
+      // consult the capabilities snapshot taken when the cursor was created rather than its live state. The snapshot is
+      // supplied lazily so only indexers that use it (and so only columns that need it) resolve the capabilities.
+      return indexer.makeDimensionSelector(
+          dimensionSpec,
+          rowHolder,
+          dimensionDesc,
+          () -> getColumnCapabilities(dimension)
+      );
     }
   }
 

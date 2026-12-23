@@ -37,6 +37,7 @@ import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
 import org.apache.druid.segment.column.ColumnFormat;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ColumnTypeFactory;
+import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.data.CloseableIndexed;
 import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.IncrementalIndexRowHolder;
@@ -58,6 +59,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, StructuredData, StructuredData>
 {
@@ -320,22 +322,28 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
   }
 
   /**
-   * Make a {@link DimensionSelector} for a cursor whose frozen view of this column is a scalar type, which is to say
-   * every row the cursor can read holds a root literal value.
+   * The three-argument {@link #makeDimensionSelector} decides what to do based on the 'live' state of this indexer,
+   * which continues to change as rows are added. A cursor on an incremental index does not see rows added after it was
+   * created, and reports the column capabilities from that point in time, but a nested value or a second root type may
+   * have been indexed since then, which flips {@link #hasNestedData} and would make the live check fail for a cursor
+   * which never has the chance to read that value.
    * <p>
-   * {@link #makeDimensionSelector} decides what to do based on the 'live' state of this indexer, which continues to
-   * change as rows are added. A cursor on an incremental index does not see rows added after it was created, and
-   * reports the column capabilities from that point in time, but a nested value or a second root type may have been
-   * indexed since then, which flips {@link #hasNestedData} and would make {@link #makeDimensionSelector} fail for a
-   * cursor which never has the chance to read that value.
+   * So if the snapshot is a non-array string or numeric type, every row the cursor can read holds a root literal
+   * value, and the selector is built from that rather than from the live state.
    */
-  public DimensionSelector makeDimensionSelectorForScalarSnapshot(
+  @Override
+  public DimensionSelector makeDimensionSelector(
       DimensionSpec spec,
       IncrementalIndexRowHolder currEntry,
-      IncrementalIndex.DimensionDesc desc
+      IncrementalIndex.DimensionDesc desc,
+      Supplier<ColumnCapabilities> snapshotSupplier
   )
   {
-    return makeRootLiteralDimensionSelector(spec, makeRootLiteralValueSelector(currEntry, desc.getIndex()));
+    final ColumnCapabilities snapshot = snapshotSupplier.get();
+    if (snapshot != null && !snapshot.isArray() && (snapshot.is(ValueType.STRING) || snapshot.isNumeric())) {
+      return makeRootLiteralDimensionSelector(spec, makeRootLiteralValueSelector(currEntry, desc.getIndex()));
+    }
+    return makeDimensionSelector(spec, currEntry, desc);
   }
 
   private static DimensionSelector makeRootLiteralDimensionSelector(
