@@ -68,7 +68,8 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
   private final UserCompactionTaskQueryTuningConfig effectiveTuningConfig;
   @Nullable
   private final DruidException partitionsSpecConversionError;
-  // Keep the supplied config for copying so generated partition specs do not become explicit user settings.
+  // Preserve the supplied form in JSON and copies so generated partition specs do not become explicit user settings.
+  @JsonProperty("tuningConfig")
   @Nullable
   private final UserCompactionTaskQueryTuningConfig tuningConfig;
   @Nullable
@@ -218,7 +219,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
     return skipIntervals;
   }
 
-  @JsonProperty
+  @JsonIgnore
   @Nullable
   @Override
   public UserCompactionTaskQueryTuningConfig getTuningConfig()

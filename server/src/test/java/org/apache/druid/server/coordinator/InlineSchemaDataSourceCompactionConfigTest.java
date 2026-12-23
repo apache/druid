@@ -118,6 +118,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
         config.getTuningConfig()
     );
     Assertions.assertNull(tuningConfig.getPartitionsSpec());
+    Assertions.assertEquals(OBJECT_MAPPER.valueToTree(tuningConfig), OBJECT_MAPPER.valueToTree(config).get("tuningConfig"));
     final InlineSchemaDataSourceCompactionConfig roundTrip = OBJECT_MAPPER.readValue(
         OBJECT_MAPPER.writeValueAsBytes(config),
         InlineSchemaDataSourceCompactionConfig.class
@@ -164,14 +165,20 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
+  @CsvSource({"false, false", "false, true", "true, false", "true, true"})
   @SuppressForbidden(reason = "InlineSchemaDataSourceCompactionConfig.Builder#withMaxRowsPerSegment")
-  public void testLegacySetterUpdatesCopiedConfig(final boolean hasTuningConfig) throws IOException
+  public void testLegacySetterUpdatesCopiedConfig(
+      final boolean hasTuningConfig,
+      final boolean jsonRoundTrip
+  ) throws IOException
   {
     final UserCompactionTaskQueryTuningConfig tuningConfig = hasTuningConfig
         ? UserCompactionTaskQueryTuningConfig.builder().maxTotalRows(1000L).maxRowsInMemory(12345).build()
         : null;
-    final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(100, tuningConfig);
+    final InlineSchemaDataSourceCompactionConfig original = readLegacyConfig(100, tuningConfig);
+    final InlineSchemaDataSourceCompactionConfig config = jsonRoundTrip
+        ? OBJECT_MAPPER.readValue(OBJECT_MAPPER.writeValueAsBytes(original), InlineSchemaDataSourceCompactionConfig.class)
+        : original;
     final InlineSchemaDataSourceCompactionConfig updated = config.toBuilder().withMaxRowsPerSegment(200).build();
     final Long totalRows = hasTuningConfig ? 1000L : null;
     Assertions.assertEquals(new DynamicPartitionsSpec(100, totalRows), config.getTuningConfig().getPartitionsSpec());
@@ -219,10 +226,16 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
       final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(10, tuningConfig);
       Assertions.assertEquals(tuningConfig, config.getTuningConfig());
       Assertions.assertEquals(partitionsSpec, config.getTuningConfig().getPartitionsSpec());
-      Assertions.assertEquals(
-          partitionsSpec,
-          config.toBuilder().withMaxRowsPerSegment(200).build().getTuningConfig().getPartitionsSpec()
+      final InlineSchemaDataSourceCompactionConfig roundTrip = OBJECT_MAPPER.readValue(
+          OBJECT_MAPPER.writeValueAsBytes(config),
+          InlineSchemaDataSourceCompactionConfig.class
       );
+      for (final InlineSchemaDataSourceCompactionConfig copiedConfig : List.of(config, roundTrip)) {
+        Assertions.assertEquals(
+            partitionsSpec,
+            copiedConfig.toBuilder().withMaxRowsPerSegment(200).build().getTuningConfig().getPartitionsSpec()
+        );
+      }
       Assertions.assertEquals(partitionsSpec, readLegacyConfig(0, tuningConfig).getTuningConfig().getPartitionsSpec());
     }
   }
