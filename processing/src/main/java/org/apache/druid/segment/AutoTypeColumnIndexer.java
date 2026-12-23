@@ -328,9 +328,6 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
    * created, and reports the column capabilities from that point in time, but a nested value or a second root type may
    * have been indexed since then, which flips {@link #hasNestedData} and would make the live check fail for a cursor
    * which never has the chance to read that value.
-   * <p>
-   * So if the snapshot is a non-array string or numeric type, every row the cursor can read holds a root literal
-   * value, and the selector is built from that rather than from the live state.
    */
   @Override
   public DimensionSelector makeDimensionSelector(
