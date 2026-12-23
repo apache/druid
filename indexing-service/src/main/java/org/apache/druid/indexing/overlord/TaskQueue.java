@@ -275,7 +275,7 @@ public class TaskQueue
           }
       );
       requestManagement();
-      // Remove any unacquired locks from storage (shutdown only clears entries for which a TaskLockPosse was acquired)
+      // Remove remaining locks from storage (shutdown does not remove them if the task has no TaskLockPosse)
       // This is called after requesting management as locks need to be cleared after notifyStatus is processed
       for (Task task : tasksToFail) {
         taskStorage.removeAllLocks(task.getId());

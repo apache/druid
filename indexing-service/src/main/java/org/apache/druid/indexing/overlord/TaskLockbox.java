@@ -1163,7 +1163,8 @@ public class TaskLockbox
     giant.lock();
 
     try {
-      for (final TaskLock taskLock : releaseInMemory(task, interval, partitionId)) {
+      final List<TaskLock> releasedLocks = releaseInMemory(task, interval, partitionId);
+      for (final TaskLock taskLock : releasedLocks) {
         // Remove lock from storage. If it cannot be removed, just ignore the failure.
         try {
           taskStorage.removeLock(task.getId(), taskLock);

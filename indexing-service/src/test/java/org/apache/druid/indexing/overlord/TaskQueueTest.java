@@ -1118,7 +1118,6 @@ public class TaskQueueTest extends IngestionTestBase
   @Test
   public void testStartRemovesAllLocksOfTaskThatFailsToReacquireLock()
   {
-    setUpStatusPersistenceTest();
     taskQueue.setActive(false);
 
     final Task task = NoopTask.forDatasource("test_datasource");
@@ -1138,10 +1137,15 @@ public class TaskQueueTest extends IngestionTestBase
       );
     }
 
-    taskQueue.start();
+    try {
+      taskQueue.start();
 
-    Assertions.assertTrue(getTaskStorage().getStatus(task.getId()).get().isFailure());
-    Assertions.assertTrue(getTaskStorage().getLocks(task.getId()).isEmpty());
+      Assertions.assertTrue(getTaskStorage().getStatus(task.getId()).get().isFailure());
+      Assertions.assertTrue(getTaskStorage().getLocks(task.getId()).isEmpty());
+    }
+    finally {
+      taskQueue.stop();
+    }
   }
 
   @AfterEach

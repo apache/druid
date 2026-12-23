@@ -25,15 +25,18 @@ import org.apache.druid.indexer.TaskIdStatus;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.TaskLock;
+import org.apache.druid.indexing.common.TaskLockType;
+import org.apache.druid.indexing.common.TimeChunkLock;
 import org.apache.druid.indexing.common.task.Task;
+import org.apache.druid.java.util.common.Intervals;
 import org.joda.time.DateTime;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,6 +46,7 @@ import java.util.Map;
 public class MetadataStorageActionHandlerTest
 {
 
+  private final Map<Long, TaskLock> locks = new HashMap<>();
   private MetadataStorageActionHandler handler;
 
   @BeforeEach
@@ -123,7 +127,7 @@ public class MetadataStorageActionHandlerTest
       @Override
       public void removeLock(long lockId)
       {
-
+        locks.remove(lockId);
       }
 
       @Override
@@ -135,7 +139,7 @@ public class MetadataStorageActionHandlerTest
       @Override
       public Map<Long, TaskLock> getLocks(String entryId)
       {
-        return Collections.emptyMap();
+        return Map.copyOf(locks);
       }
 
       @Override
@@ -155,12 +159,18 @@ public class MetadataStorageActionHandlerTest
   @Test
   public void testRemoveAllLocks()
   {
-    final TaskLock lock = Mockito.mock(TaskLock.class);
-    final MetadataStorageActionHandler spyHandler = Mockito.spy(handler);
-    Mockito.doReturn(Map.of(1L, lock, 2L, lock)).when(spyHandler).getLocks("task");
+    final TaskLock lock = new TimeChunkLock(
+        TaskLockType.EXCLUSIVE,
+        "test_group",
+        "test_datasource",
+        Intervals.of("2024-01-01/P1D"),
+        "v1",
+        0
+    );
+    locks.put(1L, lock);
+    locks.put(2L, lock);
 
-    Assertions.assertEquals(2, spyHandler.removeAllLocks("task"));
-    Mockito.verify(spyHandler).removeLock(1L);
-    Mockito.verify(spyHandler).removeLock(2L);
+    Assertions.assertEquals(2, handler.removeAllLocks("test_task"));
+    Assertions.assertTrue(locks.isEmpty());
   }
 }

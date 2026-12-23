@@ -87,8 +87,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.mockito.ArgumentMatchers;
-import org.mockito.Mockito;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -2459,15 +2457,17 @@ public class GlobalTaskLockboxTest
   @Test
   public void testUnlockAllDoesNotUpdateStorageIfTaskHasNoLocks()
   {
-    final TaskStorage spyStorage = Mockito.spy(taskStorage);
-    lockbox = new GlobalTaskLockbox(spyStorage, metadataStorageCoordinator);
+    final StubServiceEmitter emitter = new StubServiceEmitter();
+    EmittingLogger.registerEmitter(emitter);
+    lockbox = new GlobalTaskLockbox(new LockCleanupFailingTaskStorage(), metadataStorageCoordinator);
     lockbox.syncFromStorage();
 
     final Task task = NoopTask.forDatasource("test_datasource");
     lockbox.add(task);
     lockbox.unlockAll(task);
 
-    Mockito.verify(spyStorage, Mockito.never()).removeAllLocks(ArgumentMatchers.any());
+    // An attempt to remove the locks from this storage raises an alert
+    Assertions.assertTrue(emitter.getAlerts().isEmpty());
   }
 
   @Test
@@ -2475,9 +2475,8 @@ public class GlobalTaskLockboxTest
   {
     final StubServiceEmitter emitter = new StubServiceEmitter();
     EmittingLogger.registerEmitter(emitter);
-    final TaskStorage spyStorage = Mockito.spy(taskStorage);
-    Mockito.doThrow(new ISE("Cannot delete locks")).when(spyStorage).removeAllLocks(ArgumentMatchers.any());
-    lockbox = new GlobalTaskLockbox(spyStorage, metadataStorageCoordinator);
+    taskStorage = new LockCleanupFailingTaskStorage();
+    lockbox = new GlobalTaskLockbox(taskStorage, metadataStorageCoordinator);
     lockbox.syncFromStorage();
 
     final Interval interval = Intervals.of("2024-01-01/P1D");
@@ -2498,6 +2497,9 @@ public class GlobalTaskLockboxTest
     lockbox.add(otherTask);
     Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, otherTask, interval).isOk());
     lockbox.unlock(otherTask, interval);
+
+    Assertions.assertEquals(2, emitter.getAlerts().size());
+    Assertions.assertEquals("Failed to clean up lock from storage", emitter.getAlerts().get(1).getDescription());
 
     Assertions.assertEquals(0, lockbox.syncFromStorage().getTaskLockCount());
     lockbox.add(otherTask);
@@ -2535,6 +2537,26 @@ public class GlobalTaskLockboxTest
         return UnusedSegmentsKiller.TASK_TYPE_EMBEDDED_KILL;
       }
     };
+  }
+
+  private static class LockCleanupFailingTaskStorage extends HeapMemoryTaskStorage
+  {
+    LockCleanupFailingTaskStorage()
+    {
+      super(new TaskStorageConfig(null));
+    }
+
+    @Override
+    public void removeLock(String taskid, TaskLock taskLock)
+    {
+      throw new ISE("Cannot remove lock of task[%s]", taskid);
+    }
+
+    @Override
+    public void removeAllLocks(String taskid)
+    {
+      throw new ISE("Cannot remove locks of task[%s]", taskid);
+    }
   }
 
   private class TaskLockboxValidator

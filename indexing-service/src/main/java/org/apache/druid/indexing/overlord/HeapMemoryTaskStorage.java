@@ -292,6 +292,7 @@ public class HeapMemoryTaskStorage implements TaskStorage
   @Override
   public void removeAllLocks(final String taskid)
   {
+    Preconditions.checkNotNull(taskid, "taskid");
     synchronized (taskLocks) {
       taskLocks.removeAll(taskid);
     }
