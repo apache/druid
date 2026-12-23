@@ -65,9 +65,12 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
   private final Period skipOffsetFromLatest;
   private final List<Interval> skipIntervals;
   @Nullable
-  private final UserCompactionTaskQueryTuningConfig tuningConfig;
+  private final UserCompactionTaskQueryTuningConfig effectiveTuningConfig;
   @Nullable
   private final DruidException partitionsSpecConversionError;
+  // Keep the supplied config for copying so generated partition specs do not become explicit user settings.
+  @Nullable
+  private final UserCompactionTaskQueryTuningConfig tuningConfig;
   @Nullable
   private final UserCompactionTaskGranularityConfig granularitySpec;
   @Nullable
@@ -117,8 +120,9 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
     this.maxRowsPerSegment = maxRowsPerSegment;
     this.skipOffsetFromLatest = skipOffsetFromLatest == null ? DEFAULT_SKIP_OFFSET_FROM_LATEST : skipOffsetFromLatest;
     this.skipIntervals = Configs.valueOrDefault(skipIntervals, List.of());
+    this.tuningConfig = tuningConfig;
     final ConvertedTuningConfig converted = convertLegacyPartitionsSpec(maxRowsPerSegment, tuningConfig);
-    this.tuningConfig = converted.tuningConfig();
+    this.effectiveTuningConfig = converted.tuningConfig();
     this.partitionsSpecConversionError = converted.error();
     this.ioConfig = ioConfig;
     this.granularitySpec = granularitySpec;
@@ -219,7 +223,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
   @Override
   public UserCompactionTaskQueryTuningConfig getTuningConfig()
   {
-    return tuningConfig;
+    return effectiveTuningConfig;
   }
 
   @JsonProperty
@@ -340,7 +344,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
            Objects.equals(maxRowsPerSegment, that.maxRowsPerSegment) &&
            Objects.equals(skipOffsetFromLatest, that.skipOffsetFromLatest) &&
            Objects.equals(skipIntervals, that.skipIntervals) &&
-           Objects.equals(tuningConfig, that.tuningConfig) &&
+           Objects.equals(effectiveTuningConfig, that.effectiveTuningConfig) &&
            Objects.equals(granularitySpec, that.granularitySpec) &&
            Objects.equals(dimensionsSpec, that.dimensionsSpec) &&
            Arrays.equals(metricsSpec, that.metricsSpec) &&
@@ -362,7 +366,7 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
         maxRowsPerSegment,
         skipOffsetFromLatest,
         skipIntervals,
-        tuningConfig,
+        effectiveTuningConfig,
         granularitySpec,
         dimensionsSpec,
         transformSpec,
