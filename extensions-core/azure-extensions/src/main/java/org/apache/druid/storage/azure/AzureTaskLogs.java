@@ -153,7 +153,7 @@ public class AzureTaskLogs implements TaskLogs
         }
 
         InputStream stream = azureStorage.getBlockBlobInputStream(container, taskKey);
-        stream.skip(start);
+        stream.skipNBytes(start);
 
         return Optional.of(stream);
       }
