@@ -668,7 +668,7 @@ a *non-empty* list of dimensions to this aggregator which *must* be a subset of 
 | --- | --- | --- |
 | `type` | Must be "grouping". | Yes |
 | `name` | The aggregator output name. | Yes |
-| `groupings` | The list of columns to use in the grouping set. | Yes |
+| `groupings` | The list of dimensions to use in the grouping set. Refer to each dimension by its `outputName`, as in `subtotalsSpec`. You can also use the name of the input column, unless another dimension has that name as its `outputName`. | Yes |
 
 
 For example, the following aggregator has `["dim1", "dim2"]` as input dimensions:
