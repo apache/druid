@@ -31,6 +31,7 @@ import org.apache.druid.math.expr.Evals;
 import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.math.expr.ExpressionType;
 import org.apache.druid.query.dimension.DimensionSpec;
+import org.apache.druid.query.extraction.ExtractionFn;
 import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
@@ -351,23 +352,7 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
       ColumnValueSelector<?> rootLiteralSelector
   )
   {
-    if (spec.getExtractionFn() == null) {
-      return new BaseSingleValueDimensionSelector()
-      {
-        @Nullable
-        @Override
-        protected String getValue()
-        {
-          return Evals.asString(rootLiteralSelector.getObject());
-        }
-
-        @Override
-        public void inspectRuntimeShape(RuntimeShapeInspector inspector)
-        {
-
-        }
-      };
-    }
+    final ExtractionFn extractionFn = spec.getExtractionFn();
     return new BaseSingleValueDimensionSelector()
     {
       @Nullable
@@ -375,7 +360,7 @@ public class AutoTypeColumnIndexer implements DimensionIndexer<StructuredData, S
       protected String getValue()
       {
         final String s = Evals.asString(rootLiteralSelector.getObject());
-        return spec.getExtractionFn().apply(s);
+        return extractionFn == null ? s : extractionFn.apply(s);
       }
 
       @Override
