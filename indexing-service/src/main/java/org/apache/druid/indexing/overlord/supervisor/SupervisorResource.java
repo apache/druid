@@ -130,41 +130,9 @@ public class SupervisorResource
   {
     return asLeaderWithSupervisorManager(
         manager -> {
-          Preconditions.checkArgument(
-              !CollectionUtils.isNullOrEmpty(spec.getDataSources()),
-              "No dataSources found to perform authorization checks"
-          );
-          final Set<ResourceAction> resourceActions;
-          try {
-            resourceActions = getNeededResourceActionsForTask(spec);
-          }
-          catch (UOE e) {
-            return Response.status(Response.Status.BAD_REQUEST)
-                           .entity(
-                               ImmutableMap.of(
-                                   "error",
-                                   e.getMessage()
-                               )
-                           )
-                           .build();
-          }
-
-          AuthorizationResult authResult = AuthorizationUtils.authorizeAllResourceActions(
-              req,
-              resourceActions,
-              authorizerMapper
-          );
-
-          if (!authResult.allowAccessWithNoRestriction()) {
-            throw new ForbiddenException(authResult.getErrorMessage());
-          }
-          try {
-            spec.validateSpec();
-          }
-          catch (DruidException e) {
-            return Response.status(Response.Status.BAD_REQUEST)
-                           .entity(ImmutableMap.of("error", e.getMessage()))
-                           .build();
+          final Response errorResponse = authorizeAndValidateSpec(spec, req);
+          if (errorResponse != null) {
+            return errorResponse;
           }
 
           final SupervisorSpecUpdateResult updateResult =
@@ -183,6 +151,75 @@ public class SupervisorResource
           ).build();
         }
     );
+  }
+
+  @POST
+  @Path("/validate")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response specValidate(
+      final SupervisorSpec spec,
+      @Context final HttpServletRequest req
+  )
+  {
+    return asLeaderWithSupervisorManager(
+        manager -> {
+          final Response errorResponse = authorizeAndValidateSpec(spec, req);
+          if (errorResponse != null) {
+            return errorResponse;
+          }
+
+          final SupervisorSpecUpdateResult updateResult = manager.validateSupervisorUpdate(spec);
+
+          return Response.ok(
+              new SpecValidationResponse(spec.getId(), updateResult.isModified(), updateResult.isRestarted(), spec)
+          ).build();
+        }
+    );
+  }
+
+  /** Returns an error response if the spec is rejected, null otherwise. */
+  @Nullable
+  private Response authorizeAndValidateSpec(final SupervisorSpec spec, final HttpServletRequest req)
+  {
+    Preconditions.checkArgument(
+        !CollectionUtils.isNullOrEmpty(spec.getDataSources()),
+        "No dataSources found to perform authorization checks"
+    );
+    final Set<ResourceAction> resourceActions;
+    try {
+      resourceActions = getNeededResourceActionsForTask(spec);
+    }
+    catch (UOE e) {
+      return Response.status(Response.Status.BAD_REQUEST)
+                     .entity(
+                         ImmutableMap.of(
+                             "error",
+                             e.getMessage()
+                         )
+                     )
+                     .build();
+    }
+
+    AuthorizationResult authResult = AuthorizationUtils.authorizeAllResourceActions(
+        req,
+        resourceActions,
+        authorizerMapper
+    );
+
+    if (!authResult.allowAccessWithNoRestriction()) {
+      throw new ForbiddenException(authResult.getErrorMessage());
+    }
+    try {
+      spec.validateSpec();
+    }
+    catch (DruidException e) {
+      return Response.status(Response.Status.BAD_REQUEST)
+                     .entity(ImmutableMap.of("error", e.getMessage()))
+                     .build();
+    }
+
+    return null;
   }
 
   /**
@@ -831,5 +868,15 @@ public class SupervisorResource
     {
       return taskGroupIds;
     }
+  }
+
+  /** Not a Map, since a spec that is a Map value is serialized without its type. */
+  public record SpecValidationResponse(
+      @JsonProperty("id") String id,
+      @JsonProperty("modified") boolean modified,
+      @JsonProperty("restarted") boolean restarted,
+      @JsonProperty("spec") SupervisorSpec spec
+  )
+  {
   }
 }
