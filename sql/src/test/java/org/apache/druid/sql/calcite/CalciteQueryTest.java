@@ -450,10 +450,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 "maxRowsQueuedForOrdering",
                 "Integer",
                 "${druid.query.scan.maxRowsQueuedForOrdering}",
-                null,
+                "UNAUTHORIZED",
                 "UNAUTHORIZED"
             },
-            new Object[]{"vectorize", "Enum", "true", null, "UNAUTHORIZED"}
+            new Object[]{"vectorize", "Enum", "true", "UNAUTHORIZED", "UNAUTHORIZED"}
         )
     );
   }
