@@ -68,6 +68,8 @@ java.nio.file.Files#createTempDirectory(java.lang.String,java.nio.file.attribute
 java.nio.file.Files#createTempDirectory(java.nio.file.Path,java.lang.String,java.nio.file.attribute.FileAttribute[]) @ Use org.apache.druid.java.util.common.FileUtils.createTempDirInLocation()
 java.util.HashMap#<init>(int) @ Use com.google.common.collect.Maps#newHashMapWithExpectedSize(int) instead
 java.util.HashMap#<init>(int, float) @ Use com.google.common.collect.Maps#newHashMapWithExpectedSize(int) instead
+java.util.Properties#put(java.lang.Object,java.lang.Object) @ Use Properties#setProperty instead
+java.util.Properties#putAll(java.util.Map) @ Use Properties#setProperty for each entry instead
 java.util.LinkedHashMap#<init>(int) @ Use org.apache.druid.utils.CollectionUtils#newLinkedHashMapWithExpectedSize(int) instead
 java.util.LinkedHashMap#<init>(int, float) @ Use org.apache.druid.utils.CollectionUtils#newLinkedHashMapWithExpectedSize(int) instead
 java.util.HashSet#<init>(int) @ Use com.google.collect.Sets#newHashSetWithExpectedSize(int) instead
@@ -112,6 +114,8 @@ org.apache.commons.io.FileUtils#deleteDirectory(java.io.File) @ Use org.apache.d
 org.apache.commons.io.FileUtils#forceMkdir(java.io.File) @ Use org.apache.druid.java.util.common.FileUtils.mkdirp instead
 org.apache.curator.shaded.** @ Use regular classes, not shaded versions
 org.apache.datasketches.memory.Memory#wrap(byte[], int, int, java.nio.ByteOrder) @ The implementation isn't correct in datasketches-memory-2.2.0. Please refer to https://github.com/apache/datasketches-memory/issues/178. Use wrap(byte[]) and modify the offset by the callers instead
+org.apache.druid.data.input.impl.SpatialDimensionSchema @ Use NewSpatialDimensionSchema instead; the legacy class is retained for compatibility.
+org.apache.druid.indexing.seekablestream.supervisor.autoscaler.AutoScalerConfig#getMinTriggerScaleActionFrequencyMillis() @ Use getMinScaleUpDelay() and getMinScaleDownDelay() instead; the legacy getter is retained for compatibility.
 org.apache.druid.testing.simulate.EmbeddedMiddleManager#<init>() @ Middle Managers should be used for local embedded tests only and not pushed as they are slower and launch tasks as child processes. Use EmbeddedIndexer instead.
 org.apache.hadoop.fs.FileSystem#isDirectory(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isDirectory() instead.
 org.apache.hadoop.fs.FileSystem#isFile(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isPath instead.

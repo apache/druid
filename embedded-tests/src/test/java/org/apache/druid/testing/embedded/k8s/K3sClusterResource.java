@@ -32,6 +32,7 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientTimeoutException;
 import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import org.apache.druid.guice.ExtensionsConfig;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
@@ -201,8 +202,9 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private void createConfigMapForCommonProperties(EmbeddedDruidCluster cluster)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
-    commonProperties.remove("druid.extensions.modulesForEmbeddedTests");
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
+    commonProperties.remove(ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY);
     applyConfigMap(
         newConfigMap(COMMON_CONFIG_MAP, commonProperties, "common.runtime.properties")
     );

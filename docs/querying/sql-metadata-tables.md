@@ -175,18 +175,11 @@ Native system-table execution is available when the resolved SQL engine is `nati
 the `engine` context parameter when `native` is already the default engine. The following tables support native query
 execution:
 
-|Table|Source of rows|
-|-----|--------------|
-|[`sys.server_properties`](#server_properties-table)|The Druid server processes discovered in the cluster. Every server is queried, and filters on `server` and `service_name` let a server that doesn't match return no rows.|
-
-After Druid retrieves the system-table rows, the native engine applies the remaining filters, expressions,
-aggregations, sorting, and result processing. A system table that doesn't advertise native query support continues to
-use the Broker's SQL interpreter, even when `useDruidEngineForSystemTables` is `true`.
-
-The Broker gathers the rows of the table from every service that serves it. A native query sent to the `/druid/v2/`
-endpoint of a service, with a `systemTable` datasource, reads only the rows of that service. The Router, Coordinator,
-Overlord, and Middle Manager accept only Scan queries on a `systemTable` datasource. The Router forwards queries that
-read a system table through a subquery or a join to a Broker, which reads its own rows.
+- [`sys.segments`](#segments-table)
+- [`sys.servers`](#servers-table)
+- [`sys.server_segments`](#server_segments-table)
+- [`sys.query_context_parameters`](#query_context_parameters-table)
+- [`sys.server_properties`](#server_properties-table)
 
 The parameter defaults to `false`. During a rolling upgrade, leave the server property and the parameter disabled
 until all services have been upgraded. After the upgrade, you can enable it by query or set
@@ -305,24 +298,33 @@ SELECT * FROM sys.servers;
 
 ### SERVER_SEGMENTS table
 
-SERVER_SEGMENTS is used to join servers with segments table
+SERVER_SEGMENTS maps servers to their loaded segments and datasources.
 
 |Column|Type|Notes|
 |------|-----|-----|
 |server|VARCHAR|Server name in format host:port (Primary key of [servers table](#servers-table))|
 |segment_id|VARCHAR|Segment identifier (Primary key of [segments table](#segments-table))|
+|datasource|VARCHAR|Datasource name|
 
-JOIN between "servers" and "segments" can be used to query the number of segments for a specific datasource,
-grouped by server, example query:
+To count the segments of a datasource that each server has loaded, use the query:
 
 ```sql
-SELECT count(segments.segment_id) as num_segments from sys.segments as segments
-INNER JOIN sys.server_segments as server_segments
-ON segments.segment_id  = server_segments.segment_id
-INNER JOIN sys.servers as servers
+SELECT server, COUNT(*) AS num_segments
+FROM sys.server_segments
+WHERE datasource = 'wikipedia'
+GROUP BY server;
+```
+
+To use columns of the servers or segments tables, JOIN them on `server` or `segment_id`.
+For example, to count the segments of a datasource that each tier has loaded, counting a segment once for each server in the tier that has loaded it:
+
+```sql
+SELECT servers.tier, COUNT(*) AS num_segments
+FROM sys.server_segments AS server_segments
+INNER JOIN sys.servers AS servers
 ON servers.server = server_segments.server
-WHERE segments.datasource = 'wikipedia'
-GROUP BY servers.server;
+WHERE server_segments.datasource = 'wikipedia'
+GROUP BY servers.tier;
 ```
 
 ### TASKS table
@@ -402,7 +404,7 @@ The `sys.query_context_parameters` table is experimental. Its columns and their 
 
 The `query_context_parameters` table lists the [query context parameters](query-context.md) that users can set, along with their types, defaults, and where they apply. Each row represents one parameter. Parameters that only Druid sets internally are not listed.
 
-Unlike other `sys` tables that expose cluster state, such as `servers`, this table doesn't require `READ` permission on the `STATE` resource. Any user who can query `sys` tables can read it; when `druid.auth.authorizeSystemTablesDirectly` is true, that means `READ` permission on the `SYSTEM_TABLE` resource `query_context_parameters`. Only the `effective_value` and `effective_source` columns, which come from the Broker configuration, require `READ` permission on the `CONFIG` resource. Without it, the query still succeeds, but `effective_value` is null and `effective_source` is `UNAUTHORIZED` in every row.
+Unlike other `sys` tables that expose cluster state, such as `servers`, this table doesn't require `READ` permission on the `STATE` resource. Any user who can query `sys` tables can read it; when `druid.auth.authorizeSystemTablesDirectly` is true, that means `READ` permission on the `SYSTEM_TABLE` resource `query_context_parameters`. Only the `effective_value` and `effective_source` columns, which come from the Broker configuration, require `READ` permission on the `CONFIG` resource. Without it, the query still succeeds, but `effective_value` and `effective_source` are `UNAUTHORIZED` in every row.
 
 |Column|Type|Notes|
 |------|-----|-----|
@@ -410,7 +412,7 @@ Unlike other `sys` tables that expose cluster state, such as `servers`, this tab
 |type|VARCHAR|Value type: `Boolean`, `Integer`, `Long`, `Float`, `String`, `HumanReadableNumber`, `Enum`, or `Object`. A `HumanReadableNumber` is a number that also accepts a [human-readable](../configuration/human-readable-byte.md) form with a unit suffix, such as `10K` or `256MiB`.|
 |value_range|VARCHAR|Accepted range of a numeric parameter, such as `[1, 2147483647]`. Null if the range is not restricted.|
 |default_value|VARCHAR|Built-in default value. For a default that is the value of a runtime property, the property name in the form `${druid.broker.http.maxQueuedBytes}`. The property is read by the services that apply the parameter, which may be other than the Broker. Null if there is no default or it depends on other settings; see `default_description`.|
-|effective_value|VARCHAR|Default value that this Broker applies from the query context defaults when a query doesn't set the parameter: the `queryContext` of the Broker dynamic configuration, else the `druid.query.default.context.<name>` runtime property, else the runtime property in `default_value` as set on this Broker, else a built-in `default_value`. A `null` value in the dynamic configuration unsets `druid.query.default.context.<name>`. Null if none of them is set. Other configuration that a default can come from, such as a runtime property in `default_value` that isn't set explicitly on this Broker or its value on the services that read it, settings described in `default_description`, per-datasource overrides like `perSegmentTimeoutConfig` in the Broker dynamic configuration, or Dart's `druid.msq.dart.query.context.*`, is not reflected. A value set in the query context or with `SET` still takes precedence.|
+|effective_value|VARCHAR|Default value that this Broker applies from the query context defaults when a query doesn't set the parameter: the `queryContext` of the Broker dynamic configuration, else the `druid.query.default.context.<name>` runtime property, else the runtime property in `default_value` as set on this Broker, else a built-in `default_value`. A `null` value in the dynamic configuration unsets `druid.query.default.context.<name>`. Null if none of them is set. Other configuration that a default can come from, such as a runtime property in `default_value` that isn't set explicitly on this Broker or its value on the services that read it, settings described in `default_description`, per-datasource overrides like `perSegmentTimeoutConfig` in the Broker dynamic configuration, or Dart's `druid.msq.dart.query.context.*`, is not reflected. A value set in the query context or with `SET` still takes precedence. `UNAUTHORIZED` if you don't have `READ` permission on the `CONFIG` resource.|
 |effective_source|VARCHAR|Where `effective_value` comes from: `BROKER_DYNAMIC_CONFIG`, `DEFAULT_CONTEXT_PROPERTY` for `druid.query.default.context.<name>`, `RUNTIME_PROPERTY` for the runtime property in `default_value`, or `BUILT_IN`. `UNAUTHORIZED` if you don't have `READ` permission on the `CONFIG` resource. Otherwise null if `effective_value` is null.|
 |default_description|VARCHAR|Description of the default when it is neither a fixed value nor a single runtime property|
 |description|VARCHAR|Description of the parameter|
@@ -435,18 +437,19 @@ WHERE deprecation IS NOT NULL
 
 :::info
  The `sys.queries` table is an experimental feature. You must enable it by setting the runtime property
- `druid.sql.planner.enableSysQueriesTable=true` on Broker processes. The main reason this table is experimental
-  is that it only shows queries from the [Dart](dart.md) engine, which is also experimental.
+ `druid.sql.planner.enableSysQueriesTable=true` on Broker processes. The table only shows queries from SQL engines
+ that support listing their queries: the [Dart](dart.md) engine (`msq-dart`) and the native engine (`native`).
+ Dart is also experimental.
 :::
 
 The queries table provides information about currently running and recently completed SQL queries.
 
 |Column|Type|Notes|
 |------|-----|-----|
-|id|VARCHAR|Execution ID for the query. For Dart queries, this is the `dartQueryId`.|
-|engine|VARCHAR|SQL engine that executed the query, e.g., `msq-dart`|
+|id|VARCHAR|Execution ID for the query. For Dart queries, this is the `dartQueryId`. For native engine queries, this is the native query ID.|
+|engine|VARCHAR|SQL engine that executed the query, e.g., `msq-dart` or `native`|
 |state|VARCHAR|Query status: `ACCEPTED`, `RUNNING`, `SUCCESS`, `FAILED`, or `CANCELED`|
-|info|VARCHAR|JSON-serialized query information including `sqlQueryId`, `sql`, `identity`, `startTime`, and other engine-specific details|
+|info|VARCHAR|JSON-serialized query information including `sqlQueryId`, `identity`, `startTime`, and other engine-specific details. Dart engine entries also include `sql`; native engine entries do not include query text.|
 
 For example, to retrieve all recently completed Dart queries:
 
@@ -463,3 +466,37 @@ WHERE
  See `druid.msq.dart.controller.maxRetainedReportCount` and `druid.msq.dart.controller.maxRetainedReportDuration`
  for details on how long completed queries are retained.
 :::
+
+#### Native engine queries
+
+For the native engine, the queries table lists the queries that are currently executing on the Broker that runs the
+query. Completed queries are not retained, so `state` is always `RUNNING` for native engine queries. The `info` column
+contains the following fields:
+
+|Field|Notes|
+|-----|-----|
+|`engine`|Engine that is running the query, always `native`.|
+|`state`|State of the query, always `RUNNING`.|
+|`queryId`|Native query ID. This is the ID to use with the cancel API, `DELETE /druid/v2/{queryId}`.|
+|`sqlQueryId`|`sqlQueryId` of the SQL query that this native query belongs to, when the query came in through the SQL layer. This is the ID to use with the cancel API, `DELETE /druid/v2/sql/{sqlQueryId}`.|
+|`queryType`|Native query type, such as `timeseries`, `topN`, or `groupBy`.|
+|`datasources`|Names of the datasources queried by this native query.|
+|`identity`|Identity of the user that submitted the query. Only included when the user has READ permission on the `STATE` resource.|
+|`authenticator`|Authenticator that authenticated `identity`. Only included when the user has READ permission on the `STATE` resource.|
+|`startTime`|Time at which the query started executing on this Broker.|
+
+The `info` column does not include query text. To get the text of a running native query, use its `queryId` or
+`sqlQueryId` with the [get running query details](../api-reference/sql-api.md#get-running-query-details) API and pass
+`engine=native`, because query IDs are not unique across engines.
+
+The native engine runs a single native query per SQL statement, so a SQL query that uses the native engine appears as a
+single row. Native queries that were submitted directly to `/druid/v2/`, and queries that the server runs internally,
+also appear in the table, and have no `sqlQueryId`.
+
+For example, to retrieve all native engine queries that are currently running:
+
+```sql
+SELECT id, "info"
+FROM sys.queries
+WHERE engine = 'native'
+```

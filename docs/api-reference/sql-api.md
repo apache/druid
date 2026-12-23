@@ -430,6 +430,132 @@ Host: http://ROUTER_IP:ROUTER_PORT
 
 A successful response results in an `HTTP 202` message code and an empty response body.
 
+### List running queries
+
+Returns the queries that are currently running on the server, for each query engine that supports listing its queries.
+The native engine and the Dart engine support this API.
+
+Although this API is served under `/druid/v2/sql/`, it is not limited to queries that were submitted with SQL. The
+native engine entry includes native queries that were submitted directly to `/druid/v2`, as well as the native queries
+that execute SQL statements. Use the `engine` field of each entry to tell which engine reported the query.
+
+For the native engine, the list contains the queries that are running on the server that receives the request. The
+native engine runs a single native query per SQL statement, so each SQL query appears as a single entry. The list also
+includes native queries that were submitted directly to the native query endpoint, `/druid/v2/`, and queries that the
+server runs internally, such as segment metadata queries.
+
+Users with READ permission on the `STATE` resource see all running queries. Other users see only their own queries.
+
+#### URL
+
+`GET` `/druid/v2/sql/queries`
+
+#### Query parameters
+
+* `engine`: Comma-separated names of the engines to include, such as `native` or `msq-dart`. If absent, includes all
+engines. Brokers use this parameter when they ask other Brokers for their running queries, so that a Broker running an
+older version only receives entries for the engine it knows about.
+* `selfOnly`: If present, returns only queries that are running on this server. If absent, each engine may contact other
+servers to build a complete list. The native engine always returns queries that are local to the server. When `selfOnly`
+is set without `engine`, only the Dart engine is queried, so that Brokers running an older version can still read the
+listing.
+* `includeComplete`: If present, includes completed queries in the response. The number of completed queries returned is
+determined by engine-specific retention settings. The native engine does not retain completed queries.
+
+For the native engine, the response does not include query text. To get the text of a running native query, use its
+`sqlQueryId` or `queryId` with the [get running query details](#get-running-query-details) API. Entries from the Dart
+engine include the masked SQL text of the query.
+
+#### Sample request
+
+```shell
+curl "http://ROUTER_IP:ROUTER_PORT/druid/v2/sql/queries"
+```
+
+#### Sample response
+
+The response contains one entry per running query. Engine-specific fields are included for each engine. For the native
+engine, `queryId` is the ID to use with the cancel API for native queries, and `sqlQueryId` is the ID to use with the
+cancel API for SQL queries.
+
+```json
+{
+  "queries": [
+    {
+      "engine": "native",
+      "queryId": "b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54",
+      "sqlQueryId": "request01",
+      "queryType": "timeseries",
+      "datasources": ["wikipedia"],
+      "identity": "user",
+      "authenticator": "basic",
+      "startTime": "2026-11-26T06:11:46.887Z",
+      "state": "RUNNING"
+    }
+  ]
+}
+```
+
+### Get running query details
+
+Returns the details of a single query, including its query text, for each SQL engine that supports query reports. The
+native engine and the Dart engine support this API.
+
+For the native engine, the query can be looked up by its `sqlQueryId` or by its `queryId`, as returned by the
+[list running queries](#list-running-queries) API. This also works for native queries that were submitted directly to
+`/druid/v2`, which have a `queryId` but no `sqlQueryId`. The query text is only returned to callers that are allowed to
+see the query. Queries that are no longer running cannot be looked up with this API.
+
+Query IDs are not unique across engines, so this API only looks in the Dart engine when the request does not name an
+engine. To get the report of a native query, pass `engine=native`, as in the sample request below. This keeps the
+behavior for callers that predate the `engine` parameter, and prevents a query with a duplicated ID from being answered
+by the wrong engine.
+
+Users with READ permission on the `STATE` resource see any query. Other users can only look up their own queries, and
+get `404` for other users' queries.
+
+#### URL
+
+`GET` `/druid/v2/sql/queries/{queryId}/reports`
+
+#### Query parameters
+
+* `engine`: Comma-separated names of the engines to check, such as `native` or `msq-dart`. If absent, checks the Dart
+engine only. Brokers use this parameter when they ask other Brokers for a query report, so that a Broker running an
+older version only receives entries for the engine it knows about.
+* `selfOnly`: If present, checks this server only. When `selfOnly` is set without `engine`, only the Dart engine is
+checked, so that Brokers running an older version can still read the report.
+
+#### Sample request
+
+```shell
+curl "http://ROUTER_IP:ROUTER_PORT/druid/v2/sql/queries/b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54/reports?engine=native"
+```
+
+#### Sample response
+
+For the native engine, the response contains the query details in `query`, including `sql` when the query came in
+through the SQL layer, the JSON-serialized `nativeQuery`, and an empty `report`.
+
+```json
+{
+  "query": {
+    "engine": "native",
+    "queryId": "b3a4a4a1-4e39-4a01-a4d7-66f5e2f49c54",
+    "sqlQueryId": "request01",
+    "queryType": "timeseries",
+    "datasources": ["wikipedia"],
+    "identity": "user",
+    "authenticator": "basic",
+    "sql": "SELECT COUNT(*) AS c FROM wikipedia",
+    "nativeQuery": "{\"queryType\":\"timeseries\",...}",
+    "startTime": "2026-11-26T06:11:46.887Z",
+    "state": "RUNNING"
+  },
+  "report": {}
+}
+```
+
 ### Query output format
 
 The following table shows examples of how Druid returns the column names and data types based on the result format and the type request.

@@ -307,7 +307,8 @@ public class KafkaSupervisorTest extends EasyMockSupport
     autoScalerConfig.put("taskCountMin", 1);
     autoScalerConfig.put("scaleInStep", 1);
     autoScalerConfig.put("scaleOutStep", 2);
-    autoScalerConfig.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfig.put("minScaleUpDelay", "PT20M");
+    autoScalerConfig.put("minScaleDownDelay", "PT20M");
 
     final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
     consumerProperties.put("myCustomKey", "myCustomValue");
@@ -6582,7 +6583,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
       consumerConfigs.put("metadata.max.age.ms", "1");
       final Properties props = new Properties();
       KafkaRecordSupplier.addConsumerPropertiesFromConfig(props, sortingMapper, consumerProperties);
-      props.putAll(consumerConfigs);
+      consumerConfigs.forEach((configKey, configValue) -> props.setProperty(configKey, String.valueOf(configValue)));
       Deserializer keyDeserializerObject = new ByteArrayDeserializer();
       Deserializer valueDeserializerObject = new ByteArrayDeserializer();
       return new KafkaRecordSupplier(

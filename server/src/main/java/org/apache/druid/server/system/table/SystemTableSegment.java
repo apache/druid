@@ -21,7 +21,6 @@ package org.apache.druid.server.system.table;
 
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.query.SystemTableAccess;
-import org.apache.druid.segment.ArrayListSegment;
 import org.apache.druid.segment.CloseableShapeshifter;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.Segment;
@@ -31,8 +30,7 @@ import org.joda.time.Interval;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Set;
 
 /**
  * The rows of a system table on this server, as read by one caller.
@@ -41,19 +39,25 @@ public class SystemTableSegment implements Segment
 {
   private final SystemTableDataProvider provider;
   private final RowSignature rowSignature;
+  private final Set<String> authorizationColumns;
   private final SystemTableAccess access;
   private final SystemTableCursorFactory cursorFactory;
 
+  /**
+   * @param authorizationColumns columns that the access reads, which are read whatever columns the query reads
+   */
   public SystemTableSegment(
       final SystemTableDataProvider provider,
       final RowSignature rowSignature,
+      final Set<String> authorizationColumns,
       final SystemTableAccess access
   )
   {
     this.provider = provider;
     this.rowSignature = rowSignature;
+    this.authorizationColumns = authorizationColumns;
     this.access = access;
-    this.cursorFactory = new SystemTableCursorFactory(provider, rowSignature, access);
+    this.cursorFactory = new SystemTableCursorFactory(provider, rowSignature, authorizationColumns, access);
   }
 
   @Nullable
@@ -77,10 +81,15 @@ public class SystemTableSegment implements Segment
     if (CursorFactory.class.equals(clazz)) {
       return (T) cursorFactory;
     } else if (CloseableShapeshifter.class.equals(clazz)) {
-      // Window queries read the segment as RowsAndColumns, which needs every row the caller may read.
-      final ArrayList<Object[]> rows = new ArrayList<>();
-      access.filter(provider.getRows(List.of())).forEach(rows::add);
-      return new ArrayListSegment<>(rows, cursorFactory.getRowAdapter(), rowSignature).as(clazz);
+      // Window queries read the segment as RowsAndColumns. The rows are read once the leaf operators have said which
+      // rows and columns they read.
+      return (T) new SystemTableRowsAndColumns(
+          provider,
+          rowSignature,
+          authorizationColumns,
+          access,
+          null
+      );
     }
     return null;
   }

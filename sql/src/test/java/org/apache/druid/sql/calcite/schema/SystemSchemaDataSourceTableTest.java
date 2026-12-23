@@ -30,6 +30,51 @@ import org.junit.jupiter.api.Test;
 public class SystemSchemaDataSourceTableTest
 {
   /**
+   * The {@code sys.segments} and {@code sys.server_segments} tables offer a native datasource only when native execution
+   * is enabled for system tables.
+   */
+  @Test
+  public void testSegmentsTablesOfferDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(new SystemSchema.SegmentsTable(null, null, null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        SegmentsDataSourceTable.class,
+        new SystemSchema.SegmentsTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+    Assertions.assertNull(new SystemSchema.ServerSegmentsTable(null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        ServerSegmentsDataSourceTable.class,
+        new SystemSchema.ServerSegmentsTable(null, null, null, true).asDataSourceTable()
+    );
+  }
+
+  /**
+   * {@code sys.servers} offers a native datasource only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testServersTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(serversTable(false).asDataSourceTable());
+    Assertions.assertInstanceOf(ServersDataSourceTable.class, serversTable(true).asDataSourceTable());
+  }
+
+  /**
+   * The query context parameters table offers a native datasource only when the Druid engine is enabled for system
+   * tables.
+   */
+  @Test
+  public void testQueryContextParametersTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(
+        new SystemQueryContextParametersTable(null, null, null, null, null, false).asDataSourceTable()
+    );
+    Assertions.assertInstanceOf(
+        QueryContextParametersDataSourceTable.class,
+        new SystemQueryContextParametersTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+  }
+
+  /**
    * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
    * and the table has a native datasource.
    * Each case turns off one of these conditions.
@@ -71,5 +116,10 @@ public class SystemSchemaDataSourceTableTest
     Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(nativeTable, bindableContext));
     Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(bindableOnlyTable, enabledContext));
     Assertions.assertTrue(SystemSchema.canUseSystemTableDataSource(nativeTable, enabledContext));
+  }
+
+  private static SystemSchema.ServersTable serversTable(final boolean enableDruidEngineForSystemTables)
+  {
+    return new SystemSchema.ServersTable(null, null, null, null, null, null, null, enableDruidEngineForSystemTables);
   }
 }

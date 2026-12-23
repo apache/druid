@@ -42,7 +42,9 @@ public class CountersSnapshotTreeTest
         TestHelper.makeJsonMapper().registerModules(new MSQIndexingModule().getJacksonModules());
 
     final ChannelCounters channelCounters = new ChannelCounters();
-    channelCounters.addFile(10, 13);
+    channelCounters.add(ChannelCounters.NO_PARTITION, 10, 13, 0, 1);
+    // Leave one file active, so activeFiles is serialized too.
+    channelCounters.incrementActive();
     channelCounters.addTotalFiles(14);
     // fake load to set some counters
     channelCounters.addLoad(new AcquireSegmentResult(Optional.empty(), 1234L, 1L, 1L));

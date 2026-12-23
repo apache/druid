@@ -106,6 +106,7 @@ import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.utils.CompressionUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
@@ -639,6 +640,7 @@ public class AbstractParallelIndexSupervisorTaskTest extends IngestionTestBase
 
     objectMapper.setInjectableValues(
         new InjectableValues.Std()
+            .addValue(RuntimeInfo.class, new RuntimeInfo())
             .addValue(ExprMacroTable.class, LookupEnabledTestExprMacroTable.INSTANCE)
             .addValue(IndexIO.class, indexIO)
             .addValue(ObjectMapper.class, objectMapper)
@@ -713,6 +715,7 @@ public class AbstractParallelIndexSupervisorTaskTest extends IngestionTestBase
         .attemptId("1")
         .emitter(new StubServiceEmitter())
         .centralizedTableSchemaConfig(centralizedDatasourceSchemaConfig)
+        .runtimeInfo(new RuntimeInfo())
         .build();
   }
 

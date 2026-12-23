@@ -250,6 +250,41 @@ Supported arguments for the function:
 
 For more information, see [Export external data with EXTERN](concepts.md#write-to-an-external-destination-with-extern).
 
+### `HDFS` function
+
+Use the `HDFS` function to read files from HDFS. It is a shorter alternative to `EXTERN` with the
+[HDFS input source](../ingestion/input-sources.md#hdfs-input-source), and plans to the same query.
+It requires the [`druid-hdfs-storage`](../development/extensions-core/hdfs.md) extension.
+
+```sql
+SELECT
+ <column>
+FROM TABLE(
+  HDFS(
+    paths => ARRAY['hdfs://namenode_host/foo/day=1', 'hdfs://namenode_host/foo/day=2'],
+    format => 'parquet'
+  )
+) EXTEND (<columns>)
+```
+
+The function takes the following named arguments:
+
+| Argument | Type | Formats | Description | Default |
+|---|---|---|---|---|
+| `paths` | `VARCHAR ARRAY` | All | Required. Files, directories, or glob patterns, as described for the `paths` property of the [HDFS input source](../ingestion/input-sources.md#hdfs-input-source). | None |
+| `format` | `VARCHAR` | All | Required. One of `parquet`, `orc`, `json`, `csv`, or `tsv`. `parquet` requires the `druid-parquet-extensions` extension, and `orc` requires `druid-orc-extensions`. | None |
+| `binaryAsString` | `BOOLEAN` | `parquet`, `orc` | Whether to read binary columns which are not marked as strings as UTF-8 strings. | `FALSE` |
+| `pruneColumns` | `BOOLEAN` | `parquet` | Whether to read only the columns that the query uses. Set to `FALSE` to read every column. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `TRUE` |
+| `directRead` | `BOOLEAN` | `parquet` | Whether to read files in place instead of copying them to local disk first. Set to `FALSE` to copy them. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `TRUE` |
+| `listDelimiter` | `VARCHAR` | `csv`, `tsv` | Delimiter between the values of a multi-value column. | Ctrl+A |
+| `skipHeaderRows` | `BIGINT` | `csv`, `tsv` | Number of rows to skip at the start of each file. | `0` |
+| `delimiter` | `VARCHAR` | `tsv` | Delimiter between columns. | Tab |
+
+The query fails if you set an argument to a non-null value and the chosen format does not support it. To use other formats, or properties such
+as `flattenSpec`, use `EXTERN`.
+
+The function requires the same permission as `EXTERN`. See [Security](security.md).
+
 ### `INSERT`
 
 Use the `INSERT` statement to insert data.

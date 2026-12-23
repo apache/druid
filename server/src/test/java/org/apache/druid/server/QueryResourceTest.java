@@ -854,6 +854,7 @@ public class QueryResourceTest
                 NoopPolicyEnforcer.instance(),
                 new QueryConfigSnapshot(overrideConfig.getContext(), null),
                 Map.of(),
+                new RunningQueryRegistry(),
                 System.currentTimeMillis(),
                 System.nanoTime()
             )

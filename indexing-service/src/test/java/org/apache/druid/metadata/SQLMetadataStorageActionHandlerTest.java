@@ -45,6 +45,7 @@ import org.apache.druid.metadata.TaskLookup.CompleteTaskLookup;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Duration;
+import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -198,6 +200,50 @@ public class SQLMetadataStorageActionHandlerTest
     for (TaskInfo status : statuses) {
       Assertions.assertEquals(TaskState.RUNNING, status.getStatus().getStatusCode());
     }
+  }
+
+  @Test
+  public void testGetCompleteTasksWithCreatedTimeInterval()
+  {
+    final List<String> taskIds = new ArrayList<>();
+    for (int i = 1; i < 6; i++) {
+      final Task entry = NoopTask.create();
+      taskIds.add(entry.getId());
+      handler.insert(
+          entry.getId(),
+          DateTimes.of(StringUtils.format("2014-01-%02d", i)),
+          i == 3 ? "other" : "test",
+          entry,
+          false,
+          TaskStatus.success(entry.getId()),
+          "type",
+          "group"
+      );
+    }
+
+    // Start is inclusive, end is exclusive
+    final Interval interval = Intervals.of("2014-01-02/2014-01-05");
+    verifyCompleteTasks(
+        CompleteTaskLookup.withCreatedTimeInterval(null, interval),
+        null,
+        List.of(taskIds.get(3), taskIds.get(2), taskIds.get(1))
+    );
+    verifyCompleteTasks(
+        CompleteTaskLookup.withCreatedTimeInterval(null, interval),
+        "test",
+        List.of(taskIds.get(3), taskIds.get(1))
+    );
+    // The limit applies only to tasks in the interval
+    verifyCompleteTasks(
+        CompleteTaskLookup.withCreatedTimeInterval(1, interval),
+        "test",
+        List.of(taskIds.get(3))
+    );
+    verifyCompleteTasks(
+        CompleteTaskLookup.withCreatedTimeInterval(null, Intervals.of("2013-01-01/2013-02-01")),
+        null,
+        List.of()
+    );
   }
 
   @Test
@@ -449,6 +495,26 @@ public class SQLMetadataStorageActionHandlerTest
     verifyTaskInfoToMetadataInfo(completedAltered, taskMetadataInfos, false);
     verifyTaskInfoToMetadataInfo(activeUnaltered, taskMetadataInfos, false);
     verifyTaskInfoToMetadataInfo(activeAltered, taskMetadataInfos, false);
+  }
+
+  /**
+   * Verifies the tasks returned by all the queries which can be used to fetch complete tasks.
+   */
+  private void verifyCompleteTasks(CompleteTaskLookup lookup, String dataSource, List<String> expectedTaskIds)
+  {
+    Assertions.assertEquals(
+        expectedTaskIds,
+        handler.getTaskInfos(lookup, dataSource).stream().map(TaskInfo::getId).collect(Collectors.toList())
+    );
+    for (boolean fetchPayload : new boolean[]{true, false}) {
+      Assertions.assertEquals(
+          expectedTaskIds,
+          handler.getTaskStatusList(Map.of(TaskLookup.TaskLookupType.COMPLETE, lookup), dataSource, fetchPayload)
+                 .stream()
+                 .map(status -> status.getTaskIdentifier().getId())
+                 .collect(Collectors.toList())
+      );
+    }
   }
 
   private Integer getUnmigratedTaskCount()

@@ -137,4 +137,19 @@ public class ArrayOfDoublesSketchAggregatorFactoryTest
     Assertions.assertNull(sketch.substituteCombiningFactory(incompatible2));
     Assertions.assertNull(other.substituteCombiningFactory(incompatible2));
   }
+
+  @Test
+  public void testRequiredFieldsIncludeMetricColumns()
+  {
+    // Ingestion reads only the columns listed here, so every metric column must be included.
+    Assertions.assertEquals(
+        ImmutableList.of("key", "m1", "m2"),
+        new ArrayOfDoublesSketchAggregatorFactory("name", "key", null, ImmutableList.of("m1", "m2"), null)
+            .requiredFields()
+    );
+    Assertions.assertEquals(
+        ImmutableList.of("sketch"),
+        new ArrayOfDoublesSketchAggregatorFactory("name", "sketch", null, null, null).requiredFields()
+    );
+  }
 }

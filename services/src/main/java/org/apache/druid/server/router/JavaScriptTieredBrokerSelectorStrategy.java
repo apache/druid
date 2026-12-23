@@ -37,8 +37,9 @@ public class JavaScriptTieredBrokerSelectorStrategy implements TieredBrokerSelec
 
   private final String function;
 
-  // This variable is lazily initialized to avoid unnecessary JavaScript compilation during JSON serde
-  private SelectorFunction fnSelector;
+  // This variable is lazily initialized to avoid unnecessary JavaScript compilation during JSON serde. It is volatile
+  // because the strategy is called from several threads.
+  private volatile SelectorFunction fnSelector;
 
   @JsonCreator
   public JavaScriptTieredBrokerSelectorStrategy(

@@ -19,17 +19,26 @@
 
 package org.apache.druid.delta.input;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import io.delta.kernel.exceptions.KernelException;
+import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowListPlusRawValues;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.InputSource;
 import org.apache.druid.data.input.InputSourceReader;
+import org.apache.druid.data.input.InputSplit;
+import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.StringDimensionSchema;
+import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.delta.DeltaAssertions;
 import org.apache.druid.delta.filter.DeltaAndFilter;
 import org.apache.druid.delta.filter.DeltaEqualsFilter;
 import org.apache.druid.delta.filter.DeltaFilter;
 import org.apache.druid.delta.filter.DeltaGreaterThanFilter;
 import org.apache.druid.delta.filter.DeltaGreaterThanOrEqualsFilter;
+import org.apache.druid.delta.filter.DeltaLessThanFilter;
 import org.apache.druid.delta.filter.DeltaLessThanOrEqualsFilter;
 import org.apache.druid.delta.filter.DeltaNotFilter;
 import org.apache.druid.delta.filter.DeltaOrFilter;
@@ -477,6 +486,73 @@ public class DeltaInputSourceTest
           "Expected all rows to be read. "
           + "If this fails with " + (1024 * 2) + " rows, the per-file batch drain bug (GH-18606) has regressed."
       );
+    }
+  }
+
+  /**
+   * MSQ reads a Delta table with a columns filter that holds only the columns declared in the query.
+   * The input source's own filter can use a column that isn't declared,
+   * and must select the same rows as when every column is read.
+   */
+  @Nested
+  public class FilterOnUndeclaredColumnTests
+  {
+    public static Object[][] data()
+    {
+      return new Object[][]{
+          // "name" is the partition column: the filter selects whole partitions, so the result is exact.
+          {PartitionedDeltaTable.DELTA_TABLE_PATH, new DeltaEqualsFilter("name", "Employee2"), "id", 3},
+          // "age" is not a partition column: files are skipped by their statistics. Each file holds one row.
+          {NonPartitionedDeltaTable.DELTA_TABLE_PATH, new DeltaGreaterThanFilter("age", "24"), "id", 7},
+          // One of the two files has ids from 1 up, so it is skipped. The other holds 1998 rows.
+          // All of them are returned although only one matches, because the filter doesn't remove single rows.
+          {LargeRowGroupDeltaTable.DELTA_TABLE_PATH, new DeltaLessThanFilter("id", "1"), "name", 1998}
+      };
+    }
+
+    @MethodSource("data")
+    @ParameterizedTest
+    public void testSameRowsAsReadingEveryColumn(
+        String deltaTablePath,
+        DeltaFilter filter,
+        String declaredColumn,
+        int expectedRowCount
+    ) throws IOException
+    {
+      final DeltaInputSource inputSource = new DeltaInputSource(deltaTablePath, null, filter, null);
+      final InputRowSchema everyColumn = schema(declaredColumn, ColumnsFilter.all());
+      final InputRowSchema declaredOnly =
+          schema(declaredColumn, ColumnsFilter.inclusionBased(ImmutableSet.of("__time", declaredColumn)));
+
+      final List<Object> expected = readColumn(inputSource, everyColumn, declaredColumn);
+      Assertions.assertEquals(expectedRowCount, expected.size());
+      Assertions.assertFalse(expected.contains(null));
+      Assertions.assertEquals(expected, readColumn(inputSource, declaredOnly, declaredColumn), "read without splitting");
+
+      // MSQ always reads the splits of the table.
+      final List<Object> fromSplits = new ArrayList<>();
+      for (InputSplit<DeltaSplit> split : inputSource.createSplits(null, null).collect(Collectors.toList())) {
+        fromSplits.addAll(readColumn(inputSource.withSplit(split), declaredOnly, declaredColumn));
+      }
+      Assertions.assertEquals(expected, fromSplits, "read from splits");
+    }
+
+    private static InputRowSchema schema(String declaredColumn, ColumnsFilter columnsFilter)
+    {
+      return new InputRowSchema(
+          new TimestampSpec("__time", "auto", DateTimes.EPOCH),
+          new DimensionsSpec(ImmutableList.of(new StringDimensionSchema(declaredColumn))),
+          columnsFilter
+      );
+    }
+
+    private static List<Object> readColumn(InputSource inputSource, InputRowSchema schema, String column)
+        throws IOException
+    {
+      return readAllRows(inputSource.reader(schema, null, null))
+          .stream()
+          .map(row -> row.getRaw(column))
+          .collect(Collectors.toList());
     }
   }
 

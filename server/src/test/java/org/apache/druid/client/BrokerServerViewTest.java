@@ -67,6 +67,7 @@ import org.apache.druid.timeline.TimelineObjectHolder;
 import org.apache.druid.timeline.partition.NoneShardSpec;
 import org.apache.druid.timeline.partition.PartitionHolder;
 import org.apache.druid.timeline.partition.SingleElementPartitionChunk;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.joda.time.Interval;
 import org.joda.time.Period;
@@ -258,6 +259,32 @@ public class BrokerServerViewTest
         0,
         ((List<TimelineObjectHolder>) timeline.lookup(Intervals.of("2011-04-01/2011-04-09"))).size()
     );
+  }
+
+  @Test
+  public void testGetDruidServersMatchingFilter() throws Exception
+  {
+    segmentViewInitLatch = new CountDownLatch(1);
+    segmentAddedLatch = new CountDownLatch(2);
+    segmentRemovedLatch = new CountDownLatch(0);
+
+    setupViews();
+
+    final DruidServer server = setupHistoricalServer("default_tier", "localhost:0", 0);
+    final DruidServer otherServer = setupHistoricalServer("default_tier", "localhost:1", 0);
+    final DataSegment segment = dataSegmentWithIntervalAndVersion("2011-04-01/2011-04-03", "v1");
+    baseView.addSegment(server, segment);
+    baseView.addSegment(otherServer, segment);
+    Assertions.assertTrue(awaitLatch(segmentViewInitLatch));
+    Assertions.assertTrue(awaitLatch(segmentAddedLatch));
+
+    final List<ImmutableDruidServer> servers =
+        brokerServerView.getDruidServers(metadata -> "localhost:0".equals(metadata.getHost()));
+    Assertions.assertEquals(1, servers.size());
+    Assertions.assertEquals(server.getMetadata(), servers.get(0).getMetadata());
+    Assertions.assertEquals(List.of(segment), List.copyOf(servers.get(0).iterateAllSegments()));
+
+    Assertions.assertEquals(List.of(), brokerServerView.getDruidServers(metadata -> false));
   }
 
   @Test
@@ -688,7 +715,8 @@ public class BrokerServerViewTest
               conglomerateRule.getConglomerate(),
               QueryRunnerTestHelper.NOOP_QUERYWATCHER,
               new DefaultObjectMapper(),
-              httpClient
+              httpClient,
+              new RuntimeInfo()
           ),
           ScheduledExecutors::fixed
       );
@@ -975,7 +1003,8 @@ public class BrokerServerViewTest
             EasyMock.createMock(QueryRunnerFactoryConglomerate.class),
             EasyMock.createMock(QueryWatcher.class),
             getSmileMapper(),
-            EasyMock.createMock(HttpClient.class)
+            EasyMock.createMock(HttpClient.class),
+            new RuntimeInfo()
         ),
         ScheduledExecutors::fixed
     );

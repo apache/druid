@@ -19,6 +19,8 @@
 
 package org.apache.druid.msq.input.external;
 
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.ImmutableSet;
 import org.apache.druid.common.asyncresource.AsyncResource;
 import org.apache.druid.common.asyncresource.AsyncResources;
 import org.apache.druid.data.input.ColumnsFilter;
@@ -136,22 +138,7 @@ public class ExternalInputSliceReader implements InputSliceReader
       final Consumer<Throwable> warningPublisher
   )
   {
-    final InputRowSchema schema = new InputRowSchema(
-        new TimestampSpec(ColumnHolder.TIME_COLUMN_NAME, "auto", DateTimes.utc(0)),
-        new DimensionsSpec(
-            signature.getColumnNames().stream().map(
-                column -> {
-                  final ColumnType type = signature.getColumnType(column).orElse(null);
-                  // Complex metrics cannot be dimensions. ComplexMetricRowAdapter reads them from the raw value, so
-                  // only the name of the column matters here.
-                  return ComplexMetricRowAdapter.isComplexMetric(type)
-                         ? new StringDimensionSchema(column)
-                         : DimensionSchemaUtils.createDimensionSchemaForExtern(column, type);
-                }
-            ).collect(Collectors.toList())
-        ),
-        ColumnsFilter.all()
-    );
+    final InputRowSchema schema = inputRowSchema(signature);
 
     // Some extern sources will need to download the source files to the specified temporaryDirectory.
     // The fetch runs lazily when the cursor is created, and the directory must exist to avoid task failure.
@@ -288,5 +275,37 @@ public class ExternalInputSliceReader implements InputSliceReader
     } else {
       return inputSource.reader(schema, inputFormat, temporaryDirectory);
     }
+  }
+
+  /**
+   * The schema external data is read with.
+   * The columns filter holds only the columns the query declares (plus {@code __time}),
+   * since those are all the {@link ExternalSegment} exposes.
+   * Readers that can skip columns, such as Parquet, then read only those.
+   */
+  @VisibleForTesting
+  static InputRowSchema inputRowSchema(final RowSignature signature)
+  {
+    return new InputRowSchema(
+        new TimestampSpec(ColumnHolder.TIME_COLUMN_NAME, "auto", DateTimes.utc(0)),
+        new DimensionsSpec(
+            signature.getColumnNames().stream().map(
+                column -> {
+                  final ColumnType type = signature.getColumnType(column).orElse(null);
+                  // Complex metrics cannot be dimensions. ComplexMetricRowAdapter reads them from the raw value, so
+                  // only the name of the column matters here.
+                  return ComplexMetricRowAdapter.isComplexMetric(type)
+                         ? new StringDimensionSchema(column)
+                         : DimensionSchemaUtils.createDimensionSchemaForExtern(column, type);
+                }
+            ).collect(Collectors.toList())
+        ),
+        ColumnsFilter.inclusionBased(
+            ImmutableSet.<String>builder()
+                        .add(ColumnHolder.TIME_COLUMN_NAME)
+                        .addAll(signature.getColumnNames())
+                        .build()
+        )
+    );
   }
 }
