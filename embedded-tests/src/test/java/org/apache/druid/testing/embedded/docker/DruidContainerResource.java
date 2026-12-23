@@ -56,6 +56,8 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
    */
   public static final String PROPERTY_TEST_IMAGE = "druid.testing.docker.image";
 
+  public static final DockerImageName COMPATIBILITY_IMAGE = DockerImageName.parse("apache/druid:35.0.1");
+
   private static final Logger log = new Logger(DruidContainerResource.class);
 
   /**

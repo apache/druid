@@ -114,7 +114,10 @@ abstract class RollingUpdateTestBase extends EmbeddedClusterTestBase
 
   static String previousVersionImage()
   {
-    return System.getProperty("druid.test.upgrade.fromImage", "apache/druid:36.0.0");
+    return System.getProperty(
+        "druid.test.upgrade.fromImage",
+        DruidContainerResource.COMPATIBILITY_IMAGE.asCanonicalNameString()
+    );
   }
 
   @Override

@@ -116,7 +116,7 @@ public class RollingUpgradeDockerTest extends RollingUpdateTestBase implements L
   {
     final TypeReference<List<ImmutableWorkerInfo>> workerList = new TypeReference<>() {};
     final String minVersion = new WorkerTaskRunnerConfig().getMinWorkerVersion();
-    // 36 reports an empty worker version when disabled. Newer Overlords return an explicit disabled flag.
+    // Older Overlords report an empty worker version when disabled. Newer Overlords return an explicit disabled flag.
     cluster.callApi().waitForResult(
         () -> overlord.get("/druid/indexer/v1/workers", workerList),
         workers -> workers.stream().anyMatch(info -> worker.address().equals(info.getWorker().getHost())
