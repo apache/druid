@@ -143,9 +143,6 @@ class IncrementalIndexColumnSelectorFactory implements ColumnSelectorFactory, Ro
       return DimensionSelector.constant(null, extractionFn);
     } else {
       final DimensionIndexer indexer = dimensionDesc.getIndexer();
-      // the indexer may reflect values added after this cursor was created, which it cannot read, so let the indexer
-      // consult the capabilities snapshot taken when the cursor was created rather than its live state. The snapshot is
-      // supplied lazily so only indexers that use it (and so only columns that need it) resolve the capabilities.
       return indexer.makeDimensionSelector(
           dimensionSpec,
           rowHolder,
