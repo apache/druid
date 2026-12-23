@@ -81,6 +81,7 @@ public class ClientCompactionTaskQueryTuningConfig
   @Nullable
   private final AppendableIndexSpec appendableIndexSpec;
 
+  @SuppressForbidden(reason = "DataSourceCompactionConfig#getMaxRowsPerSegment")
   public static ClientCompactionTaskQueryTuningConfig from(
       DataSourceCompactionConfig compactionConfig
   )
@@ -88,7 +89,8 @@ public class ClientCompactionTaskQueryTuningConfig
     if (compactionConfig == null) {
       return from(null, null, null);
     } else {
-      return from(compactionConfig.getTuningConfig(), null, null);
+      // Preserve the legacy value for external callers; execution uses the resolved partitionsSpec.
+      return from(compactionConfig.getTuningConfig(), compactionConfig.getMaxRowsPerSegment(), null);
     }
   }
 

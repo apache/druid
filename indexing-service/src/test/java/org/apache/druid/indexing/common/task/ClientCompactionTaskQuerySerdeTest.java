@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.coordinator.NoopCoordinatorClient;
 import org.apache.druid.client.indexing.ClientCompactionIOConfig;
@@ -119,6 +120,7 @@ public class ClientCompactionTaskQuerySerdeTest
       "5000000, -1",
       "null, null"
   }, nullValues = "null")
+  @SuppressForbidden(reason = "ClientCompactionTaskQueryTuningConfig#getMaxRowsPerSegment")
   public void testEarlyLegacyPartitionConversionPreservesNativeExecution(
       final Integer maxRowsPerSegment,
       final Long maxTotalRows
@@ -139,6 +141,7 @@ public class ClientCompactionTaskQuerySerdeTest
         InlineSchemaDataSourceCompactionConfig.class
     );
     final ClientCompactionTaskQueryTuningConfig modernClientConfig = ClientCompactionTaskQueryTuningConfig.from(config);
+    Assertions.assertEquals(maxRowsPerSegment, modernClientConfig.getMaxRowsPerSegment());
     final CompactionTask.CompactionTuningConfig legacyTaskConfig = CompactionTask.getTuningConfig(
         MAPPER.convertValue(legacyTuningJson, ParallelIndexTuningConfig.class)
     );
