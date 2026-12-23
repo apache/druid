@@ -175,13 +175,11 @@ Native system-table execution is available when the resolved SQL engine is `nati
 the `engine` context parameter when `native` is already the default engine. The following tables support native query
 execution:
 
-|Table|Source of rows|
-|-----|--------------|
-|[`sys.segments`](#segments-table)|The Broker that receives the SQL query, from its segment metadata cache and its Coordinator metadata view. Other Brokers aren't queried. Exact equality and `IN` filters on `datasource`, `segment_id`, `start`, `end`, and `version` let the Broker skip building rows for segments that don't match.|
-|[`sys.server_segments`](#server_segments-table)|The Broker that receives the SQL query, from its view of the segments that each server has loaded. Other Brokers aren't queried. Exact equality and `IN` filters on `server`, `segment_id`, and `datasource` let the Broker skip servers and segments that don't match.|
-|[`sys.query_context_parameters`](#query_context_parameters-table)|The Broker that receives the SQL query. Other Brokers aren't queried.|
-|[`sys.server_properties`](#server_properties-table)|The Druid server processes discovered in the cluster. Every server is queried, and filters on `server` and `service_name` let a server that doesn't match return no rows.|
-|[`sys.servers`](#servers-table)|The Broker that receives the SQL query, from the servers it has discovered. Other Brokers aren't queried: each Broker reports its own view of the cluster.|
+- [`sys.segments`](#segments-table)
+- [`sys.servers`](#servers-table)
+- [`sys.server_segments`](#server_segments-table)
+- [`sys.query_context_parameters`](#query_context_parameters-table)
+- [`sys.server_properties`](#server_properties-table)
 
 The parameter defaults to `false`. During a rolling upgrade, leave the server property and the parameter disabled
 until all services have been upgraded. After the upgrade, you can enable it by query or set
