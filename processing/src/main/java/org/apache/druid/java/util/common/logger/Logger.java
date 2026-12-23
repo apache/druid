@@ -168,6 +168,18 @@ public class Logger
     }
   }
 
+  /**
+   * Protect against assuming slf4j convention. use `warn(Throwable t, String message, Object... formatArgs)` instead
+   *
+   * @param message The string message
+   * @param t       The Throwable to log
+   */
+  @Deprecated
+  public void warn(String message, Throwable t)
+  {
+    warn(t, message);
+  }
+
   public void warn(String message, Object... formatArgs)
   {
     log.warn(StringUtils.nonStrictFormat(message, formatArgs));
@@ -191,6 +203,18 @@ public class Logger
   public void error(Marker marker, String message, Object... formatArgs)
   {
     log.error(marker, StringUtils.nonStrictFormat(message, formatArgs));
+  }
+
+  /**
+   * Protect against assuming slf4j convention. use `error(Throwable t, String message, Object... formatArgs)` instead
+   *
+   * @param message The string message
+   * @param t       The Throwable to log
+   */
+  @Deprecated
+  public void error(String message, Throwable t)
+  {
+    error(t, message);
   }
 
   public void error(Throwable t, String message, Object... formatArgs)

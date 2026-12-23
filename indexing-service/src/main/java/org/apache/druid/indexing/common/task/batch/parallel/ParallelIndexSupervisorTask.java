@@ -893,6 +893,7 @@ public class ParallelIndexSupervisorTask extends AbstractBatchIndexTask
                      + " All rows may have invalid timestamps or multiple dimension values.";
 
         if (getIngestionMode() == IngestionMode.REPLACE) {
+          LOG.warn(msg);
           // In REPLACE mode, publish segments (and tombstones, when called for) even when no new data was produced
           publishSegments(toolbox, Collections.emptyMap());
           TaskStatus taskStatus = TaskStatus.success(getId());
