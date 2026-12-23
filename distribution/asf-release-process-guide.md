@@ -262,8 +262,12 @@ The sample [`docker-compose.yml`](https://github.com/apache/druid/blob/master/di
 ...
 ```
 
-When preparing `master` for the next release, review the shared Docker image used by the upgrade and downgrade compatibility tests.
-Bump the image baseline as needed to keep it roughly four to five major releases behind the candidate. Use the latest patch in the selected release line.
+When preparing `master` for the next release, review the Docker image shared by
+[`IngestionBackwardCompatibilityDockerTest`](../embedded-tests/src/test/java/org/apache/druid/testing/embedded/docker/IngestionBackwardCompatibilityDockerTest.java),
+[`RollingUpgradeDockerTest`](../embedded-tests/src/test/java/org/apache/druid/testing/embedded/indexing/RollingUpgradeDockerTest.java), and
+[`RollingDowngradeDockerTest`](../embedded-tests/src/test/java/org/apache/druid/testing/embedded/indexing/RollingDowngradeDockerTest.java).
+
+We try to keep at least a four release buffer; it is possible that we will decide to issue a release with a smaller buffer, but there should be a good reason for doing so.
 
 Once this is completed, open a PR to the master branch. Also, be sure to confirm that these versions are all correct in the release branch, otherwise fix them and open a backport PR to the release branch.
 You must finish this step right after the branch cut, this affects [auto-add-milestone](../.github/scripts/auto-add-milestone.sh) github action.
