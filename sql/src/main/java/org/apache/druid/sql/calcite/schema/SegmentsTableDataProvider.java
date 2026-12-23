@@ -262,21 +262,25 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
         stringValues.get(SegmentsTableDescriptor.COL_DATASOURCE.name),
         DataSegment::getDataSource
     );
-    filter = and(
-        filter,
-        stringValues.get(SegmentsTableDescriptor.COL_SEGMENT_ID.name),
-        segment -> segment.getId().toString()
-    );
+
+    final Set<String> segmentIds = stringValues.get(SegmentsTableDescriptor.COL_SEGMENT_ID.name);
+    if (segmentIds != null) {
+      final Predicate<SegmentId> segmentIdFilter = SegmentId.createInFilter(segmentIds);
+      filter = filter.and(segment -> segmentIdFilter.test(segment.getId()));
+    }
+
     filter = and(
         filter,
         stringValues.get(SegmentsTableDescriptor.COL_START.name),
         segment -> segment.getInterval().getStart().toString()
     );
+
     filter = and(
         filter,
         stringValues.get(SegmentsTableDescriptor.COL_END.name),
         segment -> segment.getInterval().getEnd().toString()
     );
+
     return and(
         filter,
         stringValues.get(SegmentsTableDescriptor.COL_VERSION.name),
