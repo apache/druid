@@ -1163,27 +1163,58 @@ public class TaskLockbox
     giant.lock();
 
     try {
+      for (final TaskLock taskLock : releaseInMemory(task, interval, partitionId)) {
+        // Remove lock from storage. If it cannot be removed, just ignore the failure.
+        try {
+          taskStorage.removeLock(task.getId(), taskLock);
+        }
+        catch (Exception e) {
+          log.makeAlert(e, "Failed to clean up lock from storage")
+             .addData("task", task.getId())
+             .addData("dataSource", taskLock.getDataSource())
+             .addData("interval", taskLock.getInterval())
+             .addData("version", taskLock.getVersion())
+             .emit();
+        }
+      }
+    }
+    finally {
+      giant.unlock();
+    }
+  }
+
+  /**
+   * Releases the lock of a task on the given interval in memory, but not in {@link #taskStorage}.
+   *
+   * @return the released locks, which the caller must remove from {@link #taskStorage}
+   */
+  private List<TaskLock> releaseInMemory(final Task task, final Interval interval, @Nullable Integer partitionId)
+  {
+    giant.lock();
+
+    try {
       final NavigableMap<DateTime, SortedMap<Interval, List<TaskLockPosse>>> locksForDatasource
           = running;
       if (locksForDatasource.isEmpty()) {
-        return;
+        return List.of();
       }
 
       final SortedMap<Interval, List<TaskLockPosse>> intervalToPosses
           = locksForDatasource.get(interval.getStart());
       if (intervalToPosses == null || intervalToPosses.isEmpty()) {
-        return;
+        return List.of();
       }
 
       final List<TaskLockPosse> possesHolder = intervalToPosses.get(interval);
       if (possesHolder == null || possesHolder.isEmpty()) {
-        return;
+        return List.of();
       }
 
       final List<TaskLockPosse> posses = possesHolder.stream()
                                                      .filter(posse -> posse.containsTask(task))
                                                      .collect(Collectors.toList());
 
+      final List<TaskLock> releasedLocks = new ArrayList<>();
       for (TaskLockPosse taskLockPosse : posses) {
         final TaskLock taskLock = taskLockPosse.getTaskLock();
 
@@ -1196,6 +1227,7 @@ public class TaskLockbox
           // Remove task from live list
           log.debug("Removing task[%s] from TaskLock[%s]", task.getId(), taskLock);
           final boolean removed = taskLockPosse.removeTask(task);
+          releasedLocks.add(taskLock);
 
           if (taskLockPosse.isTasksEmpty()) {
             log.debug("TaskLock[%s] is now empty.", taskLock);
@@ -1211,19 +1243,6 @@ public class TaskLockbox
           // Wake up blocking-lock waiters
           lockReleaseCondition.signalAll();
 
-          // Remove lock from storage. If it cannot be removed, just ignore the failure.
-          try {
-            taskStorage.removeLock(task.getId(), taskLock);
-          }
-          catch (Exception e) {
-            log.makeAlert(e, "Failed to clean up lock from storage")
-               .addData("task", task.getId())
-               .addData("dataSource", taskLock.getDataSource())
-               .addData("interval", taskLock.getInterval())
-               .addData("version", taskLock.getVersion())
-               .emit();
-          }
-
           if (!removed) {
             log.makeAlert("Lock release without acquire")
                .addData("task", task.getId())
@@ -1232,6 +1251,7 @@ public class TaskLockbox
           }
         }
       }
+      return releasedLocks;
     }
     finally {
       giant.unlock();
@@ -1242,14 +1262,31 @@ public class TaskLockbox
   {
     giant.lock();
     try {
-      for (final TaskLockPosse taskLockPosse : findLockPossesForTask(task)) {
-        unlock(
+      final List<TaskLockPosse> taskLockPosses = findLockPossesForTask(task);
+      if (taskLockPosses.isEmpty()) {
+        return;
+      }
+
+      for (final TaskLockPosse taskLockPosse : taskLockPosses) {
+        releaseInMemory(
             task,
             taskLockPosse.getTaskLock().getInterval(),
             taskLockPosse.getTaskLock().getGranularity() == LockGranularity.SEGMENT
             ? ((SegmentLock) taskLockPosse.taskLock).getPartitionId()
             : null
         );
+      }
+
+      // Remove all locks from storage. If they cannot be removed, just ignore the failure.
+      try {
+        taskStorage.removeAllLocks(task.getId());
+      }
+      catch (Exception e) {
+        log.makeAlert(e, "Failed to clean up locks from storage")
+           .addData("task", task.getId())
+           .addData("dataSource", dataSource)
+           .addData("numLocks", taskLockPosses.size())
+           .emit();
       }
     }
     finally {

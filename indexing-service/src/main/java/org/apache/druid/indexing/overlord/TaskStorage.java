@@ -80,6 +80,13 @@ public interface TaskStorage
   void removeLock(String taskid, TaskLock taskLock);
 
   /**
+   * Removes all the locks of the given task from the storage facility.
+   *
+   * @param taskid task ID
+   */
+  void removeAllLocks(String taskid);
+
+  /**
    * Remove the tasks created older than the given timestamp.
    *
    * @param timestamp timestamp in milliseconds

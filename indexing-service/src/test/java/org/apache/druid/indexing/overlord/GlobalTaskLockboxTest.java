@@ -56,6 +56,7 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
+import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.metadata.DerbyMetadataStorageActionHandlerFactory;
 import org.apache.druid.metadata.IndexerSQLMetadataStorageCoordinator;
 import org.apache.druid.metadata.LockFilterPolicy;
@@ -86,6 +87,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -96,6 +99,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 public class GlobalTaskLockboxTest
@@ -2387,6 +2393,115 @@ public class GlobalTaskLockboxTest
     taskLockbox.remove(appendTask);
 
     EasyMock.verify(coordinator);
+  }
+
+  @Test
+  public void testRemoveReleasesOnlyLocksOfGivenTask()
+  {
+    final Task task = new NoopTask(null, "test_group", "test_datasource", 0, 0, null);
+    final Task otherTask = new NoopTask(null, "test_group", "test_datasource", 0, 0, null);
+    lockbox.add(task);
+    lockbox.add(otherTask);
+
+    final Interval sharedInterval = Intervals.of("2024-01-01/P1D");
+    final Interval segmentLockInterval = Intervals.of("2024-01-03/P1D");
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task, sharedInterval).isOk());
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task, Intervals.of("2024-01-02/P1D")).isOk());
+    for (int partitionId = 0; partitionId < 2; ++partitionId) {
+      Assertions.assertTrue(
+          lockbox.tryLock(
+              task,
+              new SpecificSegmentLockRequest(TaskLockType.EXCLUSIVE, task, segmentLockInterval, "v1", partitionId)
+          ).isOk()
+      );
+    }
+    final TaskLock otherLock = tryTimeChunkLock(TaskLockType.EXCLUSIVE, otherTask, sharedInterval).getTaskLock();
+    Assertions.assertEquals(4, lockbox.findLocksForTask(task).size());
+    Assertions.assertEquals(4, taskStorage.getLocks(task.getId()).size());
+
+    lockbox.remove(task);
+
+    Assertions.assertTrue(lockbox.findLocksForTask(task).isEmpty());
+    Assertions.assertTrue(taskStorage.getLocks(task.getId()).isEmpty());
+    Assertions.assertEquals(List.of(otherLock), lockbox.findLocksForTask(otherTask));
+    Assertions.assertEquals(List.of(otherLock), taskStorage.getLocks(otherTask.getId()));
+  }
+
+  @Test
+  @Timeout(60)
+  public void testUnlockAllWakesUpTaskWaitingForLock() throws Exception
+  {
+    final Interval interval = Intervals.of("2024-01-01/P1D");
+    final Task task = NoopTask.forDatasource("test_datasource");
+    final Task waitingTask = NoopTask.forDatasource("test_datasource");
+    lockbox.add(task);
+    lockbox.add(waitingTask);
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, task, interval).isOk());
+
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<LockResult> lockResult = executor.submit(
+          () -> acquireTimeChunkLock(TaskLockType.EXCLUSIVE, waitingTask, interval)
+      );
+      // The waiting task holds the mutex from when it records the failure until it starts to wait
+      while (lockbox.getLastLockFailure("test_datasource", waitingTask.getId()) == null) {
+        Thread.sleep(10);
+      }
+
+      lockbox.unlockAll(task);
+      Assertions.assertTrue(lockResult.get().isOk());
+    }
+    finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testUnlockAllDoesNotUpdateStorageIfTaskHasNoLocks()
+  {
+    final TaskStorage spyStorage = Mockito.spy(taskStorage);
+    lockbox = new GlobalTaskLockbox(spyStorage, metadataStorageCoordinator);
+    lockbox.syncFromStorage();
+
+    final Task task = NoopTask.forDatasource("test_datasource");
+    lockbox.add(task);
+    lockbox.unlockAll(task);
+
+    Mockito.verify(spyStorage, Mockito.never()).removeAllLocks(ArgumentMatchers.any());
+  }
+
+  @Test
+  public void testLocksAreReleasedInMemoryIfStorageCleanupFails()
+  {
+    final StubServiceEmitter emitter = new StubServiceEmitter();
+    EmittingLogger.registerEmitter(emitter);
+    final TaskStorage spyStorage = Mockito.spy(taskStorage);
+    Mockito.doThrow(new ISE("Cannot delete locks")).when(spyStorage).removeAllLocks(ArgumentMatchers.any());
+    lockbox = new GlobalTaskLockbox(spyStorage, metadataStorageCoordinator);
+    lockbox.syncFromStorage();
+
+    final Interval interval = Intervals.of("2024-01-01/P1D");
+    final Task completedTask = NoopTask.forDatasource("test_datasource");
+    taskStorage.insert(completedTask, TaskStatus.running(completedTask.getId()));
+    lockbox.add(completedTask);
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, completedTask, interval).isOk());
+
+    taskStorage.setStatus(TaskStatus.success(completedTask.getId()));
+    lockbox.remove(completedTask);
+
+    Assertions.assertEquals(1, emitter.getAlerts().size());
+    Assertions.assertEquals("Failed to clean up locks from storage", emitter.getAlerts().get(0).getDescription());
+    Assertions.assertEquals(1, taskStorage.getLocks(completedTask.getId()).size());
+
+    // The remaining row does not block other tasks, even after a new sync
+    final Task otherTask = NoopTask.forDatasource("test_datasource");
+    lockbox.add(otherTask);
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, otherTask, interval).isOk());
+    lockbox.unlock(otherTask, interval);
+
+    Assertions.assertEquals(0, lockbox.syncFromStorage().getTaskLockCount());
+    lockbox.add(otherTask);
+    Assertions.assertTrue(tryTimeChunkLock(TaskLockType.EXCLUSIVE, otherTask, interval).isOk());
   }
 
   @Test

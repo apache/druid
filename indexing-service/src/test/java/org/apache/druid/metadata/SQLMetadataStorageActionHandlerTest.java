@@ -304,6 +304,24 @@ public class SQLMetadataStorageActionHandlerTest
   }
 
   @Test
+  public void testRemoveAllLocks()
+  {
+    final Task entry = NoopTask.create();
+    final Task otherEntry = NoopTask.create();
+    final TaskLock otherLock = createRandomLock(otherEntry);
+
+    Assertions.assertTrue(handler.addLock(entry.getId(), createRandomLock(entry)));
+    Assertions.assertTrue(handler.addLock(entry.getId(), createRandomLock(entry)));
+    Assertions.assertTrue(handler.addLock(otherEntry.getId(), otherLock));
+
+    Assertions.assertEquals(2, handler.removeAllLocks(entry.getId()));
+    Assertions.assertTrue(handler.getLocks(entry.getId()).isEmpty());
+    Assertions.assertEquals(List.of(otherLock), List.copyOf(handler.getLocks(otherEntry.getId()).values()));
+
+    Assertions.assertEquals(0, handler.removeAllLocks(entry.getId()));
+  }
+
+  @Test
   public void testReplaceLock()
   {
     Task entry = NoopTask.create();

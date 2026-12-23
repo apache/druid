@@ -165,6 +165,19 @@ public interface MetadataStorageActionHandler
   void removeLock(long lockId);
 
   /**
+   * Remove all the locks of the given entry.
+   *
+   * @param entryId entry id
+   * @return number of locks removed
+   */
+  default int removeAllLocks(String entryId)
+  {
+    final Map<Long, TaskLock> locks = getLocks(entryId);
+    locks.keySet().forEach(this::removeLock);
+    return locks.size();
+  }
+
+  /**
    * Remove the tasks created older than the given timestamp.
    * 
    * @param timestamp timestamp in milliseconds

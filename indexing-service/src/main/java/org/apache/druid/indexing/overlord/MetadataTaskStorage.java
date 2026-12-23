@@ -282,6 +282,15 @@ public class MetadataTaskStorage implements TaskStorage
   }
 
   @Override
+  public void removeAllLocks(String taskid)
+  {
+    Preconditions.checkNotNull(taskid, "taskid");
+
+    final int numDeletedLocks = handler.removeAllLocks(taskid);
+    log.info("Deleted [%d] locks of task[%s].", numDeletedLocks, taskid);
+  }
+
+  @Override
   public void removeTasksOlderThan(long timestamp)
   {
     handler.removeTasksOlderThan(timestamp);

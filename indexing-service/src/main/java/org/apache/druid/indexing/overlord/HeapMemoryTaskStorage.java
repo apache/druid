@@ -290,6 +290,14 @@ public class HeapMemoryTaskStorage implements TaskStorage
   }
 
   @Override
+  public void removeAllLocks(final String taskid)
+  {
+    synchronized (taskLocks) {
+      taskLocks.removeAll(taskid);
+    }
+  }
+
+  @Override
   public List<TaskLock> getLocks(final String taskid)
   {
     synchronized (taskLocks) {

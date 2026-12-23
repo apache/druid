@@ -27,7 +27,10 @@ import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.task.Task;
 import org.joda.time.DateTime;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
 import java.util.Collections;
@@ -36,8 +39,6 @@ import java.util.Map;
 
 /**
  * Tests the default methods of the interface {@link MetadataStorageActionHandler}.
- * Required only for coverage as these methods are already being tested in
- * {@code SQLMetadataStorageActionHandlerTest}.
  */
 public class MetadataStorageActionHandlerTest
 {
@@ -149,5 +150,17 @@ public class MetadataStorageActionHandlerTest
 
       }
     };
+  }
+
+  @Test
+  public void testRemoveAllLocks()
+  {
+    final TaskLock lock = Mockito.mock(TaskLock.class);
+    final MetadataStorageActionHandler spyHandler = Mockito.spy(handler);
+    Mockito.doReturn(Map.of(1L, lock, 2L, lock)).when(spyHandler).getLocks("task");
+
+    Assertions.assertEquals(2, spyHandler.removeAllLocks("task"));
+    Mockito.verify(spyHandler).removeLock(1L);
+    Mockito.verify(spyHandler).removeLock(2L);
   }
 }
