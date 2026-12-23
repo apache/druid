@@ -61,6 +61,8 @@ public class CatalogClient implements CatalogSource
   public static final String TABLE_SYNC_PATH = CatalogResource.ROOT_PATH + CatalogResource.TABLE_SYNC;
   private static final String TABLE_CREATE_PATH = CatalogResource.ROOT_PATH + "/schemas/{schema}/tables/{name}";
   private static final String TABLE_EDIT_PATH = TABLE_CREATE_PATH + "/edit";
+  private static final TypeReference<List<TableMetadata>> TYPE_REFERENCE_TABLE_METADATA_LIST =
+      new TypeReference<>() {};
 
   private final ServiceClient serviceClient;
   private final ObjectMapper jsonMapper;
@@ -210,7 +212,7 @@ public class CatalogClient implements CatalogSource
             new RequestBuilder(HttpMethod.GET, path),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_TABLE_METADATA_LIST)
     );
   }
 

@@ -49,4 +49,38 @@ public class DataNodeServiceTest
 
     Assertions.assertEquals(expected, actual);
   }
+
+  @Test
+  public void testSerdeWithDeepStoragePathCacheEntries() throws Exception
+  {
+    final DataNodeService expected = new DataNodeService("tier", 100, 50L, ServerType.HISTORICAL, 1, true, true);
+
+    final DruidService actual = mapper.readValue(mapper.writeValueAsString(expected), DruidService.class);
+
+    Assertions.assertEquals(expected, actual);
+    Assertions.assertTrue(((DataNodeService) actual).isDeepStoragePathCacheEntries());
+    Assertions.assertNotEquals(new DataNodeService("tier", 100, 50L, ServerType.HISTORICAL, 1), actual);
+  }
+
+  @Test
+  public void testDeepStoragePathCacheEntriesIsLeftOutOfJsonWhenFalse() throws Exception
+  {
+    final DataNodeService service = new DataNodeService("tier", 100, 50L, ServerType.HISTORICAL, 1);
+
+    Assertions.assertFalse(service.isDeepStoragePathCacheEntries());
+    Assertions.assertFalse(mapper.writeValueAsString(service).contains("deepStoragePathCacheEntries"));
+  }
+
+  @Test
+  public void testNodeThatDoesNotAnnounceDeepStoragePathCacheEntriesDoesNotHaveThem() throws Exception
+  {
+    final DruidService actual = mapper.readValue(
+        "{\"type\":\"dataNodeService\",\"tier\":\"tier\",\"maxSize\":100,\"storageSize\":50,"
+        + "\"serverType\":\"historical\",\"priority\":1}",
+        DruidService.class
+    );
+
+    Assertions.assertEquals(new DataNodeService("tier", 100, 50L, ServerType.HISTORICAL, 1), actual);
+    Assertions.assertFalse(((DataNodeService) actual).isDeepStoragePathCacheEntries());
+  }
 }

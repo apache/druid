@@ -37,6 +37,9 @@ import java.util.function.Function;
 
 public class SketchResponseHandler implements HttpResponseHandler<BytesFullResponseHolder, ClusterByStatisticsSnapshot>
 {
+  private static final TypeReference<ClusterByStatisticsSnapshot> TYPE_REFERENCE_SNAPSHOT =
+      new TypeReference<>() {};
+
   private final ObjectMapper jsonMapper;
   private Function<BytesFullResponseHolder, ClusterByStatisticsSnapshot> deserializerFunction;
 
@@ -54,9 +57,7 @@ public class SketchResponseHandler implements HttpResponseHandler<BytesFullRespo
     if (MediaType.APPLICATION_OCTET_STREAM.equals(contentType)) {
       deserializerFunction = responseHolder -> ClusterByStatisticsSnapshotSerde.deserialize(ByteBuffer.wrap(responseHolder.getContent()));
     } else {
-      deserializerFunction = responseHolder -> responseHolder.deserialize(jsonMapper, new TypeReference<ClusterByStatisticsSnapshot>()
-      {
-      });
+      deserializerFunction = responseHolder -> responseHolder.deserialize(jsonMapper, TYPE_REFERENCE_SNAPSHOT);
     }
     // Netty 4: initial HttpResponse has no body content; body arrives via HttpContent chunks.
     return ClientResponse.unfinished(holder);

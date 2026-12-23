@@ -24,9 +24,11 @@ import com.google.common.collect.ImmutableSet;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.segment.SegmentLazyLoadFailCallback;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.loading.StorageLocationConfig;
 import org.apache.druid.server.SegmentManager;
+import org.apache.druid.server.http.SegmentLoadingMode;
 import org.apache.druid.server.lookup.cache.LookupLoadingSpec;
 import org.apache.druid.server.metrics.DefaultLoadSpecHolder;
 import org.apache.druid.server.metrics.TestLoadSpecHolder;
@@ -324,6 +326,48 @@ public class SegmentCacheBootstrapperTest
 
     serviceEmitter.verifyValue("segment/bootstrap/count", expectedBootstrapSegments.size());
     serviceEmitter.verifyEmitted("segment/bootstrap/time", 1);
+
+    bootstrapper.stop();
+  }
+
+  @Test
+  public void testLazyLoadFailCallbackRemovesTheSegmentItIsFor() throws Exception
+  {
+    final DataSegment bootstrapped = makeSegment("test", "1", Intervals.of("P1d/2011-04-01"));
+    final DataSegment loadedLater = makeSegment("test", "2", Intervals.of("P1d/2011-04-01"));
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager(Set.of(bootstrapped));
+    final SegmentManager segmentManager = new SegmentManager(cacheManager);
+    final SegmentLoadDropHandler handler = new SegmentLoadDropHandler(
+        segmentLoaderConfig,
+        segmentAnnouncer,
+        segmentManager
+    );
+    final SegmentCacheBootstrapper bootstrapper = new SegmentCacheBootstrapper(
+        handler,
+        segmentLoaderConfig,
+        segmentAnnouncer,
+        segmentManager,
+        coordinatorClient,
+        serviceEmitter,
+        new DefaultLoadSpecHolder()
+    );
+    bootstrapper.start();
+    handler.addSegment(loadedLater, DataSegmentChangeCallback.NOOP, SegmentLoadingMode.NORMAL);
+    assertUnsortedListsAreEqual(List.of(bootstrapped, loadedLater), segmentAnnouncer.getObservedSegments());
+
+    final SegmentLazyLoadFailCallback callback = cacheManager.getObservedLazyLoadFailCallback(bootstrapped.getId());
+
+    // made into a callback for another segment, it removes that segment and leaves its own one alone
+    callback.forSegment(loadedLater).execute();
+    Assertions.assertEquals(List.of(bootstrapped), segmentAnnouncer.getObservedSegments());
+    Assertions.assertEquals(Set.of(loadedLater.getId()), cacheManager.getObservedSegmentsRemovedFromCache());
+
+    callback.execute();
+    Assertions.assertEquals(List.of(), segmentAnnouncer.getObservedSegments());
+    Assertions.assertEquals(
+        Set.of(bootstrapped.getId(), loadedLater.getId()),
+        cacheManager.getObservedSegmentsRemovedFromCache()
+    );
 
     bootstrapper.stop();
   }

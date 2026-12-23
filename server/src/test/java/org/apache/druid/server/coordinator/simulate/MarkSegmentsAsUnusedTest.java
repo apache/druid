@@ -19,15 +19,28 @@
 
 package org.apache.druid.server.coordinator.simulate;
 
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.client.DruidServer;
+import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.rpc.indexing.NoopOverlordClient;
+import org.apache.druid.rpc.indexing.OverlordClient;
+import org.apache.druid.rpc.indexing.SegmentUpdateResponse;
 import org.apache.druid.segment.TestDataSource;
 import org.apache.druid.server.coordinator.CoordinatorDynamicConfig;
+import org.apache.druid.server.coordinator.CreateDataSegments;
+import org.apache.druid.server.coordinator.DruidCoordinator;
+import org.apache.druid.server.http.SegmentsToUpdateFilter;
 import org.apache.druid.timeline.DataSegment;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public class MarkSegmentsAsUnusedTest extends CoordinatorSimulationBaseTest
@@ -74,5 +87,85 @@ public class MarkSegmentsAsUnusedTest extends CoordinatorSimulationBaseTest
     runCoordinatorCycle();
     verifyNotEmitted(Metric.ASSIGNED_COUNT);
     verifyValue(Metric.OVERSHADOWED_COUNT, 10L);
+  }
+
+  @Test
+  public void testDropRuleMarksSegmentsAsUnusedInBatches()
+  {
+    final int numSegments = 2 * DruidCoordinator.MARK_UNUSED_BATCH_SIZE + 1;
+    final RecordingOverlordClient overlordClient = new RecordingOverlordClient(Integer.MAX_VALUE);
+    startSimulation(createDropSimulation(numSegments, overlordClient));
+
+    runCoordinatorCycle();
+
+    Assertions.assertEquals(
+        List.of(DruidCoordinator.MARK_UNUSED_BATCH_SIZE, DruidCoordinator.MARK_UNUSED_BATCH_SIZE, 1),
+        overlordClient.batchSizes
+    );
+    Assertions.assertEquals(numSegments, overlordClient.requestedSegmentIds.size());
+    verifyValue(Metric.DELETED_COUNT, (long) numSegments);
+  }
+
+  @Test
+  public void testDropRuleStopsAfterFailedBatchAndReportsSegmentsAlreadyMarked()
+  {
+    final int numSegments = 3 * DruidCoordinator.MARK_UNUSED_BATCH_SIZE;
+    final RecordingOverlordClient overlordClient = new RecordingOverlordClient(1);
+    startSimulation(createDropSimulation(numSegments, overlordClient));
+
+    runCoordinatorCycle();
+
+    // The second batch fails and the third is never sent
+    Assertions.assertEquals(
+        List.of(DruidCoordinator.MARK_UNUSED_BATCH_SIZE, DruidCoordinator.MARK_UNUSED_BATCH_SIZE),
+        overlordClient.batchSizes
+    );
+    verifyValue(Metric.DELETED_COUNT, (long) DruidCoordinator.MARK_UNUSED_BATCH_SIZE);
+  }
+
+  private static CoordinatorSimulation createDropSimulation(int numSegments, OverlordClient overlordClient)
+  {
+    final List<DataSegment> segments =
+        CreateDataSegments.ofDatasource(TestDataSource.WIKI)
+                          .forIntervals(1, Granularities.DAY)
+                          .startingAt("2022-01-01")
+                          .withNumPartitions(numSegments)
+                          .eachOfSizeInMb(500);
+    return CoordinatorSimulation.builder()
+                                .withRules(TestDataSource.WIKI, Drop.forever())
+                                .withServers(createHistorical(1, Tier.T1, 1_000_000))
+                                .withSegments(segments)
+                                .withOverlordClient(overlordClient)
+                                .build();
+  }
+
+  /**
+   * Records requests to mark segments as unused, and fails all requests after the
+   * first {@code numSuccessfulRequests}.
+   */
+  private static class RecordingOverlordClient extends NoopOverlordClient
+  {
+    private final int numSuccessfulRequests;
+    private final List<Integer> batchSizes = new ArrayList<>();
+    private final Set<String> requestedSegmentIds = new HashSet<>();
+
+    private RecordingOverlordClient(int numSuccessfulRequests)
+    {
+      this.numSuccessfulRequests = numSuccessfulRequests;
+    }
+
+    @Override
+    public ListenableFuture<SegmentUpdateResponse> markSegmentsAsUnused(
+        String dataSource,
+        SegmentsToUpdateFilter filter
+    )
+    {
+      final Set<String> segmentIds = filter.getSegmentIds();
+      batchSizes.add(segmentIds.size());
+      requestedSegmentIds.addAll(segmentIds);
+      return batchSizes.size() > numSuccessfulRequests
+             ? Futures.immediateFailedFuture(new ISE("Request timed out"))
+             : Futures.immediateFuture(new SegmentUpdateResponse(segmentIds.size()));
+    }
   }
 }

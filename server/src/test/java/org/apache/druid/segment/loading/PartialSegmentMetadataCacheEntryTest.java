@@ -60,6 +60,9 @@ class PartialSegmentMetadataCacheEntryTest
   private static final ObjectMapper JSON_MAPPER = TestHelper.makeJsonMapper();
   private static final SegmentId SEGMENT_ID = SegmentId.of("test", Intervals.of("2025/2026"), "v1", 0);
   private static final SegmentId OTHER_SEGMENT_ID = SegmentId.of("other", Intervals.of("2025/2026"), "v1", 0);
+  // a second segment id for the same entry to act on behalf of, as it would for a copy of SEGMENT_ID that has the same
+  // files under a new version
+  private static final SegmentId SECOND_SEGMENT_ID = SegmentId.of("test", Intervals.of("2025/2026"), "v2", 0);
   private static final long ESTIMATE = 16 * 1024 * 1024L;
 
   @RegisterExtension
@@ -153,6 +156,7 @@ class PartialSegmentMetadataCacheEntryTest
       // A reservation that only fits if this entry is evicted. It must fail rather than pull the entry out from
       // under the mount that is still filling it.
       final PartialSegmentMetadataCacheEntry other = new PartialSegmentMetadataCacheEntry(
+          new SegmentCacheEntryIdentifier(OTHER_SEGMENT_ID),
           OTHER_SEGMENT_ID,
           cacheDir,
           IndexIO.V10_FILE_NAME,
@@ -267,7 +271,7 @@ class PartialSegmentMetadataCacheEntryTest
     final File headerFile = new File(cacheDir, IndexIO.V10_FILE_NAME + PartialSegmentFileMapperV10.METADATA_HEADER_SUFFIX);
     final AtomicReference<Boolean> headerExistsWhenHookFired = new AtomicReference<>();
     final AtomicReference<Boolean> hookFired = new AtomicReference<>(false);
-    entry.setOnUnmount(() -> {
+    entry.setOnUnmount(SEGMENT_ID, () -> {
       hookFired.set(true);
       headerExistsWhenHookFired.set(headerFile.exists());
     });
@@ -289,7 +293,7 @@ class PartialSegmentMetadataCacheEntryTest
     // (e.g. info-file deletion) would leak.
     final PartialSegmentMetadataCacheEntry entry = newEntry(ESTIMATE);
     final AtomicReference<Boolean> hookFired = new AtomicReference<>(false);
-    entry.setOnUnmount(() -> hookFired.set(true));
+    entry.setOnUnmount(SEGMENT_ID, () -> hookFired.set(true));
 
     entry.unmount();
     Assertions.assertTrue(hookFired.get(), "onUnmount hook must run even when the entry was never mounted");
@@ -298,6 +302,55 @@ class PartialSegmentMetadataCacheEntryTest
     hookFired.set(false);
     entry.unmount();
     Assertions.assertFalse(hookFired.get(), "onUnmount hook must fire exactly once across repeated unmount() calls");
+  }
+
+  @Test
+  void testOnUnmountHooksAreKeptPerSegment() throws IOException
+  {
+    final StorageLocation location = new StorageLocation(cacheDir, ESTIMATE * 4, null);
+    final PartialSegmentMetadataCacheEntry entry = newEntry(ESTIMATE);
+    Assertions.assertTrue(location.reserve(entry));
+    entry.mount(location);
+
+    final AtomicInteger replacedRuns = new AtomicInteger();
+    final AtomicInteger firstRuns = new AtomicInteger();
+    final AtomicInteger secondRuns = new AtomicInteger();
+    final AtomicInteger clearedRuns = new AtomicInteger();
+    entry.setOnUnmount(SEGMENT_ID, replacedRuns::incrementAndGet);
+    entry.setOnUnmount(SECOND_SEGMENT_ID, secondRuns::incrementAndGet);
+    // setting a hook again replaces the hook of that segment only
+    entry.setOnUnmount(SEGMENT_ID, firstRuns::incrementAndGet);
+    // and null clears the hook of that segment only
+    entry.setOnUnmount(OTHER_SEGMENT_ID, clearedRuns::incrementAndGet);
+    entry.setOnUnmount(OTHER_SEGMENT_ID, null);
+
+    entry.unmount();
+    Assertions.assertEquals(1, firstRuns.get());
+    Assertions.assertEquals(1, secondRuns.get());
+    Assertions.assertEquals(0, replacedRuns.get(), "a replaced hook must not run");
+    Assertions.assertEquals(0, clearedRuns.get(), "a cleared hook must not run");
+
+    entry.unmount();
+    Assertions.assertEquals(1, firstRuns.get(), "hooks run once");
+    Assertions.assertEquals(1, secondRuns.get(), "hooks run once");
+  }
+
+  @Test
+  void testOnUnmountHookThatThrowsDoesNotStopTheOthers()
+  {
+    final PartialSegmentMetadataCacheEntry entry = newEntry(ESTIMATE);
+    final AtomicInteger firstRuns = new AtomicInteger();
+    final AtomicInteger secondRuns = new AtomicInteger();
+    // hooks run in no particular order, so put a failing one between two others
+    entry.setOnUnmount(SEGMENT_ID, firstRuns::incrementAndGet);
+    entry.setOnUnmount(OTHER_SEGMENT_ID, () -> {
+      throw new IllegalStateException("hook failure");
+    });
+    entry.setOnUnmount(SECOND_SEGMENT_ID, secondRuns::incrementAndGet);
+
+    entry.unmount();
+    Assertions.assertEquals(1, firstRuns.get());
+    Assertions.assertEquals(1, secondRuns.get());
   }
 
   @Test
@@ -343,8 +396,8 @@ class PartialSegmentMetadataCacheEntryTest
   {
     final PartialSegmentMetadataCacheEntry entry = newEntry(ESTIMATE);
     Assertions.assertFalse(entry.isRuleHeld());
-    Assertions.assertNull(entry.getRuleFingerprint());
-    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames());
+    Assertions.assertNull(entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames(SEGMENT_ID));
   }
 
   @Test
@@ -353,7 +406,7 @@ class PartialSegmentMetadataCacheEntryTest
     final PartialSegmentMetadataCacheEntry entry = newEntry(ESTIMATE);
     Assertions.assertThrows(
         DruidException.class,
-        () -> entry.applyRule("fp", Set.of("bundle"))
+        () -> entry.applyRule(SEGMENT_ID, "fp", Set.of("bundle"))
     );
   }
 
@@ -363,10 +416,10 @@ class PartialSegmentMetadataCacheEntryTest
     final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryOver(
         buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a")
     );
-    entry.applyRule("fp1", Set.of("projection_a"));
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
     Assertions.assertTrue(entry.isRuleHeld());
-    Assertions.assertEquals("fp1", entry.getRuleFingerprint());
-    Assertions.assertEquals(Set.of("projection_a"), entry.getRuleSelectedBundleNames());
+    Assertions.assertEquals("fp1", entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of("projection_a"), entry.getRuleSelectedBundleNames(SEGMENT_ID));
   }
 
   @Test
@@ -375,10 +428,10 @@ class PartialSegmentMetadataCacheEntryTest
     final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryOver(
         buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a")
     );
-    entry.applyRule("fp1", Set.of("projection_a"));
-    entry.applyRule("fp1", Set.of("projection_a"));
-    Assertions.assertEquals("fp1", entry.getRuleFingerprint());
-    Assertions.assertEquals(Set.of("projection_a"), entry.getRuleSelectedBundleNames());
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    Assertions.assertEquals("fp1", entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of("projection_a"), entry.getRuleSelectedBundleNames(SEGMENT_ID));
   }
 
   @Test
@@ -387,10 +440,10 @@ class PartialSegmentMetadataCacheEntryTest
     final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryOver(
         buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a", "projection_b")
     );
-    entry.applyRule("fp1", Set.of("projection_a"));
-    entry.applyRule("fp2", Set.of("projection_b"));
-    Assertions.assertEquals("fp2", entry.getRuleFingerprint());
-    Assertions.assertEquals(Set.of("projection_b"), entry.getRuleSelectedBundleNames());
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    entry.applyRule(SEGMENT_ID, "fp2", Set.of("projection_b"));
+    Assertions.assertEquals("fp2", entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of("projection_b"), entry.getRuleSelectedBundleNames(SEGMENT_ID));
   }
 
   @Test
@@ -399,12 +452,12 @@ class PartialSegmentMetadataCacheEntryTest
     final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryOver(
         buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a")
     );
-    entry.applyRule("fp1", Set.of("projection_a"));
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
     Assertions.assertTrue(entry.isRuleHeld());
-    entry.clearRule();
+    entry.clearRule(SEGMENT_ID);
     Assertions.assertFalse(entry.isRuleHeld());
-    Assertions.assertNull(entry.getRuleFingerprint());
-    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames());
+    Assertions.assertNull(entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames(SEGMENT_ID));
   }
 
   @Test
@@ -413,8 +466,153 @@ class PartialSegmentMetadataCacheEntryTest
     final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryOver(
         buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME)
     );
-    entry.clearRule();
+    entry.clearRule(SEGMENT_ID);
     Assertions.assertFalse(entry.isRuleHeld());
+  }
+
+  @Test
+  void testRulesOfTwoSegmentsPinTheUnionOfTheirSelections() throws IOException
+  {
+    final StorageLocation location = newLocation();
+    final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryAt(
+        location,
+        buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a", "projection_b")
+    );
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    entry.applyRule(SECOND_SEGMENT_ID, "fp2", Set.of("projection_b"));
+
+    // each segment has its own rule
+    Assertions.assertTrue(entry.isRuleHeld(SEGMENT_ID));
+    Assertions.assertEquals("fp1", entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of("projection_a"), entry.getRuleSelectedBundleNames(SEGMENT_ID));
+    Assertions.assertTrue(entry.isRuleHeld(SECOND_SEGMENT_ID));
+    Assertions.assertEquals("fp2", entry.getRuleFingerprint(SECOND_SEGMENT_ID));
+    Assertions.assertEquals(Set.of("projection_b"), entry.getRuleSelectedBundleNames(SECOND_SEGMENT_ID));
+    Assertions.assertFalse(entry.isRuleHeld(OTHER_SEGMENT_ID));
+    Assertions.assertNull(entry.getRuleFingerprint(OTHER_SEGMENT_ID));
+    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames(OTHER_SEGMENT_ID));
+
+    // the entry pins what either rule selects
+    entry.ensureBundleResidentForRule("projection_a");
+    entry.ensureBundleResidentForRule("projection_b");
+    Assertions.assertTrue(entry.isBundleRuleHeld("projection_a"));
+    Assertions.assertTrue(entry.isBundleRuleHeld("projection_b"));
+
+    // clearing the rule of one segment narrows that to what the other still selects
+    entry.clearRule(SEGMENT_ID);
+    Assertions.assertFalse(entry.isRuleHeld(SEGMENT_ID));
+    Assertions.assertNull(entry.getRuleFingerprint(SEGMENT_ID));
+    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames(SEGMENT_ID));
+    Assertions.assertTrue(entry.isRuleHeld(SECOND_SEGMENT_ID));
+    Assertions.assertEquals("fp2", entry.getRuleFingerprint(SECOND_SEGMENT_ID));
+    Assertions.assertTrue(entry.isRuleHeld(), "a rule is still applied for the other segment");
+    Assertions.assertFalse(entry.isBundleRuleHeld("projection_a"));
+    Assertions.assertTrue(entry.isBundleRuleHeld("projection_b"));
+
+    // the bundle that only the cleared rule selected is evictable now, the other is not
+    location.removeUnheldWeakEntry(bundleId(entry, "projection_a"));
+    location.removeUnheldWeakEntry(bundleId(entry, "projection_b"));
+    Assertions.assertFalse(location.isWeakReserved(bundleId(entry, "projection_a")));
+    Assertions.assertTrue(location.isWeakReserved(bundleId(entry, "projection_b")));
+
+    entry.clearRule(SECOND_SEGMENT_ID);
+    Assertions.assertFalse(entry.isRuleHeld());
+    Assertions.assertFalse(entry.isBundleRuleHeld("projection_b"));
+    location.removeUnheldWeakEntry(bundleId(entry, "projection_b"));
+    Assertions.assertFalse(location.isWeakReserved(bundleId(entry, "projection_b")));
+  }
+
+  @Test
+  void testBundleSelectedForTwoSegmentsStaysPinnedUntilBothRulesLetGo() throws IOException
+  {
+    final StorageLocation location = newLocation();
+    final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryAt(
+        location,
+        buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a", "projection_b")
+    );
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    entry.applyRule(SECOND_SEGMENT_ID, "fp2", Set.of("projection_a", "projection_b"));
+    entry.ensureBundleResidentForRule("projection_a");
+    entry.ensureBundleResidentForRule("projection_b");
+
+    // swapping the rule of one segment only releases what no other rule selects
+    entry.applyRule(SECOND_SEGMENT_ID, "fp3", Set.of());
+    Assertions.assertEquals("fp3", entry.getRuleFingerprint(SECOND_SEGMENT_ID));
+    Assertions.assertEquals(Set.of(), entry.getRuleSelectedBundleNames(SECOND_SEGMENT_ID));
+    Assertions.assertEquals("fp1", entry.getRuleFingerprint(SEGMENT_ID), "the rule of the other segment is untouched");
+    Assertions.assertEquals(Set.of("projection_a"), entry.getRuleSelectedBundleNames(SEGMENT_ID));
+    Assertions.assertTrue(entry.isBundleRuleHeld("projection_a"), "still selected for the other segment");
+    Assertions.assertFalse(entry.isBundleRuleHeld("projection_b"));
+
+    // and a swap that selects a bundle which is still resident pins it again
+    entry.applyRule(SEGMENT_ID, "fp4", Set.of("projection_b"));
+    Assertions.assertFalse(entry.isBundleRuleHeld("projection_a"));
+    Assertions.assertTrue(entry.isBundleRuleHeld("projection_b"));
+
+    entry.clearRule(SEGMENT_ID);
+    Assertions.assertFalse(entry.isBundleRuleHeld("projection_b"));
+    Assertions.assertTrue(entry.isRuleHeld(), "the rule with the empty selection is still applied");
+    entry.clearRule(SECOND_SEGMENT_ID);
+    Assertions.assertFalse(entry.isRuleHeld());
+  }
+
+  @Test
+  void testMetadataStaysPinnedUntilTheLastRuleIsCleared() throws IOException
+  {
+    final StorageLocation location = newLocation();
+    final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryAt(
+        location,
+        buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a")
+    );
+    final long holdsWithoutRules = location.getWeakStats().getInternalHoldCount();
+
+    // no bundle is mounted in this test, so the hold the entry takes on itself is all that pins it
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    Assertions.assertEquals(holdsWithoutRules + 1, location.getWeakStats().getInternalHoldCount());
+    // a rule that selects nothing pins the metadata as well, and the entry holds itself once however many rules it has
+    entry.applyRule(SECOND_SEGMENT_ID, "fp2", Set.of());
+    Assertions.assertEquals(holdsWithoutRules + 1, location.getWeakStats().getInternalHoldCount());
+
+    entry.clearRule(SEGMENT_ID);
+    Assertions.assertEquals(holdsWithoutRules + 1, location.getWeakStats().getInternalHoldCount());
+    location.removeUnheldWeakEntry(entry.getId());
+    Assertions.assertTrue(location.isWeakReserved(entry.getId()), "still pinned by the rule of the other segment");
+    Assertions.assertTrue(entry.isMounted());
+
+    entry.clearRule(SECOND_SEGMENT_ID);
+    Assertions.assertEquals(holdsWithoutRules, location.getWeakStats().getInternalHoldCount());
+    location.removeUnheldWeakEntry(entry.getId());
+    Assertions.assertFalse(location.isWeakReserved(entry.getId()), "evictable once the last rule is cleared");
+    Assertions.assertFalse(entry.isMounted());
+  }
+
+  @Test
+  void testGetRealizedBytesCountsTheSelectionOfTheGivenSegment() throws IOException
+  {
+    final StorageLocation location = newLocation();
+    final PartialSegmentMetadataCacheEntry entry = mountedWeakEntryAt(
+        location,
+        buildSegmentWithBundles(Projections.BASE_TABLE_PROJECTION_NAME, "projection_a", "projection_b")
+    );
+    entry.applyRule(SEGMENT_ID, "fp1", Set.of("projection_a"));
+    entry.applyRule(SECOND_SEGMENT_ID, "fp2", Set.of("projection_a", "projection_b"));
+    entry.ensureBundleResidentForRule("projection_a");
+    entry.ensureBundleResidentForRule("projection_b");
+
+    final long metadataBytes = entry.getSize();
+    final long baseBytes = bundleSize(location, entry, Projections.BASE_TABLE_PROJECTION_NAME);
+    final long aBytes = bundleSize(location, entry, "projection_a");
+    final long bBytes = bundleSize(location, entry, "projection_b");
+
+    // each segment reports what its own rule selects, plus the base bundle those selections depend on
+    Assertions.assertEquals(metadataBytes + baseBytes + aBytes, entry.getRealizedBytes(SEGMENT_ID));
+    Assertions.assertEquals(metadataBytes + baseBytes + aBytes + bBytes, entry.getRealizedBytes(SECOND_SEGMENT_ID));
+    Assertions.assertEquals(metadataBytes, entry.getRealizedBytes(OTHER_SEGMENT_ID), "no rule for this segment");
+
+    entry.clearRule(SECOND_SEGMENT_ID);
+    Assertions.assertEquals(metadataBytes + baseBytes + aBytes, entry.getRealizedBytes(SEGMENT_ID));
+    Assertions.assertEquals(metadataBytes, entry.getRealizedBytes(SECOND_SEGMENT_ID));
+    entry.clearRule(SEGMENT_ID);
   }
 
   @Test
@@ -423,6 +621,7 @@ class PartialSegmentMetadataCacheEntryTest
     Assertions.assertThrows(
         DruidException.class,
         () -> new PartialSegmentMetadataCacheEntry(
+            new SegmentCacheEntryIdentifier(SEGMENT_ID),
             SEGMENT_ID,
             cacheDir,
             IndexIO.V10_FILE_NAME,
@@ -480,6 +679,7 @@ class PartialSegmentMetadataCacheEntryTest
     final StorageLocation location = new StorageLocation(cacheDir, ESTIMATE * 4, null);
     final CountingRangeReader rangeReader = new CountingRangeReader(segmentFile.getParentFile());
     final PartialSegmentMetadataCacheEntry entry = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -583,7 +783,7 @@ class PartialSegmentMetadataCacheEntryTest
     // SegmentCacheEntry contract used by SegmentLocalCacheManager.acquireCachedSegment to skip locations that don't
     // have the segment.
     final PartialSegmentMetadataCacheEntry entry = newEntry(ESTIMATE);
-    Assertions.assertEquals(Optional.empty(), entry.acquireReference());
+    Assertions.assertEquals(Optional.empty(), entry.acquireReference(SEGMENT_ID));
   }
 
   @Test
@@ -618,7 +818,7 @@ class PartialSegmentMetadataCacheEntryTest
     for (String dependent : List.of("some_projection", Projections.getClusterGroupBundleName(List.of(0, 1)))) {
       final List<PartialSegmentBundleCacheEntryIdentifier> deps = entry.inferBundleDependencies(dependent);
       Assertions.assertEquals(1, deps.size(), "expected a __base dependency for bundle[" + dependent + "]");
-      Assertions.assertEquals(SEGMENT_ID, deps.getFirst().segmentId());
+      Assertions.assertEquals(entry.getId(), deps.getFirst().parentId());
       Assertions.assertEquals(Projections.BASE_TABLE_PROJECTION_NAME, deps.getFirst().bundleName());
     }
   }
@@ -667,6 +867,7 @@ class PartialSegmentMetadataCacheEntryTest
       return delegate.readRange(filename, offset, length);
     };
     return new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -683,6 +884,7 @@ class PartialSegmentMetadataCacheEntryTest
   private PartialSegmentMetadataCacheEntry newEntry(long estimate)
   {
     return new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -738,6 +940,7 @@ class PartialSegmentMetadataCacheEntryTest
     final File cache = temporaryFolder.newFolder("cache_" + (fixtureSeq++));
     final StorageLocation location = new StorageLocation(cache, ESTIMATE * 4, null);
     final PartialSegmentMetadataCacheEntry entry = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cache,
         IndexIO.V10_FILE_NAME,
@@ -761,11 +964,19 @@ class PartialSegmentMetadataCacheEntryTest
    */
   private PartialSegmentMetadataCacheEntry mountedWeakEntryOver(File deepStorageDir) throws IOException
   {
-    final File cache = temporaryFolder.newFolder("cache_" + (fixtureSeq++));
-    final StorageLocation location = new StorageLocation(cache, ESTIMATE * 4, null);
+    return mountedWeakEntryAt(newLocation(), deepStorageDir);
+  }
+
+  /**
+   * {@link #mountedWeakEntryOver} at a location the test keeps a handle on, to look at what is reserved and held there.
+   */
+  private PartialSegmentMetadataCacheEntry mountedWeakEntryAt(StorageLocation location, File deepStorageDir)
+      throws IOException
+  {
     final PartialSegmentMetadataCacheEntry entry = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
-        cache,
+        location.getPath(),
         IndexIO.V10_FILE_NAME,
         List.of(),
         new DirectoryBackedRangeReader(deepStorageDir),
@@ -783,5 +994,26 @@ class PartialSegmentMetadataCacheEntryTest
     entry.mount(location);
     hold.close();
     return entry;
+  }
+
+  private StorageLocation newLocation() throws IOException
+  {
+    return new StorageLocation(temporaryFolder.newFolder("cache_" + (fixtureSeq++)), ESTIMATE * 4, null);
+  }
+
+  private static PartialSegmentBundleCacheEntryIdentifier bundleId(
+      PartialSegmentMetadataCacheEntry entry,
+      String bundleName
+  )
+  {
+    return new PartialSegmentBundleCacheEntryIdentifier(entry.getId(), bundleName);
+  }
+
+  private static long bundleSize(StorageLocation location, PartialSegmentMetadataCacheEntry entry, String bundleName)
+  {
+    final CacheEntry bundle = location.getCacheEntry(bundleId(entry, bundleName));
+    Assertions.assertNotNull(bundle, "bundle[" + bundleName + "] must be resident");
+    Assertions.assertTrue(bundle.getSize() > 0, "bundle[" + bundleName + "] must have a size");
+    return bundle.getSize();
   }
 }

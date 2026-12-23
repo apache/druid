@@ -19,7 +19,10 @@
 
 package org.apache.druid.segment;
 
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.query.policy.NoRestrictionPolicy;
+import org.apache.druid.query.policy.RestrictAllTablesPolicyEnforcer;
 import org.apache.druid.segment.join.table.IndexedTable;
 import org.apache.druid.timeline.SegmentId;
 import org.easymock.EasyMock;
@@ -30,8 +33,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.Closeable;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  */
@@ -152,5 +157,97 @@ public class ReferenceCountingSegmentTest
     segment.close();
     Assertions.assertEquals(0, segment.getNumReferences());
     Assertions.assertEquals(1, underlyingSegmentClosedCount);
+  }
+
+  @Test
+  public void testAcquireReferenceAsOwnIdIsAPlainReference() throws Exception
+  {
+    final Optional<Segment> maybeReference = segment.acquireReferenceAs(segmentId);
+    Assertions.assertTrue(maybeReference.isPresent());
+    final Segment reference = maybeReference.get();
+    Assertions.assertInstanceOf(ReferenceCountedSegmentProvider.ReferenceClosingSegment.class, reference);
+    Assertions.assertEquals(segmentId, reference.getId());
+    Assertions.assertEquals(1, segment.getNumReferences());
+    reference.close();
+    Assertions.assertEquals(0, segment.getNumReferences());
+  }
+
+  @Test
+  public void testAcquireReferenceAsOtherIdReportsRequestedId() throws Exception
+  {
+    final SegmentId requestedId = SegmentId.dummy("requested_segment");
+    final Optional<Segment> maybeReference = segment.acquireReferenceAs(requestedId);
+    Assertions.assertTrue(maybeReference.isPresent());
+    final Segment reference = maybeReference.get();
+
+    Assertions.assertInstanceOf(ReferenceCountedSegmentProvider.LeafReference.class, reference);
+    Assertions.assertEquals(requestedId, reference.getId());
+    Assertions.assertTrue(reference.getDebugString().contains(requestedId.toString()), reference.getDebugString());
+    // only the id is replaced, everything else is that of the underlying segment
+    Assertions.assertEquals(dataInterval, reference.getDataInterval());
+    Assertions.assertFalse(reference.isTombstone());
+    Assertions.assertSame(index, reference.as(QueryableIndex.class));
+    Assertions.assertSame(cursorFactory, reference.as(CursorFactory.class));
+    Assertions.assertSame(indexedTable, reference.as(IndexedTable.class));
+
+    // an ordinary reference acquired alongside still reports the id of the underlying segment
+    try (Segment plain = segment.acquireReference().orElseThrow()) {
+      Assertions.assertEquals(segmentId, plain.getId());
+      Assertions.assertEquals(2, segment.getNumReferences());
+    }
+
+    Assertions.assertEquals(1, segment.getNumReferences());
+    reference.close();
+    Assertions.assertEquals(0, segment.getNumReferences());
+    // closing more than once releases the reference only once
+    reference.close();
+    Assertions.assertEquals(0, segment.getNumReferences());
+    Assertions.assertEquals(0, underlyingSegmentClosedCount);
+    Assertions.assertThrows(DruidException.class, () -> reference.as(QueryableIndex.class));
+  }
+
+  @Test
+  public void testAcquireReferenceAsOtherIdCanBeRestrictedAndWrapped() throws Exception
+  {
+    final SegmentId requestedId = SegmentId.dummy("requested_segment");
+    final Segment reference = segment.acquireReferenceAs(requestedId).orElseThrow();
+
+    // RestrictedSegment only accepts leaf references, and has to carry the requested id through
+    final RestrictedSegment restricted = new RestrictedSegment(reference, NoRestrictionPolicy.instance());
+    Assertions.assertEquals(requestedId, restricted.getId());
+
+    // same for composing an extra closeable onto the reference, as the segment cache does with its holds
+    final AtomicInteger extraCloses = new AtomicInteger();
+    final Segment wrapped = ReferenceCountedSegmentProvider.wrapCloseable(
+        (ReferenceCountedSegmentProvider.LeafReference) reference,
+        extraCloses::incrementAndGet
+    ).orElseThrow();
+    Assertions.assertEquals(requestedId, wrapped.getId());
+    Assertions.assertSame(index, wrapped.as(QueryableIndex.class));
+    Assertions.assertEquals(1, segment.getNumReferences());
+    wrapped.close();
+    Assertions.assertEquals(0, segment.getNumReferences());
+    Assertions.assertEquals(1, extraCloses.get());
+  }
+
+  @Test
+  public void testAcquireReferenceAsOtherIdValidatesAsRequestedId() throws Exception
+  {
+    final SegmentId requestedId = SegmentId.dummy("requested_segment");
+    try (Segment reference = segment.acquireReferenceAs(requestedId).orElseThrow()) {
+      final DruidException e = Assertions.assertThrows(
+          DruidException.class,
+          () -> reference.validateOrElseThrow(new RestrictAllTablesPolicyEnforcer(null))
+      );
+      Assertions.assertTrue(e.getMessage().contains(requestedId.toString()), e.getMessage());
+    }
+  }
+
+  @Test
+  public void testAcquireReferenceAsAfterCloseIsEmpty()
+  {
+    segment.close();
+    Assertions.assertTrue(segment.acquireReferenceAs(SegmentId.dummy("requested_segment")).isEmpty());
+    Assertions.assertTrue(segment.acquireReferenceAs(segmentId).isEmpty());
   }
 }

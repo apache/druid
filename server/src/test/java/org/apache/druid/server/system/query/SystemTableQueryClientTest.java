@@ -76,6 +76,7 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
@@ -242,6 +243,74 @@ public class SystemTableQueryClientTest
         e.getMessage()
     );
     Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
+  }
+
+  /**
+   * Node scans filter rows before the Broker masks them, so an access that masks values can't gather rows, and no
+   * node is queried.
+   */
+  @Test
+  public void testMaskedSystemTableIsNotGathered()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    final DirectDruidClientFactory directClientFactory = Mockito.mock(DirectDruidClientFactory.class);
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        directClientFactory,
+        Mockito.mock(QueryScheduler.class),
+        Map.of(descriptor.getTableName(), descriptor),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, Map.of("value", "hidden"));
+    final ScanQuery query = Druids.ScanQueryBuilder
+        .copy(query(descriptor, Collections.emptyMap()))
+        .dataSource(
+            new SystemTableDataSource(descriptor.getTableName()).withScope(SystemTableDataSource.Scope.CLUSTER)
+                                                                .withAccess(maskingAccess)
+        )
+        .build();
+
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> client.resolve(query));
+    Assertions.assertEquals(DruidException.Category.DEFENSIVE, e.getCategory());
+    Assertions.assertEquals(
+        "System table[server_properties] masks values, so its rows can't be gathered from other services",
+        e.getMessage()
+    );
+    Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
+  }
+
+  /**
+   * A local-only table whose access masks values is read on this Broker, so the guard against gathering masked tables
+   * doesn't reject it.
+   * SQL plans every system table with the cluster scope, so this is how every masked query on the Druid engine runs.
+   */
+  @Test
+  public void testMaskedLocalOnlySystemTableIsReadLocally() throws IOException
+  {
+    final QueryContextParametersTableDescriptor descriptor = new QueryContextParametersTableDescriptor();
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        Mockito.mock(DirectDruidClientFactory.class),
+        Mockito.mock(QueryScheduler.class),
+        Map.of(descriptor.getTableName(), descriptor),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, Map.of("effective_source", "UNAUTHORIZED"));
+    final ScanQuery query = Druids.ScanQueryBuilder
+        .copy(query(descriptor, Collections.emptyMap()))
+        .dataSource(clusterTable(descriptor).withAccess(maskingAccess))
+        .build();
+
+    final SystemTableQueryClient.ResolvedQuery<ScanResultValue> resolved = client.resolve(query);
+    resolved.closer().close();
+
+    final SystemTableDataSource dataSource =
+        Assertions.assertInstanceOf(SystemTableDataSource.class, resolved.query().getDataSource());
+    Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, dataSource.getScope());
+    Assertions.assertSame(maskingAccess, dataSource.getAccess());
+    Mockito.verifyNoInteractions(nodeLocator);
   }
 
   /**

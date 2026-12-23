@@ -2266,6 +2266,22 @@ public final class QueryContextParameters
           .visibility(Visibility.HIDDEN)
           .build();
 
+  public static final QueryContextParameter<Boolean> SEGMENT_LOAD_AHEAD_PREFETCH =
+      booleanParameter("segmentLoadAheadPrefetch")
+          .since("40.0.0").query(Query.SQL).engine(Engine.MSQ, Engine.DART)
+          .defaultValue(true)
+          .description(
+              """
+              Whether a worker also loads the parts of a segment that the query reads, such as its columns, while
+              loading the segment ahead of it being needed (see `segmentLoadAheadCount`), so that processing finds them
+              resident. Otherwise they are loaded when processing starts. Only matters for segments that are read by
+              partial download. Intended for testing, debugging and performance comparison.
+              """
+          )
+          .statement(StatementType.SELECT, StatementType.INSERT, StatementType.REPLACE)
+          .visibility(Visibility.HIDDEN)
+          .build();
+
   public static final QueryContextParameter<Boolean> IS_REINDEX =
       booleanParameter("isReindex")
           .since("28.0.0").query(Query.SQL).engine(Engine.MSQ)
@@ -2435,12 +2451,13 @@ public final class QueryContextParameters
           .since("40.0.0").query(Query.SQL).engine(Engine.MSQ)
           .description(
               """
-              Whether worker tasks write segments in the V10 segment format. When unset, `druid.indexer.task.buildV10`
-              applies.
+              Whether worker tasks write segments in the [v10 segment format](../design/segments.md#v10-segment-file)
+              instead of v9.
               """
           )
+          .defaultDescription("The value of `druid.indexer.task.buildV10` on the worker, which defaults to `false`")
           .statement(StatementType.INSERT, StatementType.REPLACE)
-          .visibility(Visibility.HIDDEN)
+          .visibility(Visibility.PUBLIC)
           .build();
 
   // endregion

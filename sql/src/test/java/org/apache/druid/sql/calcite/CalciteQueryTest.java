@@ -450,10 +450,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 "maxRowsQueuedForOrdering",
                 "Integer",
                 "${druid.query.scan.maxRowsQueuedForOrdering}",
-                null,
+                "UNAUTHORIZED",
                 "UNAUTHORIZED"
             },
-            new Object[]{"vectorize", "Enum", "true", null, "UNAUTHORIZED"}
+            new Object[]{"vectorize", "Enum", "true", "UNAUTHORIZED", "UNAUTHORIZED"}
         )
     );
   }
@@ -8065,7 +8065,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountDistinct()
   {
-    msqIncompatible();
     testQuery(
         "SELECT SUM(cnt), COUNT(distinct dim2), COUNT(distinct unique_dim1) FROM druid.foo",
         ImmutableList.of(
@@ -8185,13 +8184,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
-  @NotYetSupported(Modes.DD_INCORRECT_RESULTS_EMPTY_STRING)
   @Test
   public void testApproxCountDistinctWhenHllDisabled()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     // When HLL is disabled, APPROX_COUNT_DISTINCT is still approximate.
     testQuery(
         PLANNER_CONFIG_NO_HLL,
@@ -8225,9 +8220,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testApproxCountDistinctBuiltin()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     testQuery(
         "SELECT APPROX_COUNT_DISTINCT_BUILTIN(dim2) FROM druid.foo",
         ImmutableList.of(
@@ -8251,6 +8243,40 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{3L}
+        )
+    );
+  }
+
+  @Test
+  public void testApproxCountDistinctBuiltinWithGrouping()
+  {
+    testQuery(
+        "SELECT dim2, APPROX_COUNT_DISTINCT_BUILTIN(dim2) FROM druid.foo GROUP BY 1",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(
+                            aggregators(
+                                new CardinalityAggregatorFactory(
+                                    "a0",
+                                    null,
+                                    dimensions(new DefaultDimensionSpec("dim2", null)),
+                                    false,
+                                    true
+                                )
+                            )
+                        )
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, 0L},
+            new Object[]{"", 1L},
+            new Object[]{"a", 1L},
+            new Object[]{"abc", 1L}
         )
     );
   }
@@ -8543,7 +8569,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testApproxCountDistinct()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
 
     testQuery(
         "SELECT\n"
@@ -9284,9 +9309,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountDistinctArithmetic()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     testQuery(
         "SELECT\n"
         + "  SUM(cnt),\n"
@@ -10125,7 +10147,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         + "WHERE EXTRACT(YEAR FROM __time) = 2000\n"
         + "AND EXTRACT(MILLISECOND FROM __time) = 695\n"
         + "AND EXTRACT(ISODOW FROM __time) = 6\n"
-        + "AND EXTRACT(ISOYEAR FROM __time) = 2000\n"
+        + "AND EXTRACT(ISOYEAR FROM __time) = 1999\n"
         + "AND EXTRACT(DECADE FROM __time) = 200\n"
         + "AND EXTRACT(CENTURY FROM __time) = 20\n"
         + "AND EXTRACT(MILLENNIUM FROM __time) = 2\n",
@@ -10154,7 +10176,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           equality("v0", 2000L, ColumnType.LONG),
                           equality("v1", 695L, ColumnType.LONG),
                           equality("v2", 6L, ColumnType.LONG),
-                          equality("v3", 2000L, ColumnType.LONG),
+                          equality("v3", 1999L, ColumnType.LONG),
                           equality("v4", 200L, ColumnType.LONG),
                           equality("v5", 20L, ColumnType.LONG),
                           equality("v6", 2L, ColumnType.LONG)
@@ -12796,6 +12818,38 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             new Object[]{null, null, 6L}
         )
     );
+  }
+
+  @SqlTestFrameworkConfig.NumMergeBuffers(4)
+  @Test
+  public void testGroupingSetsWithExactCountDistinct()
+  {
+    // Regression test for https://github.com/apache/druid/issues/13125.
+    // GROUPING SETS combined with exact COUNT(DISTINCT) must return every grouping-set
+    // row, including the grand total. Before the fix, when useApproximateCountDistinct=false
+    // and useGroupingSetForExactDistinct=false (the defaults), the planner installed
+    // AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN, which drops the grouping-sets
+    // information, so the "()" grand-total row was missing from the result.
+    cannotVectorizeUnlessFallback();
+    msqIncompatible();
+    testBuilder()
+        .plannerConfig(PLANNER_CONFIG_NO_HLL)
+        .sql(
+            "SELECT dim2, COUNT(DISTINCT dim1)\n"
+            + "FROM druid.foo\n"
+            + "GROUP BY GROUPING SETS ((dim2), ())"
+        )
+        .expectedResults(
+            ResultMatchMode.RELAX_NULLS,
+            ImmutableList.of(
+                new Object[]{null, 2L},
+                new Object[]{"", 1L},
+                new Object[]{"a", 2L},
+                new Object[]{"abc", 1L},
+                new Object[]{null, 6L}
+            )
+        )
+        .run();
   }
 
   @SqlTestFrameworkConfig.NumMergeBuffers(3)
@@ -16639,7 +16693,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testComplexDecodeAgg()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
     testQuery(
         "SELECT APPROX_COUNT_DISTINCT_BUILTIN(COMPLEX_DECODE_BASE64('hyperUnique',PARSE_JSON(TO_JSON_STRING(unique_dim1)))) from druid.foo",
         ImmutableList.of(
@@ -16673,7 +16726,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testComplexDecodeAggWithCastedTypeName()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
     testQuery(
         "SELECT "
         + "APPROX_COUNT_DISTINCT_BUILTIN(COMPLEX_DECODE_BASE64(CAST('hyperUnique' AS VARCHAR),PARSE_JSON(TO_JSON_STRING(unique_dim1)))) "
