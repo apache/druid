@@ -169,6 +169,21 @@ public class StrategicSegmentAssignerPartialTest
   }
 
   @Test
+  public void testServersByLoadSpecIsNotPopulatedWhenPreferenceIsDisabled()
+  {
+    // matching serves a full-load segment that would otherwise be tracked by load spec. With the preference
+    // disabled, SegmentReplicaCountMap must never populate that map at all, not just decline to use it, since it is
+    // kept in memory for the life of every coordinator run.
+    final DataSegment predecessor = createSegment(Intervals.of("2024-01-01/2024-01-02"));
+    final ServerHolder matching =
+        createServerWithLoadedAnnouncingDeepStoragePathCacheEntries(TIER1, predecessor, null);
+    final DruidCluster cluster = DruidCluster.builder().addTier(TIER1, matching).build();
+
+    final SegmentReplicaCountMap replicaCountMap = SegmentReplicaCountMap.create(cluster, false);
+    Assertions.assertTrue(replicaCountMap.isServersByLoadSpecEmpty());
+  }
+
+  @Test
   public void testNoActionWhenMatchingReplicaAlreadyLoaded()
   {
     // s1 has the segment loaded with the matching fingerprint; required = 1. Reconciler should do nothing; no

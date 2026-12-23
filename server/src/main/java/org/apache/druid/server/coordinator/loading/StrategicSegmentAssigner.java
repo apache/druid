@@ -625,9 +625,12 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
   {
     final Set<ServerHolder> candidates = new LinkedHashSet<>();
     for (SegmentReplicaCountMap.ServerWithSegment candidate :
-        replicaCountMap.getServersWithLoadSpec(tier, segment.getLoadSpec())) {
+        replicaCountMap.getServersWithLoadSpec(tier, segment)) {
       final ServerHolder server = candidate.server();
-      if (freshCandidates.contains(server) && server.getServer().getMetadata().isDeepStoragePathCacheEntries()) {
+      final DataSegment matched = candidate.segment();
+      if (freshCandidates.contains(server)
+          && server.getActionOnSegment(matched) == null
+          && server.getServer().getMetadata().isDeepStoragePathCacheEntries()) {
         candidates.add(server);
       }
     }
@@ -1171,13 +1174,14 @@ public class StrategicSegmentAssigner implements SegmentActionHandler
   {
     final Set<ServerHolder> candidates = new LinkedHashSet<>();
     for (SegmentReplicaCountMap.ServerWithSegment candidate :
-        replicaCountMap.getServersWithLoadSpec(tier, segment.getLoadSpec())) {
+        replicaCountMap.getServersWithLoadSpec(tier, segment)) {
       final ServerHolder server = candidate.server();
       final DataSegment matched = candidate.segment();
-      // Trust the historical to reuse matched's cached data rather than need full additional space for segment.
+      // Historical would reuse matched's cached data rather than need full additional space for segment.
       final boolean eligible = !server.isDecommissioning()
                                && !server.isLoadQueueFull()
                                && server.getActionOnSegment(segment) == null
+                               && server.getActionOnSegment(matched) == null
                                && !server.isServingSegment(segment)
                                && server.getServer().getMetadata().isDeepStoragePathCacheEntries()
                                && server.getAvailableSize() + matched.getSize() >= segment.getSize();

@@ -19,6 +19,7 @@
 
 package org.apache.druid.server.coordinator.loading;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Sets;
 import org.apache.druid.client.DataSegmentAndLoadProfile;
 import org.apache.druid.client.ImmutableDruidServer;
@@ -28,6 +29,7 @@ import org.apache.druid.server.coordinator.ServerHolder;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -46,10 +48,10 @@ public class SegmentReplicaCountMap
   private final Map<SegmentId, Map<String, SegmentReplicaCount>> replicaCounts = new HashMap<>();
 
   /**
-   * Full-load replicas currently served, grouped by tier and deep-storage load spec, so a segment can be assigned
-   * to a historical already serving the same underlying data. Tombstones are excluded.
+   * Full-load replicas currently served, grouped by tier and {@link DeepStorageLocation}, so a segment can be
+   * assigned to a historical already serving the same underlying data.
    */
-  private final Map<String, Map<Map<String, Object>, List<ServerWithSegment>>> serversByLoadSpec = new HashMap<>();
+  private final Map<String, Map<DeepStorageLocation, List<ServerWithSegment>>> serversByLoadSpec = new HashMap<>();
 
   static SegmentReplicaCountMap create(DruidCluster cluster, boolean trackLoadSpecs)
   {
@@ -72,11 +74,10 @@ public class SegmentReplicaCountMap
                   replicaCount.incrementLoaded();
 
                   if (trackLoadSpecs) {
-                    final Map<String, Object> loadSpec =
-                        PartialLoadSpec.unwrapToDeepStorageLoadSpec(segment.getLoadSpec());
-                    if (loadSpec != null) {
+                    final DeepStorageLocation location = DeepStorageLocation.of(segment);
+                    if (location != null) {
                       serversByLoadSpec.computeIfAbsent(tier, t -> new HashMap<>())
-                                       .computeIfAbsent(loadSpec, ls -> new ArrayList<>())
+                                       .computeIfAbsent(location, l -> new ArrayList<>())
                                        .add(new ServerWithSegment(segment, serverHolder));
                     }
                   }
@@ -164,16 +165,22 @@ public class SegmentReplicaCountMap
 
   /**
    * Servers in {@code tier} already serving a full-load segment backed by the same deep-storage data as
-   * {@code loadSpec}, paired with the matched replica.
+   * {@code segment}, paired with the matched replica.
    */
-  public List<ServerWithSegment> getServersWithLoadSpec(String tier, Map<String, Object> loadSpec)
+  public List<ServerWithSegment> getServersWithLoadSpec(String tier, DataSegment segment)
   {
-    final Map<String, Object> unwrapped = PartialLoadSpec.unwrapToDeepStorageLoadSpec(loadSpec);
-    if (unwrapped == null) {
+    final DeepStorageLocation location = DeepStorageLocation.of(segment);
+    if (location == null) {
       return Collections.emptyList();
     }
     return serversByLoadSpec.getOrDefault(tier, Collections.emptyMap())
-                            .getOrDefault(unwrapped, Collections.emptyList());
+                            .getOrDefault(location, Collections.emptyList());
+  }
+
+  @VisibleForTesting
+  boolean isServersByLoadSpecEmpty()
+  {
+    return serversByLoadSpec.isEmpty();
   }
 
   /**
@@ -181,5 +188,18 @@ public class SegmentReplicaCountMap
    */
   public record ServerWithSegment(DataSegment segment, ServerHolder server)
   {
+  }
+
+  /**
+   * A segment's datasource plus its unwrapped load spec.
+   */
+  private record DeepStorageLocation(String datasource, Map<String, Object> loadSpec)
+  {
+    @Nullable
+    static DeepStorageLocation of(DataSegment segment)
+    {
+      final Map<String, Object> loadSpec = PartialLoadSpec.unwrapToDeepStorageLoadSpec(segment.getLoadSpec());
+      return loadSpec == null ? null : new DeepStorageLocation(segment.getDataSource(), loadSpec);
+    }
   }
 }
