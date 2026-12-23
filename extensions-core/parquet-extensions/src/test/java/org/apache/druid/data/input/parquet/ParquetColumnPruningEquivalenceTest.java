@@ -99,8 +99,8 @@ public class ParquetColumnPruningEquivalenceTest
             schema,
             new JSONPathSpec(true, null)
         );
-        Assertions.assertNull(projection.fullReadReason, fixture);
-        Assertions.assertTrue(projection.requiredFields.size() < fields.size(), fixture);
+        Assertions.assertNull(projection.fullReadReason(), fixture);
+        Assertions.assertTrue(projection.requiredFields().size() < fields.size(), fixture);
       }
 
       final List<String> full = readRows(file, schema, false);

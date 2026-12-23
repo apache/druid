@@ -112,8 +112,7 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
       if (seekableInput == null) {
         if (directRead) {
           LOG.info(
-              "Copying [%s] to local disk, although [directRead] is on: "
-              + "its input source can't read it in place, or its name has a compression extension.",
+              "Copying [%s] to local disk: its input source can't read it in place",
               ProjectingGroupReadSupport.describeForLog(source.getUri())
           );
         }

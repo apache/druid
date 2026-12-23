@@ -57,12 +57,23 @@ public class ParquetInputFormatTest
     Assertions.assertTrue(enabled.getDirectRead());
     Assertions.assertEquals(enabled, mapper.readValue(mapper.writeValueAsString(enabled), InputFormat.class));
 
-    // Off by default, and a spec that doesn't set them is written without them, as before.
+    // Both are on if the spec doesn't set them.
     final ParquetInputFormat unset =
         (ParquetInputFormat) mapper.readValue("{\"type\": \"parquet\"}", InputFormat.class);
-    Assertions.assertFalse(unset.getPruneColumns());
-    Assertions.assertFalse(unset.getDirectRead());
-    Assertions.assertNotEquals(unset, enabled);
-    Assertions.assertEquals("{\"type\":\"parquet\"}", mapper.writeValueAsString(unset));
+    Assertions.assertTrue(unset.getPruneColumns());
+    Assertions.assertTrue(unset.getDirectRead());
+    Assertions.assertEquals(enabled, unset);
+    Assertions.assertEquals(unset, mapper.readValue(mapper.writeValueAsString(unset), InputFormat.class));
+
+    // Turning them off must survive serialization, since tasks pass their spec to subtasks as JSON.
+    final ParquetInputFormat disabled =
+        (ParquetInputFormat) mapper.readValue(
+            "{\"type\": \"parquet\", \"pruneColumns\": false, \"directRead\": false}",
+            InputFormat.class
+        );
+    Assertions.assertFalse(disabled.getPruneColumns());
+    Assertions.assertFalse(disabled.getDirectRead());
+    Assertions.assertNotEquals(unset, disabled);
+    Assertions.assertEquals(disabled, mapper.readValue(mapper.writeValueAsString(disabled), InputFormat.class));
   }
 }

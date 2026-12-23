@@ -71,8 +71,8 @@ public class ProjectingGroupReadSupportTest
     );
     final ProjectingGroupReadSupport.Projection projection =
         ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, new JSONPathSpec(true, null));
-    Assertions.assertNull(projection.fullReadReason);
-    Assertions.assertEquals(ImmutableSet.of("ts", "dim1", "metric_in"), projection.requiredFields);
+    Assertions.assertNull(projection.fullReadReason());
+    Assertions.assertEquals(ImmutableSet.of("ts", "dim1", "metric_in"), projection.requiredFields());
   }
 
   @Test
@@ -91,7 +91,7 @@ public class ProjectingGroupReadSupportTest
     );
     Assertions.assertEquals(
         ImmutableSet.of("ts", "dim1", "nested"),
-        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, flattenSpec).requiredFields
+        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, flattenSpec).requiredFields()
     );
 
     // The filter refers to another column through the root, so it is not known which columns are needed.
@@ -100,7 +100,7 @@ public class ProjectingGroupReadSupportTest
         ImmutableList.of(new JSONPathFieldSpec(JSONPathFieldType.PATH, "x", "$.nested[?(@.x > $.unused1)].x"))
     );
     Assertions.assertNotNull(
-        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, rootReference).fullReadReason
+        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, rootReference).fullReadReason()
     );
   }
 
@@ -113,7 +113,7 @@ public class ProjectingGroupReadSupportTest
         ColumnsFilter.exclusionBased(Collections.emptySet())
     );
     Assertions.assertNotNull(
-        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, new JSONPathSpec(true, null)).fullReadReason
+        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, new JSONPathSpec(true, null)).fullReadReason()
     );
   }
 
@@ -161,7 +161,7 @@ public class ProjectingGroupReadSupportTest
     );
     Assertions.assertEquals(
         ImmutableSet.of("ts", "dim1", "dim2"),
-        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, new JSONPathSpec(true, null)).requiredFields
+        ProjectingGroupReadSupport.computeProjection(FILE_FIELDS, schema, new JSONPathSpec(true, null)).requiredFields()
     );
   }
 

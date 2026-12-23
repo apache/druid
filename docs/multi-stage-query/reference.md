@@ -252,8 +252,8 @@ The function takes the following named arguments:
 | `paths` | `VARCHAR ARRAY` | All | Required. Files, directories, or glob patterns, as described for the `paths` property of the [HDFS input source](../ingestion/input-sources.md#hdfs-input-source). | None |
 | `format` | `VARCHAR` | All | Required. One of `parquet`, `orc`, `json`, `csv`, or `tsv`. `parquet` requires the `druid-parquet-extensions` extension, and `orc` requires `druid-orc-extensions`. | None |
 | `binaryAsString` | `BOOLEAN` | `parquet`, `orc` | Whether to read binary columns which are not marked as strings as UTF-8 strings. | `FALSE` |
-| `pruneColumns` | `BOOLEAN` | `parquet` | Whether to read only the columns that the query uses. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `FALSE` |
-| `directRead` | `BOOLEAN` | `parquet` | Whether to read files in place instead of copying them to local disk first. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `FALSE` |
+| `pruneColumns` | `BOOLEAN` | `parquet` | Whether to read only the columns that the query uses. Set to `FALSE` to read every column. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `TRUE` |
+| `directRead` | `BOOLEAN` | `parquet` | Whether to read files in place instead of copying them to local disk first. Set to `FALSE` to copy them. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `TRUE` |
 | `listDelimiter` | `VARCHAR` | `csv`, `tsv` | Delimiter between the values of a multi-value column. | Ctrl+A |
 | `skipHeaderRows` | `BIGINT` | `csv`, `tsv` | Number of rows to skip at the start of each file. | `0` |
 | `delimiter` | `VARCHAR` | `tsv` | Delimiter between columns. | Tab |

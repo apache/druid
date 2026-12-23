@@ -198,7 +198,7 @@ public class ParquetColumnPruningIngestionTest
         """
     );
 
-    Assertions.assertNotNull(projection(dataSchema).fullReadReason);
+    Assertions.assertNotNull(projection(dataSchema).fullReadReason());
     final List<String> rows = assertSameIndex(dataSchema);
     // The column "unused" of the Parquet file is not named in the spec.
     // It is discovered as a dimension because of "includeAllDimensions", so it must be ingested.
@@ -304,11 +304,11 @@ public class ParquetColumnPruningIngestionTest
   }
 
   @ParameterizedTest
-  @CsvSource({", true", "true, false", "false, true"})
+  @CsvSource({", false", "true, false", "false, true"})
   public void testPruneColumnsProperty(Boolean pruneColumns, boolean expectUnusedColumn) throws Exception
   {
     // The spec doesn't name the column "unused", so it is read only when pruning is off.
-    // The empty first value in @CsvSource is null: "pruneColumns" is not set, which leaves pruning off.
+    // The empty first value in @CsvSource is null: "pruneColumns" is not set, which leaves pruning on.
     final DataSchema dataSchema = parseDataSchema(
         """
         {
@@ -366,8 +366,8 @@ public class ParquetColumnPruningIngestionTest
   private static void assertPruned(DataSchema dataSchema, String... expected)
   {
     final ProjectingGroupReadSupport.Projection projection = projection(dataSchema);
-    Assertions.assertNull(projection.fullReadReason);
-    Assertions.assertEquals(ImmutableSet.copyOf(expected), projection.requiredFields);
+    Assertions.assertNull(projection.fullReadReason());
+    Assertions.assertEquals(ImmutableSet.copyOf(expected), projection.requiredFields());
   }
 
   private ParquetReader reader(DataSchema dataSchema, @Nullable Boolean prune)

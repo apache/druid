@@ -21,9 +21,7 @@ package org.apache.druid.data.input.parquet;
 
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
-import org.apache.druid.data.input.impl.DimensionSchema;
 import org.apache.druid.data.input.impl.DimensionsSpec;
-import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.query.aggregation.AggregatorFactory;
@@ -177,20 +175,9 @@ class ProjectingGroupReadSupport extends GroupReadSupport
       return Projection.fullRead("the flattenSpec needs every column, or the spec uses every column");
     }
 
-    // Transform and aggregator inputs are not visible here directly, but they are part of the columns filter.
+    // Transform, aggregator and spatial dimension inputs are not visible here directly,
+    // but they are part of the columns filter.
     final Set<String> required = new LinkedHashSet<>(fromSpec);
-    // A spatial dimension is named after its output, but SpatialDimensionRowTransformer reads its "dims" inputs,
-    // which the columns filter does not list.
-    for (DimensionSchema dimension : dimensionsSpec.getDimensions()) {
-      if (dimension instanceof NewSpatialDimensionSchema) {
-        // "dims" is omitted when the file already holds the joined coordinate, which is read by the dimension's name.
-        final List<String> spatialInputs = ((NewSpatialDimensionSchema) dimension).getDims();
-        if (spatialInputs != null) {
-          required.addAll(spatialInputs);
-        }
-      }
-    }
-
     for (String field : fileFields) {
       if (columnsFilter.apply(field)) {
         required.add(field);
@@ -209,19 +196,12 @@ class ProjectingGroupReadSupport extends GroupReadSupport
     return new Projection(required, null);
   }
 
-  static class Projection
+  /**
+   * @param requiredFields the fields to read; empty when every column is read
+   * @param fullReadReason null when pruning applies; otherwise why every column is read
+   */
+  record Projection(Set<String> requiredFields, @Nullable String fullReadReason)
   {
-    final Set<String> requiredFields;
-    // Null when pruning applies; otherwise why every column is read.
-    @Nullable
-    final String fullReadReason;
-
-    Projection(Set<String> requiredFields, @Nullable String fullReadReason)
-    {
-      this.requiredFields = requiredFields;
-      this.fullReadReason = fullReadReason;
-    }
-
     static Projection fullRead(String reason)
     {
       return new Projection(Collections.emptySet(), reason);

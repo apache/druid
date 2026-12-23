@@ -41,13 +41,15 @@ public class ParquetInputFormat extends NestedInputFormat
 {
   static final long SCALE_FACTOR = 8L;
   private final boolean binaryAsString;
+
   /**
-   * Whether to read only the columns the ingestion needs. Off unless the spec turns it on.
+   * Whether to read only the columns the ingestion needs. On unless the spec turns it off.
    */
   private final boolean pruneColumns;
+
   /**
    * Whether to read files in place instead of copying them to local disk first, if the input source supports it.
-   * Off unless the spec turns it on.
+   * On unless the spec turns it off.
    */
   private final boolean directRead;
   private final Configuration conf;
@@ -82,8 +84,8 @@ public class ParquetInputFormat extends NestedInputFormat
   {
     super(flattenSpec);
     this.binaryAsString = binaryAsString == null ? false : binaryAsString;
-    this.pruneColumns = pruneColumns == null ? false : pruneColumns;
-    this.directRead = directRead == null ? false : directRead;
+    this.pruneColumns = pruneColumns == null ? true : pruneColumns;
+    this.directRead = directRead == null ? true : directRead;
     this.conf = conf;
   }
 
@@ -114,15 +116,19 @@ public class ParquetInputFormat extends NestedInputFormat
     return binaryAsString;
   }
 
+  /**
+   * Always written: NON_DEFAULT would leave out false, and the tasks that read the spec back would turn pruning on.
+   */
   @JsonProperty
-  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
   public boolean getPruneColumns()
   {
     return pruneColumns;
   }
 
+  /**
+   * Always written, for the same reason as {@link #getPruneColumns()}.
+   */
   @JsonProperty
-  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
   public boolean getDirectRead()
   {
     return directRead;

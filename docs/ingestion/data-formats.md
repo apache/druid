@@ -319,8 +319,8 @@ Configure the Parquet `inputFormat` to load Parquet data as follows:
 | `type` | String | Set value to `parquet`. | yes |
 | `flattenSpec` | JSON Object | Define a [`flattenSpec`](#flattenspec) to extract nested values from a Parquet file. Only 'path' expressions are supported ('jq' and 'tree' are unavailable). | no (default will auto-discover 'root' level properties) |
 | `binaryAsString` | Boolean | Specifies if the bytes parquet column which is not logically marked as a string or enum type should be treated as a UTF-8 encoded string. | no (default = false) |
-| `pruneColumns` | Boolean | Specifies if only the columns that the ingestion needs are read, instead of every column in the file. | no (default = false) |
-| `directRead` | Boolean | Specifies if files are read in place, instead of being copied to local disk first, when the input source supports it. | no (default = false) |
+| `pruneColumns` | Boolean | Specifies if only the columns that the ingestion needs are read, instead of every column in the file. | no (default = true) |
+| `directRead` | Boolean | Specifies if files are read in place, instead of being copied to local disk first, when the input source supports it. | no (default = true) |
 
 For example:
 
@@ -344,9 +344,9 @@ For example:
 }
 ```
 
-By default, Druid reads every column of a Parquet file. Set `pruneColumns` to `true` to read only the columns that the
-ingestion needs, which is faster when a file has many columns that the ingestion doesn't use. Druid still reads every
-column when:
+By default, Druid reads only the columns of a Parquet file that the ingestion needs, which is faster when a file has many
+columns that the ingestion doesn't use. If a column that the file contains is unexpectedly null or missing after
+ingestion, set `pruneColumns` to `false` to read every column. Druid also reads every column when:
 
 - dimensions are discovered from the data, or `includeAllDimensions` is set
 - a `flattenSpec` path uses a filter, a function or a name in double quotes, or starts with a wildcard, an index or a
@@ -356,10 +356,10 @@ column when:
 
 If `parquet.read.schema` is set in the Hadoop configuration, Druid reads that schema instead.
 
-By default, Druid copies each Parquet file to local disk before reading it. Set `directRead` to `true` to read files in
-place, so that only the parts of the file that are needed are transferred. This works best together with `pruneColumns`.
-Only the [HDFS input source](./input-sources.md#hdfs-input-source) supports this. Druid still copies files from other
-input sources, and files whose name has a compression extension, such as `.gz`.
+By default, Druid reads Parquet files from the [HDFS input source](./input-sources.md#hdfs-input-source) in place, so that
+only the parts of the file that are needed are transferred. If tasks fail to read files this way, set `directRead` to
+`false` to copy each file to local disk before reading it. Druid always copies files from other input sources, and files
+whose name has a compression extension, such as `.gz`.
 
 ### Avro Stream
 
