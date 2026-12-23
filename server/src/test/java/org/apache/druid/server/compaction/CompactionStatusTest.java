@@ -36,6 +36,7 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.RollupTableProjectionSpec;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.granularity.GranularitySpec;
 import org.apache.druid.indexer.granularity.SegmentGranularitySpec;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
@@ -272,6 +273,25 @@ public class CompactionStatusTest
             ClientCompactionTaskQueryTuningConfig.from(config)
         )
     );
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"maxRowsPerSegment", "maxTotalRows"})
+  public void testInvalidLegacyLimitsFailDuringStatusEvaluation(final String property) throws IOException
+  {
+    final String legacyLimit = "maxRowsPerSegment".equals(property)
+                               ? "\"maxRowsPerSegment\":0"
+                               : "\"tuningConfig\":{\"maxTotalRows\":0}";
+    final InlineSchemaDataSourceCompactionConfig config = new DefaultObjectMapper().readValue(
+        "{\"dataSource\":\"" + TestDataSource.WIKI + "\"," + legacyLimit + "}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    final DruidException exception = Assertions.assertThrows(
+        DruidException.class,
+        () -> CompactionStatus.compute(List.of(WIKI_SEGMENT), config, null)
+    );
+    Assertions.assertEquals(DruidException.Category.INVALID_INPUT, exception.getCategory());
+    Assertions.assertEquals(property + " must be greater than 0", exception.getMessage());
   }
 
   @Test

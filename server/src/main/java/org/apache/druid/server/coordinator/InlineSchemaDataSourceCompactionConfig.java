@@ -29,11 +29,13 @@ import org.apache.druid.client.indexing.ClientCompactionTaskQueryTuningConfig;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.BaseTableProjectionSpec;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.segment.transform.CompactionTransformSpec;
+import org.apache.druid.timeline.CompactionState;
 import org.joda.time.Interval;
 import org.joda.time.Period;
 
@@ -64,6 +66,8 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
   private final List<Interval> skipIntervals;
   @Nullable
   private final UserCompactionTaskQueryTuningConfig tuningConfig;
+  @Nullable
+  private final DruidException partitionsSpecConversionError;
   @Nullable
   private final UserCompactionTaskGranularityConfig granularitySpec;
   @Nullable
@@ -113,7 +117,9 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
     this.maxRowsPerSegment = maxRowsPerSegment;
     this.skipOffsetFromLatest = skipOffsetFromLatest == null ? DEFAULT_SKIP_OFFSET_FROM_LATEST : skipOffsetFromLatest;
     this.skipIntervals = Configs.valueOrDefault(skipIntervals, List.of());
-    this.tuningConfig = convertLegacyPartitionsSpec(maxRowsPerSegment, tuningConfig);
+    final ConvertedTuningConfig converted = convertLegacyPartitionsSpec(maxRowsPerSegment, tuningConfig);
+    this.tuningConfig = converted.tuningConfig();
+    this.partitionsSpecConversionError = converted.error();
     this.ioConfig = ioConfig;
     this.granularitySpec = granularitySpec;
     this.metricsSpec = metricsSpec;
@@ -125,18 +131,25 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
     this.engine = engine;
   }
 
-  @Nullable
-  private static UserCompactionTaskQueryTuningConfig convertLegacyPartitionsSpec(
+  private static ConvertedTuningConfig convertLegacyPartitionsSpec(
       @Nullable final Integer maxRowsPerSegment,
       @Nullable final UserCompactionTaskQueryTuningConfig tuningConfig
   )
   {
-    final PartitionsSpec partitionsSpec = ClientCompactionTaskQueryTuningConfig.resolvePartitionsSpec(
-        tuningConfig,
-        maxRowsPerSegment
-    );
+    final PartitionsSpec partitionsSpec;
+    try {
+      partitionsSpec = ClientCompactionTaskQueryTuningConfig.resolvePartitionsSpec(tuningConfig, maxRowsPerSegment);
+    }
+    catch (DruidException e) {
+      if (e.getCategory() != DruidException.Category.INVALID_INPUT) {
+        throw e;
+      }
+      // Keep stored configs readable so an invalid legacy limit cannot block updates or deletes for other datasources.
+      // Retain the error so execution cannot mistake a failed conversion for an omitted setting.
+      return new ConvertedTuningConfig(tuningConfig, e);
+    }
     if (partitionsSpec == null || (tuningConfig != null && partitionsSpec == tuningConfig.getPartitionsSpec())) {
-      return tuningConfig;
+      return new ConvertedTuningConfig(tuningConfig, null);
     }
 
     final UserCompactionTaskQueryTuningConfig.Builder builder = tuningConfig == null
@@ -144,7 +157,17 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
                                                                : tuningConfig.toBuilder();
     // Keep an omitted total-row limit unresolved: native compaction supplies its default during execution,
     // while MSQ requires this setting to be absent.
-    return builder.partitionsSpec(partitionsSpec).build();
+    return new ConvertedTuningConfig(
+        builder.partitionsSpec(partitionsSpec).build(),
+        null
+    );
+  }
+
+  private record ConvertedTuningConfig(
+      @Nullable UserCompactionTaskQueryTuningConfig tuningConfig,
+      @Nullable DruidException error
+  )
+  {
   }
 
   @JsonProperty
@@ -280,8 +303,24 @@ public class InlineSchemaDataSourceCompactionConfig implements DataSourceCompact
   }
 
   @Override
+  public CompactionState toCompactionState()
+  {
+    // Legacy limits were previously converted here during compaction-status evaluation, not when loading stored configs.
+    if (partitionsSpecConversionError != null) {
+      throw partitionsSpecConversionError;
+    }
+    return DataSourceCompactionConfig.super.toCompactionState();
+  }
+
+  @Override
   public CompactionConfigValidationResult validate(ClusterCompactionConfig clusterCompactionConfig)
   {
+    if (partitionsSpecConversionError != null) {
+      return CompactionConfigValidationResult.failure(
+          "Invalid legacy row limits: %s",
+          partitionsSpecConversionError.getMessage()
+      );
+    }
     return ClientCompactionRunnerInfo.validateCompactionConfig(this, clusterCompactionConfig.getEngine());
   }
 

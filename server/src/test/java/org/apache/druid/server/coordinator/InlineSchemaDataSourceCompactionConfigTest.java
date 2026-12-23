@@ -29,6 +29,7 @@ import org.apache.druid.data.input.impl.ClusteredValueGroupsBaseTableProjectionS
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.CompactionEngine;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.indexer.partitions.HashedPartitionsSpec;
@@ -132,6 +133,35 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
     Assertions.assertEquals(new DynamicPartitionsSpec(12345, null), config.getTuningConfig().getPartitionsSpec());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "\"maxRowsPerSegment\":0",
+      "\"maxRowsPerSegment\":-2",
+      "\"tuningConfig\":{\"maxTotalRows\":0}",
+      "\"tuningConfig\":{\"maxTotalRows\":-2}"
+  })
+  public void testInvalidLegacyLimitsRemainReadable(final String legacyLimit) throws IOException
+  {
+    final InlineSchemaDataSourceCompactionConfig config = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"dataSource\"," + legacyLimit + "}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    final InlineSchemaDataSourceCompactionConfig roundTrip = OBJECT_MAPPER.readValue(
+        OBJECT_MAPPER.writeValueAsBytes(config),
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(config, roundTrip);
+    Assertions.assertEquals(config, config.toBuilder().build());
+    Assertions.assertThrows(DruidException.class, config::toCompactionState);
+    Assertions.assertThrows(DruidException.class, roundTrip::toCompactionState);
+    for (final CompactionEngine engine : CompactionEngine.values()) {
+      final CompactionConfigValidationResult validation = config.toBuilder().withEngine(engine).build()
+          .validate(ClusterCompactionConfig.builder().build());
+      Assertions.assertFalse(validation.isValid());
+      Assertions.assertTrue(validation.getReason().startsWith("Invalid legacy row limits:"));
+    }
+  }
+
   @Test
   public void testUnspecifiedPartitionsSpecRemainsUnspecified()
   {
@@ -139,6 +169,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
         .forDataSource("dataSource")
         .build();
     Assertions.assertNull(config.getTuningConfig());
+    Assertions.assertNull(config.toCompactionState().getPartitionsSpec());
 
     final UserCompactionTaskQueryTuningConfig tuningConfig = UserCompactionTaskQueryTuningConfig.builder()
         .maxRowsInMemory(12345)
@@ -161,6 +192,7 @@ public class InlineSchemaDataSourceCompactionConfigTest extends InitializedNullH
       final InlineSchemaDataSourceCompactionConfig config = readLegacyConfig(10, tuningConfig);
       Assertions.assertEquals(tuningConfig, config.getTuningConfig());
       Assertions.assertEquals(partitionsSpec, config.getTuningConfig().getPartitionsSpec());
+      Assertions.assertEquals(partitionsSpec, readLegacyConfig(0, tuningConfig).getTuningConfig().getPartitionsSpec());
     }
   }
 
