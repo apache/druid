@@ -755,10 +755,7 @@ public class ProjectionSpecTranslator
   }
 
   /**
-   * Reject a body that plans to post-aggregations, which compute a column no layout can store. The two ways to get
-   * there are opposite mistakes — computing over the aggregates, as {@code AVG} does since it plans to a sum divided
-   * by a count, or computing over a grouping column instead of selecting it as grouped — and both arrive as the same
-   * non-empty list, so they are told apart by what the computation reads.
+   * Reject a body that plans to post-aggregations, which compute a column no layout can store
    */
   private static void rejectComputedColumns(
       final String projectionName,
@@ -779,8 +776,7 @@ public class ProjectionSpecTranslator
   }
 
   /**
-   * Whether the post-aggregations read the grouping and nothing else. Reading neither counts as computing over the
-   * aggregates, which is the general case.
+   * Whether the post-aggregations read the grouping and nothing else.
    */
   private static boolean computedOnlyFromGrouping(
       final List<PostAggregator> postAggregators,
