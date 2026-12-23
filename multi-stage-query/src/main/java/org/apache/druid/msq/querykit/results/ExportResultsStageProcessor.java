@@ -58,6 +58,8 @@ import java.util.List;
 @JsonTypeName("exportResults")
 public class ExportResultsStageProcessor implements StageProcessor<List<String>, Object>
 {
+  private static final TypeReference<List<String>> TYPE_REFERENCE_LIST_STRING = new TypeReference<>() {};
+
   private final String queryId;
   private final ExportStorageProvider exportStorageProvider;
   private final ResultFormat exportFormat;
@@ -183,7 +185,7 @@ public class ExportResultsStageProcessor implements StageProcessor<List<String>,
   @Nullable
   public TypeReference<List<String>> getResultTypeReference()
   {
-    return new TypeReference<>() {};
+    return TYPE_REFERENCE_LIST_STRING;
   }
 
   @Override

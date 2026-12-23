@@ -56,7 +56,7 @@ public final class JsonConfigTesterBaseTest
     propertyValues.put(getPropertyKey("list"), "[\"one\",\"two\"]");
     propertyValues.put(getPropertyKey("set"), "[\"three\",\"four\"]");
     propertyValues.put(getPropertyKey("map"), "{\"k1\": \"v1\", \"k2\": \"v2\"}");
-    testProperties.putAll(propertyValues);
+    propertyValues.forEach(testProperties::setProperty);
     configProvider.inject(testProperties, configurator);
     Sample results = configProvider.get();
 

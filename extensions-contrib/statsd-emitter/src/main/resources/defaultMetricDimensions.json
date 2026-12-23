@@ -126,7 +126,7 @@
   "segment/loadQueue/count" : { "dimensions" : ["server"], "type" : "gauge" },
   "segment/dropQueue/count" : { "dimensions" : ["server"], "type" : "gauge" },
   "segment/size" : { "dimensions" : ["dataSource"], "type" : "gauge" },
-  "segment/overShadowed/count" : { "dimensions" : [], "type" : "gauge" },
+  "segment/overshadowed/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
 
   "segment/metadataCache/sync/time": { "dimensions": [ "host", "service" ], "type" : "timer" },
 
@@ -173,7 +173,7 @@
 
   "jetty/numOpenConnections": { "dimensions" : [], "type" : "gauge" },
   "jetty/threadPool/total": { "dimensions" : [], "type" : "gauge" },
-  "jetty/threadPool/ready": { "dimensions" : [], "type" : "gauge" },
+  "jetty/threadPool/reserved": { "dimensions" : [], "type" : "gauge" },
   "jetty/threadPool/utilized": { "dimensions" : [], "type" : "gauge" },
   "jetty/threadPool/utilizationRate": { "dimensions" : [], "type" : "gauge" },
   "jetty/threadPool/idle": { "dimensions" : [], "type" : "gauge" },

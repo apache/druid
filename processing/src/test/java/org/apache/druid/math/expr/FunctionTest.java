@@ -205,6 +205,8 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertExpr("substring(x,y,1)", "o");
     assertExpr("substring(x,0,-1)", "foo");
     assertExpr("substring(x,0,100)", "foo");
+    // index + length overflows an int, the rest of the string is still returned
+    assertExpr("substring(x,1,2147483647)", "oo");
   }
 
   @Test
@@ -619,6 +621,10 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_concat(0, [1, 2, 3])", new Long[]{0L, 1L, 2L, 3L});
     assertArrayExpr("array_concat(map(y -> y * 3, b), [1, 2, 3])", new Long[]{3L, 6L, 9L, 12L, 15L, 1L, 2L, 3L});
     assertArrayExpr("array_concat(0, 1)", new Long[]{0L, 1L});
+    // the second array is cast to the type of the first array
+    assertArrayExpr("array_concat([1, 2], [3.5, 4.5])", new Long[]{1L, 2L, 3L, 4L});
+    assertArrayExpr("array_concat([1.5, 2.5], [3, 4])", new Double[]{1.5, 2.5, 3.0, 4.0});
+    assertArrayExpr("array_concat(['a', 'b'], [1, 2])", new String[]{"a", "b", "1", "2"});
   }
 
   @Test
@@ -640,6 +646,10 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_set_add_all(0, [1, 2, 3])", new Long[]{0L, 1L, 2L, 3L});
     assertArrayExpr("array_set_add_all(map(y -> y * 3, b), [1, 2, 3])", new Long[]{1L, 2L, 3L, 6L, 9L, 12L, 15L});
     assertArrayExpr("array_set_add_all(0, 1)", new Long[]{0L, 1L});
+    // the second array is cast to the type of the first array
+    assertArrayExpr("array_set_add_all([1, 2], [2.0, 3.0])", new Long[]{1L, 2L, 3L});
+    assertArrayExpr("array_set_add_all([1, 2], ['2', '3'])", new Long[]{1L, 2L, 3L});
+    assertArrayExpr("array_set_add_all(['a', 'b'], [1, 2])", new String[]{"1", "2", "a", "b"});
   }
 
   @Test

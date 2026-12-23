@@ -45,12 +45,18 @@ import java.util.Map;
 public class HdfsInputFormats
 {
   public static final String BINARY_AS_STRING_PARAMETER = "binaryAsString";
+  public static final String PRUNE_COLUMNS_PARAMETER = "pruneColumns";
+  public static final String DIRECT_READ_PARAMETER = "directRead";
 
   static final List<InputFormatDefn> DEFNS = List.of(
       new InputFormats.CsvFormatDefn(),
       new InputFormats.DelimitedFormatDefn(),
       new InputFormats.JsonFormatDefn(),
-      new ExtensionFormatDefn("parquet", "druid-parquet-extensions", List.of(BINARY_AS_STRING_PARAMETER)),
+      new ExtensionFormatDefn(
+          "parquet",
+          "druid-parquet-extensions",
+          List.of(BINARY_AS_STRING_PARAMETER, PRUNE_COLUMNS_PARAMETER, DIRECT_READ_PARAMETER)
+      ),
       new ExtensionFormatDefn("orc", "druid-orc-extensions", List.of(BINARY_AS_STRING_PARAMETER))
   );
 

@@ -52,9 +52,13 @@ import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.external.ExternalInputSlice;
 import org.apache.druid.msq.input.stage.StageInputSlice;
 import org.apache.druid.msq.kernel.StageDefinition;
+import org.apache.druid.msq.util.MultiStageQueryContext;
 import org.apache.druid.query.Query;
+import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.filter.SegmentPruner;
 import org.apache.druid.query.planning.ExecutionVertex;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.loading.AcquireMode;
 import org.apache.druid.utils.CollectionUtils;
@@ -229,6 +233,7 @@ public abstract class BaseLeafStageProcessor extends BasicStageProcessor
   )
   {
     final BaseLeafStageProcessor factory = this;
+    final boolean prefetch = MultiStageQueryContext.isSegmentLoadAheadPrefetch(context.workOrder().getWorkerContext());
 
     return new ChainedProcessorManager<>(
         new BaseLeafFrameProcessorManager(
@@ -237,7 +242,8 @@ public abstract class BaseLeafStageProcessor extends BasicStageProcessor
             frameWriterFactoryQueue,
             channelQueue,
             context.frameContext(),
-            factory
+            factory,
+            prefetch
         ),
         objects -> {
           if (objects == null || objects.isEmpty()) {
@@ -260,7 +266,8 @@ public abstract class BaseLeafStageProcessor extends BasicStageProcessor
               frameWriterFactoryQueue,
               channelQueue,
               context.frameContext(),
-              factory
+              factory,
+              prefetch
           );
         }
     );
@@ -314,6 +321,29 @@ public abstract class BaseLeafStageProcessor extends BasicStageProcessor
   protected InputPruner getInputPruner()
   {
     return InputPruner.INCLUDE_ALL;
+  }
+
+  /**
+   * Spec of the cursor that the processor from {@link #makeProcessor} builds over {@code mappedSegment} when it
+   * processes the segment of {@code descriptor}, so that the {@link ReadableInputQueue} for this stage's base inputs
+   * can load what the cursor reads while it loads the segment ahead of it being needed (see {@link SegmentPrefetcher}
+   * and {@link org.apache.druid.segment.CursorFactory#prefetch}). Returns null when the processor builds no cursor, or
+   * when nothing is known about what it will read, in which case the segment is handed out without a prefetch. The
+   * default returns null. Only matters when the stage acquires segments partially (see {@link #getDefaultAcquireMode}):
+   * a fully loaded segment has nothing left to load, and the queue treats its prefetch as none.
+   * <p>
+   * Called once per segment when its prefetch starts, with the input's {@link SegmentMapFunction} applied so it is
+   * transformed to the same form as the processor sees it. Implementations may return a narrower spec than the
+   * processor's, such as one restricted to only the columns its filter reads, and even vary the spec over time to adapt
+   * to what is actually processed. The processor loads whatever the prefetch did not on demand.
+   *
+   * @param mappedSegment the segment, mapped. Valid only for the duration of the call.
+   * @param descriptor    descriptor the segment is processed with
+   */
+  @Nullable
+  protected CursorBuildSpec makePrefetchCursorBuildSpec(final Segment mappedSegment, final SegmentDescriptor descriptor)
+  {
+    return null;
   }
 
   /**

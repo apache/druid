@@ -467,7 +467,7 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
     verifySystemSchemaQuery(
         stateOnlyUserClient,
         SYS_SCHEMA_SERVER_SEGMENTS_QUERY,
-        "server,segment_id"
+        "server,segment_id,datasource"
     );
 
     verifySystemSchemaQuery(
@@ -1070,9 +1070,10 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
         + "localhost:8091,localhost,8091,-1,indexer,_default_tier,0,0,";
 
     adminServerSegments = StringUtils.format(
-        "server,segment_id\n"
-        + "localhost:8083,%s",
-        segmentId
+        "server,segment_id,datasource\n"
+        + "localhost:8083,%s,%s",
+        segmentId,
+        dataSource
     );
   }
 

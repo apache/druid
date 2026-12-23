@@ -81,6 +81,19 @@ public interface InputEntity
   InputStream openRaw() throws IOException;
 
   /**
+   * Opens the input entity for random access, for readers that need only parts of it.
+   * It must provide the same bytes as {@link #open()}.
+   *
+   * Returns null if that isn't supported, which includes entities that {@link #open()} decompresses.
+   * Callers must then use {@link #open()} or {@link #fetch} instead.
+   */
+  @Nullable
+  default SeekableInput openSeekable() throws IOException
+  {
+    return null;
+  }
+
+  /**
    * Fetches the input entity into the local storage.
    * This method might be preferred instead of {@link #open()}, for example
    *
