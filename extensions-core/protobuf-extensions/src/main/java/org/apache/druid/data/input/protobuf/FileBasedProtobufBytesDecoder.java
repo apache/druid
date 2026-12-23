@@ -58,10 +58,9 @@ public class FileBasedProtobufBytesDecoder extends DescriptorBasedProtobufBytesD
   @Override
   protected DescriptorProtos.FileDescriptorSet loadFileDescriptorSet()
   {
-    InputStream fin;
     DescriptorProtos.FileDescriptorSet descriptorSet;
     try {
-      fin = this.getClass().getClassLoader().getResourceAsStream(descriptorFilePath);
+      InputStream fin = this.getClass().getClassLoader().getResourceAsStream(descriptorFilePath);
       if (fin == null) {
         URL url;
         try {
@@ -84,7 +83,9 @@ public class FileBasedProtobufBytesDecoder extends DescriptorBasedProtobufBytesD
           descriptorSet = DescriptorProtos.FileDescriptorSet.parseFrom(urlIn);
         }
       } else {
-        descriptorSet = DescriptorProtos.FileDescriptorSet.parseFrom(fin);
+        try (InputStream in = fin) {
+          descriptorSet = DescriptorProtos.FileDescriptorSet.parseFrom(in);
+        }
       }
 
       if (descriptorSet.getFileCount() == 0) {
