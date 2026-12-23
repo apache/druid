@@ -35,6 +35,7 @@ import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.BitmapResultFactory;
 import org.apache.druid.query.DefaultQueryMetrics;
 import org.apache.druid.query.DruidProcessingConfig;
+import org.apache.druid.query.Druids;
 import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
@@ -61,6 +62,9 @@ import org.apache.druid.query.groupby.GroupByResourcesReservationPool;
 import org.apache.druid.query.groupby.GroupByStatsProvider;
 import org.apache.druid.query.groupby.GroupingEngine;
 import org.apache.druid.query.policy.RowFilterPolicy;
+import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
+import org.apache.druid.query.timeseries.TimeseriesQuery;
+import org.apache.druid.query.timeseries.TimeseriesQueryEngine;
 import org.apache.druid.query.topn.DimensionTopNMetricSpec;
 import org.apache.druid.query.topn.LexicographicTopNMetricSpec;
 import org.apache.druid.query.topn.TopNMetricSpec;
@@ -76,6 +80,7 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.SimpleColumnIndexCapabilities;
 import org.apache.druid.segment.column.StringEncodingStrategy;
 import org.apache.druid.segment.data.ConciseBitmapSerdeFactory;
+import org.apache.druid.segment.filter.AndFilter;
 import org.apache.druid.segment.filter.SelectorFilter;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
 import org.apache.druid.segment.index.BitmapColumnIndex;
@@ -111,6 +116,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 public class QueryableIndexCursorFactoryTest
@@ -737,8 +743,8 @@ public class QueryableIndexCursorFactoryTest
             counts(new QueryableIndexCursorFactory(index), CursorBuildSpec.builder(full).setQueryContext(QueryContext.empty()).build()),
             counts(factory, full)
         );
-        Assertions.assertNull(IndexOnlyAggregationCursor.tryCreate(looseInterval, null, full));
-        Assertions.assertNull(IndexOnlyAggregationCursor.tryCreate(
+        Assertions.assertFalse(isIndexOnly(looseInterval, null, full));
+        Assertions.assertFalse(isIndexOnly(
             looseInterval,
             inspector,
             CursorBuildSpec.builder(full).setInterval(Intervals.utc(START, START + 999)).build()
@@ -763,7 +769,7 @@ public class QueryableIndexCursorFactoryTest
           Assertions.assertFalse(scanHolder.isPreAggregated());
         }
         Assertions.assertEquals(counts(factory, scan), counts(factory, dictionary));
-        Assertions.assertNull(IndexOnlyAggregationCursor.tryCreate(
+        Assertions.assertFalse(isIndexOnly(
             index,
             null,
             CursorBuildSpec.builder(dictionary).setGroupingColumns(List.of("mv")).build()
@@ -797,11 +803,11 @@ public class QueryableIndexCursorFactoryTest
             )).build()
         );
         for (final CursorBuildSpec fallback : unsupported) {
-          Assertions.assertNull(IndexOnlyAggregationCursor.tryCreate(index, null, fallback), fallback.toString());
+          Assertions.assertFalse(isIndexOnly(index, null, fallback), fallback.toString());
         }
       }
       try (final QueryableIndex index = buildIndex(false, false)) {
-        Assertions.assertNull(IndexOnlyAggregationCursor.tryCreate(index, null, spec()));
+        Assertions.assertFalse(isIndexOnly(index, null, spec()));
       }
     }
 
@@ -882,17 +888,189 @@ public class QueryableIndexCursorFactoryTest
             @Override
             public <T> T computeBitmapResult(final BitmapResultFactory<T> resultFactory, final boolean includeUnknown)
             {
-              throw new AssertionError("An inexact index cannot be used without its row matcher");
+              return resultFactory.wrapAllTrue(selector.getBitmapFactory().complement(
+                  selector.getBitmapFactory().makeEmptyImmutableBitmap(), selector.getNumRows()
+              ));
             }
           };
         }
       };
       try (final QueryableIndex index = buildIndex(false, true)) {
-        Assertions.assertNull(IndexOnlyAggregationCursor.tryCreate(
-            index,
-            null,
-            CursorBuildSpec.builder(spec()).setFilter(filter).build()
-        ));
+        final CursorFactory factory = new QueryableIndexCursorFactory(index);
+        final CursorBuildSpec filtered = CursorBuildSpec.builder(spec()).setFilter(filter).build();
+        Assertions.assertFalse(isIndexOnly(index, null, filtered));
+        Assertions.assertEquals(
+            counts(factory, CursorBuildSpec.builder(filtered).setQueryContext(QueryContext.empty()).build()),
+            counts(factory, filtered)
+        );
+      }
+    }
+
+    @Test
+    public void testCountWithoutGrouping()
+    {
+      try (final QueryableIndex index = buildIndex(false, true);
+           final CloseableStupidPool<ByteBuffer> buffers = new CloseableStupidPool<>(
+               "index-only-count", () -> ByteBuffer.allocate(100_000)
+           )) {
+        final CursorFactory factory = new QueryableIndexCursorFactory(index);
+        final TimeseriesQueryEngine engine = new TimeseriesQueryEngine(buffers);
+        for (final String tenant : List.of("all", "A", "missing")) {
+          for (final boolean skipEmptyBuckets : List.of(false, true)) {
+            final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                                .dataSource("test")
+                                                .intervals(List.of(Intervals.ETERNITY))
+                                                .granularity(Granularities.ALL)
+                                                .filters("all".equals(tenant) ? null : new SelectorDimFilter("tenant", tenant, null))
+                                                .aggregators(new CountAggregatorFactory("n"), new CountAggregatorFactory("m"))
+                                                .context(Map.of("skipEmptyBuckets", skipEmptyBuckets))
+                                                .build();
+            final TimeseriesQuery fast = query.withOverriddenContext(ENABLED);
+            try (final CursorHolder holder = factory.makeCursorHolder(TimeseriesQueryEngine.makeCursorBuildSpec(fast, null))) {
+              Assertions.assertTrue(holder.isPreAggregated());
+            }
+            final var expected = engine.process(query, factory, null, null).toList();
+            final var actual = engine.process(fast, factory, null, null).toList();
+            Assertions.assertEquals(expected, actual);
+            if (!actual.isEmpty()) {
+              final long count = "all".equals(tenant) ? 1000L : "A".equals(tenant) ? 666L : 0L;
+              Assertions.assertEquals(count, actual.getFirst().getValue().getLongMetric("n"));
+              Assertions.assertEquals(count, actual.getFirst().getValue().getLongMetric("m"));
+            }
+          }
+        }
+        final CursorFactory restricted = new RestrictedCursorFactory(
+            factory,
+            RowFilterPolicy.from(new SelectorDimFilter("tenant", "A", null))
+        );
+        final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder().dataSource("test")
+                                            .intervals(List.of(Intervals.ETERNITY))
+                                            .granularity(Granularities.ALL)
+                                            .aggregators(new CountAggregatorFactory("n"))
+                                            .context(ENABLED)
+                                            .build();
+        Assertions.assertEquals(
+            666L,
+            engine.process(query, restricted, null, null).toList().getFirst().getValue().getLongMetric("n")
+        );
+        final TimeseriesQuery partial = query.withQuerySegmentSpec(
+            new MultipleIntervalSegmentSpec(List.of(Intervals.utc(START, START + 10)))
+        );
+        try (final CursorHolder holder = factory.makeCursorHolder(TimeseriesQueryEngine.makeCursorBuildSpec(partial, null))) {
+          Assertions.assertFalse(holder.isPreAggregated());
+        }
+        Assertions.assertEquals(
+            10L,
+            engine.process(partial, factory, null, null).toList().getFirst().getValue().getLongMetric("n")
+        );
+      }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"A,true", "B,false"})
+    public void testFilterBundleIsBuiltOnce(final String tenant, final boolean count)
+    {
+      final AtomicInteger builds = new AtomicInteger();
+      final Filter filter = new SelectorFilter("tenant", tenant)
+      {
+        @Override
+        public <T> FilterBundle makeFilterBundle(
+            final FilterBundle.Builder builder,
+            final BitmapResultFactory<T> resultFactory,
+            final int applyRowCount,
+            final int totalRowCount,
+            final boolean includeUnknown
+        )
+        {
+          builds.incrementAndGet();
+          return super.makeFilterBundle(builder, resultFactory, applyRowCount, totalRowCount, includeUnknown);
+        }
+      };
+      try (final QueryableIndex index = buildIndex(false, true)) {
+        final CursorFactory factory = new QueryableIndexCursorFactory(index);
+        final CursorBuildSpec fallback = CursorBuildSpec.builder(spec())
+                                                       .setAggregators(count ? List.of(new CountAggregatorFactory("n")) : List.of())
+                                                       .setFilter(filter)
+                                                       .build();
+        try (final CursorHolder holder = factory.makeCursorHolder(fallback)) {
+          Assertions.assertFalse(holder.isPreAggregated());
+          holder.canVectorize();
+          for (int pass = 0; pass < 2; pass++) {
+            final Cursor cursor = holder.asCursor();
+            int rows = 0;
+            while (!cursor.isDone()) {
+              rows++;
+              cursor.advance();
+            }
+            Assertions.assertEquals("A".equals(tenant) ? 666 : 334, rows);
+          }
+        }
+        Assertions.assertEquals(1, builds.get());
+      }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void testFilterAutoArrangementAndEarlyExit(final boolean autoArrange)
+    {
+      final AtomicInteger expensiveBuilds = new AtomicInteger();
+      final Filter expensive = new SelectorFilter("tenant", "A")
+      {
+        @Override
+        public BitmapColumnIndex getBitmapColumnIndex(final ColumnIndexSelector selector)
+        {
+          final BitmapColumnIndex delegate = super.getBitmapColumnIndex(selector);
+          return new BitmapColumnIndex()
+          {
+            @Override
+            public ColumnIndexCapabilities getIndexCapabilities()
+            {
+              return delegate.getIndexCapabilities();
+            }
+
+            @Override
+            public int estimatedComputeCost()
+            {
+              return Integer.MAX_VALUE;
+            }
+
+            @Override
+            public <T> T computeBitmapResult(final BitmapResultFactory<T> resultFactory, final boolean includeUnknown)
+            {
+              expensiveBuilds.incrementAndGet();
+              return delegate.computeBitmapResult(resultFactory, includeUnknown);
+            }
+          };
+        }
+      };
+      try (final QueryableIndex index = buildIndex(false, true)) {
+        final CursorBuildSpec filtered = CursorBuildSpec.builder(spec()).setAggregators(List.of())
+                                                       .setFilter(new AndFilter(List.of(
+                                                           expensive,
+                                                           new SelectorFilter("tenant", "missing")
+                                                       )))
+                                                       .setQueryContext(QueryContext.of(Map.of(
+                                                           "indexOnlyAggregation", true,
+                                                           "cursorAutoArrangeFilters", autoArrange
+                                                       )))
+                                                       .build();
+        try (final CursorHolder holder = new QueryableIndexCursorFactory(index).makeCursorHolder(filtered)) {
+          Assertions.assertFalse(holder.isPreAggregated());
+          holder.canVectorize();
+          Assertions.assertTrue(holder.asCursor().isDone());
+        }
+        Assertions.assertEquals(autoArrange ? 0 : 1, expensiveBuilds.get());
+      }
+    }
+
+    private boolean isIndexOnly(
+        final QueryableIndex index,
+        final TimeBoundaryInspector inspector,
+        final CursorBuildSpec spec
+    )
+    {
+      try (final CursorHolder holder = new QueryableIndexCursorFactory(index, inspector).makeCursorHolder(spec)) {
+        return holder.isPreAggregated();
       }
     }
 

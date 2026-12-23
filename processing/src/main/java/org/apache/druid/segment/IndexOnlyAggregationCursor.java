@@ -20,14 +20,11 @@
 package org.apache.druid.segment;
 
 import org.apache.druid.collections.bitmap.ImmutableBitmap;
-import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.collections.bitmap.WrappedImmutableRoaringBitmap;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.BaseQuery;
-import org.apache.druid.query.BitmapResultFactory;
-import org.apache.druid.query.DefaultBitmapResultFactory;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryContexts;
-import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -35,7 +32,6 @@ import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.extraction.ExtractionFn;
-import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.FilterBundle;
 import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
 import org.apache.druid.segment.column.ColumnCapabilities;
@@ -46,10 +42,10 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.data.IndexedInts;
 import org.apache.druid.segment.data.SingleIndexedInt;
-import org.apache.druid.segment.index.BitmapColumnIndex;
 import org.apache.druid.segment.index.semantic.DictionaryEncodedStringValueIndex;
-import org.apache.druid.utils.CloseableUtils;
 import org.roaringbitmap.PeekableIntIterator;
+import org.roaringbitmap.buffer.DruidRoaringBufferAccess;
+import org.roaringbitmap.buffer.ImmutableRoaringBitmap;
 
 import javax.annotation.Nullable;
 
@@ -80,7 +76,8 @@ final class IndexOnlyAggregationCursor
   static CursorHolder tryCreate(
       final QueryableIndex index,
       @Nullable final TimeBoundaryInspector timeBoundaryInspector,
-      final CursorBuildSpec spec
+      final CursorBuildSpec spec,
+      final QueryableIndexCursorHolder cursorHolder
   )
   {
     if (!spec.getQueryContext().get(QueryContextParameters.INDEX_ONLY_AGGREGATION)) {
@@ -118,41 +115,47 @@ final class IndexOnlyAggregationCursor
       }
       column = fields.getFirst();
     }
+    final ColumnCapabilities capabilities;
+    final DictionaryEncodedStringValueIndex dictionary;
+    final int cardinality;
+    final int costRatio = spec.getQueryContext().get(QueryContextParameters.INDEX_ONLY_COST_RATIO);
     if (column == null) {
-      return null;
-    }
+      if (!countRows) {
+        return null;
+      }
+      capabilities = null;
+      dictionary = null;
+      cardinality = 1;
+    } else {
+      final ColumnHolder holder = index.getColumnHolder(column);
+      if (holder == null) {
+        return null;
+      }
+      capabilities = holder.getCapabilities();
+      if (!capabilities.is(ValueType.STRING)
+          || !capabilities.hasMultipleValues().isFalse()
+          || !capabilities.isDictionaryEncoded().isTrue()) {
+        return null;
+      }
+      for (final AggregatorFactory aggregator : aggregators) {
+        if (aggregator.getClass() != CountAggregatorFactory.class && !aggregator.supportsDictionaryOnly(capabilities)) {
+          return null;
+        }
+      }
 
-    final ColumnHolder holder = index.getColumnHolder(column);
-    if (holder == null) {
-      return null;
-    }
-    final ColumnCapabilities capabilities = holder.getCapabilities();
-    if (!capabilities.is(ValueType.STRING)
-        || !capabilities.hasMultipleValues().isFalse()
-        || !capabilities.isDictionaryEncoded().isTrue()) {
-      return null;
-    }
-    for (final AggregatorFactory aggregator : aggregators) {
-      if (aggregator.getClass() != CountAggregatorFactory.class && !aggregator.supportsDictionaryOnly(capabilities)) {
+      final ColumnIndexSupplier supplier = holder.getIndexSupplier();
+      dictionary = supplier == null ? null : supplier.as(DictionaryEncodedStringValueIndex.class);
+      if (!(dictionary instanceof IdLookup)) {
+        return null;
+      }
+      cardinality = dictionary.getCardinality();
+      if (cardinality > MAX_DICTIONARY_CARDINALITY || (long) cardinality * costRatio > index.getNumRows()) {
         return null;
       }
     }
 
-    final ColumnIndexSupplier supplier = holder.getIndexSupplier();
-    final DictionaryEncodedStringValueIndex dictionary = supplier == null
-                                                        ? null
-                                                        : supplier.as(DictionaryEncodedStringValueIndex.class);
-    if (!(dictionary instanceof IdLookup)) {
-      return null;
-    }
-    final int cardinality = dictionary.getCardinality();
-    final int costRatio = spec.getQueryContext().get(QueryContextParameters.INDEX_ONLY_COST_RATIO);
-    if (cardinality > MAX_DICTIONARY_CARDINALITY || (long) cardinality * costRatio > index.getNumRows()) {
-      return null;
-    }
-
     // The persisted interval can be wider than the actual timestamps (for example after merging). Reuse exact,
-    // cached endpoints to recognize full row coverage; this does not enable partially covered data.
+    // cached endpoints to recognize full row coverage. This does not enable partially covered data.
     if (!spec.getInterval().contains(index.getDataInterval())
         && (timeBoundaryInspector == null
             || !timeBoundaryInspector.isMinMaxExact()
@@ -161,52 +164,39 @@ final class IndexOnlyAggregationCursor
       return null;
     }
 
-    final QueryMetrics<?> metrics = spec.getQueryMetrics();
-    final Closer closer = Closer.create();
-    boolean transferred = false;
-    try {
-      ImmutableBitmap matchingRows;
-      final FilterBundle.IndexBundleInfo filterInfo;
-      final Filter filter = spec.getFilter();
-      if (filter == null) {
-        matchingRows = null;
-        filterInfo = null;
-      } else {
-        final long bitmapConstructionStartNs = metrics == null ? 0 : System.nanoTime();
-        final ColumnCache selector = new ColumnCache(index, VirtualColumns.EMPTY, closer);
-        final BitmapColumnIndex filterIndex = filter.getBitmapColumnIndex(selector);
-        if (filterIndex == null || !filterIndex.getIndexCapabilities().isExact()) {
-          return null;
-        }
-        final BitmapResultFactory<?> bitmapResultFactory = metrics == null
-                                                          ? new DefaultBitmapResultFactory(index.getBitmapFactoryForDimensions())
-                                                          : metrics.makeBitmapResultFactory(index.getBitmapFactoryForDimensions());
-        matchingRows = computeMatchingRows(filterIndex, bitmapResultFactory, index.getNumRows());
-        final long bitmapConstructionTimeNs = metrics == null ? 0 : System.nanoTime() - bitmapConstructionStartNs;
-        if (matchingRows == null || matchingRows.isEmpty()) {
-          return null;
-        }
-        // Sparse filters make repeated intersections relatively expensive even for small dictionaries. Scale
-        // their estimated work by inverse selectivity, keeping arithmetic within the range of a long.
-        if (cardinality > (long) matchingRows.size() * matchingRows.size() / index.getNumRows() / costRatio) {
-          return null;
-        }
-        final int numMatchingRows = matchingRows.size();
-        if (numMatchingRows == index.getNumRows()) {
-          matchingRows = null;
-        } else if (countRows) {
-          // Counting intersections can lose to vectorized scans even for small dictionaries. Until selection
-          // accounts for bitmap layout, keep filtered COUNT on the ordinary path. Presence-only queries avoid it.
-          return null;
-        }
-        filterInfo = metrics == null
-                     ? null
-                     : new FilterBundle.IndexBundleInfo(filter::toString, numMatchingRows, bitmapConstructionTimeNs, null);
+    final FilterBundle filterBundle = cursorHolder.getFilterBundle();
+    ImmutableBitmap matchingRows = null;
+    if (filterBundle != null) {
+      if (filterBundle.hasMatcher()
+          || !filterBundle.hasIndex()
+          || !filterBundle.getIndex().getIndexCapabilities().isExact()) {
+        return null;
       }
+      matchingRows = filterBundle.getIndex().getBitmap();
+      if (dictionary != null) {
+        // Sparse filters make repeated intersections relatively expensive even for small dictionaries.
+        if (matchingRows.isEmpty()
+            || cardinality > (long) matchingRows.size() * matchingRows.size() / index.getNumRows() / costRatio) {
+          return null;
+        }
+        if (matchingRows.size() != index.getNumRows() && countRows) {
+          return null;
+        }
+      }
+      if (matchingRows.size() == index.getNumRows()) {
+        matchingRows = null;
+      }
+    }
 
-      final long[] order = new long[cardinality];
-      final int[] counts = new int[cardinality];
-      int size = 0;
+    final long[] order = new long[cardinality];
+    final int[] counts = new int[cardinality];
+    final boolean preserveOrder = !aggregators.isEmpty();
+    int size = 0;
+    if (dictionary == null) {
+      counts[0] = matchingRows == null ? index.getNumRows() : matchingRows.size();
+      // Preserve skipEmptyBuckets for zero matches. The replacement sum initializes to zero.
+      size = counts[0] == 0 ? 0 : 1;
+    } else {
       for (int id = 0; id < cardinality; id++) {
         BaseQuery.checkInterrupted();
         final ImmutableBitmap valueRows = dictionary.getBitmap(id);
@@ -214,91 +204,80 @@ final class IndexOnlyAggregationCursor
         final int firstRow;
         if (matchingRows == null) {
           count = valueRows.size();
-          firstRow = count > 0 ? valueRows.iterator().next() : 0;
+          firstRow = preserveOrder && count > 0 ? valueRows.iterator().next() : 0;
+        } else if (!preserveOrder
+                   && valueRows instanceof WrappedImmutableRoaringBitmap
+                   && matchingRows instanceof WrappedImmutableRoaringBitmap) {
+          count = ImmutableRoaringBitmap.intersects(
+              ((WrappedImmutableRoaringBitmap) valueRows).getBitmap(),
+              ((WrappedImmutableRoaringBitmap) matchingRows).getBitmap()
+          ) ? 1 : 0;
+          firstRow = 0;
         } else {
-          // DISTINCT and HLL need presence, not an allocated intersection or its cardinality.
+          // Preserve first-occurrence order for HLL's HIP state.
           firstRow = firstMatchingRow(valueRows, matchingRows);
           count = firstRow < 0 ? 0 : 1;
         }
         if (count > 0) {
           counts[id] = count;
-          // Preserve first-occurrence order so HLL HIP estimates and intermediate state match the row path.
           order[size++] = ((long) firstRow << Integer.SIZE) | id;
         }
       }
-      Arrays.sort(order, 0, size);
-
-      final String inputColumn = column;
-      final String countColumn = "__indexOnlyCount".equals(column) ? "__indexOnlyCount0" : "__indexOnlyCount";
-      final List<AggregatorFactory> replacements = new ArrayList<>(aggregators.size());
-      for (final AggregatorFactory aggregator : aggregators) {
-        replacements.add(
-            aggregator.getClass() == CountAggregatorFactory.class
-            ? new LongSumAggregatorFactory(aggregator.getName(), countColumn, null, ExprMacroTable.nil(), true)
-            : aggregator
-        );
+      if (preserveOrder) {
+        Arrays.sort(order, 0, size);
       }
-      final int numValues = size;
-      final CursorHolder result = new CursorHolder()
+    }
+
+    final String inputColumn = column;
+    final String countColumn = "__indexOnlyCount".equals(column) ? "__indexOnlyCount0" : "__indexOnlyCount";
+    final List<AggregatorFactory> replacements = new ArrayList<>(aggregators.size());
+    for (final AggregatorFactory aggregator : aggregators) {
+      replacements.add(
+          aggregator.getClass() == CountAggregatorFactory.class
+          ? new LongSumAggregatorFactory(aggregator.getName(), countColumn, null, ExprMacroTable.nil(), true)
+          : aggregator
+      );
+    }
+    final int numValues = size;
+    return new CursorHolder()
+    {
+      @Override
+      public Cursor asCursor()
       {
-        @Override
-        public Cursor asCursor()
-        {
-          if (spec.getQueryMetrics() != null) {
-            spec.getQueryMetrics().vectorized(false);
-          }
-          return makeCursor(dictionary, capabilities, inputColumn, countColumn, order, counts, numValues);
+        if (spec.getQueryMetrics() != null) {
+          spec.getQueryMetrics().vectorized(false);
         }
-
-        @Override
-        public boolean isPreAggregated()
-        {
-          return true;
-        }
-
-        @Override
-        public List<AggregatorFactory> getAggregatorsForPreAggregated()
-        {
-          return replacements;
-        }
-
-        @Override
-        public void close()
-        {
-          CloseableUtils.closeAndWrapExceptions(closer);
-        }
-      };
-      if (metrics != null) {
-        metrics.reportSegmentRows(index.getNumRows());
-        if (filterInfo != null) {
-          metrics.reportBitmapConstructionTime(filterInfo.getBuildTimeNs());
-          metrics.reportPreFilteredRows(filterInfo.getSelectionSize());
-          metrics.filterBundle(new FilterBundle.BundleInfo(filterInfo, null));
-        }
+        return makeCursor(dictionary, capabilities, inputColumn, countColumn, order, counts, numValues);
       }
-      transferred = true;
-      return result;
-    }
-    finally {
-      if (!transferred) {
-        CloseableUtils.closeAndWrapExceptions(closer);
-      }
-    }
-  }
 
-  @Nullable
-  private static <T> ImmutableBitmap computeMatchingRows(
-      final BitmapColumnIndex filterIndex,
-      final BitmapResultFactory<T> bitmapResultFactory,
-      final int numRows
-  )
-  {
-    final T result = filterIndex.computeBitmapResult(bitmapResultFactory, numRows, numRows, false);
-    return result == null ? null : bitmapResultFactory.toImmutableBitmap(result);
+      @Override
+      public boolean isPreAggregated()
+      {
+        return true;
+      }
+
+      @Override
+      public List<AggregatorFactory> getAggregatorsForPreAggregated()
+      {
+        return replacements;
+      }
+
+      @Override
+      public void close()
+      {
+        cursorHolder.close();
+      }
+    };
   }
 
   private static int firstMatchingRow(final ImmutableBitmap values, final ImmutableBitmap matches)
   {
+    if (values instanceof WrappedImmutableRoaringBitmap && matches instanceof WrappedImmutableRoaringBitmap) {
+      return DruidRoaringBufferAccess.firstIntersection(
+          ((WrappedImmutableRoaringBitmap) values).getBitmap(),
+          ((WrappedImmutableRoaringBitmap) matches).getBitmap()
+      );
+    }
     final PeekableIntIterator v = values.peekableIterator();
     final PeekableIntIterator m = matches.peekableIterator();
     while (v.hasNext() && m.hasNext()) {
@@ -316,9 +295,9 @@ final class IndexOnlyAggregationCursor
   }
 
   private static Cursor makeCursor(
-      final DictionaryEncodedStringValueIndex dictionary,
-      final ColumnCapabilities capabilities,
-      final String inputColumn,
+      @Nullable final DictionaryEncodedStringValueIndex dictionary,
+      @Nullable final ColumnCapabilities capabilities,
+      @Nullable final String inputColumn,
       final String countColumn,
       final long[] order,
       final int[] counts,
@@ -336,7 +315,7 @@ final class IndexOnlyAggregationCursor
           // ExtractionDimensionSpec.decorate() is still a no-op, so extraction requires the legacy getter.
           // codeql[java/deprecated-call]
           final ExtractionFn extractionFn = dimensionSpec.getExtractionFn();
-          if (!inputColumn.equals(dimensionSpec.getDimension())) {
+          if (!dimensionSpec.getDimension().equals(inputColumn)) {
             return dimensionSpec.decorate(DimensionSelector.constant(null, extractionFn));
           }
           return dimensionSpec.decorate(new BaseSingleValueDimensionSelector()
@@ -393,7 +372,7 @@ final class IndexOnlyAggregationCursor
         @Override
         public ColumnValueSelector<?> makeColumnValueSelector(final String columnName)
         {
-          if (inputColumn.equals(columnName)) {
+          if (columnName.equals(inputColumn)) {
             return makeDimensionSelector(DefaultDimensionSpec.of(inputColumn));
           }
           if (countColumn.equals(columnName)) {
@@ -425,7 +404,7 @@ final class IndexOnlyAggregationCursor
         @Override
         public ColumnCapabilities getColumnCapabilities(final String columnName)
         {
-          if (inputColumn.equals(columnName)) {
+          if (columnName.equals(inputColumn)) {
             return capabilities;
           }
           return countColumn.equals(columnName)
