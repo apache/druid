@@ -63,6 +63,9 @@ public class ServerConfig
    */
   public static final int DEFAULT_HEADER_CACHE_SIZE = 0;
 
+  /** Zero disables the Historical work-budget ceiling. */
+  public static final long DEFAULT_MAX_NODE_WORK_BUDGET_MS = 0L;
+
   /**
    * The ServerConfig is normally created using {@link org.apache.druid.guice.JsonConfigProvider} binding.
    *
@@ -104,6 +107,7 @@ public class ServerConfig
         maxSubqueryBytes,
         useNestedForUnknownTypeInSubquery,
         maxQueryTimeout,
+        DEFAULT_MAX_NODE_WORK_BUDGET_MS,
         maxRequestHeaderSize,
         gracefulShutdownTimeout,
         unannouncePropagationDelay,
@@ -133,6 +137,7 @@ public class ServerConfig
       String maxSubqueryBytes,
       boolean useNestedForUnknownTypeInSubquery,
       long maxQueryTimeout,
+      long maxNodeWorkBudgetMs,
       int maxRequestHeaderSize,
       @NotNull Period gracefulShutdownTimeout,
       @NotNull Period unannouncePropagationDelay,
@@ -160,6 +165,7 @@ public class ServerConfig
     this.maxSubqueryBytes = maxSubqueryBytes;
     this.useNestedForUnknownTypeInSubquery = useNestedForUnknownTypeInSubquery;
     this.maxQueryTimeout = HumanReadableDuration.ofMillis(maxQueryTimeout);
+    this.maxNodeWorkBudgetMs = maxNodeWorkBudgetMs;
     this.maxRequestHeaderSize = maxRequestHeaderSize;
     this.gracefulShutdownTimeout = gracefulShutdownTimeout;
     this.unannouncePropagationDelay = unannouncePropagationDelay;
@@ -232,6 +238,10 @@ public class ServerConfig
   @NotNull
   @HumanReadableDurationRange(min = 1)
   private HumanReadableDuration maxQueryTimeout = HumanReadableDuration.ofMillis(Long.MAX_VALUE);
+
+  @JsonProperty
+  @Min(0)
+  private long maxNodeWorkBudgetMs = DEFAULT_MAX_NODE_WORK_BUDGET_MS;
 
   @JsonProperty
   private int maxRequestHeaderSize = 8 * 1024;
@@ -365,6 +375,11 @@ public class ServerConfig
     return maxQueryTimeout.getDuration().toMillis();
   }
 
+  public long getMaxNodeWorkBudgetMs()
+  {
+    return maxNodeWorkBudgetMs;
+  }
+
   public int getMaxRequestHeaderSize()
   {
     return maxRequestHeaderSize;
@@ -412,6 +427,7 @@ public class ServerConfig
         maxSubqueryBytes,
         useNestedForUnknownTypeInSubquery,
         getMaxQueryTimeout(),
+        maxNodeWorkBudgetMs,
         maxRequestHeaderSize,
         newGracefulShutdownTimeout,
         newUnannouncePropagationDelay,
@@ -556,6 +572,7 @@ public class ServerConfig
            Objects.equals(maxSubqueryBytes, that.maxSubqueryBytes) &&
            useNestedForUnknownTypeInSubquery == that.useNestedForUnknownTypeInSubquery &&
            Objects.equals(maxQueryTimeout, that.maxQueryTimeout) &&
+           maxNodeWorkBudgetMs == that.maxNodeWorkBudgetMs &&
            maxRequestHeaderSize == that.maxRequestHeaderSize &&
            Objects.equals(inflateBufferSize, that.inflateBufferSize) &&
            Objects.equals(compressionLevel, that.compressionLevel) &&
@@ -591,6 +608,7 @@ public class ServerConfig
         maxSubqueryBytes,
         useNestedForUnknownTypeInSubquery,
         maxQueryTimeout,
+        maxNodeWorkBudgetMs,
         maxRequestHeaderSize,
         gracefulShutdownTimeout,
         unannouncePropagationDelay,
@@ -625,6 +643,7 @@ public class ServerConfig
            ", maxSubqueryBytes=" + maxSubqueryBytes +
            ", useNestedForUnknownTypeInSubquery=" + useNestedForUnknownTypeInSubquery +
            ", maxQueryTimeout=" + maxQueryTimeout +
+           ", maxNodeWorkBudgetMs=" + maxNodeWorkBudgetMs +
            ", maxRequestHeaderSize=" + maxRequestHeaderSize +
            ", gracefulShutdownTimeout=" + gracefulShutdownTimeout +
            ", unannouncePropagationDelay=" + unannouncePropagationDelay +

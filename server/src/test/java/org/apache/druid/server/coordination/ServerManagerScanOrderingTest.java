@@ -37,6 +37,7 @@ import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
@@ -84,6 +85,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 
 /**
  * Tests for time-ordered scan queries through {@link ServerManager} when some segments are loaded on demand.
@@ -119,6 +121,11 @@ public class ServerManagerScanOrderingTest
   private Cache cache;
   @Bind
   private CacheConfig cacheConfig;
+
+  private final ScheduledExecutorService workBudgetScheduler =
+      Execs.scheduledSingleThreaded("ServerManagerScanOrderingTest-work-budget-%d");
+  @Bind
+  private final ScheduledExecutorFactory scheduledExecutorFactory = (threads, name) -> workBudgetScheduler;
 
   @Inject
   private ServerManager serverManager;
@@ -185,6 +192,7 @@ public class ServerManagerScanOrderingTest
   @AfterEach
   public void tearDown()
   {
+    workBudgetScheduler.shutdownNow();
     exec.shutdownNow();
   }
 

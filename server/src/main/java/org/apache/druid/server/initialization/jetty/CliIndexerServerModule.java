@@ -150,6 +150,7 @@ public class CliIndexerServerModule implements Module
         oldConfig.getMaxSubqueryBytes(),
         oldConfig.isuseNestedForUnknownTypeInSubquery(),
         oldConfig.getMaxQueryTimeout(),
+        oldConfig.getMaxNodeWorkBudgetMs(),
         oldConfig.getMaxRequestHeaderSize(),
         oldConfig.getGracefulShutdownTimeout(),
         oldConfig.getUnannouncePropagationDelay(),

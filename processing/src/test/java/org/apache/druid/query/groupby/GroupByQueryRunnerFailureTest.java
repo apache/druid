@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.druid.collections.CloseableDefaultBlockingPool;
 import org.apache.druid.collections.CloseableStupidPool;
 import org.apache.druid.collections.ReferenceCountingResourceHolder;
@@ -31,7 +32,9 @@ import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.common.guava.LazySequence;
 import org.apache.druid.java.util.common.guava.Sequences;
+import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.ForwardingQueryProcessingPool;
@@ -43,12 +46,14 @@ import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.ResourceLimitExceededException;
+import org.apache.druid.query.WorkBudgetQueryProcessingPool;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.BufferAggregator;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.CountBufferAggregator;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.groupby.epinephelinae.SpillingGrouper;
 import org.apache.druid.segment.ColumnSelectorFactory;
@@ -68,6 +73,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -324,6 +330,139 @@ public class GroupByQueryRunnerFailureTest
     finally {
       workerPool.shutdownNow();
       Assertions.assertTrue(workerPool.awaitTermination(10, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  public void testResourceLimitFromWorkerKeepsItsType()
+  {
+    final GroupByQuery query = GroupByQuery.builder()
+                                         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+                                         .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
+                                         .setGranularity(Granularities.ALL)
+                                         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
+                                         .build();
+    final ResourceLimitExceededException expected = new ResourceLimitExceededException("Node work budget exceeded");
+    final QueryRunner<ResultRow> failingRunner = (queryPlus, responseContext) -> {
+      throw expected;
+    };
+    final QueryRunner<ResultRow> merged = FACTORY.mergeRunners(processingPool, List.of(failingRunner));
+    final ResourceLimitExceededException actual = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, merged, query)
+    );
+    Assertions.assertSame(expected, actual);
+  }
+
+  @Test
+  @org.junit.jupiter.api.Timeout(15)
+  public void testWorkBudgetInterruptsRunningGroupBySegment()
+  {
+    final GroupByQuery query = GroupByQuery.builder()
+                                         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+                                         .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
+                                         .setGranularity(Granularities.ALL)
+                                         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
+                                         .setContext(QueryContext.ofMap(
+                                             QueryContextParameters.NODE_WORK_BUDGET_MS,
+                                             1L,
+                                             QueryContextParameters.NODE_WORK_BUDGET_MONITOR_ONLY,
+                                             false
+                                         ))
+                                         .build();
+    final ScheduledExecutorService scheduler = Execs.scheduledSingleThreaded("groupby-work-budget-%d");
+    final QueryRunner<ResultRow> slowRunner = (queryPlus, context) -> new LazySequence<>(() -> {
+      try {
+        new CountDownLatch(1).await();
+        throw new AssertionError("Expected interruption");
+      }
+      catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new QueryInterruptedException(e);
+      }
+    });
+    try (final WorkBudgetQueryProcessingPool view = new WorkBudgetQueryProcessingPool(
+        processingPool,
+        query,
+        1,
+        ResponseContext.createEmpty(),
+        new StubServiceEmitter(),
+        scheduler
+    )) {
+      final ResourceLimitExceededException failure = Assertions.assertThrows(
+          ResourceLimitExceededException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, FACTORY.mergeRunners(view, List.of(slowRunner)), query)
+      );
+      Assertions.assertTrue(failure.getMessage().contains("reason [measured]"), failure.getMessage());
+    }
+    finally {
+      scheduler.shutdownNow();
+    }
+  }
+
+  @Test
+  @org.junit.jupiter.api.Timeout(15)
+  public void testWorkBudgetPreservesAccumulatorFailureAndCancelsSibling() throws Exception
+  {
+    final GroupByQuery query = GroupByQuery.builder()
+                                         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+                                         .setInterval(QueryRunnerTestHelper.FIRST_TO_THIRD)
+                                         .setGranularity(Granularities.ALL)
+                                         .setDimensions(new DefaultDimensionSpec("quality", "quality"))
+                                         .setAggregatorSpecs(new LongSumAggregatorFactory("rows", "rows"))
+                                         .setContext(QueryContext.ofMap(
+                                             QueryContextParameters.BUFFER_GROUPER_MAX_SIZE,
+                                             1,
+                                             QueryContextParameters.NODE_WORK_BUDGET_MS,
+                                             1L,
+                                             QueryContextParameters.NODE_WORK_BUDGET_MONITOR_ONLY,
+                                             false
+                                         ))
+                                         .build();
+    final CountDownLatch siblingStarted = new CountDownLatch(1);
+    final CountDownLatch siblingClosed = new CountDownLatch(1);
+    final QueryRunner<ResultRow> failingRunner = (queryPlus, responseContext) -> new LazySequence<>(() -> {
+      Assertions.assertTrue(Uninterruptibles.awaitUninterruptibly(siblingStarted, 5, TimeUnit.SECONDS));
+      return Sequences.simple(List.of(ResultRow.of("a", 1L), ResultRow.of("b", 1L), ResultRow.of("c", 1L)))
+                      .withBaggage(() -> Uninterruptibles.sleepUninterruptibly(5, TimeUnit.MILLISECONDS));
+    });
+    final QueryRunner<ResultRow> sibling = (queryPlus, responseContext) -> new LazySequence<ResultRow>(() -> {
+      siblingStarted.countDown();
+      try {
+        new CountDownLatch(1).await();
+      }
+      catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new QueryInterruptedException(e);
+      }
+      throw new AssertionError("Expected sibling cancellation");
+    }).withBaggage(siblingClosed::countDown);
+    final QueryRunner<ResultRow> merged = FACTORY.mergeRunners(
+        new WorkBudgetQueryProcessingPool(
+            processingPool,
+            query,
+            2,
+            ResponseContext.createEmpty(),
+            null,
+            null,
+            System::nanoTime
+        ),
+        List.of(failingRunner, sibling)
+    );
+    try {
+      final ResourceLimitExceededException failure = Assertions.assertThrows(
+          ResourceLimitExceededException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(FACTORY, merged, query)
+      );
+      Assertions.assertTrue(siblingClosed.await(5, TimeUnit.SECONDS), "Running sibling must close after cancellation");
+      Assertions.assertTrue(
+          failure.getMessage().contains("Not enough merge buffer memory to execute this query"),
+          failure.getMessage()
+      );
+    }
+    finally {
+      processingPool.shutdownNow();
+      Assertions.assertTrue(processingPool.awaitTermination(5, TimeUnit.SECONDS));
     }
   }
 
