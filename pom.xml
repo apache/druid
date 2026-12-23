@@ -71,7 +71,7 @@
 
     <properties>
         <!-- Druid version. Override with -Drevision=<version>; see flatten-maven-plugin below. -->
-        <revision>40.0.0-SNAPSHOT</revision>
+        <revision>41.0.0-SNAPSHOT</revision>
         <java.version>25</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.resourceEncoding>UTF-8</project.build.resourceEncoding>
