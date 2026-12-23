@@ -234,7 +234,7 @@ public class TsFileInputFormatTest
   @Test
   public void testProjectionFromFixedDimensions() throws IOException
   {
-    // MSQ EXTERN passes ColumnsFilter.all() and puts the external table's column signature in the dimensions.
+    // ColumnsFilter.all() carries no projection, so it comes from the fixed dimensions.
     final InputRowSchema rowSchema = new InputRowSchema(
         new TimestampSpec(TsFileInputFormat.TIME_COLUMN_NAME, "millis", null),
         new DimensionsSpec(DimensionsSpec.getDefaultSchemas(Arrays.asList("region", "temperature"))),
