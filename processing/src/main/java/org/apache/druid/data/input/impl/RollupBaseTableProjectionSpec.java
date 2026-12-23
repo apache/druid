@@ -84,11 +84,11 @@ public interface RollupBaseTableProjectionSpec extends BaseTableProjectionSpec
   }
 
   /**
-   * The column a multi-value carrier references, or null if {@code virtualColumn} is not one. Only the name is read, so
-   * use {@link #validateMultiValue} to validate it is the correct shape.
+   * The column a multi-value carrier references, or null if {@code virtualColumn} is not one. Only the name is read;
+   * {@link #validateMultiValue} checks the rest of the shape.
    */
   @Nullable
-  static String multiValueColumnFrom(VirtualColumn virtualColumn)
+  private static String multiValueColumnFrom(VirtualColumn virtualColumn)
   {
     final String outputName = virtualColumn.getOutputName();
     if (!outputName.startsWith(MULTI_VALUE_VIRTUAL_COLUMN_PREFIX)) {
@@ -134,7 +134,7 @@ public interface RollupBaseTableProjectionSpec extends BaseTableProjectionSpec
    * Validates a {@link #MULTI_VALUE_VIRTUAL_COLUMN_PREFIX} carrier: it must name a declared grouping column that
    * could hold multiple values, and be exactly the form {@link #toMultiValueVirtualColumn} builds.
    */
-  static void validateMultiValue(
+  private static void validateMultiValue(
       VirtualColumn multiValueColumn,
       List<DimensionSchema> groupingColumns,
       String typeName

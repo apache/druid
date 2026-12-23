@@ -691,6 +691,20 @@ public class CalciteCatalogDdlTest extends BaseCalciteQueryTest
     assertTrue(e.getMessage().contains("expression over aggregates"), e.getMessage());
   }
 
+  @Test
+  public void testProjectionRejectsPostAggregationOverTheGrouping()
+  {
+    final DruidException e = assertThrows(
+        DruidException.class,
+        () -> execute(
+            "CREATE TABLE tbl (a VARCHAR, b BIGINT,"
+            + " PROJECTION p AS (SELECT ARRAY_TO_MV(MV_TO_ARRAY(a)) AS a, SUM(b) AS m GROUP BY MV_TO_ARRAY(a)))"
+        )
+    );
+    assertTrue(e.getMessage().contains("computes an expression over the grouping"), e.getMessage());
+    assertFalse(e.getMessage().contains("over aggregates"), e.getMessage());
+  }
+
   /**
    * Subqueries survive the grammar (they are just expressions in the select list or WHERE), so the translator walks
    * the body and rejects them with a pointed message rather than letting the planner produce something the lift
@@ -1257,8 +1271,8 @@ public class CalciteCatalogDdlTest extends BaseCalciteQueryTest
             + " GROUP BY MV_TO_ARRAY(tags), __time))"
         )
     );
-    assertTrue(e.getMessage().contains("computes a column from the grouping"), e.getMessage());
-    assertTrue(e.getMessage().contains("MV_TO_ARRAY(<column>) AS <column>"), e.getMessage());
+    assertTrue(e.getMessage().contains("computes an expression over the grouping"), e.getMessage());
+    assertTrue(e.getMessage().contains("MV_TO_ARRAY(x) AS x"), e.getMessage());
     // and not the message about aggregates, of which this statement has none
     assertFalse(e.getMessage().contains("over aggregates"), e.getMessage());
   }
@@ -1277,6 +1291,23 @@ public class CalciteCatalogDdlTest extends BaseCalciteQueryTest
         e.getMessage().contains("a base table is either clustered or rollup, not both"),
         e.getMessage()
     );
+    assertTrue(WRITER.calls.isEmpty());
+  }
+
+  @Test
+  public void testRollupBaseProjectionRejectsAggregateComputedFromAggregates()
+  {
+    final DruidException e = assertThrows(
+        DruidException.class,
+        () -> execute(
+            "CREATE TABLE tbl (tenant VARCHAR, __time TIMESTAMP, total DOUBLE,"
+            + " PROJECTION __base AS (SELECT tenant, __time, AVG(total) AS total GROUP BY 1, 2))"
+        )
+    );
+    assertTrue(e.getMessage().contains("over aggregates"), e.getMessage());
+    assertTrue(e.getMessage().contains("rather than AVG(x)"), e.getMessage());
+    // and not the message about the grouping, which would tell the writer to reach for an unrelated function
+    assertFalse(e.getMessage().contains("MV_TO_ARRAY"), e.getMessage());
     assertTrue(WRITER.calls.isEmpty());
   }
 

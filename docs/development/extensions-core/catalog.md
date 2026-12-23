@@ -287,16 +287,18 @@ GROUP BY MV_TO_ARRAY(tags), ...
 ```
 
 The `ARRAY_TO_MV` is there because in an ingestion query the selected value is what gets stored, so the array the
-rows were grouped by has to be turned back into a multi-valued column on the way out. A `__base` body never selects
-what to store (the table's column list already does that), and writing it in that manner is an error.
+rows were grouped by has to be turned back into a multi-valued column on the way out. However in the catalog, the table
+column definitions define the type; the `__base` body just defines whatever transformations are needed to create those
+columns. In this case, an implicit conversion from `VARCHAR ARRAY` to `VARCHAR` is allowed to happen, which fills the
+role that `ARRAY_TO_MV` is performing in an insert or replace statement. Using `ARRAY_TO_MV` in the select of the
+`__base` body is an error.
 
 Declaring columns multi-valued is essential for a sealed table (see
 [Catalog-based compaction](#catalog-based-compaction)), because sealing means compaction does not fetch and analyze
-the segments before it runs, and a column holding several values has to be grouped as a set or the rows roll up
-differently than they did at ingestion. If a string column is not declared this way, it is taken to hold a single
-value per row. If a multi-value row is encountered, compaction fails rather than rolling it up wrongly. On a
-table that is not sealed the declaration is unnecessary, since compaction fetches and analyzes the segments, but may
-still be included to more accurately model the table schema in the catalog.
+the segments before it runs and so cannot discover such a column for itself. A missing declaration causes compaction
+to fail if multiple values are actually encountered for a `VARCHAR` column. On a table that is not sealed the
+declaration is unnecessary, since compaction fetches and analyzes the segments, but may still be included to more
+accurately model the table schema in the catalog.
 
 ##### Clustered tables
 

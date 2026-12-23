@@ -46,6 +46,7 @@ import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.dimension.DimensionSpec;
@@ -96,6 +97,22 @@ public class ProjectionSpecTranslator
    * The reserved projection name that describes the table's own physical layout.
    */
   public static final String BASE_PROJECTION_NAME = "__base";
+
+  /**
+   * Reported for a body that computes over its aggregates. Only the aggregators themselves are storable, and the
+   * combining form of an expression over them does not exist.
+   */
+  private static final String COMPUTED_OVER_AGGREGATES =
+      "its body computes an expression over aggregates, which a projection cannot store. Store the aggregates"
+      + " themselves instead, for example SUM(x) and COUNT(x) rather than AVG(x)";
+
+  /**
+   * Reported for a body that computes over its grouping. What is stored is the grouping column itself, so a value
+   * derived from it has nowhere to go.
+   */
+  private static final String COMPUTED_OVER_GROUPING =
+      "its body computes an expression over the grouping, which a projection cannot store. Store the grouping columns"
+      + " themselves instead, for example MV_TO_ARRAY(x) AS x rather than ARRAY_TO_MV(MV_TO_ARRAY(x)) AS x";
 
   /**
    * Overrides applied on top of the statement's own context, so that planning is deterministic in the shapes the lift
@@ -343,16 +360,7 @@ public class ProjectionSpecTranslator
     if (planned.virtualColumnsAndFilter.filter(BASE_PROJECTION_NAME) != null) {
       throw invalid(BASE_PROJECTION_NAME, "its body filters. The base table stores every ingested row");
     }
-    if (!druidQuery.getGrouping().getPostAggregators().isEmpty()) {
-      // the table's column list says what is stored, and the body only says how rows group onto it, so converting
-      // back to a mv is invalid
-      throw invalid(
-          BASE_PROJECTION_NAME,
-          "its body computes a column from the grouping instead of selecting it as grouped. A base table stores each"
-          + " column as the table declares it, so there is nothing to convert back: write MV_TO_ARRAY(<column>) AS"
-          + " <column> rather than ARRAY_TO_MV(MV_TO_ARRAY(<column>)) AS <column>"
-      );
-    }
+    rejectComputedColumns(BASE_PROJECTION_NAME, druidQuery, planned);
 
     final List<String> outputNames = druidQuery.getOutputRowType().getFieldNames();
     if (outputNames.size() != columns.size()) {
@@ -651,13 +659,7 @@ public class ProjectionSpecTranslator
   )
   {
     final PlannedAggregation planned = plannedAggregation(projectionName, tableName, druidQuery);
-    if (!druidQuery.getGrouping().getPostAggregators().isEmpty()) {
-      throw invalid(
-          projectionName,
-          "its body computes an expression over aggregates, which a projection cannot store. Store the aggregates"
-          + " themselves instead, for example SUM(x) and COUNT(x) rather than AVG(x)"
-      );
-    }
+    rejectComputedColumns(projectionName, druidQuery, planned);
     return AggregateProjectionSpec
         .builder(projectionName)
         .virtualColumns(planned.virtualColumnsAndFilter.virtualColumns)
@@ -750,6 +752,55 @@ public class ProjectionSpecTranslator
           "its body did not plan to an aggregation. Add a GROUP BY clause, or use SELECT DISTINCT"
       );
     }
+  }
+
+  /**
+   * Reject a body that plans to post-aggregations, which compute a column no layout can store. The two ways to get
+   * there are opposite mistakes — computing over the aggregates, as {@code AVG} does since it plans to a sum divided
+   * by a count, or computing over a grouping column instead of selecting it as grouped — and both arrive as the same
+   * non-empty list, so they are told apart by what the computation reads.
+   */
+  private static void rejectComputedColumns(
+      final String projectionName,
+      final DruidQuery druidQuery,
+      final PlannedAggregation planned
+  )
+  {
+    final List<PostAggregator> postAggregators = druidQuery.getGrouping().getPostAggregators();
+    if (postAggregators.isEmpty()) {
+      return;
+    }
+    throw invalid(
+        projectionName,
+        computedOnlyFromGrouping(postAggregators, planned.dimensions)
+        ? COMPUTED_OVER_GROUPING
+        : COMPUTED_OVER_AGGREGATES
+    );
+  }
+
+  /**
+   * Whether the post-aggregations read the grouping and nothing else. Reading neither counts as computing over the
+   * aggregates, which is the general case.
+   */
+  private static boolean computedOnlyFromGrouping(
+      final List<PostAggregator> postAggregators,
+      final List<DimensionSpec> dimensions
+  )
+  {
+    final Set<String> grouped = new HashSet<>();
+    for (DimensionSpec dimension : dimensions) {
+      grouped.add(dimension.getOutputName());
+    }
+    boolean readsGrouping = false;
+    for (PostAggregator postAggregator : postAggregators) {
+      for (String field : postAggregator.getDependentFields()) {
+        if (!grouped.contains(field)) {
+          return false;
+        }
+        readsGrouping = true;
+      }
+    }
+    return readsGrouping;
   }
 
   private static List<DimensionSchema> groupingColumns(

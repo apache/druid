@@ -28,6 +28,7 @@ import org.apache.druid.catalog.model.TableMetadata;
 import org.apache.druid.catalog.model.table.ClusterKeySpec;
 import org.apache.druid.catalog.model.table.DatasourceDefn;
 import org.apache.druid.catalog.model.table.TableBuilder;
+import org.apache.druid.client.indexing.TaskStatusResponse;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.ClusteredValueGroupsBaseTableProjectionSpec;
@@ -46,11 +47,13 @@ import org.apache.druid.indexing.compact.CompactionSupervisorSpec;
 import org.apache.druid.indexing.overlord.Segments;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.rpc.UpdateResponse;
+import org.apache.druid.segment.VirtualColumn;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.server.coordinator.CatalogDataSourceCompactionConfig;
@@ -65,6 +68,7 @@ import org.apache.druid.testing.embedded.catalog.TestCatalogClient;
 import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
 import org.apache.druid.timeline.CompactionState;
 import org.apache.druid.timeline.DataSegment;
+import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
@@ -217,8 +221,7 @@ public class CatalogBaseTableCompactionTest extends EmbeddedClusterTestBase
 
     // Sealing means compaction never reads the segments, so it cannot discover that 'tags' holds several values per
     // row. The catalog table declares it with MV_TO_ARRAY, which is what lets the rows be grouped by the whole set.
-    // Without the declaration, grouping by a multi-valued column one value at a time is refused outright.
-    createRollupCatalogTable();
+    createRollupCatalogTable(rollupCarriers());
     configureCompaction();
     runCompaction();
 
@@ -236,6 +239,39 @@ public class CatalogBaseTableCompactionTest extends EmbeddedClusterTestBase
         "2,3",
         cluster.runSql("SELECT COUNT(*), SUM(\"%s\") FROM %s", COUNT_COLUMN, dataSource)
     );
+  }
+
+  /**
+   * The same segments under a sealed table that leaves {@link #MULTI_VALUE_COLUMN} undeclared. Compaction is refused
+   * outright rather than grouping the values one at a time, so the declaration is what makes the rollup possible, not
+   * merely what makes it correct.
+   */
+  @Test
+  public void test_compactRollupBaseTable_withSealedCatalogTable_failsOnUndeclaredMultiValuedColumn()
+      throws IOException
+  {
+    ingestRollupSegment();
+
+    createRollupCatalogTable(granularityCarrierOnly());
+    configureCompaction();
+    postCompactionSupervisor();
+
+    final ServiceMetricEvent failure = overlord.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName("task/run/time")
+                      .hasDimension(DruidMetrics.TASK_TYPE, "compact")
+                      .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+                      .hasDimension(DruidMetrics.TASK_STATUS, "FAILED")
+    );
+
+    final String taskId = (String) failure.getUserDims().get(DruidMetrics.TASK_ID);
+    final TaskStatusResponse status = cluster.callApi().onLeaderOverlord(o -> o.taskStatus(taskId));
+    MatcherAssert.assertThat(
+        status.getStatus().getErrorMsg(),
+        Matchers.containsString("Column [" + MULTI_VALUE_COLUMN + "] is a multi-value string")
+    );
+
+    // The interval is left as it was, so the rows keep the grouping they were ingested with.
+    Assertions.assertNull(getOnlyUsedSegment().getLastCompactionState());
   }
 
   @Test
@@ -281,6 +317,22 @@ public class CatalogBaseTableCompactionTest extends EmbeddedClusterTestBase
    */
   private void runCompaction()
   {
+    postCompactionSupervisor();
+
+    overlord.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName("task/run/time")
+                      .hasDimension(DruidMetrics.TASK_TYPE, "compact")
+                      .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+    );
+    overlord.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName("interval/waitCompact/count")
+                      .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+                      .hasValueMatching(Matchers.equalTo(0L))
+    );
+  }
+
+  private void postCompactionSupervisor()
+  {
     cluster.callApi().postSupervisor(
         new CompactionSupervisorSpec(
             new CatalogDataSourceCompactionConfig(
@@ -297,17 +349,6 @@ public class CatalogBaseTableCompactionTest extends EmbeddedClusterTestBase
             false,
             null
         )
-    );
-
-    overlord.latchableEmitter().waitForEvent(
-        event -> event.hasMetricName("task/run/time")
-                      .hasDimension(DruidMetrics.TASK_TYPE, "compact")
-                      .hasDimension(DruidMetrics.DATASOURCE, dataSource)
-    );
-    overlord.latchableEmitter().waitForEvent(
-        event -> event.hasMetricName("interval/waitCompact/count")
-                      .hasDimension(DruidMetrics.DATASOURCE, dataSource)
-                      .hasValueMatching(Matchers.equalTo(0L))
     );
   }
 
@@ -344,15 +385,29 @@ public class CatalogBaseTableCompactionTest extends EmbeddedClusterTestBase
   {
     return VirtualColumns.create(
         RollupBaseTableProjectionSpec.toMultiValueVirtualColumn(MULTI_VALUE_COLUMN),
-        Granularities.toVirtualColumn(Granularities.HOUR, Granularities.GRANULARITY_VIRTUAL_COLUMN_NAME)
+        granularityCarrier()
     );
   }
 
   /**
-   * A sealed rollup table that declares {@link #MULTI_VALUE_COLUMN} to hold more than one value per row, which is the
-   * only way compaction can know it without reading the segments.
+   * The rollup carriers without the multi-value declaration, leaving {@link #MULTI_VALUE_COLUMN} to read as an
+   * ordinary {@code VARCHAR}.
    */
-  private void createRollupCatalogTable()
+  private static VirtualColumns granularityCarrierOnly()
+  {
+    return VirtualColumns.create(granularityCarrier());
+  }
+
+  private static VirtualColumn granularityCarrier()
+  {
+    return Granularities.toVirtualColumn(Granularities.HOUR, Granularities.GRANULARITY_VIRTUAL_COLUMN_NAME);
+  }
+
+  /**
+   * A sealed rollup table over the same columns as {@link #ingestRollupSegment}, carrying whatever {@code carriers}
+   * declare. Sealing is what makes the carriers the only thing compaction has to go on.
+   */
+  private void createRollupCatalogTable(VirtualColumns carriers)
   {
     final TableMetadata table =
         TableBuilder.datasource(dataSource, "HOUR")
@@ -361,7 +416,7 @@ public class CatalogBaseTableCompactionTest extends EmbeddedClusterTestBase
                     .column(COUNT_COLUMN, Columns.LONG)
                     .baseTable(
                         new RollupTableBaseTableMetadata(
-                            rollupCarriers(),
+                            carriers,
                             new AggregatorFactory[]{new LongSumAggregatorFactory(COUNT_COLUMN, COUNT_COLUMN)},
                             null
                         )
