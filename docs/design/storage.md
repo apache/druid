@@ -49,10 +49,9 @@ Indexing is the mechanism by which new segments are created, and handoff is the 
 
 On the indexing side:
 
-1. An indexing task starts running and building a new segment. It must determine the identifier of the segment before it starts building it. For a task that is appending (like a Kafka task, or an index task in append mode) this is done by calling an "allocate" API on the Overlord to potentially add a new partition to an existing set of segments. For
-a task that is overwriting (an index task not in append mode) this is done by locking an interval and creating a new version number and new set of segments.
+1. An indexing task determines the segment identifier before building the segment. A task that appends data, such as a Kafka task or an index task in append mode, calls the [`segmentAllocate` action](../ingestion/tasks.md#task-actions) on the Overlord to allocate a **pending segment**. This can add a partition to an existing set of segments. The Overlord records its identifier in the [pending segments table](../configuration/index.md#metadata-storage), so a retry of the same allocation request can reuse it. A task that overwrites data instead locks an interval and creates a new version number and set of segments.
 2. If the indexing task is a realtime task (like a Kafka task) then the segment is immediately queryable at this point. It's available, but unpublished.
-3. When the indexing task has finished reading data for the segment, it pushes it to deep storage and then publishes it by writing a record into the metadata store.
+3. When the indexing task has finished reading data for the segment, it pushes it to deep storage and then publishes it by writing a record into the metadata store. A segment allocated in step 1 is no longer pending once it is published.
 4. If the indexing task is a realtime task, then to ensure data is continuously available for queries, it waits for a Historical service to load the segment. If the indexing task is not a realtime task, it exits immediately.
 
 On the Coordinator / Historical side:
@@ -91,14 +90,6 @@ The version number provides a form of [multi-version concurrency control](https:
 The switch appears to happen instantaneously to a user, because Druid handles this by first loading the new data (but not allowing it to be queried), and then, as soon as the new data is all loaded, switching all new queries to use those new segments. Then it drops the old segments a few minutes later.
 
 ## Segment lifecycle
-
-A **pending segment** has an allocated identifier, but the ingestion task hasn't published the segment yet.
-For example, when a Kafka task requests a new segment through the [`segmentAllocate` action](../ingestion/tasks.md#task-actions), the Overlord records the allocation in the [pending segments table](../configuration/index.md#metadata-storage).
-This lets a retry of the same request reuse the identifier.
-The allocation alone doesn't tell you whether the segment is available for queries. A realtime task can serve rows from a segment while it's still building it.
-
-A [task with runner status `PENDING`](../ingestion/tasks.md#task-logs) is waiting for a worker slot.
-A running task can have pending segments.
 
 Each segment has a lifecycle that involves the following three major areas:
 
