@@ -20,10 +20,8 @@
 package org.apache.druid.segment.nested;
 
 import com.fasterxml.jackson.databind.Module;
-import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.BuiltInTypesModule;
-import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.query.NestedDataTestUtils;
 import org.apache.druid.query.aggregation.AggregationTestHelper;
@@ -35,13 +33,10 @@ import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.CursorHolder;
 import org.apache.druid.segment.DoubleColumnSelector;
-import org.apache.druid.segment.IndexSpec;
 import org.apache.druid.segment.LongColumnSelector;
 import org.apache.druid.segment.Segment;
-import org.apache.druid.segment.TestIndex;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnType;
-import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.segment.vector.BaseDoubleVectorValueSelector;
 import org.apache.druid.segment.vector.BaseLongVectorValueSelector;
 import org.apache.druid.segment.vector.SingleValueDimensionVectorSelector;
@@ -331,19 +326,9 @@ public class NestedFieldColumnSelectorsTest extends InitializedNullHandlingTest
 
   private ColumnSelectorFactory getNumericColumnSelectorFactory(VirtualColumns virtualColumns) throws Exception
   {
-    List<Segment> segments = NestedDataTestUtils.createSegments(
-        tempFolder,
-        closer,
-        NestedDataTestUtils.NUMERIC_DATA_FILE,
-        TestIndex.DEFAULT_JSON_INPUT_FORMAT,
-        TimestampSpec.DEFAULT,
-        NestedDataTestUtils.AUTO_DISCOVERY,
-        TransformSpec.NONE,
-        NestedDataTestUtils.COUNT,
-        Granularities.NONE,
-        true,
-        IndexSpec.getDefault()
-    );
+    List<Segment> segments = new NestedDataTestUtils.ResourceFileSegmentBuilder(tempFolder, closer)
+        .input(NestedDataTestUtils.NUMERIC_DATA_FILE)
+        .build();
     Assertions.assertEquals(1, segments.size());
     Segment segment = segments.get(0);
     final CursorBuildSpec buildSpec = CursorBuildSpec.builder()
@@ -358,19 +343,9 @@ public class NestedFieldColumnSelectorsTest extends InitializedNullHandlingTest
 
   private VectorColumnSelectorFactory getVectorColumnSelectorFactory(VirtualColumns virtualColumns) throws Exception
   {
-    List<Segment> segments = NestedDataTestUtils.createSegments(
-        tempFolder,
-        closer,
-        NestedDataTestUtils.NUMERIC_DATA_FILE,
-        TestIndex.DEFAULT_JSON_INPUT_FORMAT,
-        TimestampSpec.DEFAULT,
-        NestedDataTestUtils.AUTO_DISCOVERY,
-        TransformSpec.NONE,
-        NestedDataTestUtils.COUNT,
-        Granularities.NONE,
-        true,
-        IndexSpec.getDefault()
-    );
+    List<Segment> segments = new NestedDataTestUtils.ResourceFileSegmentBuilder(tempFolder, closer)
+        .input(NestedDataTestUtils.NUMERIC_DATA_FILE)
+        .build();
     Assertions.assertEquals(1, segments.size());
     Segment segment = segments.get(0);
     final CursorBuildSpec buildSpec = CursorBuildSpec.builder().setVirtualColumns(virtualColumns).build();

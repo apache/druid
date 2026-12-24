@@ -45,7 +45,6 @@ import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.timeseries.TimeseriesResultValue;
-import org.apache.druid.query.topn.TopNQueryConfig;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.generator.GeneratorBasicSchemas;
 import org.apache.druid.segment.generator.GeneratorSchemaInfo;
@@ -105,10 +104,7 @@ public abstract class QueryRunnerBasedOnClusteredClientTestBase
 
   protected QueryRunnerBasedOnClusteredClientTestBase()
   {
-    conglomerate = QueryStackTests.createQueryRunnerFactoryConglomerate(
-        CLOSER,
-        TopNQueryConfig.DEFAULT_MIN_TOPN_THRESHOLD
-    );
+    conglomerate = QueryStackTests.createQueryRunnerFactoryConglomerate(CLOSER);
   }
 
   @AfterAll

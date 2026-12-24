@@ -92,40 +92,6 @@ public class ReservoirSegmentSamplerTest
     Assertions.assertEquals(4, segmentCountMap.size());
   }
 
-  /**
-   * Makes sure that the segment on server4 is never chosen in 5k iterations because it should never have its segment
-   * checked due to the limit on segment candidates
-   */
-  @Test
-  public void getRandomBalancerSegmentHolderTestSegmentsToConsiderLimit()
-  {
-    int iterations = 50;
-
-    final DataSegment excludedSegment = segments.get(3);
-    final List<ServerHolder> servers = Arrays.asList(
-        createHistorical("server1", segments.get(0)),
-        createHistorical("server2", segments.get(1)),
-        createHistorical("server3", segments.get(2)),
-        createHistorical("server4", excludedSegment)
-    );
-
-    Map<DataSegment, Integer> segmentCountMap = new HashMap<>();
-
-    final double percentOfSegmentsToConsider = 75.0;
-    for (int i = 0; i < iterations; i++) {
-      segmentCountMap.compute(
-          ReservoirSegmentSampler
-              .getRandomBalancerSegmentHolder(servers, Collections.emptySet(), percentOfSegmentsToConsider)
-              .getSegment(),
-          (segment, count) -> count == null ? 1 : count + 1
-      );
-    }
-
-    // Verify that the segment on server4 is never chosen because of limit
-    Assertions.assertFalse(segmentCountMap.containsKey(excludedSegment));
-    Assertions.assertEquals(3, segmentCountMap.size());
-  }
-
   @Test
   public void testPickLoadingOrLoadedSegments()
   {

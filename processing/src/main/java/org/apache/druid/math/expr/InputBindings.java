@@ -143,36 +143,6 @@ public class InputBindings
    *
    * Types are detected and values are coereced via {@link ExprEval#bestEffortOf(Object)} because input types are
    * currently unknown.
-   *
-   * This method is only used for testing and mimics the behavior of {@link #forRow(Row)} except lacks special handling
-   * for columns named {@link ColumnHolder#TIME_COLUMN_NAME}.
-   */
-  @Deprecated
-  public static Expr.ObjectBinding forMap(final Map<String, ?> bindings)
-  {
-    return new Expr.ObjectBinding()
-    {
-      @Nullable
-      @Override
-      public Object get(String name)
-      {
-        return bindings.get(name);
-      }
-
-      @Nullable
-      @Override
-      public ExpressionType getType(String name)
-      {
-        return ExprEval.bestEffortOf(bindings.get(name)).type();
-      }
-    };
-  }
-
-  /**
-   * Create {@link Expr.ObjectBinding} backed by {@link Map} to provide values for identifiers to evaluate {@link Expr}
-   *
-   * Types are detected and values are coereced via {@link ExprEval#bestEffortOf(Object)} because input types are
-   * currently unknown.
    */
   public static Expr.ObjectBinding forMap(final Map<String, ?> bindings, Expr.InputBindingInspector inspector)
   {
