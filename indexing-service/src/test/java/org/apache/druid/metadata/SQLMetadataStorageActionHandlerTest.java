@@ -30,6 +30,7 @@ import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskLocation;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
+import org.apache.druid.indexer.TaskTypeSpecificFields;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.TaskLockType;
 import org.apache.druid.indexing.common.TimeChunkLock;
@@ -42,6 +43,7 @@ import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
 import org.apache.druid.metadata.TaskLookup.CompleteTaskLookup;
+import org.apache.druid.metadata.TaskLookup.TaskLookupType;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Duration;
@@ -628,5 +630,30 @@ public class SQLMetadataStorageActionHandlerTest
   private void verifyTaskStatus(TaskStatus expected, TaskStatus actual)
   {
     Assertions.assertEquals(expected, actual);
+  }
+
+  @Test
+  public void testTaskTypeSpecificFieldsRoundTrip()
+  {
+    final Task entry = NoopTask.create();
+    final String entryId = entry.getId();
+    final TaskStatus status = TaskStatus.running(entryId);
+
+    handler.insert(entryId, DateTimes.of("2026-12-24"), "test", entry, true, status, "type", "group");
+
+    final List<TaskIdStatus> rows = handler.getTaskStatusList(
+        ImmutableMap.of(TaskLookupType.ACTIVE, ActiveTaskLookup.getInstance()),
+        null
+    );
+    Assertions.assertEquals(1, rows.size());
+
+    final TaskTypeSpecificFields persisted = rows.get(0).getTaskTypeSpecificFields();
+    Assertions.assertNotNull(persisted);
+    // The default Task.getTaskTypeSpecificFields() populates serverPriority from getPriority();
+    // other fields are null for a NoopTask.
+    Assertions.assertNull(persisted.getTaskGroupId());
+    Assertions.assertNull(persisted.getSupervisorId());
+    Assertions.assertNull(persisted.getPartitionCount());
+    Assertions.assertEquals(entry.getPriority(), (int) persisted.getServerPriority());
   }
 }

@@ -491,6 +491,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
   {
     createEntryTable(tableName);
     alterEntryTableAddTypeAndGroupId(tableName);
+    alterEntryTableAddTaskTypeSpecificFields(tableName);
   }
 
   public void createEntryTable(final String tableName)
@@ -542,6 +543,32 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
     if (!statements.isEmpty()) {
       alterTable(tableName, statements);
     }
+  }
+
+  /**
+   * Adds the {@code task_type_specific_fields} column to the task entry table if absent.
+   * This column stores a small curated JSON object (see {@code TaskTypeSpecificFields})
+   * containing fields like taskGroupId, supervisorId, partitionCount, and serverPriority
+   * so the {@code GET /tasks} hot path and {@code sys.tasks} can surface them without a
+   * full payload deserialization. Populated only for newly submitted tasks; existing rows
+   * remain NULL.
+   */
+  private void alterEntryTableAddTaskTypeSpecificFields(final String tableName)
+  {
+    if (tableHasColumn(tableName, "task_type_specific_fields")) {
+      log.info("Table[%s] already has column[task_type_specific_fields].", tableName);
+      return;
+    }
+    log.info("Adding column[task_type_specific_fields] to table[%s].", tableName);
+    alterTable(
+        tableName,
+        ImmutableList.of(
+            StringUtils.format(
+                "ALTER TABLE %1$s ADD COLUMN task_type_specific_fields %2$s",
+                tableName, getPayloadType()
+            )
+        )
+    );
   }
 
   /**

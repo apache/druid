@@ -21,6 +21,8 @@ package org.apache.druid.indexer;
 
 import org.joda.time.DateTime;
 
+import javax.annotation.Nullable;
+
 /**
  * Contains a {@link TaskIdentifier} and its {@link TaskStatus}.
  */
@@ -30,6 +32,8 @@ public class TaskIdStatus
   private final TaskStatus taskStatus;
   private final String dataSource;
   private final DateTime createdTime;
+  @Nullable
+  private final TaskTypeSpecificFields taskTypeSpecificFields;
 
   public TaskIdStatus(
       TaskIdentifier taskId,
@@ -38,10 +42,22 @@ public class TaskIdStatus
       DateTime createdTime
   )
   {
+    this(taskId, taskStatus, dataSource, createdTime, null);
+  }
+
+  public TaskIdStatus(
+      TaskIdentifier taskId,
+      TaskStatus taskStatus,
+      String dataSource,
+      DateTime createdTime,
+      @Nullable TaskTypeSpecificFields taskTypeSpecificFields
+  )
+  {
     this.taskId = taskId;
     this.taskStatus = taskStatus;
     this.dataSource = dataSource;
     this.createdTime = createdTime;
+    this.taskTypeSpecificFields = taskTypeSpecificFields;
   }
 
   public TaskIdentifier getTaskIdentifier()
@@ -62,5 +78,11 @@ public class TaskIdStatus
   public DateTime getCreatedTime()
   {
     return createdTime;
+  }
+
+  @Nullable
+  public TaskTypeSpecificFields getTaskTypeSpecificFields()
+  {
+    return taskTypeSpecificFields;
   }
 }

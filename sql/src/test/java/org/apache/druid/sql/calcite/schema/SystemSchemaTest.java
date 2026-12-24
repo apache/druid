@@ -616,7 +616,7 @@ public class SystemSchemaTest extends CalciteTestBase
     final SystemSchema.TasksTable tasksTable = (SystemSchema.TasksTable) schema.tables().get("tasks");
     final RelDataType sysRowType = tasksTable.getRowType(new JavaTypeFactoryImpl());
     final List<RelDataTypeField> sysFields = sysRowType.getFieldList();
-    Assertions.assertEquals(15, sysFields.size());
+    Assertions.assertEquals(18, sysFields.size());
 
     Assertions.assertEquals("task_id", sysFields.get(0).getName());
     Assertions.assertEquals(SqlTypeName.VARCHAR, sysFields.get(0).getType().getSqlTypeName());
@@ -1631,6 +1631,9 @@ public class SystemSchemaTest extends CalciteTestBase
     Assertions.assertEquals(-1L, row0[12]);
     Assertions.assertEquals(null, row0[13]);
     Assertions.assertEquals(null, row0[14]);
+    Assertions.assertEquals(null, row0[15]);
+    Assertions.assertEquals(null, row0[16]);
+    Assertions.assertEquals(null, row0[17]);
 
     Object[] row1 = rows.get(1);
     Assertions.assertEquals("index_wikipedia_2018-09-21T18:38:47.773Z", row1[0].toString());
@@ -1648,6 +1651,9 @@ public class SystemSchemaTest extends CalciteTestBase
     Assertions.assertEquals(-1L, row1[12]);
     Assertions.assertEquals(null, row1[13]);
     Assertions.assertEquals(null, row1[14]);
+    Assertions.assertEquals(null, row1[15]);
+    Assertions.assertEquals(null, row1[16]);
+    Assertions.assertEquals(null, row1[17]);
 
     // Verify value types.
     verifyTypes(rows, SystemSchema.TASKS_SIGNATURE);
