@@ -412,9 +412,9 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
     }
   }
 
-  private static Deserializer getKafkaDeserializer(Properties properties, String kafkaConfigKey, boolean isKey)
+  static Deserializer<byte[]> getKafkaDeserializer(Properties properties, String kafkaConfigKey, boolean isKey)
   {
-    Deserializer deserializerObject;
+    Deserializer<byte[]> deserializerObject;
     try {
       Class deserializerClass = Class.forName(properties.getProperty(
           kafkaConfigKey,
@@ -425,7 +425,7 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
       Type deserializerReturnType = deserializerMethod.getGenericReturnType();
 
       if (deserializerReturnType == byte[].class) {
-        deserializerObject = (Deserializer) deserializerClass.getConstructor().newInstance();
+        deserializerObject = (Deserializer<byte[]>) deserializerClass.getConstructor().newInstance();
       } else {
         throw new IllegalArgumentException("Kafka deserializers must return a byte array (byte[]), " +
                                            deserializerClass.getName() + " returns " +

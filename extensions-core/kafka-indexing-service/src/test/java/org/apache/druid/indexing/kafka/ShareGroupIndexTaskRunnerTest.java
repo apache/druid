@@ -41,6 +41,7 @@ import org.apache.druid.testing.junit.LoggerCaptureExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.kafka.clients.consumer.AcknowledgeType;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.ShareConsumer;
@@ -48,6 +49,7 @@ import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicIdPartition;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.Uuid;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -206,6 +209,40 @@ public class ShareGroupIndexTaskRunnerTest
 
     Mockito.verify(consumer, Mockito.times(8)).poll(Mockito.any());
     Mockito.verify(consumer, Mockito.times(8)).commitSync(Mockito.any());
+  }
+
+  @Test
+  public void testConsumerUsesConfiguredValueDeserializer()
+  {
+    final Properties properties = consumerProperties();
+    properties.setProperty(
+        ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
+        KafkaRecordSupplierTest.TestKafkaDeserializerRequiresParameter.class.getName()
+    );
+    Assertions.assertThrows(IllegalStateException.class, () -> ShareGroupIndexTaskRunner.createConsumer(properties));
+
+    properties.setProperty("additional.parameter", "value");
+    ShareGroupIndexTaskRunner.createConsumer(properties).close();
+  }
+
+  @Test
+  public void testConsumerRejectsKeyDeserializerThatDoesNotReturnBytes()
+  {
+    final Properties properties = consumerProperties();
+    properties.setProperty(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> ShareGroupIndexTaskRunner.createConsumer(properties)
+    );
+    Assertions.assertTrue(e.getMessage().contains("must return a byte array"), e.getMessage());
+  }
+
+  private static Properties consumerProperties()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+    properties.setProperty(ConsumerConfig.GROUP_ID_CONFIG, "group");
+    return properties;
   }
 
   private void runWithFullHandoffQueue(Consumer<SettableFuture<SegmentsAndCommitMetadata>> atCapacity) throws Exception

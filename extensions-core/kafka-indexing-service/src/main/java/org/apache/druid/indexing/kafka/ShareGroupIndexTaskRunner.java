@@ -63,7 +63,6 @@ import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicIdPartition;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
-import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
@@ -379,13 +378,18 @@ final class ShareGroupIndexTaskRunner
     return remaining;
   }
 
-  private static ShareConsumer<byte[], byte[]> createConsumer(Properties properties)
+  @VisibleForTesting
+  static ShareConsumer<byte[], byte[]> createConsumer(Properties properties)
   {
     final Thread thread = Thread.currentThread();
     final ClassLoader originalClassLoader = thread.getContextClassLoader();
     try {
       thread.setContextClassLoader(ShareGroupIndexTaskRunner.class.getClassLoader());
-      return new KafkaShareConsumer<>(properties, new ByteArrayDeserializer(), new ByteArrayDeserializer());
+      return new KafkaShareConsumer<>(
+          properties,
+          KafkaRecordSupplier.getKafkaDeserializer(properties, ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, true),
+          KafkaRecordSupplier.getKafkaDeserializer(properties, ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, false)
+      );
     }
     finally {
       thread.setContextClassLoader(originalClassLoader);
