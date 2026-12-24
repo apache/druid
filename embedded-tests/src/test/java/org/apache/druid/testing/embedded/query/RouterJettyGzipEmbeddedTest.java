@@ -19,9 +19,12 @@
 
 package org.apache.druid.testing.embedded.query;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.java.util.common.StringUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -30,6 +33,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -49,6 +54,12 @@ import java.util.zip.GZIPInputStream;
  */
 public class RouterJettyGzipEmbeddedTest extends QueryTestBase
 {
+  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+  private static final int EXPECTED_ARRAY_ROWS = 11;
+  private static final int EXPECTED_COLUMNS = 3;
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final TypeReference<List<List<Object>>> ARRAY_ROWS = new TypeReference<>() {};
   private static final String TRUNCATED =
       "Query results were truncated midstream. This may indicate a server-side error or a client-side issue. "
       + "Try re-running your query using a lower limit.";
@@ -62,43 +73,54 @@ public class RouterJettyGzipEmbeddedTest extends QueryTestBase
   }
 
   @Test
+  @Timeout(60)
   public void routerForwardsBrokerGzipOnce() throws Exception
   {
     final String query = StringUtils.format(
         "{\"query\":\"SELECT * FROM \\\"%s\\\"\",\"resultFormat\":\"array\",\"header\":true}",
         dataSourceName
     );
-    final HttpResponse<byte[]> brokerResponse = post(brokerEndpoint, query);
-    final HttpResponse<byte[]> routerResponse = post(routerEndpoint, query);
-    final int brokerLayers = gzipLayers(brokerResponse.body());
-    final int routerLayers = gzipLayers(routerResponse.body());
-    Assertions.assertEquals(200, brokerResponse.statusCode(), preview(brokerResponse.body()));
-    Assertions.assertEquals(200, routerResponse.statusCode(), preview(routerResponse.body()));
-    Assertions.assertEquals("gzip", encoding(brokerResponse), describe("broker", brokerResponse, brokerLayers));
-    Assertions.assertEquals("gzip", encoding(routerResponse), describe("router", routerResponse, routerLayers));
-    Assertions.assertEquals(1, brokerLayers, describe("broker", brokerResponse, brokerLayers));
-    Assertions.assertEquals(
-        1,
-        routerLayers,
-        describe("router", routerResponse, routerLayers)
-        + " brokerLayers=" + brokerLayers
-        + " brokerBytes=" + brokerResponse.body().length
-        + ". " + TRUNCATED
-    );
-    Assertions.assertTrue(
-        looksLikeJson(gunzipOnce(routerResponse.body())),
-        "router body after one gzip inflate must be JSON, got: " + preview(routerResponse.body())
-    );
+    try (HttpClient client = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build()) {
+      final HttpResponse<byte[]> brokerResponse = post(client, brokerEndpoint, query);
+      final HttpResponse<byte[]> routerResponse = post(client, routerEndpoint, query);
+      final int brokerLayers = gzipLayers(brokerResponse.body());
+      final int routerLayers = gzipLayers(routerResponse.body());
+      Assertions.assertEquals(200, brokerResponse.statusCode(), preview(brokerResponse.body()));
+      Assertions.assertEquals(200, routerResponse.statusCode(), preview(routerResponse.body()));
+      Assertions.assertEquals("gzip", encoding(brokerResponse), describe("broker", brokerResponse, brokerLayers));
+      Assertions.assertEquals("gzip", encoding(routerResponse), describe("router", routerResponse, routerLayers));
+      Assertions.assertEquals(1, brokerLayers, describe("broker", brokerResponse, brokerLayers));
+      Assertions.assertEquals(
+          1,
+          routerLayers,
+          describe("router", routerResponse, routerLayers)
+          + " brokerLayers=" + brokerLayers
+          + " brokerBytes=" + brokerResponse.body().length
+          + ". " + TRUNCATED
+      );
+      final List<List<Object>> brokerRows = parseArrayRows(gunzipOnce(brokerResponse.body()));
+      final List<List<Object>> routerRows = parseArrayRows(gunzipOnce(routerResponse.body()));
+      Assertions.assertEquals(EXPECTED_ARRAY_ROWS, brokerRows.size(), preview(brokerResponse.body()));
+      Assertions.assertEquals(EXPECTED_ARRAY_ROWS, routerRows.size(), preview(routerResponse.body()));
+      Assertions.assertEquals(EXPECTED_COLUMNS, brokerRows.get(0).size());
+      Assertions.assertEquals(brokerRows, routerRows);
+    }
   }
 
-  private static HttpResponse<byte[]> post(String sqlEndpoint, String query) throws Exception
+  private static HttpResponse<byte[]> post(HttpClient client, String sqlEndpoint, String query) throws Exception
   {
     HttpRequest request = HttpRequest.newBuilder(URI.create(sqlEndpoint))
+                                     .timeout(REQUEST_TIMEOUT)
                                      .header("Accept-Encoding", "gzip")
                                      .header("Content-Type", "application/json")
                                      .POST(HttpRequest.BodyPublishers.ofString(query))
                                      .build();
-    return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
+    return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+  }
+
+  private static List<List<Object>> parseArrayRows(byte[] json) throws Exception
+  {
+    return MAPPER.readValue(json, ARRAY_ROWS);
   }
 
   private static String encoding(HttpResponse<byte[]> response)
@@ -130,15 +152,6 @@ public class RouterJettyGzipEmbeddedTest extends QueryTestBase
   private static byte[] gunzipOnce(byte[] body) throws Exception
   {
     return isGzip(body) ? gunzip(body) : body;
-  }
-
-  private static boolean looksLikeJson(byte[] body)
-  {
-    if (body.length == 0 || isGzip(body)) {
-      return false;
-    }
-    final char first = (char) (body[0] & 0xff);
-    return first == '[' || first == '{';
   }
 
   private static int gzipLayers(byte[] body) throws Exception
