@@ -19,7 +19,9 @@
 
 package org.apache.druid.query.lookup;
 
+import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import com.google.common.collect.Maps;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 
@@ -74,22 +76,30 @@ public class LookupUtils
 
   @Nullable
   private static LookupExtractorFactoryContainer tryConvertObjectToLookupConfig(
-      String lookupName,
-      Object o,
-      ObjectMapper objectMapper)
+      final String lookupName,
+      final Object o,
+      final ObjectMapper objectMapper
+  )
   {
     try {
-      byte[] lookupConfigBytes = objectMapper.writeValueAsBytes(o);
-      return objectMapper.readValue(
-          lookupConfigBytes,
-          LookupExtractorFactoryContainer.class
-      );
+      final byte[] lookupConfigBytes = objectMapper.writeValueAsBytes(o);
+      return objectMapper.readerFor(LookupExtractorFactoryContainer.class)
+                         .without(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
+                         .readValue(lookupConfigBytes);
     }
     catch (IOException e) {
-      LOG.warn("Lookup [%s] could not be serialized properly. Please check its configuration. Error: %s",
-               lookupName,
-               e.getMessage()
+      // Only the unknown-type message is safe to log at WARN level, other messages may contain sensitive configuration values.
+      final String error = e instanceof InvalidTypeIdException
+                           ? ((InvalidTypeIdException) e).getOriginalMessage()
+                           : e.getClass().getSimpleName();
+      LOG.warn(
+          "Lookup [%s] could not be deserialized due to error [%s]. "
+          + "Please check its configuration. Enable debug logging for class [%s] to see the full error.",
+          lookupName,
+          error,
+          LookupUtils.class.getName()
       );
+      LOG.debug(e, "Failed to deserialize lookup [%s].", lookupName);
     }
     return null;
   }

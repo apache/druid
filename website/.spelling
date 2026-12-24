@@ -598,6 +598,8 @@ start_time
 stdout
 storages
 stringDictionaryEncoding
+stringMax
+stringMin
 stringified
 Struct
 structs
@@ -650,6 +652,7 @@ unnesting
 unnests
 unparseable
 unparsed
+unpooled
 unsets
 unsetting
 untrusted
@@ -900,6 +903,8 @@ APPROX_COUNT_DISTINCT_DS_THETA
 APPROX_QUANTILE_DS
 DS_QUANTILES_SKETCH
 APPROX_QUANTILE_FIXED_BUCKETS
+FIXED_BUCKETS_HISTOGRAM
+FIXED_BUCKETS_HISTOGRAM_COUNTS
 # Operators
 pivoted
 UNPIVOT
@@ -966,6 +971,7 @@ Ke
 datasource_intervalStart_intervalEnd_version_partitionNum
 partitionNum
 v9
+v10
 3.x
 4.x
 8u92
@@ -1227,6 +1233,7 @@ UNABLE_TO_CONNECT_TO_STREAM
 UNHEALTHY_SUPERVISOR
 UNHEALTHY_TASKS
 dimensionCompression
+metadataCompression
 earlyMessageRejectionPeriod
 indexSpec
 intermediateHandoffPeriod
@@ -2708,6 +2715,7 @@ nginx
 
 - ../docs/development/extensions-core/s3.md
 NIO
+passthrough
 checksum
 
 - ../docs/ingestion/kafka-share-group-ingestion.md

@@ -81,6 +81,8 @@ import java.util.Set;
 @JsonTypeName("segmentGenerator")
 public class SegmentGeneratorStageProcessor implements StageProcessor<Set<DataSegment>, List<SegmentIdWithShardSpec>>
 {
+  private static final TypeReference<Set<DataSegment>> TYPE_REFERENCE_SEGMENT_SET = new TypeReference<>() {};
+
   private final DataSchema dataSchema;
   private final ColumnMappings columnMappings;
   private final Map<String, VirtualColumn> clusterByVirtualColumnMappings;
@@ -219,7 +221,9 @@ public class SegmentGeneratorStageProcessor implements StageProcessor<Set<DataSe
               dataSchema.getDimensionsSpec().getDimensionNames(),
               appenderator,
               segmentIdWithShardSpec,
-              segmentGenerationProgressCounter
+              segmentGenerationProgressCounter,
+              context.counters().warnings(),
+              context::onWarning
           );
         }
     );
@@ -251,7 +255,7 @@ public class SegmentGeneratorStageProcessor implements StageProcessor<Set<DataSe
   @Override
   public TypeReference<Set<DataSegment>> getResultTypeReference()
   {
-    return new TypeReference<>() {};
+    return TYPE_REFERENCE_SEGMENT_SET;
   }
 
   @Nullable

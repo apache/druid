@@ -21,6 +21,7 @@ package org.apache.druid.testing.embedded;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
+import org.apache.druid.guice.ExtensionsConfig;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
@@ -33,6 +34,7 @@ import org.apache.druid.utils.RuntimeInfo;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.stream.Collectors;
@@ -163,7 +165,7 @@ public class EmbeddedDruidCluster implements EmbeddedResource
 
   /**
    * Adds an extension to this cluster. The list of extensions is populated in
-   * the common property {@code druid.extensions.modulesForEmbeddedTest}.
+   * the common property {@value ExtensionsConfig#MODULES_FOR_EMBEDDED_TEST_PROPERTY}.
    */
   public EmbeddedDruidCluster addExtension(Class<? extends DruidModule> moduleClass)
   {
@@ -289,7 +291,7 @@ public class EmbeddedDruidCluster implements EmbeddedResource
         if (resource instanceof EmbeddedDruidServer<?> && !startedFirstDruidServer) {
           // Defer setting the extensions property until the first Druid server starts, so configureCluster calls for
           // earlier resources can add extensions.
-          addCommonProperty("druid.extensions.modulesForEmbeddedTest", getExtensionModuleProperty());
+          addCommonProperty(ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY, getExtensionModuleProperty());
           log.info("Starting Druid services with common properties[%s].", commonProperties);
 
           // Mark the cluster as started so that no new resource, server or property is added
@@ -347,6 +349,11 @@ public class EmbeddedDruidCluster implements EmbeddedResource
     return clusterApis.runSql(sql, args);
   }
 
+  public String runSql(final String sql, final Map<String, Object> context, final Object... args)
+  {
+    return clusterApis.runSql(sql, context, args);
+  }
+
   EmbeddedDruidServer<?> anyServer()
   {
     return servers.get(0);
@@ -368,6 +375,17 @@ public class EmbeddedDruidCluster implements EmbeddedResource
         foundServer,
         StringUtils.format("Cluster has no %s", serverType.getSimpleName())
     );
+  }
+
+  /**
+   * Returns all the servers of the given type in this cluster, in the order in which they were added.
+   */
+  <S extends EmbeddedDruidServer<S>> List<S> findServersOfType(Class<S> serverType)
+  {
+    return servers.stream()
+                  .filter(serverType::isInstance)
+                  .map(serverType::cast)
+                  .collect(Collectors.toList());
   }
 
   private void validateNotStarted()

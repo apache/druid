@@ -143,6 +143,19 @@ public class S3DataSegmentPusherTest
   @Test
   public void testPushNoZipV10StampsRangeableTrue() throws Exception
   {
+    testPushV10Uncompressed(false);
+  }
+
+  @Test
+  public void testPushZipV10IsPushedUncompressed() throws Exception
+  {
+    // V10 segments do not accept external compression, so they are pushed exactly as with zip off, keeping them
+    // range-readable for partial loads.
+    testPushV10Uncompressed(true);
+  }
+
+  private void testPushV10Uncompressed(boolean zip) throws Exception
+  {
     ServerSideEncryptingAmazonS3 s3Client = EasyMock.createStrictMock(ServerSideEncryptingAmazonS3.class);
 
     Grant grant = Grant.builder()
@@ -191,7 +204,7 @@ public class S3DataSegmentPusherTest
         "key/foo/2015-01-01T00:00:00\\.000Z_2016-01-01T00:00:00\\.000Z/0/0/",
         s3Client,
         config,
-        false,
+        zip,
         segmentDir,
         segmentSize
     );

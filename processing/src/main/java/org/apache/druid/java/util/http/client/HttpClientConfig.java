@@ -24,7 +24,6 @@ import io.netty.buffer.AdaptiveByteBufAllocator;
 import io.netty.buffer.ByteBufAllocator;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
@@ -92,7 +91,7 @@ public class HttpClientConfig
   }
 
   // Default from SelectorUtil.DEFAULT_IO_THREADS, which is private:
-  private static final int DEFAULT_WORKER_COUNT = JvmUtils.getRuntimeInfo().getAvailableProcessors() * 2;
+  private static final int DEFAULT_WORKER_COUNT = Runtime.getRuntime().availableProcessors() * 2;
 
   private static final Duration DEFAULT_UNUSED_CONNECTION_TIMEOUT_DURATION = Duration.ofMinutes(4);
 

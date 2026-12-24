@@ -23,12 +23,18 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.aggregation.Aggregator;
+import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
+import org.apache.druid.query.aggregation.VectorAggregator;
+import org.apache.druid.segment.ColumnInspector;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ValueType;
+import org.apache.druid.segment.vector.VectorColumnSelectorFactory;
+
+import javax.annotation.Nullable;
 
 public class Bitmap64ExactCountBuildAggregatorFactory extends Bitmap64ExactCountAggregatorFactory
 {
@@ -42,7 +48,13 @@ public class Bitmap64ExactCountBuildAggregatorFactory extends Bitmap64ExactCount
   {
     super(name, fieldName);
   }
-
+  
+  @Override
+  public AggregatorFactory withName(final String newName)
+  {
+    return new Bitmap64ExactCountBuildAggregatorFactory(newName, getFieldName());
+  }
+  
   @Override
   protected byte getCacheTypeId()
   {
@@ -52,15 +64,28 @@ public class Bitmap64ExactCountBuildAggregatorFactory extends Bitmap64ExactCount
   @Override
   public Aggregator factorize(ColumnSelectorFactory metricFactory)
   {
-    validateNumericColumn(metricFactory);
+    validateNumericColumn(metricFactory.getColumnCapabilities(getFieldName()));
     return new Bitmap64ExactCountBuildAggregator(metricFactory.makeColumnValueSelector(getFieldName()));
   }
 
   @Override
   public BufferAggregator factorizeBuffered(ColumnSelectorFactory metricFactory)
   {
-    validateNumericColumn(metricFactory);
+    validateNumericColumn(metricFactory.getColumnCapabilities(getFieldName()));
     return new Bitmap64ExactCountBuildBufferAggregator(metricFactory.makeColumnValueSelector(getFieldName()));
+  }
+
+  @Override
+  public boolean canVectorize(ColumnInspector columnInspector)
+  {
+    return true;
+  }
+
+  @Override
+  public VectorAggregator factorizeVector(VectorColumnSelectorFactory selectorFactory)
+  {
+    validateNumericColumn(selectorFactory.getColumnCapabilities(getFieldName()));
+    return new Bitmap64ExactCountBuildVectorAggregator(selectorFactory.makeValueSelector(getFieldName()));
   }
 
   @Override
@@ -82,9 +107,8 @@ public class Bitmap64ExactCountBuildAggregatorFactory extends Bitmap64ExactCount
    *
    * @throws IllegalArgumentException if the column exists and is not numeric.
    */
-  private void validateNumericColumn(ColumnSelectorFactory metricFactory)
+  private void validateNumericColumn(@Nullable ColumnCapabilities capabilities)
   {
-    final ColumnCapabilities capabilities = metricFactory.getColumnCapabilities(getFieldName());
     if (capabilities != null) {
       final ValueType valueType = capabilities.getType();
       if (!valueType.isNumeric()) {

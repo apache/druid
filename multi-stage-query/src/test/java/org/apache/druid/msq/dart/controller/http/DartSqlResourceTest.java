@@ -337,7 +337,7 @@ public class DartSqlResourceTest extends MSQTestBase
 
     Assertions.assertEquals(
         new GetQueriesResponse(Collections.singletonList(DartQueryInfo.fromControllerHolder(holder))),
-        sqlResource.doGetRunningQueries("", null, httpServletRequest).getEntity()
+        sqlResource.doGetRunningQueries(null, "", null, httpServletRequest).getEntity()
     );
 
     controllerRegistry.deregister(holder, null);
@@ -361,7 +361,7 @@ public class DartSqlResourceTest extends MSQTestBase
     Assertions.assertEquals(
         new GetQueriesResponse(
             Collections.singletonList(DartQueryInfo.fromControllerHolder(holder).withoutAuthenticationResult())),
-        sqlResource.doGetRunningQueries("", null, httpServletRequest).getEntity()
+        sqlResource.doGetRunningQueries(null, "", null, httpServletRequest).getEntity()
     );
 
     controllerRegistry.deregister(holder, null);
@@ -403,7 +403,7 @@ public class DartSqlResourceTest extends MSQTestBase
                 remoteQueryInfo
             )
         ),
-        sqlResource.doGetRunningQueries(null, null, httpServletRequest).getEntity()
+        sqlResource.doGetRunningQueries(null, null, null, httpServletRequest).getEntity()
     );
 
     controllerRegistry.deregister(localHolder, null);
@@ -430,7 +430,7 @@ public class DartSqlResourceTest extends MSQTestBase
     // were able to fetch.)
     Assertions.assertEquals(
         new GetQueriesResponse(ImmutableList.of(DartQueryInfo.fromControllerHolder(localHolder))),
-        sqlResource.doGetRunningQueries(null, null, httpServletRequest).getEntity()
+        sqlResource.doGetRunningQueries(null, null, null, httpServletRequest).getEntity()
     );
 
     controllerRegistry.deregister(localHolder, null);
@@ -468,7 +468,7 @@ public class DartSqlResourceTest extends MSQTestBase
     Assertions.assertEquals(
         new GetQueriesResponse(
             ImmutableList.of(DartQueryInfo.fromControllerHolder(localHolder).withoutAuthenticationResult())),
-        sqlResource.doGetRunningQueries(null, null, httpServletRequest).getEntity()
+        sqlResource.doGetRunningQueries(null, null, null, httpServletRequest).getEntity()
     );
 
     controllerRegistry.deregister(localHolder, null);
@@ -505,7 +505,7 @@ public class DartSqlResourceTest extends MSQTestBase
     // The endpoint returns only the query issued by DIFFERENT_REGULAR_USER_NAME.
     Assertions.assertEquals(
         new GetQueriesResponse(ImmutableList.of(remoteQueryInfo.withoutAuthenticationResult())),
-        sqlResource.doGetRunningQueries(null, null, httpServletRequest).getEntity()
+        sqlResource.doGetRunningQueries(null, null, null, httpServletRequest).getEntity()
     );
 
     controllerRegistry.deregister(holder, null);

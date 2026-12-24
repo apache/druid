@@ -706,6 +706,26 @@ public final class QueryContextParameters
   //
   // The descriptors below are read by the SQL planner: PlannerContext, PlannerConfig, the planner rules and the SQL
   // validator. Descriptors that apply only to SQL are documented in sql-query-context.md.
+  public static final QueryContextParameter<Boolean> USE_DRUID_ENGINE_FOR_SYSTEM_TABLES =
+      booleanParameter("useDruidEngineForSystemTables")
+          .defaultValue(false)
+          .description(
+              """
+              Runs queries on supported [system tables](../querying/sql-metadata-tables.md#native-query-execution)
+              on the query engine instead of the Broker's built-in SQL interpreter (Calcite `Bindable` execution),
+              when the resolved SQL engine is `native`. This parameter is experimental. System tables without this
+              support continue to use the SQL interpreter. Has no effect unless
+              `druid.query.enableDruidEngineForSystemTables` is set on all services.<br /><br />
+              During a rolling upgrade, leave this parameter disabled until all services have been upgraded. You can
+              set a cluster-wide default on Brokers with
+              `druid.query.default.context.useDruidEngineForSystemTables`.
+              """
+          )
+          .since("40.0.0")
+          .query(Query.SQL)
+          .engine(Engine.NATIVE)
+          .build();
+
   public static final QueryContextParameter<String> SQL_QUERY_ID =
       stringParameter("sqlQueryId")
           .since("0.14.0-incubating").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
@@ -2221,6 +2241,22 @@ public final class QueryContextParameters
           .visibility(Visibility.HIDDEN)
           .build();
 
+  public static final QueryContextParameter<Boolean> SEGMENT_LOAD_AHEAD_PREFETCH =
+      booleanParameter("segmentLoadAheadPrefetch")
+          .since("40.0.0").query(Query.SQL).engine(Engine.MSQ, Engine.DART)
+          .defaultValue(true)
+          .description(
+              """
+              Whether a worker also loads the parts of a segment that the query reads, such as its columns, while
+              loading the segment ahead of it being needed (see `segmentLoadAheadCount`), so that processing finds them
+              resident. Otherwise they are loaded when processing starts. Only matters for segments that are read by
+              partial download. Intended for testing, debugging and performance comparison.
+              """
+          )
+          .statement(StatementType.SELECT, StatementType.INSERT, StatementType.REPLACE)
+          .visibility(Visibility.HIDDEN)
+          .build();
+
   public static final QueryContextParameter<Boolean> IS_REINDEX =
       booleanParameter("isReindex")
           .since("28.0.0").query(Query.SQL).engine(Engine.MSQ)
@@ -2383,6 +2419,20 @@ public final class QueryContextParameters
               """
           )
           .visibility(Visibility.HIDDEN)
+          .build();
+
+  public static final QueryContextParameter<Boolean> BUILD_V10 =
+      booleanParameter("buildV10")
+          .since("40.0.0").query(Query.SQL).engine(Engine.MSQ)
+          .description(
+              """
+              Whether worker tasks write segments in the [v10 segment format](../design/segments.md#v10-segment-file)
+              instead of v9.
+              """
+          )
+          .defaultDescription("The value of `druid.indexer.task.buildV10` on the worker, which defaults to `false`")
+          .statement(StatementType.INSERT, StatementType.REPLACE)
+          .visibility(Visibility.PUBLIC)
           .build();
 
   // endregion

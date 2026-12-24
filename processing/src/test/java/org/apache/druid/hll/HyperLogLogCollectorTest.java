@@ -959,7 +959,6 @@ public class HyperLogLogCollectorTest
   }
 
   @Test
-  @Disabled("Doesn't pass; see https://github.com/apache/druid/issues/13950")
   public void testAddEmptyString()
   {
     final HyperLogLogCollector collector = HyperLogLogCollector.makeLatestCollector();
@@ -972,7 +971,6 @@ public class HyperLogLogCollectorTest
   }
 
   @Test
-  @Disabled("Doesn't pass; see https://github.com/apache/druid/issues/13950")
   public void testAddEmptyStringAndOneOtherValue()
   {
     final HyperLogLogCollector collector = HyperLogLogCollector.makeLatestCollector();

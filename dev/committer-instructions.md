@@ -72,16 +72,18 @@ committer who visits an issue or a PR authored by a non-committer.
      Secondarily, PRs that add new features, improve performance or improve Druid cluster operation experience could
      also be labelled `Release Notes` at your discretion.
 
+   - [**`Upgrade note`**](https://github.com/apache/druid/labels/Upgrade%20note) - for behaviour changes that
+   operators must act on when upgrading. These end up in the [upgrade notes](../docs/release-info/upgrade-notes.md),
+   with or without `Release Notes`.
+
    - [**`Bug`**](https://github.com/apache/druid/labels/Bug) / [**`Security`**](
    https://github.com/apache/druid/labels/Security) / [**`Feature`**](
    https://github.com/apache/druid/labels/Feature) / [**`Performance`**](
    https://github.com/apache/druid/labels/Performance) / [**`Refactoring`**](
    https://github.com/apache/druid/labels/Refactoring) / [**`Improvement`**](
-   https://github.com/apache/druid/labels/Improvement) - can be used to distinguish between types of changes.
-   [**`Compatibility`**](https://github.com/apache/druid/labels/Compatibility) label also falls into this
-   category, it's specifically for PRs that restore or improve compatibility with previous Druid versions if it was
-   inadvertently broken, or for changes that ensure forward compatibility with future Druid versions, forseening specific
-   changes that would otherwise break the compatibility.
+   https://github.com/apache/druid/labels/Improvement) - can be used to distinguish between types of issues.
+   Don't add them to PRs: the [Conventional Commits](https://www.conventionalcommits.org/) type in the PR title
+   describes the type of change.
 
    - [**`Development Blocker`**](https://github.com/apache/druid/labels/Development%20Blocker) - for changes
    that need to be merged before some other PRs could even be published. `Development Blocker` PRs should be prioritized
@@ -92,23 +94,23 @@ the author of the PR) or in a comment (if you have added labels to a PR submitte
 
 3. Consider adding one or several **`Area -`** labels to the PR or issue. Consider [creating a new `Area -` label](
 #creating-a-new-label-on-github) if none of the existing `Area` labels is applicable to the PR or issue.
+[`labeler.yml`](../.github/labeler.yml) already adds some of them to PRs based on the changed paths.
 
-   - [`Area - Automation/Static Analysis`](
-   https://github.com/apache/druid/labels/Area%20-%20Automation%2FStatic%20Analysis) - for any PRs and issues
-   about Checkstyle, forbidden-apis, IntelliJ inspections, code style, etc. Should also be used for PRs and issue
-   related to TeamCity CI problems.
+   - [`Area - Build`](https://github.com/apache/druid/labels/Area%20-%20Build) - for any PRs and issues
+   about the Maven build, Checkstyle, forbidden-apis, IntelliJ inspections, code style, etc.
    - [`Area - Cache`](https://github.com/apache/druid/labels/Area%20-%20Cache) - for PRs and issues related to
    Druid's query results cache (local or remote). Don't use for PRs that anyhow relate to caching in different contexts.
    - [`Area - Dev`](https://github.com/apache/druid/labels/Area%20-%20Dev) - for PRs and issues related to the
    project itself, such as adding developer's docs and checklists, GitHub issue and PR templates, GitHub-related issues.
-   Don't use for PRs and issues related to CI problems: use either `Area - Testing` for problems with Travis or
-   `Area - Automation/Static Analysis` for problems with TeamCity. PRs with `Area - Dev` label should usually change
-   files in `dev/` or `.github/` directories.
+   Don't use for PRs and issues related to CI problems: use `Area - GitHub Actions` instead. PRs with `Area - Dev`
+   label should usually change files in `dev/` or `.github/` directories.
    - [`Area - Documentation`](https://github.com/apache/druid/labels/Area%20-%20Documentation) - for PRs and
    issues about Druid's documentation for users and cluster operators. Don't use for PRs and issues about the
    documentation of the Druid's development process itself: use `Area - Dev` for that purpose. Don't use for issues and
    PR regarding adding internal design documentation and specification to code, usually, in the form of Javadocs or
    comments (there is no specialized label for this).  
+   - [`Area - GitHub Actions`](https://github.com/apache/druid/labels/Area%20-%20GitHub%20Actions) - for PRs
+   and issues related to GitHub Actions workflows and CI infrastructure. Use `Area - Testing` for flaky tests.
    - [`Area - Lookups`](https://github.com/apache/druid/labels/Area%20-%20Lookups) - for PRs and issues
    related to Druid's Query Time Lookups (QTL) feature.
    - [`Area - Metadata`](https://github.com/apache/druid/labels/Area%20-%20Metadata) - for PRs and issues
@@ -119,8 +121,6 @@ the author of the PR) or in a comment (if you have added labels to a PR submitte
    - [`Area - Operations`](https://github.com/apache/druid/labels/Area%20-%20Operations) - for PRs and issues
    related to Druid cluster operation process, for example, PRs adding more alerting, logging, changing configuration
    options.
-   - [`Area - Query UI`](https://github.com/apache/druid/labels/Area%20-%20Query%20UI) - for issues that
-   mention or discuss the questions related to presenting Druid query results for human perception.
    - [`Area - Querying`](https://github.com/apache/druid/labels/Area%20-%20Querying) - for any PRs and issues
    related to the process of making data queries against Druid clusters, including the PRs and issues about query
    processing and aggregators.
@@ -131,15 +131,17 @@ the author of the PR) or in a comment (if you have added labels to a PR submitte
    label is not called "Area - Coordinator" because Coordinator has some other duties that are not covered by this
    label, for example, compacting segments.
    - [`Area - Testing`](https://github.com/apache/druid/labels/Area%20-%20Testing) - use for any PRs and
-   issues related to testing (including integration testing), Travis CI issues, and flaky tests. For flaky tests, also
+   issues related to testing (including integration testing) and flaky tests. For flaky tests, also
    add [`Flaky test`](https://github.com/apache/druid/labels/Flaky%20test) label.
-   - [`Area - Zookeeper/Curator`](https://github.com/apache/druid/labels/Area%20-%20Zookeeper%2FCurator) - for
+   - [`Area - Web Console`](https://github.com/apache/druid/labels/Area%20-%20Web%20Console) - for PRs and
+   issues related to the web console, including presenting Druid query results for human perception.
+   - [`Area - ZooKeeper/Curator`](https://github.com/apache/druid/labels/Area%20-%20ZooKeeper%2FCurator) - for
    any PRs and issues related to ZooKeeper, Curator, and node discovery in Druid.
 
 
-4. **Consider adding any `Bug` and `Security` PRs to the next Druid milestone** whenever they are important enough to
+4. **Consider adding any bug fix and security PRs to the next Druid milestone** whenever they are important enough to
 fix before the next release. This ensures that they will be considered by the next release manager as potential release
-blockers. Please don't add PRs that are neither `Bug` nor `Security`-related to milestones until after they are
+blockers. Please don't add PRs that are neither bug fixes nor security-related to milestones until after they are
 committed, to avoid cluttering the release manager's workflow.
 
 5. If the PR has obvious problems, such as an empty description or the PR fails the CI, ask the PR author to fix these
@@ -158,7 +160,7 @@ free to pick up and is relatively easily doable even for those who are not very 
 number (such as 0.10.1, while the previous release is 0.10 or 0.10.0), rename the next milestone so that it bumps the
 "minor" number (e. g. 0.10 -> 0.11).
 
-3. Check that the issue addessed in the PR is closed automatically by GitHub. If it's not, close the issue manually.
+3. Check that the issue addressed in the PR is closed automatically by GitHub. If it's not, close the issue manually.
 
 4. Consider thanking the author for contribution, especially a new contributor.
 
@@ -171,14 +173,7 @@ After creating a new label for your PR or issue, don't forget to take the follow
 2. Describe the new label in the [PR and issue action item checklist for committers](
 #pr-and-issue-action-item-checklist-for-committers) above.
 
-3. Add the label to stalebot's excemptions if needed: see [`stale.yml`](../.github/stale.yml).
+3. Add the label to stalebot's exemptions if needed: see [`stale.yml`](../.github/workflows/stale.yml).
 
 4. Although it is *not* necessary to preliminarily discuss creation of a new label in the developers' mailing list,
 please announce the new label after you've created it at `dev@druid.apache.org`.
-
-## Become an Administrator of the Druid project in TeamCity
-
-Druid committers shall obtain a status of a [Druid project](
-https://teamcity.jetbrains.com/project.html?projectId=OpenSourceProjects_Druid)
-administrator. See the [corresponding section in the document about TeamCity](
-teamcity.md#becoming-a-project-administrator) for details.

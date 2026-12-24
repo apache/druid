@@ -21,8 +21,8 @@ package org.apache.druid.sql.calcite.rule;
 
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.rules.SubstitutionRule;
@@ -52,6 +52,7 @@ import org.apache.druid.sql.calcite.filtration.CollectComparisons;
 import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.utils.CollectionUtils;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -74,7 +75,8 @@ import java.util.Set;
  * together as many LOOKUP calls as possible prior to attempting to reverse, since reversing a lookup may require
  * iteration of the lookup. We don't want to do that more often than necessary.
  */
-public class ReverseLookupRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class ReverseLookupRule extends RelRule<ReverseLookupRule.Config> implements SubstitutionRule
 {
   /**
    * @deprecated Use {@link QueryContextParameters#SQL_REVERSE_LOOKUP_THRESHOLD} instead.
@@ -102,8 +104,17 @@ public class ReverseLookupRule extends RelOptRule implements SubstitutionRule
 
   public ReverseLookupRule(final PlannerContext plannerContext)
   {
-    super(operand(LogicalFilter.class, any()));
-    this.plannerContext = plannerContext;
+    this(
+        ImmutableReverseLookupRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
+    );
+  }
+
+  protected ReverseLookupRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -718,6 +729,27 @@ public class ReverseLookupRule extends RelOptRule implements SubstitutionRule
     public int hashCode()
     {
       return Objects.hash(arg, lookupName, replaceMissingValueWith, multiValue, negate);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(LogicalFilter.class).anyInputs();
+    }
+
+    @Override
+    default ReverseLookupRule toRule()
+    {
+      return new ReverseLookupRule(this);
     }
   }
 }

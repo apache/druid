@@ -32,6 +32,7 @@ import io.netty.handler.codec.http.LastHttpContent;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.NonnullPair;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.http.client.HttpClient;
@@ -132,7 +133,7 @@ public class TestHttpClient implements HttpClient
   private static URL computeUrl(DruidServer server)
   {
     try {
-      return new URL(StringUtils.format("%s://%s/druid/v2/", server.getScheme(), server.getHost()));
+      return URIs.toURL(StringUtils.format("%s://%s/druid/v2/", server.getScheme(), server.getHost()));
     }
     catch (MalformedURLException e) {
       throw new RuntimeException(e);

@@ -22,6 +22,7 @@ package org.apache.druid.indexing.seekablestream.supervisor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Function;
 import com.google.common.base.Joiner;
@@ -254,7 +255,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               : unfilteredStartingSequencesForSequenceName,
               minimumMessageTime,
               maximumMessageTime,
-              spec.getDataSchema(),
+              spec.getSpec().getDataSchema(),
               taskTuningConfig,
               exclusiveStartSequenceNumberPartitions
           )
@@ -285,7 +286,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               : unfilteredStartingSequencesForSequenceName,
               minimumMessageTime,
               maximumMessageTime,
-              spec.getDataSchema(),
+              spec.getSpec().getDataSchema(),
               taskTuningConfig,
               exclusiveStartSequenceNumberPartitions
           )
@@ -987,6 +988,54 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
+  /**
+   * Early-handoffs actively-reading groups that currently contain any of {@code taskIds}.
+   * Publishing leftovers live only in {@link #pendingCompletionTaskGroups} and are ignored, so a reused
+   * group id after rollover is not targeted by leftover task ids from the previous generation.
+   */
+  private class HandoffTasksNotice implements Notice
+  {
+    private final Set<String> taskIds;
+    private static final String TYPE = "handoff_task_group_notice";
+
+    HandoffTasksNotice(@Nonnull final Set<String> taskIds)
+    {
+      this.taskIds = taskIds;
+    }
+
+    @Override
+    public void handle()
+    {
+      boolean matched = false;
+      for (TaskGroup taskGroup : activelyReadingTaskGroups.values()) {
+        if (Collections.disjoint(taskGroup.taskIds(), taskIds)) {
+          continue;
+        }
+        log.info(
+            "Task group [%d] for supervisor [%s] will handoff early (matched task ids %s).",
+            taskGroup.groupId,
+            supervisorId,
+            taskIds
+        );
+        taskGroup.setHandoffEarly();
+        matched = true;
+      }
+      if (!matched) {
+        log.info(
+            "Tried to stop tasks %s for supervisor [%s] that weren't actively reading.",
+            taskIds,
+            supervisorId
+        );
+      }
+    }
+
+    @Override
+    public String getType()
+    {
+      return TYPE;
+    }
+  }
+
   protected class CheckpointNotice implements Notice
   {
     private final int taskGroupId;
@@ -1181,7 +1230,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       final TaskMaster taskMaster,
       final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       final SeekableStreamIndexTaskClientFactory<PartitionIdType, SequenceOffsetType> taskClientFactory,
-      final ObjectMapper mapper,
+      final JsonMapper mapper,
       final SeekableStreamSupervisorSpec spec,
       final RowIngestionMetersFactory rowIngestionMetersFactory,
       final boolean useExclusiveStartingSequence
@@ -1191,15 +1240,17 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     this.taskStorage = taskStorage;
     this.taskMaster = taskMaster;
     this.indexerMetadataStorageCoordinator = indexerMetadataStorageCoordinator;
-    this.sortingMapper = mapper.copy().configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
+    this.sortingMapper = mapper.rebuild()
+        .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+        .build();
     this.spec = spec;
     this.emitter = spec.getEmitter();
     this.rowIngestionMetersFactory = rowIngestionMetersFactory;
     this.useExclusiveStartingSequence = useExclusiveStartingSequence;
-    this.dataSource = spec.getDataSchema().getDataSource();
-    this.ioConfig = spec.getIoConfig();
+    this.dataSource = spec.getSpec().getDataSchema().getDataSource();
+    this.ioConfig = spec.getSpec().getIOConfig();
     this.autoScalerConfig = ioConfig.getAutoScalerConfig();
-    this.tuningConfig = spec.getTuningConfig();
+    this.tuningConfig = spec.getSpec().getTuningConfig();
     this.taskTuningConfig = this.tuningConfig.convertToTaskTuningConfig();
     this.supervisorId = spec.getId();
     this.exec = Execs.singleThreaded(StringUtils.encodeForFormat(supervisorTag));
@@ -1225,7 +1276,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       log.info("Running Task autoscaler for supervisor[%s] for datasource[%s]", supervisorId, dataSource);
     }
 
-    IdleConfig specIdleConfig = spec.getIoConfig().getIdleConfig();
+    final IdleConfig specIdleConfig = spec.getSpec().getIOConfig().getIdleConfig();
     if (specIdleConfig != null) {
       if (specIdleConfig.getInactiveAfterMillis() != null) {
         idleConfig = specIdleConfig;
@@ -2600,6 +2651,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     addNotice(new HandoffTaskGroupsNotice(taskGroupIds));
   }
 
+  public void handoffTasksEarly(Set<String> taskIds)
+  {
+    addNotice(new HandoffTasksNotice(taskIds));
+  }
+
   private void discoverTasks() throws ExecutionException, InterruptedException
   {
     int taskCount = 0;
@@ -3251,7 +3307,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         taskId,
         startingPartitions,
         Collections.emptySet(),
-        generateSequenceName(startingPartitions, null, null, spec.getDataSchema(), taskTuningConfig)
+        generateSequenceName(startingPartitions, null, null, spec.getSpec().getDataSchema(), taskTuningConfig)
     );
   }
 
@@ -3447,7 +3503,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           taskGroup.startingSequences,
           taskGroup.minimumMessageTime,
           taskGroup.maximumMessageTime,
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           taskTuningConfig,
           taskGroup.exclusiveStartSequenceNumberPartitions
       ).equals(taskSequenceName);
@@ -3458,7 +3514,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               .getPartitionSequenceNumberMap(),
           task.getIOConfig().getMinimumMessageTime(),
           task.getIOConfig().getMaximumMessageTime(),
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           taskTuningConfig,
           task.getIOConfig().getStartSequenceNumbers().getExclusivePartitions()
       ).equals(taskSequenceName);
@@ -3600,7 +3656,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
     log.debug("Found [%d] partitions for stream[%s]", partitionIdsFromSupplier.size(), ioConfig.getStream());
 
-    final int configuredTaskCount = spec.getIoConfig().getTaskCount();
+    final int configuredTaskCount = spec.getSpec().getIOConfig().getTaskCount();
     if (configuredTaskCount > partitionIdsFromSupplier.size()) {
       log.warn(
           "Configured task count[%s] for supervisor[%s] is greater than the number of partitions[%d].",
@@ -5524,9 +5580,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         (SeekableStreamDataSourceMetadata<PartitionIdType, SequenceOffsetType>) checkpointMetadata;
 
     Preconditions.checkArgument(
-        spec.getIoConfig().getStream().equals(seekableMetadata.getSeekableStreamSequenceNumbers().getStream()),
+        spec.getSpec().getIOConfig().getStream().equals(seekableMetadata.getSeekableStreamSequenceNumbers().getStream()),
         "Supervisor stream [%s] and stream in checkpoint [%s] does not match",
-        spec.getIoConfig().getStream(),
+        spec.getSpec().getIOConfig().getStream(),
         seekableMetadata.getSeekableStreamSequenceNumbers().getStream()
     );
     Preconditions.checkArgument(
@@ -5705,8 +5761,8 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    */
   protected void scheduleReporting(ScheduledExecutorService reportingExec)
   {
-    SeekableStreamSupervisorIOConfig ioConfig = spec.getIoConfig();
-    SeekableStreamSupervisorTuningConfig tuningConfig = spec.getTuningConfig();
+    final SeekableStreamSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
+    final SeekableStreamSupervisorTuningConfig tuningConfig = spec.getSpec().getTuningConfig();
     // Lag is collected with fixed delay instead of fixed rate as lag collection can involve calling external
     // services and with fixed delay, a cooling buffer is guaranteed between successive calls
     ScheduledExecutors.scheduleWithFixedDelay(
@@ -5974,7 +6030,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    */
   protected LagStats aggregatePartitionLags(Map<PartitionIdType, Long> partitionLags)
   {
-    return spec.getIoConfig().getLagAggregator().aggregate(partitionLags);
+    return spec.getSpec().getIOConfig().getLagAggregator().aggregate(partitionLags);
   }
 
   /**

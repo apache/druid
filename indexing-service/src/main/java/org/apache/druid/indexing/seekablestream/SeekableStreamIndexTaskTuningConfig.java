@@ -52,7 +52,6 @@ public abstract class SeekableStreamIndexTaskTuningConfig implements TuningConfi
   private final DynamicPartitionsSpec partitionsSpec;
   private final Period intermediatePersistPeriod;
   private final File basePersistDirectory;
-  @Deprecated
   private final int maxPendingPersists;
   private final IndexSpec indexSpec;
   private final IndexSpec indexSpecForIntermediatePersists;
@@ -167,7 +166,7 @@ public abstract class SeekableStreamIndexTaskTuningConfig implements TuningConfi
     this.intermediatePersistPeriod =
         intermediatePersistPeriod == null ? DEFAULT_INTERMEDIATE_PERSIST_PERIOD : intermediatePersistPeriod;
     this.basePersistDirectory = basePersistDirectory;
-    this.maxPendingPersists = maxPendingPersists == null ? 0 : maxPendingPersists;
+    this.maxPendingPersists = maxPendingPersists == null ? 0 : Math.max(maxPendingPersists, 0);
     this.indexSpec = indexSpec == null ? IndexSpec.getDefault() : indexSpec;
     this.indexSpecForIntermediatePersists = indexSpecForIntermediatePersists == null ?
                                             this.indexSpec : indexSpecForIntermediatePersists;
@@ -281,7 +280,6 @@ public abstract class SeekableStreamIndexTaskTuningConfig implements TuningConfi
   }
 
   @JsonProperty
-  @Deprecated
   public int getMaxPendingPersists()
   {
     return maxPendingPersists;

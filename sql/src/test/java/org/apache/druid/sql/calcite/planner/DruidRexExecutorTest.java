@@ -60,7 +60,6 @@ import org.apache.druid.sql.calcite.schema.NamedDruidSchema;
 import org.apache.druid.sql.calcite.schema.NamedViewSchema;
 import org.apache.druid.sql.calcite.schema.ViewSchema;
 import org.apache.druid.sql.calcite.table.RowSignatures;
-import org.apache.druid.sql.calcite.util.CalciteTestBase;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.apache.druid.testing.InitializedNullHandlingTest;
@@ -236,7 +235,7 @@ public class DruidRexExecutorTest extends InitializedNullHandlingTest
     Assertions.assertEquals(1, reduced.size());
     Assertions.assertEquals(SqlKind.OTHER_FUNCTION, reduced.get(0).getKind());
     Assertions.assertEquals(
-        CalciteTestBase.makeExpression(ColumnType.ofComplex("hyperUnique"), "hyper_unique()"),
+        DruidExpression.ofFunctionCall(ColumnType.ofComplex("hyperUnique"), "hyper_unique", ImmutableList.of()),
         Expressions.toDruidExpression(
             PLANNER_CONTEXT,
             RowSignature.builder().build(),

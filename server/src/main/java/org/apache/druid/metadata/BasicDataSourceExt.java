@@ -20,11 +20,13 @@
 package org.apache.druid.metadata;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Throwables;
 import org.apache.commons.dbcp2.BasicDataSource;
 import org.apache.commons.dbcp2.ConnectionFactory;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.logger.Logger;
 
+import java.lang.reflect.InvocationTargetException;
 import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -63,7 +65,7 @@ public class BasicDataSourceExt extends BasicDataSource
   @Override
   public void addConnectionProperty(String name, String value)
   {
-    connectionProperties.put(name, value);
+    connectionProperties.setProperty(name, value);
     super.addConnectionProperty(name, value);
   }
 
@@ -146,18 +148,20 @@ public class BasicDataSourceExt extends BasicDataSource
           // Usage of DriverManager is not possible, as it does not
           // respect the ContextClassLoader
           // N.B. This cast may cause ClassCastException which is handled below
-          driverToUse = (Driver) driverFromCCL.newInstance();
+          driverToUse = (Driver) driverFromCCL.getDeclaredConstructor().newInstance();
           if (!driverToUse.acceptsURL(getUrl())) {
             throw new SQLException("No suitable driver", "08001");
           }
         }
       }
       catch (Exception t) {
+        final Throwable cause = t instanceof InvocationTargetException ? t.getCause() : t;
+        Throwables.throwIfInstanceOf(cause, Error.class);
         String message = "Cannot create JDBC driver of class '" +
                          (getDriverClassName() != null ? getDriverClassName() : "") +
                          "' for connect URL '" + getUrl() + "'";
-        LOGGER.error(t, message);
-        throw new SQLException(message, t);
+        LOGGER.error(cause, message);
+        throw new SQLException(message, cause);
       }
     }
 
@@ -170,7 +174,7 @@ public class BasicDataSourceExt extends BasicDataSource
     return () -> {
       String user = connectorConfig.getUser();
       if (user != null) {
-        connectionProperties.put("user", user);
+        connectionProperties.setProperty("user", user);
       } else {
         log("DBCP DataSource configured without a 'username'");
       }
@@ -179,7 +183,7 @@ public class BasicDataSourceExt extends BasicDataSource
       // every new connection.
       String password = connectorConfig.getPassword();
       if (password != null) {
-        connectionProperties.put("password", password);
+        connectionProperties.setProperty("password", password);
       } else {
         log("DBCP DataSource configured without a 'password'");
       }

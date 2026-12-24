@@ -1246,8 +1246,11 @@ public class PartialSegmentFileMapperV10 implements SegmentFileMapper
   {
     // stream straight from deep storage to the local container file to avoid heap-buffering the whole range
     final long startNanos = System.nanoTime();
-    try (ResourceHolder<byte[]> bufHolder = CompressedPools.getOutputBytes();
-         InputStream is = rangeReader.readRange(targetFilename, absoluteOffset, size);
+    // open the range stream before taking the scratch buffer as readRange may block waiting for a load permit (see
+    // PermitLimitedSegmentRangeReader). In this order (and with the buffer closed before the stream)
+    // the buffers held at once are bounded by the in-flight range reads.
+    try (InputStream is = rangeReader.readRange(targetFilename, absoluteOffset, size);
+         ResourceHolder<byte[]> bufHolder = CompressedPools.getOutputBytes();
          RandomAccessFile raf = new RandomAccessFile(containerFiles[containerIndex], "rw")) {
       final byte[] buf = bufHolder.get();
       raf.seek(localOffset);

@@ -1,0 +1,68 @@
+aod1_compact_0 -> est=0.0 ret=0 nv=1 empty=true
+aod1_compact_1 -> est=1.0 ret=1 nv=1 empty=false
+aod1_compact_100 -> est=100.0 ret=100 nv=1 empty=false
+aod1_compact_50000 -> est=49954.84121742646 ret=7556 nv=1 empty=false
+aod1_updatable_0 -> est=0.0 ret=0 nv=1 empty=true
+aod1_updatable_1 -> est=1.0 ret=1 nv=1 empty=false
+aod1_updatable_100 -> est=100.0 ret=100 nv=1 empty=false
+aod1_updatable_50000 -> est=49954.84121742646 ret=7556 nv=1 empty=false
+aod2_compact_0 -> est=0.0 ret=0 nv=2 empty=true
+aod2_compact_1 -> est=1.0 ret=1 nv=2 empty=false
+aod2_compact_100 -> est=100.0 ret=100 nv=2 empty=false
+aod2_compact_50000 -> est=49954.84121742646 ret=7556 nv=2 empty=false
+aod2_updatable_0 -> est=0.0 ret=0 nv=2 empty=true
+aod2_updatable_1 -> est=1.0 ret=1 nv=2 empty=false
+aod2_updatable_100 -> est=100.0 ret=100 nv=2 empty=false
+aod2_updatable_50000 -> est=49954.84121742646 ret=7556 nv=2 empty=false
+hll_HLL_4_compact_0 -> HLL_4 est=0.0 empty=true
+hll_HLL_4_compact_1 -> HLL_4 est=1.0 empty=false
+hll_HLL_4_compact_100 -> HLL_4 est=100.00002458692298 empty=false
+hll_HLL_4_compact_50000 -> HLL_4 est=51674.03870051028 empty=false
+hll_HLL_4_updatable_0 -> HLL_4 est=0.0 empty=true
+hll_HLL_4_updatable_1 -> HLL_4 est=1.0 empty=false
+hll_HLL_4_updatable_100 -> HLL_4 est=100.00002458692298 empty=false
+hll_HLL_4_updatable_50000 -> HLL_4 est=51674.03870051028 empty=false
+hll_HLL_6_compact_0 -> HLL_6 est=0.0 empty=true
+hll_HLL_6_compact_1 -> HLL_6 est=1.0 empty=false
+hll_HLL_6_compact_100 -> HLL_6 est=100.00002458692298 empty=false
+hll_HLL_6_compact_50000 -> HLL_6 est=51674.03870051028 empty=false
+hll_HLL_6_updatable_0 -> HLL_6 est=0.0 empty=true
+hll_HLL_6_updatable_1 -> HLL_6 est=1.0 empty=false
+hll_HLL_6_updatable_100 -> HLL_6 est=100.00002458692298 empty=false
+hll_HLL_6_updatable_50000 -> HLL_6 est=51674.03870051028 empty=false
+hll_HLL_8_compact_0 -> HLL_8 est=0.0 empty=true
+hll_HLL_8_compact_1 -> HLL_8 est=1.0 empty=false
+hll_HLL_8_compact_100 -> HLL_8 est=100.00002458692298 empty=false
+hll_HLL_8_compact_50000 -> HLL_8 est=51674.03870051028 empty=false
+hll_HLL_8_updatable_0 -> HLL_8 est=0.0 empty=true
+hll_HLL_8_updatable_1 -> HLL_8 est=1.0 empty=false
+hll_HLL_8_updatable_100 -> HLL_8 est=100.00002458692298 empty=false
+hll_HLL_8_updatable_50000 -> HLL_8 est=51674.03870051028 empty=false
+klld_0 -> n=0
+klld_1 -> n=1 q50=0.0 q99=0.0
+klld_100 -> n=100 q50=49.0 q99=98.0
+klld_50000 -> n=50000 q50=24880.0 q99=49484.0
+kllf_0 -> n=0
+kllf_1 -> n=1 q50=0.0 q99=0.0
+kllf_100 -> n=100 q50=49.0 q99=98.0
+kllf_50000 -> n=50000 q50=24874.0 q99=49496.0
+quantiles_compact_0 -> n=0
+quantiles_compact_1 -> n=1 q50=0.0 q99=0.0
+quantiles_compact_100 -> n=100 q50=49.0 q99=98.0
+quantiles_compact_50000 -> n=50000 q50=24852.0 q99=49497.0
+quantiles_updatable_0 -> n=0
+quantiles_updatable_1 -> n=1 q50=0.0 q99=0.0
+quantiles_updatable_100 -> n=100 q50=49.0 q99=98.0
+quantiles_updatable_50000 -> n=50000 q50=24852.0 q99=49497.0
+theta_compact_ordered_0 -> est=0.0 ret=0 empty=true ordered=true
+theta_compact_ordered_1 -> est=1.0 ret=1 empty=false ordered=true
+theta_compact_ordered_100 -> est=100.0 ret=100 empty=false ordered=true
+theta_compact_ordered_50000 -> est=49954.84121742646 ret=7556 empty=false ordered=true
+theta_compact_unordered_0 -> est=0.0 ret=0 empty=true ordered=true
+theta_compact_unordered_1 -> est=1.0 ret=1 empty=false ordered=true
+theta_compact_unordered_100 -> est=100.0 ret=100 empty=false ordered=false
+theta_compact_unordered_50000 -> est=49954.84121742646 ret=7556 empty=false ordered=false
+theta_update_0 -> est=0.0 ret=0 empty=true ordered=false
+theta_update_1 -> est=1.0 ret=1 empty=false ordered=false
+theta_update_100 -> est=100.0 ret=100 empty=false ordered=false
+theta_update_50000 -> est=49954.84121742646 ret=7556 empty=false ordered=false

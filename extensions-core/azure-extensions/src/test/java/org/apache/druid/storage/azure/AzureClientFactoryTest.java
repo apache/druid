@@ -24,6 +24,7 @@ import com.azure.core.http.policy.BearerTokenAuthenticationPolicy;
 import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.common.StorageSharedKeyCredential;
 import com.google.common.collect.ImmutableMap;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.junit.jupiter.api.Test;
 
@@ -67,9 +68,9 @@ public class AzureClientFactoryTest
     // Azure doesn't let us look at the key in the StorageSharedKeyCredential so make sure the authorization header generated is what we expect.
     assertEquals(
         new StorageSharedKeyCredential(ACCOUNT, "key")
-            .generateAuthorizationHeader(new URL("http://druid.com"), "POST", ImmutableMap.of()),
+            .generateAuthorizationHeader(URIs.toURL("http://druid.com"), "POST", ImmutableMap.of()),
         storageSharedKeyCredential
-            .generateAuthorizationHeader(new URL("http://druid.com"), "POST", ImmutableMap.of())
+            .generateAuthorizationHeader(URIs.toURL("http://druid.com"), "POST", ImmutableMap.of())
     );
   }
 
@@ -148,7 +149,7 @@ public class AzureClientFactoryTest
     AzureAccountConfig config = new AzureAccountConfig();
     config.setKey("key");
     config.setEndpointSuffix(endpointSuffix);
-    URL expectedAccountUrl = new URL("https", ACCOUNT + "." + AzureUtils.BLOB + "." + endpointSuffix, "");
+    final URL expectedAccountUrl = URIs.toURL("https://" + ACCOUNT + "." + AzureUtils.BLOB + "." + endpointSuffix);
     azureClientFactory = new AzureClientFactory(config);
     BlobServiceClient blobServiceClient = azureClientFactory.getBlobServiceClient(null, ACCOUNT);
     assertEquals(expectedAccountUrl.toString(), blobServiceClient.getAccountUrl());
@@ -164,7 +165,7 @@ public class AzureClientFactoryTest
     config.setKey("key");
     config.setEndpointSuffix(endpointSuffix);
     config.setStorageAccountEndpointSuffix(storageAccountEndpointSuffix);
-    URL expectedAccountUrl = new URL("https", ACCOUNT + "." + AzureUtils.BLOB + "." + endpointSuffix, "");
+    final URL expectedAccountUrl = URIs.toURL("https://" + ACCOUNT + "." + AzureUtils.BLOB + "." + endpointSuffix);
     azureClientFactory = new AzureClientFactory(config);
     BlobServiceClient blobServiceClient = azureClientFactory.getBlobServiceClient(null, ACCOUNT);
     assertEquals(expectedAccountUrl.toString(), blobServiceClient.getAccountUrl());
@@ -178,7 +179,7 @@ public class AzureClientFactoryTest
     AzureAccountConfig config = new AzureAccountConfig();
     config.setKey("key");
     config.setStorageAccountEndpointSuffix(storageAccountEndpointSuffix);
-    URL expectedAccountUrl = new URL("https", ACCOUNT + "." + storageAccountEndpointSuffix, "");
+    final URL expectedAccountUrl = URIs.toURL("https://" + ACCOUNT + "." + storageAccountEndpointSuffix);
     azureClientFactory = new AzureClientFactory(config);
     BlobServiceClient blobServiceClient = azureClientFactory.getBlobServiceClient(null, ACCOUNT);
     assertEquals(expectedAccountUrl.toString(), blobServiceClient.getAccountUrl());
@@ -202,11 +203,7 @@ public class AzureClientFactoryTest
     config.setEndpointSuffix(endpointSuffix);
     config.setStorageAccountEndpointSuffix(storageAccountEndpointSuffix);
     final AzureClientFactory localAzureClientFactory = new AzureClientFactory(config);
-    final URL expectedAccountUrl = new URL(
-        "https",
-        ACCOUNT + "." + storageAccountEndpointSuffix,
-        ""
-    );
+    final URL expectedAccountUrl = URIs.toURL("https://" + ACCOUNT + "." + storageAccountEndpointSuffix);
 
     final CountDownLatch latch = new CountDownLatch(threads);
     ExecutorService executorService = Execs.multiThreaded(threads, "azure-client-fetcher-%d");

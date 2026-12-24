@@ -23,7 +23,10 @@
 'Area - Batch Ingestion':
   - changed-files:
     - any-glob-to-any-file:
-      - 'multi-stage-query/**'
+      - 'indexing-service/src/*/java/org/apache/druid/indexing/common/task/IndexTask*'
+      - 'indexing-service/src/*/java/org/apache/druid/indexing/common/task/*Batch*'
+      - 'indexing-service/src/*/java/org/apache/druid/indexing/common/task/batch/**'
+      - 'multi-stage-query/src/*/java/org/apache/druid/msq/indexing/**'
 
 'Area - Dependencies':
   - changed-files:
@@ -65,8 +68,14 @@
 'Area - Querying':
   - changed-files:
     - any-glob-to-any-file:
+      - 'processing/src/*/java/org/apache/druid/query/**'
+      - 'multi-stage-query/src/*/java/org/apache/druid/msq/dart/**'
+
+'Area - SQL':
+  - changed-files:
+    - any-glob-to-any-file:
       - 'sql/**'
-      - 'multi-stage-query/src/main/java/org/apache/druid/msq/sql/**'
+      - 'multi-stage-query/src/*/java/org/apache/druid/msq/sql/**'
 
 'Area - Segment Format and Ser/De':
   - changed-files:
@@ -89,7 +98,7 @@
     - any-glob-to-any-file:
       - 'extensions-core/kubernetes-overlord-extensions/**'
 
-'GHA':
+'Area - GitHub Actions':
   - changed-files:
       - any-glob-to-any-file:
           - '.github/**'

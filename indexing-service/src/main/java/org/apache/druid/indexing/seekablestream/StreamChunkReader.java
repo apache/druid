@@ -31,8 +31,8 @@ import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.druid.segment.incremental.InputRowFilterResult;
 import org.apache.druid.segment.incremental.ParseExceptionHandler;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
-import org.apache.druid.segment.transform.TransformSpec;
-import org.apache.druid.segment.transform.Transformer;
+import org.apache.druid.segment.transform.BaseTransformSpec;
+import org.apache.druid.segment.transform.BaseTransformer;
 
 import javax.annotation.Nullable;
 import java.io.File;
@@ -57,7 +57,7 @@ public class StreamChunkReader<RecordType extends ByteEntity>
   public StreamChunkReader(
       InputFormat inputFormat,
       InputRowSchema inputRowSchema,
-      TransformSpec transformSpec,
+      BaseTransformSpec transformSpec,
       File indexingTmpDir,
       InputRowFilter rowFilter,
       RowIngestionMeters rowIngestionMeters,
@@ -65,7 +65,8 @@ public class StreamChunkReader<RecordType extends ByteEntity>
   )
   {
     InvalidInput.notNull(inputFormat, "inputFormat");
-    final Transformer transformer = transformSpec.toTransformer();
+    // Pass the ingestion dimensions spec so generated columns honor explicit dimensions and exclusions.
+    final BaseTransformer transformer = transformSpec.toTransformer(inputRowSchema.getDimensionsSpec());
     this.byteEntityReader = new SettableByteEntityReader<>(
         inputFormat,
         inputRowSchema,
@@ -91,7 +92,7 @@ public class StreamChunkReader<RecordType extends ByteEntity>
     this.parseExceptionHandler = parseExceptionHandler;
   }
 
-  private static InputRowFilter withTransformFilter(final Transformer transformer, final InputRowFilter rowFilter)
+  private static InputRowFilter withTransformFilter(final BaseTransformer transformer, final InputRowFilter rowFilter)
   {
     final InputRowFilter transformFilter = row ->
         transformer.rowMatchesFilter(row) ? InputRowFilterResult.ACCEPTED : InputRowFilterResult.CUSTOM_FILTER;

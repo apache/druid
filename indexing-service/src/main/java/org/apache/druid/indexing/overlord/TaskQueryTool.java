@@ -24,6 +24,7 @@ import com.google.common.base.Supplier;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.TaskStatusPlus;
@@ -38,7 +39,6 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.metadata.LockFilterPolicy;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
-import org.joda.time.Duration;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
@@ -188,6 +188,16 @@ public class TaskQueryTool
     }
   }
 
+  /**
+   * Retrieves the statuses of tasks matching all of the given filters.
+   *
+   * @param createdTimeInterval ISO-8601 interval delimited by '_' instead of '/'. Only the tasks created within this
+   *                            interval (start inclusive, end exclusive) are returned, whatever their state. If null,
+   *                            active tasks are not filtered by created time, and complete tasks are limited to those
+   *                            created within the recently finished threshold of the {@link TaskStorage}.
+   *
+   * @throws org.apache.druid.error.DruidException if the start or end of the interval is not between years 0 and 9999
+   */
   public List<TaskStatusPlus> getTaskStatusPlusList(
       TaskStateLookup state,
       @Nullable String dataSource,
@@ -202,12 +212,14 @@ public class TaskQueryTool
     }
     final TaskRunner taskRunner = taskRunnerOptional.get();
 
-    final Duration createdTimeDuration;
-    if (createdTimeInterval != null) {
-      final Interval theInterval = Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
-      createdTimeDuration = theInterval.toDuration();
-    } else {
-      createdTimeDuration = null;
+    final Interval theInterval =
+        createdTimeInterval == null ? null : Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
+    if (theInterval != null && !Intervals.canCompareEndpointsAsStrings(theInterval)) {
+      // Created times are stored and compared as strings in the metadata store
+      throw InvalidInput.exception(
+          "Invalid createdTimeInterval[%s]. The start and end must be between years 0 and 9999.",
+          createdTimeInterval
+      );
     }
 
     // Ideally, snapshotting in taskStorage and taskRunner should be done atomically,
@@ -219,10 +231,17 @@ public class TaskQueryTool
     Stream<TaskStatusPlus> taskStatusPlusStream = retrieveTaskStatusesFromMetadataStore(
         state,
         dataSource,
-        createdTimeDuration,
+        theInterval,
         maxCompletedTasks,
         type
     );
+    if (theInterval != null) {
+      // Complete tasks have already been filtered by the CompleteTaskLookup.
+      // The ActiveTaskLookup does not support any filter, so apply the interval to active tasks here.
+      taskStatusPlusStream = taskStatusPlusStream.filter(
+          statusPlus -> statusPlus.getStatusCode().isComplete() || theInterval.contains(statusPlus.getCreatedTime())
+      );
+    }
     final Map<String, ? extends TaskRunnerWorkItem> runnerWorkItems = getTaskRunnerWorkItems(
         taskRunner,
         state,
@@ -256,7 +275,7 @@ public class TaskQueryTool
       if (runnerWorkItem == null) {
         // a task is assumed to be a waiting task if it exists in taskStorage but not in taskRunner.
         if (state == TaskStateLookup.WAITING || state == TaskStateLookup.ALL) {
-          taskStatuses.add(statusPlus);
+          taskStatuses.add(withLastLockFailure(statusPlus));
         }
       } else {
         if (state == TaskStateLookup.PENDING || state == TaskStateLookup.RUNNING || state == TaskStateLookup.ALL) {
@@ -282,10 +301,40 @@ public class TaskQueryTool
     return taskStatuses;
   }
 
+  /**
+   * Returns a copy of the given status of a WAITING task with the error message
+   * set to the reason for its most recent failed lock attempt, if any.
+   */
+  private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus)
+  {
+    if (statusPlus.getErrorMsg() != null || statusPlus.getDataSource() == null) {
+      return statusPlus;
+    }
+
+    final String lockFailure = taskLockbox.getLastLockFailure(statusPlus.getDataSource(), statusPlus.getId());
+    if (lockFailure == null) {
+      return statusPlus;
+    }
+
+    return new TaskStatusPlus(
+        statusPlus.getId(),
+        statusPlus.getGroupId(),
+        statusPlus.getType(),
+        statusPlus.getCreatedTime(),
+        statusPlus.getQueueInsertionTime(),
+        statusPlus.getStatusCode(),
+        statusPlus.getRunnerStatusCode(),
+        statusPlus.getDuration(),
+        statusPlus.getLocation(),
+        statusPlus.getDataSource(),
+        StringUtils.format("Last lock attempt failed: %s", lockFailure)
+    );
+  }
+
   private Stream<TaskStatusPlus> retrieveTaskStatusesFromMetadataStore(
       TaskStateLookup state,
       @Nullable String dataSource,
-      Duration createdTimeDuration,
+      @Nullable Interval createdTimeInterval,
       @Nullable Integer maxCompletedTasks,
       @Nullable String type
   )
@@ -297,13 +346,13 @@ public class TaskQueryTool
             TaskLookupType.ACTIVE,
             TaskLookup.ActiveTaskLookup.getInstance(),
             TaskLookupType.COMPLETE,
-            TaskLookup.CompleteTaskLookup.of(maxCompletedTasks, createdTimeDuration)
+            TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(maxCompletedTasks, createdTimeInterval)
         );
         break;
       case COMPLETE:
         taskLookups = ImmutableMap.of(
             TaskLookupType.COMPLETE,
-            TaskLookup.CompleteTaskLookup.of(maxCompletedTasks, createdTimeDuration)
+            TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(maxCompletedTasks, createdTimeInterval)
         );
         break;
       case WAITING:

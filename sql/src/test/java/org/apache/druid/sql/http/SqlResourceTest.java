@@ -62,6 +62,7 @@ import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.QueryUnsupportedException;
 import org.apache.druid.query.ResourceLimitExceededException;
+import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
@@ -72,6 +73,7 @@ import org.apache.druid.server.QueryResponse;
 import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.ResponseContextConfig;
+import org.apache.druid.server.RunningQueryRegistry;
 import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.TestRequestLogger;
@@ -112,6 +114,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -136,6 +139,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -153,6 +157,8 @@ public class SqlResourceTest extends CalciteTestBase
   private static final String DUMMY_SQL_QUERY_ID = "dummy";
   // Timeout to allow (rapid) debugging, while not blocking tests with errors.
   private static final int WAIT_TIMEOUT_SECS = 60;
+  private static final AuthenticationResult AUTHENTICATED_USER_AUTH_RESULT =
+      new AuthenticationResult("authenticatedUser", AuthConfig.ALLOW_ALL_NAME, AuthConfig.ALLOW_ALL_NAME, null);
   private static final Consumer<DirectStatement> NULL_ACTION = s -> {
   };
 
@@ -1785,15 +1791,15 @@ public class SqlResourceTest extends CalciteTestBase
   @Test
   public void testCannotConvert_InvalidSQL() throws Exception
   {
-    // max(string) unsupported
+    // max(array) unsupported
     ErrorResponse errorResponse = postSyncForException(
-        "SELECT max(dim1) FROM druid.foo",
+        "SELECT max(ARRAY['a', 'b']) FROM druid.foo",
         Status.BAD_REQUEST.getStatusCode()
     );
 
     validateInvalidSqlError(
         errorResponse,
-        "Aggregation [MAX] does not support type [STRING], column [v0]"
+        "Aggregation [MAX] does not support type [ARRAY<STRING>], column [v0]"
     );
     checkSqlRequestLog(false);
     Assertions.assertTrue(lifecycleManager.getAll("id").isEmpty());
@@ -2208,7 +2214,7 @@ public class SqlResourceTest extends CalciteTestBase
     );
     Assertions.assertTrue(validateAndAuthorizeLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
     Assertions.assertTrue(lifecycleAddLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
-    Response cancelResponse = resource.cancelQuery(sqlQueryId, makeRequestForCancel());
+    Response cancelResponse = resource.cancelQuery(sqlQueryId, makeSuperUserReq());
     planLatch.countDown();
     Assertions.assertEquals(Status.ACCEPTED.getStatusCode(), cancelResponse.getStatus());
 
@@ -2243,7 +2249,7 @@ public class SqlResourceTest extends CalciteTestBase
         )
     );
     Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
-    Response cancelResponse = resource.cancelQuery(sqlQueryId, makeRequestForCancel());
+    Response cancelResponse = resource.cancelQuery(sqlQueryId, makeSuperUserReq());
     execLatch.countDown();
     Assertions.assertEquals(Status.ACCEPTED.getStatusCode(), cancelResponse.getStatus());
 
@@ -2306,6 +2312,136 @@ public class SqlResourceTest extends CalciteTestBase
     execLatch.countDown();
     MockHttpServletResponse queryResponse = future.get();
     Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
+  public void testCancelOwnQueryWithoutStateWrite() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<Response> future = executorService.submit(
+        () -> postForSyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.DATASOURCE1),
+            makeExpectedReq(AUTHENTICATED_USER_AUTH_RESULT)
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final MockHttpServletRequest cancelReq = makeExpectedReq(AUTHENTICATED_USER_AUTH_RESULT);
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, cancelReq);
+    execLatch.countDown();
+    Assertions.assertEquals(Status.ACCEPTED.getStatusCode(), cancelResponse.getStatus());
+    Assertions.assertEquals(true, cancelReq.getAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED));
+
+    Assertions.assertTrue(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    final Response queryResponse = future.get();
+    assertStatusAndCommonHeaders(queryResponse, Status.INTERNAL_SERVER_ERROR.getStatusCode());
+  }
+
+  @Test
+  public void testCancelOtherUsersQueryWithoutStateWriteForbidden() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<MockHttpServletResponse> future = executorService.submit(
+        () -> postForAsyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.DATASOURCE1),
+            makeExpectedReq(
+                new AuthenticationResult("otherUser", AuthConfig.ALLOW_ALL_NAME, AuthConfig.ALLOW_ALL_NAME, null)
+            )
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, makeExpectedReq(AUTHENTICATED_USER_AUTH_RESULT));
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    execLatch.countDown();
+    final MockHttpServletResponse queryResponse = future.get();
+    Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
+  public void testCancelSameIdentityFromOtherAuthenticatorForbidden() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<MockHttpServletResponse> future = executorService.submit(
+        () -> postForAsyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.DATASOURCE1),
+            makeExpectedReq(AUTHENTICATED_USER_AUTH_RESULT)
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final Response cancelResponse = resource.cancelQuery(
+        sqlQueryId,
+        makeExpectedReq(
+            new AuthenticationResult(AUTHENTICATED_USER_AUTH_RESULT.getIdentity(), AuthConfig.ALLOW_ALL_NAME, "other", null)
+        )
+    );
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    execLatch.countDown();
+    final MockHttpServletResponse queryResponse = future.get();
+    Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
+  public void testCancelSameIdentityWithoutAuthenticatorForbidden() throws Exception
+  {
+    final String sqlQueryId = "toCancel";
+    final AuthenticationResult unauthenticatedUser =
+        new AuthenticationResult(AUTHENTICATED_USER_AUTH_RESULT.getIdentity(), AuthConfig.ALLOW_ALL_NAME, null, null);
+    final CountDownLatch planLatch = new CountDownLatch(1);
+    planLatchSupplier.set(new NonnullPair<>(planLatch, true));
+    final CountDownLatch execLatch = new CountDownLatch(1);
+    executeLatchSupplier.set(new NonnullPair<>(execLatch, false));
+    final Future<MockHttpServletResponse> future = executorService.submit(
+        () -> postForAsyncResponse(
+            createSimpleQueryWithId(sqlQueryId, "SELECT COUNT(*) FROM " + CalciteTests.DATASOURCE1),
+            makeExpectedReq(unauthenticatedUser)
+        )
+    );
+    Assertions.assertTrue(planLatch.await(WAIT_TIMEOUT_SECS, TimeUnit.SECONDS));
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, makeExpectedReq(unauthenticatedUser));
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(lifecycleManager.getAll(sqlQueryId).isEmpty());
+
+    execLatch.countDown();
+    final MockHttpServletResponse queryResponse = future.get();
+    Assertions.assertEquals(Status.OK.getStatusCode(), queryResponse.getStatus());
+  }
+
+  @Test
+  public void testCancelQueryIdSharedWithOtherUsersQueryForbidden()
+  {
+    final String sqlQueryId = "sharedId";
+    final TestCancelable ownQuery = new TestCancelable(AUTHENTICATED_USER_AUTH_RESULT);
+    final TestCancelable otherUsersQuery = new TestCancelable(
+        new AuthenticationResult("otherUser", AuthConfig.ALLOW_ALL_NAME, AuthConfig.ALLOW_ALL_NAME, null)
+    );
+    lifecycleManager.add(sqlQueryId, ownQuery);
+    lifecycleManager.add(sqlQueryId, otherUsersQuery);
+
+    final Response cancelResponse = resource.cancelQuery(sqlQueryId, makeExpectedReq(AUTHENTICATED_USER_AUTH_RESULT));
+    Assertions.assertEquals(Status.FORBIDDEN.getStatusCode(), cancelResponse.getStatus());
+
+    Assertions.assertFalse(ownQuery.canceled.get());
+    Assertions.assertFalse(otherUsersQuery.canceled.get());
+    Assertions.assertEquals(2, lifecycleManager.getAll(sqlQueryId).size());
   }
 
   @Test
@@ -2560,6 +2696,138 @@ public class SqlResourceTest extends CalciteTestBase
     }
   }
 
+  @Test
+  public void testListRunningQueries()
+  {
+    final RunningQueryRegistry registry = new RunningQueryRegistry();
+
+    final Query<?> ownQuery = Mockito.mock(Query.class);
+    Mockito.when(ownQuery.getId()).thenReturn("query-1");
+    Mockito.when(ownQuery.getType()).thenReturn("timeseries");
+    Mockito.when(ownQuery.getSqlQueryId()).thenReturn("sql-1");
+    Mockito.when(ownQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    final AuthenticationResult regularUser =
+        new AuthenticationResult("regularUser", "testAuthorizer", "testAuthenticator", null);
+    registry.register(ownQuery, null, regularUser);
+
+    final Query<?> otherQuery = Mockito.mock(Query.class);
+    Mockito.when(otherQuery.getId()).thenReturn("query-2");
+    Mockito.when(otherQuery.getType()).thenReturn("groupBy");
+    Mockito.when(otherQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    registry.register(otherQuery, null, CalciteTests.SUPER_USER_AUTH_RESULT);
+
+    final NativeSqlEngine nativeEngine =
+        new NativeSqlEngine(null, JSON_MAPPER, (SqlStatementFactory) null, registry);
+    final SqlResource nativeResource = new SqlResource(
+        CalciteTests.TEST_AUTHORIZER_MAPPER,
+        lifecycleManager,
+        new SqlEngineRegistry(Set.of(nativeEngine)),
+        new SqlResourceQueryResultPusherFactory(
+            JSON_MAPPER,
+            new ServerConfig(),
+            TEST_RESPONSE_CONTEXT_CONFIG,
+            DUMMY_DRUID_NODE
+        ),
+        DefaultQueryConfig.NIL,
+        new ServerConfig(),
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+
+    // Users with STATE READ permission see all running queries.
+    final GetQueriesResponse superUserResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeSuperUserReq()).getEntity();
+    Assertions.assertEquals(2, superUserResult.getQueries().size());
+
+    // Other users see only their own running queries.
+    final GetQueriesResponse regularUserResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeExpectedReq(regularUser)).getEntity();
+    Assertions.assertEquals(1, regularUserResult.getQueries().size());
+    Assertions.assertEquals("query-1", regularUserResult.getQueries().get(0).executionId());
+
+    // The engine parameter limits the response to the engines that the caller asked for.
+    final GetQueriesResponse nativeOnlyResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(NativeSqlEngine.NAME, null, null, makeSuperUserReq())
+                                                                  .getEntity();
+    Assertions.assertEquals(2, nativeOnlyResult.getQueries().size());
+
+    final GetQueriesResponse dartOnlyResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries("msq-dart", null, null, makeSuperUserReq())
+                                                                  .getEntity();
+    Assertions.assertTrue(dartOnlyResult.getQueries().isEmpty());
+
+    // Requests from Brokers that predate the engine parameter (selfOnly without engine) only receive the Dart engine,
+    // because their parsers do not know the native query info.
+    final GetQueriesResponse legacyPeerResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, "true", null, makeSuperUserReq()).getEntity();
+    Assertions.assertTrue(legacyPeerResult.getQueries().isEmpty());
+  }
+
+  @Test
+  public void testGetRunningQueryReport() throws Exception
+  {
+    final RunningQueryRegistry registry = new RunningQueryRegistry();
+
+    final Query<?> ownQuery = Mockito.mock(Query.class);
+    Mockito.when(ownQuery.getId()).thenReturn("query-1");
+    Mockito.when(ownQuery.getType()).thenReturn("timeseries");
+    Mockito.when(ownQuery.getSqlQueryId()).thenReturn("sql-1");
+    Mockito.when(ownQuery.getDataSource()).thenReturn(new TableDataSource(CalciteTests.DATASOURCE1));
+    final AuthenticationResult regularUser =
+        new AuthenticationResult("regularUser", "testAuthorizer", "testAuthenticator", null);
+    registry.register(ownQuery, "SELECT COUNT(*) AS c FROM foo", regularUser);
+
+    final ObjectMapper jsonMapper = Mockito.mock(ObjectMapper.class);
+    Mockito.when(jsonMapper.writeValueAsString(Mockito.any())).thenReturn("{\"queryType\":\"timeseries\"}");
+
+    final NativeSqlEngine nativeEngine =
+        new NativeSqlEngine(null, jsonMapper, (SqlStatementFactory) null, registry);
+    final SqlResource nativeResource = new SqlResource(
+        CalciteTests.TEST_AUTHORIZER_MAPPER,
+        lifecycleManager,
+        new SqlEngineRegistry(Set.of(nativeEngine)),
+        new SqlResourceQueryResultPusherFactory(
+            JSON_MAPPER,
+            new ServerConfig(),
+            TEST_RESPONSE_CONTEXT_CONFIG,
+            DUMMY_DRUID_NODE
+        ),
+        DefaultQueryConfig.NIL,
+        new ServerConfig(),
+        QueryFrameworkUtils.TEST_QUERY_CONTEXT_CONFIG
+    );
+
+    // The list API does not include query text.
+    final GetQueriesResponse listResult =
+        (GetQueriesResponse) nativeResource.doGetRunningQueries(null, null, null, makeSuperUserReq()).getEntity();
+    Assertions.assertEquals(1, listResult.getQueries().size());
+    Assertions.assertNull(((NativeQueryInfo) listResult.getQueries().get(0)).getSql());
+
+    // The report API returns the query text for a known query ID.
+    final Response reportResponse =
+        nativeResource.doGetQueryReport("sql-1", NativeSqlEngine.NAME, null, makeSuperUserReq());
+    Assertions.assertEquals(200, reportResponse.getStatus());
+    final GetQueryReportResponse report = (GetQueryReportResponse) reportResponse.getEntity();
+    final NativeQueryInfo reportQuery = (NativeQueryInfo) report.getQueryInfo();
+    Assertions.assertEquals("SELECT COUNT(*) AS c FROM foo", reportQuery.getSql());
+    Assertions.assertEquals("{\"queryType\":\"timeseries\"}", reportQuery.getNativeQuery());
+
+    // Unknown query IDs return 404.
+    Assertions.assertEquals(
+        404,
+        nativeResource.doGetQueryReport("unknown", NativeSqlEngine.NAME, null, makeSuperUserReq()).getStatus()
+    );
+
+    // Without an engine name, reports are only looked up in the Dart engine, because query IDs are not unique across
+    // engines. Callers that want a native report must name the engine.
+    Assertions.assertEquals(404, nativeResource.doGetQueryReport("sql-1", null, null, makeSuperUserReq()).getStatus());
+
+    // Requests from Brokers that predate the engine parameter (selfOnly without engine) only check the Dart engine.
+    Assertions.assertEquals(
+        404,
+        nativeResource.doGetQueryReport("sql-1", null, "true", makeSuperUserReq()).getStatus()
+    );
+  }
+
   private MockHttpServletRequest makeSuperUserReq()
   {
     return makeExpectedReq(CalciteTests.SUPER_USER_AUTH_RESULT);
@@ -2614,6 +2882,29 @@ public class SqlResourceTest extends CalciteTestBase
             }
           });
     };
+  }
+
+  private static class TestCancelable implements SqlLifecycleManager.Cancelable
+  {
+    private final AuthenticationResult owner;
+    private final AtomicBoolean canceled = new AtomicBoolean();
+
+    private TestCancelable(final AuthenticationResult owner)
+    {
+      this.owner = owner;
+    }
+
+    @Override
+    public AuthenticationResult owner()
+    {
+      return owner;
+    }
+
+    @Override
+    public void cancel()
+    {
+      canceled.set(true);
+    }
   }
 
   private static class TestHttpStatement extends HttpStatement

@@ -482,11 +482,10 @@ public class KafkaSupervisorIOConfigTest
     autoScalerConfig.put("taskCountMin", 1);
     autoScalerConfig.put("scaleInStep", 1);
     autoScalerConfig.put("scaleOutStep", 2);
-    autoScalerConfig.put("minTriggerScaleActionFrequencyMillis", 1200000);
     autoScalerConfig.put("minScaleUpDelay", "PT20M");
     autoScalerConfig.put("minScaleDownDelay", "PT20M");
 
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", "localhost:8082");
 
     KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaSupervisorIOConfig(
@@ -523,8 +522,12 @@ public class KafkaSupervisorIOConfigTest
     Assertions.assertEquals(1, kafkaSupervisorIOConfig1.getAutoScalerConfig().getTaskCountMin());
     Assertions.assertEquals(10, kafkaSupervisorIOConfig1.getAutoScalerConfig().getTaskCountMax());
     Assertions.assertEquals(
-        1200000,
-        kafkaSupervisorIOConfig1.getAutoScalerConfig().getMinTriggerScaleActionFrequencyMillis()
+        Duration.millis(1200000),
+        kafkaSupervisorIOConfig1.getAutoScalerConfig().getMinScaleUpDelay()
+    );
+    Assertions.assertEquals(
+        Duration.millis(1200000),
+        kafkaSupervisorIOConfig1.getAutoScalerConfig().getMinScaleDownDelay()
     );
 
     autoScalerConfig.put("taskCountStart", 5);
@@ -631,7 +634,7 @@ public class KafkaSupervisorIOConfigTest
     idleConfig.put("enabled", true);
     idleConfig.put("inactiveAfterMillis", 600000L);
 
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", "localhost:8082");
 
     KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaSupervisorIOConfig(
@@ -748,7 +751,7 @@ public class KafkaSupervisorIOConfigTest
   @Test
   public void testBoundedModeRoundTrip() throws Exception
   {
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", "localhost:8082");
 
     Map<String, Integer> startOffsets = new HashMap<>();

@@ -29,6 +29,7 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.io.ByteStreams;
 import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import io.netty.handler.codec.http.DefaultHttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
@@ -69,6 +70,7 @@ import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHolder;
+import org.apache.druid.java.util.http.client.response.InputStreamResponseHandler;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.server.DruidNode;
@@ -82,10 +84,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -97,12 +102,15 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.easymock.EasyMock.isA;
 
@@ -1225,6 +1233,51 @@ public class HttpRemoteTaskRunnerTest
     assertStreamTaskReportsFromWorker(HttpResponseStatus.SERVICE_UNAVAILABLE, Optional.absent());
   }
 
+  @Timeout(60)
+  @ParameterizedTest
+  @MethodSource("taskLogFailures")
+  public void testStreamTaskLogFailureFromWorker(
+      final Throwable cause,
+      final Class<? extends Throwable> expectedType,
+      final boolean wrapped
+  ) throws Exception
+  {
+    final ExecutionException failure = new ExecutionException(cause);
+    final ListenableFuture<InputStream> future = EasyMock.createMock(ListenableFuture.class);
+    EasyMock.expect(future.get()).andThrow(failure);
+    final HttpClient httpClient = EasyMock.createMock(HttpClient.class);
+    EasyMock.expect(
+        httpClient.go(EasyMock.anyObject(Request.class), EasyMock.anyObject(InputStreamResponseHandler.class))
+    ).andReturn(future);
+    EasyMock.replay(future, httpClient);
+    final Task task = NoopTask.create();
+
+    withTaskRunningOnWorker(httpClient, task, taskRunner -> {
+      final Throwable thrown = Assertions.assertThrows(
+          expectedType,
+          () -> taskRunner.streamTaskLog(task.getId(), 0)
+      );
+      if (wrapped) {
+        Assertions.assertEquals(RuntimeException.class, thrown.getClass());
+        Assertions.assertSame(failure, thrown.getCause());
+      } else {
+        Assertions.assertSame(cause, thrown);
+      }
+    });
+    EasyMock.verify(future, httpClient);
+  }
+
+  static Stream<Arguments> taskLogFailures()
+  {
+    return Stream.of(
+        Arguments.of(new IOException("io"), IOException.class, false),
+        Arguments.of(new IllegalStateException("runtime"), IllegalStateException.class, false),
+        Arguments.of(new AssertionError("error"), AssertionError.class, false),
+        Arguments.of(new Exception("checked"), RuntimeException.class, true),
+        Arguments.of(null, RuntimeException.class, true)
+    );
+  }
+
   @Test
   public void testShutdownSentAgainWhenKilledTaskIsReportedRunning()
   {
@@ -2331,7 +2384,7 @@ public class HttpRemoteTaskRunnerTest
   private static void assertStreamTaskReportsFromWorker(
       final HttpResponseStatus responseStatus,
       final Optional<String> expectedReport
-  ) throws Exception
+  )
   {
     final HttpClient httpClient = EasyMock.createMock(HttpClient.class);
     final Capture<Request> capturedRequest = Capture.newInstance();
@@ -2340,7 +2393,30 @@ public class HttpRemoteTaskRunnerTest
         EasyMock.anyObject(InputStreamFullResponseHandler.class))
     ).andReturn(Futures.immediateFuture(taskReportResponse(responseStatus, expectedReport.or("error"))));
     EasyMock.replay(httpClient);
+    final Task task = new NoopTask("task id with spaces", null, null, 0, 0, null);
 
+    withTaskRunningOnWorker(httpClient, task, taskRunner -> Assertions.assertDoesNotThrow(() -> {
+      final Optional<InputStream> stream = taskRunner.streamTaskReports(task.getId());
+      if (expectedReport.isPresent()) {
+        Assertions.assertTrue(stream.isPresent());
+        Assertions.assertEquals(expectedReport.get(), StringUtils.fromUtf8(ByteStreams.toByteArray(stream.get())));
+      } else {
+        Assertions.assertEquals(Optional.absent(), stream);
+      }
+    }));
+    Assertions.assertEquals(
+        "http://host:1234/druid/worker/v1/chat/task%20id%20with%20spaces/liveReports",
+        capturedRequest.getValue().getUrl().toString()
+    );
+    EasyMock.verify(httpClient);
+  }
+
+  private static void withTaskRunningOnWorker(
+      final HttpClient httpClient,
+      final Task task,
+      final Consumer<HttpRemoteTaskRunner> assertions
+  )
+  {
     final TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
     final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
     EasyMock.expect(druidNodeDiscoveryProvider.getForService(WorkerNodeService.DISCOVERY_SERVICE_KEY))
@@ -2348,7 +2424,6 @@ public class HttpRemoteTaskRunnerTest
             .times(2);
     EasyMock.replay(druidNodeDiscoveryProvider);
 
-    final Task task = new NoopTask("task id with spaces", null, null, 0, 0, null);
     final HttpRemoteTaskRunner taskRunner = newHttpTaskRunnerInstance(
         druidNodeDiscoveryProvider,
         new NoopProvisioningStrategy<>(),
@@ -2397,24 +2472,12 @@ public class HttpRemoteTaskRunnerTest
           )
       );
 
-      final Optional<InputStream> stream = taskRunner.streamTaskReports(task.getId());
-      if (expectedReport.isPresent()) {
-        Assertions.assertTrue(stream.isPresent());
-        Assertions.assertEquals(expectedReport.get(), StringUtils.fromUtf8(ByteStreams.toByteArray(stream.get())));
-      } else {
-        Assertions.assertEquals(Optional.absent(), stream);
-      }
-
-      Assertions.assertEquals(
-          "http://host:1234/druid/worker/v1/chat/task%20id%20with%20spaces/liveReports",
-          capturedRequest.getValue().getUrl().toString()
-      );
+      assertions.accept(taskRunner);
     }
     finally {
       taskRunner.stop();
     }
-
-    EasyMock.verify(druidNodeDiscoveryProvider, httpClient);
+    EasyMock.verify(druidNodeDiscoveryProvider);
   }
 
   private static InputStreamFullResponseHolder taskReportResponse(

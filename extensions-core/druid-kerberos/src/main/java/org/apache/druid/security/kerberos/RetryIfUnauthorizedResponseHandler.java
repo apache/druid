@@ -39,6 +39,12 @@ public class RetryIfUnauthorizedResponseHandler<Intermediate, Final>
   }
 
   @Override
+  public void requestStarted(TrafficCop trafficCop)
+  {
+    httpResponseHandler.requestStarted(trafficCop);
+  }
+
+  @Override
   public ClientResponse<RetryResponseHolder<Intermediate>> handleResponse(
       HttpResponse httpResponse,
       TrafficCop trafficCop

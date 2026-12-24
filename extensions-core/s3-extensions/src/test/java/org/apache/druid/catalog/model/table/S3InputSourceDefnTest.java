@@ -86,9 +86,9 @@ public class S3InputSourceDefnTest
    * Create a catalog table definition registry with the S3 extension added.
    */
   private final TableDefnRegistry registry = new TableDefnRegistry(
-      null,
-      Collections.singletonList(new S3InputSourceDefn()),
-      null,
+      TableDefnRegistry.builtinTableDefns(),
+      CatalogUtils.concatLists(TableDefnRegistry.builtinInputSourceDefns(), List.of(new S3InputSourceDefn())),
+      TableDefnRegistry.builtinInputFormatDefns(),
       mapper
   );
   private final InputSourceDefn s3Defn = registry.inputSourceDefnFor(S3StorageDruidModule.SCHEME);

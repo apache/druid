@@ -48,8 +48,10 @@ import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.guava.Yielders;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.msq.counters.ChannelCounters;
 import org.apache.druid.msq.exec.DataServerQueryHandler;
 import org.apache.druid.msq.exec.DataServerQueryResult;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.msq.querykit.FrameProcessorTestBase;
 import org.apache.druid.msq.querykit.ReadableInput;
 import org.apache.druid.msq.querykit.SegmentReferenceHolder;
@@ -70,6 +72,7 @@ import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.CursorPrefetch;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.QueryableIndexCursorFactory;
 import org.apache.druid.segment.QueryableIndexSegment;
@@ -96,6 +99,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -125,10 +129,18 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
               .columns(cursorFactory.getRowSignature().getColumnNames())
               .build();
 
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
     FrameTestUtil.assertRowsEqual(
         FrameTestUtil.readRowsFromCursorFactory(cursorFactory, cursorFactory.getRowSignature(), false),
-        Sequences.simple(runScanOverSegment(queryableIndex, query))
+        Sequences.simple(runScanOverSegment(queryableIndex, query, ScanLimitTracker.NONE, 1, fileCounter))
     );
+
+    // The segment is finished, adding its rows.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertArrayEquals(new long[]{queryableIndex.getNumRows()}, counters.snapshot().getRows());
   }
 
   @Test
@@ -151,6 +163,66 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
 
     Assertions.assertEquals(3, rows.size());
     Assertions.assertTrue(limitTracker.isSatisfied());
+  }
+
+  @Test
+  public void test_runWithSegments_pushDownLimitReached_countsSegmentAsDone() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns("__time", "market")
+              .limit(5)
+              .build();
+
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
+    final List<List<Object>> rows =
+        runScanOverSegment(queryableIndex, query, ScanLimitTracker.NONE, Integer.MAX_VALUE, fileCounter);
+
+    Assertions.assertEquals(5, rows.size());
+
+    // The segment is finished, adding its rows, even though the limit stopped the scan partway through.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertArrayEquals(new long[]{queryableIndex.getNumRows()}, counters.snapshot().getRows());
+    Assertions.assertNull(counters.snapshot().getActiveFiles());
+  }
+
+  @Test
+  public void test_runWithSegments_sharedLimitSatisfiedBeforeStart_countsSegmentAsSkipped() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns("__time", "market")
+              .limit(13)
+              .build();
+
+    // Other processors have already written every row the query needs.
+    final ScanLimitTracker limitTracker = ScanLimitTracker.create(query);
+    flushRowsFromOtherProcessor(limitTracker, 13);
+
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
+    // runScanOverSegment also checks that the segment reference was released.
+    Assertions.assertEquals(
+        List.of(),
+        runScanOverSegment(queryableIndex, query, limitTracker, Integer.MAX_VALUE, fileCounter)
+    );
+
+    // The segment is skipped, adding no rows.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertNull(counters.snapshot().getRows());
   }
 
   @Test
@@ -182,8 +254,16 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
       }
     };
 
+    final ChannelCounters counters = new ChannelCounters();
+    final InputFileCounter fileCounter = new InputFileCounter(counters);
+    fileCounter.recordAcquired(queryableIndex.getNumRows(), 1234);
+
     // runScanOverSegment also checks that the segment reference was released.
-    Assertions.assertEquals(List.of(), runScanOverSegment(queryableIndex, query, pruneAll, 1));
+    Assertions.assertEquals(List.of(), runScanOverSegment(queryableIndex, query, pruneAll, 1, fileCounter));
+
+    // The segment is skipped, adding no rows.
+    Assertions.assertArrayEquals(new long[]{1}, counters.snapshot().getFiles());
+    Assertions.assertNull(counters.snapshot().getRows());
   }
 
   @ParameterizedTest
@@ -669,7 +749,8 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
                     SegmentId.dummy("test").toDescriptor(),
                     segmentReferenceProvider.acquireReference()
                 ),
-                null
+                null,
+                new InputFileCounter(null)
             )
         ),
         SegmentMapFunction.IDENTITY,
@@ -698,6 +779,134 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
     );
 
     Assertions.assertEquals(Unit.instance(), retVal.get(30, TimeUnit.SECONDS));
+  }
+
+  /**
+   * Verifies that a processor handed a segment with a prefetch folded in (see
+   * {@link SegmentReferenceHolder#attachPrefetch}) processes it like any other, and that closing the segment once
+   * done closes the prefetch along with it. The input queue hands such a segment out once its prefetch is done, so
+   * the prefetch is completed up front here.
+   */
+  @Test
+  public void test_runWithSegments_closesAttachedPrefetch() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+    final CursorFactory cursorFactory = new QueryableIndexCursorFactory(queryableIndex);
+    final RowSignature signature = cursorFactory.getRowSignature();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns(signature.getColumnNames())
+              .build();
+
+    final BlockingQueueFrameChannel outputChannel = BlockingQueueFrameChannel.minimal();
+    final FrameWriterFactory frameWriterFactory = new LimitedFrameWriterFactory(
+        FrameWriters.makeFrameWriterFactory(
+            FrameType.latestRowBased(),
+            new SingleMemoryAllocatorFactory(HeapMemoryAllocator.unlimited()),
+            signature,
+            Collections.emptyList(),
+            false
+        ),
+        1
+    );
+
+    final ReferenceCountedSegmentProvider segmentReferenceProvider =
+        new ReferenceCountedSegmentProvider(new QueryableIndexSegment(queryableIndex, SegmentId.dummy("test")));
+    final SegmentReferenceHolder segmentHolder = new SegmentReferenceHolder(
+        new SegmentReference(SegmentId.dummy("test").toDescriptor(), segmentReferenceProvider.acquireReference()),
+        null,
+        new InputFileCounter(null)
+    );
+    final CursorPrefetch prefetch = new CursorPrefetch(null);
+    final AtomicBoolean prefetchReleased = new AtomicBoolean(false);
+    Assertions.assertEquals(
+        SegmentReferenceHolder.PrefetchAttachment.ATTACHED,
+        segmentHolder.attachPrefetch(segment -> prefetch)
+    );
+    prefetch.set(CursorPrefetch.Stats.NONE, () -> prefetchReleased.set(true));
+
+    final ScanQueryFrameProcessor processor = new ScanQueryFrameProcessor(
+        query,
+        ScanLimitTracker.NONE,
+        new DefaultObjectMapper(),
+        ReadableInput.segment(segmentHolder),
+        SegmentMapFunction.IDENTITY,
+        ResourceHolder.fromCloseable(outputChannel.writable()),
+        new ReferenceCountingResourceHolder<>(frameWriterFactory, () -> {})
+    );
+
+    final ListenableFuture<Object> retVal = exec.runFully(processor, null);
+
+    FrameTestUtil.assertRowsEqual(
+        FrameTestUtil.readRowsFromCursorFactory(cursorFactory, signature, false),
+        FrameTestUtil.readRowsFromFrameChannel(outputChannel.readable(), FrameReader.create(signature))
+    );
+
+    Assertions.assertEquals(Unit.instance(), retVal.get(30, TimeUnit.SECONDS));
+    Assertions.assertTrue(prefetchReleased.get(), "closing the segment must release the prefetch");
+    Assertions.assertEquals(0, segmentReferenceProvider.getNumReferences());
+  }
+
+  /**
+   * A processor owns its segment from the moment it is created, so cleaning up one that never ran (which is what
+   * happens to a processor delivered after the run it belonged to failed or was canceled) must close the segment and
+   * whatever is folded into its reference, such as a prefetch.
+   */
+  @Test
+  public void test_cleanup_withoutRunning_closesSegmentAndAttachedPrefetch() throws Exception
+  {
+    final QueryableIndex queryableIndex = TestIndex.getMMappedTestIndex();
+    final RowSignature signature = new QueryableIndexCursorFactory(queryableIndex).getRowSignature();
+
+    final ScanQuery query =
+        Druids.newScanQueryBuilder()
+              .dataSource("test")
+              .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.ETERNITY)))
+              .columns(signature.getColumnNames())
+              .build();
+
+    final BlockingQueueFrameChannel outputChannel = BlockingQueueFrameChannel.minimal();
+    final FrameWriterFactory frameWriterFactory = FrameWriters.makeFrameWriterFactory(
+        FrameType.latestRowBased(),
+        new SingleMemoryAllocatorFactory(HeapMemoryAllocator.unlimited()),
+        signature,
+        Collections.emptyList(),
+        false
+    );
+
+    final ReferenceCountedSegmentProvider segmentReferenceProvider =
+        new ReferenceCountedSegmentProvider(new QueryableIndexSegment(queryableIndex, SegmentId.dummy("test")));
+    final SegmentReferenceHolder segmentHolder = new SegmentReferenceHolder(
+        new SegmentReference(SegmentId.dummy("test").toDescriptor(), segmentReferenceProvider.acquireReference()),
+        null,
+        new InputFileCounter(null)
+    );
+    final CursorPrefetch prefetch = new CursorPrefetch(null);
+    final AtomicBoolean prefetchReleased = new AtomicBoolean(false);
+    Assertions.assertEquals(
+        SegmentReferenceHolder.PrefetchAttachment.ATTACHED,
+        segmentHolder.attachPrefetch(segment -> prefetch)
+    );
+    prefetch.set(CursorPrefetch.Stats.NONE, () -> prefetchReleased.set(true));
+
+    final ScanQueryFrameProcessor processor = new ScanQueryFrameProcessor(
+        query,
+        ScanLimitTracker.NONE,
+        new DefaultObjectMapper(),
+        ReadableInput.segment(segmentHolder),
+        SegmentMapFunction.IDENTITY,
+        ResourceHolder.fromCloseable(outputChannel.writable()),
+        new ReferenceCountingResourceHolder<>(frameWriterFactory, () -> {})
+    );
+
+    processor.cleanup();
+
+    Assertions.assertTrue(prefetchReleased.get(), "cleanup must release the prefetch folded into the segment");
+    Assertions.assertEquals(0, segmentReferenceProvider.getNumReferences());
+    Assertions.assertNull(segmentHolder.getSegmentReferenceOnce(), "cleanup must take the reference it closed");
   }
 
   /**
@@ -803,6 +1012,17 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
       final int maxRowsPerFrame
   ) throws Exception
   {
+    return runScanOverSegment(queryableIndex, query, limitTracker, maxRowsPerFrame, new InputFileCounter(null));
+  }
+
+  private List<List<Object>> runScanOverSegment(
+      final QueryableIndex queryableIndex,
+      final ScanQuery query,
+      final ScanLimitTracker limitTracker,
+      final int maxRowsPerFrame,
+      final InputFileCounter fileCounter
+  ) throws Exception
+  {
     final CursorFactory cursorFactory = new QueryableIndexCursorFactory(queryableIndex);
     final RowSignature signature = cursorFactory.getRowSignature();
 
@@ -831,7 +1051,8 @@ public class ScanQueryFrameProcessorTest extends FrameProcessorTestBase
                     SegmentId.dummy("test").toDescriptor(),
                     segmentReferenceProvider.acquireReference()
                 ),
-                null
+                null,
+                fileCounter
             )
         ),
         SegmentMapFunction.IDENTITY,

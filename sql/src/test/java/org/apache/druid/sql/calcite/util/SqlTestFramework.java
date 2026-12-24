@@ -36,7 +36,6 @@ import org.apache.druid.collections.BlockingPool;
 import org.apache.druid.collections.NonBlockingPool;
 import org.apache.druid.guice.BuiltInTypesModule;
 import org.apache.druid.guice.CatalogCoreModule;
-import org.apache.druid.guice.DruidInjectorBuilder;
 import org.apache.druid.guice.ExpressionModule;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
@@ -124,7 +123,6 @@ import org.apache.druid.sql.calcite.view.ViewManager;
 import org.apache.druid.sql.guice.SqlModule;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.inject.Named;
 
@@ -227,14 +225,6 @@ public class SqlTestFramework
       return CatalogTableWriter.NOT_AVAILABLE;
     }
 
-    /**
-     * Configure the JSON mapper.
-     */
-    @Deprecated
-    default void configureJsonMapper(ObjectMapper mapper)
-    {
-    }
-
     JoinableFactoryWrapper createJoinableFactoryWrapper(LookupExtractorFactoryContainerProvider lookupProvider);
 
     void finalizeTestFramework(SqlTestFramework sqlTestFramework);
@@ -245,15 +235,6 @@ public class SqlTestFramework
     default void close() throws IOException
     {
     }
-
-    /**
-     * Configures modules and overrides.
-     *
-     * New classes should use the {@link QueryComponentSupplier#getCoreModule()}
-     * and {@link QueryComponentSupplier#getOverrideModule()} methods.
-     */
-    @Deprecated
-    void configureGuice(DruidInjectorBuilder injectorBuilder, List<Module> overrideModules);
 
     /**
      * Communicates if explain are supported.
@@ -283,24 +264,12 @@ public class SqlTestFramework
     }
 
     @Override
-    public void configureGuice(DruidInjectorBuilder builder, List<Module> overrideModules)
-    {
-      delegate.configureGuice(builder, overrideModules);
-    }
-
-    @Override
     public SpecificSegmentsQuerySegmentWalker addSegmentsToWalker(
         SpecificSegmentsQuerySegmentWalker walker,
         ObjectMapper jsonMapper
     )
     {
       return delegate.addSegmentsToWalker(walker, jsonMapper);
-    }
-
-    @Override
-    public void configureJsonMapper(ObjectMapper mapper)
-    {
-      delegate.configureJsonMapper(mapper);
     }
 
     @Override
@@ -600,23 +569,6 @@ public class SqlTestFramework
     public DruidModule getOverrideModule()
     {
       return DruidModuleCollection.of();
-    }
-
-    /**
-     * Configures Guice modules (mostly).
-     *
-     * Deprecated; see: {@link QueryComponentSupplier#configureGuice(DruidInjectorBuilder, List)}
-     */
-    @Deprecated
-    protected void configureGuice(DruidInjectorBuilder builder)
-    {
-    }
-
-    @Override
-    @Deprecated
-    public void configureGuice(DruidInjectorBuilder builder, List<Module> overrideModules)
-    {
-      configureGuice(builder);
     }
 
     @Override
@@ -1175,7 +1127,7 @@ public class SqlTestFramework
           serverConfig,
           injector.getInstance(Cache.class),
           injector.getInstance(CacheConfig.class),
-          new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+          new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1),
           new SubqueryCountStatsProvider(),
           new DefaultGenericQueryMetricsFactory()
       );
@@ -1185,7 +1137,7 @@ public class SqlTestFramework
     @LazySingleton
     public SubqueryGuardrailHelper makeSubqueryGuardrailHelper()
     {
-      return new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1);
+      return new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1);
     }
 
     @Override
@@ -1224,7 +1176,6 @@ public class SqlTestFramework
 
     ArrayList<Module> overrideModules = new ArrayList<>(builder.overrideModules);
     overrideModules.addAll(DruidModuleCollection.flatten(componentSupplier.getOverrideModule()));
-    builder.componentSupplier.configureGuice(injectorBuilder, overrideModules);
 
     ServiceInjectorBuilder serviceInjector = new ServiceInjectorBuilder(injectorBuilder);
     serviceInjector.addAll(overrideModules);
@@ -1232,7 +1183,6 @@ public class SqlTestFramework
     this.injector = serviceInjector.build();
     this.engine = injector.getInstance(componentSupplier.getSqlEngineClass());
 
-    componentSupplier.configureJsonMapper(queryJsonMapper());
     componentSupplier.finalizeTestFramework(this);
   }
 

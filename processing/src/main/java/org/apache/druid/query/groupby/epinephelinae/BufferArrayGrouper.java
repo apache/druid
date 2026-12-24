@@ -144,7 +144,7 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
       // Slice up the buffer.
       buffer.position(0);
       buffer.limit(usedFlagBufferEnd);
-      usedFlagMemory = WritableMemory.writableWrap(buffer.slice(), ByteOrder.nativeOrder());
+      usedFlagMemory = WritableMemory.writableWrap(buffer.slice(), ByteOrder.LITTLE_ENDIAN);
 
       buffer.position(usedFlagBufferEnd);
       buffer.limit(buffer.capacity());
@@ -255,15 +255,6 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
     }
   }
 
-  private boolean isUsedSlot(int dimIndex)
-  {
-    final int index = dimIndex / Byte.SIZE;
-    final int extraIndex = dimIndex % Byte.SIZE;
-    final int usedFlagMask = 1 << extraIndex;
-
-    return (usedFlagMemory.getByte(index) & usedFlagMask) != 0;
-  }
-
   @Override
   public void reset()
   {
@@ -330,7 +321,7 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
           new ReusableEntry<>(new IntKey(0), new Object[aggregators.size()]);
 
       // initialize to the first used slot
-      private int next = findNext(-1);
+      private int next = findNextUsedSlot(0);
 
       @Override
       public boolean hasNext()
@@ -346,7 +337,7 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
         }
 
         final int current = next;
-        next = findNext(current);
+        next = findNextUsedSlot(current + 1);
 
         final int recordOffset = current * recordSize;
         for (int i = 0; i < aggregators.size(); i++) {
@@ -363,18 +354,45 @@ public class BufferArrayGrouper implements VectorGrouper, IntGrouper
       {
         // do nothing
       }
-
-      private int findNext(int current)
-      {
-        // shift by +1 since we're looking for the next used slot after the current position
-        for (int i = current + 1; i < cardinalityWithMissingValue; i++) {
-          if (isUsedSlot(i)) {
-            return i;
-          }
-        }
-        // no more slots
-        return -1;
-      }
     };
+  }
+
+  /**
+   * Returns the first used slot at or after {@code start}, or -1 if there is none.
+   */
+  private int findNextUsedSlot(final int start)
+  {
+    if (start >= cardinalityWithMissingValue) {
+      return -1;
+    }
+
+    final long numBytes = usedFlagMemory.getCapacity();
+    long byteIndex = start / Byte.SIZE;
+
+    // Shift out the flags of earlier slots that share a byte with start.
+    final int firstByte = (usedFlagMemory.getByte(byteIndex) & 0xFF) >>> (start % Byte.SIZE);
+    if (firstByte != 0) {
+      return start + Integer.numberOfTrailingZeros(firstByte);
+    }
+    byteIndex++;
+
+    // Skip empty flags eight bytes at a time.
+    while (byteIndex + Long.BYTES <= numBytes) {
+      final long word = usedFlagMemory.getLong(byteIndex);
+      if (word != 0) {
+        return (int) (byteIndex * Byte.SIZE + Long.numberOfTrailingZeros(word));
+      }
+      byteIndex += Long.BYTES;
+    }
+
+    // Partial last word: fewer than eight bytes remain.
+    for (; byteIndex < numBytes; byteIndex++) {
+      final int b = usedFlagMemory.getByte(byteIndex) & 0xFF;
+      if (b != 0) {
+        return (int) (byteIndex * Byte.SIZE + Integer.numberOfTrailingZeros(b));
+      }
+    }
+
+    return -1;
   }
 }

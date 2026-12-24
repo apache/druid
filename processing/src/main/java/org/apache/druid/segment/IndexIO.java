@@ -936,7 +936,8 @@ public class IndexIO
               catch (IOException | RuntimeException e) {
                 log.warn(e, "Throw exceptions when deserialize column [%s].", columnName);
                 loadFailed.execute();
-                throw Throwables.propagate(e);
+                Throwables.throwIfUnchecked(e);
+                throw new RuntimeException(e);
               }
             }
         ));

@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.ProvisionException;
@@ -29,7 +30,7 @@ import org.apache.druid.discovery.DataNodeService;
 import org.apache.druid.error.ExceptionMatcher;
 import org.apache.druid.guice.annotations.EphemeralStorageLoading;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.loading.StorageLoadingThreadPool;
@@ -41,6 +42,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -150,6 +153,38 @@ public class StorageNodeModuleTest
     Assertions.assertFalse(dataNodeService.isDiscoverable());
   }
 
+  @ParameterizedTest
+  @EnumSource(value = ServerType.class, names = {"HISTORICAL", "BROKER", "INDEXER_EXECUTOR", "REALTIME"})
+  public void testNodeAnnouncesDeepStoragePathCacheEntries(ServerType serverType)
+  {
+    Mockito.when(segmentLoaderConfig.isDeepStoragePathCacheEntries()).thenReturn(true);
+    serverTypeConfig = new ServerTypeConfig(serverType);
+    final Injector injector = injector();
+
+    Assertions.assertTrue(injector.getInstance(DataNodeService.class).isDeepStoragePathCacheEntries());
+    Assertions.assertTrue(injector.getInstance(DruidServerMetadata.class).isDeepStoragePathCacheEntries());
+  }
+
+  @Test
+  public void testNodeDoesNotAnnounceDeepStoragePathCacheEntriesUnlessConfigured()
+  {
+    final Injector injector = injector();
+
+    Assertions.assertFalse(injector.getInstance(DataNodeService.class).isDeepStoragePathCacheEntries());
+    Assertions.assertFalse(injector.getInstance(DruidServerMetadata.class).isDeepStoragePathCacheEntries());
+  }
+
+  @Test
+  public void testNodeWithEphemeralCacheDoesNotAnnounceDeepStoragePathCacheEntries()
+  {
+    Mockito.when(segmentLoaderConfig.isDeepStoragePathCacheEntries()).thenReturn(true);
+    Mockito.when(segmentLoaderConfig.isVirtualStorageEphemeral()).thenReturn(true);
+    final Injector injector = injector();
+
+    Assertions.assertFalse(injector.getInstance(DataNodeService.class).isDeepStoragePathCacheEntries());
+    Assertions.assertFalse(injector.getInstance(DruidServerMetadata.class).isDeepStoragePathCacheEntries());
+  }
+
   @Test
   public void testDruidServerMetadataIsInjectedAsSingleton()
   {
@@ -199,8 +234,9 @@ public class StorageNodeModuleTest
 
   private Injector makeInjector(boolean withServerTypeConfig)
   {
-    return Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), (ImmutableList.of(Modules.override(
+    return ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), (ImmutableList.of(Modules.override(
             (binder) -> {
               binder.bind(DruidNode.class).annotatedWith(Self.class).toInstance(self);
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("test");

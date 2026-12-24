@@ -451,7 +451,7 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
       KafkaConfigOverrides configOverrides
   )
   {
-    final Map<String, Object> consumerConfigs = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, String> consumerConfigs = KafkaConsumerConfigs.getConsumerProperties();
     final Properties props = new Properties();
     Map<String, Object> effectiveConsumerProperties;
     if (configOverrides != null) {
@@ -466,7 +466,7 @@ public class KafkaRecordSupplier implements RecordSupplier<KafkaTopicPartition, 
     );
     props.putIfAbsent("isolation.level", "read_committed");
     props.putIfAbsent("group.id", StringUtils.format("kafka-supervisor-%s", IdUtils.getRandomId()));
-    props.putAll(consumerConfigs);
+    consumerConfigs.forEach(props::setProperty);
 
     ClassLoader currCtxCl = Thread.currentThread().getContextClassLoader();
     try {

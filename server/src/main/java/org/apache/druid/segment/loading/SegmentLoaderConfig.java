@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.segment.file.PartialSegmentFileMapperV10;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
 import org.apache.druid.utils.RuntimeInfo;
 
 import javax.annotation.Nullable;
@@ -40,7 +41,6 @@ import java.util.stream.Collectors;
 public class SegmentLoaderConfig
 {
   private static final String INFO_DIR_NAME = "info_dir";
-  private static final boolean DEFAULT_LAZY_LOAD_ON_START = false;
   private static final boolean DEFAULT_DELETE_ON_REMOVE = true;
   private static final int DEFAULT_DROP_SEGMENT_DELAY_MILLIS = (int) TimeUnit.SECONDS.toMillis(30);
   private static final int DEFAULT_ANNOUNCE_INTERVAL_MILLIS = 0; // do not background announce
@@ -51,13 +51,29 @@ public class SegmentLoaderConfig
   private static final boolean DEFAULT_VIRTUAL_STORAGE_IS_EPHEMERAL = false;
   private static final long DEFAULT_VIRTUAL_STORAGE_METADATA_RESERVATION_ESTIMATE = 16L * 1024L * 1024L;
   private static final boolean DEFAULT_VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED = false;
+  private static final boolean DEFAULT_DEEP_STORAGE_PATH_CACHE_ENTRIES = false;
 
   private final RuntimeInfo runtimeInfo;
 
   @JsonProperty("locations")
   private final List<StorageLocationConfig> locations;
+  /**
+   * Null when not configured, so that setting it at all can be reported as deprecated.
+   *
+   * @deprecated Use {@link #startupLoadStrategy} instead.
+   */
+  @Deprecated
   @JsonProperty("lazyLoadOnStart")
-  private final boolean lazyLoadOnStart;
+  @Nullable
+  private final Boolean lazyLoadOnStart;
+  /**
+   * Strategy used on startup.
+   * When null, falls back to {@link HistoricalStartupCacheLoadStrategy.Lazy} or
+   * {@link HistoricalStartupCacheLoadStrategy.Eager} depending on {@link #lazyLoadOnStart}.
+   */
+  @JsonProperty("startupLoadStrategy")
+  @Nullable
+  private final HistoricalStartupCacheLoadStrategy startupLoadStrategy;
   @JsonProperty("deleteOnRemove")
   private final boolean deleteOnRemove;
   @JsonProperty("dropSegmentDelayMillis")
@@ -147,11 +163,24 @@ public class SegmentLoaderConfig
   @JsonProperty("virtualStorageMaxFetchRunBytes")
   private final long virtualStorageMaxFetchRunBytes;
 
+  /**
+   * Whether local cache entries, and the directories that hold them, are named after the deep storage location of a
+   * segment (a hash of its {@code loadSpec}) instead of after its {@link org.apache.druid.timeline.SegmentId}.
+   * Segments that point at the same files in deep storage then share a single local copy. Druid creates such
+   * segments whenever it gives existing data a new id without rewriting it, for example when a concurrent replace
+   * upgrades appended segments to its version.
+   * <p>
+   * Does not apply to ephemeral caches, see {@link #toEphemeralVirtualStorage()}.
+   */
+  @JsonProperty("deepStoragePathCacheEntries")
+  private final boolean deepStoragePathCacheEntries;
+
   @JsonCreator
   public SegmentLoaderConfig(
       @JacksonInject @Nullable RuntimeInfo runtimeInfo,
       @JsonProperty("locations") @Nullable List<StorageLocationConfig> locations,
       @JsonProperty("lazyLoadOnStart") @Nullable Boolean lazyLoadOnStart,
+      @JsonProperty("startupLoadStrategy") @Nullable HistoricalStartupCacheLoadStrategy startupLoadStrategy,
       @JsonProperty("deleteOnRemove") @Nullable Boolean deleteOnRemove,
       @JsonProperty("dropSegmentDelayMillis") @Nullable Integer dropSegmentDelayMillis,
       @JsonProperty("announceIntervalMillis") @Nullable Integer announceIntervalMillis,
@@ -168,7 +197,8 @@ public class SegmentLoaderConfig
       @JsonProperty("virtualStorageMetadataReservationEstimate") @Nullable Long virtualStorageMetadataReservationEstimate,
       @JsonProperty("virtualStoragePartialDownloadsEnabled") @Nullable Boolean virtualStoragePartialDownloadsEnabled,
       @JsonProperty("virtualStorageCoalesceGapBytes") @Nullable Long virtualStorageCoalesceGapBytes,
-      @JsonProperty("virtualStorageMaxFetchRunBytes") @Nullable Long virtualStorageMaxFetchRunBytes
+      @JsonProperty("virtualStorageMaxFetchRunBytes") @Nullable Long virtualStorageMaxFetchRunBytes,
+      @JsonProperty("deepStoragePathCacheEntries") @Nullable Boolean deepStoragePathCacheEntries
   )
   {
     // RuntimeInfo is an injected @LazySingleton (test-overridable); fall back to a fresh instance when it is not
@@ -176,7 +206,8 @@ public class SegmentLoaderConfig
     final RuntimeInfo resolvedRuntimeInfo = runtimeInfo == null ? new RuntimeInfo() : runtimeInfo;
     this.runtimeInfo = resolvedRuntimeInfo;
     this.locations = locations == null ? Collections.emptyList() : List.copyOf(locations);
-    this.lazyLoadOnStart = Configs.valueOrDefault(lazyLoadOnStart, DEFAULT_LAZY_LOAD_ON_START);
+    this.lazyLoadOnStart = lazyLoadOnStart;
+    this.startupLoadStrategy = startupLoadStrategy;
     this.deleteOnRemove = Configs.valueOrDefault(deleteOnRemove, DEFAULT_DELETE_ON_REMOVE);
     this.dropSegmentDelayMillis = Configs.valueOrDefault(dropSegmentDelayMillis, DEFAULT_DROP_SEGMENT_DELAY_MILLIS);
     this.announceIntervalMillis = Configs.valueOrDefault(announceIntervalMillis, DEFAULT_ANNOUNCE_INTERVAL_MILLIS);
@@ -221,6 +252,10 @@ public class SegmentLoaderConfig
         virtualStorageMaxFetchRunBytes,
         PartialSegmentFileMapperV10.DEFAULT_MAX_FETCH_RUN_BYTES
     );
+    this.deepStoragePathCacheEntries = Configs.valueOrDefault(
+        deepStoragePathCacheEntries,
+        DEFAULT_DEEP_STORAGE_PATH_CACHE_ENTRIES
+    );
   }
 
   public List<StorageLocationConfig> getLocations()
@@ -228,9 +263,32 @@ public class SegmentLoaderConfig
     return locations;
   }
 
-  public boolean isLazyLoadOnStart()
+  /**
+   * Returns {@code lazyLoadOnStart} as configured, or null when it is not set.
+   * Removing this requires {@link #getStartupCacheLoadStrategy()} to default to
+   * {@link HistoricalStartupCacheLoadStrategy.Eager} when {@link #startupLoadStrategy} is null.
+   *
+   * @deprecated Use {@link #getStartupCacheLoadStrategy()} instead.
+   */
+  @Deprecated
+  @Nullable
+  public Boolean isLazyLoadOnStart()
   {
     return lazyLoadOnStart;
+  }
+
+  /**
+   * Returns the configured {@code startupLoadStrategy}, or the strategy implied by the deprecated
+   * {@code lazyLoadOnStart} when none is configured.
+   */
+  public HistoricalStartupCacheLoadStrategy getStartupCacheLoadStrategy()
+  {
+    if (startupLoadStrategy != null) {
+      return startupLoadStrategy;
+    }
+    return Boolean.TRUE.equals(lazyLoadOnStart)
+           ? HistoricalStartupCacheLoadStrategy.Lazy.INSTANCE
+           : HistoricalStartupCacheLoadStrategy.Eager.INSTANCE;
   }
 
   public boolean isDeleteOnRemove()
@@ -342,6 +400,11 @@ public class SegmentLoaderConfig
     return virtualStorageMaxFetchRunBytes;
   }
 
+  public boolean isDeepStoragePathCacheEntries()
+  {
+    return deepStoragePathCacheEntries;
+  }
+
   /**
    * Returns a copy of this config configured as an ephemeral, on-demand virtual-storage cache:
    * {@link #isVirtualStorage()} and {@link #isVirtualStorageEphemeral()} are set, and the settings that only apply to
@@ -349,17 +412,22 @@ public class SegmentLoaderConfig
    * {@link #isVirtualStorageUseVirtualThreads()}, {@link #getVirtualStorageMetadataReservationEstimate()}, the
    * coalescing/fetch-run limits) is preserved, so a per-task cache derived from a node's {@code druid.segmentCache}
    * config keeps operator tuning.
+   * <p>
+   * {@link #isDeepStoragePathCacheEntries()} is turned off: an ephemeral cache drops each entry as soon as nothing
+   * holds it, so there is never a local copy left behind for another segment to share.
    */
   public SegmentLoaderConfig toEphemeralVirtualStorage()
   {
     return toBuilder()
         .virtualStorage(true)
         .virtualStorageIsEphemeral(true)
-        .lazyLoadOnStart(false)
+        .lazyLoadOnStart(null)
+        .startupLoadStrategy(null)
         .infoDir(null)
         .numThreadsToLoadSegmentsIntoPageCacheOnDownload(0)
         .numThreadsToLoadSegmentsIntoPageCacheOnBootstrap(null)
         .deleteOnRemove(true)
+        .deepStoragePathCacheEntries(false)
         .build();
   }
 
@@ -392,6 +460,7 @@ public class SegmentLoaderConfig
         .runtimeInfo(runtimeInfo)
         .locations(locations)
         .lazyLoadOnStart(lazyLoadOnStart)
+        .startupLoadStrategy(startupLoadStrategy)
         .deleteOnRemove(deleteOnRemove)
         .dropSegmentDelayMillis(dropSegmentDelayMillis)
         .announceIntervalMillis(announceIntervalMillis)
@@ -408,7 +477,8 @@ public class SegmentLoaderConfig
         .virtualStorageMetadataReservationEstimate(virtualStorageMetadataReservationEstimate)
         .virtualStoragePartialDownloadsEnabled(virtualStoragePartialDownloadsEnabled)
         .virtualStorageCoalesceGapBytes(virtualStorageCoalesceGapBytes)
-        .virtualStorageMaxFetchRunBytes(virtualStorageMaxFetchRunBytes);
+        .virtualStorageMaxFetchRunBytes(virtualStorageMaxFetchRunBytes)
+        .deepStoragePathCacheEntries(deepStoragePathCacheEntries);
   }
 
   @Override
@@ -417,6 +487,7 @@ public class SegmentLoaderConfig
     return "SegmentLoaderConfig{" +
            "locations=" + locations +
            ", lazyLoadOnStart=" + lazyLoadOnStart +
+           ", startupLoadStrategy=" + startupLoadStrategy +
            ", deleteOnRemove=" + deleteOnRemove +
            ", dropSegmentDelayMillis=" + dropSegmentDelayMillis +
            ", announceIntervalMillis=" + announceIntervalMillis +
@@ -434,6 +505,7 @@ public class SegmentLoaderConfig
            ", virtualStoragePartialDownloadsEnabled=" + virtualStoragePartialDownloadsEnabled +
            ", virtualStorageCoalesceGapBytes=" + virtualStorageCoalesceGapBytes +
            ", virtualStorageMaxFetchRunBytes=" + virtualStorageMaxFetchRunBytes +
+           ", deepStoragePathCacheEntries=" + deepStoragePathCacheEntries +
            '}';
   }
 
@@ -455,6 +527,8 @@ public class SegmentLoaderConfig
     private List<StorageLocationConfig> locations;
     @Nullable
     private Boolean lazyLoadOnStart;
+    @Nullable
+    private HistoricalStartupCacheLoadStrategy startupLoadStrategy;
     @Nullable
     private Boolean deleteOnRemove;
     @Nullable
@@ -489,6 +563,7 @@ public class SegmentLoaderConfig
     private Long virtualStorageCoalesceGapBytes;
     @Nullable
     private Long virtualStorageMaxFetchRunBytes;
+    private Boolean deepStoragePathCacheEntries;
 
     public Builder runtimeInfo(@Nullable RuntimeInfo runtimeInfo)
     {
@@ -508,9 +583,19 @@ public class SegmentLoaderConfig
       return this;
     }
 
-    public Builder lazyLoadOnStart(boolean lazyLoadOnStart)
+    /**
+     * @deprecated Use {@link #startupLoadStrategy(HistoricalStartupCacheLoadStrategy)} instead.
+     */
+    @Deprecated
+    public Builder lazyLoadOnStart(@Nullable Boolean lazyLoadOnStart)
     {
       this.lazyLoadOnStart = lazyLoadOnStart;
+      return this;
+    }
+
+    public Builder startupLoadStrategy(@Nullable HistoricalStartupCacheLoadStrategy startupLoadStrategy)
+    {
+      this.startupLoadStrategy = startupLoadStrategy;
       return this;
     }
 
@@ -616,12 +701,19 @@ public class SegmentLoaderConfig
       return this;
     }
 
+    public Builder deepStoragePathCacheEntries(boolean deepStoragePathCacheEntries)
+    {
+      this.deepStoragePathCacheEntries = deepStoragePathCacheEntries;
+      return this;
+    }
+
     public SegmentLoaderConfig build()
     {
       return new SegmentLoaderConfig(
           runtimeInfo,
           locations,
           lazyLoadOnStart,
+          startupLoadStrategy,
           deleteOnRemove,
           dropSegmentDelayMillis,
           announceIntervalMillis,
@@ -638,7 +730,8 @@ public class SegmentLoaderConfig
           virtualStorageMetadataReservationEstimate,
           virtualStoragePartialDownloadsEnabled,
           virtualStorageCoalesceGapBytes,
-          virtualStorageMaxFetchRunBytes
+          virtualStorageMaxFetchRunBytes,
+          deepStoragePathCacheEntries
       );
     }
   }
