@@ -28,17 +28,31 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.JsonInputFormat;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.guice.PeonProcessingModule;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.indexing.common.task.Tasks;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.query.Druids;
+import org.apache.druid.query.NoopQueryRunner;
+import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.SegmentDescriptor;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
+import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.spec.MultipleSpecificSegmentSpec;
+import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.segment.indexing.DataSchema;
+import org.apache.druid.segment.realtime.appenderator.Appenderator;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -47,6 +61,8 @@ import java.util.Map;
  */
 public class ShareGroupIndexTaskTest
 {
+  private static final SegmentDescriptor SEGMENT = new SegmentDescriptor(Intervals.of("2026-01-01/2026-01-02"), "v1", 0);
+
   private ObjectMapper mapper;
 
   @BeforeEach
@@ -203,6 +219,45 @@ public class ShareGroupIndexTaskTest
         DruidException.class,
         () -> createTask("task_segment", Map.of(Tasks.FORCE_TIME_CHUNK_LOCK_KEY, false))
     );
+  }
+
+  @Test
+  public void testQueryRunnerIsNoopBeforeAppenderatorStarts()
+  {
+    Assertions.assertInstanceOf(NoopQueryRunner.class, createTask("task").getQueryRunner(segmentQuery()));
+  }
+
+  @Test
+  public void testQueryRunnerUsesAppenderator()
+  {
+    final ShareGroupIndexTask task = createTask("task");
+    final Appenderator appenderator = Mockito.mock(Appenderator.class);
+    Mockito.when(appenderator.getQueryRunnerForSegments(Mockito.any(), Mockito.any())).thenReturn(new NoopQueryRunner<>());
+    task.setAppenderator(appenderator);
+
+    final TimeseriesQuery query = segmentQuery();
+    task.getQueryRunner(query).run(QueryPlus.wrap(query), ResponseContext.createEmpty());
+
+    Mockito.verify(appenderator).getQueryRunnerForSegments(query, List.of(SEGMENT));
+  }
+
+  @Test
+  public void testPeonProvidesQueryProcessingResources()
+  {
+    final PeonProcessingModule.Config config = createTask("task").getPeonProcessingModuleConfig();
+    Assertions.assertTrue(config.hasProcessingThreads());
+    Assertions.assertTrue(config.hasProcessingBuffers());
+    Assertions.assertTrue(config.hasMergeBuffers());
+  }
+
+  private static TimeseriesQuery segmentQuery()
+  {
+    return Druids.newTimeseriesQueryBuilder()
+                 .dataSource("test_datasource")
+                 .intervals(new MultipleSpecificSegmentSpec(List.of(SEGMENT)))
+                 .granularity(Granularities.ALL)
+                 .aggregators(new CountAggregatorFactory("rows"))
+                 .build();
   }
 
   private ShareGroupIndexTask createTask(String id)

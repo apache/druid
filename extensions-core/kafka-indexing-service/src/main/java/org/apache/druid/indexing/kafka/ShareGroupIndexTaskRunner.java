@@ -23,6 +23,10 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.kafka.KafkaRecordEntity;
+import org.apache.druid.discovery.DiscoveryDruidNode;
+import org.apache.druid.discovery.DruidNodeAnnouncer;
+import org.apache.druid.discovery.LookupNodeService;
+import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.LockGranularity;
@@ -34,6 +38,7 @@ import org.apache.druid.indexing.common.task.InputRowFilter;
 import org.apache.druid.indexing.input.InputRowSchemas;
 import org.apache.druid.indexing.overlord.SegmentPublishResult;
 import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTask;
+import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskRunner;
 import org.apache.druid.indexing.seekablestream.StreamChunkReader;
 import org.apache.druid.indexing.seekablestream.StreamingPartitionsSpec;
 import org.apache.druid.indexing.seekablestream.StreamingShardSpecCollector;
@@ -65,6 +70,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 
 import javax.annotation.Nullable;
+import java.io.Closeable;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -145,16 +151,18 @@ final class ShareGroupIndexTaskRunner
         meters,
         parseExceptionHandler
     );
+    task.setAppenderator(appenderator);
     final TaskRealtimeMetricsMonitor monitor = new TaskRealtimeMetricsMonitor(metrics, meters, task.getMetricBuilder());
     boolean completed = false;
-    try (final StreamAppenderatorDriver driver = SeekableStreamIndexTask.newDriver(
-        appenderator,
-        toolbox,
-        metrics,
-        dataSchema,
-        LockGranularity.TIME_CHUNK,
-        TaskLockType.APPEND
-    )) {
+    try (final Closeable ignored = announceNode(task, toolbox);
+         final StreamAppenderatorDriver driver = SeekableStreamIndexTask.newDriver(
+             appenderator,
+             toolbox,
+             metrics,
+             dataSchema,
+             LockGranularity.TIME_CHUNK,
+             TaskLockType.APPEND
+         )) {
       toolbox.addMonitor(monitor);
       driver.startJob(null);
       if (!appenderator.getSegments().isEmpty()) {
@@ -189,6 +197,32 @@ final class ShareGroupIndexTaskRunner
       }
       toolbox.removeMonitor(monitor);
     }
+  }
+
+  /**
+   * Announces this Peon so Brokers can query the task's realtime segments. Closing the result unannounces it.
+   */
+  @VisibleForTesting
+  static Closeable announceNode(ShareGroupIndexTask task, TaskToolbox toolbox)
+  {
+    if (!toolbox.getAppenderatorsManager().shouldTaskMakeNodeAnnouncements()) {
+      return () -> {};
+    }
+    final String lookupTier = task.getContextValue(SeekableStreamIndexTaskRunner.CTX_KEY_LOOKUP_TIER);
+    final LookupNodeService lookupNodeService = lookupTier == null
+                                                ? toolbox.getLookupNodeService()
+                                                : new LookupNodeService(lookupTier);
+    final DiscoveryDruidNode node = new DiscoveryDruidNode(
+        toolbox.getDruidNode(),
+        NodeRole.PEON,
+        Map.of(
+            toolbox.getDataNodeService().getName(), toolbox.getDataNodeService(),
+            lookupNodeService.getName(), lookupNodeService
+        )
+    );
+    final DruidNodeAnnouncer announcer = toolbox.getDruidNodeAnnouncer();
+    announcer.announce(node);
+    return () -> announcer.unannounce(node);
   }
 
   void requestWakeup()

@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.error.InvalidInput;
+import org.apache.druid.guice.PeonProcessingModule;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.indexing.common.TaskLockType;
@@ -37,7 +38,11 @@ import org.apache.druid.indexing.common.task.PendingSegmentAllocatingTask;
 import org.apache.druid.indexing.common.task.TaskResource;
 import org.apache.druid.indexing.common.task.Tasks;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.query.NoopQueryRunner;
+import org.apache.druid.query.Query;
+import org.apache.druid.query.QueryRunner;
 import org.apache.druid.segment.indexing.DataSchema;
+import org.apache.druid.segment.realtime.appenderator.Appenderator;
 import org.apache.druid.server.security.AuthorizationUtils;
 import org.apache.druid.server.security.ResourceAction;
 
@@ -65,6 +70,8 @@ public class ShareGroupIndexTask extends AbstractTask implements PendingSegmentA
 
   private final AtomicBoolean stopRequested = new AtomicBoolean(false);
   private final AtomicReference<ShareGroupIndexTaskRunner> activeRunner = new AtomicReference<>();
+  // Kept after the run so late queries report missing segments instead of returning no rows.
+  private final AtomicReference<Appenderator> appenderator = new AtomicReference<>();
 
   @JsonCreator
   public ShareGroupIndexTask(
@@ -148,6 +155,25 @@ public class ShareGroupIndexTask extends AbstractTask implements PendingSegmentA
     }
   }
 
+  @Override
+  public <T> QueryRunner<T> getQueryRunner(Query<T> query)
+  {
+    final Appenderator current = appenderator.get();
+    if (current == null) {
+      return new NoopQueryRunner<>();
+    }
+    return (queryPlus, responseContext) -> queryPlus.run(current, responseContext);
+  }
+
+  @Override
+  public PeonProcessingModule.Config getPeonProcessingModuleConfig()
+  {
+    return new PeonProcessingModule.Config()
+        .withProcessingBuffers()
+        .withProcessingThreads()
+        .withMergeBuffers();
+  }
+
   @JsonProperty
   public DataSchema getDataSchema()
   {
@@ -186,6 +212,11 @@ public class ShareGroupIndexTask extends AbstractTask implements PendingSegmentA
   ObjectMapper getConfigMapper()
   {
     return configMapper;
+  }
+
+  void setAppenderator(Appenderator appenderator)
+  {
+    this.appenderator.set(appenderator);
   }
 
   private static Map<String, Object> addConcurrentLocksContext(@Nullable Map<String, Object> context)

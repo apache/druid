@@ -158,7 +158,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   public static final String POLL_IDLE_RATIO_RUNNING_AVG = "pollIdleRatioRunningAvg";
   public static final String PROCESSING_RATE_RUNNING_AVG = "processingRateRunningAvg";
 
-  private static final String CTX_KEY_LOOKUP_TIER = "lookupTier";
+  public static final String CTX_KEY_LOOKUP_TIER = "lookupTier";
 
   public enum Status
   {

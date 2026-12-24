@@ -24,19 +24,28 @@ import com.google.common.util.concurrent.SettableFuture;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.impl.JsonInputFormat;
 import org.apache.druid.data.input.kafka.KafkaRecordEntity;
+import org.apache.druid.discovery.DataNodeService;
+import org.apache.druid.discovery.DiscoveryDruidNode;
+import org.apache.druid.discovery.DruidNodeAnnouncer;
+import org.apache.druid.discovery.LookupNodeService;
+import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.indexing.common.TaskToolbox;
 import org.apache.druid.indexing.common.actions.SegmentTransactionalAppendAction;
 import org.apache.druid.indexing.common.actions.TaskActionClient;
 import org.apache.druid.indexing.overlord.SegmentPublishResult;
+import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTaskRunner;
 import org.apache.druid.indexing.seekablestream.StreamChunkReader;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.segment.realtime.appenderator.AppenderatorDriverAddResult;
+import org.apache.druid.segment.realtime.appenderator.AppenderatorsManager;
 import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
 import org.apache.druid.segment.realtime.appenderator.SegmentsAndCommitMetadata;
 import org.apache.druid.segment.realtime.appenderator.StreamAppenderatorDriver;
 import org.apache.druid.segment.realtime.appenderator.TransactionalSegmentPublisher;
+import org.apache.druid.server.DruidNode;
+import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.testing.junit.LoggerCaptureExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
@@ -55,9 +64,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -235,6 +246,52 @@ public class ShareGroupIndexTaskRunnerTest
         () -> ShareGroupIndexTaskRunner.createConsumer(properties)
     );
     Assertions.assertTrue(e.getMessage().contains("must return a byte array"), e.getMessage());
+  }
+
+  @Test
+  public void testAnnouncesPeonUntilClosed() throws IOException
+  {
+    final DruidNodeAnnouncer announcer = prepareNodeAnnouncement(true);
+    Mockito.when(task.getContextValue(SeekableStreamIndexTaskRunner.CTX_KEY_LOOKUP_TIER)).thenReturn("lookup_tier");
+
+    final Closeable announcement = ShareGroupIndexTaskRunner.announceNode(task, toolbox);
+
+    final ArgumentCaptor<DiscoveryDruidNode> node = ArgumentCaptor.forClass(DiscoveryDruidNode.class);
+    Mockito.verify(announcer).announce(node.capture());
+    Mockito.verify(announcer, Mockito.never()).unannounce(Mockito.any());
+    Assertions.assertEquals(NodeRole.PEON, node.getValue().getNodeRole());
+    Assertions.assertEquals(
+        Map.of(
+            DataNodeService.DISCOVERY_SERVICE_KEY, toolbox.getDataNodeService(),
+            LookupNodeService.DISCOVERY_SERVICE_KEY, new LookupNodeService("lookup_tier")
+        ),
+        node.getValue().getServices()
+    );
+
+    announcement.close();
+    Mockito.verify(announcer).unannounce(node.getValue());
+  }
+
+  @Test
+  public void testSkipsAnnouncementWhenTaskShouldNotAnnounce() throws IOException
+  {
+    final DruidNodeAnnouncer announcer = prepareNodeAnnouncement(false);
+    ShareGroupIndexTaskRunner.announceNode(task, toolbox).close();
+    Mockito.verifyNoInteractions(announcer);
+  }
+
+  private DruidNodeAnnouncer prepareNodeAnnouncement(boolean taskAnnounces)
+  {
+    final AppenderatorsManager appenderatorsManager = Mockito.mock(AppenderatorsManager.class);
+    Mockito.when(appenderatorsManager.shouldTaskMakeNodeAnnouncements()).thenReturn(taskAnnounces);
+    final DruidNodeAnnouncer announcer = Mockito.mock(DruidNodeAnnouncer.class);
+    Mockito.when(toolbox.getAppenderatorsManager()).thenReturn(appenderatorsManager);
+    Mockito.when(toolbox.getDruidNodeAnnouncer()).thenReturn(announcer);
+    Mockito.when(toolbox.getDruidNode()).thenReturn(new DruidNode("peon", "host", false, 8100, null, true, false));
+    Mockito.when(toolbox.getDataNodeService())
+           .thenReturn(new DataNodeService("tier", 0, null, ServerType.INDEXER_EXECUTOR, 0));
+    Mockito.when(toolbox.getLookupNodeService()).thenReturn(new LookupNodeService("default"));
+    return announcer;
   }
 
   private static Properties consumerProperties()

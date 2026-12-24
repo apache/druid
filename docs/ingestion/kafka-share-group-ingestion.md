@@ -121,4 +121,4 @@ Share group ingestion is not ready for production use. It has these limitations:
 - **At-least-once delivery.** A failure between the segment metadata commit and Kafka's acknowledgement confirmation ingests the same records twice. See [Delivery semantics](#delivery-semantics).
 - **Throughput limited by handoff.** A task stops polling while eight of its published batches wait for handoff.
 - **No supervisor.** Druid does not restart failed share group tasks, and any batch error fails the task.
-- **Realtime queries on Peons.** When tasks run in Peon processes, such as on MiddleManagers or with the Kubernetes task runner, queries do not return rows that are waiting for handoff.
+- **Realtime rows hidden during concurrent compaction.** When compaction with concurrent locks replaces an interval that a task is still writing to, queries do not return that task's rows in the interval until they are handed off. Kafka supervisors send the new segment versions to their tasks, but share group tasks have no supervisor.
