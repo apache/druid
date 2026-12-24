@@ -51,6 +51,7 @@ public class ShareGroupIndexTaskIOConfig implements IOConfig
     this.topic = topic;
     this.groupId = groupId;
     this.consumerProperties = Preconditions.checkNotNull(consumerProperties, "consumerProperties");
+    ShareGroupConsumerProperties.validate(consumerProperties, groupId);
     this.inputFormat = Preconditions.checkNotNull(inputFormat, "inputFormat");
     this.pollTimeout = pollTimeout != null ? pollTimeout : KafkaSupervisorIOConfig.DEFAULT_POLL_TIMEOUT_MILLIS;
     Preconditions.checkArgument(this.pollTimeout >= 0, "pollTimeout must not be negative");

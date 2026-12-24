@@ -77,7 +77,22 @@ Submit an `index_kafka_share_group` task to the Overlord. To share the workload,
 | `inputFormat` | Object | Yes | -- | [Input format](./data-formats.md) used to parse the record. |
 | `pollTimeout` | Long | No | 100 | Maximum wait for a Kafka poll in milliseconds. |
 
-Druid uses explicit acknowledgements and sets `share.acquire.mode=record_limit` so each poll is bounded by `max.poll.records`. Configure the starting position with Kafka's `share.auto.offset.reset` group setting. Druid ignores consumer settings that share groups do not support, including `auto.offset.reset`, `enable.auto.commit`, and `partition.assignment.strategy`.
+Druid sets `group.id` from `groupId`, uses explicit acknowledgements, and sets `share.acquire.mode=record_limit` so each poll is bounded by `max.poll.records`. Druid rejects a task whose `consumerProperties` set these to other values.
+
+Druid also rejects consumer settings that Kafka share consumers do not support, such as `auto.offset.reset`, `enable.auto.commit`, `isolation.level`, and `partition.assignment.strategy`. Set the matching share group configs on the Kafka group instead:
+
+| Consumer setting | Share group config | Kafka default |
+|------------------|--------------------|---------------|
+| `auto.offset.reset` | `share.auto.offset.reset` | `latest` |
+| `isolation.level` | `share.isolation.level` | `read_uncommitted` |
+
+For example, to read from the start of the topic:
+
+```bash
+kafka-configs.sh --bootstrap-server kafka-broker:9092 --alter --entity-type groups --entity-name druid-share-group --add-config share.auto.offset.reset=earliest
+```
+
+If producers write to the topic in transactions, set `share.isolation.level=read_committed` so tasks skip aborted records.
 
 Share group tasks use time-chunk `APPEND` locks. Submit and restart tasks through the Overlord task API.
 

@@ -28,6 +28,7 @@ import org.apache.kafka.common.config.ConfigResource;
 import org.testcontainers.kafka.KafkaContainer;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -52,6 +53,17 @@ public class ShareGroupKafkaResource extends KafkaResource
       throw new IllegalArgumentException("recordLockDurationMs must be at least 1000");
     }
     this.recordLockDurationMs = recordLockDurationMs;
+  }
+
+  /**
+   * Share consumers reject the classic consumer defaults that {@link KafkaResource#consumerProperties()} adds.
+   */
+  @Override
+  public Map<String, Object> consumerProperties()
+  {
+    final Map<String, Object> props = new HashMap<>();
+    props.put("bootstrap.servers", getBootstrapServerUrl());
+    return props;
   }
 
   static void assignAvailablePorts(EmbeddedDruidServer<?>... servers)

@@ -20,6 +20,8 @@
 package org.apache.druid.indexing.kafka.simulate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.base.Throwables;
 import org.apache.druid.client.DruidServer;
 import org.apache.druid.data.input.InputFormat;
 import org.apache.druid.data.input.impl.CsvInputFormat;
@@ -39,6 +41,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.DruidMetrics;
+import org.apache.druid.rpc.HttpResponseException;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.apache.druid.server.coordinator.rules.ForeverLoadRule;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
@@ -231,31 +234,39 @@ public class EmbeddedShareGroupIngestionTest extends EmbeddedClusterTestBase
     cancelAndAwaitTermination(taskId);
   }
 
-  /** Forbidden share-group consumer properties are stripped so the task starts and ingests. */
+  /** The Overlord rejects a task whose consumer properties Kafka share groups do not support. */
   @Test
-  public void test_shareGroupIngestion_unsupportedConsumerProperty_isSanitized() throws InterruptedException
+  public void test_shareGroupIngestion_unsupportedConsumerProperty_isRejected()
   {
-    final String topic = dataSource + "_topic";
-    kafkaServer.createTopicWithPartitions(topic, 2);
-
-    final String taskId = submitShareGroupTask(
-        topic,
-        "druid-share-group-sanitize-test",
-        consumerPropsWithUnsupportedKeys(),
+    final ShareGroupIndexTask task = buildShareGroupTask(
+        dataSource + "_topic",
+        "druid-share-group-rejected",
+        kafkaServer.consumerProperties(),
         DEFAULT_CSV_FORMAT,
         defaultTuningConfig()
     );
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerModules(new KafkaIndexTaskModule().getJacksonModules());
+    final ObjectNode taskJson = mapper.valueToTree(task);
+    final ObjectNode consumerProperties = (ObjectNode) taskJson.get("ioConfig").get("consumerProperties");
+    consumerProperties.put("auto.offset.reset", "earliest");
+    consumerProperties.put("enable.auto.commit", "false");
 
-    final int numRecords = 10;
-    kafkaServer.produceRecordsToTopic(
-        generateRecords(topic, numRecords, DateTimes.of("2025-08-01"))
+    final Exception e = Assertions.assertThrows(
+        Exception.class,
+        () -> cluster.callApi().onLeaderOverlord(o -> o.runTask(task.getId(), taskJson))
     );
-
-    waitForRowsProcessed(numRecords);
-    cluster.callApi().waitForAllSegmentsToBeAvailable(dataSource, coordinator, broker);
-    assertRowCountEventually(numRecords);
-
-    cancelAndAwaitTermination(taskId);
+    final HttpResponseException response = Throwables.getCausalChain(e)
+                                                     .stream()
+                                                     .filter(HttpResponseException.class::isInstance)
+                                                     .map(HttpResponseException.class::cast)
+                                                     .findFirst()
+                                                     .orElseThrow(() -> new AssertionError("Expected an HTTP error", e));
+    Assertions.assertEquals(400, response.getResponse().getStatus().code());
+    Assertions.assertTrue(
+        response.getResponse().getContent().contains("consumerProperties[auto.offset.reset, enable.auto.commit]"),
+        response.getResponse().getContent()
+    );
   }
 
   /** Graceful stop preserves a batch that has already become queryable. */
@@ -507,6 +518,19 @@ public class EmbeddedShareGroupIngestionTest extends EmbeddedClusterTestBase
     // Broker default is LATEST; deliver pre-existing records to this group.
     kafkaServer.setShareGroupAutoOffsetReset(groupId, "earliest");
 
+    final ShareGroupIndexTask task = buildShareGroupTask(topic, groupId, consumerProperties, inputFormat, tuningConfig);
+    cluster.callApi().submitTask(task);
+    return task.getId();
+  }
+
+  private ShareGroupIndexTask buildShareGroupTask(
+      String topic,
+      String groupId,
+      Map<String, Object> consumerProperties,
+      InputFormat inputFormat,
+      KafkaIndexTaskTuningConfig tuningConfig
+  )
+  {
     final ShareGroupIndexTaskIOConfig ioConfig = new ShareGroupIndexTaskIOConfig(
         topic,
         groupId,
@@ -515,19 +539,15 @@ public class EmbeddedShareGroupIngestionTest extends EmbeddedClusterTestBase
         null
     );
 
-    final ObjectMapper mapper = new DefaultObjectMapper();
-    final ShareGroupIndexTask task = new ShareGroupIndexTask(
+    return new ShareGroupIndexTask(
         null,
         null,
         buildDataSchema(),
         tuningConfig,
         ioConfig,
         null,
-        mapper
+        new DefaultObjectMapper()
     );
-
-    cluster.callApi().submitTask(task);
-    return task.getId();
   }
 
   /**
@@ -606,16 +626,6 @@ public class EmbeddedShareGroupIngestionTest extends EmbeddedClusterTestBase
         "Expected row count [" + expectedStr + "] but last result was [" + last
         + "], lastException=" + lastException
     );
-  }
-
-  /** Builds a property map containing keys forbidden by {@code SHARE_GROUP_UNSUPPORTED_CONFIGS}. */
-  private Map<String, Object> consumerPropsWithUnsupportedKeys()
-  {
-    final Map<String, Object> props = new HashMap<>(kafkaServer.consumerProperties());
-    props.put("enable.auto.commit", "false");
-    props.put("auto.offset.reset", "earliest");
-    props.put("group.instance.id", "share-it-instance-0");
-    return props;
   }
 
   private List<ProducerRecord<byte[], byte[]>> generateRecords(

@@ -20,6 +20,7 @@
 package org.apache.druid.indexing.kafka;
 
 import org.apache.druid.data.input.impl.JsonInputFormat;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.indexing.kafka.supervisor.KafkaSupervisorIOConfig;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -32,33 +33,63 @@ import java.util.Properties;
 public class ShareGroupConsumerPropertiesTest
 {
   @Test
-  public void testEnforcesExplicitAcknowledgementsAfterDynamicConfigExpansion()
+  public void testSetsShareGroupSettingsAfterDynamicConfigExpansion()
   {
-    final ShareGroupIndexTaskIOConfig config = new ShareGroupIndexTaskIOConfig(
+    final ShareGroupIndexTaskIOConfig config = configWithDynamicProperties(Map.of(
+        ConsumerConfig.GROUP_ID_CONFIG, "share-group",
+        ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "25"
+    ));
+    final Properties resolved = ShareGroupConsumerProperties.resolve(config, new DefaultObjectMapper());
+    Assertions.assertEquals("share-group", resolved.getProperty(ConsumerConfig.GROUP_ID_CONFIG));
+    Assertions.assertEquals("explicit", resolved.getProperty(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG));
+    Assertions.assertEquals("record_limit", resolved.getProperty(ConsumerConfig.SHARE_ACQUIRE_MODE_CONFIG));
+    Assertions.assertEquals("25", resolved.getProperty(ConsumerConfig.MAX_POLL_RECORDS_CONFIG));
+    Assertions.assertEquals("localhost:9092", resolved.getProperty(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG));
+  }
+
+  @Test
+  public void testRejectsUnsupportedPropertyFromDynamicConfig()
+  {
+    final ShareGroupIndexTaskIOConfig config = configWithDynamicProperties(
+        Map.of(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "true")
+    );
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> ShareGroupConsumerProperties.resolve(config, new DefaultObjectMapper())
+    );
+    Assertions.assertTrue(e.getMessage().contains("consumerProperties[enable.auto.commit]"), e.getMessage());
+  }
+
+  @Test
+  public void testRejectsConflictingAcknowledgementModeFromDynamicConfig()
+  {
+    final ShareGroupIndexTaskIOConfig config = configWithDynamicProperties(
+        Map.of(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG, "implicit")
+    );
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> ShareGroupConsumerProperties.resolve(config, new DefaultObjectMapper())
+    );
+    Assertions.assertTrue(
+        e.getMessage().startsWith("consumerProperties[share.acknowledgement.mode] must be [explicit]"),
+        e.getMessage()
+    );
+  }
+
+  private static ShareGroupIndexTaskIOConfig configWithDynamicProperties(Map<String, String> dynamicProperties)
+  {
+    return new ShareGroupIndexTaskIOConfig(
         "topic",
         "share-group",
         Map.of(
             "bootstrap.servers", "localhost:9092",
             KafkaSupervisorIOConfig.DRUID_DYNAMIC_CONFIG_PROVIDER_KEY, Map.of(
                 "type", "mapString",
-                "config", Map.of(
-                    ConsumerConfig.GROUP_ID_CONFIG, "ignored",
-                    ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "true",
-                    ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG, "implicit",
-                    ConsumerConfig.SHARE_ACQUIRE_MODE_CONFIG, "batch_optimized",
-                    ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "25"
-                )
+                "config", dynamicProperties
             )
         ),
         new JsonInputFormat(null, null, null, null, null),
         null
     );
-    final Properties resolved = ShareGroupConsumerProperties.resolve(config, new DefaultObjectMapper());
-    Assertions.assertEquals("share-group", resolved.getProperty(ConsumerConfig.GROUP_ID_CONFIG));
-    Assertions.assertEquals("explicit", resolved.getProperty(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG));
-    Assertions.assertEquals("record_limit", resolved.getProperty(ConsumerConfig.SHARE_ACQUIRE_MODE_CONFIG));
-    Assertions.assertNull(resolved.getProperty(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG));
-    Assertions.assertEquals("25", resolved.getProperty(ConsumerConfig.MAX_POLL_RECORDS_CONFIG));
-    Assertions.assertEquals("localhost:9092", resolved.getProperty(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG));
   }
 }
