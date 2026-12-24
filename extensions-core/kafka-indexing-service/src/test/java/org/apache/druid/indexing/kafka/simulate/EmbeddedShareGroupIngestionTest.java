@@ -81,7 +81,9 @@ public class EmbeddedShareGroupIngestionTest extends EmbeddedClusterTestBase
 
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
-  private final EmbeddedIndexer indexer = new EmbeddedIndexer();
+  private final EmbeddedIndexer indexer = new EmbeddedIndexer()
+      .setServerMemory(300_000_000L)
+      .addProperty("druid.worker.capacity", "3");
   private final EmbeddedHistorical historical = new EmbeddedHistorical();
   private final EmbeddedBroker broker = new EmbeddedBroker();
 
