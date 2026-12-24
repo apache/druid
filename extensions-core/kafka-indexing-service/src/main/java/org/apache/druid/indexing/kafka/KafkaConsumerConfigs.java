@@ -28,9 +28,9 @@ import java.util.Map;
 public class KafkaConsumerConfigs
 {
 
-  public static Map<String, Object> getConsumerProperties()
+  public static Map<String, String> getConsumerProperties()
   {
-    final Map<String, Object> props = new HashMap<>();
+    final Map<String, String> props = new HashMap<>();
     props.put("metadata.max.age.ms", "10000");
     props.put("auto.offset.reset", "none");
     props.put("enable.auto.commit", "false");
