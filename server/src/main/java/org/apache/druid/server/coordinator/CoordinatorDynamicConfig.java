@@ -112,14 +112,6 @@ public class CoordinatorDynamicConfig
   private final int maxSegmentsInNodeLoadingQueue;
   private final boolean pauseCoordination;
 
-  /**
-   * This decides whether additional replication is needed for segments that have failed to load due to a load timeout.
-   * When enabled, the coordinator will attempt to replicate the failed segment on a different historical server.
-   * The historical which failed to load the segment may still load the segment later. Therefore, enabling this setting
-   * works better if there are a few slow historicals in the cluster and segment availability needs to be sped up.
-   */
-  private final boolean replicateAfterLoadTimeout;
-
   @JsonCreator
   public CoordinatorDynamicConfig(
       // Keeping the legacy 'millisToWaitBeforeDeleting' property name for backward compatibility. When the project is
@@ -145,7 +137,6 @@ public class CoordinatorDynamicConfig
       @JsonProperty("maxSegmentsInNodeLoadingQueue") @Nullable Integer maxSegmentsInNodeLoadingQueue,
       @JsonProperty("decommissioningNodes") Object decommissioningNodes,
       @JsonProperty("pauseCoordination") boolean pauseCoordination,
-      @JsonProperty("replicateAfterLoadTimeout") boolean replicateAfterLoadTimeout,
       @JsonProperty("useRoundRobinSegmentAssignment") @Nullable Boolean useRoundRobinSegmentAssignment,
       @JsonProperty("smartSegmentLoading") @Nullable Boolean smartSegmentLoading,
       @JsonProperty("debugDimensions") @Nullable Map<String, String> debugDimensions,
@@ -199,7 +190,6 @@ public class CoordinatorDynamicConfig
     this.decommissioningNodes = parseJsonStringOrArray(decommissioningNodes);
 
     this.pauseCoordination = pauseCoordination;
-    this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
 
     this.useRoundRobinSegmentAssignment = Builder.valueOrDefault(
         useRoundRobinSegmentAssignment,
@@ -400,12 +390,6 @@ public class CoordinatorDynamicConfig
     return pauseCoordination;
   }
 
-  @JsonProperty
-  public boolean getReplicateAfterLoadTimeout()
-  {
-    return replicateAfterLoadTimeout;
-  }
-
   /**
    * Map from target Historical server to source Historical server which should be cloned by the target. The target
    * Historical does not participate in regular segment assignment or balancing. Instead, the Coordinator mirrors any
@@ -479,7 +463,6 @@ public class CoordinatorDynamicConfig
            ", maxSegmentsInNodeLoadingQueue=" + maxSegmentsInNodeLoadingQueue +
            ", decommissioningNodes=" + decommissioningNodes +
            ", pauseCoordination=" + pauseCoordination +
-           ", replicateAfterLoadTimeout=" + replicateAfterLoadTimeout +
            ", turboLoadingNodes=" + turboLoadingNodes +
            ", cloneServers=" + cloneServers +
            ", cloneSyncCriteria=" + cloneSyncCriteria +
@@ -505,7 +488,6 @@ public class CoordinatorDynamicConfig
            && balancerComputeThreads == that.balancerComputeThreads
            && replicantLifetime == that.replicantLifetime
            && replicationThrottleLimit == that.replicationThrottleLimit
-           && replicateAfterLoadTimeout == that.replicateAfterLoadTimeout
            && maxSegmentsInNodeLoadingQueue == that.maxSegmentsInNodeLoadingQueue
            && useRoundRobinSegmentAssignment == that.useRoundRobinSegmentAssignment
            && smartSegmentLoading == that.smartSegmentLoading
@@ -539,7 +521,6 @@ public class CoordinatorDynamicConfig
         maxSegmentsInNodeLoadingQueue,
         useRoundRobinSegmentAssignment,
         smartSegmentLoading,
-        replicateAfterLoadTimeout,
         specificDataSourcesToKillUnusedSegmentsIn,
         killTaskSlotRatio,
         maxKillTaskSlots,
@@ -580,7 +561,6 @@ public class CoordinatorDynamicConfig
     static final int REPLICATION_THROTTLE_LIMIT = 500;
     static final int MAX_SEGMENTS_IN_NODE_LOADING_QUEUE = 500;
     static final boolean PAUSE_COORDINATION = false;
-    static final boolean REPLICATE_AFTER_LOAD_TIMEOUT = false;
     static final boolean USE_ROUND_ROBIN_ASSIGNMENT = true;
     static final boolean SMART_SEGMENT_LOADING = true;
 
@@ -603,7 +583,6 @@ public class CoordinatorDynamicConfig
     private Object decommissioningNodes;
     private Map<String, String> debugDimensions;
     private Boolean pauseCoordination;
-    private Boolean replicateAfterLoadTimeout;
     private Boolean useRoundRobinSegmentAssignment;
     private Boolean smartSegmentLoading;
     private Set<String> turboLoadingNodes;
@@ -630,7 +609,6 @@ public class CoordinatorDynamicConfig
         @JsonProperty("maxSegmentsInNodeLoadingQueue") @Nullable Integer maxSegmentsInNodeLoadingQueue,
         @JsonProperty("decommissioningNodes") @Nullable Object decommissioningNodes,
         @JsonProperty("pauseCoordination") @Nullable Boolean pauseCoordination,
-        @JsonProperty("replicateAfterLoadTimeout") @Nullable Boolean replicateAfterLoadTimeout,
         @JsonProperty("useRoundRobinSegmentAssignment") @Nullable Boolean useRoundRobinSegmentAssignment,
         @JsonProperty("smartSegmentLoading") @Nullable Boolean smartSegmentLoading,
         @JsonProperty("debugDimensions") @Nullable Map<String, String> debugDimensions,
@@ -653,7 +631,6 @@ public class CoordinatorDynamicConfig
       this.maxSegmentsInNodeLoadingQueue = maxSegmentsInNodeLoadingQueue;
       this.decommissioningNodes = decommissioningNodes;
       this.pauseCoordination = pauseCoordination;
-      this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
       this.useRoundRobinSegmentAssignment = useRoundRobinSegmentAssignment;
       this.smartSegmentLoading = smartSegmentLoading;
       this.debugDimensions = debugDimensions;
@@ -748,12 +725,6 @@ public class CoordinatorDynamicConfig
       return this;
     }
 
-    public Builder withReplicateAfterLoadTimeout(boolean replicateAfterLoadTimeout)
-    {
-      this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
-      return this;
-    }
-
     public Builder withUseRoundRobinSegmentAssignment(boolean useRoundRobinSegmentAssignment)
     {
       this.useRoundRobinSegmentAssignment = useRoundRobinSegmentAssignment;
@@ -800,7 +771,6 @@ public class CoordinatorDynamicConfig
           valueOrDefault(maxSegmentsInNodeLoadingQueue, Defaults.MAX_SEGMENTS_IN_NODE_LOADING_QUEUE),
           decommissioningNodes,
           valueOrDefault(pauseCoordination, Defaults.PAUSE_COORDINATION),
-          valueOrDefault(replicateAfterLoadTimeout, Defaults.REPLICATE_AFTER_LOAD_TIMEOUT),
           valueOrDefault(useRoundRobinSegmentAssignment, Defaults.USE_ROUND_ROBIN_ASSIGNMENT),
           valueOrDefault(smartSegmentLoading, Defaults.SMART_SEGMENT_LOADING),
           debugDimensions,
@@ -838,7 +808,6 @@ public class CoordinatorDynamicConfig
           valueOrDefault(maxSegmentsInNodeLoadingQueue, defaults.getMaxSegmentsInNodeLoadingQueue()),
           valueOrDefault(decommissioningNodes, defaults.getDecommissioningNodes()),
           valueOrDefault(pauseCoordination, defaults.getPauseCoordination()),
-          valueOrDefault(replicateAfterLoadTimeout, defaults.getReplicateAfterLoadTimeout()),
           valueOrDefault(useRoundRobinSegmentAssignment, defaults.isUseRoundRobinSegmentAssignment()),
           valueOrDefault(smartSegmentLoading, defaults.isSmartSegmentLoading()),
           valueOrDefault(debugDimensions, defaults.getDebugDimensions()),

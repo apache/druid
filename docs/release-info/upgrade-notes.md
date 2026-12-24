@@ -123,6 +123,10 @@ To keep the previous behavior, pin the old dimension list with `druid.emitter.st
 
 [#20200](https://github.com/apache/druid/pull/20200)
 
+#### `replicateAfterLoadTimeout` Coordinator dynamic config removed
+
+The unused `replicateAfterLoadTimeout` Coordinator dynamic configuration property (along with `LoadQueuePeon.getTimedOutSegments()`) has been removed. It has been a no-op since Curator-based segment loading was removed. Existing persisted Coordinator dynamic configurations that still include `replicateAfterLoadTimeout` continue to deserialize safely with the property ignored.
+
 #### MariaDB Connector/J 3.x changes connection URI behavior
 
 The MariaDB JDBC connector has been upgraded from 2.7.3 to 3.5.10, which has the following impact:
