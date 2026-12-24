@@ -128,6 +128,10 @@ jobs:
           echo "HASH=$(echo -n "${{ inputs.key }}" | sha256sum | cut -c-8)" >> $GITHUB_ENV
           ./.github/scripts/collect_jvm_diagnostics &
 
+      - name: 🐳 Docker Hub mirror
+        # pull Docker Hub images through mirror.gcr.io, so a Docker Hub outage does not fail container-backed tests
+        run: ./.github/scripts/docker_hub_mirror
+
       - name: '⚡ ${{ inputs.script }}'
         run: ${{ inputs.script }}
         timeout-minutes: ${{ inputs.timeout_minutes }}
