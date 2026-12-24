@@ -310,7 +310,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
     autoScalerConfig.put("minScaleUpDelay", "PT20M");
     autoScalerConfig.put("minScaleDownDelay", "PT20M");
 
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("myCustomKey", "myCustomValue");
     consumerProperties.put("bootstrap.servers", kafkaHost);
 
@@ -5734,7 +5734,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
   @Test
   public void testComputeUnassignedServerPriorities_whenMultipleReplicasPerPriorityIsSet()
   {
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", kafkaHost);
 
     final KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaIOConfigBuilder()
@@ -5837,7 +5837,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
         topic + ":2", 700
     );
 
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", kafkaHost);
 
     final KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaIOConfigBuilder()
@@ -6103,7 +6103,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
       Map<Integer, Integer> serverPriorityToReplicas
   )
   {
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("myCustomKey", "myCustomValue");
     consumerProperties.put("bootstrap.servers", kafkaHost);
     KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaIOConfigBuilder()
@@ -6579,11 +6579,11 @@ public class KafkaSupervisorTest extends EasyMockSupport
     @Override
     protected RecordSupplier<KafkaTopicPartition, Long, KafkaRecordEntity> setupRecordSupplier()
     {
-      final Map<String, Object> consumerConfigs = KafkaConsumerConfigs.getConsumerProperties();
+      final Map<String, String> consumerConfigs = KafkaConsumerConfigs.getConsumerProperties();
       consumerConfigs.put("metadata.max.age.ms", "1");
       final Properties props = new Properties();
       KafkaRecordSupplier.addConsumerPropertiesFromConfig(props, sortingMapper, consumerProperties);
-      consumerConfigs.forEach((configKey, configValue) -> props.setProperty(configKey, String.valueOf(configValue)));
+      consumerConfigs.forEach(props::setProperty);
       Deserializer keyDeserializerObject = new ByteArrayDeserializer();
       Deserializer valueDeserializerObject = new ByteArrayDeserializer();
       return new KafkaRecordSupplier(
@@ -6874,7 +6874,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
       BoundedStreamConfig boundedConfig
   )
   {
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("myCustomKey", "myCustomValue");
     consumerProperties.put("bootstrap.servers", kafkaHost);
     KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaIOConfigBuilder()

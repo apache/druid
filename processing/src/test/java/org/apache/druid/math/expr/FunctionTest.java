@@ -46,6 +46,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -122,7 +123,7 @@ public class FunctionTest extends InitializedNullHandlingTest
            .put("str2", "v2")
            .put("nestedArray", nestedArray)
            .put("emptyArray", new Object[]{});
-    bestEffortBindings = InputBindings.forMap(builder.build());
+    bestEffortBindings = InputBindings.forMap(builder.build(), InputBindings.inspectorFromTypeMap(Map.of()));
     typedBindings = InputBindings.forMap(
         builder.build(), InputBindings.inspectorFromTypeMap(inputTypesBuilder.build())
     );
