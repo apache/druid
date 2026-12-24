@@ -87,6 +87,7 @@
         <avatica.version>1.29.0</avatica.version>
         <avro.version>1.12.2</avro.version>
         <parquet.version>1.18.2</parquet.version>
+        <orc.version>2.3.1</orc.version>
         <tsfile.version>2.5.0</tsfile.version>
         <bytebuddy.version>1.18.17</bytebuddy.version>
         <!--

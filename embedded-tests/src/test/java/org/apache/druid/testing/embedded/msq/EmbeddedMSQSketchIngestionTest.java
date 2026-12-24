@@ -33,6 +33,8 @@ import org.apache.druid.data.input.orc.OrcExtensionsModule;
 import org.apache.druid.data.input.orc.OrcInputFormat;
 import org.apache.druid.data.input.parquet.ParquetExtensionsModule;
 import org.apache.druid.data.input.parquet.ParquetInputFormat;
+import org.apache.druid.hll.HyperLogLogCollector;
+import org.apache.druid.hll.HyperLogLogHash;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.task.TaskBuilder;
 import org.apache.druid.java.util.common.DateTimes;
@@ -130,8 +132,6 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
   static {
     COLUMNS.put("ts", "long");
     COLUMNS.put("dim", "string");
-    COLUMNS.put("id", "long");
-    COLUMNS.put("name", "string");
     COLUMNS.put("bitmap64_base64", "string");
     COLUMNS.put("bitmap32_base64", "string");
     COLUMNS.put("hll_raw", "binary");
@@ -139,6 +139,7 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
     COLUMNS.put("theta_raw", "binary");
     COLUMNS.put("tuple_base64", "string");
     COLUMNS.put("quantiles_raw", "binary");
+    COLUMNS.put("hyper_unique_base64", "string");
   }
 
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
@@ -384,8 +385,6 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
       final Map<String, Object> row = new HashMap<>();
       row.put("ts", DateTimes.of("2026-12-01").getMillis() + (i % 2) * 86_400_000L + i * 1000L);
       row.put("dim", "d" + (i % 3));
-      row.put("id", id);
-      row.put("name", i % 10 == 9 ? null : "üser" + id);
 
       if (i % 10 != 5) {
         final RoaringBitmap64Counter bitmap64 = new RoaringBitmap64Counter();
@@ -394,6 +393,7 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
         final UpdateSketch theta = UpdateSketch.builder().build();
         final ArrayOfDoublesUpdatableSketch tuple = new ArrayOfDoublesUpdatableSketchBuilder().build();
         final UpdateDoublesSketch quantiles = DoublesSketch.builder().setK(SKETCH_SIZE).build();
+        final HyperLogLogCollector hyperUnique = HyperLogLogCollector.makeLatestCollector();
         for (int j = 0; j < VALUES_PER_SKETCH; j++) {
           bitmap64.add(10_000_000_000L + id + j);
           bitmap32.add((int) id + j);
@@ -401,6 +401,7 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
           theta.update(id + j);
           tuple.update(id + j, new double[]{1.0});
           quantiles.update(id + j);
+          hyperUnique.add(HyperLogLogHash.getDefault().hash(String.valueOf(id + j)));
         }
 
         row.put("bitmap64_base64", StringUtils.encodeBase64String(toBytes(bitmap64.toByteBuffer())));
@@ -410,6 +411,7 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
         row.put("theta_raw", theta.compact().toByteArray());
         row.put("tuple_base64", StringUtils.encodeBase64String(tuple.compact().toByteArray()));
         row.put("quantiles_raw", quantiles.toByteArray());
+        row.put("hyper_unique_base64", StringUtils.encodeBase64String(hyperUnique.toByteArray()));
       }
 
       rows.add(row);
@@ -569,20 +571,12 @@ public class EmbeddedMSQSketchIngestionTest extends EmbeddedClusterTestBase
         "DS_GET_QUANTILES(DS_QUANTILES_SKETCH(\"quantiles\", " + SKETCH_SIZE + "), 0.1, 0.5, 0.9)",
         false
     ),
-    hyper_unique_string(
-        new HyperUniquesAggregatorFactory("hyper_unique_string", "name", false, true),
-        "name",
+    hyper_unique(
+        new HyperUniquesAggregatorFactory("hyper_unique", "hyper_unique_base64", true, true),
+        "hyper_unique_base64",
         "hyperUnique",
-        "APPROX_COUNT_DISTINCT_BUILTIN(\"name\")",
-        "APPROX_COUNT_DISTINCT_BUILTIN(\"hyper_unique_string\")",
-        true
-    ),
-    hyper_unique_long(
-        new HyperUniquesAggregatorFactory("hyper_unique_long", "id", false, true),
-        "id",
-        "hyperUnique",
-        "APPROX_COUNT_DISTINCT_BUILTIN(\"id\")",
-        "APPROX_COUNT_DISTINCT_BUILTIN(\"hyper_unique_long\")",
+        "APPROX_COUNT_DISTINCT_BUILTIN(\"hyper_unique_base64\")",
+        "APPROX_COUNT_DISTINCT_BUILTIN(\"hyper_unique\")",
         true
     );
 

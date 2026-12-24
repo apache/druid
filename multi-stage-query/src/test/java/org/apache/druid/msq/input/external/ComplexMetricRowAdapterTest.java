@@ -25,6 +25,7 @@ import org.apache.datasketches.kll.KllFloatsSketch;
 import org.apache.datasketches.quantiles.DoublesSketch;
 import org.apache.datasketches.quantiles.UpdateDoublesSketch;
 import org.apache.datasketches.theta.UpdateSketch;
+import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUpdatableSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUpdatableSketchBuilder;
 import org.apache.druid.data.input.InputRow;
@@ -37,6 +38,7 @@ import org.apache.druid.query.aggregation.datasketches.hll.HllSketchHolder;
 import org.apache.druid.query.aggregation.datasketches.hll.HllSketchModule;
 import org.apache.druid.query.aggregation.datasketches.kll.KllSketchModule;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchModule;
+import org.apache.druid.query.aggregation.datasketches.theta.SketchHolder;
 import org.apache.druid.query.aggregation.datasketches.theta.SketchModule;
 import org.apache.druid.query.aggregation.datasketches.tuple.ArrayOfDoublesSketchModule;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesSerde;
@@ -50,7 +52,6 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nullable;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 public class ComplexMetricRowAdapterTest
 {
@@ -75,7 +76,6 @@ public class ComplexMetricRowAdapterTest
     sketch.update(2);
     final byte[] bytes = sketch.toCompactByteArray();
 
-    // The extractor of HLLSketchBuild returns the raw input, the other two decode it.
     for (String type : List.of("HLLSketch", "HLLSketchMerge", "HLLSketchBuild")) {
       for (Object value : new Object[]{bytes, StringUtils.encodeBase64String(bytes)}) {
         final Object read = read(ColumnType.ofComplex(type), value);
@@ -88,7 +88,7 @@ public class ComplexMetricRowAdapterTest
   }
 
   /**
-   * The other types of the DataSketches extension that the documentation of EXTERN lists.
+   * The other types of the DataSketches extension.
    */
   @Test
   public void testDecodesOtherDataSketchesTypes()
@@ -104,50 +104,59 @@ public class ComplexMetricRowAdapterTest
     final KllFloatsSketch kllFloats = KllFloatsSketch.newHeapInstance();
     kllFloats.update(1.0f);
 
-    final Map<String, byte[]> sketches = Map.of(
-        "thetaSketch", theta.compact().toByteArray(),
-        "arrayOfDoublesSketch", tuple.compact().toByteArray(),
-        "quantilesDoublesSketch", quantiles.toByteArray(),
-        "KllDoublesSketch", kllDoubles.toByteArray(),
-        "KllFloatsSketch", kllFloats.toByteArray()
-    );
-    sketches.forEach((type, bytes) -> {
-      final Class<?> clazz = ComplexMetrics.getSerdeForType(type).getObjectStrategy().getClazz();
-      for (Object value : new Object[]{bytes, StringUtils.encodeBase64String(bytes)}) {
-        Assertions.assertTrue(clazz.isInstance(read(ColumnType.ofComplex(type), value)), type);
-      }
-    });
+    verifyDecodes("thetaSketch", theta.compact().toByteArray(), SketchHolder.class);
+    verifyDecodes("arrayOfDoublesSketch", tuple.compact().toByteArray(), ArrayOfDoublesSketch.class);
+    verifyDecodes("quantilesDoublesSketch", quantiles.toByteArray(), DoublesSketch.class);
+    verifyDecodes("KllDoublesSketch", kllDoubles.toByteArray(), KllDoublesSketch.class);
+    verifyDecodes("KllFloatsSketch", kllFloats.toByteArray(), KllFloatsSketch.class);
   }
 
+  /**
+   * The extractor of this type hashes raw values. Here, it is decoded like all other types.
+   */
   @Test
-  public void testHyperUniqueHashesRawValuesLikeNativeIngestion()
+  public void testDecodesHyperUnique()
   {
-    final HyperLogLogCollector expected = HyperLogLogCollector.makeLatestCollector();
-    expected.add(HyperLogLogHash.getDefault().hash("123"));
+    final HyperLogLogCollector collector = HyperLogLogCollector.makeLatestCollector();
+    collector.add(HyperLogLogHash.getDefault().hash("123"));
+    final byte[] bytes = collector.toByteArray();
 
-    Assertions.assertEquals(expected, read(ColumnType.ofComplex("hyperUnique"), "123"));
-    Assertions.assertEquals(expected, read(ColumnType.ofComplex("hyperUnique"), 123L));
-  }
-
-  @Test
-  public void testUnreadableValueIsParseException()
-  {
-    for (Object value : new Object[]{123L, "not base64!"}) {
-      final ParseException e =
-          Assertions.assertThrows(ParseException.class, () -> read(ColumnType.ofComplex("HLLSketchBuild"), value));
-      Assertions.assertTrue(
-          e.getMessage().startsWith("Error reading column[c] as type[COMPLEX<HLLSketchBuild>]"),
-          e.getMessage()
-      );
+    for (Object value : new Object[]{bytes, StringUtils.encodeBase64String(bytes)}) {
+      Assertions.assertEquals(collector, read(ColumnType.ofComplex("hyperUnique"), value));
     }
   }
 
   @Test
-  public void testNumberInSketchColumnSaysToDeclareNumericType()
+  public void testRawNumberIsParseException()
+  {
+    for (String type : List.of("HLLSketchBuild", "quantilesDoublesSketch", "hyperUnique")) {
+      for (Object value : new Object[]{123L, 1.5}) {
+        final ParseException e =
+            Assertions.assertThrows(ParseException.class, () -> read(ColumnType.ofComplex(type), value));
+        Assertions.assertEquals(
+            StringUtils.format(
+                """
+                Error reading column[c] as type of COMPLEX<%s>: Expected a serialized value, either binary or a base64 \
+                string, but got a value of class[%s]. Declare a column of raw values with the type of these values, \
+                such as BIGINT""",
+                type,
+                value.getClass().getName()
+            ),
+            e.getMessage()
+        );
+      }
+    }
+  }
+
+  @Test
+  public void testTextThatIsNotBase64IsParseException()
   {
     final ParseException e =
-        Assertions.assertThrows(ParseException.class, () -> read(ColumnType.ofComplex("HLLSketchBuild"), 1.5));
-    Assertions.assertTrue(e.getMessage().contains("Declare a column of numbers with a numeric type"), e.getMessage());
+        Assertions.assertThrows(ParseException.class, () -> read(ColumnType.ofComplex("HLLSketch"), "not base64!"));
+    Assertions.assertEquals(
+        "Error reading column[c] as type of COMPLEX<HLLSketch>: Illegal base64 character 20",
+        e.getMessage()
+    );
   }
 
   @Test
@@ -162,6 +171,13 @@ public class ComplexMetricRowAdapterTest
     Assertions.assertSame(bytes, read(ColumnType.STRING, bytes));
     Assertions.assertSame(bytes, read(ColumnType.NESTED_DATA, bytes));
     Assertions.assertEquals(5L, read(ColumnType.LONG, 5L));
+  }
+
+  private static void verifyDecodes(final String type, final byte[] bytes, final Class<?> clazz)
+  {
+    for (Object value : new Object[]{bytes, StringUtils.encodeBase64String(bytes)}) {
+      Assertions.assertInstanceOf(clazz, read(ColumnType.ofComplex(type), value), type);
+    }
   }
 
   @Nullable
