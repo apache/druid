@@ -57,6 +57,11 @@ on:
         type: boolean
         default: true
         description: 'Controls execution of the invocation - this is a workaround for github actions matrix element skip limitation'
+      docker_hub_mirror:
+        required: false
+        type: boolean
+        default: false
+        description: "Pull Docker Hub images through mirror.gcr.io; enable for jobs that start containers"
 
 env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
@@ -130,6 +135,7 @@ jobs:
 
       - name: 🐳 Docker Hub mirror
         # pull Docker Hub images through mirror.gcr.io, so a Docker Hub outage does not fail container-backed tests
+        if: ${{ inputs.docker_hub_mirror }}
         run: ./.github/scripts/docker_hub_mirror
 
       - name: '⚡ ${{ inputs.script }}'
