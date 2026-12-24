@@ -35,11 +35,14 @@ service over HTTP for the current set of segments it is serving. The Coordinator
 database containing information about "used" segments (that is, the segments that *should* be loaded in the cluster)
 and the loading rules.
 
-Before any unassigned segments are serviced by Historical services, the Historical services for each tier are first
-sorted in terms of capacity, with least capacity servers having the highest priority. Unassigned segments are always
-assigned to the services with least capacity to maintain a level of balance between services. The Coordinator sends
-segment load and drop requests to each Historical service over HTTP. Once this request is received, the Historical
-service loads the segment and begins servicing it.
+When assigning new segment replicas to a tier, the Coordinator tries eligible Historical services in round robin
+order by default. When [smart segment loading](../configuration/index.md#smart-segment-loading) is disabled,
+you can set `useRoundRobinSegmentAssignment` to `false` in the [Coordinator dynamic configuration](../configuration/index.md#dynamic-configuration)
+to order load candidates using the configured `druid.coordinator.balancer.strategy` instead.
+See [Coordinator operation](../configuration/index.md#coordinator-operation) for the available strategies.
+
+The Coordinator sends segment load and drop requests to each Historical service over HTTP. Once this request is
+received, the Historical service loads the segment and begins servicing it.
 
 ## Configuration
 
