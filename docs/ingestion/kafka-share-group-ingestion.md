@@ -1,6 +1,6 @@
 ---
 id: kafka-share-group-ingestion
-title: "Kafka share group ingestion"
+title: "Kafka share group ingestion (Experimental)"
 sidebar_label: "Kafka share group ingestion"
 description: "At-least-once ingestion from Apache Kafka using share groups (KIP-932)."
 ---

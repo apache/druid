@@ -703,3 +703,4 @@ See the following topics for more information:
 * [Supervisor](../ingestion/supervisor.md) for supervisor status and capacity planning.
 * [Loading from Apache Kafka](../tutorials/tutorial-kafka.md) for a tutorial on streaming data from Apache Kafka.
 * [Kafka input format](../ingestion/data-formats.md#kafka) to learn about the `kafka` input format.
+* [Kafka share group ingestion](../ingestion/kafka-share-group-ingestion.md) for experimental ingestion with Kafka share groups, where several tasks can read the same partition.
