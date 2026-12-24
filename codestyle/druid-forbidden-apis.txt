@@ -117,6 +117,8 @@ org.apache.datasketches.memory.Memory#wrap(byte[], int, int, java.nio.ByteOrder)
 org.apache.druid.client.indexing.ClientCompactionTaskQueryTuningConfig#getMaxRowsPerSegment() @ Use getPartitionsSpec() instead
 org.apache.druid.client.indexing.ClientCompactionTaskQueryTuningConfig#getMaxTotalRows() @ Use getPartitionsSpec() instead
 org.apache.druid.data.input.impl.SpatialDimensionSchema @ Use NewSpatialDimensionSchema instead; the legacy class is retained for compatibility.
+org.apache.druid.indexing.common.task.IndexTask$IndexTuningConfig#getMaxRowsPerSegment() @ Use getPartitionsSpec() instead, preserving null for unspecified partition settings
+org.apache.druid.indexing.common.task.IndexTask$IndexTuningConfig#getMaxTotalRows() @ Use getPartitionsSpec() instead, preserving null for unspecified partition settings
 org.apache.druid.indexing.seekablestream.supervisor.autoscaler.AutoScalerConfig#getMinTriggerScaleActionFrequencyMillis() @ Use getMinScaleUpDelay() and getMinScaleDownDelay() instead; the legacy getter is retained for compatibility.
 org.apache.druid.server.coordinator.CatalogDataSourceCompactionConfig#getMaxRowsPerSegment() @ Use getTuningConfig().getPartitionsSpec() instead
 org.apache.druid.server.coordinator.DataSourceCompactionConfig#getMaxRowsPerSegment() @ Use getTuningConfig().getPartitionsSpec() instead

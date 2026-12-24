@@ -30,20 +30,22 @@ For the full release notes for a specific version, see the [releases page](https
 
 ### Deprecations
 
-#### Legacy compaction row limits
+#### Legacy batch ingestion and compaction row limits
 
-The top-level `maxRowsPerSegment` and `tuningConfig.maxTotalRows` properties in automatic compaction configurations are deprecated and will be removed in a future release. Existing configurations remain supported in this release. Configure row limits through `tuningConfig.partitionsSpec` instead:
+The legacy row-limit properties listed below are deprecated and will be removed in a future release. This applies to automatic compaction, native batch ingestion, and manual compaction. Existing JSON configurations and public Java APIs remain supported in this release. Use `tuningConfig.partitionsSpec` instead:
 
 | Legacy property | Replacement |
 |---|---|
-| `maxRowsPerSegment` | `tuningConfig.partitionsSpec.maxRowsPerSegment` |
+| Automatic compaction: `maxRowsPerSegment` | `tuningConfig.partitionsSpec.maxRowsPerSegment` |
+| Batch ingestion and manual compaction: `tuningConfig.maxRowsPerSegment` with dynamic partitioning | `tuningConfig.partitionsSpec.maxRowsPerSegment` |
+| Batch ingestion and manual compaction: `tuningConfig.maxRowsPerSegment` with hash partitioning | `tuningConfig.partitionsSpec.targetRowsPerSegment` |
 | `tuningConfig.maxTotalRows` | `tuningConfig.partitionsSpec.maxTotalRows` |
 
 Keep `maxTotalRows` omitted if it was not explicitly configured. MSQ compaction does not support setting this property. An explicitly supplied `tuningConfig.partitionsSpec` takes precedence over the legacy properties.
 
-Druid now converts legacy row limits to `partitionsSpec` when loading compaction configurations. This can change compaction fingerprints. Detailed settings comparisons avoid unnecessary compaction when the previous settings are available. During a rolling upgrade, an old-version Overlord can unnecessarily compact segments carrying new fingerprints if the stored configuration still uses legacy properties. Suspend affected compaction supervisors until all Overlords have been upgraded.
+Automatic compaction now converts legacy row limits to `partitionsSpec` when loading configurations. This can change compaction fingerprints. Detailed settings comparisons avoid unnecessary compaction when the previous settings are available. During a rolling upgrade, an old-version Overlord can unnecessarily compact segments carrying new fingerprints if the stored configuration still uses legacy properties. Suspend affected compaction supervisors until all Overlords have been upgraded.
 
-See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) for an example.
+Batch ingestion and manual compaction already convert legacy fields during configuration construction. Their default limits are unchanged. See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) and [Native batch ingestion tuning configuration](../ingestion/native-batch.md#tuningconfig) for details.
 
 [#21275](https://github.com/apache/druid/pull/21275)
 

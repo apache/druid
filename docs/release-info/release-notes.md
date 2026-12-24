@@ -340,11 +340,11 @@ Added the `druid-opa-authorizer` contributor extension, which enables authorizat
 
 ### Upgrade notes
 
-#### Legacy compaction row limits
+#### Legacy batch ingestion and compaction row limits
 
-The top-level `maxRowsPerSegment` and `tuningConfig.maxTotalRows` properties in automatic compaction configurations are deprecated and will be removed in a future release. Existing configurations remain supported in this release. Use `tuningConfig.partitionsSpec.maxRowsPerSegment` and `tuningConfig.partitionsSpec.maxTotalRows` instead. Keep `maxTotalRows` omitted if it was not explicitly configured; MSQ compaction does not support setting it.
+Legacy row-limit properties in automatic compaction, native batch ingestion, and manual compaction configurations are deprecated and will be removed in a future release. Existing JSON configurations and public Java APIs remain supported in this release. Use `tuningConfig.partitionsSpec` instead; see the [upgrade notes](upgrade-notes.md#legacy-batch-ingestion-and-compaction-row-limits) for replacements. Keep `maxTotalRows` omitted if it was not explicitly configured; MSQ compaction does not support setting it.
 
-Druid now converts legacy row limits to `partitionsSpec` when loading compaction configurations. This can change compaction fingerprints. During a rolling upgrade, an old-version Overlord can unnecessarily compact segments carrying new fingerprints if the stored configuration still uses legacy properties. Suspend affected compaction supervisors until all Overlords have been upgraded.
+Automatic compaction now converts legacy row limits to `partitionsSpec` when loading configurations. This can change compaction fingerprints. During a rolling upgrade, an old-version Overlord can unnecessarily compact segments carrying new fingerprints if the stored configuration still uses legacy properties. Suspend affected compaction supervisors until all Overlords have been upgraded.
 
 See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) for migration details.
 
