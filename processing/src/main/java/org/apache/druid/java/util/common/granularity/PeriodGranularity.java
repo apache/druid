@@ -31,6 +31,7 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.joda.time.Chronology;
 import org.joda.time.DateTime;
+import org.joda.time.DateTimeConstants;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Interval;
 import org.joda.time.Period;
@@ -128,6 +129,28 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
   @Override
   public long increment(long t)
   {
+    if (!hasOrigin && !isCompound && period.getHours() == 1 && truncateImplicitHour(t) == t) {
+      final long next = chronology.hours().add(t, 1);
+      final DateTimeZone zone = chronology.getZone();
+      // Keep ordinary hour addition unless a partial-hour offset change affects this bucket.
+      if ((zone.getOffset(chronology.hourOfDay().roundFloor(t)) - zone.getOffset(next))
+          % DateTimeConstants.MILLIS_PER_HOUR == 0) {
+        return next;
+      }
+      final long nextHour = truncateImplicitHour(next);
+      long cursor = t;
+      long nextTransition = zone.nextTransition(cursor);
+      while (nextTransition > cursor && nextTransition < nextHour) {
+        // Only partial-hour offset changes split a bucket.
+        if ((zone.getOffset(nextTransition) - zone.getOffset(nextTransition - 1))
+            % DateTimeConstants.MILLIS_PER_HOUR != 0) {
+          return nextTransition;
+        }
+        cursor = nextTransition;
+        nextTransition = zone.nextTransition(cursor);
+      }
+      return nextHour;
+    }
     if (hasImplicitHourAlignment()) {
       final int hours = period.getHours();
       final long boundary = getUnroundedHourBucketStart(t, hours);
@@ -505,7 +528,7 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
         final long boundary = getUnroundedHourBucketStart(t, hours);
         return hasImplicitHourAlignment() ? chronology.hourOfDay().roundFloor(boundary) : boundary;
       } else {
-        return chronology.hourOfDay().roundFloor(t);
+        return truncateImplicitHour(t);
       }
     }
 
@@ -597,6 +620,32 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
       if (chronology.hourOfDay().roundFloor(nextBoundary) <= timestamp) {
         boundary = nextBoundary;
       }
+    }
+    return boundary;
+  }
+
+  /**
+   * Preserve ordinary hour rounding, but start a partial bucket when the offset changes by a fraction of an hour.
+   */
+  private long truncateImplicitHour(final long timestamp)
+  {
+    final DateTimeZone zone = chronology.getZone();
+    final long boundary = chronology.hourOfDay().roundFloor(timestamp);
+    // Cached offset lookups avoid transition searches for ordinary hours and whole-hour offset changes.
+    if ((zone.getOffset(timestamp) - zone.getOffset(boundary)) % DateTimeConstants.MILLIS_PER_HOUR == 0) {
+      return boundary;
+    }
+    long cursor = timestamp;
+    while (cursor > boundary) {
+      // Joda returns the millisecond before a transition, or the input if there is no earlier transition.
+      final long previous = zone.previousTransition(cursor);
+      if (previous >= cursor || previous < boundary) {
+        break;
+      }
+      if ((zone.getOffset(previous + 1) - zone.getOffset(previous)) % DateTimeConstants.MILLIS_PER_HOUR != 0) {
+        return previous + 1;
+      }
+      cursor = previous;
     }
     return boundary;
   }
