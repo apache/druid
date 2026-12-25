@@ -23,18 +23,48 @@ import com.google.common.io.ByteSink;
 import com.google.common.io.ByteSource;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class StreamUtilsTest
 {
+  @Test
+  public void testCopyToFileInCurrentDirectory() throws IOException
+  {
+    final File target = File.createTempFile("stream-utils", ".tmp", new File("."));
+    try {
+      final byte[] bytes = {1, 2, 3};
+      final File relative = new File(target.getName());
+      Assertions.assertEquals(bytes.length, StreamUtils.copyToFileAndClose(new ByteArrayInputStream(bytes), relative));
+      Assertions.assertArrayEquals(bytes, Files.readAllBytes(target.toPath()));
+    }
+    finally {
+      Files.deleteIfExists(target.toPath());
+    }
+  }
+
+  @Test
+  public void testInputClosedWhenParentCreationFails(@TempDir Path directory) throws IOException
+  {
+    final Path file = Files.createFile(directory.resolve("file"));
+    try (InputStream input = Files.newInputStream(file)) {
+      final File target = file.resolve("child").toFile();
+      Assertions.assertThrows(IOException.class, () -> StreamUtils.copyToFileAndClose(input, target));
+      Assertions.assertThrows(IOException.class, input::read);
+    }
+  }
+
   @Test
   public void testRetryExceptionOnFlush()
   {
