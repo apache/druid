@@ -262,7 +262,10 @@ public class EmbeddedShareGroupIngestionTest extends EmbeddedClusterTestBase
                                                      .map(HttpResponseException.class::cast)
                                                      .findFirst()
                                                      .orElseThrow(() -> new AssertionError("Expected an HTTP error", e));
-    Assertions.assertEquals(400, response.getResponse().getStatus().code());
+    Assertions.assertTrue(
+        response.getMessage().startsWith("Server error [400 Bad Request]"),
+        response.getMessage()
+    );
     Assertions.assertTrue(
         response.getResponse().getContent().contains("consumerProperties[auto.offset.reset, enable.auto.commit]"),
         response.getResponse().getContent()
