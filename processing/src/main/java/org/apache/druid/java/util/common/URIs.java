@@ -24,15 +24,17 @@ import com.google.common.base.Preconditions;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
+import java.util.regex.Pattern;
 
 public final class URIs
 {
+  private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://");
+
   public static URI parse(String strUri, String defaultScheme)
   {
     Preconditions.checkNotNull(strUri, "strUri");
     Preconditions.checkNotNull(defaultScheme, "defaultScheme");
-    final String[] tokens = strUri.split("://");
-    if (tokens.length == 1) {
+    if (!SCHEME.matcher(strUri).find()) {
       return URI.create(StringUtils.format("%s://%s", defaultScheme, strUri));
     } else {
       return URI.create(strUri);
