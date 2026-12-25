@@ -272,6 +272,14 @@ public class HumanReadableBytesTest
     Assertions.assertTrue(exception.getMessage().startsWith(INVALID_FORMAT_PREFIX));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"12i", "12iB", "123IB", "1024Ib"})
+  public void testBinarySuffixRequiresUnit(String input)
+  {
+    Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse(input));
+    Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse("-" + input, true));
+  }
+
   @Test
   public void testInvalidFormatExtraSpace()
   {
