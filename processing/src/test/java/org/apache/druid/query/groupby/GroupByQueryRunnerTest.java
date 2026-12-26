@@ -78,6 +78,7 @@ import org.apache.druid.query.aggregation.ExpressionLambdaAggregatorFactory;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.FloatMinAggregatorFactory;
 import org.apache.druid.query.aggregation.FloatSumAggregatorFactory;
+import org.apache.druid.query.aggregation.GroupingAggregatorFactory;
 import org.apache.druid.query.aggregation.JavaScriptAggregatorFactory;
 import org.apache.druid.query.aggregation.LongMaxAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -14098,6 +14099,93 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     );
     serviceEmitter.verifyEmitted("query/wait/time", ImmutableMap.of("vectorized", vectorize), 1);
     TestHelper.assertExpectedObjects(expectedResults, results, "groupBy");
+  }
+
+  @Test
+  public void testSummaryrowForEmptyInputWithSubtotalsSpec()
+  {
+    final GroupByQuery query = makeEmptyInputSubtotalsQueryBuilder().build();
+
+    // Only the empty grouping set has a row, and "rows" is 0 rather than null.
+    final List<ResultRow> expectedResults = ImmutableList.of(
+        makeRow(query, "2011-04-01", "rows", 0L, "idx", null, "grouping", 3L, "post", 1L)
+    );
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(expectedResults, results, "subtotal-empty-input");
+  }
+
+  @Test
+  public void testSummaryrowForEmptyInputWithSubtotalsSpecWithoutEmptyGroupingSet()
+  {
+    final GroupByQuery query = makeEmptyInputSubtotalsQueryBuilder()
+        .setSubtotalsSpec(ImmutableList.of(ImmutableList.of("alias"), ImmutableList.of("market")))
+        .build();
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(ImmutableList.of(), results, "subtotal-empty-input");
+  }
+
+  @Test
+  public void testSummaryrowForEmptyInputWithSubtotalsSpecFilteredByHaving()
+  {
+    final GroupByQuery query = makeEmptyInputSubtotalsQueryBuilder()
+        .setHavingSpec(new GreaterThanHavingSpec("rows", 99L))
+        .build();
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(ImmutableList.of(), results, "subtotal-empty-input");
+  }
+
+  @Test
+  public void testSummaryrowForEmptyInputWithSubtotalsSpecAndOffset()
+  {
+    final GroupByQuery query = makeEmptyInputSubtotalsQueryBuilder()
+        .setLimitSpec(DefaultLimitSpec.builder().limit(2).offset(1).orderBy("rows").build())
+        .build();
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(ImmutableList.of(), results, "subtotal-empty-input");
+  }
+
+  @Test
+  public void testSummaryrowForEmptyInputWithSubtotalsSpecByDay()
+  {
+    // Granularity != ALL requires time-ordering.
+    assumeTimeOrdered();
+
+    final GroupByQuery query = makeEmptyInputSubtotalsQueryBuilder()
+        .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
+        .build();
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(ImmutableList.of(), results, "subtotal-empty-input");
+  }
+
+  private GroupByQuery.Builder makeEmptyInputSubtotalsQueryBuilder()
+  {
+    return makeQueryBuilder()
+        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+        .setDimensions(
+            new DefaultDimensionSpec("quality", "alias"),
+            new DefaultDimensionSpec("market", "market")
+        )
+        .setDimFilter(new SelectorDimFilter("placementish", "xxa", null))
+        .setAggregatorSpecs(
+            QueryRunnerTestHelper.ROWS_COUNT,
+            new LongSumAggregatorFactory("idx", "index"),
+            new GroupingAggregatorFactory("grouping", ImmutableList.of("quality", "market"))
+        )
+        .setPostAggregatorSpecs(
+            new ExpressionPostAggregator("post", "rows + 1", null, null, TestExprMacroTable.INSTANCE)
+        )
+        .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
+        .setSubtotalsSpec(ImmutableList.of(
+            ImmutableList.of("alias"),
+            ImmutableList.of("market"),
+            ImmutableList.of()
+        ));
   }
 
   private static ResultRow makeRow(final GroupByQuery query, final String timestamp, final Object... vals)
