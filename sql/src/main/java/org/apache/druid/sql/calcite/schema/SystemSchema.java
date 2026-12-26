@@ -149,6 +149,7 @@ public class SystemSchema extends AbstractTableSchema
       .add("plaintext_port", ColumnType.LONG)
       .add("tls_port", ColumnType.LONG)
       .add("error_msg", ColumnType.STRING)
+      .add("task_group_id", ColumnType.LONG)
       .build();
 
   static final RowSignature SUPERVISOR_SIGNATURE = RowSignature
@@ -633,7 +634,8 @@ public class SystemSchema extends AbstractTableSchema
                   task.getLocation().getHost(),
                   (long) task.getLocation().getPort(),
                   (long) task.getLocation().getTlsPort(),
-                  task.getErrorMsg()
+                  task.getErrorMsg(),
+                  task.getTaskGroupId() == null ? null : task.getTaskGroupId().longValue()
               };
             }
 

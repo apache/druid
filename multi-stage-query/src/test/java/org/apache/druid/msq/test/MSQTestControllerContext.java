@@ -350,7 +350,8 @@ public class MSQTestControllerContext implements ControllerContext, DartControll
                     ? TaskLocation.create("host-" + taskId, 1, -1)
                     : TaskLocation.unknown(),
                     null,
-                    taskStatus.getErrorMsg()
+                    taskStatus.getErrorMsg(),
+                    null
                 )
             )
         );

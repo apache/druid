@@ -46,6 +46,8 @@ public class TaskStatusPlus
   private final String errorMsg;
   @Nullable
   private final String groupId;
+  @Nullable
+  private final Integer taskGroupId;
 
   public TaskStatusPlus(
       String id,
@@ -73,7 +75,45 @@ public class TaskStatusPlus
         duration,
         location,
         dataSource,
-        errorMsg
+        errorMsg,
+        null
+    );
+  }
+
+  /**
+   * Preserves the pre-{@code taskGroupId} 12-argument public constructor so downstream
+   * callers that supplied the legacy {@code status} parameter continue to compile and
+   * link against this class. New callers should use the 13-argument form directly.
+   */
+  public TaskStatusPlus(
+      String id,
+      @Nullable String groupId,
+      @Nullable String type, // nullable for backward compatibility
+      DateTime createdTime,
+      DateTime queueInsertionTime,
+      @Nullable TaskState statusCode,
+      @Deprecated @Nullable TaskState status,  // present for backwards compatibility
+      @Nullable RunnerTaskState runnerTaskState,
+      @Nullable Long duration,
+      TaskLocation location,
+      @Nullable String dataSource, // nullable for backward compatibility
+      @Nullable String errorMsg
+  )
+  {
+    this(
+        id,
+        groupId,
+        type,
+        createdTime,
+        queueInsertionTime,
+        statusCode,
+        status,
+        runnerTaskState,
+        duration,
+        location,
+        dataSource,
+        errorMsg,
+        null
     );
   }
 
@@ -90,7 +130,8 @@ public class TaskStatusPlus
       @JsonProperty("duration") @Nullable Long duration,
       @JsonProperty("location") TaskLocation location,
       @JsonProperty("dataSource") @Nullable String dataSource, // nullable for backward compatibility
-      @JsonProperty("errorMsg") @Nullable String errorMsg
+      @JsonProperty("errorMsg") @Nullable String errorMsg,
+      @JsonProperty("taskGroupId") @Nullable Integer taskGroupId
   )
   {
     if (statusCode != null && statusCode.isComplete()) {
@@ -117,6 +158,7 @@ public class TaskStatusPlus
     this.location = Preconditions.checkNotNull(location, "location");
     this.dataSource = dataSource;
     this.errorMsg = errorMsg;
+    this.taskGroupId = taskGroupId;
   }
 
   @JsonProperty
@@ -199,6 +241,13 @@ public class TaskStatusPlus
     return errorMsg;
   }
 
+  @Nullable
+  @JsonProperty("taskGroupId")
+  public Integer getTaskGroupId()
+  {
+    return taskGroupId;
+  }
+
   @Override
   public boolean equals(Object o)
   {
@@ -218,7 +267,8 @@ public class TaskStatusPlus
            Objects.equals(getDuration(), that.getDuration()) &&
            Objects.equals(getLocation(), that.getLocation()) &&
            Objects.equals(getDataSource(), that.getDataSource()) &&
-           Objects.equals(getErrorMsg(), that.getErrorMsg());
+           Objects.equals(getErrorMsg(), that.getErrorMsg()) &&
+           Objects.equals(getTaskGroupId(), that.getTaskGroupId());
   }
 
   @Override
@@ -234,7 +284,8 @@ public class TaskStatusPlus
         getDuration(),
         getLocation(),
         getDataSource(),
-        getErrorMsg()
+        getErrorMsg(),
+        getTaskGroupId()
     );
   }
 
@@ -252,6 +303,7 @@ public class TaskStatusPlus
            ", location=" + location +
            ", dataSource='" + dataSource + '\'' +
            ", errorMsg='" + errorMsg + '\'' +
+           ", taskGroupId=" + taskGroupId +
            '}';
   }
 

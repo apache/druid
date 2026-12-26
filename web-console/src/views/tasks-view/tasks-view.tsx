@@ -73,6 +73,7 @@ dayjs.extend(relativeTime);
 const taskTableColumns: string[] = [
   'Task ID',
   'Group ID',
+  'Task Group ID',
   'Type',
   'Datasource',
   'Status',
@@ -85,6 +86,7 @@ const taskTableColumns: string[] = [
 interface TaskQueryResultRow {
   task_id: string;
   group_id: string;
+  task_group_id: number | null;
   type: string;
   created_time: string;
   datasource: string;
@@ -149,11 +151,11 @@ export class TasksView extends React.PureComponent<TasksViewProps, TasksViewStat
   };
 
   static TASK_SQL = `WITH tasks AS (SELECT
-  "task_id", "group_id", "type", "datasource", "created_time", "location", "duration", "error_msg",
+  "task_id", "group_id", "task_group_id", "type", "datasource", "created_time", "location", "duration", "error_msg",
   CASE WHEN ${TASK_CANCELED_PREDICATE} THEN 'CANCELED' WHEN "status" = 'RUNNING' THEN "runner_status" ELSE "status" END AS "status"
   FROM sys.tasks
 )
-SELECT "task_id", "group_id", "type", "datasource", "created_time", "location", "duration", "error_msg", "status"
+SELECT "task_id", "group_id", "task_group_id", "type", "datasource", "created_time", "location", "duration", "error_msg", "status"
 FROM tasks
 ORDER BY
   (
@@ -195,6 +197,7 @@ ORDER BY
             return {
               task_id: d.id,
               group_id: d.groupId,
+              task_group_id: typeof d.taskGroupId === 'number' ? d.taskGroupId : null,
               type: d.type,
               created_time: d.createdTime,
               datasource: d.dataSource,
@@ -413,6 +416,18 @@ ORDER BY
             Cell: this.renderTaskFilterableCell('group_id'),
             Aggregated: () => '',
             show: visibleColumns.shown('Group ID'),
+          },
+          {
+            Header: 'Task Group ID',
+            accessor: 'task_group_id',
+            width: 110,
+            className: 'padded',
+            Cell: ({ value, aggregated }) => {
+              if (aggregated) return '';
+              return value == null ? '' : String(value);
+            },
+            Aggregated: () => '',
+            show: visibleColumns.shown('Task Group ID'),
           },
           {
             Header: 'Type',
