@@ -163,3 +163,6 @@ org.apache.parquet.schema.PrimitiveType#getDecimalMetadata() @ Use DecimalLogica
 com.aliyun.oss.OSSClient#<init>(java.lang.String,java.lang.String,java.lang.String) @ Use the CredentialsProvider and ClientConfiguration constructor instead
 com.aliyun.oss.model.AccessControlList#getGrants() @ Use getCannedACL or verify ACL requests directly instead
 org.apache.commons.compress.archivers.tar.TarArchiveInputStream#getNextTarEntry() @ Use getNextEntry instead
+com.google.common.cache.CacheBuilder#expireAfterAccess(long,java.util.concurrent.TimeUnit) @ Use expireAfterAccess(java.time.Duration) instead
+com.google.common.cache.CacheBuilder#expireAfterWrite(long,java.util.concurrent.TimeUnit) @ Use expireAfterWrite(java.time.Duration) instead
+com.google.common.hash.Hashing#murmur3_32() @ Use murmur3_32_fixed for new code; retain existing partition hashing only with a scoped suppression
