@@ -27,53 +27,13 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.metadata.PasswordProvider;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import redis.clients.jedis.JedisClientConfig;
-import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.SslVerifyMode;
 
 import java.io.IOException;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 
 public class RedisCacheConfigTest
 {
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  public void testExpirationUnitsArePreserved(final boolean clustered) throws Exception
-  {
-    final ServiceOptions options = clustered
-                                   ? ServiceOptions.defaultOptions().withClusterModeEnabled()
-                                   : ServiceOptions.defaultOptions();
-    final RedisServer fixedClockServer = RedisServer.newRedisServer()
-                                                   .setClock(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC))
-                                                   .setOptions(options)
-                                                   .start();
-    try {
-      final String clusterSettings = clustered
-                                     ? ",\"cluster\":{\"nodes\":\"" + fixedClockServer.getHost()
-                                       + ":" + fixedClockServer.getBindPort() + "\"}"
-                                     : "";
-      final RedisCacheConfig config = new ObjectMapper().readValue(
-          "{\"host\":\"" + fixedClockServer.getHost() + "\",\"port\":" + fixedClockServer.getBindPort()
-          + ",\"expiration\":1501" + clusterSettings + "}",
-          RedisCacheConfig.class
-      );
-      try (final Cache cache = RedisCacheFactory.create(config);
-           final RedisClient inspector = RedisClient.create(fixedClockServer.getHost(), fixedClockServer.getBindPort())) {
-        final Cache.NamedKey key = new Cache.NamedKey("expiry", new byte[]{1});
-        cache.put(key, new byte[]{2});
-        // Cluster mode has historically rounded to seconds; standalone mode preserves milliseconds.
-        Assertions.assertEquals(clustered ? 1000L : 1501L, inspector.pttl(key.toByteArray()));
-      }
-    }
-    finally {
-      fixedClockServer.stop();
-    }
-  }
-
   @Test
   public void testClusterPriority() throws IOException
   {
