@@ -505,6 +505,7 @@ public class MemcachedCache implements Cache
         return null;
       }
       catch (InterruptedException e) {
+        future.cancel(false);
         Thread.currentThread().interrupt();
         throw new RuntimeException(e);
       }
@@ -615,6 +616,7 @@ public class MemcachedCache implements Cache
         return results;
       }
       catch (InterruptedException e) {
+        future.cancel(false);
         Thread.currentThread().interrupt();
         throw new RuntimeException(e);
       }
