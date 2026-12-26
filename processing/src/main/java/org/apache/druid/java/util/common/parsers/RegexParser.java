@@ -45,16 +45,58 @@ public class RegexParser implements Parser<String, Object>
   private final Pattern compiled;
 
   private List<String> fieldNames = null;
+  private final boolean hasHeaderRow;
+  private final int maxSkipHeaderRows;
+
+  private boolean hasParsedHeader = false;
+  private int skippedHeaderRows = 0;
+  private boolean supportSkipHeaderRows = false;
 
   public RegexParser(
       final String pattern,
       final Optional<String> listDelimiter
   )
   {
+    this(pattern, listDelimiter, false, 0, null);
+  }
+
+  public RegexParser(
+      final String pattern,
+      final Optional<String> listDelimiter,
+      final Iterable<String> fieldNames
+  )
+  {
+    this(pattern, listDelimiter, false, 0, fieldNames);
+  }
+
+  public RegexParser(
+      final String pattern,
+      final Optional<String> listDelimiter,
+      final boolean hasHeaderRow,
+      final int maxSkipHeaderRows
+  )
+  {
+    this(pattern, listDelimiter, hasHeaderRow, maxSkipHeaderRows, null);
+  }
+
+  public RegexParser(
+      final String pattern,
+      final Optional<String> listDelimiter,
+      final boolean hasHeaderRow,
+      final int maxSkipHeaderRows,
+      final Iterable<String> fieldNames
+  )
+  {
     this.pattern = pattern;
-    this.listSplitter = Splitter.onPattern(listDelimiter.isPresent()
-                                           ? listDelimiter.get()
-                                           : Parsers.DEFAULT_LIST_DELIMITER);
+    this.hasHeaderRow = hasHeaderRow;
+    this.maxSkipHeaderRows = maxSkipHeaderRows;
+
+    this.listSplitter = Splitter.onPattern(
+        listDelimiter.isPresent()
+        ? listDelimiter.get()
+        : Parsers.DEFAULT_LIST_DELIMITER
+    );
+
     this.valueFunction = new Function<>()
     {
       @Override
@@ -70,23 +112,35 @@ public class RegexParser implements Parser<String, Object>
         }
       }
     };
+
     this.compiled = Pattern.compile(pattern);
+
+    if (fieldNames != null) {
+      setFieldNames(fieldNames);
+    }
   }
 
-  public RegexParser(
-      final String pattern,
-      final Optional<String> listDelimiter,
-      final Iterable<String> fieldNames
-  )
+  @Override
+  public void startFileFromBeginning()
   {
-    this(pattern, listDelimiter);
+    if (hasHeaderRow) {
+      fieldNames = null;
+    }
 
-    setFieldNames(fieldNames);
+    hasParsedHeader = false;
+    skippedHeaderRows = 0;
+    supportSkipHeaderRows = true;
   }
 
   @Override
   public Map<String, Object> parseToMap(String input)
   {
+    if (!supportSkipHeaderRows && (hasHeaderRow || maxSkipHeaderRows > 0)) {
+      throw new UnsupportedOperationException(
+          "hasHeaderRow or maxSkipHeaderRows is not supported. Please check the indexTask supports these options."
+      );
+    }
+
     try {
       final Matcher matcher = compiled.matcher(input);
 
@@ -97,6 +151,19 @@ public class RegexParser implements Parser<String, Object>
       List<String> values = new ArrayList<>();
       for (int i = 1; i <= matcher.groupCount(); i++) {
         values.add(matcher.group(i));
+      }
+
+      if (skippedHeaderRows < maxSkipHeaderRows) {
+        skippedHeaderRows++;
+        return null;
+      }
+
+      if (hasHeaderRow && !hasParsedHeader) {
+        if (fieldNames == null) {
+          setFieldNames(values);
+        }
+        hasParsedHeader = true;
+        return null;
       }
 
       if (fieldNames == null) {
