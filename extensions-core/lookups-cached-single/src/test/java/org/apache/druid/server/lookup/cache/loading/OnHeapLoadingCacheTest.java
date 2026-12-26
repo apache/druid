@@ -19,8 +19,13 @@
 
 package org.apache.druid.server.lookup.cache.loading;
 
+import com.google.common.util.concurrent.ExecutionError;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.util.concurrent.ExecutionException;
 
 public class OnHeapLoadingCacheTest
 {
@@ -30,5 +35,47 @@ public class OnHeapLoadingCacheTest
     OnHeapLoadingCache onHeapLookupLoadingCache = new OnHeapLoadingCache(4, 15, 100L, 10L, 10L);
     onHeapLookupLoadingCache.close();
     Assertions.assertTrue(onHeapLookupLoadingCache.isClosed());
+  }
+
+  @Test
+  public void testGetWrapsCheckedException()
+  {
+    final OnHeapLoadingCache<String, String> cache = new OnHeapLoadingCache<>(4, 15, 100L, 10L, 10L);
+    final IOException cause = new IOException("checked");
+    final ExecutionException thrown = Assertions.assertThrows(
+        ExecutionException.class,
+        () -> cache.get("k", () -> {
+          throw cause;
+        })
+    );
+    Assertions.assertSame(cause, thrown.getCause());
+  }
+
+  @Test
+  public void testGetWrapsRuntimeException()
+  {
+    final OnHeapLoadingCache<String, String> cache = new OnHeapLoadingCache<>(4, 15, 100L, 10L, 10L);
+    final IllegalStateException cause = new IllegalStateException("runtime");
+    final UncheckedExecutionException thrown = Assertions.assertThrows(
+        UncheckedExecutionException.class,
+        () -> cache.get("k", () -> {
+          throw cause;
+        })
+    );
+    Assertions.assertSame(cause, thrown.getCause());
+  }
+
+  @Test
+  public void testGetWrapsError()
+  {
+    final OnHeapLoadingCache<String, String> cache = new OnHeapLoadingCache<>(4, 15, 100L, 10L, 10L);
+    final AssertionError cause = new AssertionError("error");
+    final ExecutionError thrown = Assertions.assertThrows(
+        ExecutionError.class,
+        () -> cache.get("k", () -> {
+          throw cause;
+        })
+    );
+    Assertions.assertSame(cause, thrown.getCause());
   }
 }

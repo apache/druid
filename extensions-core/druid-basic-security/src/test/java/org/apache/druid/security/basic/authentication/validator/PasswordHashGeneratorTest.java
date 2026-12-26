@@ -19,7 +19,7 @@
 
 package org.apache.druid.security.basic.authentication.validator;
 
-import com.google.common.cache.CacheStats;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import org.apache.druid.security.basic.BasicAuthUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;

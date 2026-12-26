@@ -19,7 +19,6 @@
 
 package org.apache.druid.java.util.http.client.pool;
 
-import com.google.common.util.concurrent.UncheckedExecutionException;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.testing.junit.LoggerCaptureExtension;
@@ -472,8 +471,8 @@ public class ResourcePoolTest
     final ResourcePool<String, String> pool = createPool(ResourcePool.Implementation.ADAPTIVE, 3, NEVER_EXPIRES, true);
     factory.failGenerateAfter(2, new ISE("no more billies"));
 
-    final Exception thrown = Assertions.assertThrows(UncheckedExecutionException.class, () -> pool.take("billy"));
-    Assertions.assertEquals("no more billies", thrown.getCause().getMessage());
+    final Exception thrown = Assertions.assertThrows(ISE.class, () -> pool.take("billy"));
+    Assertions.assertEquals("no more billies", thrown.getMessage());
     Assertions.assertEquals(List.of("billy#0", "billy#1"), factory.closed());
   }
 
