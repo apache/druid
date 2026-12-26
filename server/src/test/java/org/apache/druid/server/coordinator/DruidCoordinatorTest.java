@@ -309,8 +309,7 @@ public class DruidCoordinatorTest
     Object2LongMap<String> underRepliicationCountsPerDataSource = underReplicationCountsPerDataSourcePerTier.get(tier);
     Assertions.assertNotNull(underRepliicationCountsPerDataSource);
     Assertions.assertEquals(1, underRepliicationCountsPerDataSource.size());
-    //noinspection deprecation
-    Assertions.assertNotNull(underRepliicationCountsPerDataSource.get(dataSource));
+    Assertions.assertTrue(underRepliicationCountsPerDataSource.containsKey(dataSource));
     // Simulated the adding of segment to druidServer during SegmentChangeRequestLoad event
     // The load rules asks for 2 replicas, therefore 1 replica should still be pending
     Assertions.assertEquals(1L, underRepliicationCountsPerDataSource.getLong(dataSource));
@@ -324,8 +323,7 @@ public class DruidCoordinatorTest
         underReplicationCountsPerDataSourcePerTierUsingClusterView.get(tier);
     Assertions.assertNotNull(underRepliicationCountsPerDataSourceUsingClusterView);
     Assertions.assertEquals(1, underRepliicationCountsPerDataSourceUsingClusterView.size());
-    //noinspection deprecation
-    Assertions.assertNotNull(underRepliicationCountsPerDataSourceUsingClusterView.get(dataSource));
+    Assertions.assertTrue(underRepliicationCountsPerDataSourceUsingClusterView.containsKey(dataSource));
     // Simulated the adding of segment to druidServer during SegmentChangeRequestLoad event
     // The load rules asks for 2 replicas, but only 1 historical server in cluster. Since computing using cluster view
     // the segments are replicated as many times as they can be given state of cluster, therefore should not be

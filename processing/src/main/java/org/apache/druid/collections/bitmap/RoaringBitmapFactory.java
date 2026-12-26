@@ -152,7 +152,7 @@ public class RoaringBitmapFactory implements BitmapFactory
   public ImmutableBitmap complement(ImmutableBitmap b, int length)
   {
     return new WrappedImmutableRoaringBitmap(
-        ImmutableRoaringBitmap.flip(((WrappedImmutableRoaringBitmap) b).getBitmap(), 0, length)
+        ImmutableRoaringBitmap.flip(((WrappedImmutableRoaringBitmap) b).getBitmap(), 0L, length)
     );
   }
 }
