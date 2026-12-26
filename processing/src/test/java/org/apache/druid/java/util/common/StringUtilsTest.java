@@ -99,6 +99,24 @@ public class StringUtilsTest
   }
 
   @Test
+  public void testToUtf8WithLimitSurrogateAtBoundary()
+  {
+    final ByteBuffer buffer = ByteBuffer.wrap(new byte[]{0, 0, 0, 0});
+    buffer.position(1);
+    buffer.limit(3);
+
+    // A valid pair does not fit in the last byte. It must not turn into a replacement character.
+    Assertions.assertEquals(1, StringUtils.toUtf8WithLimit("a🚀b", buffer));
+    Assertions.assertArrayEquals(new byte[]{0, 'a', 0, 0}, buffer.array());
+    Assertions.assertEquals(1, buffer.position());
+    Assertions.assertEquals(3, buffer.limit());
+
+    // An unpaired high surrogate in the same position still needs a replacement.
+    Assertions.assertEquals(2, StringUtils.toUtf8WithLimit("a\uD83Db", buffer));
+    Assertions.assertArrayEquals(new byte[]{0, 'a', '?', 0}, buffer.array());
+  }
+
+  @Test
   public void fromUtf8ByteBufferHeap()
   {
     ByteBuffer bytes = ByteBuffer.wrap(new byte[]{'a', 'b', 'c', 'd'});
