@@ -207,6 +207,25 @@ public final class Numbers
     throw new NumberFormatException("Cannot parse string to long");
   }
 
+  /**
+   * Returns the largest {@code long} that is less than or equal to the given number. Unlike {@link Math#floor(double)},
+   * a {@link Long} is returned as is, since a conversion to {@code double} is not exact beyond 2^53.
+   */
+  public static long floorToLong(Number val)
+  {
+    return val instanceof Long ? val.longValue() : (long) Math.floor(val.doubleValue());
+  }
+
+  /**
+   * Returns the smallest {@code long} that is greater than or equal to the given number. Unlike
+   * {@link Math#ceil(double)}, a {@link Long} is returned as is, since a conversion to {@code double} is not exact
+   * beyond 2^53.
+   */
+  public static long ceilToLong(Number val)
+  {
+    return val instanceof Long ? val.longValue() : (long) Math.ceil(val.doubleValue());
+  }
+
   private Numbers()
   {
   }

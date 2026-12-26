@@ -41,6 +41,7 @@ import org.apache.druid.collections.bitmap.BitmapFactory;
 import org.apache.druid.collections.bitmap.ImmutableBitmap;
 import org.apache.druid.common.guava.GuavaUtils;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.java.util.common.Numbers;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.math.expr.ExprType;
@@ -914,16 +915,16 @@ public class NestedFieldColumnIndexSupplier<TStringDictionary extends Indexed<By
       if (startValue == null) {
         startLong = null;
       } else if (startStrict) {
-        startLong = (long) Math.floor(startValue.doubleValue());
+        startLong = Numbers.floorToLong(startValue);
       } else {
-        startLong = (long) Math.ceil(startValue.doubleValue());
+        startLong = Numbers.ceilToLong(startValue);
       }
       if (endValue == null) {
         endLong = null;
       } else if (endStrict) {
-        endLong = (long) Math.ceil(endValue.doubleValue());
+        endLong = Numbers.ceilToLong(endValue);
       } else {
-        endLong = (long) Math.floor(endValue.doubleValue());
+        endLong = Numbers.floorToLong(endValue);
       }
       return makeRangeIndex(
           startLong,
