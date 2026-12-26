@@ -79,7 +79,8 @@ import java.util.Set;
  *   <li>Resolve the {@link FileIO} to use for this data file's path.</li>
  *   <li>Load position delete files and build a set of row positions to skip.</li>
  *   <li>Load equality delete files and build sets of field-value maps to skip.</li>
- *   <li>Stream through the data file, filtering out any deleted rows.</li>
+ *   <li>Stream through the data file, reading only the columns chosen by {@link IcebergProjection} plus the
+ *       equality-delete key columns, and filter out any deleted rows.</li>
  *   <li>Convert surviving {@link Record}s to {@link MapBasedInputRow} via
  *       {@link IcebergRecordConverter}.</li>
  * </ol>
@@ -238,12 +239,14 @@ public class IcebergNativeRecordReader implements InputSourceReader
 
     Set<Long> deletedPositions = new HashSet<>();
     List<EqualityDeleteSet> equalityDeleteSets = new ArrayList<>();
+    final Set<Integer> equalityFieldIds = new HashSet<>();
     for (IcebergFileTaskInputSource.DeleteFileInfo deleteFile : deleteFiles) {
       FileIO deleteIO = resolveFileIO(deleteFile.getPath());
       if (deleteFile.isPositionDelete()) {
         collectPositionDeletes(deleteIO, deleteFile.getPath(), deletedPositions);
       } else if (deleteFile.isEqualityDelete()) {
         collectEqualityDeletes(deleteIO, tableSchema, deleteFile, equalityDeleteSets);
+        equalityFieldIds.addAll(deleteFile.getEqualityFieldIds());
       }
     }
 
@@ -257,11 +260,14 @@ public class IcebergNativeRecordReader implements InputSourceReader
       inputStats.incrementProcessedBytes(dataFileSizeInBytes);
     }
 
+    final Schema outputSchema = IcebergProjection.outputSchema(tableSchema, inputRowSchema);
+    // Equality-delete keys must be read even when ingestion doesn't use them, or deleted rows would not match.
+    final Schema readSchema = IcebergProjection.withEqualityKeys(tableSchema, outputSchema, equalityFieldIds);
     final Parquet.ReadBuilder dataReadBuilder = Parquet.read(io.newInputFile(dataFilePath))
-                                                       .project(tableSchema)
+                                                       .project(readSchema)
                                                        .createReaderFunc(
                                                            fileSchema -> GenericParquetReaders.buildReader(
-                                                               tableSchema,
+                                                               readSchema,
                                                                fileSchema
                                                            ));
     if (nameMappingJson != null) {
@@ -322,7 +328,7 @@ public class IcebergNativeRecordReader implements InputSourceReader
           }
           Map<String, Object> rowMap = IcebergRecordConverter.convertToMap(
               record,
-              tableSchema,
+              outputSchema,
               binaryAsString,
               inputRowSchema.getDimensionsSpec().useSchemaDiscovery()
           );
