@@ -88,6 +88,33 @@ maximize performance and minimize disk usage of the `compact` tasks launched by 
 
 For more details on each of the specs in an auto-compaction configuration, see [Automatic compaction dynamic configuration](../configuration/index.md#automatic-compaction-dynamic-configuration).
 
+### Configure row limits
+
+Use `tuningConfig.partitionsSpec` to configure output segment sizes. For example, the following configuration uses dynamic partitioning with up to 5 million rows per segment:
+
+```json
+{
+  "dataSource": "wikipedia",
+  "tuningConfig": {
+    "partitionsSpec": {
+      "type": "dynamic",
+      "maxRowsPerSegment": 5000000
+    }
+  }
+}
+```
+
+The legacy top-level `maxRowsPerSegment` and `tuningConfig.maxTotalRows` properties are deprecated and will be removed in a future release. Replace them as follows:
+
+| Legacy property | Replacement |
+|---|---|
+| `maxRowsPerSegment` | `tuningConfig.partitionsSpec.maxRowsPerSegment` |
+| `tuningConfig.maxTotalRows` | `tuningConfig.partitionsSpec.maxTotalRows` |
+
+Move `maxTotalRows` only if it was explicitly configured. If it was omitted, continue to omit it to preserve the compaction engine's default. MSQ compaction does not support setting `maxTotalRows`. An explicitly supplied `tuningConfig.partitionsSpec` takes precedence over the legacy properties.
+
+Update saved compaction configurations and configuration-generating scripts before upgrading to a release that removes legacy support. Legacy JSON and the deprecated Java APIs remain supported in this release.
+
 ### Take the schema from the catalog
 
 An [inline](#define-the-schema-inline) configuration declares its own schema, which has to be kept in step with the
@@ -204,7 +231,7 @@ When using the MSQ task engine for auto-compaction, keep the following limitatio
 - Only dynamic and range-based partitioning are supported.
 - Set `rollup`  to `true` if and only if `metricSpec` is not empty or null.
 - You can only partition on string dimensions. However, multi-valued string dimensions are not supported.
-- The `maxTotalRows` config is not supported in `DynamicPartitionsSpec`. Use `maxRowsPerSegment` instead.
+- The `tuningConfig.partitionsSpec.maxTotalRows` config is not supported. Use `tuningConfig.partitionsSpec.maxRowsPerSegment` instead.
 - Segments can only be sorted on `__time` as the first column.
 
 #### Supported aggregators

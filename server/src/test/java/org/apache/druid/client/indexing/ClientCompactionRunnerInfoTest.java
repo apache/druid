@@ -102,13 +102,11 @@ public class ClientCompactionRunnerInfoTest
   @Test
   public void testMSQEngineWithNullPartitionsSpecIsInvalid()
   {
-    DataSourceCompactionConfig compactionConfig = createMSQCompactionConfig(
-        null,
-        Collections.emptyMap(),
-        null,
-        null,
-        null
-    );
+    final DataSourceCompactionConfig compactionConfig = InlineSchemaDataSourceCompactionConfig.builder()
+        .forDataSource("dataSource")
+        .withEngine(CompactionEngine.MSQ)
+        .withTuningConfig(UserCompactionTaskQueryTuningConfig.builder().build())
+        .build();
     CompactionConfigValidationResult validationResult = ClientCompactionRunnerInfo.validateCompactionConfig(
         compactionConfig,
         CompactionEngine.NATIVE
@@ -383,7 +381,6 @@ public class ClientCompactionRunnerInfoTest
     return InlineSchemaDataSourceCompactionConfig.builder()
                                                  .forDataSource("dataSource")
                                                  .withInputSegmentSizeBytes(500L)
-                                                 .withMaxRowsPerSegment(10000)
                                                  .withSkipOffsetFromLatest(new Period(3600))
                                                  .withTuningConfig(createTuningConfig(partitionsSpec))
                                                  .withGranularitySpec(granularitySpec)

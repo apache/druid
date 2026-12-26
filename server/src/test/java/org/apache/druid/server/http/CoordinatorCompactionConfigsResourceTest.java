@@ -30,6 +30,7 @@ import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.common.config.TestConfigManagerConfig;
 import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.indexer.CompactionEngine;
+import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.metadata.MetadataCASUpdate;
@@ -51,6 +52,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -227,6 +230,39 @@ public class CoordinatorCompactionConfigsResourceTest
   }
 
   @Test
+  public void testUpdatePersistsExplicitPartitionsSpecEquivalentToLegacyLimit() throws Exception
+  {
+    final InlineSchemaDataSourceCompactionConfig legacyConfig = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"wiki\",\"maxRowsPerSegment\":100}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    verifyStatus(
+        Response.Status.OK,
+        resource.addOrUpdateDatasourceCompactionConfig(legacyConfig, mockHttpServletRequest)
+    );
+
+    final InlineSchemaDataSourceCompactionConfig explicitConfig = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"wiki\",\"maxRowsPerSegment\":100,"
+        + "\"tuningConfig\":{\"partitionsSpec\":{\"type\":\"dynamic\",\"maxRowsPerSegment\":100}}}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(legacyConfig.getTuningConfig(), explicitConfig.getTuningConfig());
+    verifyStatus(
+        Response.Status.OK,
+        resource.addOrUpdateDatasourceCompactionConfig(explicitConfig, mockHttpServletRequest)
+    );
+
+    final InlineSchemaDataSourceCompactionConfig fetchedConfig = verifyAndGetPayload(
+        resource.getDatasourceCompactionConfig("wiki"),
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(
+        OBJECT_MAPPER.valueToTree(explicitConfig),
+        OBJECT_MAPPER.valueToTree(fetchedConfig)
+    );
+  }
+
+  @Test
   public void testDeleteDatasourceConfig()
   {
     final DataSourceCompactionConfig datasourceConfig
@@ -239,6 +275,79 @@ public class CoordinatorCompactionConfigsResourceTest
 
     response = resource.getDatasourceCompactionConfig(TestDataSource.WIKI);
     verifyStatus(Response.Status.NOT_FOUND, response);
+  }
+
+  @Test
+  public void testInvalidLegacyLimitIsRejectedOnWrite() throws Exception
+  {
+    final InlineSchemaDataSourceCompactionConfig config = OBJECT_MAPPER.readValue(
+        "{\"dataSource\":\"invalid\",\"maxRowsPerSegment\":0}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    final Response response = resource.addOrUpdateDatasourceCompactionConfig(config, mockHttpServletRequest);
+    verifyStatus(Response.Status.BAD_REQUEST, response);
+    Assertions.assertTrue(
+        ((ErrorResponse) response.getEntity()).getUnderlyingException().getMessage()
+            .contains("maxRowsPerSegment must be greater than 0")
+    );
+    verifyStatus(Response.Status.NOT_FOUND, resource.getDatasourceCompactionConfig("invalid"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testStoredInvalidLegacyLimitDoesNotBlockUpdates(final boolean deleteInvalidConfig) throws Exception
+  {
+    final DruidCompactionConfig storedConfig = OBJECT_MAPPER.readValue(
+        "{\"compactionConfigs\":[{\"dataSource\":\"invalid\",\"maxRowsPerSegment\":0}]}",
+        DruidCompactionConfig.class
+    );
+    Assertions.assertTrue(configManager.getAndUpdateCompactionConfig(
+        ignored -> storedConfig,
+        new AuditInfo("test", "test", "legacy configuration", "127.0.0.1")
+    ).isOk());
+
+    final InlineSchemaDataSourceCompactionConfig healthyConfig = InlineSchemaDataSourceCompactionConfig.builder()
+        .forDataSource(TestDataSource.WIKI)
+        .build();
+    verifyStatus(
+        Response.Status.OK,
+        resource.addOrUpdateDatasourceCompactionConfig(healthyConfig, mockHttpServletRequest)
+    );
+    final InlineSchemaDataSourceCompactionConfig updatedHealthyConfig = healthyConfig.toBuilder()
+        .withInputSegmentSizeBytes(500L)
+        .build();
+    verifyStatus(
+        Response.Status.OK,
+        resource.addOrUpdateDatasourceCompactionConfig(updatedHealthyConfig, mockHttpServletRequest)
+    );
+    final InlineSchemaDataSourceCompactionConfig invalidConfig = verifyAndGetPayload(
+        resource.getDatasourceCompactionConfig("invalid"),
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    Assertions.assertEquals(0, OBJECT_MAPPER.valueToTree(invalidConfig).get("maxRowsPerSegment").intValue());
+
+    if (deleteInvalidConfig) {
+      verifyStatus(Response.Status.OK, resource.deleteCompactionConfig("invalid", mockHttpServletRequest));
+      verifyStatus(Response.Status.NOT_FOUND, resource.getDatasourceCompactionConfig("invalid"));
+    } else {
+      final InlineSchemaDataSourceCompactionConfig repairedConfig = OBJECT_MAPPER.readValue(
+          "{\"dataSource\":\"invalid\",\"maxRowsPerSegment\":200}",
+          InlineSchemaDataSourceCompactionConfig.class
+      );
+      verifyStatus(
+          Response.Status.OK,
+          resource.addOrUpdateDatasourceCompactionConfig(repairedConfig, mockHttpServletRequest)
+      );
+      final InlineSchemaDataSourceCompactionConfig fetchedConfig = verifyAndGetPayload(
+          resource.getDatasourceCompactionConfig("invalid"),
+          InlineSchemaDataSourceCompactionConfig.class
+      );
+      Assertions.assertEquals(new DynamicPartitionsSpec(200, null), fetchedConfig.getTuningConfig().getPartitionsSpec());
+    }
+    Assertions.assertEquals(
+        updatedHealthyConfig,
+        verifyAndGetPayload(resource.getDatasourceCompactionConfig(TestDataSource.WIKI), InlineSchemaDataSourceCompactionConfig.class)
+    );
   }
 
   @Test

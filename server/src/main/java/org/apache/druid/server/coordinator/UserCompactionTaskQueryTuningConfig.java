@@ -22,6 +22,7 @@ package org.apache.druid.server.coordinator;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.client.indexing.ClientCompactionTaskQueryTuningConfig;
 import org.apache.druid.data.input.SplitHintSpec;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
@@ -89,6 +90,7 @@ public class UserCompactionTaskQueryTuningConfig extends ClientCompactionTaskQue
     throw new UnsupportedOperationException();
   }
 
+  @SuppressForbidden(reason = "ClientCompactionTaskQueryTuningConfig#getMaxTotalRows")
   public Builder toBuilder()
   {
     return new Builder()

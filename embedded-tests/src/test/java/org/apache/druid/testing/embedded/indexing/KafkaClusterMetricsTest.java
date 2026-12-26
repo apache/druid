@@ -24,6 +24,7 @@ import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.emitter.kafka.KafkaEmitter;
 import org.apache.druid.emitter.kafka.KafkaEmitterModule;
 import org.apache.druid.indexer.CompactionEngine;
+import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.indexing.compact.CompactionSupervisorSpec;
 import org.apache.druid.indexing.kafka.KafkaIndexTaskModule;
 import org.apache.druid.indexing.kafka.simulate.KafkaResource;
@@ -41,6 +42,7 @@ import org.apache.druid.server.compaction.NewestSegmentFirstPolicy;
 import org.apache.druid.server.coordinator.ClusterCompactionConfig;
 import org.apache.druid.server.coordinator.CoordinatorDynamicConfig;
 import org.apache.druid.server.coordinator.InlineSchemaDataSourceCompactionConfig;
+import org.apache.druid.server.coordinator.UserCompactionTaskQueryTuningConfig;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
 import org.apache.druid.testing.embedded.EmbeddedClusterApis;
 import org.apache.druid.testing.embedded.EmbeddedCoordinator;
@@ -256,7 +258,11 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
             .builder()
             .forDataSource(dataSource)
             .withSkipOffsetFromLatest(Period.seconds(0))
-            .withMaxRowsPerSegment(compactedMaxRowsPerSegment)
+            .withTuningConfig(
+                UserCompactionTaskQueryTuningConfig.builder()
+                    .partitionsSpec(new DynamicPartitionsSpec(compactedMaxRowsPerSegment, null))
+                    .build()
+            )
             .withTaskContext(Map.of("useConcurrentLocks", true))
             .build(),
         false,
@@ -377,7 +383,11 @@ public class KafkaClusterMetricsTest extends EmbeddedClusterTestBase
             .builder()
             .forDataSource(dataSource)
             .withSkipOffsetFromLatest(Period.seconds(0))
-            .withMaxRowsPerSegment(compactedMaxRowsPerSegment)
+            .withTuningConfig(
+                UserCompactionTaskQueryTuningConfig.builder()
+                    .partitionsSpec(new DynamicPartitionsSpec(compactedMaxRowsPerSegment, null))
+                    .build()
+            )
             .withTaskContext(Map.of("useConcurrentLocks", false))
             .build(),
         false,

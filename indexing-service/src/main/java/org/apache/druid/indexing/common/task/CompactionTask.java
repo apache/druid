@@ -299,18 +299,20 @@ public class CompactionTask extends AbstractBatchIndexTask implements PendingSeg
   @VisibleForTesting
   static CompactionTuningConfig getTuningConfig(TuningConfig tuningConfig)
   {
+    // Batch tuning configs already convert legacy row limits into partitionsSpec during construction.
+    // Copy the nullable specification so omitted settings keep their existing defaults.
     if (tuningConfig instanceof CompactionTuningConfig) {
       return (CompactionTuningConfig) tuningConfig;
     } else if (tuningConfig instanceof ParallelIndexTuningConfig) {
       final ParallelIndexTuningConfig parallelIndexTuningConfig = (ParallelIndexTuningConfig) tuningConfig;
       return new CompactionTuningConfig(
           null,
-          parallelIndexTuningConfig.getMaxRowsPerSegment(),
+          null,
           parallelIndexTuningConfig.getAppendableIndexSpec(),
           parallelIndexTuningConfig.getMaxRowsInMemory(),
           parallelIndexTuningConfig.getMaxBytesInMemory(),
           parallelIndexTuningConfig.isSkipBytesInMemoryOverheadCheck(),
-          parallelIndexTuningConfig.getMaxTotalRows(),
+          null,
           parallelIndexTuningConfig.getNumShards(),
           parallelIndexTuningConfig.getSplitHintSpec(),
           parallelIndexTuningConfig.getPartitionsSpec(),
@@ -340,12 +342,12 @@ public class CompactionTask extends AbstractBatchIndexTask implements PendingSeg
       final IndexTuningConfig indexTuningConfig = (IndexTuningConfig) tuningConfig;
       return new CompactionTuningConfig(
           null,
-          indexTuningConfig.getMaxRowsPerSegment(),
+          null,
           indexTuningConfig.getAppendableIndexSpec(),
           indexTuningConfig.getMaxRowsInMemory(),
           indexTuningConfig.getMaxBytesInMemory(),
           indexTuningConfig.isSkipBytesInMemoryOverheadCheck(),
-          indexTuningConfig.getMaxTotalRows(),
+          null,
           indexTuningConfig.getNumShards(),
           null,
           indexTuningConfig.getPartitionsSpec(),

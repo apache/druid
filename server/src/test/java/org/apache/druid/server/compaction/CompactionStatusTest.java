@@ -36,6 +36,7 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.RollupTableProjectionSpec;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.granularity.GranularitySpec;
 import org.apache.druid.indexer.granularity.SegmentGranularitySpec;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
@@ -80,7 +81,11 @@ import org.apache.druid.timeline.SegmentId;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 
@@ -259,42 +264,34 @@ public class CompactionStatusTest
   }
 
   @Test
-  public void testFindPartitionsSpecFromConfigWithDeprecatedMaxRowsPerSegmentAndMaxTotalRowsReturnGivenValues()
+  public void testFindPartitionsSpecFromConfigWithDeprecatedMaxRowsPerSegmentAndMaxTotalRowsReturnGivenValues() throws IOException
   {
-    final DataSourceCompactionConfig config =
-        InlineSchemaDataSourceCompactionConfig.builder()
-                                              .forDataSource("datasource")
-                                              .withMaxRowsPerSegment(100)
-                                              .withTuningConfig(
-                                                  new UserCompactionTaskQueryTuningConfig(
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      1000L,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null,
-                                                      null
-                                                  )
-                                              )
-                                              .build();
+    final DataSourceCompactionConfig config = createLegacyCompactionConfig(100, 1000L);
     Assertions.assertEquals(
         new DynamicPartitionsSpec(100, 1000L),
         CompactionStatus.findPartitionsSpecFromConfig(
             ClientCompactionTaskQueryTuningConfig.from(config)
         )
     );
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"maxRowsPerSegment", "maxTotalRows"})
+  public void testInvalidLegacyLimitsFailDuringStatusEvaluation(final String property) throws IOException
+  {
+    final String legacyLimit = "maxRowsPerSegment".equals(property)
+                               ? "\"maxRowsPerSegment\":0"
+                               : "\"tuningConfig\":{\"maxTotalRows\":0}";
+    final InlineSchemaDataSourceCompactionConfig config = new DefaultObjectMapper().readValue(
+        "{\"dataSource\":\"" + TestDataSource.WIKI + "\"," + legacyLimit + "}",
+        InlineSchemaDataSourceCompactionConfig.class
+    );
+    final DruidException exception = Assertions.assertThrows(
+        DruidException.class,
+        () -> CompactionStatus.compute(List.of(WIKI_SEGMENT), config, null)
+    );
+    Assertions.assertEquals(DruidException.Category.INVALID_INPUT, exception.getCategory());
+    Assertions.assertEquals(property + " must be greater than 0", exception.getMessage());
   }
 
   @Test
@@ -1199,6 +1196,60 @@ public class CompactionStatusTest
     Assertions.assertTrue(status.isComplete());
   }
 
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(longs = {-1L, Long.MAX_VALUE})
+  public void testLegacyPartitionDefaultsDoNotRequireRecompaction(final Long previousMaxTotalRows) throws IOException
+  {
+    final DataSourceCompactionConfig config = createLegacyCompactionConfig(5_000_000, null);
+    final CompactionState previousState = CompactionState.builder()
+        .partitionsSpec(new DynamicPartitionsSpec(5_000_000, previousMaxTotalRows))
+        .indexSpec(IndexSpec.getDefault().getEffectiveSpec())
+        .build();
+    final String previousFingerprint = fingerprintMapper.generateFingerprint(TestDataSource.WIKI, previousState);
+    final String expectedFingerprint = fingerprintMapper.generateFingerprint(
+        TestDataSource.WIKI,
+        config.toCompactionState()
+    );
+    if (previousMaxTotalRows == null || previousMaxTotalRows == -1L) {
+      Assertions.assertNotEquals(previousFingerprint, expectedFingerprint);
+    }
+    indexingStateStorage.upsertIndexingState(
+        TestDataSource.WIKI,
+        previousFingerprint,
+        previousState,
+        DateTimes.nowUtc()
+    );
+    syncCacheFromManager();
+
+    final DataSegment fingerprintedSegment = DataSegment.builder(WIKI_SEGMENT)
+        .indexingStateFingerprint(previousFingerprint)
+        .build();
+    final DataSegment legacySegment = DataSegment.builder(WIKI_SEGMENT_2)
+        .lastCompactionState(previousState)
+        .build();
+    final CompactionStatus status = CompactionStatus.compute(
+        List.of(fingerprintedSegment, legacySegment),
+        config,
+        fingerprintMapper
+    );
+    Assertions.assertTrue(status.isComplete(), status.getReason());
+  }
+
+  @Test
+  public void testLegacyPartitionDefaultsStillDetectDifferentTotalRowLimit() throws IOException
+  {
+    final DataSourceCompactionConfig config = createLegacyCompactionConfig(5_000_000, null);
+    verifyCompactionStatusIsPendingBecause(
+        CompactionState.builder()
+            .partitionsSpec(new DynamicPartitionsSpec(5_000_000, 20_000_000L))
+            .indexSpec(IndexSpec.getDefault().getEffectiveSpec())
+            .build(),
+        config,
+        "'partitionsSpec' mismatch: required['dynamic' with 5,000,000 rows], current['dynamic' with 5,000,000 rows]"
+    );
+  }
+
   @Test
   public void test_evaluate_needsCompactionWhenUnexpectedFingerprintAndNoFingerprintInMetadataStore()
   {
@@ -1371,6 +1422,18 @@ public class CompactionStatusTest
 
     Assertions.assertFalse(status.isComplete());
     Assertions.assertEquals(expectedReason, status.getReason());
+  }
+
+  private static DataSourceCompactionConfig createLegacyCompactionConfig(
+      final int maxRowsPerSegment,
+      final Long maxTotalRows
+  ) throws IOException
+  {
+    return new DefaultObjectMapper().readValue(
+        "{\"dataSource\":\"" + TestDataSource.WIKI + "\",\"maxRowsPerSegment\":" + maxRowsPerSegment
+        + ",\"tuningConfig\":{\"maxTotalRows\":" + maxTotalRows + "}}",
+        DataSourceCompactionConfig.class
+    );
   }
 
   private static DataSourceCompactionConfig createCompactionConfig(

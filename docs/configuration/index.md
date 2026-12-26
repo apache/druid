@@ -936,6 +936,8 @@ For more information, see [Avoid conflicts with ingestion](../data-management/au
 
 Auto-compaction supports a subset of the [tuningConfig for Parallel task](../ingestion/native-batch.md#tuningconfig).
 
+Configure row limits through `tuningConfig.partitionsSpec`. The legacy top-level `maxRowsPerSegment` and `tuningConfig.maxTotalRows` properties are deprecated. See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) for migration details.
+
 The following table shows the supported configurations for auto-compaction.
 
 |Property|Description|Required|

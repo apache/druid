@@ -127,7 +127,7 @@ need compaction.
 A set of segments needs compaction if all conditions below are satisfied:
 
 * Total size of segments in the time chunk is smaller than or equal to the configured `inputSegmentSizeBytes`.
-* Segments have never been compacted yet or compaction spec has been updated since the last compaction: `maxTotalRows` or `indexSpec`.
+* Segments have never been compacted yet or compaction spec has been updated since the last compaction: `tuningConfig.partitionsSpec` or `tuningConfig.indexSpec`.
 
 Here are some details with an example. Suppose we have two dataSources (`foo`, `bar`) as seen below:
 
