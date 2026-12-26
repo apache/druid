@@ -64,7 +64,7 @@ public class DruidKerberosUtil
     kerberosLock.lock();
     try {
       // This Oid for Kerberos GSS-API mechanism.
-      Oid mechOid = KerberosUtil.getOidInstance("GSS_KRB5_MECH_OID");
+      Oid mechOid = KerberosUtil.GSS_KRB5_MECH_OID;
       GSSManager manager = GSSManager.getInstance();
       // GSS name for server
       GSSName serverName = manager.createName("HTTP@" + server, GSSName.NT_HOSTBASED_SERVICE);
@@ -81,7 +81,7 @@ public class DruidKerberosUtil
       // Base64 encoded and stringified token for server
       return new String(StringUtils.encodeBase64(outToken), StandardCharsets.US_ASCII);
     }
-    catch (GSSException | IllegalAccessException | NoSuchFieldException | ClassNotFoundException e) {
+    catch (GSSException e) {
       throw new AuthenticationException(e);
     }
     finally {

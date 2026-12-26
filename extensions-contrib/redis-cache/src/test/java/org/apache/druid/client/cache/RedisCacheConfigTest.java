@@ -202,7 +202,7 @@ public class RedisCacheConfigTest
       }
     };
     JedisClientConfig verify = RedisCacheFactory.buildClientConfig(verifyConfig, 0);
-    Assertions.assertTrue(verify.isSsl());
+    Assertions.assertNotNull(verify.getSslOptions());
     Assertions.assertEquals(SslVerifyMode.FULL, verify.getSslOptions().getSslVerifyMode());
     Assertions.assertEquals("secret", verify.getPassword());
 

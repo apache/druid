@@ -26,7 +26,8 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.GroupType;
-import org.apache.parquet.schema.OriginalType;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.LogicalTypeAnnotationVisitor;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.joda.time.Duration;
@@ -43,6 +44,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 public class ParquetGroupConverter
@@ -55,6 +57,9 @@ public class ParquetGroupConverter
    * https://github.com/apache/drill/blob/2ab46a9411a52f12a0f9acb1144a318059439bc4/exec/java-exec/src/main/java/org/apache/drill/exec/store/parquet/ParquetReaderUtility.java#L89
    */
   public static final long CORRECT_CORRUPT_DATE_SHIFT = 2 * JULIAN_EPOCH_OFFSET_DAYS;
+
+  private static final LogicalTypeAnnotationVisitor<PrimitiveFieldConverter> LOGICAL_TYPE_CONVERTER_VISITOR =
+      new LogicalTypeConverterVisitor();
 
   private final boolean binaryAsString;
   private final boolean convertCorruptDates;
@@ -170,8 +175,7 @@ public class ParquetGroupConverter
   private static boolean isLogicalListType(Type listType)
   {
     return !listType.isPrimitive() &&
-           listType.getOriginalType() != null &&
-           listType.getOriginalType().equals(OriginalType.LIST) &&
+           listType.getLogicalTypeAnnotation() instanceof LogicalTypeAnnotation.ListLogicalTypeAnnotation &&
            listType.asGroupType().getFieldCount() == 1 &&
            listType.asGroupType().getFields().get(0).isRepetition(Type.Repetition.REPEATED);
   }
@@ -266,12 +270,12 @@ public class ParquetGroupConverter
    */
   private static boolean isLogicalMapType(Type groupType)
   {
-    OriginalType ot = groupType.getOriginalType();
-    if (groupType.isPrimitive() || ot == null || groupType.isRepetition(Type.Repetition.REPEATED)) {
+    final LogicalTypeAnnotation logicalType = groupType.getLogicalTypeAnnotation();
+    if (groupType.isPrimitive() || groupType.isRepetition(Type.Repetition.REPEATED)) {
       return false;
     }
-    if (groupType.getOriginalType().equals(OriginalType.MAP) ||
-        groupType.getOriginalType().equals(OriginalType.MAP_KEY_VALUE)) {
+    if (logicalType instanceof LogicalTypeAnnotation.MapLogicalTypeAnnotation ||
+        logicalType instanceof LogicalTypeAnnotation.MapKeyValueTypeAnnotation) {
       GroupType myMapType = groupType.asGroupType();
       if (myMapType.getFieldCount() != 1 || myMapType.getFields().get(0).isPrimitive()) {
         return false;
@@ -328,7 +332,7 @@ public class ParquetGroupConverter
   @Nullable
   private Object convertPrimitiveField(Group g, int fieldIndex)
   {
-    PrimitiveType pt = (PrimitiveType) g.getType().getFields().get(fieldIndex);
+    final PrimitiveType pt = (PrimitiveType) g.getType().getFields().get(fieldIndex);
     if (pt.isRepetition(Type.Repetition.REPEATED) && g.getFieldRepetitionCount(fieldIndex) > 1) {
       List<Object> vals = new ArrayList<>();
       for (int i = 0; i < g.getFieldRepetitionCount(fieldIndex); i++) {
@@ -345,150 +349,193 @@ public class ParquetGroupConverter
    * @return "ingestion ready" java object, or null
    */
   @Nullable
-  private Object convertPrimitiveField(Group g, int fieldIndex, int index)
+  private Object convertPrimitiveField(final Group g, final int fieldIndex, final int index)
   {
-    PrimitiveType pt = (PrimitiveType) g.getType().getFields().get(fieldIndex);
-    OriginalType ot = pt.getOriginalType();
-
+    final LogicalTypeAnnotation logicalType = g.getType().getType(fieldIndex).getLogicalTypeAnnotation();
     try {
-      if (ot != null) {
-        // convert logical types
-        switch (ot) {
-          case DATE:
-            long ts = convertDateToMillis(g.getInteger(fieldIndex, index));
-            return ts;
-          case TIME_MICROS:
-            return g.getLong(fieldIndex, index);
-          case TIME_MILLIS:
-            return g.getInteger(fieldIndex, index);
-          case TIMESTAMP_MICROS:
-            return TimeUnit.MILLISECONDS.convert(g.getLong(fieldIndex, index), TimeUnit.MICROSECONDS);
-          case TIMESTAMP_MILLIS:
-            return g.getLong(fieldIndex, index);
-          case INTERVAL:
-          /*
-          INTERVAL is used for an interval of time. It must annotate a fixed_len_byte_array of length 12.
-          This array stores three little-endian unsigned integers that represent durations at different
-          granularities of time. The first stores a number in months, the second stores a number in days,
-          and the third stores a number in milliseconds. This representation is independent of any particular
-          timezone or date.
-
-          Each component in this representation is independent of the others. For example, there is no
-          requirement that a large number of days should be expressed as a mix of months and days because there is
-          not a constant conversion from days to months.
-
-          The sort order used for INTERVAL is undefined. When writing data, no min/max statistics should be
-           saved for this type and if such non-compliant statistics are found during reading, they must be ignored.
-           */
-            Binary intervalVal = g.getBinary(fieldIndex, index);
-            IntBuffer intBuf = intervalVal.toByteBuffer().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-            int months = intBuf.get(0);
-            int days = intBuf.get(1);
-            int millis = intBuf.get(2);
-            StringBuilder periodBuilder = new StringBuilder("P");
-            if (months > 0) {
-              periodBuilder.append(months).append("M");
-            }
-            if (days > 0) {
-              periodBuilder.append(days).append("D");
-            }
-            if (periodBuilder.length() > 1) {
-              Period p = Period.parse(periodBuilder.toString());
-              Duration d = p.toStandardDuration().plus(millis);
-              return d;
-            } else {
-              return new Duration(millis);
-            }
-          case INT_8:
-          case INT_16:
-          case INT_32:
-            return g.getInteger(fieldIndex, index);
-          case INT_64:
-            return g.getLong(fieldIndex, index);
-          case UINT_8:
-          case UINT_16:
-            return g.getInteger(fieldIndex, index);
-          case UINT_32:
-            return Integer.toUnsignedLong(g.getInteger(fieldIndex, index));
-          case UINT_64:
-            return g.getLong(fieldIndex, index);
-          case DECIMAL:
-          /*
-            DECIMAL can be used to annotate the following types:
-              int32: for 1 <= precision <= 9
-              int64: for 1 <= precision <= 18; precision < 10 will produce a warning
-              fixed_len_byte_array: precision is limited by the array size. Length n can
-                store <= floor(log_10(2^(8*n - 1) - 1)) base-10 digits
-              binary: precision is not limited, but is required. The minimum number of bytes to store
-                the unscaled value should be used.
-           */
-            int precision = pt.asPrimitiveType().getDecimalMetadata().getPrecision();
-            int scale = pt.asPrimitiveType().getDecimalMetadata().getScale();
-            switch (pt.getPrimitiveTypeName()) {
-              case INT32:
-                // The primitive returned from Group is an unscaledValue.
-                // We need to do unscaledValue * 10^(-scale) to convert back to decimal
-                return new BigDecimal(g.getInteger(fieldIndex, index)).movePointLeft(scale);
-              case INT64:
-                // The primitive returned from Group is an unscaledValue.
-                // We need to do unscaledValue * 10^(-scale) to convert back to decimal
-                return new BigDecimal(g.getLong(fieldIndex, index)).movePointLeft(scale);
-              case FIXED_LEN_BYTE_ARRAY:
-              case BINARY:
-                Binary value = g.getBinary(fieldIndex, index);
-                return convertBinaryToDecimal(value, precision, scale);
-              default:
-                throw new RE(
-                    "Unknown 'DECIMAL' type supplied to primitive conversion: %s (this should never happen)",
-                    pt.getPrimitiveTypeName()
-                );
-            }
-          case UTF8:
-          case ENUM:
-          case JSON:
-            return g.getString(fieldIndex, index);
-          case LIST:
-          case MAP:
-          case MAP_KEY_VALUE:
-          case BSON:
-          default:
-            throw new RE(
-                "Non-primitive supplied to primitive conversion: %s (this should never happen)",
-                ot.name()
-            );
-        }
-      } else {
-        // fallback to handling the raw primitive type if no logical type mapping
-        switch (pt.getPrimitiveTypeName()) {
-          case BOOLEAN:
-            return g.getBoolean(fieldIndex, index);
-          case INT32:
-            return g.getInteger(fieldIndex, index);
-          case INT64:
-            return g.getLong(fieldIndex, index);
-          case FLOAT:
-            return g.getFloat(fieldIndex, index);
-          case DOUBLE:
-            return g.getDouble(fieldIndex, index);
-          case INT96:
-            Binary tsBin = g.getInt96(fieldIndex, index);
-            return convertInt96BinaryToTimestamp(tsBin);
-          case FIXED_LEN_BYTE_ARRAY:
-          case BINARY:
-            Binary bin = g.getBinary(fieldIndex, index);
-            byte[] bytes = bin.getBytes();
-            if (binaryAsString) {
-              return StringUtils.fromUtf8(bytes);
-            } else {
-              return bytes;
-            }
-          default:
-            throw new RE("Unknown primitive conversion: %s", pt.getPrimitiveTypeName());
-        }
-      }
+      final PrimitiveFieldConverter converter = logicalType == null
+                                                ? ParquetGroupConverter::convertRawPrimitiveField
+                                                : logicalType.accept(LOGICAL_TYPE_CONVERTER_VISITOR)
+                                                             .orElse(ParquetGroupConverter::convertRawPrimitiveField);
+      return converter.convert(this, g, fieldIndex, index);
     }
     catch (Exception ex) {
       return null;
+    }
+  }
+
+  // Preserve primitive fallback for annotations without a legacy mapping, including nanosecond times and UUIDs.
+  @Nullable
+  private Object convertRawPrimitiveField(final Group g, final int fieldIndex, final int index)
+  {
+    final PrimitiveType pt = g.getType().getType(fieldIndex).asPrimitiveType();
+    switch (pt.getPrimitiveTypeName()) {
+      case BOOLEAN:
+        return g.getBoolean(fieldIndex, index);
+      case INT32:
+        return g.getInteger(fieldIndex, index);
+      case INT64:
+        return g.getLong(fieldIndex, index);
+      case FLOAT:
+        return g.getFloat(fieldIndex, index);
+      case DOUBLE:
+        return g.getDouble(fieldIndex, index);
+      case INT96:
+        final Binary tsBin = g.getInt96(fieldIndex, index);
+        return convertInt96BinaryToTimestamp(tsBin);
+      case FIXED_LEN_BYTE_ARRAY:
+      case BINARY:
+        final Binary bin = g.getBinary(fieldIndex, index);
+        final byte[] bytes = bin.getBytes();
+        if (binaryAsString) {
+          return StringUtils.fromUtf8(bytes);
+        } else {
+          return bytes;
+        }
+      default:
+        throw new RE("Unknown primitive conversion: %s", pt.getPrimitiveTypeName());
+    }
+  }
+
+  @FunctionalInterface
+  private interface PrimitiveFieldConverter
+  {
+    @Nullable
+    Object convert(ParquetGroupConverter converter, Group group, int fieldIndex, int index);
+  }
+
+  /**
+   * Returns converters so an empty result selects the primitive fallback, while a converter can intentionally
+   * return null for an unsupported logical type. A shared visitor avoids constructing a visitor for each value.
+   */
+  private static final class LogicalTypeConverterVisitor implements LogicalTypeAnnotationVisitor<PrimitiveFieldConverter>
+  {
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.DateLogicalTypeAnnotation type)
+    {
+      return Optional.of(
+          (converter, g, fieldIndex, index) -> converter.convertDateToMillis(g.getInteger(fieldIndex, index))
+      );
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.TimeLogicalTypeAnnotation type)
+    {
+      return switch (type.getUnit()) {
+        case MILLIS -> Optional.of((converter, g, fieldIndex, index) -> g.getInteger(fieldIndex, index));
+        case MICROS -> Optional.of((converter, g, fieldIndex, index) -> g.getLong(fieldIndex, index));
+        default -> Optional.empty();
+      };
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.TimestampLogicalTypeAnnotation type)
+    {
+      return switch (type.getUnit()) {
+        case MILLIS -> Optional.of((converter, g, fieldIndex, index) -> g.getLong(fieldIndex, index));
+        case MICROS -> Optional.of(
+            (converter, g, fieldIndex, index) -> TimeUnit.MILLISECONDS.convert(
+                g.getLong(fieldIndex, index),
+                TimeUnit.MICROSECONDS
+            )
+        );
+        default -> Optional.empty();
+      };
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.IntervalLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> {
+        // INTERVAL stores independent month, day, and millisecond counts as three little-endian integers.
+        final Binary intervalVal = g.getBinary(fieldIndex, index);
+        final IntBuffer intBuf = intervalVal.toByteBuffer().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        final int months = intBuf.get(0);
+        final int days = intBuf.get(1);
+        final int millis = intBuf.get(2);
+        final StringBuilder periodBuilder = new StringBuilder("P");
+        if (months > 0) {
+          periodBuilder.append(months).append("M");
+        }
+        if (days > 0) {
+          periodBuilder.append(days).append("D");
+        }
+        if (periodBuilder.length() > 1) {
+          return Period.parse(periodBuilder.toString()).toStandardDuration().plus(millis);
+        } else {
+          return new Duration(millis);
+        }
+      });
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.IntLogicalTypeAnnotation type)
+    {
+      if (type.getBitWidth() == 64) {
+        return Optional.of((converter, g, fieldIndex, index) -> g.getLong(fieldIndex, index));
+      } else if (type.getBitWidth() == 32 && !type.isSigned()) {
+        return Optional.of((converter, g, fieldIndex, index) -> Integer.toUnsignedLong(g.getInteger(fieldIndex, index)));
+      } else {
+        return Optional.of((converter, g, fieldIndex, index) -> g.getInteger(fieldIndex, index));
+      }
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.DecimalLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> {
+        final PrimitiveType pt = g.getType().getType(fieldIndex).asPrimitiveType();
+        final int precision = type.getPrecision();
+        final int scale = type.getScale();
+        return switch (pt.getPrimitiveTypeName()) {
+          case INT32 -> new BigDecimal(g.getInteger(fieldIndex, index)).movePointLeft(scale);
+          case INT64 -> new BigDecimal(g.getLong(fieldIndex, index)).movePointLeft(scale);
+          case FIXED_LEN_BYTE_ARRAY, BINARY -> convertBinaryToDecimal(g.getBinary(fieldIndex, index), precision, scale);
+          default -> throw new RE("Unknown 'DECIMAL' type supplied to primitive conversion: %s", pt.getPrimitiveTypeName());
+        };
+      });
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.StringLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> g.getString(fieldIndex, index));
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.EnumLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> g.getString(fieldIndex, index));
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.JsonLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> g.getString(fieldIndex, index));
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.BsonLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> null);
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.ListLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> null);
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.MapLogicalTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> null);
+    }
+
+    @Override
+    public Optional<PrimitiveFieldConverter> visit(final LogicalTypeAnnotation.MapKeyValueTypeAnnotation type)
+    {
+      return Optional.of((converter, g, fieldIndex, index) -> null);
     }
   }
 

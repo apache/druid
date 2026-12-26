@@ -21,8 +21,8 @@ package org.apache.druid.client.cache;
 
 import com.google.common.collect.Lists;
 import org.apache.druid.java.util.common.Pair;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.RedisClient;
+import redis.clients.jedis.params.SetParams;
 
 import java.util.HashMap;
 import java.util.List;
@@ -30,29 +30,25 @@ import java.util.Map;
 
 public class RedisStandaloneCache extends AbstractRedisCache
 {
-  private final JedisPool pool;
+  private final RedisClient client;
 
-  RedisStandaloneCache(JedisPool pool, RedisCacheConfig config)
+  RedisStandaloneCache(RedisClient client, RedisCacheConfig config)
   {
     super(config);
 
-    this.pool = pool;
+    this.client = client;
   }
 
   @Override
   protected byte[] getFromRedis(byte[] key)
   {
-    try (Jedis jedis = pool.getResource()) {
-      return jedis.get(key);
-    }
+    return client.get(key);
   }
 
   @Override
   protected void putToRedis(byte[] key, byte[] value, RedisCacheConfig.DurationConfig expiration)
   {
-    try (Jedis jedis = pool.getResource()) {
-      jedis.psetex(key, expiration.getMilliseconds(), value);
-    }
+    client.set(key, value, SetParams.setParams().px(expiration.getMilliseconds()));
   }
 
   @Override
@@ -61,24 +57,19 @@ public class RedisStandaloneCache extends AbstractRedisCache
     List<NamedKey> namedKeys = Lists.newArrayList(keys);
     List<byte[]> byteKeys = Lists.transform(namedKeys, NamedKey::toByteArray);
 
-    try (Jedis jedis = pool.getResource()) {
-
-      List<byte[]> byteValues = jedis.mget(byteKeys.toArray(new byte[0][]));
-
-      Map<NamedKey, byte[]> results = new HashMap<>();
-      for (int i = 0; i < byteValues.size(); ++i) {
-        if (byteValues.get(i) != null) {
-          results.put(namedKeys.get(i), byteValues.get(i));
-        }
+    final List<byte[]> byteValues = client.mget(byteKeys.toArray(new byte[0][]));
+    final Map<NamedKey, byte[]> results = new HashMap<>();
+    for (int i = 0; i < byteValues.size(); ++i) {
+      if (byteValues.get(i) != null) {
+        results.put(namedKeys.get(i), byteValues.get(i));
       }
-
-      return new Pair<>(namedKeys.size(), results);
     }
+    return new Pair<>(namedKeys.size(), results);
   }
 
   @Override
   protected void cleanup()
   {
-    pool.close();
+    client.close();
   }
 }
