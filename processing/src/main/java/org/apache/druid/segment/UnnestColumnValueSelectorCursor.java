@@ -60,6 +60,7 @@ public class UnnestColumnValueSelectorCursor implements Cursor
   private final ColumnValueSelector columnValueSelector;
   private final VirtualColumn unnestColumn;
   private final String outputName;
+  private final boolean preserveNullOrEmptyRows;
   private int index;
   private Object currentVal;
   @MonotonicNonNull
@@ -68,9 +69,19 @@ public class UnnestColumnValueSelectorCursor implements Cursor
 
 
   public UnnestColumnValueSelectorCursor(
-      Cursor cursor,
-      ColumnSelectorFactory baseColumnSelectorFactory,
-      VirtualColumn unnestColumn
+      final Cursor cursor,
+      final ColumnSelectorFactory baseColumnSelectorFactory,
+      final VirtualColumn unnestColumn
+  )
+  {
+    this(cursor, baseColumnSelectorFactory, unnestColumn, false);
+  }
+
+  UnnestColumnValueSelectorCursor(
+      final Cursor cursor,
+      final ColumnSelectorFactory baseColumnSelectorFactory,
+      final VirtualColumn unnestColumn,
+      final boolean preserveNullOrEmptyRows
   )
   {
     this.baseCursor = cursor;
@@ -83,6 +94,7 @@ public class UnnestColumnValueSelectorCursor implements Cursor
     );
     this.unnestColumn = unnestColumn;
     this.outputName = unnestColumn.getOutputName();
+    this.preserveNullOrEmptyRows = preserveNullOrEmptyRows;
     this.index = 0;
     this.needInitialization = true;
   }
@@ -265,6 +277,9 @@ public class UnnestColumnValueSelectorCursor implements Cursor
       unnestListForCurrentRow = Arrays.asList((Object[]) currentVal);
     } else {
       unnestListForCurrentRow = Collections.singletonList(currentVal);
+    }
+    if (preserveNullOrEmptyRows && unnestListForCurrentRow.isEmpty()) {
+      unnestListForCurrentRow = Collections.singletonList(null);
     }
   }
 
