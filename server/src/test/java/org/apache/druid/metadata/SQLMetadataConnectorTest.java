@@ -42,6 +42,7 @@ import java.sql.SQLException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientConnectionException;
 import java.sql.SQLTransientException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -266,8 +267,8 @@ public class SQLMetadataConnectorTest
         CentralizedDatasourceSchemaConfig.create()
     );
     BasicDataSource dataSource = testSQLMetadataConnector.getDatasource();
-    Assertions.assertEquals(dataSource.getMaxConnLifetimeMillis(), 1200000);
-    Assertions.assertEquals(dataSource.getDefaultQueryTimeout().intValue(), 30000);
+    Assertions.assertEquals(dataSource.getMaxConnDuration(), Duration.ofMillis(1200000));
+    Assertions.assertEquals(dataSource.getDefaultQueryTimeoutDuration(), Duration.ofSeconds(30000));
   }
 
   @Test

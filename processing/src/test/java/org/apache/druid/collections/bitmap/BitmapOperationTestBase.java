@@ -201,14 +201,14 @@ public abstract class BitmapOperationTestBase
   @Test
   public void testRoaringUnion()
   {
-    ImmutableRoaringBitmap union = BufferFastAggregation.horizontal_or(Arrays.asList(ROARING).iterator());
+    ImmutableRoaringBitmap union = BufferFastAggregation.or(Arrays.asList(ROARING).iterator());
     Assertions.assertEquals(unionCount, union.getCardinality());
   }
 
   @Test
   public void testImmutableRoaringUnion()
   {
-    ImmutableRoaringBitmap union = BufferFastAggregation.horizontal_or(Arrays.asList(IMMUTABLE_ROARING).iterator());
+    ImmutableRoaringBitmap union = BufferFastAggregation.or(Arrays.asList(IMMUTABLE_ROARING).iterator());
     Assertions.assertEquals(unionCount, union.getCardinality());
   }
 

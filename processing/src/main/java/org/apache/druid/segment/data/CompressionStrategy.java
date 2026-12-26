@@ -468,29 +468,6 @@ public enum CompressionStrategy
   private static void logLZ4State()
   {
     LOG.debug("java.library.path: " + System.getProperty("java.library.path"));
-    LZ4Factory fastestInstance = LZ4Factory.fastestInstance();
-    try {
-      //noinspection ObjectEquality
-      if (fastestInstance == LZ4Factory.nativeInstance()) {
-        LOG.debug("LZ4 compression is using native instance.");
-      }
-    }
-    catch (Throwable t) {
-      // getting an exception means we're not using the native instance
-    }
-    try {
-      //noinspection ObjectEquality
-      if (fastestInstance == LZ4Factory.unsafeInstance()) {
-        LOG.debug("LZ4 compression is using unsafe instance.");
-      }
-    }
-    catch (Throwable t) {
-      // getting an exception means we're not using the unsafe instance
-    }
-
-    //noinspection ObjectEquality
-    if (fastestInstance == LZ4Factory.safeInstance()) {
-      LOG.debug("LZ4 compression is using safe instance.");
-    }
+    LOG.debug("LZ4 compression is using factory [%s].", LZ4Factory.fastestInstance());
   }
 }

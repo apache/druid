@@ -139,3 +139,14 @@ org.powermock.** @ Use Mockito instead of Powermock for compatibility with newer
 
 org.junit.Assert#assertThat(java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
 org.junit.Assert#assertThat(java.lang.String,java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
+
+org.apache.commons.io.filefilter.WildcardFileFilter#<init>(java.lang.String) @ Use WildcardFileFilter.builder().setWildcards(...).get() instead
+org.apache.commons.io.output.NullOutputStream#NULL_OUTPUT_STREAM @ Use NullOutputStream.INSTANCE instead
+it.unimi.dsi.fastutil.objects.Object2LongMap#get(java.lang.Object) @ Use getLong for a value or containsKey to check presence instead
+it.unimi.dsi.fastutil.objects.Object2IntMap#computeIntIfAbsent(java.lang.Object,java.util.function.ToIntFunction) @ Use computeIfAbsent instead
+it.unimi.dsi.fastutil.ints.IntIterator#next() @ Use nextInt instead
+org.roaringbitmap.buffer.ImmutableRoaringBitmap#flip(org.roaringbitmap.buffer.ImmutableRoaringBitmap,int,int) @ Use the long-range flip overload instead
+org.roaringbitmap.buffer.BufferFastAggregation#horizontal_or(java.util.Iterator) @ Use BufferFastAggregation.or instead
+net.jpountz.lz4.LZ4Factory#unsafeInstance() @ Use fastestInstance for factory selection and log the returned factory for diagnostics
+org.apache.commons.dbcp2.BasicDataSource#getMaxConnLifetimeMillis() @ Use getMaxConnDuration instead
+org.apache.commons.dbcp2.BasicDataSource#getDefaultQueryTimeout() @ Use getDefaultQueryTimeoutDuration instead
