@@ -4709,6 +4709,52 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testFilterOnStringAsNumberUpperBoundOnly()
+  {
+    // '', 'abc' and 'def' are null when cast to a number
+    testQuery(
+        "SELECT dim1 FROM druid.foo WHERE CAST(dim1 AS BIGINT) < 5",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(range("dim1", ColumnType.LONG, null, 5L, false, true))
+                .columns("dim1")
+                .columnTypes(ColumnType.STRING)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"2"},
+            new Object[]{"1"}
+        )
+    );
+  }
+
+  @Test
+  public void testFilterOnStringAsNumberOutsideOfRange()
+  {
+    // '', 'abc' and 'def' are null when cast to a number
+    testQuery(
+        "SELECT dim1 FROM druid.foo WHERE CAST(dim1 AS BIGINT) < 2 OR CAST(dim1 AS BIGINT) > 5",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(not(range("dim1", ColumnType.LONG, 2L, 5L, false, false)))
+                .columns("dim1")
+                .columnTypes(ColumnType.STRING)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"10.1"},
+            new Object[]{"1"}
+        )
+    );
+  }
+
+  @Test
   public void testFilterOnStringAsNumberInfixCast()
   {
     testQuery(

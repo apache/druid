@@ -57,6 +57,7 @@ import org.apache.druid.segment.index.semantic.NumericRangeIndexes;
 import org.apache.druid.segment.vector.VectorColumnSelectorFactory;
 
 import javax.annotation.Nullable;
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -618,8 +619,35 @@ public class RangeFilter extends AbstractOptimizableDimFilter implements Filter
 
       final RangeType rangeType = RangeType.of(hasLowerBound(), lowerOpen, hasUpperBound(), upperOpen);
 
-      return makeComparatorPredicate(rangeType, stringComparator, lowerBound, upperBound);
+      final DruidObjectPredicate<String> predicate =
+          makeComparatorPredicate(rangeType, stringComparator, lowerBound, upperBound);
+      if (!matchValueType.isNumeric()) {
+        return predicate;
+      }
+      // strings that are not numbers are null when cast to a number, so they are neither inside nor outside of the range
+      final DruidDoublePredicate doublePredicate = doublePredicateSupplier.get();
+      return input -> {
+        final Number number = ExprEval.computeNumber(input);
+        if (number == null) {
+          return DruidPredicateMatch.UNKNOWN;
+        }
+        // the comparator is exact, but it cannot parse everything that can be cast to a number, like 'true' or 'Infinity'
+        return number instanceof Long || isDecimal(input)
+               ? predicate.apply(input)
+               : doublePredicate.applyDouble(number.doubleValue());
+      };
     });
+  }
+
+  private static boolean isDecimal(String value)
+  {
+    try {
+      new BigDecimal(value);
+      return true;
+    }
+    catch (NumberFormatException e) {
+      return false;
+    }
   }
 
   private DruidObjectPredicate<Object[]> makeArrayPredicate(TypeSignature<ValueType> inputType)
