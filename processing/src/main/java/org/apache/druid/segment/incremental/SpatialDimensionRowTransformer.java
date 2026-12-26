@@ -26,7 +26,6 @@ import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
-import com.google.common.collect.Sets;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
@@ -38,6 +37,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -56,26 +56,15 @@ public class SpatialDimensionRowTransformer implements Function<InputRow, InputR
   public SpatialDimensionRowTransformer(final List<NewSpatialDimensionSchema> spatialDimensions)
   {
     this.spatialDimensionMap = new HashMap<>();
+    this.spatialPartialDimNames = new HashSet<>();
     for (final NewSpatialDimensionSchema spatialDimension : spatialDimensions) {
       if (this.spatialDimensionMap.put(spatialDimension.getName(), spatialDimension) != null) {
         throw new ISE("Duplicate spatial dimension names found! Check your schema yo!");
       }
+      if (spatialDimension.getDims() != null) {
+        this.spatialPartialDimNames.addAll(spatialDimension.getDims());
+      }
     }
-    this.spatialPartialDimNames = Sets.newHashSet(
-        Iterables.concat(
-            Lists.transform(
-                spatialDimensions,
-                new Function<NewSpatialDimensionSchema, List<String>>()
-                {
-                  @Override
-                  public List<String> apply(NewSpatialDimensionSchema input)
-                  {
-                    return input.getDims();
-                  }
-                }
-            )
-        )
-    );
   }
 
   @Override
@@ -166,7 +155,8 @@ public class SpatialDimensionRowTransformer implements Function<InputRow, InputR
           spatialLookup.put(spatialDimName, dimVals);
           finalDims.add(spatialDimName);
         }
-      } else {
+      } else if (spatialDim.getDims() != null && !spatialDim.getDims().isEmpty()) {
+        // Joining no inputs would store "", which fails when the segment is persisted.
         List<String> spatialDimVals = new ArrayList<>();
         for (String dim : spatialDim.getDims()) {
           List<String> partialDimVals = row.getDimension(dim);
