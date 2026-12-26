@@ -46,6 +46,7 @@ import org.apache.druid.k8s.overlord.common.httpclient.jdk.DruidKubernetesJdkHtt
 import org.apache.druid.k8s.overlord.common.httpclient.okhttp.DruidKubernetesOkHttpHttpClientFactory;
 import org.apache.druid.k8s.overlord.common.httpclient.vertx.DruidKubernetesVertxHttpClientFactory;
 import org.apache.druid.k8s.overlord.execution.KubernetesTaskRunnerDynamicConfig;
+import org.apache.druid.k8s.overlord.taskadapter.K8sTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.MultiContainerTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.PodTemplateTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.SingleContainerTaskAdapter;
@@ -62,6 +63,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.net.URL;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -228,6 +230,38 @@ public class KubernetesOverlordModuleTest
 
     Assertions.assertNotNull(adapter);
     Assertions.assertTrue(adapter instanceof PodTemplateTaskAdapter);
+  }
+
+  @Test
+  public void test_build_passesOverlordRunnerTypeToTaskAdapter()
+  {
+    final URL url = this.getClass().getClassLoader().getResource("basePodTemplate.yaml");
+
+    for (final String adapterType : List.of("overlordSingleContainer", "overlordMultiContainer", "customTemplateAdapter")) {
+      final Properties props = new Properties();
+      props.setProperty("druid.indexer.runner.type", "k8sAndWorker");
+      props.setProperty("druid.indexer.runner.k8s.adapter.type", adapterType);
+      props.setProperty("druid.indexer.runner.k8s.podTemplate.base", url.getPath());
+      props.setProperty("druid.indexer.runner.namespace", "NAMESPACE");
+      injector = makeInjectorWithProperties(props, true);
+
+      final TaskAdapter adapter = injector.getInstance(TaskAdapter.class);
+      final String runnerType = adapter instanceof PodTemplateTaskAdapter
+                                ? ((PodTemplateTaskAdapter) adapter).getOverlordRunnerType()
+                                : ((K8sTaskAdapter) adapter).getOverlordRunnerType();
+      Assertions.assertEquals("k8sAndWorker", runnerType, adapterType);
+    }
+  }
+
+  @Test
+  public void test_build_withoutRunnerType_passesDefaultRunnerTypeToTaskAdapter()
+  {
+    final Properties props = new Properties();
+    props.setProperty("druid.indexer.runner.namespace", "NAMESPACE");
+    injector = makeInjectorWithProperties(props, true);
+
+    final TaskAdapter adapter = injector.getInstance(TaskAdapter.class);
+    Assertions.assertEquals("k8s", ((K8sTaskAdapter) adapter).getOverlordRunnerType());
   }
 
   @Test

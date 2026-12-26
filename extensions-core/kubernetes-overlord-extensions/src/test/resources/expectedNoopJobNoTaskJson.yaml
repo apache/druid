@@ -55,5 +55,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: "metadata.annotations['task.jobTemplate']"
+            - name: "druid_indexer_task_encapsulatedTask"
+              value: "true"
+            - name: "druid_indexer_runner_type"
+              value: "k8s"
           image: one
           name: primary

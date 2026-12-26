@@ -20,6 +20,7 @@
 package org.apache.druid.k8s.overlord.taskadapter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Optional;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableMap;
@@ -93,6 +94,7 @@ public class PodTemplateTaskAdapter implements TaskAdapter
   private final ObjectMapper mapper;
   private final TaskLogs taskLogs;
   private final PodTemplateSelector podTemplateSelector;
+  private final String overlordRunnerType;
 
   public PodTemplateTaskAdapter(
       KubernetesTaskRunnerConfig taskRunnerConfig,
@@ -103,6 +105,20 @@ public class PodTemplateTaskAdapter implements TaskAdapter
       PodTemplateSelector podTemplateSelector
   )
   {
+    this(taskRunnerConfig, taskConfig, node, mapper, taskLogs, podTemplateSelector, null);
+  }
+
+  public PodTemplateTaskAdapter(
+      KubernetesTaskRunnerConfig taskRunnerConfig,
+      TaskConfig taskConfig,
+      DruidNode node,
+      ObjectMapper mapper,
+      TaskLogs taskLogs,
+      PodTemplateSelector podTemplateSelector,
+      @Nullable String overlordRunnerType
+  )
+  {
+    this.overlordRunnerType = PeonRequiredProperties.resolveRunnerType(overlordRunnerType);
     this.taskRunnerConfig = taskRunnerConfig;
     this.taskConfig = taskConfig;
     this.node = node;
@@ -120,6 +136,12 @@ public class PodTemplateTaskAdapter implements TaskAdapter
   public PodTemplateSelector getPodTemplateSelector()
   {
     return podTemplateSelector;
+  }
+
+  @VisibleForTesting
+  public String getOverlordRunnerType()
+  {
+    return overlordRunnerType;
   }
 
   /**
@@ -149,7 +171,7 @@ public class PodTemplateTaskAdapter implements TaskAdapter
     }
     final PodTemplateWithName podTemplateWithName = applyImageTagOverride(task, selectedPodTemplate.get());
 
-    return new JobBuilder()
+    final Job job = new JobBuilder()
         .withNewMetadata()
         .withName(new K8sTaskId(taskRunnerConfig.getK8sTaskPodNamePrefix(), task).getK8sJobName())
         .addToLabels(getJobLabels(taskRunnerConfig, task))
@@ -177,6 +199,13 @@ public class PodTemplateTaskAdapter implements TaskAdapter
                                                            .getStandardSeconds())
         .endSpec()
         .build();
+
+    // The job holds a copy of the template, so changing its env leaves the selector's template untouched.
+    PeonRequiredProperties.applyToEnv(
+        job.getSpec().getTemplate().getSpec().getContainers().get(0).getEnv(),
+        overlordRunnerType
+    );
+    return job;
   }
 
   /**

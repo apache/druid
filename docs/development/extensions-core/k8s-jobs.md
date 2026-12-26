@@ -64,7 +64,9 @@ To use this extension please make sure to [include](../../configuration/extensio
 The extension uses `druid.indexer.runner.capacity` to limit the number of k8s jobs in flight. A good initial value for this would be the sum of the total task slots of all the middle managers you were running before switching to K8s based ingestion. The K8s task runner uses one thread per Job that is created, so setting this number too large can cause memory issues on the overlord. Additionally set the variable `druid.indexer.runner.namespace` to the namespace in which you are running druid.
 
 Other configurations required are:
-`druid.indexer.runner.type: k8s` and `druid.indexer.task.encapsulatedTask: true`
+`druid.indexer.runner.type: k8s`
+
+The Overlord passes `druid.indexer.runner.type` and `druid.indexer.task.encapsulatedTask=true` to every task pod it creates, so you don't need to set them for peons. See [Properties set for peons](#properties-set-for-peons).
 
 ### Dynamic config
 
@@ -469,9 +471,9 @@ The below runtime properties need to be passed to the Job's peon process.
 druid.port=8100 (what port the peon should run on)
 druid.peon.mode=remote
 druid.service=druid/peon (for metrics reporting)
-druid.indexer.runner.type=k8s
-druid.indexer.task.encapsulatedTask=true
 ```
+
+The Overlord sets `druid.indexer.runner.type` and `druid.indexer.task.encapsulatedTask` for you. See [Properties set for peons](#properties-set-for-peons).
 
 **Note**: Prior to Druid 35.0.0, you will need the `druid.indexer.task.baseTaskDir` runtime property, along with the `TASK_DIR` and `attemptId` arguments to `/peon.sh` to run your jobs. There is no need for that now as Druid will automatically configure the task directory. You can still choose to customize the target task directory by adjusting `druid.indexer.task.baseTaskDir` on the Overlord service.
 
@@ -592,9 +594,7 @@ data:
         druid.port=8100
         druid.service=druid/peon
         druid.server.http.numThreads=5
-        druid.indexer.runner.type=k8s
         druid.peon.mode=remote
-        druid.indexer.task.encapsulatedTask=true
 ```
 </details>
 
@@ -655,10 +655,6 @@ data:
               value: remote
             - name: druid_service
               value: "druid/peon"
-            - name: druid_indexer_runner_type
-              value: k8s
-            - name: druid_indexer_task_encapsulatedTask
-              value: true
           ports:
             - containerPort: 8091
               name: druid-tls-port
@@ -925,7 +921,6 @@ Kubernetes task runner.
 
 ```properties
 druid.indexer.runner.type=multik8s
-druid.indexer.task.encapsulatedTask=true
 
 druid.indexer.runner.capacity=20
 druid.indexer.runner.namespace=druid-overlord
@@ -1031,6 +1026,19 @@ list, watch, get, and delete jobs and pods in that cluster's `taskNamespace`. If
 the Overlord pod from `druid.indexer.runner.overlordNamespace` or `druid.indexer.runner.namespace`. If you enable
 `druid.indexer.runner.useK8sSharedInformers`, each configured cluster also starts shared informers against its
 `taskNamespace`.
+
+### Properties set for peons
+
+The Overlord sets the following runtime properties on every task pod it creates, so you only configure the task runner on the Overlord:
+
+- `druid.indexer.runner.type`: the Overlord's own value, such as `k8s`, `k8sAndWorker`, or `multik8s`. A peon only checks that this value contains `k8s`. If you set it for peons yourself, for example in a pod template's environment variables or in `druid.indexer.runner.javaOptsArray`, Druid keeps your value.
+- `druid.indexer.task.encapsulatedTask`: always `true`. A peon in a task pod must report its own status and push its own logs and reports, so Druid replaces any other value.
+
+With the `overlordSingleContainer` and `overlordMultiContainer` pod adapters, Druid passes these properties as `-D` options in the peon's `JAVA_OPTS` and as the `druid_indexer_runner_type` and `druid_indexer_task_encapsulatedTask` environment variables.
+
+With the `customTemplateAdapter` pod adapter, Druid passes them only as environment variables, which `/peon.sh` in the official Druid image turns into runtime properties. If your image starts the peon in some other way, make sure it reads these environment variables. A `-Ddruid.indexer.task.encapsulatedTask=false` option in the peon's `jvm.config` or `JAVA_OPTS` takes precedence over the environment variable, so remove it.
+
+Deployments that still set these properties for peons keep working.
 
 ### Properties
 | Property | Possible Values | Description | Default | Required |
