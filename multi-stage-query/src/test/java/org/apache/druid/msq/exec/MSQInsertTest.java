@@ -1223,10 +1223,15 @@ public class MSQInsertTest extends MSQTestBase
   @ParameterizedTest(name = "{index}:with context {0}")
   public void testRollUpOnFoo1WithStringMinAndMax(String contextName, Map<String, Object> context)
   {
+    final List<Object[]> expectedRows = Arrays.asList(
+        new Object[]{946684800000L, "a", ""},
+        new Object[]{978307200000L, "abc", "a"}
+    );
+
     final RowSignature rowSignature = RowSignature.builder()
                                                 .add("__time", ColumnType.LONG)
-                                                .add("min_dim2", ColumnType.STRING)
                                                 .add("max_dim2", ColumnType.STRING)
+                                                .add("min_dim2", ColumnType.STRING)
                                                 .build();
 
     testIngestQuery().setSql(
@@ -1243,15 +1248,13 @@ public class MSQInsertTest extends MSQTestBase
                      .setExpectedDataSource("foo1")
                      .setQueryContext(QueryContexts.override(context, ROLLUP_CONTEXT_PARAMS))
                      .setExpectedRollUp(true)
-                     .addExpectedAggregatorFactory(new StringMinAggregatorFactory("min_dim2", "min_dim2"))
+                     .setExpectedQueryGranularity(Granularities.YEAR)
                      .addExpectedAggregatorFactory(new StringMaxAggregatorFactory("max_dim2", "max_dim2"))
+                     .addExpectedAggregatorFactory(new StringMinAggregatorFactory("min_dim2", "min_dim2"))
                      .setExpectedRowSignature(rowSignature)
-                     .setExpectedExecutionErrorMatcher(
-                         ThrowableMatcher.of(ISE.class).expectMessageContains(
-                             "Unable to handle type[STRING] for AggregatorFactory"
-                         )
-                     )
-                     .verifyExecutionError();
+                     .setExpectedSegments(ImmutableSet.of(SegmentId.of("foo1", Intervals.ETERNITY, "test", 0)))
+                     .setExpectedResultRows(expectedRows)
+                     .verifyResults();
   }
 
   @MethodSource("data")

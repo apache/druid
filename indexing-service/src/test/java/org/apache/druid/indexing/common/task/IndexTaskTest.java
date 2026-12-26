@@ -23,6 +23,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import com.google.common.io.Files;
 import nl.jqno.equalsverifier.EqualsVerifier;
@@ -64,8 +65,11 @@ import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.segment.ColumnValueSelector;
 import org.apache.druid.segment.Cursor;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorHolder;
@@ -73,6 +77,7 @@ import org.apache.druid.segment.DataSegmentsWithSchemas;
 import org.apache.druid.segment.DimensionSelector;
 import org.apache.druid.segment.IndexIO;
 import org.apache.druid.segment.IndexSpec;
+import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.QueryableIndexCursorFactory;
 import org.apache.druid.segment.SegmentSchemaMapping;
 import org.apache.druid.segment.TestIndex;
@@ -130,6 +135,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -2530,5 +2536,89 @@ public class IndexTaskTest extends IngestionTestBase
                           .get()
                           .getAggregatorFactories()
     );
+  }
+
+  @Test
+  public void testIngestWithStringMinAndMaxRollup() throws Exception
+  {
+    try (BufferedWriter writer = Files.newWriter(createTempFile(), StandardCharsets.UTF_8)) {
+      writer.write("2014-01-01T00:00:10Z,a,z\n");
+      writer.write("2014-01-01T01:00:20Z,a,b\n");
+      writer.write("2014-01-01T02:00:30Z,a,\n");
+      writer.write("2014-01-01T03:00:40Z,b,\n");
+      writer.write("2014-01-01T04:00:50Z,b,\n");
+    }
+
+    final DataSchema dataSchema =
+        DataSchema.builder()
+                  .withDataSource("test-string-minmax")
+                  .withTimestamp(DEFAULT_TIMESTAMP_SPEC)
+                  .withDimensions(new StringDimensionSchema("dim"))
+                  .withAggregators(
+                      new StringMinAggregatorFactory("min_val", "val"),
+                      new StringMaxAggregatorFactory("max_val", "val")
+                  )
+                  .withGranularity(
+                      new UniformGranularitySpec(
+                          Granularities.DAY,
+                          Granularities.DAY,
+                          true,
+                          Collections.singletonList(Intervals.of("2014/P1D"))
+                      )
+                  )
+                  .build();
+
+    final IndexTask indexTask = createIndexTask(
+        new IndexIngestionSpec(
+            dataSchema,
+            new IndexIOConfig(
+                new LocalInputSource(tmpDir, "druid*"),
+                new CsvInputFormat(
+                    Arrays.asList("ts", "dim", "val"),
+                    null,
+                    null,
+                    false,
+                    0,
+                    null
+                ),
+                false,
+                false
+            ),
+            createTuningConfigWithMaxRowsPerSegment(10, true)
+        ),
+        null
+    );
+
+    final DataSegmentsWithSchemas segmentWithSchemas = runSuccessfulTask(indexTask);
+    Assertions.assertEquals(1, segmentWithSchemas.getSegments().size());
+    final DataSegment segment = Iterables.getOnlyElement(segmentWithSchemas.getSegments());
+    segmentCacheManager.load(segment);
+    final File segmentDir = segmentCacheManager.getSegmentFiles(segment);
+    try (QueryableIndex index = indexIO.loadIndex(Objects.requireNonNull(segmentDir))) {
+      Assertions.assertEquals(2, index.getNumRows());
+      final QueryableIndexCursorFactory cursorFactory = new QueryableIndexCursorFactory(index);
+      try (final CursorHolder holder = cursorFactory.makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+        final Cursor cursor = holder.asCursor();
+        Assertions.assertNotNull(cursor);
+        final DimensionSelector dimSel = cursor.getColumnSelectorFactory()
+                                               .makeDimensionSelector(DefaultDimensionSpec.of("dim"));
+        final ColumnValueSelector<?> minSel = cursor.getColumnSelectorFactory().makeColumnValueSelector("min_val");
+        final ColumnValueSelector<?> maxSel = cursor.getColumnSelectorFactory().makeColumnValueSelector("max_val");
+
+        final Map<String, String> mins = new HashMap<>();
+        final Map<String, String> maxs = new HashMap<>();
+        while (!cursor.isDone()) {
+          final String dim = String.valueOf(dimSel.getObject());
+          mins.put(dim, (String) minSel.getObject());
+          maxs.put(dim, (String) maxSel.getObject());
+          cursor.advance();
+        }
+        Assertions.assertEquals("b", mins.get("a"));
+        Assertions.assertEquals("z", maxs.get("a"));
+        Assertions.assertNull(mins.get("b"));
+        Assertions.assertTrue(mins.containsKey("b"));
+        Assertions.assertNull(maxs.get("b"));
+      }
+    }
   }
 }

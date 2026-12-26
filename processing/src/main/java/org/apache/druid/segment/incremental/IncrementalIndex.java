@@ -830,6 +830,8 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     }
     int metricIndex = metricDesc.getIndex();
     switch (metricDesc.getCapabilities().getType()) {
+      case STRING:
+        return new StringMetricColumnSelector(rowSelector, currEntry, metricIndex);
       case COMPLEX:
         return new ObjectMetricColumnSelector(rowSelector, currEntry, metricDesc);
       case LONG:
@@ -838,8 +840,6 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
         return new FloatMetricColumnSelector(rowSelector, currEntry, metricIndex);
       case DOUBLE:
         return new DoubleMetricColumnSelector(rowSelector, currEntry, metricIndex);
-      case STRING:
-        throw new IllegalStateException("String is not a metric column type");
       default:
         throw new ISE("Unknown metric value type: %s", metricDesc.getCapabilities().getType());
     }
@@ -1076,6 +1076,11 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
 
       if (valueType.isNumeric()) {
         capabilities = ColumnCapabilitiesImpl.createSimpleNumericColumnCapabilities(valueType);
+        this.type = valueType.toString();
+      } else if (valueType.is(ValueType.STRING)) {
+        capabilities = ColumnCapabilitiesImpl.createDefault()
+                                             .setType(valueType)
+                                             .setHasNulls(ColumnCapabilities.Capable.TRUE);
         this.type = valueType.toString();
       } else if (valueType.is(ValueType.COMPLEX)) {
         ComplexMetricSerde serde = ComplexMetrics.getSerdeForType(valueType.getComplexTypeName());
@@ -1434,6 +1439,43 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     public Class<?> classOfObject()
     {
       return classOfObject;
+    }
+
+    @Override
+    public void inspectRuntimeShape(RuntimeShapeInspector inspector)
+    {
+      inspector.visit("index", rowSelector);
+    }
+  }
+
+  private static final class StringMetricColumnSelector extends ObjectColumnSelector<String>
+  {
+    private final IncrementalIndexRowSelector rowSelector;
+    private final IncrementalIndexRowHolder currEntry;
+    private final int metricIndex;
+
+    public StringMetricColumnSelector(
+        IncrementalIndexRowSelector rowSelector,
+        IncrementalIndexRowHolder currEntry,
+        int metricIndex
+    )
+    {
+      this.currEntry = currEntry;
+      this.rowSelector = rowSelector;
+      this.metricIndex = metricIndex;
+    }
+
+    @Nullable
+    @Override
+    public String getObject()
+    {
+      return (String) rowSelector.getMetricObjectValue(currEntry.get().getRowIndex(), metricIndex);
+    }
+
+    @Override
+    public Class<String> classOfObject()
+    {
+      return String.class;
     }
 
     @Override

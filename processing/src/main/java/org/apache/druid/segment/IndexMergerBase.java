@@ -746,6 +746,10 @@ public abstract class IndexMergerBase implements IndexMerger
                   .build()
           );
           break;
+        case STRING:
+          builder.setValueType(ValueType.STRING);
+          builder.addSerde(((StringMetricColumnSerializer) writer).getColumnPartSerde());
+          break;
         default:
           throw new ISE("Unknown type[%s]", type);
       }
@@ -904,6 +908,9 @@ public abstract class IndexMergerBase implements IndexMerger
             throw new ISE("Unknown type[%s]", type.getComplexTypeName());
           }
           writer = serde.getSerializer(segmentWriteOutMedium, outputName, indexSpec);
+          break;
+        case STRING:
+          writer = new StringMetricColumnSerializer(outputName, segmentWriteOutMedium, outputName, indexSpec);
           break;
         default:
           throw new ISE("Unknown type[%s]", type);
