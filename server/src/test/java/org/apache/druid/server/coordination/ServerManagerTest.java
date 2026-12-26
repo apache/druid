@@ -43,8 +43,10 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
+import org.apache.druid.java.util.common.guava.LazySequence;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
@@ -53,6 +55,7 @@ import org.apache.druid.java.util.common.guava.YieldingSequenceBase;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.query.ChainedExecutionQueryRunner;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.DefaultQueryMetrics;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
@@ -68,12 +71,16 @@ import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
+import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryToolChest;
 import org.apache.druid.query.QueryUnsupportedException;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.RestrictedDataSource;
 import org.apache.druid.query.Result;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TableDataSource;
+import org.apache.druid.query.WorkBudgetQueryProcessingPool;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.MetricManipulationFn;
 import org.apache.druid.query.context.DefaultResponseContext;
 import org.apache.druid.query.context.ResponseContext;
@@ -85,10 +92,17 @@ import org.apache.druid.query.policy.RestrictAllTablesPolicyEnforcer;
 import org.apache.druid.query.search.SearchQuery;
 import org.apache.druid.query.search.SearchResultValue;
 import org.apache.druid.query.spec.MultipleSpecificSegmentSpec;
+import org.apache.druid.query.timeseries.TimeseriesQuery;
+import org.apache.druid.query.timeseries.TimeseriesQueryEngine;
+import org.apache.druid.query.timeseries.TimeseriesQueryQueryToolChest;
+import org.apache.druid.query.timeseries.TimeseriesQueryRunnerFactory;
+import org.apache.druid.query.timeseries.TimeseriesResultValue;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.TestSegmentUtils;
 import org.apache.druid.segment.TestSegmentUtils.SegmentForTesting;
+import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.loading.SegmentLoadingException;
 import org.apache.druid.server.SegmentManager;
 import org.apache.druid.server.ServerManager;
@@ -100,6 +114,7 @@ import org.apache.druid.timeline.TimelineObjectHolder;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
 import org.joda.time.Interval;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,11 +125,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 
 public class ServerManagerTest
@@ -157,6 +175,10 @@ public class ServerManagerTest
   @Bind
   private CacheConfig cacheConfig;
 
+  private final ScheduledExecutorService workBudgetScheduler = Execs.scheduledSingleThreaded("work-budget-test-%d");
+  @Bind
+  private final ScheduledExecutorFactory scheduledExecutorFactory = (threads, name) -> workBudgetScheduler;
+
   private MyQueryRunnerFactory factory;
   private ExecutorService serverManagerExec;
 
@@ -190,6 +212,13 @@ public class ServerManagerTest
     policyEnforcer = NoopPolicyEnforcer.instance();
 
     Guice.createInjector(BoundFieldModule.of(this)).injectMembers(this);
+  }
+
+  @AfterEach
+  public void tearDown()
+  {
+    workBudgetScheduler.shutdownNow();
+    serverManagerExec.shutdownNow();
   }
 
   @Test
@@ -504,6 +533,186 @@ public class ServerManagerTest
 
     stubServiceEmitter.verifyEmitted(DefaultQueryMetrics.QUERY_SEGMENTS_COUNT, 1);
     stubServiceEmitter.verifyValue(DefaultQueryMetrics.QUERY_SEGMENTS_COUNT, 2L);
+  }
+
+  @Test
+  public void testWorkBudgetIsOptInAndIncludesLazyExecution()
+  {
+    final QueryRunnerFactory<Result<TimeseriesResultValue>, TimeseriesQuery> timeseriesFactory = new QueryRunnerFactory<>()
+    {
+      @Override
+      public QueryRunner<Result<TimeseriesResultValue>> createRunner(Segment segment)
+      {
+        return (queryPlus, context) -> new LazySequence<>(() -> {
+          try {
+            new CountDownLatch(1).await(5, TimeUnit.MILLISECONDS);
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new org.apache.druid.query.QueryInterruptedException(e);
+          }
+          return Sequences.empty();
+        });
+      }
+
+      @Override
+      public QueryRunner<Result<TimeseriesResultValue>> mergeRunners(
+          QueryProcessingPool pool,
+          Iterable<QueryRunner<Result<TimeseriesResultValue>>> runners
+      )
+      {
+        return new ChainedExecutionQueryRunner<>(pool, QueryRunnerTestHelper.NOOP_QUERYWATCHER, runners);
+      }
+
+      @Override
+      public QueryToolChest<Result<TimeseriesResultValue>, TimeseriesQuery> getToolchest()
+      {
+        return new NoopQueryToolChest<>();
+      }
+    };
+    conglomerate = DefaultQueryRunnerFactoryConglomerate.buildFromQueryRunnerFactories(
+        ImmutableMap.of(TimeseriesQuery.class, timeseriesFactory)
+    );
+    for (final long budget : new long[]{0, 1}) {
+      serverManager = Guice.createInjector(BoundFieldModule.of(this)).getInstance(ServerManager.class);
+      final Interval interval = Intervals.of("P2d/2011-04-02");
+      final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                         .dataSource("test")
+                                         .intervals(ImmutableList.of(interval))
+                                         .granularity(Granularities.ALL)
+                                         .context(ImmutableMap.of("nodeWorkBudgetMs", budget, "nodeWorkBudgetMonitorOnly", false))
+                                         .build();
+      if (budget == 0) {
+        Assertions.assertTrue(
+            serverManager.getQueryRunnerForIntervals(query, ImmutableList.of(interval))
+                         .run(QueryPlus.wrap(query)).toList().isEmpty()
+        );
+      } else {
+        Assertions.assertThrows(
+            ResourceLimitExceededException.class,
+            () -> serverManager.getQueryRunnerForIntervals(query, ImmutableList.of(interval))
+                               .run(QueryPlus.wrap(query)).toList()
+        );
+      }
+    }
+  }
+
+  @Test
+  public void testRealTimeseriesWorkPredictionWithTombstoneAndMissingSegment() throws Exception
+  {
+    final AtomicLong clock = new AtomicLong();
+    final StubServiceEmitter emitter = new StubServiceEmitter();
+    serviceEmitter = emitter;
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager();
+    segmentManager = new SegmentManager(cacheManager);
+    serverManagerExec.shutdownNow();
+    serverManagerExec = Execs.singleThreaded("real-timeseries-work-%d");
+    queryProcessingPool = new ForwardingQueryProcessingPool(serverManagerExec);
+    conglomerate = DefaultQueryRunnerFactoryConglomerate.buildFromQueryRunnerFactories(Map.of(
+        TimeseriesQuery.class,
+        new TimeseriesQueryRunnerFactory(
+            new TimeseriesQueryQueryToolChest(),
+            new TimeseriesQueryEngine(),
+            QueryRunnerTestHelper.NOOP_QUERYWATCHER
+        )
+    ));
+    final List<SegmentDescriptor> specs = new ArrayList<>();
+    final long start = Intervals.of("2000/2001").getStartMillis();
+    final long day = TimeUnit.DAYS.toMillis(1);
+    for (int i = 0; i < 64; i++) {
+      final Interval interval = Intervals.utc(start + i * day, start + (i + 1) * day);
+      final DataSegment dataSegment = TestSegmentUtils.makeSegment("real", "v1", interval);
+      cacheManager.registerSegment(
+          dataSegment,
+          new TestSegmentUtils.InMemoryTestSegment<>(
+              dataSegment.getId(),
+              Sequences.simple(List.of(Map.<String, Object>of("__time", interval.getStartMillis())))
+                       .withBaggage(() -> clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(100))),
+              column -> row -> row.get(column),
+              RowSignature.builder().add("__time", ColumnType.LONG).build()
+          )
+          {
+            @Override
+            public Interval getDataInterval()
+            {
+              return interval;
+            }
+          }
+      );
+      segmentManager.loadSegment(dataSegment);
+      specs.add(new SegmentDescriptor(interval, "v1", 0));
+    }
+    final Interval tombstoneInterval = Intervals.utc(start + 64 * day, start + 65 * day);
+    segmentManager.loadSegment(TestSegmentUtils.makeTombstoneSegment("real", "v1", tombstoneInterval));
+    specs.add(new SegmentDescriptor(tombstoneInterval, "v1", 0));
+    final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                        .dataSource("real")
+                                        .intervals("2000/2001")
+                                        .granularity(Granularities.ALL)
+                                        .aggregators(new CountAggregatorFactory("rows"))
+                                        .context(Map.of(
+                                            "nodeWorkBudgetMs", 3000,
+                                            "nodeWorkBudgetMonitorOnly", false,
+                                            "useCache", false,
+                                            "populateCache", false
+                                        ))
+                                        .build();
+    // A real factory and engine consume in-memory rows. Only the accounting clock is synthetic.
+    for (final boolean localCap : new boolean[]{false, true}) {
+      serverConfig = objectMapper.convertValue(Map.of("maxNodeWorkBudgetMs", localCap ? 3000 : 0), ServerConfig.class);
+      serverManager = workBudgetServerManager(emitter, clock);
+      final TimeseriesQuery input = localCap
+                                    ? query.withOverriddenContext(Map.of("nodeWorkBudgetMs", 0, "nodeWorkBudgetMonitorOnly", true))
+                                    : query;
+      final ResourceLimitExceededException failure = Assertions.assertThrows(
+          ResourceLimitExceededException.class,
+          () -> serverManager.getQueryRunnerForSegments(input, specs).run(QueryPlus.wrap(input)).toList()
+      );
+      Assertions.assertTrue(failure.getMessage().contains("reason [predicted]"), failure.getMessage());
+    }
+    Assertions.assertEquals(List.of(1, 1), emitter.getMetricValues("query/node/work/breach", null));
+
+    // Missing specs do not enter the sample. They suppress extrapolation but still permit measured accounting.
+    serverConfig = new ServerConfig();
+    serverManager = workBudgetServerManager(emitter, clock);
+    final SegmentDescriptor missing = new SegmentDescriptor(Intervals.utc(start + 65 * day, start + 66 * day), "v1", 0);
+    specs.add(missing);
+    final TimeseriesQuery monitored = query.withOverriddenContext(Map.of("nodeWorkBudgetMonitorOnly", true));
+    final ResponseContext context = ResponseContext.createEmpty();
+    final List<Result<TimeseriesResultValue>> results = serverManager.getQueryRunnerForSegments(monitored, specs)
+        .run(QueryPlus.wrap(monitored), context).toList();
+    Assertions.assertEquals(1, results.size());
+    Assertions.assertEquals(64L, results.getFirst().getValue().getLongMetric("rows"));
+    Assertions.assertEquals(List.of(missing), context.getMissingSegments());
+    Assertions.assertEquals(List.of(1, 1, 1), emitter.getMetricValues("query/node/work/breach", null));
+    Assertions.assertEquals(
+        List.of(6400.0),
+        emitter.getMetricValues("query/node/work/time", Map.of("monitorOnly", "true", "workStatus", "partial"))
+    );
+  }
+
+  private ServerManager workBudgetServerManager(StubServiceEmitter emitter, AtomicLong clock)
+  {
+    return new ServerManager(
+        conglomerate,
+        serviceEmitter,
+        queryProcessingPool,
+        cachePopulator,
+        objectMapper,
+        cache,
+        cacheConfig,
+        segmentManager,
+        serverConfig,
+        policyEnforcer,
+        scheduledExecutorFactory
+    )
+    {
+      @Override
+      protected WorkBudgetQueryProcessingPool createWorkBudgetPool(Query<?> input, int count, ResponseContext context)
+      {
+        return new WorkBudgetQueryProcessingPool(queryProcessingPool, input, count, context, emitter, null, clock::get);
+      }
+    };
   }
 
   @Test

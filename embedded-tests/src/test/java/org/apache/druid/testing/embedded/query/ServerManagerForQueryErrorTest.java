@@ -27,6 +27,7 @@ import org.apache.druid.client.cache.Cache;
 import org.apache.druid.client.cache.CacheConfig;
 import org.apache.druid.client.cache.CachePopulator;
 import org.apache.druid.guice.annotations.Smile;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.guava.Accumulator;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
@@ -123,7 +124,8 @@ public class ServerManagerForQueryErrorTest extends ServerManager
       Cache cache,
       CacheConfig cacheConfig,
       SegmentManager segmentManager,
-      ServerConfig serverConfig
+      ServerConfig serverConfig,
+      ScheduledExecutorFactory scheduledExecutorFactory
   )
   {
     super(
@@ -136,7 +138,8 @@ public class ServerManagerForQueryErrorTest extends ServerManager
         cacheConfig,
         segmentManager,
         serverConfig,
-        NoopPolicyEnforcer.instance()
+        NoopPolicyEnforcer.instance(),
+        scheduledExecutorFactory
     );
   }
 

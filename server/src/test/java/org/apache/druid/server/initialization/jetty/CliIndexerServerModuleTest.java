@@ -19,28 +19,27 @@
 
 package org.apache.druid.server.initialization.jetty;
 
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.Properties;
 
 public class CliIndexerServerModuleTest
 {
   @Test
-  public void testAdjustedServerConfigPreservesResponseIdentityHeaders()
+  public void testAdjustedServerConfigPreservesResponseIdentityHeadersAndWorkBudget()
   {
-    final ServerConfig oldConfig = new ServerConfig()
-    {
-      @Override
-      public boolean isEnableResponseIdentityHeaders()
-      {
-        return true;
-      }
-    };
+    final ServerConfig oldConfig = new DefaultObjectMapper().convertValue(
+        Map.of("enableResponseIdentityHeaders", true, "maxNodeWorkBudgetMs", 1000L),
+        ServerConfig.class
+    );
 
     final ServerConfig adjustedConfig = new CliIndexerServerModule(new Properties()).makeAdjustedServerConfig(oldConfig);
 
     Assertions.assertTrue(adjustedConfig.isEnableResponseIdentityHeaders());
+    Assertions.assertEquals(1000L, adjustedConfig.getMaxNodeWorkBudgetMs());
   }
 }

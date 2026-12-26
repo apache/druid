@@ -31,6 +31,7 @@ import org.apache.druid.client.cache.CachePopulator;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.concurrent.ScheduledExecutorFactory;
 import org.apache.druid.java.util.common.guava.FunctionalIterable;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
@@ -59,13 +60,18 @@ import org.apache.druid.query.QuerySegmentWalker;
 import org.apache.druid.query.QueryToolChest;
 import org.apache.druid.query.QueryUnsupportedException;
 import org.apache.druid.query.SegmentDescriptor;
+import org.apache.druid.query.WorkBudgetQueryProcessingPool;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.metadata.metadata.SegmentMetadataQuery;
 import org.apache.druid.query.planning.ExecutionVertex;
 import org.apache.druid.query.policy.PolicyEnforcer;
 import org.apache.druid.query.scan.ScanQueryRunnerFactory;
 import org.apache.druid.query.spec.SpecificSegmentQueryRunner;
 import org.apache.druid.query.spec.SpecificSegmentSpec;
+import org.apache.druid.query.timeseries.TimeseriesQuery;
+import org.apache.druid.query.topn.TopNQuery;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.SegmentReference;
@@ -89,6 +95,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -110,6 +117,7 @@ public class ServerManager implements QuerySegmentWalker
   protected final SegmentManager segmentManager;
   private final ServerConfig serverConfig;
   private final PolicyEnforcer policyEnforcer;
+  private final ScheduledExecutorService workBudgetScheduler;
 
   @Inject
   public ServerManager(
@@ -122,7 +130,8 @@ public class ServerManager implements QuerySegmentWalker
       CacheConfig cacheConfig,
       SegmentManager segmentManager,
       ServerConfig serverConfig,
-      PolicyEnforcer policyEnforcer
+      PolicyEnforcer policyEnforcer,
+      ScheduledExecutorFactory scheduledExecutorFactory
   )
   {
     this.conglomerate = conglomerate;
@@ -137,6 +146,24 @@ public class ServerManager implements QuerySegmentWalker
     this.segmentManager = segmentManager;
     this.serverConfig = serverConfig;
     this.policyEnforcer = policyEnforcer;
+    this.workBudgetScheduler = scheduledExecutorFactory.create(1, "node-work-budget-%d");
+  }
+
+  @VisibleForTesting
+  protected WorkBudgetQueryProcessingPool createWorkBudgetPool(
+      Query<?> query,
+      int executableSegments,
+      ResponseContext responseContext
+  )
+  {
+    return new WorkBudgetQueryProcessingPool(
+        queryProcessingPool,
+        query,
+        executableSegments,
+        responseContext,
+        emitter,
+        workBudgetScheduler
+    );
   }
 
   @Override
@@ -606,6 +633,11 @@ public class ServerManager implements QuerySegmentWalker
       queryPlus = queryPlus.withQuery(
           ResourceIdPopulatingQueryRunner.populateResourceId(queryPlus.getQuery())
       ).withQueryMetrics(toolChest);
+      if (serverConfig.getMaxNodeWorkBudgetMs() > 0) {
+        final Map<String, Object> context = new HashMap<>(queryPlus.getQuery().getContext());
+        WorkBudgetQueryProcessingPool.applyMaxNodeWorkBudget(context, serverConfig.getMaxNodeWorkBudgetMs());
+        queryPlus = queryPlus.withQuery(queryPlus.getQuery().withOverriddenContext(context));
+      }
       final Query<T> query = queryPlus.getQuery();
       final AtomicLong cpuTimeAccumulator = new AtomicLong(0L);
       final SegmentMapFunction segmentMapFn = JvmUtils.safeAccumulateThreadCpuTime(
@@ -639,9 +671,21 @@ public class ServerManager implements QuerySegmentWalker
             cpuTimeAccumulator,
             cacheKeyPrefix
         );
+        final QueryProcessingPool executionPool;
+        if ((query instanceof TopNQuery || query instanceof TimeseriesQuery || query instanceof GroupByQuery)
+            && query.context().getOrDefault(QueryContextParameters.NODE_WORK_BUDGET_MS) > 0) {
+          final int executableSegments = (int) segmentReferences.stream()
+              .filter(ref -> ref.getSegmentReference().filter(segment -> !segment.isTombstone()).isPresent())
+              .count();
+          final WorkBudgetQueryProcessingPool workPool = createWorkBudgetPool(query, executableSegments, responseContext);
+          closer.register(workPool);
+          executionPool = workPool;
+        } else {
+          executionPool = queryProcessingPool;
+        }
         final QueryRunner<T> queryRunner = CPUTimeMetricQueryRunner.safeBuild(
             new FinalizeResultsQueryRunner<>(
-                toolChest.mergeResults(factory.mergeRunners(queryProcessingPool, queryRunners), true),
+                toolChest.mergeResults(factory.mergeRunners(executionPool, queryRunners), true),
                 toolChest
             ),
             toolChest,
