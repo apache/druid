@@ -510,6 +510,42 @@ public class GroupByQueryQueryToolChestTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testResultLevelCacheKeyWithSubTotalsSpecAndDimensionOutputNames()
+  {
+    final GroupByQuery query1 = GroupByQuery
+        .builder()
+        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+        .setDimensions(
+            new DefaultDimensionSpec("quality", "a"),
+            new DefaultDimensionSpec("market", "b")
+        )
+        .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT)
+        .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
+        .setSubtotalsSpec(ImmutableList.of(ImmutableList.of("a"), ImmutableList.of()))
+        .build();
+
+    // Same subtotalsSpec, but "a" now refers to the other dimension.
+    final GroupByQuery query2 = query1.withDimensionSpecs(
+        ImmutableList.of(
+            new DefaultDimensionSpec("quality", "b"),
+            new DefaultDimensionSpec("market", "a")
+        )
+    );
+
+    final ObjectMapper mapper = TestHelper.makeJsonMapper();
+    final CacheStrategy<ResultRow, Object, GroupByQuery> strategy1 =
+        new GroupByQueryQueryToolChest(null, null).getCacheStrategy(query1, mapper);
+    final CacheStrategy<ResultRow, Object, GroupByQuery> strategy2 =
+        new GroupByQueryQueryToolChest(null, null).getCacheStrategy(query2, mapper);
+
+    Assertions.assertFalse(Arrays.equals(
+        strategy1.computeResultLevelCacheKey(query1),
+        strategy2.computeResultLevelCacheKey(query2)
+    ));
+  }
+
+  @Test
   public void testCacheStrategy() throws Exception
   {
     doTestCacheStrategy(ColumnType.STRING, "val1");

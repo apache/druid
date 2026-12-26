@@ -47,7 +47,8 @@ import java.util.Set;
  *
  * This aggregator factory takes following arguments
  *  - {@code name} - Name of aggregators
- *  - {@code groupings} - List of dimensions that the user is interested in tracking
+ *  - {@code groupings} - List of dimensions that the user is interested in tracking. Each one is the output name of a
+ *                         dimension, or the name of its input column if no dimension has that output name.
  *  - {@code keyDimensions} - The list of grouping dimensions being included in the result row. This list is a subset of
  *                             {@code groupings}. This argument cannot be passed by the user. It is set by druid engine
  *                             when a particular subtotal spec is being processed. Whenever druid engine processes a new
