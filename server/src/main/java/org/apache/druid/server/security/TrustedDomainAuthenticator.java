@@ -37,6 +37,7 @@ import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.EnumSet;
+import java.util.Enumeration;
 import java.util.Map;
 
 /**
@@ -119,11 +120,11 @@ public class TrustedDomainAuthenticator implements Authenticator
         if (useForwardedHeaders) {
           String forwarded_for = getForwardedAddress(request);
           if (forwarded_for != null) {
-            LOGGER.debug("Forwarded IP Address: %s", remoteAddr);
+            LOGGER.debug("Forwarded IP Address: %s", forwarded_for);
             remoteAddr = forwarded_for;
           }
         }
-        if (remoteAddr.endsWith(domain)) {
+        if (matchesDomain(remoteAddr, domain)) {
           request.setAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT, authenticationResult);
         }
         chain.doFilter(request, response);
@@ -141,12 +142,39 @@ public class TrustedDomainAuthenticator implements Authenticator
   private static String getForwardedAddress(ServletRequest request)
   {
     if (request instanceof HttpServletRequest) {
-      String forwarded_for = ((HttpServletRequest) request).getHeader(X_FORWARDED_FOR);
+      // A proxy may add its own X-Forwarded-For header after any the client sent (e.g. HAProxy's
+      // "option forwardfor"), so use the last header, not the first.
+      final Enumeration<String> headers = ((HttpServletRequest) request).getHeaders(X_FORWARDED_FOR);
+      String forwarded_for = null;
+      while (headers != null && headers.hasMoreElements()) {
+        forwarded_for = headers.nextElement();
+      }
       if (!Strings.isNullOrEmpty(forwarded_for)) {
-        return forwarded_for.split(",")[0];
+        // Use the rightmost entry: it is the one appended by the proxy closest to Druid. Entries to its
+        // left were supplied by the client or by upstream hops and cannot be trusted. The -1 limit keeps
+        // trailing empty entries, so a malformed value such as "a.test.com," falls back to the remote
+        // address instead of using "a.test.com".
+        final String[] hops = forwarded_for.split(",", -1);
+        final String last = hops[hops.length - 1].trim();
+        return last.isEmpty() ? null : last;
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if {@code address} equals {@code domain} or is a subdomain of it, i.e. ends with
+   * {@code "." + domain}. A bare suffix match is not enough: "nottest.com" must not match "test.com".
+   */
+  static boolean matchesDomain(String address, String domain)
+  {
+    if (address == null) {
+      return false;
+    }
+    if (domain.startsWith(".")) {
+      return address.endsWith(domain);
+    }
+    return address.equals(domain) || address.endsWith("." + domain);
   }
 
   @Override
