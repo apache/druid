@@ -26,6 +26,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import com.google.inject.Inject;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.common.guava.FutureUtils;
@@ -89,6 +90,16 @@ public class SupervisorManager implements SupervisorStatsProvider
   // SupervisorTaskAutoScaler could be null
   private final ConcurrentHashMap<String, SupervisorTaskAutoScaler> autoscalers = new ConcurrentHashMap<>();
   private final Object lock = new Object();
+
+  /**
+   * Guards atomic visibility transitions between {@link #supervisors} and {@link #restartingSupervisors}.
+   * Lock ordering: always acquire {@link #lock} before {@code supervisorVisibilityLock}.
+   * Never hold this lock across I/O, logging, or supervisor lifecycle callbacks.
+   */
+  private final Object supervisorVisibilityLock = new Object();
+
+  @GuardedBy("supervisorVisibilityLock")
+  private final Set<String> restartingSupervisors = new HashSet<>();
 
   private volatile boolean started = false;
   private final ObjectMapper jsonMapper;
@@ -300,9 +311,7 @@ public class SupervisorManager implements SupervisorStatsProvider
       if (!skipRestartIfUnmodified) {
         // Always stop/recreate and terminate tasks, persisting whenever the spec actually changed
         final boolean specChanged = isSpecChangedAndValidated(spec);
-        final SupervisorSpec existingSpec = possiblyStopAndRemoveSupervisorInternal(spec.getId(), false, true);
-        spec.merge(existingSpec);
-        createAndStartSupervisorInternal(spec, specChanged);
+        replaceSupervisorInternal(spec, specChanged, true, true);
         return SupervisorSpecUpdateResult.of(specChanged, SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS);
       }
 
@@ -338,9 +347,8 @@ public class SupervisorManager implements SupervisorStatsProvider
       }
 
       // Restart path: stop+recreate, persisting the changed spec.
-      boolean shouldTaskBeTerminated = action == SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS;
-      possiblyStopAndRemoveSupervisorInternal(spec.getId(), false, shouldTaskBeTerminated);
-      createAndStartSupervisorInternal(spec, true);
+      final boolean shouldTaskBeTerminated = action == SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS;
+      replaceSupervisorInternal(spec, true, shouldTaskBeTerminated, false);
       return SupervisorSpecUpdateResult.of(true, action);
     }
   }
@@ -697,8 +705,11 @@ public class SupervisorManager implements SupervisorStatsProvider
    * Checks if the given {@code supervisorId} represents a {@link SeekableStreamSupervisor}
    * and if the {@code taskId} is ready to publish its segments.
    *
-   * @return A future that completes successfully with true when the given
-   * {@code taskId} can proceed with publishing its segments.
+   * @return A future that completes with {@code true} when {@code taskId} can proceed with
+   * publishing its segments, or with {@code false} if the supervisor is currently restarting
+   * or the task cannot publish yet.
+   * @throws DruidException with {@link DruidException.Category#NOT_FOUND} if no supervisor with
+   * {@code supervisorId} exists and none is currently being restarted.
    */
   public ListenableFuture<Boolean> isTaskReadyToPublishSegments(
       String supervisorId,
@@ -707,7 +718,20 @@ public class SupervisorManager implements SupervisorStatsProvider
   )
   {
     InvalidInput.conditionalException(supervisorId != null, "'supervisorId' cannot be null");
-    Pair<Supervisor, SupervisorSpec> supervisor = supervisors.get(supervisorId);
+    final Pair<Supervisor, SupervisorSpec> supervisor;
+    final boolean isRestarting;
+    synchronized (supervisorVisibilityLock) {
+      isRestarting = restartingSupervisors.contains(supervisorId);
+      supervisor = isRestarting ? null : supervisors.get(supervisorId);
+    }
+    if (isRestarting) {
+      log.info(
+          "Supervisor[%s] is currently restarting; deferring segment publish for task[%s].",
+          supervisorId,
+          taskId
+      );
+      return Futures.immediateFuture(false);
+    }
     if (supervisor == null || supervisor.rhs == null) {
       throw NotFound.exception("Could not find supervisor[%s]", supervisorId);
     }
@@ -876,8 +900,47 @@ public class SupervisorManager implements SupervisorStatsProvider
     }
 
     SupervisorSpec nextState = suspend ? pair.rhs.createSuspendedSpec() : pair.rhs.createRunningSpec();
-    possiblyStopAndRemoveSupervisorInternal(nextState.getId(), false, true);
-    return createAndStartSupervisorInternal(nextState, true);
+    return replaceSupervisorInternal(nextState, true, true, false);
+  }
+
+  /**
+   * Stops an existing supervisor and replaces it with a new supervisor created from {@code spec}.
+   * Keeps {@code spec.getId()} in {@link #restartingSupervisors} until the replacement is registered
+   * in {@link #supervisors} so concurrent publish-readiness checks do not observe a missing supervisor.
+   * <p/>
+   * Caller must hold {@link #lock}.
+   */
+  private boolean replaceSupervisorInternal(
+      SupervisorSpec spec,
+      boolean persistSpec,
+      boolean terminateTasks,
+      boolean mergeExistingSpec
+  )
+  {
+    final String id = spec.getId();
+    final boolean isExisting = supervisors.containsKey(id);
+    if (isExisting) {
+      synchronized (supervisorVisibilityLock) {
+        restartingSupervisors.add(id);
+      }
+    }
+
+    boolean replaced = false;
+    try {
+      final SupervisorSpec existingSpec = possiblyStopAndRemoveSupervisorInternal(id, false, terminateTasks);
+      if (mergeExistingSpec) {
+        spec.merge(existingSpec);
+      }
+      replaced = createAndStartSupervisorInternal(spec, persistSpec);
+      return replaced;
+    }
+    finally {
+      if (isExisting && !replaced) {
+        synchronized (supervisorVisibilityLock) {
+          restartingSupervisors.remove(id);
+        }
+      }
+    }
   }
 
   /**
@@ -915,7 +978,10 @@ public class SupervisorManager implements SupervisorStatsProvider
       metadataSupervisorManager.insert(id, spec);
     }
 
-    supervisors.put(id, Pair.of(supervisor, spec));
+    synchronized (supervisorVisibilityLock) {
+      supervisors.put(id, Pair.of(supervisor, spec));
+      restartingSupervisors.remove(id);
+    }
     if (autoscaler != null) {
       autoscalers.put(id, autoscaler);
     }
