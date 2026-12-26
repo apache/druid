@@ -152,12 +152,6 @@ public class TestLoadQueuePeon implements LoadQueuePeon
   }
 
   @Override
-  public Set<DataSegment> getTimedOutSegments()
-  {
-    return Collections.emptySet();
-  }
-
-  @Override
   public void markSegmentToDrop(DataSegment segmentToLoad)
   {
 

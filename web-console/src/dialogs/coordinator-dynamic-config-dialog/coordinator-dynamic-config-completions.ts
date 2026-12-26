@@ -87,10 +87,6 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
         documentation: 'Pause all coordination duties while keeping API available (default: false)',
       },
       {
-        value: 'replicateAfterLoadTimeout',
-        documentation: 'Replicate segments that failed to load due to timeout (default: false)',
-      },
-      {
         value: 'useRoundRobinSegmentAssignment',
         documentation: 'Use round robin for segment assignment (default: true)',
       },
@@ -146,13 +142,6 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
     completions: [
       { value: 'true', documentation: 'Pause coordination duties' },
       { value: 'false', documentation: 'Resume coordination duties (default)' },
-    ],
-  },
-  {
-    path: '$.replicateAfterLoadTimeout',
-    completions: [
-      { value: 'true', documentation: 'Enable replication after load timeout' },
-      { value: 'false', documentation: 'Disable replication after load timeout (default)' },
     ],
   },
   {

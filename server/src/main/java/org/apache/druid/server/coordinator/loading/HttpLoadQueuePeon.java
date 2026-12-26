@@ -698,12 +698,6 @@ public class HttpLoadQueuePeon implements LoadQueuePeon
   }
 
   @Override
-  public Set<DataSegment> getTimedOutSegments()
-  {
-    return Collections.emptySet();
-  }
-
-  @Override
   public List<SegmentHolder> getSegmentsInQueue()
   {
     final List<SegmentHolder> segmentsInQueue;
