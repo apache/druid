@@ -306,43 +306,73 @@ public class SupervisorManager implements SupervisorStatsProvider
         return SupervisorSpecUpdateResult.of(specChanged, SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS);
       }
 
+      final SupervisorSpecUpdateResult result = validateSupervisorUpdateInternal(spec);
+      if (!result.isModified()) {
+        return result;
+      }
+
       final Pair<Supervisor, SupervisorSpec> current = supervisors.get(spec.getId());
       final boolean isNew = current == null || current.rhs == null;
 
       if (isNew) {
-        // merge() self-initializes taskCount from taskCountStart for a new autoscaling supervisor (no existing spec).
-        spec.merge(null);
         createAndStartSupervisorInternal(spec, true);
-        return SupervisorSpecUpdateResult.of(true, SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS);
+        return result;
       }
 
-      final SupervisorSpec currentSpec = current.rhs;
-      if (!areSpecBytesChanged(spec, currentSpec)) {
-        return SupervisorSpecUpdateResult.of(false, SupervisorSpecUpdateAction.NONE);
-      }
-
-      // merge() may carry forward omitted fields (e.g. taskCount); compare the effective spec.
-      spec.merge(currentSpec);
-      if (!areSpecBytesChanged(spec, currentSpec)) {
-        return SupervisorSpecUpdateResult.of(false, SupervisorSpecUpdateAction.NONE);
-      }
-
-      // The effective (merged) spec is what will be persisted, so validate that transition exactly once.
-      currentSpec.validateSpecUpdateTo(spec);
-
-      SupervisorSpecUpdateAction action = currentSpec.getActionOnUpdateTo(spec);
-      if (action == SupervisorSpecUpdateAction.NONE) {
+      if (result.getAction() == SupervisorSpecUpdateAction.NONE) {
         metadataSupervisorManager.insert(spec.getId(), spec);
         supervisors.put(spec.getId(), Pair.of(current.lhs, spec));
-        return SupervisorSpecUpdateResult.of(true, SupervisorSpecUpdateAction.NONE);
+        return result;
       }
 
       // Restart path: stop+recreate, persisting the changed spec.
-      boolean shouldTaskBeTerminated = action == SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS;
+      boolean shouldTaskBeTerminated = result.getAction() == SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS;
       possiblyStopAndRemoveSupervisorInternal(spec.getId(), false, shouldTaskBeTerminated);
       createAndStartSupervisorInternal(spec, true);
-      return SupervisorSpecUpdateResult.of(true, action);
+      return result;
     }
+  }
+
+  /** Validates {@code spec} as an update without applying it. May {@link SupervisorSpec#merge} into {@code spec}. */
+  public SupervisorSpecUpdateResult validateSupervisorUpdate(final SupervisorSpec spec)
+  {
+    Preconditions.checkState(started, "SupervisorManager not started");
+    Preconditions.checkNotNull(spec, "spec");
+    Preconditions.checkNotNull(spec.getId(), "spec.getId()");
+    Preconditions.checkNotNull(spec.getDataSources(), "spec.getDatasources()");
+
+    synchronized (lock) {
+      Preconditions.checkState(started, "SupervisorManager not started");
+      return validateSupervisorUpdateInternal(spec);
+    }
+  }
+
+  private SupervisorSpecUpdateResult validateSupervisorUpdateInternal(final SupervisorSpec spec)
+  {
+    final Pair<Supervisor, SupervisorSpec> current = supervisors.get(spec.getId());
+    final boolean isNew = current == null || current.rhs == null;
+
+    if (isNew) {
+      // merge() self-initializes taskCount from taskCountStart for a new autoscaling supervisor (no existing spec).
+      spec.merge(null);
+      return SupervisorSpecUpdateResult.of(true, SupervisorSpecUpdateAction.RESTART_SUPERVISOR_AND_TASKS);
+    }
+
+    final SupervisorSpec currentSpec = current.rhs;
+    if (!areSpecBytesChanged(spec, currentSpec)) {
+      return SupervisorSpecUpdateResult.of(false, SupervisorSpecUpdateAction.NONE);
+    }
+
+    // merge() may carry forward omitted fields (e.g. taskCount); compare the effective spec.
+    spec.merge(currentSpec);
+    if (!areSpecBytesChanged(spec, currentSpec)) {
+      return SupervisorSpecUpdateResult.of(false, SupervisorSpecUpdateAction.NONE);
+    }
+
+    // The effective (merged) spec is what will be persisted, so validate that transition exactly once.
+    currentSpec.validateSpecUpdateTo(spec);
+
+    return SupervisorSpecUpdateResult.of(true, currentSpec.getActionOnUpdateTo(spec));
   }
 
   /** Byte-level diff against the running spec; validates allowed updates when bytes differ. */

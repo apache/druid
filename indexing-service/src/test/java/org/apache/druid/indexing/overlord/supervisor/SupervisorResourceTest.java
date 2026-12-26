@@ -414,6 +414,73 @@ public class SupervisorResourceTest extends EasyMockSupport
   }
 
   @Test
+  public void testSpecValidate() throws Exception
+  {
+    final SupervisorSpec spec = new NoopSupervisorSpec("my-id", Collections.singletonList("datasource1"));
+
+    EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.of(supervisorManager)).times(2);
+    EasyMock.expect(supervisorManager.validateSupervisorUpdate(spec))
+            .andReturn(SupervisorSpecUpdateResult.of(true, SupervisorSpecUpdateAction.NONE));
+    EasyMock.expect(supervisorManager.getSupervisorSpec("my-id")).andReturn(Optional.of(spec));
+    setupMockRequest();
+    EasyMock.expect(authConfig.isEnableInputSourceSecurity()).andReturn(true);
+    replayAll();
+
+    Response response = supervisorResource.specValidate(spec, request);
+    final Response getResponse = supervisorResource.specGet("my-id");
+    verifyAll();
+
+    Assertions.assertEquals(200, response.getStatus());
+    final SupervisorResource.SpecValidationResponse entity =
+        (SupervisorResource.SpecValidationResponse) response.getEntity();
+    Assertions.assertEquals("my-id", entity.id());
+    Assertions.assertTrue(entity.modified());
+    Assertions.assertFalse(entity.restarted());
+
+    // The spec must be serialized with its type, exactly as returned by specGet
+    final String specJson = OBJECT_MAPPER.writeValueAsString(getResponse.getEntity());
+    Assertions.assertTrue(specJson.contains("\"type\":\"NoopSupervisorSpec\""));
+    Assertions.assertTrue(OBJECT_MAPPER.writeValueAsString(entity).contains("\"spec\":" + specJson));
+    resetAll();
+
+    EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.absent());
+    replayAll();
+
+    response = supervisorResource.specValidate(spec, request);
+    verifyAll();
+
+    Assertions.assertEquals(503, response.getStatus());
+  }
+
+  @Test
+  public void testSpecValidateWithInputSourceSecurityEnabledUnauthorized()
+  {
+    SupervisorSpec spec = new TestSupervisorSpec("my-id", null, null)
+    {
+
+      @Override
+      public List<String> getDataSources()
+      {
+        return Collections.singletonList("datasource1");
+      }
+    };
+
+    EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.of(supervisorManager));
+    EasyMock.expect(request.getAttribute(AuthConfig.DRUID_ALLOW_UNSECURED_PATH)).andReturn(null).atLeastOnce();
+    EasyMock.expect(request.getAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED)).andReturn(null).atLeastOnce();
+    EasyMock.expect(request.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT)).andReturn(
+        new AuthenticationResult("notdruid", "druid", null, null)
+    ).atLeastOnce();
+    request.setAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED, false);
+    EasyMock.expectLastCall().anyTimes();
+    EasyMock.expect(authConfig.isEnableInputSourceSecurity()).andReturn(true);
+    replayAll();
+
+    Assertions.assertThrows(ForbiddenException.class, () -> supervisorResource.specValidate(spec, request));
+    verifyAll();
+  }
+
+  @Test
   public void testSpecGetAll()
   {
     EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.of(supervisorManager));

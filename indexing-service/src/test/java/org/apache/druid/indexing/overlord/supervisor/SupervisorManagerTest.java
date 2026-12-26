@@ -401,6 +401,79 @@ public class SupervisorManagerTest extends EasyMockSupport
   }
 
   @Test
+  public void testValidateSupervisorUpdate_newSpec_isModifiedButNotCreated()
+  {
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(ImmutableMap.of());
+    // No insert and no start expected for a validation.
+    replayAll();
+
+    manager.start();
+    final SupervisorSpecUpdateResult result =
+        manager.validateSupervisorUpdate(new TestSupervisorSpec("id1", supervisor1));
+    Assertions.assertTrue(result.isModified());
+    Assertions.assertTrue(result.isRestarted());
+    Assertions.assertTrue(manager.getSupervisorIds().isEmpty());
+    verifyAll();
+  }
+
+  @Test
+  public void testValidateSupervisorUpdate_identicalSpec_isNotModified()
+  {
+    final Map<String, SupervisorSpec> existingSpecs = Map.of("id1", new TestSupervisorSpec("id1", supervisor1));
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(existingSpecs);
+    supervisor1.start();
+    EasyMock.expect(supervisor1.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    replayAll();
+
+    manager.start();
+    final SupervisorSpecUpdateResult result =
+        manager.validateSupervisorUpdate(new TestSupervisorSpec("id1", supervisor1));
+    Assertions.assertFalse(result.isModified());
+    Assertions.assertFalse(result.isRestarted());
+    verifyAll();
+  }
+
+  @Test
+  public void testValidateSupervisorUpdate_changedRequiringRestart_doesNotRestart()
+  {
+    final SupervisorSpec existing = new VersionedTestSupervisorSpec("id1", supervisor1, 1, true);
+    final Map<String, SupervisorSpec> existingSpecs = Map.of("id1", existing);
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(existingSpecs);
+    supervisor1.start();
+    EasyMock.expect(supervisor1.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    // No stop and no insert expected, so verifyAll() asserts that the supervisor is left running.
+    replayAll();
+
+    manager.start();
+    final SupervisorSpecUpdateResult result =
+        manager.validateSupervisorUpdate(new VersionedTestSupervisorSpec("id1", supervisor1, 2));
+    Assertions.assertTrue(result.isModified());
+    Assertions.assertTrue(result.isRestarted());
+    Assertions.assertSame(existing, manager.getSupervisorSpec("id1").get());
+    verifyAll();
+  }
+
+  @Test
+  public void testValidateSupervisorUpdate_mergesBeforeDiff()
+  {
+    final Map<String, SupervisorSpec> existingSpecs =
+        Map.of("id1", new MergingVersionedTestSupervisorSpec("id1", supervisor1, 1));
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(existingSpecs);
+    supervisor1.start();
+    EasyMock.expect(supervisor1.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    replayAll();
+
+    manager.start();
+    final MergingVersionedTestSupervisorSpec updated =
+        new MergingVersionedTestSupervisorSpec("id1", supervisor1, null);
+    final SupervisorSpecUpdateResult result = manager.validateSupervisorUpdate(updated);
+    Assertions.assertFalse(result.isModified());
+    Assertions.assertFalse(result.isRestarted());
+    Assertions.assertEquals(Integer.valueOf(1), updated.getVersion());
+    verifyAll();
+  }
+
+  @Test
   public void testShouldUpdateSupervisorIllegalEvolution()
   {
     SupervisorSpec spec = new TestSupervisorSpec("id1", supervisor1)
