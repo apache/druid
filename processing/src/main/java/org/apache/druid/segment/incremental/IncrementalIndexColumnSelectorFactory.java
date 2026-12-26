@@ -143,7 +143,12 @@ class IncrementalIndexColumnSelectorFactory implements ColumnSelectorFactory, Ro
       return DimensionSelector.constant(null, extractionFn);
     } else {
       final DimensionIndexer indexer = dimensionDesc.getIndexer();
-      return indexer.makeDimensionSelector(dimensionSpec, rowHolder, dimensionDesc);
+      return indexer.makeDimensionSelector(
+          dimensionSpec,
+          rowHolder,
+          dimensionDesc,
+          () -> getColumnCapabilities(dimension)
+      );
     }
   }
 
