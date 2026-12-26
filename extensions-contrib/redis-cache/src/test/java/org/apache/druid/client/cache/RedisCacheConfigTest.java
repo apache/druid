@@ -31,9 +31,28 @@ import redis.clients.jedis.JedisClientConfig;
 import redis.clients.jedis.SslVerifyMode;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 
 public class RedisCacheConfigTest
 {
+  @Test
+  public void testCreateWithUnresponsiveRedis() throws IOException
+  {
+    // Allow TCP connections without serving Redis, so initialization waits for the configured read timeout.
+    try (final ServerSocket endpoint = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      final RedisCacheConfig config = new ObjectMapper().readValue(
+          "{\"host\": \"" + endpoint.getInetAddress().getHostAddress() + "\","
+          + "\"port\": " + endpoint.getLocalPort() + ", \"timeout\": 100}",
+          RedisCacheConfig.class
+      );
+      try (final Cache cache = RedisCacheFactory.create(config)) {
+        Assertions.assertInstanceOf(RedisStandaloneCache.class, cache);
+        Assertions.assertNull(cache.get(new Cache.NamedKey("unavailable", new byte[]{1})));
+      }
+    }
+  }
+
   @Test
   public void testClusterPriority() throws IOException
   {

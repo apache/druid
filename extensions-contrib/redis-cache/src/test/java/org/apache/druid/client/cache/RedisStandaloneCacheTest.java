@@ -21,6 +21,8 @@ package org.apache.druid.client.cache;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.fppt.jedismock.RedisServer;
+import com.github.fppt.jedismock.operations.server.MockExecutor;
+import com.github.fppt.jedismock.server.ServiceOptions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
@@ -39,11 +41,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import redis.clients.jedis.RedisClient;
 
 import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache>
 {
@@ -51,8 +53,21 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   private static final byte[] HO = StringUtils.toUtf8("hooooooooooooooooooo");
 
   private RedisServer server;
+  private final AtomicInteger helloCount = new AtomicInteger();
   private final RedisCacheConfig cacheConfig = new RedisCacheConfig()
   {
+    @Override
+    public String getHost()
+    {
+      return server.getHost();
+    }
+
+    @Override
+    public int getPort()
+    {
+      return server.getBindPort();
+    }
+
     @Override
     public DurationConfig getTimeout()
     {
@@ -69,15 +84,30 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   @BeforeEach
   public void initializeCache() throws IOException
   {
-    server = RedisServer.newRedisServer().start();
-    final RedisClient client = RedisClient.create(server.getHost(), server.getBindPort());
-    cache = new RedisStandaloneCache(client, cacheConfig);
+    server = RedisServer.newRedisServer()
+                        .setOptions(ServiceOptions.withInterceptor((state, name, params) -> {
+                          if ("hello".equalsIgnoreCase(name)) {
+                            helloCount.incrementAndGet();
+                          }
+                          return MockExecutor.proceed(state, name, params);
+                        }))
+                        .start();
+    cache = (RedisStandaloneCache) RedisCacheFactory.create(cacheConfig);
   }
 
   @AfterEach
   public void closeCache() throws IOException
   {
+    cache.close();
     server.stop();
+  }
+
+  @Test
+  public void testDoesNotNegotiateProtocol()
+  {
+    put(cache, "a", HI, 1);
+    Assertions.assertEquals(1, get(cache, "a", HI));
+    Assertions.assertEquals(0, helloCount.get());
   }
 
   @Override
