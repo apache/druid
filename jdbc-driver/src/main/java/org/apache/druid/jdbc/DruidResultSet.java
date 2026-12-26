@@ -243,11 +243,7 @@ public class DruidResultSet implements ResultSet
   @Nullable
   public BigDecimal getBigDecimal(final int columnIndex, final int scale) throws SQLException
   {
-    final BigDecimal value = getBigDecimal(columnIndex);
-    if (value == null) {
-      return null;
-    }
-    return value.setScale(scale, RoundingMode.HALF_UP);
+    return getScaledBigDecimal(columnIndex, scale);
   }
 
   @Override
@@ -351,7 +347,7 @@ public class DruidResultSet implements ResultSet
   @Override
   public BigDecimal getBigDecimal(final String columnLabel, final int scale) throws SQLException
   {
-    return getBigDecimal(findColumn(columnLabel), scale);
+    return getScaledBigDecimal(findColumn(columnLabel), scale);
   }
 
   @Override
@@ -1532,6 +1528,19 @@ public class DruidResultSet implements ResultSet
     final Object value = currentRow[columnIndex - 1]; // JDBC columns are 1-based
     lastValueWasNull = value == null;
     return value;
+  }
+
+  /**
+   * Reads and rounds a decimal for JDBC's legacy scale overloads, preserving null values.
+   */
+  @Nullable
+  private BigDecimal getScaledBigDecimal(final int columnIndex, final int scale) throws SQLException
+  {
+    final BigDecimal value = getBigDecimal(columnIndex);
+    if (value == null) {
+      return null;
+    }
+    return value.setScale(scale, RoundingMode.HALF_UP);
   }
 
   /**

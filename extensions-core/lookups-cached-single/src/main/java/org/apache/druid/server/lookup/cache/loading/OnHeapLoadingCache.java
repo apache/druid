@@ -26,10 +26,10 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import org.apache.druid.java.util.common.logger.Logger;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 
@@ -87,10 +87,10 @@ public class OnHeapLoadingCache<K, V> implements LoadingCache<K, V>
                                        .initialCapacity(this.initialCapacity)
                                        .recordStats();
     if (this.expireAfterAccess != null) {
-      builder.expireAfterAccess(expireAfterAccess, TimeUnit.MILLISECONDS);
+      builder.expireAfterAccess(Duration.ofMillis(expireAfterAccess));
     }
     if (this.expireAfterWrite != null) {
-      builder.expireAfterWrite(this.expireAfterWrite, TimeUnit.MILLISECONDS);
+      builder.expireAfterWrite(Duration.ofMillis(this.expireAfterWrite));
     }
     if (this.maximumSize != null) {
       builder.maximumSize(this.maximumSize);

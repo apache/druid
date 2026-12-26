@@ -19,6 +19,8 @@
 
 package org.apache.druid.security.kerberos;
 
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Throwables;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.hadoop.security.authentication.client.AuthenticationException;
@@ -40,10 +42,11 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.File;
 import java.io.IOException;
 import java.security.PrivilegedActionException;
-import java.security.PrivilegedExceptionAction;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionException;
 import java.util.regex.Pattern;
 
 public class DruidKerberosAuthenticationHandler extends KerberosAuthenticationHandler
@@ -120,15 +123,7 @@ public class DruidKerberosAuthenticationHandler extends KerberosAuthenticationHa
         loginContexts.add(loginContext);
       }
       try {
-        gssManager = Subject.doAs(serverSubject, new PrivilegedExceptionAction<>()
-        {
-
-          @Override
-          public GSSManager run()
-          {
-            return GSSManager.getInstance();
-          }
-        });
+        gssManager = callAs(serverSubject, GSSManager::getInstance);
       }
       catch (PrivilegedActionException ex) {
         throw ex.getException();
@@ -157,11 +152,11 @@ public class DruidKerberosAuthenticationHandler extends KerberosAuthenticationHa
       final byte[] clientToken = StringUtils.decodeBase64String(authorization);
       final String serverName = request.getServerName();
       try {
-        token = Subject.doAs(serverSubject, new PrivilegedExceptionAction<>()
+        token = callAs(serverSubject, new Callable<>()
         {
 
           @Override
-          public AuthenticationToken run() throws Exception
+          public AuthenticationToken call() throws Exception
           {
             AuthenticationToken token = null;
             GSSContext gssContext = null;
@@ -223,5 +218,22 @@ public class DruidKerberosAuthenticationHandler extends KerberosAuthenticationHa
       }
     }
     return token;
+  }
+
+  /**
+   * Runs with the given subject while preserving the checked and unchecked exception handling of the callers.
+   */
+  @VisibleForTesting
+  static <T> T callAs(final Subject subject, final Callable<T> action) throws PrivilegedActionException
+  {
+    try {
+      return Subject.callAs(subject, action);
+    }
+    catch (CompletionException ex) {
+      // callAs wraps every Exception; doAs propagated unchecked exceptions and wrapped only checked exceptions.
+      final Throwable cause = ex.getCause();
+      Throwables.throwIfUnchecked(cause);
+      throw new PrivilegedActionException((Exception) cause);
+    }
   }
 }
