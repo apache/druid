@@ -27,6 +27,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.segment.TestDataSource;
+import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.CoordinatorDynamicConfig;
 import org.apache.druid.server.coordinator.DruidCluster;
@@ -136,6 +137,50 @@ public class StrategicSegmentAssignerPartialTest
     Assertions.assertEquals(1L, stats.getSegmentStat(Stats.Segments.PARTIAL_ASSIGNED, TIER2, segment.getDataSource()));
     Assertions.assertEquals(profile, ((TestLoadQueuePeon) s1.getPeon()).getProfileFor(segment));
     Assertions.assertEquals(profile, ((TestLoadQueuePeon) s2.getPeon()).getProfileFor(segment));
+  }
+
+  @Test
+  public void testReplicateSegmentPartiallyPrefersServerAlreadyServingMatchingLoadSpec()
+  {
+    // predecessor and segment are distinct segments sharing the same (hardcoded) load spec; predecessor is loaded as
+    // a full replica on a server that announces deepStoragePathCacheEntries. segment has no relationship to any
+    // server yet, so its fresh partial load should prefer that server over the otherwise-equivalent empty one.
+    final DataSegment predecessor = createSegment(Intervals.of("2024-01-01/2024-01-02"));
+    final DataSegment segment = createSegment(Intervals.of("2024-01-02/2024-01-03"));
+
+    final ServerHolder matching =
+        createServerWithLoadedAnnouncingDeepStoragePathCacheEntries(TIER1, predecessor, null);
+    final ServerHolder empty = createServer(TIER1);
+    final DruidCluster cluster = DruidCluster.builder().addTier(TIER1, matching, empty).build();
+
+    final DruidCoordinatorRuntimeParams params = makeRuntimeParams(
+        cluster,
+        CoordinatorDynamicConfig.builder()
+                                .withSmartSegmentLoading(false)
+                                .withUseRoundRobinSegmentAssignment(false)
+                                .withPreferAssignmentBySegmentLoadSpec(true),
+        segment
+    );
+    params.getSegmentAssigner()
+          .replicateSegmentPartially(segment, profileForRevenue(), ImmutableMap.of(TIER1, 1));
+
+    Assertions.assertTrue(matching.getLoadingSegments().contains(segment));
+    Assertions.assertFalse(empty.getLoadingSegments().contains(segment));
+  }
+
+  @Test
+  public void testServersByLoadSpecIsNotPopulatedWhenPreferenceIsDisabled()
+  {
+    // matching serves a full-load segment that would otherwise be tracked by load spec. With the preference
+    // disabled, SegmentReplicaCountMap must never populate that map at all, not just decline to use it, since it is
+    // kept in memory for the life of every coordinator run.
+    final DataSegment predecessor = createSegment(Intervals.of("2024-01-01/2024-01-02"));
+    final ServerHolder matching =
+        createServerWithLoadedAnnouncingDeepStoragePathCacheEntries(TIER1, predecessor, null);
+    final DruidCluster cluster = DruidCluster.builder().addTier(TIER1, matching).build();
+
+    final SegmentReplicaCountMap replicaCountMap = SegmentReplicaCountMap.create(cluster, false);
+    Assertions.assertTrue(replicaCountMap.isServersByLoadSpecEmpty());
   }
 
   @Test
@@ -1085,17 +1130,27 @@ public class StrategicSegmentAssignerPartialTest
 
   private DruidCoordinatorRuntimeParams makeRuntimeParams(DruidCluster cluster, DataSegment... segments)
   {
+    return makeRuntimeParams(
+        cluster,
+        CoordinatorDynamicConfig.builder()
+                                .withSmartSegmentLoading(false)
+                                .withUseRoundRobinSegmentAssignment(false),
+        segments
+    );
+  }
+
+  private DruidCoordinatorRuntimeParams makeRuntimeParams(
+      DruidCluster cluster,
+      CoordinatorDynamicConfig.Builder dynamicConfig,
+      DataSegment... segments
+  )
+  {
     return DruidCoordinatorRuntimeParams
         .builder()
         .withDruidCluster(cluster)
         .withBalancerStrategy(balancerStrategy)
         .withUsedSegments(segments)
-        .withDynamicConfigs(
-            CoordinatorDynamicConfig.builder()
-                                    .withSmartSegmentLoading(false)
-                                    .withUseRoundRobinSegmentAssignment(false)
-                                    .build()
-        )
+        .withDynamicConfigs(dynamicConfig.build())
         .withSegmentAssignerUsing(loadQueueManager)
         .build();
   }
@@ -1104,6 +1159,18 @@ public class StrategicSegmentAssignerPartialTest
   {
     final String serverName = "hist_" + tier + "_" + serverId.incrementAndGet();
     return new DruidServer(serverName, serverName, null, 10L << 30, null, ServerType.HISTORICAL, tier, 0);
+  }
+
+  /**
+   * Creates a server that announces {@code deepStoragePathCacheEntries}, for tests exercising assignment preference
+   * by matching load spec.
+   */
+  private DruidServer createDruidServerAnnouncingDeepStoragePathCacheEntries(String tier)
+  {
+    final String serverName = "hist_" + tier + "_" + serverId.incrementAndGet();
+    return new DruidServer(
+        new DruidServerMetadata(serverName, serverName, null, 10L << 30, null, ServerType.HISTORICAL, tier, 0, true)
+    );
   }
 
   private ServerHolder createServer(String tier, DataSegment... segments)
@@ -1123,6 +1190,20 @@ public class StrategicSegmentAssignerPartialTest
   private ServerHolder createServerWithLoaded(String tier, DataSegment segment, @Nullable PartialLoadProfile profile)
   {
     final DruidServer server = createDruidServer(tier);
+    server.addDataSegment(segment, profile);
+    return new ServerHolder(server.toImmutableDruidServer(), new TestLoadQueuePeon());
+  }
+
+  /**
+   * Creates a server announcing {@code deepStoragePathCacheEntries} that already serves the given segment.
+   */
+  private ServerHolder createServerWithLoadedAnnouncingDeepStoragePathCacheEntries(
+      String tier,
+      DataSegment segment,
+      @Nullable PartialLoadProfile profile
+  )
+  {
+    final DruidServer server = createDruidServerAnnouncingDeepStoragePathCacheEntries(tier);
     server.addDataSegment(segment, profile);
     return new ServerHolder(server.toImmutableDruidServer(), new TestLoadQueuePeon());
   }

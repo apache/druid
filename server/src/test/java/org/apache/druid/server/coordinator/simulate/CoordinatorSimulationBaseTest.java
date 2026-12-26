@@ -23,6 +23,7 @@ import org.apache.druid.client.DruidServer;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.metrics.MetricsVerifier;
 import org.apache.druid.segment.TestDataSource;
+import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.coordinator.CoordinatorDynamicConfig;
 import org.apache.druid.server.coordinator.CreateDataSegments;
@@ -225,6 +226,18 @@ public abstract class CoordinatorSimulationBaseTest implements
   {
     final String name = tier + "__" + "hist__" + uniqueIdInTier;
     return new DruidServer(name, name, name, serverSizeMb << 20, null, ServerType.HISTORICAL, tier, 1);
+  }
+
+  /**
+   * Creates a historical that announces {@code deepStoragePathCacheEntries}, for tests exercising
+   * load-spec-based assignment preference.
+   */
+  static DruidServer createHistoricalWithDeepStoragePathCacheEntries(int uniqueIdInTier, String tier, long serverSizeMb)
+  {
+    final String name = tier + "__" + "hist__" + uniqueIdInTier;
+    return new DruidServer(
+        new DruidServerMetadata(name, name, name, serverSizeMb << 20, null, ServerType.HISTORICAL, tier, 1, true)
+    );
   }
 
   // Utility and constant holder classes

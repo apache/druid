@@ -39,6 +39,7 @@ export interface CoordinatorDynamicConfig {
   replicateAfterLoadTimeout?: boolean;
   useRoundRobinSegmentAssignment?: boolean;
   smartSegmentLoading?: boolean;
+  preferAssignmentBySegmentLoadSpec?: boolean;
   turboLoadingNodes?: string[];
   historicalTierAliases?: Record<string, string[]>;
 
@@ -158,6 +159,19 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
 
   // End "smart" segment loading section
 
+  {
+    name: 'preferAssignmentBySegmentLoadSpec',
+    type: 'boolean',
+    defaultValue: true,
+    info: (
+      <>
+        Boolean flag for whether segment assignment should prefer a Historical already serving a
+        different segment with the same load spec, so the Historical can reuse its cached copy
+        instead of downloading from deep storage again. Only applies to Historicals that announce
+        support for this.
+      </>
+    ),
+  },
   {
     name: 'decommissioningNodes',
     type: 'string-array',

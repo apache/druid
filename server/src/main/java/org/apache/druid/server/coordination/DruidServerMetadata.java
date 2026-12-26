@@ -68,7 +68,7 @@ public class DruidServerMetadata
     this.priority = priority;
     this.deepStoragePathCacheEntries = Boolean.TRUE.equals(deepStoragePathCacheEntries);
   }
-  
+
   public DruidServerMetadata(
       String name,
       @Nullable String hostAndPort,

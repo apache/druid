@@ -36,6 +36,7 @@ import org.joda.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -56,6 +57,7 @@ public class CreateDataSegments
 
   private String version = "1";
   private CompactionState compactionState = null;
+  private Map<String, Object> loadSpec = Collections.emptyMap();
 
   // Plus fields
   private Boolean used;
@@ -103,6 +105,12 @@ public class CreateDataSegments
   public CreateDataSegments withCompactionState(CompactionState compactionState)
   {
     this.compactionState = compactionState;
+    return this;
+  }
+
+  public CreateDataSegments withLoadSpec(Map<String, Object> loadSpec)
+  {
+    this.loadSpec = loadSpec;
     return this;
   }
 
@@ -196,7 +204,8 @@ public class CreateDataSegments
                 compactionState,
                 sizeInBytes,
                 numRows,
-                indexingStateFingerprint
+                indexingStateFingerprint,
+                loadSpec
             )
         );
       }
@@ -237,14 +246,15 @@ public class CreateDataSegments
         CompactionState compactionState,
         long size,
         Integer numRows,
-        String indexingStateFingerprint
+        String indexingStateFingerprint,
+        Map<String, Object> loadSpec
     )
     {
       super(
           datasource,
           interval,
           version,
-          Collections.emptyMap(),
+          loadSpec,
           Collections.emptyList(),
           Collections.emptyList(),
           Collections.emptyList(),

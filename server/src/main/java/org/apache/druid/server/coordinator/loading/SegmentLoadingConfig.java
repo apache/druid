@@ -40,6 +40,7 @@ public class SegmentLoadingConfig
   private final int balancerComputeThreads;
 
   private final boolean useRoundRobinSegmentAssignment;
+  private final boolean preferAssignmentBySegmentLoadSpec;
 
   private final Map<String, Set<String>> historicalTierAliases;
   private final Map<String, String> tierToAliasName;
@@ -68,6 +69,7 @@ public class SegmentLoadingConfig
           60,
           true,
           numBalancerThreads,
+          dynamicConfig.isPreferAssignmentBySegmentLoadSpec(),
           dynamicConfig.getHistoricalTierAliases(),
           dynamicConfig.getTierToAliasName()
       );
@@ -79,6 +81,7 @@ public class SegmentLoadingConfig
           dynamicConfig.getReplicantLifetime(),
           dynamicConfig.isUseRoundRobinSegmentAssignment(),
           dynamicConfig.getBalancerComputeThreads(),
+          dynamicConfig.isPreferAssignmentBySegmentLoadSpec(),
           dynamicConfig.getHistoricalTierAliases(),
           dynamicConfig.getTierToAliasName()
       );
@@ -91,6 +94,7 @@ public class SegmentLoadingConfig
       int maxLifetimeInLoadQueue,
       boolean useRoundRobinSegmentAssignment,
       int balancerComputeThreads,
+      boolean preferAssignmentBySegmentLoadSpec,
       Map<String, Set<String>> historicalTierAliases,
       Map<String, String> tierToAliasName
   )
@@ -100,6 +104,7 @@ public class SegmentLoadingConfig
     this.maxLifetimeInLoadQueue = maxLifetimeInLoadQueue;
     this.useRoundRobinSegmentAssignment = useRoundRobinSegmentAssignment;
     this.balancerComputeThreads = balancerComputeThreads;
+    this.preferAssignmentBySegmentLoadSpec = preferAssignmentBySegmentLoadSpec;
     this.historicalTierAliases = historicalTierAliases;
     this.tierToAliasName = tierToAliasName;
   }
@@ -117,6 +122,11 @@ public class SegmentLoadingConfig
   public boolean isUseRoundRobinSegmentAssignment()
   {
     return useRoundRobinSegmentAssignment;
+  }
+
+  public boolean isPreferAssignmentBySegmentLoadSpec()
+  {
+    return preferAssignmentBySegmentLoadSpec;
   }
 
   public int getMaxLifetimeInLoadQueue()
