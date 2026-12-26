@@ -174,6 +174,9 @@ public class SqlBaseBenchmark
   })
   protected String vectorize;
 
+  @Param({"false"})
+  protected boolean indexOnlyAggregation;
+
   @Param({
       "UTF8",
       "FRONT_CODED_DEFAULT_V1",
@@ -232,7 +235,9 @@ public class SqlBaseBenchmark
         QueryContextParameters.VECTORIZE,
         vectorizeContext,
         QueryContextParameters.VECTORIZE_VIRTUAL_COLUMNS,
-        vectorizeContext
+        vectorizeContext,
+        QueryContextParameters.INDEX_ONLY_AGGREGATION,
+        indexOnlyAggregation
     );
     return context;
   }

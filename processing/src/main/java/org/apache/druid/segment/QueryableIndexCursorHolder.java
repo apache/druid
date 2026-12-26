@@ -153,6 +153,12 @@ public class QueryableIndexCursorHolder implements CursorHolder
     );
   }
 
+  @Nullable
+  FilterBundle getFilterBundle()
+  {
+    return resourcesSupplier.get().filterBundle;
+  }
+
   @Override
   public boolean canVectorize()
   {

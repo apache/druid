@@ -363,7 +363,24 @@ public class SqlBenchmark extends SqlBaseQueryBenchmark
       // 40: EARLIEST aggregator float
       "SELECT EARLIEST(float3) FROM druid.expressions",
       // 41: nested OR filter
-      "SELECT dimSequential, COUNT(*) from druid.basic WHERE dimSequential = '1' AND (dimMultivalEnumerated IN ('Hello', 'World', 'druid.basic', 'Bar', 'Baz') OR sumLongSequential = 1) GROUP BY 1"
+      "SELECT dimSequential, COUNT(*) from druid.basic WHERE dimSequential = '1' AND (dimMultivalEnumerated IN ('Hello', 'World', 'druid.basic', 'Bar', 'Baz') OR sumLongSequential = 1) GROUP BY 1",
+      // 42: Filtered COUNT(*)
+      "SELECT COUNT(*) FROM druid.basic WHERE dimSequential NOT LIKE '%3'",
+      // 43, 44: Filtered DISTINCT and HLL (90% of rows match)
+      "SELECT DISTINCT dimZipf FROM druid.basic WHERE dimSequential NOT LIKE '%3'",
+      "SELECT APPROX_COUNT_DISTINCT_DS_HLL(dimZipf) FROM druid.basic WHERE dimSequential NOT LIKE '%3'",
+      // 45: Fallback: filtered grouped COUNT
+      "SELECT dimZipf, COUNT(*) FROM druid.basic WHERE dimSequential NOT LIKE '%3' GROUP BY 1",
+      // 46, 47: Fallback: sparse filters (0.1% of rows match)
+      "SELECT DISTINCT dimZipf FROM druid.basic WHERE dimSequential = '311'",
+      "SELECT APPROX_COUNT_DISTINCT_DS_HLL(dimZipf) FROM druid.basic WHERE dimSequential = '311'",
+      // 48: Fallback: residual matcher
+      "SELECT DISTINCT dimZipf FROM druid.basic WHERE dimSequential NOT LIKE '%3' AND maxLongUniform > 10",
+      // 49: Fallback: high-cardinality input
+      "SELECT APPROX_COUNT_DISTINCT_DS_HLL(dimUniform) FROM druid.basic WHERE dimSequential NOT LIKE '%3'",
+      // 50, 51: Disjoint value and filter bitmaps
+      "SELECT DISTINCT dimZipf FROM druid.basic WHERE dimZipf LIKE '1%'",
+      "SELECT APPROX_COUNT_DISTINCT_DS_HLL(dimZipf) FROM druid.basic WHERE dimZipf LIKE '1%'"
   );
 
   @Param({
@@ -408,7 +425,17 @@ public class SqlBenchmark extends SqlBaseQueryBenchmark
       "38",
       "39",
       "40",
-      "41"
+      "41",
+      "42",
+      "43",
+      "44",
+      "45",
+      "46",
+      "47",
+      "48",
+      "49",
+      "50",
+      "51"
   })
   private String query;
 
