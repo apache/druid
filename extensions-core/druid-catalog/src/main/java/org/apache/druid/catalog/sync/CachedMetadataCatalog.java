@@ -19,7 +19,6 @@
 
 package org.apache.druid.catalog.sync;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.catalog.MetadataCatalog;
 import org.apache.druid.catalog.model.ResolvedTable;
 import org.apache.druid.catalog.model.SchemaRegistry;
@@ -27,7 +26,6 @@ import org.apache.druid.catalog.model.SchemaRegistry.SchemaSpec;
 import org.apache.druid.catalog.model.TableDefnRegistry;
 import org.apache.druid.catalog.model.TableId;
 import org.apache.druid.catalog.model.TableMetadata;
-import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.java.util.common.logger.Logger;
 
 import javax.annotation.Nullable;
@@ -328,12 +326,12 @@ public class CachedMetadataCatalog implements MetadataCatalog, CatalogUpdateList
   public CachedMetadataCatalog(
       CatalogSource catalog,
       SchemaRegistry schemaRegistry,
-      @Json ObjectMapper jsonMapper
+      TableDefnRegistry tableRegistry
   )
   {
     this.base = catalog;
     this.schemaRegistry = schemaRegistry;
-    this.tableRegistry = new TableDefnRegistry(jsonMapper);
+    this.tableRegistry = tableRegistry;
   }
 
   @Override

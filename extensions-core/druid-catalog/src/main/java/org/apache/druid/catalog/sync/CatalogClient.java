@@ -72,11 +72,12 @@ public class CatalogClient implements CatalogSource
   public CatalogClient(
       @EscalatedGlobal final ServiceClientFactory clientFactory,
       @Coordinator final ServiceLocator serviceLocator,
-      ObjectMapper jsonMapper
+      ObjectMapper jsonMapper,
+      TableDefnRegistry tableRegistry
   )
   {
     this.jsonMapper = jsonMapper;
-    this.tableRegistry = new TableDefnRegistry(jsonMapper);
+    this.tableRegistry = tableRegistry;
     this.serviceClient = clientFactory.makeClient(
         NodeRole.COORDINATOR.getJsonName(),
         serviceLocator,
