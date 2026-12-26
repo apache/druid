@@ -120,6 +120,31 @@ public class MemoryBoundLinkedBlockingQueueTest
   }
 
   @Test
+  public void testTimedOfferReleasesOnlyTheRejectedReservation() throws InterruptedException
+  {
+    // The underlying queue can be full while the byte budget still has room.
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(
+        new LinkedBlockingQueue<>(1),
+        10
+    );
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> first =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("first", 6);
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> next =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("next", 4);
+
+    Assertions.assertTrue(queue.offer(first, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertFalse(queue.offer(next, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertEquals(6, queue.byteSize());
+    Assertions.assertSame(first, queue.take());
+    Assertions.assertEquals(0, queue.byteSize());
+
+    Assertions.assertTrue(queue.offer(next, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertEquals(4, queue.byteSize());
+    Assertions.assertSame(next, queue.take());
+    Assertions.assertEquals(10, queue.remainingCapacity());
+  }
+
+  @Test
   public void testInterruptedOfferWhileWaitingForCapacity() throws Exception
   {
     final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(10);
