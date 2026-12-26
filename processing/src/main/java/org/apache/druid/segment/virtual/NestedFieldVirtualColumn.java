@@ -28,6 +28,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.primitives.Doubles;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Numbers;
+import org.apache.druid.math.expr.Evals;
 import org.apache.druid.math.expr.Expr;
 import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.math.expr.ExpressionType;
@@ -198,6 +199,11 @@ public class NestedFieldVirtualColumn implements VirtualColumn
                                                                                    .appendString(fieldSpec.columnName)
                                                                                    .appendString(partsString)
                                                                                    .appendBoolean(fieldSpec.processFromRaw)
+                                                                                   .appendString(
+                                                                                       fieldSpec.expectedType == null
+                                                                                       ? null
+                                                                                       : fieldSpec.expectedType.asTypeString()
+                                                                                   )
                                                                                    .build();
   }
 
@@ -709,6 +715,10 @@ public class NestedFieldVirtualColumn implements VirtualColumn
         if (fieldSpec.expectedType.isNumeric() && (types == null || types.stream().anyMatch(t -> !t.isNumeric()))) {
           return NoIndexesColumnIndexSupplier.getInstance();
         }
+        // similarly, arrays do not have a primitive value to match, but the indexes track them as non-null array values
+        if (fieldSpec.expectedType.isPrimitive() && types != null && types.stream().anyMatch(ColumnType::isArray)) {
+          return NoIndexesColumnIndexSupplier.getInstance();
+        }
       }
       return nestedColumnPathIndexSupplier;
     }
@@ -1128,7 +1138,7 @@ public class NestedFieldVirtualColumn implements VirtualColumn
       if (val instanceof Object[]) {
         Object[] arrayVal = (Object[]) val;
         if (arrayVal.length == 1) {
-          return String.valueOf(arrayVal[0]);
+          return Evals.asString(arrayVal[0]);
         }
         return null;
       }
