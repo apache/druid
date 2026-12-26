@@ -21,6 +21,7 @@ package org.apache.druid.storage.aliyun;
 
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClient;
+import com.aliyun.oss.common.auth.DefaultCredentialProvider;
 import com.aliyun.oss.model.ListObjectsRequest;
 import com.aliyun.oss.model.OSSObjectSummary;
 import com.aliyun.oss.model.ObjectListing;
@@ -221,7 +222,7 @@ public class OssObjectSummaryIteratorTest
       final List<OSSObjectSummary> objects
   )
   {
-    return new OSSClient("endpoint", "accessKey", "keySecret")
+    return new OSSClient("endpoint", new DefaultCredentialProvider("accessKey", "keySecret"), null)
     {
       @Override
       public ObjectListing listObjects(final ListObjectsRequest request)

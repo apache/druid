@@ -139,3 +139,16 @@ org.powermock.** @ Use Mockito instead of Powermock for compatibility with newer
 
 org.junit.Assert#assertThat(java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
 org.junit.Assert#assertThat(java.lang.String,java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
+
+org.apache.hadoop.security.authentication.util.KerberosUtil#getOidInstance(java.lang.String) @ Use the GSS_KRB5_MECH_OID, GSS_SPNEGO_MECH_OID, or NT_GSS_KRB5_PRINCIPAL_OID constants instead
+redis.clients.jedis.JedisCluster @ Use RedisClusterClient instead
+redis.clients.jedis.JedisPool @ Use RedisClient with a ConnectionPoolConfig instead
+redis.clients.jedis.JedisPoolConfig @ Use ConnectionPoolConfig instead
+redis.clients.jedis.DefaultJedisClientConfig$Builder#ssl(boolean) @ Use sslOptions to configure TLS instead
+redis.clients.jedis.UnifiedJedis#setex(byte[],long,byte[]) @ Use set with SetParams.ex instead
+redis.clients.jedis.Jedis#psetex(byte[],long,byte[]) @ Use set with SetParams.px instead
+org.apache.parquet.schema.OriginalType @ Use LogicalTypeAnnotation instead
+org.apache.parquet.schema.PrimitiveType#getDecimalMetadata() @ Use DecimalLogicalTypeAnnotation#getPrecision and getScale instead
+com.aliyun.oss.OSSClient#<init>(java.lang.String,java.lang.String,java.lang.String) @ Use the CredentialsProvider and ClientConfiguration constructor instead
+com.aliyun.oss.model.AccessControlList#getGrants() @ Use getCannedACL or verify ACL requests directly instead
+org.apache.commons.compress.archivers.tar.TarArchiveInputStream#getNextTarEntry() @ Use getNextEntry instead

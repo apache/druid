@@ -21,6 +21,7 @@ package org.apache.druid.storage.aliyun;
 
 import com.aliyun.oss.OSSClient;
 import com.aliyun.oss.OSSException;
+import com.aliyun.oss.common.auth.DefaultCredentialProvider;
 import com.aliyun.oss.model.CopyObjectRequest;
 import com.aliyun.oss.model.CopyObjectResult;
 import com.aliyun.oss.model.ListObjectsRequest;
@@ -180,7 +181,7 @@ public class OssDataSegmentMoverTest
 
     private MockClient()
     {
-      super("endpoint", "accessKeyId", "keySecret");
+      super("endpoint", new DefaultCredentialProvider("accessKeyId", "keySecret"), null);
     }
 
     public boolean didMove()

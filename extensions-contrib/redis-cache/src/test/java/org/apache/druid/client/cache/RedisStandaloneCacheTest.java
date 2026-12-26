@@ -39,7 +39,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.RedisClient;
 
 import java.io.IOException;
 import java.util.Map;
@@ -70,8 +70,8 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   public void initializeCache() throws IOException
   {
     server = RedisServer.newRedisServer().start();
-    JedisPool pool = new JedisPool(server.getHost(), server.getBindPort());
-    cache = new RedisStandaloneCache(pool, cacheConfig);
+    final RedisClient client = RedisClient.create(server.getHost(), server.getBindPort());
+    cache = new RedisStandaloneCache(client, cacheConfig);
   }
 
   @AfterEach

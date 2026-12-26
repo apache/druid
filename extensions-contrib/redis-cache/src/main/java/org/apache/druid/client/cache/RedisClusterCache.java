@@ -20,7 +20,8 @@
 package org.apache.druid.client.cache;
 
 import org.apache.druid.java.util.common.Pair;
-import redis.clients.jedis.JedisCluster;
+import redis.clients.jedis.RedisClusterClient;
+import redis.clients.jedis.params.SetParams;
 import redis.clients.jedis.util.JedisClusterCRC16;
 
 import java.util.ArrayList;
@@ -31,9 +32,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class RedisClusterCache extends AbstractRedisCache
 {
-  private final JedisCluster cluster;
+  private final RedisClusterClient cluster;
 
-  RedisClusterCache(JedisCluster cluster, RedisCacheConfig config)
+  RedisClusterCache(RedisClusterClient cluster, RedisCacheConfig config)
   {
     super(config);
     this.cluster = cluster;
@@ -48,7 +49,7 @@ public class RedisClusterCache extends AbstractRedisCache
   @Override
   protected void putToRedis(byte[] key, byte[] value, RedisCacheConfig.DurationConfig expiration)
   {
-    cluster.setex(key, (int) expiration.getSeconds(), value);
+    cluster.set(key, value, SetParams.setParams().ex((int) expiration.getSeconds()));
   }
 
   static class CachableKey
