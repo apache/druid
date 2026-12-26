@@ -1864,7 +1864,7 @@
                       <exclude>**/query/aggregation/simd/Simd*.class</exclude>
                     </excludes>
                     <suppressAnnotations>
-                        <annotation>**.SuppressForbidden</annotation>
+                        <annotation>org.apache.druid.annotations.SuppressForbidden</annotation>
                     </suppressAnnotations>
                 </configuration>
                 <executions>

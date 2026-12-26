@@ -19,10 +19,12 @@
 
 package org.apache.druid.jdbc;
 
+import org.apache.druid.annotations.SuppressForbidden;
+
 import java.util.Locale;
 
 /**
- * Small string helpers. This driver deliberately avoids depending on other Druid modules, so it
+ * Small string helpers. This driver deliberately avoids runtime dependencies on other Druid modules, so it
  * carries its own minimal utilities rather than reusing {@code org.apache.druid.java.util.common.StringUtils}.
  */
 public class StringUtils
