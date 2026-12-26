@@ -27,6 +27,8 @@ import javax.annotation.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -115,6 +117,64 @@ public class MemoryBoundLinkedBlockingQueueTest
     Assertions.assertEquals(0, queue.size());
     Assertions.assertEquals(0L, queue.byteSize());
     Assertions.assertEquals(byteCapacity, queue.remainingCapacity());
+  }
+
+  @Test
+  public void testTimedOfferReleasesOnlyTheRejectedReservation() throws InterruptedException
+  {
+    // The underlying queue can be full while the byte budget still has room.
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(
+        new LinkedBlockingQueue<>(1),
+        10
+    );
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> first =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("first", 6);
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> next =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("next", 4);
+
+    Assertions.assertTrue(queue.offer(first, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertFalse(queue.offer(next, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertEquals(6, queue.byteSize());
+    Assertions.assertSame(first, queue.take());
+    Assertions.assertEquals(0, queue.byteSize());
+
+    Assertions.assertTrue(queue.offer(next, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertEquals(4, queue.byteSize());
+    Assertions.assertSame(next, queue.take());
+    Assertions.assertEquals(10, queue.remainingCapacity());
+  }
+
+  @Test
+  public void testInterruptedOfferWhileWaitingForCapacity() throws Exception
+  {
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(10);
+    Assertions.assertTrue(queue.offer(new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("first", 10)));
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> next =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("next", 4);
+    final FutureTask<Boolean> offer = new FutureTask<>(() -> queue.offer(next, 1, TimeUnit.MINUTES));
+    final Thread producer = new Thread(offer);
+    producer.start();
+    try {
+      // Interrupt the capacity wait, before the underlying queue gets an offer.
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (producer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+        Thread.sleep(1);
+      }
+      Assertions.assertEquals(Thread.State.TIMED_WAITING, producer.getState());
+    }
+    finally {
+      producer.interrupt();
+      producer.join(5000);
+    }
+
+    Assertions.assertFalse(producer.isAlive());
+    final ExecutionException failure = Assertions.assertThrows(ExecutionException.class, offer::get);
+    Assertions.assertInstanceOf(InterruptedException.class, failure.getCause());
+    Assertions.assertEquals(10, queue.byteSize());
+    Assertions.assertEquals(0, queue.remainingCapacity());
+    Assertions.assertFalse(queue.offer(next));
+    Assertions.assertEquals("first", queue.take().getData());
+    Assertions.assertEquals(0, queue.byteSize());
   }
 
   @Test
