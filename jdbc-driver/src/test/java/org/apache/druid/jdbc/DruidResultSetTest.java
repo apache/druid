@@ -318,6 +318,8 @@ public class DruidResultSetTest
     Assertions.assertThrows(SQLException.class, () -> resultSet.getTime(2));
   }
 
+  // Retained to verify the deprecated JDBC scale overloads supported for compatibility.
+  @SuppressForbidden(reason = "ResultSet#getBigDecimal")
   @Test
   public void testGetBigDecimal() throws SQLException
   {
@@ -350,6 +352,8 @@ public class DruidResultSetTest
     Assertions.assertNull(resultSet.getBigDecimal(4));
     Assertions.assertTrue(resultSet.wasNull());
     Assertions.assertNull(resultSet.getBigDecimal(4, 2));
+    Assertions.assertTrue(resultSet.wasNull());
+    Assertions.assertNull(resultSet.getBigDecimal("null_col", 2));
     Assertions.assertTrue(resultSet.wasNull());
   }
 
