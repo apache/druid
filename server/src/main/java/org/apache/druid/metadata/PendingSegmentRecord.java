@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
@@ -170,6 +171,8 @@ public class PendingSegmentRecord
    * some MySQL storage engines have difficulty with large unique keys
    * (see <a href="https://github.com/apache/druid/issues/2319">#2319</a>)
    */
+  // Retained for compatibility with pending-segment unique keys stored in the metadata database.
+  @SuppressForbidden(reason = "Hashing#sha1")
   @SuppressWarnings("UnstableApiUsage")
   public String computeSequenceNamePrevIdSha1(boolean skipSegmentLineageCheck)
   {

@@ -30,6 +30,7 @@ import com.google.common.collect.Lists;
 import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
 import com.google.inject.Inject;
+import io.netty.util.SuppressForbidden;
 import jakarta.validation.constraints.NotNull;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.error.DruidException;
@@ -2350,6 +2351,8 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
    * @throws IOException          if an error occurred while serializing or deserializing.
    * @throws NullPointerException if any of the arguments is null.
    */
+  // Retained for compatibility with commit metadata hashes stored in the metadata database.
+  @SuppressForbidden(reason = "Hashing#sha1")
   protected SegmentPublishResult updateDataSourceMetadataInTransaction(
       final SegmentMetadataTransaction transaction,
       final String supervisorId,
@@ -2502,6 +2505,8 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
     );
   }
 
+  // Retained for compatibility with commit metadata hashes stored in the metadata database.
+  @SuppressForbidden(reason = "Hashing#sha1")
   @Override
   public boolean resetDataSourceMetadata(final String supervisorId, final DataSourceMetadata dataSourceMetadata)
       throws IOException
@@ -2564,6 +2569,8 @@ public class IndexerSQLMetadataStorageCoordinator implements IndexerMetadataStor
     return numDeletedSegments;
   }
 
+  // Retained for compatibility with commit metadata hashes stored in the metadata database.
+  @SuppressForbidden(reason = "Hashing#sha1")
   @Override
   public boolean insertDataSourceMetadata(String supervisorId, DataSourceMetadata metadata)
   {
