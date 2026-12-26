@@ -89,10 +89,14 @@ public class RedisCacheFactory
       poolConfig.setMaxIdle(config.getMaxIdleConnections());
       poolConfig.setMinIdle(config.getMinIdleConnections());
 
+      final JedisClientConfig clientConfig = DefaultJedisClientConfig.builder()
+                                                                   .from(buildClientConfig(config, config.getDatabase()))
+                                                                   .serverDefaultProtocol()
+                                                                   .build();
       return new RedisStandaloneCache(
           RedisClient.builder()
                      .hostAndPort(config.getHost(), config.getPort())
-                     .clientConfig(buildClientConfig(config, config.getDatabase()))
+                     .clientConfig(clientConfig)
                      .poolConfig(poolConfig)
                      .build(),
           config
