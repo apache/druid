@@ -805,6 +805,16 @@ public abstract class SQLMetadataStorageActionHandler
   }
 
   @Override
+  public int removeAllLocks(final String entryId)
+  {
+    return connector.retryWithHandle(
+        handle -> handle.createStatement(StringUtils.format("DELETE FROM %s WHERE task_id = :task_id", lockTable))
+                        .bind("task_id", entryId)
+                        .execute()
+    );
+  }
+
+  @Override
   public void removeTasksOlderThan(final long timestamp)
   {
     DateTime dateTime = DateTimes.utc(timestamp);

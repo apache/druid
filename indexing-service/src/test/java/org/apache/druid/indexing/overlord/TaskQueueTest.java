@@ -46,6 +46,7 @@ import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.TaskLockType;
 import org.apache.druid.indexing.common.TaskToolbox;
 import org.apache.druid.indexing.common.TaskToolboxFactory;
+import org.apache.druid.indexing.common.TimeChunkLock;
 import org.apache.druid.indexing.common.actions.TaskActionClient;
 import org.apache.druid.indexing.common.actions.TaskActionClientFactory;
 import org.apache.druid.indexing.common.config.TaskStorageConfig;
@@ -1112,6 +1113,39 @@ public class TaskQueueTest extends IngestionTestBase
 
     verify(statusPersistenceRunner, times(1)).run(task);
     Assertions.assertTrue(statusPersistenceStorage.getStatus(task.getId()).get().isSuccess());
+  }
+
+  @Test
+  public void testStartRemovesAllLocksOfTaskThatFailsToReacquireLock()
+  {
+    taskQueue.setActive(false);
+
+    final Task task = NoopTask.forDatasource("test_datasource");
+    getTaskStorage().insert(task, TaskStatus.running(task.getId()));
+    for (final String interval : List.of("2024-01-01/P1D", "2024-01-02/P1D")) {
+      // The task cannot reacquire these locks because they belong to a different group
+      getTaskStorage().addLock(
+          task.getId(),
+          new TimeChunkLock(
+              TaskLockType.EXCLUSIVE,
+              "other_group",
+              task.getDataSource(),
+              Intervals.of(interval),
+              "v1",
+              task.getPriority()
+          )
+      );
+    }
+
+    try {
+      taskQueue.start();
+
+      Assertions.assertTrue(getTaskStorage().getStatus(task.getId()).get().isFailure());
+      Assertions.assertTrue(getTaskStorage().getLocks(task.getId()).isEmpty());
+    }
+    finally {
+      taskQueue.stop();
+    }
   }
 
   @AfterEach
