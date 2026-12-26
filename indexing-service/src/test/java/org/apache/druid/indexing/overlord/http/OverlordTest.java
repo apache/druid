@@ -366,7 +366,8 @@ public class OverlordTest
 
     response = overlordResource.getCompleteTasks(1, req);
     Assertions.assertEquals(1, (((List) response.getEntity()).size()));
-    Assertions.assertEquals(1, taskMaster.getStats().rowCount());
+    // One row for the queue stats and one for the task counts of each of the two datasources
+    Assertions.assertEquals(3, taskMaster.getStats().rowCount());
 
     overlord.stop();
     Assertions.assertFalse(overlord.isLeader());

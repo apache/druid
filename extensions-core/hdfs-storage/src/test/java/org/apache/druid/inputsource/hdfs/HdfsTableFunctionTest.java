@@ -69,6 +69,16 @@ public class HdfsTableFunctionTest extends CalciteIngestionDmlTest
   }
 
   @Test
+  public void testParquetPruneColumnsAndDirectRead()
+  {
+    verifyPlan(
+        "paths => ARRAY['" + PATH + "'], format => 'parquet', pruneColumns => FALSE, directRead => FALSE",
+        List.of(PATH),
+        new ParquetInputFormat(null, null, false, false, CONF)
+    );
+  }
+
+  @Test
   public void testOrcBinaryAsString()
   {
     verifyPlan(

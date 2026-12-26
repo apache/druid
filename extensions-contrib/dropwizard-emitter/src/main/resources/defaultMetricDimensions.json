@@ -382,8 +382,10 @@
     ],
     "type": "gauge"
   },
-  "segment/overShadowed/count": {
-    "dimensions": [],
+  "segment/overshadowed/count": {
+    "dimensions": [
+      "dataSource"
+    ],
     "type": "gauge"
   },
   "segment/max": {

@@ -41,17 +41,51 @@ public class ParquetInputFormat extends NestedInputFormat
 {
   static final long SCALE_FACTOR = 8L;
   private final boolean binaryAsString;
+
+  /**
+   * Whether to read only the columns the ingestion needs. On unless the spec turns it off.
+   */
+  private final boolean pruneColumns;
+
+  /**
+   * Whether to read files in place instead of copying them to local disk first, if the input source supports it.
+   * On unless the spec turns it off.
+   */
+  private final boolean directRead;
   private final Configuration conf;
+
+  public ParquetInputFormat(
+      @Nullable JSONPathSpec flattenSpec,
+      @Nullable Boolean binaryAsString,
+      Configuration conf
+  )
+  {
+    this(flattenSpec, binaryAsString, null, conf);
+  }
+
+  public ParquetInputFormat(
+      @Nullable JSONPathSpec flattenSpec,
+      @Nullable Boolean binaryAsString,
+      @Nullable Boolean pruneColumns,
+      Configuration conf
+  )
+  {
+    this(flattenSpec, binaryAsString, pruneColumns, null, conf);
+  }
 
   @JsonCreator
   public ParquetInputFormat(
       @JsonProperty("flattenSpec") @Nullable JSONPathSpec flattenSpec,
       @JsonProperty("binaryAsString") @Nullable Boolean binaryAsString,
+      @JsonProperty("pruneColumns") @Nullable Boolean pruneColumns,
+      @JsonProperty("directRead") @Nullable Boolean directRead,
       @JacksonInject @Parquet Configuration conf
   )
   {
     super(flattenSpec);
     this.binaryAsString = binaryAsString == null ? false : binaryAsString;
+    this.pruneColumns = pruneColumns == null ? true : pruneColumns;
+    this.directRead = directRead == null ? true : directRead;
     this.conf = conf;
   }
 
@@ -82,6 +116,24 @@ public class ParquetInputFormat extends NestedInputFormat
     return binaryAsString;
   }
 
+  /**
+   * Always written: NON_DEFAULT would leave out false, and the tasks that read the spec back would turn pruning on.
+   */
+  @JsonProperty
+  public boolean getPruneColumns()
+  {
+    return pruneColumns;
+  }
+
+  /**
+   * Always written, for the same reason as {@link #getPruneColumns()}.
+   */
+  @JsonProperty
+  public boolean getDirectRead()
+  {
+    return directRead;
+  }
+
   @Override
   public boolean isSplittable()
   {
@@ -96,7 +148,16 @@ public class ParquetInputFormat extends NestedInputFormat
   )
   {
     initialize(conf);
-    return new ParquetReader(conf, inputRowSchema, source, temporaryDirectory, getFlattenSpec(), binaryAsString);
+    return new ParquetReader(
+        conf,
+        inputRowSchema,
+        source,
+        temporaryDirectory,
+        getFlattenSpec(),
+        binaryAsString,
+        pruneColumns,
+        directRead
+    );
   }
 
   @Override
@@ -118,12 +179,13 @@ public class ParquetInputFormat extends NestedInputFormat
       return false;
     }
     ParquetInputFormat that = (ParquetInputFormat) o;
-    return binaryAsString == that.binaryAsString;
+    return binaryAsString == that.binaryAsString && pruneColumns == that.pruneColumns
+           && directRead == that.directRead;
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(super.hashCode(), binaryAsString);
+    return Objects.hash(super.hashCode(), binaryAsString, pruneColumns, directRead);
   }
 }

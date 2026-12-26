@@ -292,39 +292,6 @@ public class NestedDataTestUtils
     }
   }
 
-  /**
-   * @deprecated Use {@link ResourceFileSegmentBuilder} instead.
-   */
-  @Deprecated
-  public static List<Segment> createSegments(
-      TemporaryFolderExtension tempFolder,
-      Closer closer,
-      String input,
-      InputFormat inputFormat,
-      TimestampSpec timestampSpec,
-      DimensionsSpec dimensionsSpec,
-      TransformSpec transformSpec,
-      AggregatorFactory[] aggregators,
-      Granularity queryGranularity,
-      boolean rollup,
-      IndexSpec indexSpec
-  ) throws Exception
-  {
-    return createSegments(
-        tempFolder,
-        closer,
-        Collections.singletonList(ResourceInputSource.of(NestedDataTestUtils.class.getClassLoader(), input)),
-        inputFormat,
-        timestampSpec,
-        dimensionsSpec,
-        transformSpec,
-        aggregators,
-        queryGranularity,
-        rollup,
-        indexSpec
-    );
-  }
-
   public static List<Segment> createSegments(
       TemporaryFolderExtension tempFolder,
       Closer closer,

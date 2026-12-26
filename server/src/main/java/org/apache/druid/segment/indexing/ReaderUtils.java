@@ -88,6 +88,16 @@ public class ReaderUtils
           if (parsedPath.length() >= 2 && "..".equals(parsedPath.substring(0, 2))) {
             return fullInputSchema;
           }
+          // Filters and function arguments can refer to other columns through the root ($),
+          // and the compiled path does not show which ones.
+          // An escaped character in a name makes the compiled path ambiguous,
+          // and so does a name in double quotes, which can hold apostrophes.
+          if (parsedPath.contains("[?")
+              || parsedPath.contains("(")
+              || parsedPath.contains("\"")
+              || fields.getExpr().contains("\\")) {
+            return fullInputSchema;
+          }
           Matcher jsonPathMatcher = JSON_PATH_PATTERN.matcher(parsedPath);
           if (!jsonPathMatcher.find()) {
             LOG.warn("Failed to parse JSON path for required column from path [%s]", fields.getExpr());

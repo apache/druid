@@ -49,7 +49,7 @@ public class ZkPathsConfigTest extends JsonConfigTesterBase<ZkPathsConfig>
     JsonConfigProvider<ZkPathsConfig> zkPathsConfig = JsonConfigProvider.of(CONFIG_PREFIX, ZkPathsConfig.class);
     testProperties.clear();
     String base = UUID.randomUUID().toString();
-    testProperties.put(StringUtils.format("%s.base", CONFIG_PREFIX), base);
+    testProperties.setProperty(StringUtils.format("%s.base", CONFIG_PREFIX), base);
     zkPathsConfig.inject(testProperties, configurator);
 
     propertyValues.clear();
