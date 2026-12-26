@@ -1057,6 +1057,9 @@ Each entry in the `fields` list can have the following components:
 - Duplicate field `name`s are not allowed. An exception will be thrown.
 - If `useFieldDiscovery` is enabled, any discovered field with the same name as one already defined in the `fields` list will be skipped, rather than added twice.
 - [JSONPath evaluator](https://jsonpath.com/) is useful for testing `path`-type expressions.
+- For JSON input, a JsonPath filter such as `$..book[?(@.isbn)].author` can include books without an `isbn` field.
+  To select authors of books that have the field, use `$..book[?(@.keys() contains 'isbn')].author`.
+  This includes books with `"isbn": null`. To exclude null values as well, use `$..book[?(@.isbn != null)].author`.
 - jackson-jq supports a subset of the full [jq](https://stedolan.github.io/jq/) syntax.  Please refer to the [jackson-jq documentation](https://github.com/eiiches/jackson-jq) for details.
 - [JsonPath](https://github.com/jayway/JsonPath) supports a bunch of functions, but not all of these functions are supported by Druid now. Following matrix shows the current supported JsonPath functions and corresponding data formats. Please also note the output data type of these functions.
   
@@ -1070,4 +1073,4 @@ Each entry in the `fields` list can have the following components:
   | sum()      | Provides the sum value of an array of numbers                       | Double      | &#10003;  |  &#10003;   |   &#10003;   |  &#10003;   |
   | concat(X)  | Provides a concatenated version of the path output with a new item  | like input  | &#10003;  |  &#10007;   |   &#10007;   | &#10007;   |
   | append(X)  | add an item to the json path output array                           | like input  | &#10003;  |  &#10007;   |   &#10007;   | &#10007;   |
-  | keys()     | Provides the property keys (An alternative for terminal tilde ~)    | Set\<E\>      | &#10007;  |  &#10007;   |   &#10007;   | &#10007;   |
+  | keys()     | Returns the keys of a JSON object                                   | List\<String\> | &#10003;  |  &#10007;   |   &#10007;   | &#10007;   |

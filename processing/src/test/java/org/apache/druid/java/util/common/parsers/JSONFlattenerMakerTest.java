@@ -121,6 +121,32 @@ public class JSONFlattenerMakerTest
   }
 
   @Test
+  public void testJsonPathFilterByFieldPresence() throws JsonProcessingException
+  {
+    final JsonNode books = OBJECT_MAPPER.readTree(
+        """
+        {"book":[
+          {"author":"A","isbn":"123"},
+          {"author":"B"},
+          {"author":"C","isbn":null}
+        ]}
+        """
+    );
+    Assertions.assertEquals(
+        List.of("author"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[1].keys()").apply(books)
+    );
+    Assertions.assertEquals(
+        List.of("A", "C"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$..book[?(@.keys() contains 'isbn')].author").apply(books)
+    );
+    Assertions.assertEquals(
+        List.of("A"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$..book[?(@.isbn != null)].author").apply(books)
+    );
+  }
+
+  @Test
   public void testNested() throws JsonProcessingException
   {
     JsonNode node;
