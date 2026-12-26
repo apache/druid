@@ -495,7 +495,7 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
   public void createEntryTable(final String tableName)
   {
-    createTable(
+    final boolean isNewTable = createTable(
         tableName,
         ImmutableList.of(
             StringUtils.format(
@@ -517,11 +517,45 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
         "IDX_%S_ACTIVE_CREATED_DATE",
         List.of("active", "created_date")
     );
-    createIndex(
-        tableName,
-        "IDX_%S_DATASOURCE_ACTIVE",
-        List.of("datasource", "active")
-    );
+    createEntryTableDatasourceIndex(tableName, isNewTable);
+  }
+
+  /**
+   * Creates the index used to find the tasks of a datasource.
+   * <p>
+   * {@code IDX_<table>_DATASOURCE_ACTIVE_CREATED_DATE} supersedes {@code IDX_<table>_DATASOURCE_ACTIVE},
+   * since it has the same leading columns.
+   * Its trailing {@code created_date} lets a query for the recently completed tasks of a datasource
+   * read only the tasks in the requested time range, instead of every completed task of that datasource.
+   * <p>
+   * Building an index on a large table can be slow and may block other statements,
+   * so an existing table is migrated only if {@code migrateTasksDatasourceIndex} is enabled.
+   */
+  private void createEntryTableDatasourceIndex(final String tableName, final boolean isNewTable)
+  {
+    final String indexNameFormat = "IDX_%S_DATASOURCE_ACTIVE_CREATED_DATE";
+    final List<String> indexCols = List.of("datasource", "active", "created_date");
+    final String oldIndexNameFormat = "IDX_%S_DATASOURCE_ACTIVE";
+    final List<String> oldIndexCols = List.of("datasource", "active");
+
+    final boolean migrateIndex = tablesConfigSupplier.get().isMigrateTasksDatasourceIndex();
+    if (isNewTable || migrateIndex) {
+      createIndex(tableName, indexNameFormat, indexCols);
+    } else {
+      log.info(
+          "Skipping migration of datasource index on table[%s] as"
+          + " config[druid.metadata.storage.tables.migrateTasksDatasourceIndex] is disabled.",
+          tableName
+      );
+    }
+
+    // createIndex() only logs a failure, so check that the new index exists before relying on it.
+    // It may also have been created manually on a table that is not migrated.
+    if (!hasIndex(tableName, indexNameFormat, indexCols)) {
+      createIndex(tableName, oldIndexNameFormat, oldIndexCols);
+    } else if (migrateIndex) {
+      dropIndex(tableName, oldIndexNameFormat, oldIndexCols);
+    }
   }
 
   private void alterEntryTableAddTypeAndGroupId(final String tableName)
@@ -1270,7 +1304,28 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
   }
 
   /**
-   * Get the ResultSet for indexInfo for given table
+   * Checks if the table has the given index, under either its full name or its short name.
+   *
+   * @param tableName           Name of the table the index is on
+   * @param fullIndexNameFormat Same format string that is passed to {@link #createIndex}
+   * @param indexCols           Same columns that are passed to {@link #createIndex}
+   */
+  private boolean hasIndex(
+      final String tableName,
+      final String fullIndexNameFormat,
+      final List<String> indexCols
+  )
+  {
+    final Set<String> createdIndexSet = getIndexOnTable(tableName);
+    return createdIndexSet.contains(StringUtils.toUpperCase(StringUtils.format(fullIndexNameFormat, tableName)))
+           || createdIndexSet.contains(generateShortIndexName(tableName, indexCols));
+  }
+
+  /**
+   * Get the ResultSet for indexInfo for given table.
+   * The lookup is scoped to the catalog and schema that the Druid tables live in.
+   * Otherwise, it would also return the indexes of a table with the same name that belongs to another Druid cluster
+   * on the same database server.
    *
    * @param databaseMetaData DatabaseMetaData
    * @param tableName        Name of table
@@ -1278,9 +1333,10 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
    */
   public ResultSet getIndexInfo(DatabaseMetaData databaseMetaData, String tableName) throws SQLException
   {
+    final Connection connection = databaseMetaData.getConnection();
     return databaseMetaData.getIndexInfo(
-        null,
-        null,
+        connection.getCatalog(),
+        getMetadataTableSchema(connection),
         tableName,  // tableName is case-sensitive in mysql default setting
         false,
         false

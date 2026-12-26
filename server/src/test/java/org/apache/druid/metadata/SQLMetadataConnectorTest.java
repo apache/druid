@@ -118,19 +118,15 @@ public class SQLMetadataConnectorTest
   {
     String entryTableName = tablesConfig.getTasksTable();
     connector.createTaskTables();
-    Set<String> createdIndexSet = connector.getIndexOnTable(entryTableName);
-    Set<String> expectedIndexSet = Sets.newHashSet(
-        StringUtils.format("idx_%1$s_active_created_date", entryTableName),
-        StringUtils.format("idx_%1$s_datasource_active", entryTableName)
-    ).stream().map(StringUtils::toUpperCase).collect(Collectors.toSet());
+    final Set<String> expectedIndices = Set.of(
+        StringUtils.toUpperCase(StringUtils.format("idx_%s_active_created_date", entryTableName)),
+        StringUtils.toUpperCase(StringUtils.format("idx_%s_datasource_active_created_date", entryTableName))
+    );
+    assertIndicesPresentOnTable(entryTableName, expectedIndices);
 
-    for (String expectedIndex : expectedIndexSet) {
-      Assertions.assertTrue(
-          createdIndexSet.contains(expectedIndex),
-          StringUtils.format("Failed to find the expected Index %s on entry table", expectedIndex)
-      );
-    }
+    // The next startup must not add the superseded index to the table
     connector.createTaskTables();
+    assertIndicesPresentOnTable(entryTableName, expectedIndices);
     dropTable(entryTableName);
   }
 
@@ -330,6 +326,7 @@ public class SQLMetadataConnectorTest
         null, null, null, null, null, null, null, null, null, null, null,
         true,
         null,
+        null,
         null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
@@ -368,6 +365,7 @@ public class SQLMetadataConnectorTest
         "druidTest",
         null, null, null, null, null, null, null, null, null, null, null,
         false,
+        null,
         null,
         null
     );
@@ -408,6 +406,7 @@ public class SQLMetadataConnectorTest
         null, null, null, null, null, null, null, null, null, null, null,
         true,
         null,
+        null,
         null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
@@ -435,6 +434,7 @@ public class SQLMetadataConnectorTest
         "druidTest",
         null, null, null, null, null, null, null, null, null, null, null,
         false,
+        null,
         null,
         null
     );
@@ -490,7 +490,8 @@ public class SQLMetadataConnectorTest
         null, null, null, null, null, null, null, null, null, null, null,
         false,
         null,
-        true
+        true,
+        null
     );
     connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
     final String segmentsTable = tablesConfig.getSegmentsTable();
@@ -524,6 +525,169 @@ public class SQLMetadataConnectorTest
     connector.getDBI().withHandle(handle -> {
       handle.execute(StringUtils.format("DROP INDEX IDX_%S_USED_USLU_DATASOURCE", segmentsTable));
       handle.execute(StringUtils.format("CREATE INDEX IDX_%1$S_USED ON %1$s(used)", segmentsTable));
+      return null;
+    });
+  }
+
+  @Test
+  public void test_migrateTasksDatasourceIndex_default_existingTable_isNotMigrated()
+  {
+    tablesConfig = MetadataStorageTablesConfig.fromBase("druidTest");
+    Assertions.assertFalse(tablesConfig.isMigrateTasksDatasourceIndex());
+
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
+    final String tasksTable = tablesConfig.getTasksTable();
+    createTasksTableWithLegacyDatasourceIndex(tasksTable);
+
+    connector.createTaskTables();
+
+    assertIndicesPresentOnTable(
+        tasksTable,
+        Set.of("IDX_DRUIDTEST_TASKS_ACTIVE_CREATED_DATE", "IDX_DRUIDTEST_TASKS_DATASOURCE_ACTIVE")
+    );
+
+    dropTable(tasksTable);
+    connector.tearDown();
+  }
+
+  @Test
+  public void test_migrateTasksDatasourceIndex_true_existingTable_isMigrated()
+  {
+    tablesConfig = createTablesConfigWithTasksIndexMigration(false);
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
+    final String tasksTable = tablesConfig.getTasksTable();
+    createTasksTableWithLegacyDatasourceIndex(tasksTable);
+
+    connector.createTaskTables();
+
+    assertIndicesPresentOnTable(
+        tasksTable,
+        Set.of("IDX_DRUIDTEST_TASKS_ACTIVE_CREATED_DATE", "IDX_DRUIDTEST_TASKS_DATASOURCE_ACTIVE_CREATED_DATE")
+    );
+
+    dropTable(tasksTable);
+    connector.tearDown();
+  }
+
+  /**
+   * The new index gets a short name, while the old index is still found and dropped under its full name.
+   */
+  @Test
+  public void test_migrateTasksDatasourceIndex_true_useShortIndexNames_true_existingTable_isMigrated()
+  {
+    tablesConfig = createTablesConfigWithTasksIndexMigration(true);
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
+    final String tasksTable = tablesConfig.getTasksTable();
+    final String newIndex =
+        connector.generateShortIndexName(tasksTable, List.of("datasource", "active", "created_date"));
+
+    connector.prepareTaskEntryTable(tasksTable);
+    connector.getDBI().withHandle(handle -> {
+      handle.execute(StringUtils.format("DROP INDEX %s", newIndex));
+      handle.execute(StringUtils.format("CREATE INDEX IDX_%1$S_DATASOURCE_ACTIVE ON %1$s(datasource,active)", tasksTable));
+      return null;
+    });
+
+    connector.createTaskTables();
+
+    assertIndicesPresentOnTable(
+        tasksTable,
+        Set.of(connector.generateShortIndexName(tasksTable, List.of("active", "created_date")), newIndex)
+    );
+
+    dropTable(tasksTable);
+    connector.tearDown();
+  }
+
+  /**
+   * An operator may replace the index manually instead of enabling the migration.
+   * Startup must then not bring the superseded index back.
+   */
+  @Test
+  public void test_migrateTasksDatasourceIndex_default_manuallyMigratedTable_isUnchanged()
+  {
+    tablesConfig = MetadataStorageTablesConfig.fromBase("druidTest");
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig);
+    final String tasksTable = tablesConfig.getTasksTable();
+    createTasksTableWithLegacyDatasourceIndex(tasksTable);
+    connector.getDBI().withHandle(handle -> {
+      handle.execute(
+          StringUtils.format(
+              "CREATE INDEX IDX_%1$S_DATASOURCE_ACTIVE_CREATED_DATE ON %1$s(datasource,active,created_date)",
+              tasksTable
+          )
+      );
+      handle.execute(StringUtils.format("DROP INDEX IDX_%S_DATASOURCE_ACTIVE", tasksTable));
+      return null;
+    });
+
+    connector.createTaskTables();
+
+    assertIndicesPresentOnTable(
+        tasksTable,
+        Set.of("IDX_DRUIDTEST_TASKS_ACTIVE_CREATED_DATE", "IDX_DRUIDTEST_TASKS_DATASOURCE_ACTIVE_CREATED_DATE")
+    );
+
+    dropTable(tasksTable);
+    connector.tearDown();
+  }
+
+  /**
+   * {@link SQLMetadataConnector#createIndex} logs a failure instead of throwing it.
+   * The old index must survive that, or the table would have no index on datasource.
+   */
+  @Test
+  public void test_migrateTasksDatasourceIndex_true_keepsOldIndex_ifNewIndexIsNotCreated()
+  {
+    tablesConfig = createTablesConfigWithTasksIndexMigration(false);
+    connector = new TestDerbyConnector(new MetadataStorageConnectorConfig(), tablesConfig)
+    {
+      @Override
+      public void createIndex(String tableName, String fullIndexNameFormat, List<String> indexCols)
+      {
+        if (!"IDX_%S_DATASOURCE_ACTIVE_CREATED_DATE".equals(fullIndexNameFormat)) {
+          super.createIndex(tableName, fullIndexNameFormat, indexCols);
+        }
+      }
+    };
+    final String tasksTable = tablesConfig.getTasksTable();
+
+    // The new index can't be created, so the new table falls back to the old index
+    final Set<String> expectedIndices =
+        Set.of("IDX_DRUIDTEST_TASKS_ACTIVE_CREATED_DATE", "IDX_DRUIDTEST_TASKS_DATASOURCE_ACTIVE");
+    connector.createTaskTables();
+    assertIndicesPresentOnTable(tasksTable, expectedIndices);
+
+    // The next startup attempts the migration, and must not drop the old index
+    connector.createTaskTables();
+    assertIndicesPresentOnTable(tasksTable, expectedIndices);
+
+    dropTable(tasksTable);
+    connector.tearDown();
+  }
+
+  private static MetadataStorageTablesConfig createTablesConfigWithTasksIndexMigration(boolean useShortIndexNames)
+  {
+    return new MetadataStorageTablesConfig(
+        "druidTest",
+        null, null, null, null, null, null, null, null, null, null, null,
+        useShortIndexNames,
+        null,
+        null,
+        true
+    );
+  }
+
+  /**
+   * Creates a tasks table which has the superseded {@code IDX_<table>_DATASOURCE_ACTIVE} index,
+   * as is the case for tables created by older Druid versions.
+   */
+  private void createTasksTableWithLegacyDatasourceIndex(String tasksTable)
+  {
+    connector.prepareTaskEntryTable(tasksTable);
+    connector.getDBI().withHandle(handle -> {
+      handle.execute(StringUtils.format("DROP INDEX IDX_%S_DATASOURCE_ACTIVE_CREATED_DATE", tasksTable));
+      handle.execute(StringUtils.format("CREATE INDEX IDX_%1$S_DATASOURCE_ACTIVE ON %1$s(datasource,active)", tasksTable));
       return null;
     });
   }
