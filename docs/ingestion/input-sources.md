@@ -826,6 +826,206 @@ Set this value in `maxNumConcurrentSubTasks` in `tuningConfig` based on the seco
 
 For more information on the `maxNumConcurrentSubTasks` field, see [Implementation considerations](native-batch.md#implementation-considerations).
 
+## Remote Druid input source
+
+The experimental `REMOTE` table function lets MSQ ingestion read from a datasource on another Druid cluster through that cluster's SQL API.
+During SQL planning,
+Druid pushes the projections, filters, and aggregations directly above the remote table into a `SELECT` that runs on the source cluster.
+The target reads the streamed result and performs the rest of the query,
+including joins, `PARTITIONED BY`, and `CLUSTERED BY`.
+The source cluster needs no tasks, durable storage, or deep-storage access from the target.
+
+For example, submit this SQL to the target MSQ task API:
+
+```sql
+INSERT INTO events_by_day
+SELECT TIME_FLOOR(__time, 'P1D') AS __time, country, COUNT(*) AS "rows"
+FROM TABLE(REMOTE(endpoint => 'https://source-router.example', dataSource => 'events'))
+WHERE country <> 'unknown'
+GROUP BY 1, 2
+PARTITIONED BY DAY
+```
+
+`EXPLAIN PLAN FOR` shows the pushed-down source SQL in the `sql` field of the `remote` input source.
+
+Omitting `EXTEND` discovers the schema during SQL planning using a native `segmentMetadata` query over all source intervals.
+Empty, ambiguous, or unsupported metadata fails planning.
+To skip schema discovery or select a subset of columns, provide an explicit schema:
+
+```sql
+INSERT INTO events_copy
+SELECT *
+FROM TABLE(
+  REMOTE(
+    endpoint => 'https://source-router.example',
+    dataSource => 'events',
+    authType => 'basic',
+    userName => 'reader',
+    password => ?,
+    splitDuration => 'P1D'
+  )
+) EXTEND (__time BIGINT, a VARCHAR, bytes BIGINT)
+WHERE a = 'keep'
+PARTITIONED BY DAY
+```
+
+Bind the password with `?`, as above, to keep it out of the SQL text.
+See [Security](#security) for how credentials are handled.
+
+Column types depend on how the schema is given:
+
+- With `EXTEND`, numeric columns are cast to the declared types on the source,
+  so pushed-down filters and aggregations use those types.
+- A column declared as `VARCHAR` must be a string column on the source.
+- A discovered schema uses the source's own types.
+
+|Parameter|Description|Required|
+|---------|-----------|--------|
+|`endpoint`|HTTP(S) endpoint of the source Router or Broker.|yes|
+|`dataSource`|Source datasource to query.|yes|
+|`engine`|Source SQL engine: `native` (default) or `msq-dart`. `native` works with any source that has the SQL API. `msq-dart` runs pushed-down aggregations across the source's data servers rather than merging them on its Broker, and can read only published segments; see `includeSegmentSource`. Dart must be enabled on the source cluster: there is no fallback to `native`, and a source without Dart rejects the query when the ingestion reads it.|no|
+|`splitDuration`|ISO-8601 period without negative fields, such as `P1D`. Reads without a pushed aggregation are split into time ranges of this length, aligned to UTC period boundaries, that target workers read in parallel.|no|
+|`intervals`|Array of ISO-8601 intervals restricting the source read. Overlapping intervals are combined.|no|
+|`includeSegmentSource`|With `engine => 'msq-dart'`, whether the source also reads segments that realtime tasks are still ingesting: `NONE` (default) reads only published segments, and `REALTIME` reads both. Not accepted with `engine => 'native'`, which always reads realtime segments.|no|
+|`authType`|`none` (default) or `basic`. `none` rejects credentials; `basic` requires both `userName` and `password`.|no|
+|`userName`|HTTP Basic authentication user name.|for `basic`|
+|`password`|HTTP Basic authentication password.|for `basic`|
+|`connectTimeout`|HTTP connection timeout, in milliseconds. Default: `10000`.|no|
+|`readTimeout`|Maximum time to wait for response data, in milliseconds, including the time the source takes to produce its first row. Default: `300000`.|no|
+|`maxRetries`|Maximum retries of a source request that fails before returning its first row, from `0` to `10`. Default: `2`.|no|
+
+### Pushdown
+
+Druid pushes the following to the source when they sit directly above the remote table:
+projections, filters, expressions, `GROUP BY`, aggregates, and `HAVING`.
+`LOOKUP` calls, window functions, `ORDER BY`, `LIMIT`, joins, and unions run on the target.
+Filters above a join are pushed into the remote side when possible.
+A pushed aggregation returns finalized values, not intermediate ones such as sketches,
+so planning fails if `finalizeAggregations` is `false`.
+The web console sets it to `false` for ingestion, so set it to `true` in the query context.
+The source uses the target query's `sqlTimeZone`, current timestamp, and approximate-aggregation settings.
+
+Multi-value string columns are stored as multi-value strings on the target.
+Without a pushed aggregation, selected expressions over string columns, such as `UPPER(tags)`, run on the target.
+Filters still run on the source, where a multi-value row matches if any of its values does, as on the target.
+A matching row keeps all of its values,
+whereas the same query on a Druid table may keep only the value that an equality filter such as `tags = 'a'` matched.
+
+### Splitting
+
+Without a pushed aggregation, the read is split into time ranges of `splitDuration`, aligned to UTC,
+that target workers read in parallel, up to 10,000 ranges.
+The ranges cover the source's data, narrowed by `intervals` and by `__time` comparisons in the `WHERE` clause.
+With a pushed aggregation, the source runs a single query and `splitDuration` does not apply.
+
+Reads are not a snapshot: ingestion or replacement on the source can change data between ranges.
+The `native` engine also reads realtime segments, so ranges over the newest data may see it at different points.
+With `engine => 'msq-dart'` and the default `includeSegmentSource => 'NONE'`,
+every range reads the same published segments unless the source publishes or replaces segments during the read.
+
+### Failures and timeouts
+
+- A request that fails before its first row, with a timeout, connection error, or HTTP `408`, `429`, or `5xx` other than `501`,
+  is retried up to `maxRetries` times.
+  Invalid responses and configuration errors are not retried.
+- A failure after the first row fails the target worker, which MSQ fault tolerance can retry.
+- Each source query stops at the source's query timeout, `druid.server.http.defaultQueryTimeout`, five minutes by default.
+  A `timeout` in the target query's context is passed to each source query instead.
+  It also limits the whole target query, counted from when the Broker accepts it.
+  It must not exceed the source's `druid.server.http.maxQueryTimeout`, or the source rejects the read.
+  Without `splitDuration`, each interval in `intervals` is one source query,
+  or the whole time range if `intervals` is not set.
+  A read with a pushed aggregation is always one source query.
+  Use `splitDuration` to read shorter ranges where it applies.
+  Otherwise, set `timeout` high enough for the whole ingestion,
+  and `readTimeout` above the time a source query takes to return its first row.
+- A worker that stops reading for longer than `readTimeout`, or the source's `druid.server.http.maxIdleTime`,
+  loses the connection.
+  Both default to five minutes.
+- Metadata requests, for schema discovery and for the time bounds used to split a read,
+  time out after about 30 seconds, or `readTimeout` if shorter, including their retries.
+  A source that sends its response slowly can extend this to at most about twice as long.
+
+### Limitations
+
+- The source returns stored rows, including any rollup, rather than original events.
+- Complex metrics, such as sketches, and nested columns are not supported.
+- Schema discovery supports only primitive and primitive-array columns.
+- `finalizeAggregations` set to `false` is not supported for aggregations pushed to the source.
+
+### Security
+
+**Permissions.**
+The source identity needs read access to the requested datasource.
+Target users need the applicable `EXTERNAL` read permission.
+
+**Network access.**
+The Broker and the tasks on the target must be able to reach the source endpoint.
+Like the HTTP input source, `REMOTE` accepts HTTP and HTTPS, subject to `druid.ingestion.http.allowedProtocols`,
+and does not restrict destination hosts or IP addresses.
+Unlike the HTTP input source, it also sends requests during SQL planning:
+
+- the Broker queries the endpoint for schema discovery when `EXTEND` is omitted, and
+- the controller task queries the source's time bounds.
+
+Users with `EXTERNAL` read access can therefore make these processes send requests to any reachable host.
+Requests do not follow redirects.
+
+**TLS.**
+HTTPS requests use the client TLS context of the `simple-client-sslcontext` extension when it is loaded,
+such as `druid.client.https.trustStorePath`, and the JVM default otherwise.
+A client certificate in that context, such as `druid.client.https.keyStorePath`,
+is presented to every remote endpoint, including ones chosen by users.
+
+**Credentials.**
+Where a remote password appears depends on how it is given:
+
+- A literal password is masked in the SQL text stored by MSQ tasks and shown in Dart query listings.
+  This applies to the `password` of `REMOTE` and to the `authentication` of a `remote` input source in `EXTERN`.
+  The same text elsewhere in the query, such as in a filter or a comment, is not masked.
+- A password bound with `?` is never part of the SQL text.
+- Either way, the planned input source carries the password for execution, so `EXPLAIN` output and MSQ task reports, which users with read access to the target datasource can fetch, show it.
+  Task payloads are redacted.
+- SQL request logs record the password, in the SQL text or in the bound `parameters`.
+
+Passwords must be given in the query.
+References to server-side secrets, such as environment variables, are rejected,
+since a query could send them to an endpoint of its choice.
+
+**Recommendations.**
+
+- Grant `EXTERNAL` read permission only to trusted users.
+- Restrict outbound network access from the Broker and tasks as needed.
+- Use a dedicated source account that can only read the datasources to copy.
+- Restrict access to task specifications, reports, and request logs.
+
+See [Security overview](../operations/security-overview.md) for deployment guidance.
+
+### Using EXTERN
+
+You can also reference a remote table with `EXTERN` and an explicit row signature.
+The input format is fixed; use the JSON string `'null'`:
+
+```sql
+SELECT *
+FROM TABLE(
+  EXTERN(
+    '{"type":"remote","connection":{"endpoint":"https://source-router.example"},"dataSource":"events"}',
+    'null',
+    '[{"name":"__time","type":"long"},{"name":"a","type":"string"}]'
+  )
+)
+```
+
+The `connection` object contains `endpoint`, optional `authentication`, `connectTimeout` and `readTimeout` in milliseconds, and `maxRetries`.
+For Basic authentication, use `"authentication":{"type":"basic","userName":"reader","password":"password"}`.
+Extensions can register additional authentication provider subtypes for use through `EXTERN`.
+
+A `remote` input source without `sql` is a reference to the remote table, which SQL planning turns into a read.
+The planned input source, shown by `EXPLAIN` and stored in task specifications,
+adds the source `sql`, its output `signature`, and the time-range settings.
+Only planning sets these properties: `EXTERN` rejects a `remote` input source that contains `sql`.
+
 ## SQL input source
 
 :::info[Required extension]
