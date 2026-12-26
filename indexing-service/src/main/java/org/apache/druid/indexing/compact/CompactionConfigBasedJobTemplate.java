@@ -19,20 +19,26 @@
 
 package org.apache.druid.indexing.compact;
 
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.client.indexing.ClientCompactionTaskQuery;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.CompactionEngine;
+import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.indexing.input.DruidInputSource;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularity;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.server.compaction.CompactionCandidate;
 import org.apache.druid.server.compaction.CompactionSlotManager;
+import org.apache.druid.server.compaction.CompactionStatistics;
 import org.apache.druid.server.compaction.DataSourceCompactibleSegmentIterator;
 import org.apache.druid.server.compaction.Eligibility;
 import org.apache.druid.server.compaction.NewestSegmentFirstPolicy;
 import org.apache.druid.server.coordinator.DataSourceCompactionConfig;
+import org.apache.druid.server.coordinator.InlineSchemaDataSourceCompactionConfig;
 import org.apache.druid.server.coordinator.duty.CompactSegments;
 import org.apache.druid.timeline.CompactionState;
 import org.apache.druid.timeline.SegmentTimeline;
@@ -40,7 +46,9 @@ import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -124,6 +132,16 @@ public class CompactionConfigBasedJobTemplate implements CompactionJobTemplate
           finalConfig.getEngine(),
           params.getClusterCompactionConfig().getEngine()
       );
+
+      if (engine == CompactionEngine.MSQ) {
+        final PartitionsSpec partitionsSpec =
+            finalConfig.getTuningConfig() == null ? null : finalConfig.getTuningConfig().getPartitionsSpec();
+        finalConfig = ((InlineSchemaDataSourceCompactionConfig) finalConfig)
+            .toBuilder()
+            .withTaskContext(sizeTaskSlots(finalConfig.getTaskContext(), partitionsSpec, finalCandidate))
+            .build();
+      }
+
       ClientCompactionTaskQuery taskPayload = CompactSegments.createCompactionTask(
           finalCandidate,
           eligibility,
@@ -145,6 +163,87 @@ public class CompactionConfigBasedJobTemplate implements CompactionJobTemplate
     }
 
     return jobs;
+  }
+
+  // One controller task plus one worker task.
+  private static final int MIN_MAX_NUM_TASKS = 2;
+
+  // WorkerAssignmentStrategy enum values, as lowercase strings (owned by multi-stage-query).
+  private static final String TASK_ASSIGNMENT_AUTO = "auto";
+  private static final String TASK_ASSIGNMENT_MAX = "max";
+
+  /**
+   * Sizes {@code maxNumTasks} and picks {@code taskAssignment} for {@code candidate}. Uses {@code auto} with a
+   * tight {@code maxNumTasks} when segments are smaller, on average, than the target segment size; otherwise uses
+   * {@code max}, since {@code auto} would cap segment generation at stage 0's worker count rather than the real
+   * output partition count.
+   */
+  @VisibleForTesting
+  static Map<String, Object> sizeTaskSlots(
+      @Nullable Map<String, Object> existingContext,
+      @Nullable PartitionsSpec partitionsSpec,
+      CompactionCandidate candidate
+  )
+  {
+    final QueryContext queryContext = QueryContext.of(existingContext);
+
+    final int configuredMaxNumTasks = queryContext.getOrDefault(QueryContextParameters.MAX_NUM_TASKS);
+    final long maxInputBytesPerWorker = queryContext.getOrDefault(QueryContextParameters.MAX_INPUT_BYTES_PER_WORKER);
+    final String configuredTaskAssignment = queryContext.getOrDefault(QueryContextParameters.TASK_ASSIGNMENT_STRATEGY);
+
+    final CompactionStatistics stats = candidate.getStats();
+    final long totalBytes = stats.getTotalBytes();
+    final long avgSegmentSize = stats.getNumSegments() == 0 ? 0 : totalBytes / stats.getNumSegments();
+    final long targetSegmentSize = estimateTargetSegmentSize(partitionsSpec, stats, maxInputBytesPerWorker);
+
+    final String taskAssignment;
+    final int maxNumTasks;
+
+    if (avgSegmentSize > targetSegmentSize) {
+      taskAssignment = TASK_ASSIGNMENT_MAX;
+      maxNumTasks = configuredMaxNumTasks;
+    } else {
+      taskAssignment = TASK_ASSIGNMENT_AUTO;
+      final long estimatedWorkers = Math.max(1, (totalBytes + maxInputBytesPerWorker - 1) / maxInputBytesPerWorker);
+      maxNumTasks = (int) Math.max(
+          MIN_MAX_NUM_TASKS,
+          Math.min(configuredMaxNumTasks, estimatedWorkers + 1)
+      );
+    }
+
+    if (maxNumTasks == configuredMaxNumTasks && taskAssignment.equals(configuredTaskAssignment)) {
+      return existingContext;
+    }
+
+    final Map<String, Object> newContext = new HashMap<>(Configs.valueOrDefault(existingContext, Map.of()));
+    newContext.put(QueryContextParameters.MAX_NUM_TASKS.getName(), maxNumTasks);
+    newContext.put(QueryContextParameters.TASK_ASSIGNMENT_STRATEGY.getName(), taskAssignment);
+    return newContext;
+  }
+
+  /**
+   * Converts {@code maxRowsPerSegment} to bytes using observed bytes-per-row, or {@code maxInputBytesPerWorker} if
+   * segments don't carry a row count.
+   */
+  private static long estimateTargetSegmentSize(
+      @Nullable PartitionsSpec partitionsSpec,
+      CompactionStatistics stats,
+      long maxInputBytesPerWorker
+  )
+  {
+    final Long totalRows = stats.getTotalRows();
+    if (totalRows == null || totalRows <= 0) {
+      return maxInputBytesPerWorker;
+    }
+
+    final Integer configuredMaxRowsPerSegment = partitionsSpec == null ? null : partitionsSpec.getMaxRowsPerSegment();
+    final int maxRowsPerSegment = Configs.valueOrDefault(
+        configuredMaxRowsPerSegment,
+        PartitionsSpec.DEFAULT_MAX_ROWS_PER_SEGMENT
+    );
+
+    final double bytesPerRow = (double) stats.getTotalBytes() / totalRows;
+    return (long) (maxRowsPerSegment * bytesPerRow);
   }
 
   @Override
