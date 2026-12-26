@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Makes the Docker daemon pull Docker Hub images through a registry mirror.
+#
+# Without it, every Testcontainers image (testcontainers/ryuk first) is pulled anonymously
+# from Docker Hub with a single 2-minute attempt, so a short Docker Hub outage fails every
+# container-backed test class in setup (#21224).
+#
+# A daemon-level mirror, unlike TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX, keeps image names as
+# they are: locally built images such as apache/druid:docker-tests still resolve, and the
+# daemon falls back to Docker Hub when the mirror does not have an image.
+#
+# Usage: docker_hub_mirror [<mirror-url>]   (default https://mirror.gcr.io)
+# DOCKER_DAEMON_CONFIG overrides the daemon config path (default /etc/docker/daemon.json).
+
+set -euo pipefail
+
+MIRROR=${1:-https://mirror.gcr.io}
+CONF=${DOCKER_DAEMON_CONFIG:-/etc/docker/daemon.json}
+
+current=$(sudo cat "$CONF" 2>/dev/null || true)
+[ -n "$current" ] || current='{}'
+
+echo "$current" \
+  | jq --arg m "$MIRROR" '.["registry-mirrors"] = ((.["registry-mirrors"] // []) - [$m] + [$m])' \
+  | sudo tee "$CONF" > /dev/null
+
+sudo systemctl restart docker
+
+for _ in $(seq 30); do
+  if docker info > /dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+mirrors=$(docker info --format '{{json .RegistryConfig.Mirrors}}')
+echo "Docker registry mirrors: $mirrors"
+case "$mirrors" in
+  *"\"${MIRROR%/}/\""* | *"\"${MIRROR%/}\""*) ;;
+  *) echo "ERROR: Docker daemon did not pick up registry mirror [$MIRROR]" >&2; exit 1 ;;
+esac
