@@ -59,6 +59,7 @@ public final class SystemTableAuthorization
   /**
    * Row authorizer for tables whose rows belong to datasources, like SQL {@code sys.segments}. The caller may read the
    * rows whose datasource, read from column {@code dataSourceColumn}, it has {@code DATASOURCE READ} on.
+   * A row without a datasource has no resource to authorize, so it is hidden unless every row is allowed.
    */
   public static SystemTableRowAuthorizer dataSourceReadRowAuthorizer(final int dataSourceColumn)
   {
@@ -73,14 +74,17 @@ public final class SystemTableAuthorization
       // Rows of one datasource share a decision, so ask the authorizer once per datasource.
       final Map<String, Boolean> readableDataSources = new ConcurrentHashMap<>();
       return new SystemTableAccess(
-          row -> readableDataSources.computeIfAbsent(
-              (String) row[dataSourceColumn],
-              dataSource -> authorizer.authorize(
-                  authenticationResult,
-                  new Resource(dataSource, ResourceType.DATASOURCE),
-                  Action.READ
-              ).isAllowed()
-          )
+          row -> {
+            final String dataSource = (String) row[dataSourceColumn];
+            return dataSource != null && readableDataSources.computeIfAbsent(
+                dataSource,
+                name -> authorizer.authorize(
+                    authenticationResult,
+                    new Resource(name, ResourceType.DATASOURCE),
+                    Action.READ
+                ).isAllowed()
+            );
+          }
       );
     };
   }
