@@ -139,3 +139,7 @@ org.powermock.** @ Use Mockito instead of Powermock for compatibility with newer
 
 org.junit.Assert#assertThat(java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
 org.junit.Assert#assertThat(java.lang.String,java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
+
+com.google.common.cache.CacheBuilder#expireAfterAccess(long,java.util.concurrent.TimeUnit) @ Use expireAfterAccess(java.time.Duration) instead
+com.google.common.cache.CacheBuilder#expireAfterWrite(long,java.util.concurrent.TimeUnit) @ Use expireAfterWrite(java.time.Duration) instead
+com.google.common.hash.Hashing#murmur3_32() @ Use murmur3_32_fixed for new code; retain existing partition hashing only with a scoped suppression

@@ -22,6 +22,7 @@ package org.apache.druid.timeline.partition;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.google.common.hash.Hashing;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.java.util.common.StringUtils;
 
 /**
@@ -33,6 +34,8 @@ import org.apache.druid.java.util.common.StringUtils;
 public enum HashPartitionFunction
 {
   MURMUR3_32_ABS {
+    // Retained for compatibility with partition assignments in existing segments.
+    @SuppressForbidden(reason = "Hashing#murmur3_32")
     @Override
     public int hash(byte[] serializedRow, int numBuckets)
     {

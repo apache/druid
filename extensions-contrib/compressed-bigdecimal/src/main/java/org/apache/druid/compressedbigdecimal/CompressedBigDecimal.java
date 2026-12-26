@@ -24,6 +24,7 @@ import org.apache.druid.java.util.common.IAE;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.util.Arrays;
 import java.util.function.ToIntBiFunction;
 
@@ -466,7 +467,7 @@ public abstract class CompressedBigDecimal extends Number implements Comparable<
   @Override
   public int intValue()
   {
-    return toBigDecimal().setScale(0, BigDecimal.ROUND_HALF_UP).intValue();
+    return toBigDecimal().setScale(0, RoundingMode.HALF_UP).intValue();
   }
 
   /**
@@ -479,7 +480,7 @@ public abstract class CompressedBigDecimal extends Number implements Comparable<
   @Override
   public long longValue()
   {
-    return toBigDecimal().setScale(0, BigDecimal.ROUND_HALF_UP).longValue();
+    return toBigDecimal().setScale(0, RoundingMode.HALF_UP).longValue();
   }
 
   /**
