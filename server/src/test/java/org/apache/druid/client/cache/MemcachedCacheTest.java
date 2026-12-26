@@ -60,6 +60,8 @@ import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.mockito.Mockito;
 
 import java.net.SocketAddress;
 import java.security.KeyManagementException;
@@ -123,13 +125,55 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
   @BeforeEach
   public void setUp()
   {
-    cache = new MemcachedCache(
-        Suppliers.ofInstance(
-            StupidResourceHolder.create(new MockMemcachedClient())
-        ),
+    cache = makeCache(new MockMemcachedClient());
+  }
+
+  private MemcachedCache makeCache(final MemcachedClientIF client)
+  {
+    return new MemcachedCache(
+        Suppliers.ofInstance(StupidResourceHolder.create(client)),
         memcachedCacheConfig,
         NOOP_MONITOR
     );
+  }
+
+  @Test
+  public void testInterruptedGetCancelsFuture() throws Exception
+  {
+    final MemcachedClientIF client = Mockito.mock(MemcachedClientIF.class);
+    final Future<Object> future = Mockito.mock();
+    Mockito.when(client.asyncGet(Mockito.anyString())).thenReturn(future);
+    Mockito.when(future.get(memcachedCacheConfig.getTimeout(), TimeUnit.MILLISECONDS))
+           .thenThrow(InterruptedException.class);
+
+    final MemcachedCache cache = makeCache(client);
+    assertCancelledOnInterrupt(() -> cache.get(new Cache.NamedKey("a", HI)), future);
+  }
+
+  @Test
+  public void testInterruptedGetBulkCancelsFuture() throws Exception
+  {
+    final MemcachedClientIF client = Mockito.mock(MemcachedClientIF.class);
+    final BulkFuture<Map<String, Object>> future = Mockito.mock();
+    Mockito.when(client.asyncGetBulk(Mockito.anyCollection())).thenReturn(future);
+    Mockito.when(future.getSome(memcachedCacheConfig.getTimeout(), TimeUnit.MILLISECONDS))
+           .thenThrow(InterruptedException.class);
+
+    final MemcachedCache cache = makeCache(client);
+    assertCancelledOnInterrupt(() -> cache.getBulk(ImmutableList.of(new Cache.NamedKey("a", HI))), future);
+  }
+
+  private static void assertCancelledOnInterrupt(final Executable read, final Future<?> future)
+  {
+    try {
+      final RuntimeException exception = Assertions.assertThrows(RuntimeException.class, read);
+      Assertions.assertInstanceOf(InterruptedException.class, exception.getCause());
+      Assertions.assertTrue(Thread.currentThread().isInterrupted());
+    }
+    finally {
+      Thread.interrupted();
+    }
+    Mockito.verify(future).cancel(false);
   }
 
   @Test
