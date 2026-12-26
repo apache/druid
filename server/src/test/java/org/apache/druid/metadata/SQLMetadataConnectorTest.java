@@ -267,8 +267,8 @@ public class SQLMetadataConnectorTest
         CentralizedDatasourceSchemaConfig.create()
     );
     BasicDataSource dataSource = testSQLMetadataConnector.getDatasource();
-    Assertions.assertEquals(Duration.ofMillis(1200000), dataSource.getMaxConnDuration());
-    Assertions.assertEquals(Duration.ofSeconds(30000), dataSource.getDefaultQueryTimeoutDuration());
+    Assertions.assertEquals(dataSource.getMaxConnDuration(), Duration.ofMillis(1200000));
+    Assertions.assertEquals(dataSource.getDefaultQueryTimeoutDuration(), Duration.ofSeconds(30000));
   }
 
   @Test
