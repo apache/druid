@@ -34,18 +34,12 @@ import java.util.stream.IntStream;
 
 /**
  * A group of consecutive rows of a system table, held as one array per column.
- * A {@link SystemTableDataProvider} returns a table's rows as row groups, which vectorized queries read directly.
+ * It's valid only until the next group is read, since a provider may refill the same group.
+ * So whoever fills a row must set every column it fills, nulls included; columns that nobody fills read as null.
  *
- * <p>A {@code LONG} column is a {@code long[]} with a {@code boolean[]} of null flags,
- * a {@code STRING} column is an {@code Object[]} of {@link String}s,
- * and a column of any other type is an {@code Object[]} of values as a row of the table holds them.
- * Only {@code LONG} and {@code STRING} columns can be read by vectorized queries.
- * A provider may refill the same row group for each group of a pass over the rows, so whoever fills a row must set
- * every column it fills, nulls included.
- * Columns that nobody fills read as null.</p>
- *
- * <p>Unlike {@link SystemTableRowsAndColumns}, which holds the whole result of a query on a table, a row group holds
- * only some of the table's rows, and is valid only until the next row group of the same pass is read.</p>
+ * <p>A value of a {@code STRING} column is any object whose {@link Object#toString()} is the column's value, and is
+ * converted only when a query reads it.
+ * Columns that rows are authorized by must hold {@link String}s.</p>
  */
 public final class SystemTableRowGroup
 {
@@ -59,7 +53,7 @@ public final class SystemTableRowGroup
 
   private final Object[][] objectColumns;
   /**
-   * Whether each column is a {@code STRING} column, whose values must be strings.
+   * Whether each column is a {@code STRING} column.
    */
   private final boolean[] stringColumns;
   private int size;
@@ -243,9 +237,9 @@ public final class SystemTableRowGroup
   }
 
   /**
-   * Sets a value of a {@code STRING} column.
+   * Sets a value of a {@code STRING} column, as an object whose {@link Object#toString()} is the value.
    */
-  public void setString(final int column, final int row, @Nullable final String value)
+  public void setString(final int column, final int row, @Nullable final Object value)
   {
     objectColumns[column][row] = value;
   }
@@ -278,8 +272,8 @@ public final class SystemTableRowGroup
   }
 
   /**
-   * Returns a value as a row of the table holds it: a {@link Long} for a {@code LONG} column, a {@link String} for a
-   * {@code STRING} column, the value as it was set for a column of another type, or null.
+   * Returns a value as a row of the table holds it: a {@link Long} for a {@code LONG} column, the value
+   * as it was set for a column of another type, or null.
    */
   @Nullable
   public Object get(final int column, final int row)

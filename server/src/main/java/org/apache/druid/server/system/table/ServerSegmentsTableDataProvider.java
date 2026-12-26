@@ -28,6 +28,7 @@ import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 
 import javax.annotation.Nullable;
 import java.util.Collections;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Native row supplier for {@code sys.server_segments}.
@@ -71,7 +73,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
 
   /**
    * Writes each segment that a server holds straight into the row group, filling only the given columns.
-   * {@code segment_id} is formatted only when the query reads it or a filter on it needs it.
+   * {@code segment_id} holds the {@link SegmentId}, so that it's formatted only for the rows that the query reads it of.
    */
   @Override
   public Iterable<SystemTableRowGroup> getRowGroups(
@@ -92,7 +94,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
         serverFilter == null
         ? serverView.getDruidServers()
         : serverView.getDruidServers(server -> serverFilter.contains(server.getHost())),
-        segmentFilter,
+        segmentFilter == null ? null : SegmentId.createInFilter(segmentFilter),
         dataSourceFilter,
         columns,
         new SystemTableRowGroup(columns.getRowSignature(), maxRows)
@@ -106,17 +108,13 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
   {
     private final Iterator<ImmutableDruidServer> servers;
     @Nullable
-    private final Set<String> segmentFilter;
+    private final Predicate<SegmentId> segmentFilter;
     @Nullable
     private final Set<String> dataSourceFilter;
     private final SystemTableRowGroup rowGroup;
     private final boolean readServer;
     private final boolean readSegmentId;
     private final boolean readDataSource;
-    /**
-     * Whether each segment's id is formatted, because the query reads it or a filter on it needs it.
-     */
-    private final boolean formatSegmentId;
 
     @Nullable
     private String serverHost;
@@ -126,7 +124,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
 
     RowGroupIterator(
         final Iterable<ImmutableDruidServer> servers,
-        @Nullable final Set<String> segmentFilter,
+        @Nullable final Predicate<SegmentId> segmentFilter,
         @Nullable final Set<String> dataSourceFilter,
         final SystemTableColumnSelection columns,
         final SystemTableRowGroup rowGroup
@@ -139,7 +137,6 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
       this.readServer = columns.isRead(ServerSegmentsTableDescriptor.COL_SERVER.index);
       this.readSegmentId = columns.isRead(ServerSegmentsTableDescriptor.COL_SEGMENT_ID.index);
       this.readDataSource = columns.isRead(ServerSegmentsTableDescriptor.COL_DATASOURCE.index);
-      this.formatSegmentId = readSegmentId || segmentFilter != null;
     }
 
     @Override
@@ -149,8 +146,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
         int row = 0;
         while (row < rowGroup.capacity() && nextServerSegment()) {
           final DataSegment segment = serverSegments.next();
-          final String segmentId = formatSegmentId ? segment.getId().toString() : null;
-          if (segmentFilter != null && !segmentFilter.contains(segmentId)) {
+          if (segmentFilter != null && !segmentFilter.test(segment.getId())) {
             continue;
           }
           // Every read column is written for every row, since the row group is refilled for each group of rows.
@@ -158,7 +154,7 @@ public class ServerSegmentsTableDataProvider implements SystemTableDataProvider
             rowGroup.setString(ServerSegmentsTableDescriptor.COL_SERVER.index, row, serverHost);
           }
           if (readSegmentId) {
-            rowGroup.setString(ServerSegmentsTableDescriptor.COL_SEGMENT_ID.index, row, segmentId);
+            rowGroup.setString(ServerSegmentsTableDescriptor.COL_SEGMENT_ID.index, row, segment.getId());
           }
           if (readDataSource) {
             rowGroup.setString(ServerSegmentsTableDescriptor.COL_DATASOURCE.index, row, segment.getDataSource());
