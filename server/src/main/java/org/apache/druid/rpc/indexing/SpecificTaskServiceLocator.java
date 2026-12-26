@@ -32,6 +32,7 @@ import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.query.context.RequestHeaders;
 import org.apache.druid.rpc.ServiceLocation;
 import org.apache.druid.rpc.ServiceLocations;
 import org.apache.druid.rpc.ServiceLocator;
@@ -142,7 +143,7 @@ public class SpecificTaskServiceLocator implements ServiceLocator
                 resolvePendingFutureOnException(t);
               }
             },
-            Execs.directExecutor()
+            RequestHeaders.bind(Execs.directExecutor())
         );
 
         return Futures.nonCancellationPropagating(retVal);
