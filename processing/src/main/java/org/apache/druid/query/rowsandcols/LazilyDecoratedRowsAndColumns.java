@@ -19,20 +19,11 @@
 
 package org.apache.druid.query.rowsandcols;
 
-import com.google.common.collect.ImmutableList;
 import org.apache.druid.common.semantic.SemanticCreator;
 import org.apache.druid.common.semantic.SemanticUtils;
-import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.key.KeyColumn;
 import org.apache.druid.frame.key.KeyOrder;
-import org.apache.druid.frame.write.FrameWriter;
-import org.apache.druid.frame.write.FrameWriterFactory;
-import org.apache.druid.frame.write.FrameWriters;
 import org.apache.druid.java.util.common.ISE;
-import org.apache.druid.java.util.common.Pair;
-import org.apache.druid.java.util.common.UOE;
-import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.ValueMatcher;
 import org.apache.druid.query.operator.ColumnWithDirection;
@@ -63,7 +54,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
@@ -78,7 +68,15 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
   private OffsetLimit limit;
   private LinkedHashSet<String> viewableColumns;
   private List<ColumnWithDirection> ordering;
+  /**
+   * The most bytes that one frame of the materialized rows takes.
+   * Rows that don't fit in one frame are written into several.
+   */
   private final Integer allocatorCapacity;
+  /**
+   * The most bytes that all the frames of the materialized rows take.
+   */
+  private long maxMaterializedBytes;
 
   public LazilyDecoratedRowsAndColumns(
       RowsAndColumns base,
@@ -91,6 +89,25 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
       Long allocatorCapacity
   )
   {
+    this(base, interval, filter, virtualColumns, limit, ordering, viewableColumns, allocatorCapacity, Long.MAX_VALUE);
+  }
+
+  /**
+   * @param allocatorCapacity    the most bytes that one frame of the materialized rows takes, or null for 200 MiB
+   * @param maxMaterializedBytes the most bytes that all the frames of the materialized rows take
+   */
+  public LazilyDecoratedRowsAndColumns(
+      RowsAndColumns base,
+      Interval interval,
+      Filter filter,
+      VirtualColumns virtualColumns,
+      OffsetLimit limit,
+      List<ColumnWithDirection> ordering,
+      LinkedHashSet<String> viewableColumns,
+      Long allocatorCapacity,
+      long maxMaterializedBytes
+  )
+  {
     this.base = base;
     this.interval = interval;
     this.filter = filter;
@@ -99,17 +116,35 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     this.ordering = ordering;
     this.viewableColumns = viewableColumns;
     this.allocatorCapacity = allocatorCapacity != null ? allocatorCapacity.intValue() : 200 << 20;
+    this.maxMaterializedBytes = maxMaterializedBytes;
   }
 
   @Override
   public Collection<String> getColumnNames()
   {
-    return viewableColumns == null ? base.getColumnNames() : viewableColumns;
+    if (viewableColumns != null) {
+      return viewableColumns;
+    }
+    if (virtualColumns == null || virtualColumns.isEmpty()) {
+      return base.getColumnNames();
+    }
+    // A virtual column can shadow a physical column. Expose each name once, even before materialization.
+    final LinkedHashSet<String> columns = new LinkedHashSet<>(base.getColumnNames());
+    columns.addAll(virtualColumns.getColumnNames());
+    return columns;
   }
 
   public RowsAndColumns getBase()
   {
     return base;
+  }
+
+  /**
+   * Apply the scan's byte limit before materialization, preserving any tighter limit from earlier decorations.
+   */
+  public void limitMaterializedBytes(final long maxBytes)
+  {
+    maxMaterializedBytes = Math.min(maxMaterializedBytes, maxBytes);
   }
 
   @Override
@@ -145,13 +180,19 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
   {
     // If we don't have a projection defined, then it's safe to continue collecting more decorations as we
     // can meaningfully merge them together.
+    final RowsAndColumnsDecorator decorator;
     if (viewableColumns == null || viewableColumns.isEmpty()) {
-      return new DefaultRowsAndColumnsDecorator(base, interval, filter, virtualColumns, limit, ordering);
+      decorator = new DefaultRowsAndColumnsDecorator(base, interval, filter, virtualColumns, limit, ordering);
     } else {
-      return new DefaultRowsAndColumnsDecorator(this);
+      decorator = new DefaultRowsAndColumnsDecorator(this);
     }
+    decorator.setMaxMaterializedBytes(maxMaterializedBytes);
+    return decorator;
   }
 
+  /**
+   * Returns the rows as a single frame, or null if they aren't in one frame, such as when they don't fit in one.
+   */
   @SuppressWarnings("unused")
   @SemanticCreator
   public FrameRowsAndColumns toFrameRowsAndColumns()
@@ -163,21 +204,25 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
   private void maybeMaterialize()
   {
     if (needsMaterialization()) {
-      final Pair<byte[], RowSignature> thePair = materialize();
-      if (thePair == null) {
-        reset(new EmptyRowsAndColumns());
-      } else {
-        reset(new ColumnBasedFrameRowsAndColumns(Frame.wrap(thePair.lhs), thePair.rhs));
-      }
+      final List<ColumnBasedFrameRowsAndColumns> frames = materialize();
+      reset(frames == null ? new EmptyRowsAndColumns() : MultipleFrameWriter.concat(frames));
     }
   }
 
   private boolean needsMaterialization()
   {
-    return interval != null || filter != null || limit.isPresent() || ordering != null || virtualColumns != null;
+    // A CursorFactoryRowsAndColumns writes all its rows and columns into frames on its own when they're read, without
+    // the limit on materialized bytes, so the rows are materialized here even when only columns are picked.
+    return interval != null
+           || filter != null
+           || limit.isPresent()
+           || ordering != null
+           || virtualColumns != null
+           || base instanceof CursorFactoryRowsAndColumns;
   }
 
-  private Pair<byte[], RowSignature> materialize()
+  @Nullable
+  private List<ColumnBasedFrameRowsAndColumns> materialize()
   {
     if (ordering != null) {
       throw new ISE("Cannot reorder[%s] scan data right now", ordering);
@@ -202,22 +247,23 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     ordering = null;
   }
 
-  @Nullable
-  private Pair<byte[], RowSignature> materializeCursorFactory(CursorFactory cursorFactory)
+  private RowSignature materializedSignature(final ColumnSelectorFactory selectorFactory)
   {
-    final Collection<String> cols;
-    if (viewableColumns != null) {
-      cols = viewableColumns;
-    } else {
-      if (virtualColumns == null) {
-        cols = base.getColumnNames();
-      } else {
-        cols = ImmutableList.<String>builder()
-                            .addAll(base.getColumnNames())
-                            .addAll(virtualColumns.getColumnNames())
-                            .build();
+    final RowSignature.Builder signature = RowSignature.builder();
+    for (final String column : getColumnNames()) {
+      final ColumnCapabilities capabilities = virtualColumns == null
+                                              ? selectorFactory.getColumnCapabilities(column)
+                                              : virtualColumns.getColumnCapabilitiesWithFallback(selectorFactory, column);
+      if (capabilities != null) {
+        signature.add(column, capabilities.toColumnType());
       }
     }
+    return signature.build();
+  }
+
+  @Nullable
+  private List<ColumnBasedFrameRowsAndColumns> materializeCursorFactory(CursorFactory cursorFactory)
+  {
     final CursorBuildSpec.CursorBuildSpecBuilder builder = CursorBuildSpec.builder()
                                                                           .setFilter(filter);
     if (interval != null) {
@@ -233,29 +279,14 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
         return null;
       }
 
-      final AtomicReference<RowSignature> siggy = new AtomicReference<>(null);
-
       long remainingRowsToSkip = limit.getOffset();
       long remainingRowsToFetch = limit.getLimitOrMax();
 
       final ColumnSelectorFactory columnSelectorFactory = cursor.getColumnSelectorFactory();
-      final RowSignature.Builder sigBob = RowSignature.builder();
+      final RowSignature signature = materializedSignature(columnSelectorFactory);
 
-      for (String col : cols) {
-        final ColumnCapabilities capabilities;
-        if (virtualColumns != null) {
-          capabilities = virtualColumns.getColumnCapabilitiesWithFallback(columnSelectorFactory, col);
-        } else {
-          capabilities = columnSelectorFactory.getColumnCapabilities(col);
-        }
-
-        if (capabilities != null) {
-          sigBob.add(col, capabilities.toColumnType());
-        }
-      }
-      final RowSignature signature = sigBob.build();
-      siggy.set(signature);
-
+      // Each frame would be sorted on its own, so rows in several frames wouldn't be sorted as a whole.
+      // materialize() rejects an ordering, so there are no sort columns for now.
       List<KeyColumn> sortColumns = new ArrayList<>();
       if (ordering != null) {
         for (ColumnWithDirection columnWithDirection : ordering) {
@@ -271,31 +302,23 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
         }
       }
 
-      final FrameWriterFactory frameWriterFactory = FrameWriters.makeColumnBasedFrameWriterFactory(
-          new HeapMemoryAllocatorFactory(allocatorCapacity),
-          signature,
-          sortColumns
-      );
-
-      try (final FrameWriter writer = frameWriterFactory.newFrameWriter(columnSelectorFactory)) {
+      try (final MultipleFrameWriter writer =
+               new MultipleFrameWriter(columnSelectorFactory, signature, sortColumns, allocatorCapacity, maxMaterializedBytes)) {
         for (; !cursor.isDoneOrInterrupted() && remainingRowsToSkip > 0; remainingRowsToSkip--) {
           cursor.advance();
         }
         for (; !cursor.isDoneOrInterrupted() && remainingRowsToFetch > 0; remainingRowsToFetch--) {
-          if (!writer.addSelection()) {
-            throw materializationLimitExceeded();
-          }
+          writer.addSelection();
           cursor.advance();
         }
 
-        final byte[] bytes = writer.toByteArray();
-        return Pair.of(bytes, siggy.get());
+        return writer.finish();
       }
     }
   }
 
   @Nullable
-  private Pair<byte[], RowSignature> naiveMaterialize(RowsAndColumns rac)
+  private List<ColumnBasedFrameRowsAndColumns> naiveMaterialize(RowsAndColumns rac)
   {
     final int numRows = rac.numRows();
 
@@ -320,9 +343,10 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
       }
     }
 
-    AtomicInteger rowId = new AtomicInteger(0);
-    final ColumnSelectorFactoryMaker csfm = ColumnSelectorFactoryMaker.fromRAC(rac);
-    final ColumnSelectorFactory selectorFactory = csfm.make(rowId);
+    // A batch spanning frames has no single cursor factory. A later scan can still filter on virtual columns.
+    final AtomicInteger rowId = new AtomicInteger(0);
+    final ColumnSelectorFactory selectors = ColumnSelectorFactoryMaker.fromRAC(rac).make(rowId);
+    final ColumnSelectorFactory selectorFactory = virtualColumns == null ? selectors : virtualColumns.wrap(selectors);
 
     if (filter != null) {
       if (rowsToSkip == null) {
@@ -343,49 +367,18 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
       }
     }
 
-    if (virtualColumns != null) {
-      throw new UOE("Cannot apply virtual columns [%s] with naive apply.", virtualColumns);
-    }
-
-    ArrayList<String> columnsToGenerate = new ArrayList<>();
-    if (viewableColumns != null) {
-      columnsToGenerate.addAll(viewableColumns);
-    } else {
-      columnsToGenerate.addAll(rac.getColumnNames());
-      // When/if we support virtual columns from here, we should auto-add them to the list here as well as they expand
-      // the implicit project when no projection is defined
-    }
-
-    // There is all sorts of sub-optimal things in this code, but we just ignore them for now as it is difficult to
-    // optimally build frames for incremental data processing.  In order to build the frame object here, we must first
-    // materialize everything in memory so that we know how long things are, such that we can allocate a big byte[]
-    // so that the Frame.wrap() call can be given just a big byte[] to do its reading from.
-    //
-    // It would be a bit better if we could just build the per-column byte[] and somehow re-generate a Frame from
-    // that.  But it's also possible that this impedence mis-match is a function of using column-oriented frames and
-    // row-oriented frames are a much more friendly format.  Anyway, this long comment is here because this exploration
-    // is being left as an exercise for the future.
-
-    final RowSignature.Builder sigBob = RowSignature.builder();
-    final HeapMemoryAllocatorFactory memFactory = new HeapMemoryAllocatorFactory(allocatorCapacity);
-
-    for (String column : columnsToGenerate) {
-      final Column racColumn = rac.findColumn(column);
-      if (racColumn == null) {
-        continue;
-      }
-      sigBob.add(column, racColumn.toAccessor().getType());
-    }
-
     long remainingRowsToSkip = limit.getOffset();
     long remainingRowsToFetch = limit.getLimitOrMax();
 
     try (
-        final FrameWriter frameWriter = FrameWriters.makeColumnBasedFrameWriterFactory(
-            memFactory,
-            sigBob.build(),
-            Collections.emptyList()
-        ).newFrameWriter(selectorFactory)
+        final MultipleFrameWriter frameWriter =
+            new MultipleFrameWriter(
+                selectorFactory,
+                materializedSignature(selectorFactory),
+                Collections.emptyList(),
+                allocatorCapacity,
+                maxMaterializedBytes
+            )
     ) {
       rowId.set(0);
       for (; rowId.get() < numRows && remainingRowsToFetch > 0; rowId.incrementAndGet()) {
@@ -398,20 +391,10 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
           continue;
         }
         remainingRowsToFetch--;
-        if (!frameWriter.addSelection()) {
-          throw materializationLimitExceeded();
-        }
+        frameWriter.addSelection();
       }
 
-      return Pair.of(frameWriter.toByteArray(), sigBob.build());
+      return frameWriter.finish();
     }
-  }
-
-  private ResourceLimitExceededException materializationLimitExceeded()
-  {
-    return ResourceLimitExceededException.withMessage(
-        "RowsAndColumns materialization exceeded the configured frame capacity of [%,d] bytes",
-        allocatorCapacity
-    );
   }
 }
