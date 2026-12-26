@@ -1845,6 +1845,7 @@
                           signatures based on 'maven.compiler.release':
                         -->
                         <bundledSignature>jdk-unsafe</bundledSignature>
+                        <bundledSignature>jdk-deprecated</bundledSignature>
                     </bundledSignatures>
                     <signaturesFiles>
                         <signaturesFile>${project.parent.basedir}/codestyle/joda-time-forbidden-apis.txt</signaturesFile>
@@ -1878,6 +1879,7 @@
                             <bundledSignatures>
                                 <!-- Check jdk-system-out only for production code, but not in test code -->
                                 <bundledSignature>jdk-unsafe</bundledSignature>
+                                <bundledSignature>jdk-deprecated</bundledSignature>
                                 <bundledSignature>jdk-system-out</bundledSignature>
                             </bundledSignatures>
                         </configuration>
