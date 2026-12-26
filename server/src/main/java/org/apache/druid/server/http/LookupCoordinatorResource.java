@@ -85,6 +85,8 @@ import java.util.stream.Collectors;
 @ResourceFilters(LookupResourceFilter.class)
 public class LookupCoordinatorResource
 {
+  private static final TypeReference<Map<String, Map<String, LookupExtractorFactoryMapContainer>>>
+      LOOKUP_CONFIG_MAP_TYPE_REFERENCE = new TypeReference<>() {};
   private static final Logger LOG = new Logger(LookupCoordinatorResource.class);
   private final LookupCoordinatorManager lookupCoordinatorManager;
   private final ObjectMapper smileMapper;
@@ -183,7 +185,7 @@ public class LookupCoordinatorResource
       final ObjectMapper mapper = isSmile ? smileMapper : jsonMapper;
       final Map<String, Map<String, LookupExtractorFactoryMapContainer>> map;
       try {
-        map = mapper.readValue(in, new TypeReference<>() {});
+        map = mapper.readValue(in, LOOKUP_CONFIG_MAP_TYPE_REFERENCE);
       }
       catch (IOException e) {
         return Response.status(Response.Status.BAD_REQUEST).entity(ServletResourceUtils.sanitizeException(e)).build();

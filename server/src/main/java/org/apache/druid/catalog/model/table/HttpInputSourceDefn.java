@@ -20,7 +20,6 @@
 package org.apache.druid.catalog.model.table;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.catalog.model.CatalogUtils;
 import org.apache.druid.catalog.model.ColumnSpec;
@@ -32,6 +31,7 @@ import org.apache.druid.data.input.impl.HttpInputSource;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.metadata.DefaultPasswordProvider;
 import org.apache.druid.metadata.EnvironmentVariablePasswordProvider;
 import org.apache.druid.utils.CollectionUtils;
@@ -311,7 +311,10 @@ public class HttpInputSourceDefn extends FormattedInputSourceDefn
     Map<String, String> headersMap;
     if (requestHeaders != null) {
       try {
-        headersMap = DefaultObjectMapper.INSTANCE.readValue(requestHeaders, new TypeReference<>() {});
+        headersMap = DefaultObjectMapper.INSTANCE.readValue(
+            requestHeaders,
+            JacksonUtils.TYPE_REFERENCE_MAP_STRING_STRING
+        );
       }
       catch (JsonProcessingException e) {
         throw new ISE("Failed read map from headers json");

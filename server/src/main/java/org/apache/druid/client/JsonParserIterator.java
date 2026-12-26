@@ -22,12 +22,12 @@ package org.apache.druid.client;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.ObjectCodec;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.Query;
@@ -263,9 +263,7 @@ public class JsonParserIterator<T> implements CloseableIterator<T>
     try {
       final Map<String, Object> error = jp.getCodec().readValue(
           jp,
-          new TypeReference<Map<String, Object>>()
-          {
-          }
+          JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT
       );
       if ("druidException".equals(error.get("error"))) {
         return ErrorResponse.fromMap(error).getUnderlyingException();

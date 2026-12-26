@@ -62,6 +62,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @ManageLifecycle
 public class SQLMetadataRuleManager implements MetadataRuleManager
 {
+  private static final TypeReference<List<Rule>> TYPE_REFERENCE_RULE_LIST = new TypeReference<>() {};
 
   public static void createDefaultRule(
       final IDBI dbi,
@@ -256,7 +257,7 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
                     try {
                       return Pair.of(
                           r.getString("dataSource"),
-                          jsonMapper.readValue(r.getBytes("payload"), new TypeReference<List<Rule>>() {})
+                          jsonMapper.readValue(r.getBytes("payload"), TYPE_REFERENCE_RULE_LIST)
                       );
                     }
                     catch (IOException e) {

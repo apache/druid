@@ -359,12 +359,14 @@ public interface ModelProperties
 
   class StringListPropertyDefn extends ListPropertyDefn<String>
   {
+    private static final TypeReference<List<String>> TYPE_REFERENCE = new TypeReference<>() {};
+
     public StringListPropertyDefn(String name)
     {
       super(
           name,
           "string list",
-          new TypeReference<>() {}
+          TYPE_REFERENCE
       );
     }
   }
