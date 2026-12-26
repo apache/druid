@@ -81,6 +81,8 @@ On each run, the Coordinator determines and cleans up unneeded eternity tombston
 
 If a Historical service restarts or becomes unavailable for any reason, the Coordinator notices that a service has gone missing and treats all segments served by that service as being dropped. The segments are then reassigned to other Historical services in the cluster. However, each segment that is dropped is not immediately forgotten. Instead, there is a transitional data structure that stores all dropped segments with an associated lifetime. The lifetime represents a period of time in which the Coordinator will not reassign a dropped segment. Hence, if a Historical service becomes unavailable and available again within a short period of time, the Historical service will start up and serve segments from its cache without any of those segments being reassigned across the cluster.
 
+The Coordinator enforces a fixed 15-minute timeout on each segment load or drop request, measured from when the request is first sent to a Historical. If a request has not completed within 15 minutes, the Coordinator marks it as failed and removes it from the queue without cancelling work already in progress on the Historical. The segment may then be assigned again on a later Coordinator run; if the original Historical finishes loading it afterward, the Coordinator drops the resulting extra replica.
+
 ## Balancing segments in a tier
 
 Druid queries perform optimally when segments are distributed evenly across Historical services. An ideal distribution would ensure that all Historicals participate equally in the query load thus avoiding hot-spots in the system. To some extent, this can be achieved by keeping multiple replicas of a segment in a cluster.
