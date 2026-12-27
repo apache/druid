@@ -50,6 +50,7 @@ import org.apache.druid.msq.exec.Controller;
 import org.apache.druid.msq.exec.ControllerContext;
 import org.apache.druid.msq.exec.MemoryIntrospector;
 import org.apache.druid.msq.exec.Worker;
+import org.apache.druid.msq.exec.WorkerContext;
 import org.apache.druid.msq.exec.WorkerImpl;
 import org.apache.druid.msq.exec.WorkerRunRef;
 import org.apache.druid.msq.exec.WorkerStorageParameters;
@@ -219,23 +220,26 @@ public class TestDartControllerContextFactoryImpl extends DartControllerContextF
     @Override
     protected WorkerRunRef newWorker(String workerId)
     {
-      final Worker worker = new WorkerImpl(
-          null,
-          new MSQTestWorkerContext(
-              workerId,
-              inMemoryWorkers,
-              controller,
-              jsonMapper,
-              injector,
-              MSQTestBase.makeTestWorkerMemoryParameters(),
-              WorkerStorageParameters.createInstanceForTests(Long.MAX_VALUE),
-              serviceEmitter,
-              null // No CoordinatorClient needed for Dart
-          )
+      final WorkerContext workerContext = new MSQTestWorkerContext(
+          workerId,
+          inMemoryWorkers,
+          controller,
+          jsonMapper,
+          injector,
+          MSQTestBase.makeTestWorkerMemoryParameters(),
+          WorkerStorageParameters.createInstanceForTests(Long.MAX_VALUE),
+          serviceEmitter,
+          null // No CoordinatorClient needed for Dart
       );
+      final Worker worker = new WorkerImpl(null, workerContext);
       final WorkerRunRef workerRunRef = new WorkerRunRef();
-      workerRunRef.run(worker, EXECUTOR)
-                  .addListener(() -> inMemoryWorkers.remove(workerId), MoreExecutors.directExecutor());
+      workerRunRef.run(worker, EXECUTOR).addListener(
+          () -> {
+            inMemoryWorkers.remove(workerId);
+            workerContext.close();
+          },
+          MoreExecutors.directExecutor()
+      );
       return workerRunRef;
     }
 

@@ -155,6 +155,7 @@ public class DartSqlResourceTest extends MSQTestBase
   // Objects created in setUp() below this line.
 
   private SqlResource sqlResource;
+  private MSQTestControllerContext controllerContext;
   private DartControllerRegistry controllerRegistry;
   private ControllerThreadPool controllerThreadPool;
   private final StubServiceEmitter serviceEmitter = new StubServiceEmitter();
@@ -227,7 +228,7 @@ public class DartSqlResourceTest extends MSQTestBase
     );
 
     final DartSqlEngine engine = new DartSqlEngine(
-        new MSQTestControllerContext(
+        controllerContext = new MSQTestControllerContext(
             "did2",
             objectMapper,
             injector,
@@ -310,6 +311,8 @@ public class DartSqlResourceTest extends MSQTestBase
     if (!controllerThreadPool.getRunExecutorService().awaitTermination(1, TimeUnit.MINUTES)) {
       throw new IAE("controllerExecutor.awaitTermination() timed out");
     }
+
+    controllerContext.close();
 
     // Ensure that controllerRegistry has nothing in it at the conclusion of each test. Verifies that controllers
     // are fully cleaned up.
