@@ -154,7 +154,7 @@ public class ServersTableDataProviderTest
     final List<Object[]> rows = rows(all, 512);
 
     Assertions.assertEquals(2, rows.size());
-    Assertions.assertEquals("{\"environment\":\"test\"}", rows.get(0)[LABELS]);
+    Assertions.assertEquals("{\"environment\":\"test\"}", rows.get(0)[LABELS].toString());
     Assertions.assertNull(rows.get(1)[LABELS]);
     final List<Object[]> rowsOfOneRowGroups = rows(all, 1);
     Assertions.assertEquals(rows.size(), rowsOfOneRowGroups.size());
@@ -166,6 +166,7 @@ public class ServersTableDataProviderTest
   /**
    * The SQL interpreter may stop reading early, so it must not pay for rows it doesn't read.
    * Serializing the labels stands for the cost of building a row.
+   * The interpreter reads the labels as a string.
    */
   @Test
   public void testGetAllRowsBuildsRowsOnDemand() throws Exception
@@ -177,7 +178,7 @@ public class ServersTableDataProviderTest
     Assertions.assertEquals("localhost:8081", rows.next()[SERVER]);
     Mockito.verify(jsonMapper, Mockito.times(1)).writeValueAsString(ArgumentMatchers.any());
 
-    rows.next();
+    Assertions.assertEquals("{\"environment\":\"test\"}", rows.next()[LABELS]);
     Mockito.verify(jsonMapper, Mockito.times(2)).writeValueAsString(ArgumentMatchers.any());
   }
 

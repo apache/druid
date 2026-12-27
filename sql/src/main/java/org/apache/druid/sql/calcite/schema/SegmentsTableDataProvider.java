@@ -30,6 +30,7 @@ import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.metadata.AvailableSegmentMetadata;
+import org.apache.druid.server.system.table.JsonString;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableColumnSelection;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
@@ -307,9 +308,15 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
     void setNull(int column);
 
     /**
-     * Sets a {@code STRING} column from a value as the segment holds it, such as a {@link SegmentId} or a shard spec.
+     * Sets a {@code STRING} column from a value whose {@link Object#toString()} is the column's value, such as a
+     * {@link SegmentId}.
      */
-    void setObject(int column, @Nullable Object value);
+    void setString(int column, @Nullable Object value);
+
+    /**
+     * Sets a {@code STRING} column from a value whose JSON is the column's value, such as a shard spec.
+     */
+    void setJsonString(int column, @Nullable Object value);
   }
 
   /**
@@ -333,14 +340,20 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
     }
 
     @Override
-    public void setObject(final int column, @Nullable final Object value)
+    public void setString(final int column, @Nullable final Object value)
+    {
+      row[column] = value;
+    }
+
+    @Override
+    public void setJsonString(final int column, @Nullable final Object value)
     {
       row[column] = value;
     }
   }
 
   /**
-   * Writes rows into a row group, converting the values of {@code STRING} columns to strings.
+   * Writes rows into a row group, whose string columns are converted to strings only when they're read.
    */
   private static class RowGroupWriter implements RowWriter
   {
@@ -367,9 +380,15 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
     }
 
     @Override
-    public void setObject(final int column, @Nullable final Object value)
+    public void setString(final int column, @Nullable final Object value)
     {
-      rowGroup.setString(column, row, (String) convertValue(column, value, jsonMapper));
+      rowGroup.setString(column, row, value);
+    }
+
+    @Override
+    public void setJsonString(final int column, @Nullable final Object value)
+    {
+      rowGroup.setString(column, row, JsonString.of(value, jsonMapper));
     }
   }
 
@@ -622,7 +641,7 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
           val.isOvershadowed() ? IS_OVERSHADOWED_TRUE : IS_OVERSHADOWED_FALSE
       );
       if (isRead(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index, segment.getLastCompactionState());
+        writer.setJsonString(SegmentsTableDescriptor.COL_LAST_COMPACTION_STATE.index, segment.getLastCompactionState());
       }
       setLong(
           writer,
@@ -659,43 +678,43 @@ public class SegmentsTableDataProvider implements SystemTableDataProvider
     private void writeSegmentColumns(final DataSegment segment, final RowWriter writer)
     {
       if (isRead(SegmentsTableDescriptor.COL_SEGMENT_ID.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_SEGMENT_ID.index, segment.getId());
+        writer.setString(SegmentsTableDescriptor.COL_SEGMENT_ID.index, segment.getId());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_DATASOURCE.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_DATASOURCE.index, segment.getDataSource());
+        writer.setString(SegmentsTableDescriptor.COL_DATASOURCE.index, segment.getDataSource());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_START.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_START.index, segment.getInterval().getStart());
+        writer.setString(SegmentsTableDescriptor.COL_START.index, segment.getInterval().getStart());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_END.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_END.index, segment.getInterval().getEnd());
+        writer.setString(SegmentsTableDescriptor.COL_END.index, segment.getInterval().getEnd());
       }
 
       setLong(writer, SegmentsTableDescriptor.COL_SIZE.index, segment.getSize());
 
       if (isRead(SegmentsTableDescriptor.COL_VERSION.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_VERSION.index, segment.getVersion());
+        writer.setString(SegmentsTableDescriptor.COL_VERSION.index, segment.getVersion());
       }
 
       setLong(writer, SegmentsTableDescriptor.COL_PARTITION_NUM.index, segment.getShardSpec().getPartitionNum());
 
       if (isRead(SegmentsTableDescriptor.COL_SHARD_SPEC.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_SHARD_SPEC.index, segment.getShardSpec());
+        writer.setJsonString(SegmentsTableDescriptor.COL_SHARD_SPEC.index, segment.getShardSpec());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_DIMENSIONS.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_DIMENSIONS.index, segment.getDimensions());
+        writer.setJsonString(SegmentsTableDescriptor.COL_DIMENSIONS.index, segment.getDimensions());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_METRICS.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_METRICS.index, segment.getMetrics());
+        writer.setJsonString(SegmentsTableDescriptor.COL_METRICS.index, segment.getMetrics());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_PROJECTIONS.index)) {
-        writer.setObject(SegmentsTableDescriptor.COL_PROJECTIONS.index, segment.getProjections());
+        writer.setJsonString(SegmentsTableDescriptor.COL_PROJECTIONS.index, segment.getProjections());
       }
 
       if (isRead(SegmentsTableDescriptor.COL_BINARY_VERSION.index)) {

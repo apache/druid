@@ -38,7 +38,9 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
@@ -251,10 +253,15 @@ public class ServerSegmentsTableDataProviderTest
     return toRows(SystemTableRowGroup.toRows(provider.getRowGroups(filters, columns, maxRows), columns));
   }
 
+  /**
+   * Returns the rows with their values, which are all of string columns, converted to strings, as queries read them.
+   */
   private static List<Object[]> toRows(final Iterable<Object[]> rows)
   {
     final List<Object[]> result = new ArrayList<>();
-    rows.forEach(result::add);
+    for (final Object[] row : rows) {
+      result.add(Arrays.stream(row).map(value -> Objects.toString(value, null)).toArray());
+    }
     return result;
   }
 }

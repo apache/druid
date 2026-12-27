@@ -21,6 +21,7 @@ package org.apache.druid.server.system.table;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Strings;
+import com.google.common.collect.Iterables;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Inject;
 import org.apache.druid.client.DruidServer;
@@ -33,7 +34,6 @@ import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.server.DruidNode;
@@ -85,7 +85,8 @@ public class ServersTableDataProvider implements SystemTableDataProvider
   /**
    * Fills only the columns the query reads.
    * The costly ones are skipped when they aren't read: {@code is_leader} asks the Coordinator and the Overlord for
-   * their leaders, {@code labels} is serialized to JSON, and {@code start_time} is formatted.
+   * their leaders, and {@code start_time} is formatted.
+   * {@code labels} is a {@link JsonString}, which is serialized only for the rows that the query reads it of.
    * {@code sys.servers} is authorized with STATE READ, which reads no column.
    * Each pass over the row groups discovers the servers and finds the leaders again.
    */
@@ -100,14 +101,21 @@ public class ServersTableDataProvider implements SystemTableDataProvider
   }
 
   /**
-   * Returns every row with every column, for the Broker's SQL interpreter.
+   * Returns every row with every column, for the Broker's SQL interpreter, which needs {@code STRING} columns to hold
+   * strings.
    */
   public Iterable<Object[]> getAllRows()
   {
     final SystemTableColumnSelection columns = SystemTableColumnSelection.all(ServersTableDescriptor.ROW_SIGNATURE);
 
     // One row per group, so that rows are built on demand: the interpreter may stop early, e.g. at a LIMIT.
-    return SystemTableRowGroup.toRows(getRowGroups(List.of(), columns, 1), columns);
+    return Iterables.transform(
+        SystemTableRowGroup.toRows(getRowGroups(List.of(), columns, 1), columns),
+        row -> {
+          SystemTableCursorFactory.readString(row, ServersTableDescriptor.COL_LABELS.index);
+          return row;
+        }
+    );
   }
 
   /**
@@ -231,13 +239,7 @@ public class ServersTableDataProvider implements SystemTableDataProvider
     }
     setString(group, columns, ServersTableDescriptor.COL_VERSION, row, node.getVersion());
     setString(group, columns, ServersTableDescriptor.COL_BUILD_REVISION, row, node.getBuildRevision());
-    if (columns.isRead(ServersTableDescriptor.COL_LABELS.index)) {
-      group.setString(
-          ServersTableDescriptor.COL_LABELS.index,
-          row,
-          node.getLabels() == null ? null : JacksonUtils.writeValueAsString(jsonMapper, node.getLabels())
-      );
-    }
+    setString(group, columns, ServersTableDescriptor.COL_LABELS, row, JsonString.of(node.getLabels(), jsonMapper));
     setLong(
         group,
         columns,
@@ -255,7 +257,7 @@ public class ServersTableDataProvider implements SystemTableDataProvider
       final SystemTableColumnSelection columns,
       final SystemTableColumn column,
       final int row,
-      @Nullable final String value
+      @Nullable final Object value
   )
   {
     if (columns.isRead(column.index)) {

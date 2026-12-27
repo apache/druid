@@ -40,6 +40,7 @@ import org.apache.druid.segment.VirtualColumn;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.filter.AndFilter;
@@ -103,7 +104,12 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
     this.access = access;
     this.rowAdapter = columnName -> {
       final int columnNumber = rowSignature.indexOf(columnName);
-      return columnNumber >= 0 ? row -> row[columnNumber] : row -> null;
+      if (columnNumber < 0) {
+        return _ -> null;
+      }
+      return ColumnType.STRING.equals(rowSignature.getColumnType(columnNumber).orElse(null))
+             ? row -> readString(row, columnNumber)
+             : row -> row[columnNumber];
     };
 
     // Row-based cursors report the same capabilities whatever their rows.
@@ -247,6 +253,22 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
     final Set<String> columns = new HashSet<>(queriedColumns == null ? signature.getColumnNames() : queriedColumns);
     columns.removeAll(access.maskedValues().keySet());
     return columns;
+  }
+
+  /**
+   * Returns a value of a {@code STRING} column as a string, and keeps the string in place of the value, so a value that
+   * is read many times, such as by a sort, is converted once.
+   */
+  @Nullable
+  static String readString(final Object[] values, final int index)
+  {
+    final Object value = values[index];
+    if (value == null || value instanceof String) {
+      return (String) value;
+    }
+    final String string = value.toString();
+    values[index] = string;
+    return string;
   }
 
   /**
