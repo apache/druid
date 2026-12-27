@@ -211,6 +211,17 @@ public class FunctionTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testSubstringNegativeIndex()
+  {
+    // SQL SUBSTRING(x, 0, 2) is planned as substring(x, -1, 2): the position before the string counts toward length
+    assertExpr("substring(x,-1,2)", "f");
+    assertExpr("substring(x,-1,-1)", "foo");
+    assertExpr("substring(x,-2,2)", "");
+    assertExpr("substring(x,-5,1)", "");
+    assertExpr("substring(x,-1,100)", "foo");
+  }
+
+  @Test
   public void testStrlen()
   {
     assertExpr("strlen(x)", 3L);

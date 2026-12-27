@@ -2881,8 +2881,17 @@ public interface Function extends NamedFunction
       }
 
       // Behaves like SubstringDimExtractionFn, not SQL SUBSTRING
-      final int index = args.get(1).eval(bindings).asInt();
-      final int length = args.get(2).eval(bindings).asInt();
+      int index = args.get(1).eval(bindings).asInt();
+      int length = args.get(2).eval(bindings).asInt();
+
+      if (index < 0) {
+        // SQL SUBSTRING(x, 0, n) is planned as substring(x, -1, n). Like SQL, positions before the start of the
+        // string count toward the length.
+        if (length >= 0) {
+          length = (int) Math.max(0L, (long) index + length);
+        }
+        index = 0;
+      }
 
       if (index < arg.length()) {
         if (length >= 0) {
