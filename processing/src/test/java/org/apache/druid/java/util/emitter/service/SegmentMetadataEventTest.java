@@ -24,6 +24,7 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.emitter.core.EventMap;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.joda.time.DateTime;
 import org.junit.jupiter.api.Assertions;
@@ -46,6 +47,7 @@ public class SegmentMetadataEventTest
     Assertions.assertEquals(
         ImmutableMap.<String, Object>builder()
             .put(SegmentMetadataEvent.FEED, "segment_metadata")
+            .put(SegmentMetadataEvent.TIMESTAMP, "2001-01-01T00:00:00.000Z")
             .put(SegmentMetadataEvent.DATASOURCE, "dummy_datasource")
             .put(SegmentMetadataEvent.CREATED_TIME, DateTimes.of("2001-01-01T00:00:00.000Z"))
             .put(SegmentMetadataEvent.START_TIME, DateTimes.of("2001-01-02T00:00:00.000Z"))
@@ -60,11 +62,8 @@ public class SegmentMetadataEventTest
   @Test
   public void testCreate()
   {
-    final DataSegment segment = DataSegment.builder()
-                                           .dataSource("wiki")
-                                           .interval(Intervals.of("2023/2024"))
+    final DataSegment segment = DataSegment.builder(SegmentId.of("wiki", Intervals.of("2023/2024"), "v1", 1))
                                            .shardSpec(new NumberedShardSpec(1, 1))
-                                           .version("v1")
                                            .size(100)
                                            .build();
     final DateTime eventTime = DateTimes.nowUtc();
@@ -72,6 +71,7 @@ public class SegmentMetadataEventTest
     Assertions.assertEquals(
         EventMap.builder()
                 .put(SegmentMetadataEvent.FEED, "segment_metadata")
+                .put(SegmentMetadataEvent.TIMESTAMP, eventTime.toString())
                 .put(SegmentMetadataEvent.DATASOURCE, segment.getDataSource())
                 .put(SegmentMetadataEvent.CREATED_TIME, eventTime)
                 .put(SegmentMetadataEvent.START_TIME, segment.getInterval().getStart())

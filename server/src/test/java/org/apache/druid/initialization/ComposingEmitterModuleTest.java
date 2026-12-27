@@ -25,17 +25,18 @@ import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Module;
 import com.google.inject.name.Names;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.apache.druid.guice.DruidGuiceExtensions;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.java.util.emitter.core.Emitter;
+import org.apache.druid.java.util.emitter.core.Event;
 import org.apache.druid.server.emitter.ComposingEmitterConfig;
 import org.apache.druid.server.emitter.ComposingEmitterModule;
 import org.easymock.EasyMock;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
-import javax.validation.Validation;
-import javax.validation.Validator;
 import java.util.Collections;
 import java.util.Properties;
 
@@ -46,7 +47,7 @@ public class ComposingEmitterModuleTest
   private final String testEmitterType = "http";
   private Emitter emitter;
 
-  @Before
+  @BeforeEach
   public void setup()
   {
     emitter = EasyMock.createMock(Emitter.class);
@@ -71,6 +72,36 @@ public class ComposingEmitterModuleTest
   }
 
   @Test
+  public void testEmitDoesNotReResolveChildEmitters()
+  {
+    ComposingEmitterConfig config = EasyMock.createMock(ComposingEmitterConfig.class);
+    EasyMock.expect(config.getEmitters()).andReturn(Collections.singletonList(testEmitterType)).anyTimes();
+
+    Event event = EasyMock.createNiceMock(Event.class);
+
+    Emitter child = EasyMock.createMock(Emitter.class);
+    child.start();
+    child.emit(event);
+    EasyMock.expectLastCall().times(3);
+    EasyMock.replay(child, event);
+
+    Injector injector = EasyMock.createMock(Injector.class);
+    // The child emitter must be resolved from the injector exactly once (at construction), not once per emitted event.
+    EasyMock.expect(injector.getInstance(Key.get(Emitter.class, Names.named(testEmitterType))))
+            .andReturn(child)
+            .once();
+    EasyMock.replay(config, injector);
+
+    Emitter composingEmitter = new ComposingEmitterModule().getEmitter(config, injector);
+    composingEmitter.start();
+    composingEmitter.emit(event);
+    composingEmitter.emit(event);
+    composingEmitter.emit(event);
+
+    EasyMock.verify(config, injector, child);
+  }
+
+  @Test
   public void testGetEmitterViaRealGuice()
   {
     Injector injector = Guice.createInjector(
@@ -82,7 +113,7 @@ public class ComposingEmitterModuleTest
           public void configure(Binder binder)
           {
             Properties props = new Properties();
-            props.put("druid.emitter.composing.emitters", "[\"" + testEmitterType + "\"]");
+            props.setProperty("druid.emitter.composing.emitters", "[\"" + testEmitterType + "\"]");
             binder.bind(Properties.class).toInstance(props);
             binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
             binder.bind(Emitter.class).annotatedWith(Names.named(testEmitterType)).toInstance(emitter);

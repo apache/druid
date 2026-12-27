@@ -39,9 +39,9 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.DurationGranularity;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.java.util.common.granularity.PeriodGranularity;
 import org.apache.druid.java.util.common.guava.MergeSequence;
 import org.apache.druid.java.util.common.guava.Sequence;
@@ -49,16 +49,20 @@ import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.js.JavaScriptConfig;
 import org.apache.druid.math.expr.ExprMacroTable;
+import org.apache.druid.math.expr.ExpressionProcessing;
 import org.apache.druid.query.BySegmentResultValue;
 import org.apache.druid.query.BySegmentResultValueClass;
 import org.apache.druid.query.ChainedExecutionQueryRunner;
 import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Order;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryPlus;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryToolChest;
@@ -87,8 +91,10 @@ import org.apache.druid.query.aggregation.post.ArithmeticPostAggregator;
 import org.apache.druid.query.aggregation.post.ConstantPostAggregator;
 import org.apache.druid.query.aggregation.post.ExpressionPostAggregator;
 import org.apache.druid.query.aggregation.post.FieldAccessPostAggregator;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.dimension.ExtractionDimensionSpec;
 import org.apache.druid.query.dimension.ListFilteredDimensionSpec;
 import org.apache.druid.query.dimension.RegexFilteredDimensionSpec;
@@ -138,24 +144,19 @@ import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
-import org.hamcrest.BaseMatcher;
-import org.hamcrest.CoreMatchers;
-import org.hamcrest.Description;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Period;
-import org.junit.AfterClass;
-import org.junit.Assert;
-import org.junit.Assume;
-import org.junit.BeforeClass;
-import org.junit.Ignore;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.internal.matchers.ThrowableCauseMatcher;
-import org.junit.rules.ExpectedException;
-import org.junit.rules.ExternalResource;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -167,10 +168,11 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass
+
+@MethodSource("constructorFeeder")
 public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
 {
   public static final ObjectMapper DEFAULT_MAPPER = TestHelper.makeSmileMapper();
@@ -211,9 +213,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   private final GroupByQueryConfig config;
   private final boolean vectorize;
   private final GroupByStatsProvider statsProvider;
-
-  @Rule
-  public ExpectedException expectedException = ExpectedException.none();
+  private final boolean useVectorApi;
 
   static final GroupByQueryConfig V2_CONFIG = new GroupByQueryConfig()
   {
@@ -411,18 +411,12 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     return new GroupByQueryRunnerFactory(groupingEngine, toolChest, bufferPools.getProcessingPool());
   }
 
-  @Rule
-  public ExternalResource externalResource = new ExternalResource()
+  @BeforeEach
+  public void resetStats()
   {
-    @Override
-    protected void before()
-    {
-      // reset the aggregate before each test parameter is run
-      statsProvider.getStatsSince();
-    }
-  };
-
-  @Parameterized.Parameters(name = "{0}")
+    // reset the aggregate before each test parameter is run
+    statsProvider.getStatsSince();
+  }
   public static Collection<Object[]> constructorFeeder()
   {
     setUpClass();
@@ -433,11 +427,20 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
       final GroupByQueryRunnerFactory factory = makeQueryRunnerFactory(config, BUFFER_POOLS, statsProvider);
       for (QueryRunner<ResultRow> runner : QueryRunnerTestHelper.makeQueryRunners(factory, true)) {
         for (boolean vectorize : ImmutableList.of(false, true)) {
-          final String testName = StringUtils.format("config=%s, runner=%s, vectorize=%s", config, runner, vectorize);
+          for (boolean useVectorApi : ImmutableList.of(false, true)) {
+            if (!vectorize && useVectorApi) {
+              // SIMD path is reachable only when vectorization is on; skip the redundant combo.
+              continue;
+            }
+            final String testName = StringUtils.format(
+                "config=%s, runner=%s, vectorize=%s, useVectorApi=%s",
+                config, runner, vectorize, useVectorApi
+            );
 
-          // Add vectorization tests for any indexes that support it.
-          if (!vectorize || (QueryRunnerTestHelper.isTestRunnerVectorizable(runner))) {
-            constructors.add(new Object[]{testName, config, factory, runner, vectorize, statsProvider});
+            // Add vectorization tests for any indexes that support it.
+            if (!vectorize || (QueryRunnerTestHelper.isTestRunnerVectorizable(runner))) {
+              constructors.add(new Object[]{testName, config, factory, runner, vectorize, statsProvider, useVectorApi});
+            }
           }
         }
       }
@@ -446,7 +449,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     return constructors;
   }
 
-  @BeforeClass
+  @BeforeAll
   public static void setUpClass()
   {
     if (BUFFER_POOLS == null) {
@@ -454,7 +457,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     }
   }
 
-  @AfterClass
+  @AfterAll
   public static void tearDownClass()
   {
     BUFFER_POOLS.close();
@@ -468,15 +471,91 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
       GroupByQueryRunnerFactory factory,
       TestQueryRunner runner,
       boolean vectorize,
-      GroupByStatsProvider statsProvider
+      GroupByStatsProvider statsProvider,
+      boolean useVectorApi
   )
   {
     this.config = config;
     this.factory = factory;
-    this.runner = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(runner));
+    this.runner = factory.mergeRunners(DirectQueryProcessingPool.INSTANCE, ImmutableList.of(runner));
     this.originalRunner = runner;
     this.vectorize = vectorize;
     this.statsProvider = statsProvider;
+    this.useVectorApi = useVectorApi;
+  }
+
+  @BeforeEach
+  public void initializeExpressionProcessing()
+  {
+    if (useVectorApi) {
+      ExpressionProcessing.initializeForVectorApiTests();
+    } else {
+      ExpressionProcessing.initializeForTests();
+    }
+  }
+
+  @AfterEach
+  public void resetExpressionProcessing()
+  {
+    ExpressionProcessing.initializeForTests();
+  }
+
+  @Test
+  public void testGroupByMultipleStringDimensionsArrayAggregation()
+  {
+    assumeTimeOrdered();
+    final List<DimFilter> filters = Arrays.asList(
+        null,
+        new InDimFilter("market", ImmutableSet.of("spot", "upfront")),
+        new InDimFilter("placement", ImmutableSet.of("preferred")),
+        new InDimFilter("placementish", ImmutableSet.of("a")),
+        new SelectorDimFilter("partial_null_column", null, null),
+        new BoundDimFilter("index", "100", "200", false, false, null, null, StringComparators.NUMERIC),
+        new OrDimFilter(List.of(
+            new SelectorDimFilter("market", "upfront", null),
+            new SelectorDimFilter("quality", "automotive", null)
+        )),
+        new NotDimFilter(new SelectorDimFilter("market", "upfront", null)),
+        new AndDimFilter(List.of(
+            new SelectorDimFilter("quality", "automotive", null),
+            new SelectorDimFilter("placementish", "a", null)
+        )),
+        new InDimFilter("quality", ImmutableSet.of("absent"))
+    );
+    for (final int dimensionCount : new int[]{2, 3, 4}) {
+      for (final Granularity granularity : List.of(Granularities.ALL, Granularities.DAY)) {
+        for (final DimFilter filter : filters) {
+          final List<DimensionSpec> dimensions = List.of(
+              new DefaultDimensionSpec("market", "marketAlias"),
+              new DefaultDimensionSpec("quality", "qualityAlias"),
+              new DefaultDimensionSpec("partial_null_column", "nullableAlias"),
+              new DefaultDimensionSpec("placement", "placementAlias")
+          );
+          final GroupByQuery query = makeQueryBuilder()
+              .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+              .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+              .setDimensions(dimensions.subList(0, dimensionCount))
+              .setDimFilter(filter)
+              .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
+              .setGranularity(granularity)
+              .overrideContext(Map.of(
+                  "vectorSize", 7,
+                  "maxOnDiskStorage", 10_000_000L,
+                  "maxMergingDictionarySize", 1_000_000L
+              ))
+              .build();
+          TestHelper.assertExpectedObjects(
+              GroupByQueryRunnerTestHelper.runQuery(
+                  factory,
+                  runner,
+                  query.withOverriddenContext(Map.of("forceHashAggregation", true))
+              ),
+              GroupByQueryRunnerTestHelper.runQuery(factory, runner, query),
+              "multiple string dimensions, filter: " + filter
+          );
+        }
+      }
+    }
   }
 
   @Test
@@ -769,7 +848,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByOnMissingColumn()
   {
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -791,6 +869,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "missing-column");
   }
@@ -1221,16 +1307,17 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByWithOutputNameCollisions()
   {
-    expectedException.expect(IllegalArgumentException.class);
-    expectedException.expectMessage("[alias] already defined");
-
-    makeQueryBuilder()
-        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
-        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
-        .setDimensions(new DefaultDimensionSpec("quality", "alias"))
-        .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("alias", "index"))
-        .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .build();
+    final IllegalArgumentException exception = Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> makeQueryBuilder()
+            .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+            .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+            .setDimensions(new DefaultDimensionSpec("quality", "alias"))
+            .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("alias", "index"))
+            .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
+            .build()
+    );
+    Assertions.assertTrue(exception.getMessage().contains("[alias] already defined"));
   }
 
   @Test
@@ -1245,7 +1332,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of("sortByDimsFirst", true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.SORT_BY_DIMS_FIRST, true))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -1327,7 +1414,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -1349,6 +1435,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-01", "alias", "t", "rows", 4L, "idx", 420L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "multi-value-dim");
   }
@@ -1361,61 +1455,50 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
 
     final String dimName = "placementish";
 
-    if (!vectorize) {
-      expectedException.expect(RuntimeException.class);
-      expectedException.expectCause(CoreMatchers.instanceOf(ExecutionException.class));
-      expectedException.expectCause(
-          ThrowableCauseMatcher.hasCause(CoreMatchers.instanceOf(UnexpectedMultiValueDimensionException.class))
-      );
-      expectedException.expect(
-          new BaseMatcher<Throwable>()
-          {
-            @Override
-            public boolean matches(Object o)
-            {
-              final UnexpectedMultiValueDimensionException cause =
-                  (UnexpectedMultiValueDimensionException) ((Throwable) o).getCause().getCause();
-
-              return dimName.equals(cause.getDimensionName());
-            }
-
-            @Override
-            public void describeTo(Description description)
-            {
-              description.appendText("an UnexpectedMultiValueDimensionException with dimension [placementish]");
-            }
-          }
-      );
-      expectedException.expectMessage(
-          StringUtils.format(
-              "Encountered multi-value dimension [%s] that cannot be processed with '%s' set to false."
-              + " Consider setting '%s' to true in your query context.",
-              dimName,
-              GroupByQueryConfig.CTX_KEY_ENABLE_MULTI_VALUE_UNNESTING,
-              GroupByQueryConfig.CTX_KEY_ENABLE_MULTI_VALUE_UNNESTING
-          )
-      );
-    } else {
-      cannotVectorize();
-    }
-
-    GroupByQuery query = makeQueryBuilder()
+    final GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setDimensions(new DefaultDimensionSpec(dimName, "alias"))
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_ENABLE_MULTI_VALUE_UNNESTING, false))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING, false))
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    if (!vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getCause() instanceof ExecutionException);
+      Assertions.assertTrue(exception.getCause().getCause() instanceof UnexpectedMultiValueDimensionException);
+      Assertions.assertEquals(
+          dimName,
+          ((UnexpectedMultiValueDimensionException) exception.getCause().getCause()).getDimensionName()
+      );
+      Assertions.assertTrue(
+          exception.getMessage().contains(
+              StringUtils.format(
+                  "Encountered multi-value dimension [%s] that cannot be processed with '%s' set to false."
+                  + " Consider setting '%s' to true in your query context.",
+                  dimName,
+                  QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING,
+                  QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING
+              )
+          )
+      );
+    } else {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+    }
   }
 
   @Test
   public void testMultiValueDimensionAsArray()
   {
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -1443,6 +1526,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-01", "alias", new Object[]{"preferred", "t"}, "rows", 4L, "idx", 420L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "multi-value-dim-groupby-arrays");
   }
@@ -1451,7 +1542,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testSingleValueDimensionAsArray()
   {
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -1477,6 +1567,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "multi-value-dim-groupby-arrays");
   }
@@ -1485,7 +1583,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testMultiValueDimensionAsArrayWithOtherDims()
   {
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -1627,6 +1724,15 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    final GroupByQuery queryToRun = query;
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, queryToRun)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "multi-value-dims-groupby-arrays");
 
@@ -1671,12 +1777,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testMultiValueDimensionAsStringArrayWithoutExpression()
   {
-    if (!vectorize) {
-      expectedException.expect(RuntimeException.class);
-      expectedException.expectMessage("Not supported for multi-value dimensions");
-    }
-
-    cannotVectorize();
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1687,18 +1787,24 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
+    final RuntimeException exception = Assertions.assertThrows(
+        RuntimeException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Not supported for multi-value dimensions"));
   }
 
   @Test
   public void testSingleValueDimensionAsStringArrayWithoutExpression()
   {
-    if (!vectorize) {
-      // cannot add exact class cast message due to discrepancies between various JDK versions
-      expectedException.expect(RuntimeException.class);
-    }
-    cannotVectorize();
-
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1709,22 +1815,18 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    List<ResultRow> expectedResults = ImmutableList.of(
-        makeRow(
-            query,
-            "2011-04-01",
-            "alias",
-            new Object[]{"preferred"},
-            "rows",
-            26L,
-            "idx",
-            12446L
-        ));
-    TestHelper.assertExpectedObjects(
-        expectedResults,
-        results,
-        "single-value-dims-groupby-arrays-as-string-arrays"
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
+    // Cannot add exact class cast message due to discrepancies between various JDK versions.
+    Assertions.assertThrows(
+        RuntimeException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
     );
   }
 
@@ -1732,12 +1834,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testNumericDimAsStringArrayWithoutExpression()
   {
-    if (!vectorize) {
-      // cannot add exact class cast message due to discrepancies between various JDK versions
-      expectedException.expect(RuntimeException.class);
-    }
-
-    cannotVectorize();
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1748,19 +1844,25 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
+    // Cannot add exact class cast message due to discrepancies between various JDK versions.
+    Assertions.assertThrows(
+        RuntimeException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
   }
 
 
   @Test
   public void testMultiValueVirtualDimAsString()
   {
-    if (!vectorize) {
-      // cannot add exact class cast message due to discrepancies between various JDK versions
-      expectedException.expect(RuntimeException.class);
-    }
-
-    cannotVectorize();
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1780,13 +1882,24 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
+    // Cannot add exact class cast message due to discrepancies between various JDK versions.
+    Assertions.assertThrows(
+        RuntimeException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
   }
 
   @Test
   public void testExtractionStringSpecWithMultiValueVirtualDimAsInput()
   {
-    cannotVectorize();
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1832,6 +1945,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(
         expectedResults,
@@ -1844,12 +1965,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testExtractionStringArraySpecWithMultiValueVirtualDimAsInput()
   {
-    if (!vectorize) {
-      expectedException.expect(RuntimeException.class);
-      expectedException.expectMessage("Not supported for multi-value dimensions");
-    }
-
-    cannotVectorize();
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1869,13 +1984,24 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
+    final RuntimeException exception = Assertions.assertThrows(
+        RuntimeException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Not supported for multi-value dimensions"));
   }
 
   @Test
   public void testVirtualColumnNumericTypeAsStringArray()
   {
-    cannotVectorize();
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1921,6 +2047,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-01", "alias", new Object[]{"78.622547"}, "rows", 1L),
         makeRow(query, "2011-04-01", "alias", new Object[]{"97.387433"}, "rows", 1L)
     );
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(
         expectedResults,
@@ -1932,7 +2066,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testNestedGroupByWithStringArray()
   {
-    cannotVectorize();
     GroupByQuery inner = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -1971,6 +2104,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(outer, "2011-04-01", "alias_outer", new Object[]{"preferred", "t"}, "rows", 1L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer);
     TestHelper.assertExpectedObjects(expectedResults, results, "multi-value-dim-nested-groupby-arrays");
   }
@@ -1978,7 +2119,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testNestedGroupByWithLongArrays()
   {
-    cannotVectorize();
     GroupByQuery inner = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -2011,6 +2151,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 "rows", 1L
         ));
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-nested-groupby-arrays");
   }
@@ -2018,7 +2166,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByWithLongArrays()
   {
-    cannotVectorize();
     GroupByQuery outer = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -2074,6 +2221,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(outer, "2011-04-01", "alias_outer", new Object[]{1522L}, "rows", 1L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-groupby-arrays");
   }
@@ -2081,7 +2236,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByWithLongArraysDesc()
   {
-    cannotVectorize();
     GroupByQuery outer = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -2138,6 +2292,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     );
     // reversing list
     Collections.reverse(expectedResults);
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-groupby-arrays");
   }
@@ -2145,7 +2307,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByWithDoubleArrays()
   {
-    cannotVectorize();
     GroupByQuery outer = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -2201,6 +2362,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(outer, "2011-04-01", "alias_outer", new Object[]{1447.34116}, "rows", 1L),
         makeRow(outer, "2011-04-01", "alias_outer", new Object[]{1522.043733}, "rows", 1L)
     );
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-groupby-arrays");
   }
@@ -2209,7 +2378,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByWithDoubleArraysDesc()
   {
-    cannotVectorize();
     GroupByQuery outer = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
@@ -2267,6 +2435,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     );
     // reversing list
     Collections.reverse(expectedResults);
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outer);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-groupby-arrays");
   }
@@ -2275,7 +2451,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testTwoMultiValueDimensions()
   {
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -2339,6 +2514,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "two-multi-value-dims");
   }
@@ -2347,7 +2530,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testMultipleDimensionsOneOfWhichIsMultiValue1()
   {
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -2578,6 +2760,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "one-multi-value-dim");
   }
@@ -2586,7 +2776,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testMultipleDimensionsOneOfWhichIsMultiValueDifferentOrder()
   {
     // Cannot vectorize due to multi-value dimensions.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -2817,6 +3006,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "one-multi-value-dim-different-order");
   }
@@ -2892,7 +3089,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of(QueryContexts.TIMEOUT_KEY, 60000))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 60000L))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -2933,16 +3130,15 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of("maxOnDiskStorage", 0, "bufferGrouperMaxSize", 1))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.MAX_ON_DISK_STORAGE, 0L))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, 1))
         .build();
 
-    List<ResultRow> expectedResults = null;
-    expectedException.expect(ResourceLimitExceededException.class);
-    expectedException.expectMessage("Not enough merge buffer memory to execute this query");
-
-
-    Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    TestHelper.assertExpectedObjects(expectedResults, results, "overide-maxOnDiskStorage");
+    final ResourceLimitExceededException exception = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Not enough merge buffer memory to execute this query"));
   }
 
   @Test
@@ -2957,20 +3153,23 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of("maxSpillFileCount", 1, GroupByQueryConfig.CTX_KEY_BUFFER_GROUPER_MAX_SIZE, 1))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.MAX_SPILL_FILE_COUNT, 1))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, 1))
         .build();
 
-    List<ResultRow> expectedResults = null;
-    expectedException.expect(ResourceLimitExceededException.class);
+    final String expectedMessage;
     if (config.getMaxOnDiskStorage().getBytes() > 0) {
       // The error message always mentions disk if you have spilling enabled (maxOnDiskStorage > 0)
-      expectedException.expectMessage("Maximum number of spill files reached for this query. Try raising druid.query.groupBy.maxSpillFileCount.");
+      expectedMessage = "Maximum number of spill files reached for this query. Try raising druid.query.groupBy.maxSpillFileCount.";
     } else {
-      expectedException.expectMessage("Not enough merge buffer memory to execute this query");
+      expectedMessage = "Not enough merge buffer memory to execute this query";
     }
 
-    Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    TestHelper.assertExpectedObjects(expectedResults, results, "disk-space");
+    final ResourceLimitExceededException exception = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains(expectedMessage));
   }
 
   @Test
@@ -2985,20 +3184,23 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setDimensions(new DefaultDimensionSpec("quality", "alias"))
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of("maxOnDiskStorage", 1, GroupByQueryConfig.CTX_KEY_BUFFER_GROUPER_MAX_SIZE, 1))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.MAX_ON_DISK_STORAGE, 1L))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, 1))
         .build();
 
-    List<ResultRow> expectedResults = null;
-    expectedException.expect(ResourceLimitExceededException.class);
+    final String expectedMessage;
     if (config.getMaxOnDiskStorage().getBytes() > 0) {
       // The error message always mentions disk if you have spilling enabled (maxOnDiskStorage > 0)
-      expectedException.expectMessage("Not enough disk space to execute this query");
+      expectedMessage = "Not enough disk space to execute this query";
     } else {
-      expectedException.expectMessage("Not enough merge buffer memory to execute this query");
+      expectedMessage = "Not enough merge buffer memory to execute this query";
     }
 
-    Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    TestHelper.assertExpectedObjects(expectedResults, results, "disk-space");
+    final ResourceLimitExceededException exception = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains(expectedMessage));
   }
 
   @Test
@@ -3018,12 +3220,8 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 null
             )
         )
-        .overrideContext(
-            ImmutableMap.of(
-                "maxOnDiskStorage", Integer.MAX_VALUE,
-                "bufferGrouperMaxSize", Integer.MAX_VALUE
-            )
-        )
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.MAX_ON_DISK_STORAGE, (long) Integer.MAX_VALUE))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, Integer.MAX_VALUE))
         .build();
 
     final GroupByQuery query = makeQueryBuilder()
@@ -3031,12 +3229,15 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setDimensions(new ArrayList<>()).setAggregatorSpecs(new CountAggregatorFactory("count"))
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
-        .overrideContext(ImmutableMap.of("maxOnDiskStorage", 0, "bufferGrouperMaxSize", 0))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.MAX_ON_DISK_STORAGE, 0L))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, 0))
         .build();
 
-    expectedException.expect(ResourceLimitExceededException.class);
-    expectedException.expectMessage("Not enough merge buffer memory to execute this query");
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    final ResourceLimitExceededException exception = Assertions.assertThrows(
+        ResourceLimitExceededException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Not enough merge buffer memory to execute this query"));
   }
 
   @Test
@@ -3046,7 +3247,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     Map<String, String> map = new HashMap<>();
     map.put("automotive", "automotive0");
@@ -3108,6 +3308,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-02", "alias", "travel0", "rows", 1L, "idx", 126L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "rebucket-rename");
   }
@@ -3120,7 +3328,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     Map<String, String> map = new HashMap<>();
     map.put("automotive", "automotive0");
@@ -3182,6 +3389,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-02", "alias", "travel0", "rows", 1L, "idx", 126L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "non-injective");
   }
@@ -3391,37 +3606,42 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     TestHelper.assertExpectedObjects(expectedResults, results, "uniques");
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testGroupByWithUniquesAndPostAggWithSameName()
   {
-    GroupByQuery query = makeQueryBuilder()
-        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
-        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
-        .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new HyperUniquesAggregatorFactory(
-            "quality_uniques",
-            "quality_uniques"
-        ))
-        .setPostAggregatorSpecs(
-            Collections.singletonList(
-                new HyperUniqueFinalizingPostAggregator("quality_uniques", "quality_uniques")
-            )
-        )
-        .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
-        .build();
+    Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> {
+          final GroupByQuery query = makeQueryBuilder()
+              .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+              .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+              .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new HyperUniquesAggregatorFactory(
+                  "quality_uniques",
+                  "quality_uniques"
+              ))
+              .setPostAggregatorSpecs(
+                  Collections.singletonList(
+                      new HyperUniqueFinalizingPostAggregator("quality_uniques", "quality_uniques")
+                  )
+              )
+              .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
+              .build();
 
-    List<ResultRow> expectedResults = Collections.singletonList(
-        makeRow(
-            query,
-            "2011-04-01",
-            "rows",
-            26L,
-            "quality_uniques",
-            QueryRunnerTestHelper.UNIQUES_9
-        )
+          final List<ResultRow> expectedResults = Collections.singletonList(
+              makeRow(
+                  query,
+                  "2011-04-01",
+                  "rows",
+                  26L,
+                  "quality_uniques",
+                  QueryRunnerTestHelper.UNIQUES_9
+              )
+          );
+
+          final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+          TestHelper.assertExpectedObjects(expectedResults, results, "unique-postagg-same-name");
+        }
     );
-
-    Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    TestHelper.assertExpectedObjects(expectedResults, results, "unique-postagg-same-name");
   }
 
   @Test
@@ -3433,9 +3653,11 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, QueryRunnerTestHelper.QUALITY_CARDINALITY)
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN);
-    GroupByQuery queryNoProjection = queryBuilder.setContext(Map.of(QueryContexts.NO_PROJECTIONS, "true")).build();
-    GroupByQuery queryWithProjection = queryBuilder.setContext(Map.of(
-        QueryContexts.USE_PROJECTION,
+    GroupByQuery queryNoProjection = queryBuilder
+        .setContext(QueryContext.ofMap(QueryContextParameters.NO_PROJECTIONS, true))
+        .build();
+    GroupByQuery queryWithProjection = queryBuilder.setContext(QueryContext.ofMap(
+        QueryContextParameters.USE_PROJECTION,
         "daily_countAndQualityCardinalityAndMaxLongNullable"
     )).build();
     // act
@@ -3468,9 +3690,11 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setInterval("2011-01-21T00:00:00.000Z/P1D")
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, QueryRunnerTestHelper.QUALITY_CARDINALITY)
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN);
-    GroupByQuery queryNoProjection = queryBuilder.setContext(Map.of(QueryContexts.NO_PROJECTIONS, "true")).build();
-    GroupByQuery queryWithProjection = queryBuilder.setContext(Map.of(
-        QueryContexts.USE_PROJECTION,
+    GroupByQuery queryNoProjection = queryBuilder
+        .setContext(QueryContext.ofMap(QueryContextParameters.NO_PROJECTIONS, true))
+        .build();
+    GroupByQuery queryWithProjection = queryBuilder.setContext(QueryContext.ofMap(
+        QueryContextParameters.USE_PROJECTION,
         "daily_countAndQualityCardinalityAndMaxLongNullable"
     )).build();
 
@@ -3607,7 +3831,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
 
     List<ResultRow> expectedResults = ImmutableList.of();
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    Assert.assertEquals(expectedResults, results);
+    Assertions.assertEquals(expectedResults, results);
   }
 
   @Test
@@ -3617,7 +3841,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     final ExtractionFn nullExtractionFn = new RegexDimExtractionFn("(\\w{1})", false, null)
     {
@@ -3661,6 +3884,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-02", "alias", "t", "rows", 2L, "idx", 223L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     TestHelper.assertExpectedObjects(
         expectedResults,
         GroupByQueryRunnerTestHelper.runQuery(factory, runner, query),
@@ -3669,7 +3900,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   }
 
   @Test
-  @Ignore
+  @Disabled
   /**
    * This test exists only to show what the current behavior is and not necessarily to define that this is
    * correct behavior.  In fact, the behavior when returning the empty string from a DimExtractionFn is, by
@@ -4251,7 +4482,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     );
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testMergeResultsWithNegativeLimit()
   {
     GroupByQuery.Builder builder = makeQueryBuilder()
@@ -4262,7 +4493,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(new PeriodGranularity(new Period("P1M"), null, null))
         .setLimit(-1);
 
-    builder.build();
+    Assertions.assertThrows(IllegalArgumentException.class, builder::build);
   }
 
   @Test
@@ -4935,7 +5166,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     Map<String, String> map = new HashMap<>();
     map.put("automotive", "health105");
@@ -4985,6 +5215,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-02", "alias", "travel555", "rows", 1L, "idx", 126L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "alphanumeric-dimension-order");
   }
@@ -4996,7 +5234,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     Map<String, String> map = new HashMap<>();
     map.put("automotive", "9");
@@ -5023,7 +5260,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
             )
         )
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of("sortByDimsFirst", true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.SORT_BY_DIMS_FIRST, true))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -5045,11 +5282,19 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(query, "2011-04-01", "alias", "6", "rows", 1L, "idx", 120L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "lookup-limit");
   }
 
-  @Ignore
+  @Disabled
   @Test
   // This is a test to verify per limit groupings, but Druid currently does not support this functionality. At a point
   // in time when Druid does support this, we can re-evaluate this test.
@@ -5086,11 +5331,11 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
 
     final Object next1 = resultsIter.next();
     Object expectedNext1 = expectedResultsIter.next();
-    Assert.assertEquals("order-limit", expectedNext1, next1);
+    Assertions.assertEquals(expectedNext1, next1, "order-limit");
 
     final Object next2 = resultsIter.next();
     Object expectedNext2 = expectedResultsIter.next();
-    Assert.assertNotEquals("order-limit", expectedNext2, next2);
+    Assertions.assertNotEquals(expectedNext2, next2, "order-limit");
   }
 
   @Test
@@ -6272,72 +6517,78 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
 
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     Row result = Iterables.getOnlyElement(results).toMapBasedRow(query);
-    Assert.assertEquals(51.0d, result.getMetric("meanOnDouble").doubleValue(), 0.0001d);
+    Assertions.assertEquals(51.0d, result.getMetric("meanOnDouble").doubleValue(), 0.0001d);
   }
 
   @Test
   public void testGroupByTimeExtractionNamedUnderUnderTime()
   {
-    expectedException.expect(IAE.class);
-    expectedException.expectMessage(
-        "'__time' cannot be used as an output name for dimensions, aggregators, or post-aggregators."
-    );
-
-    makeQueryBuilder()
-        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
-        .setQuerySegmentSpec(QueryRunnerTestHelper.FULL_ON_INTERVAL_SPEC)
-        .setDimensions(
-            new DefaultDimensionSpec("market", "market"),
-            new ExtractionDimensionSpec(
-                ColumnHolder.TIME_COLUMN_NAME,
-                ColumnHolder.TIME_COLUMN_NAME,
-                new TimeFormatExtractionFn("EEEE", null, null, null, false)
-            )
-        )
-        .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, QueryRunnerTestHelper.INDEX_DOUBLE_SUM)
-        .setPostAggregatorSpecs(Collections.singletonList(QueryRunnerTestHelper.ADD_ROWS_INDEX_CONSTANT))
-        .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
-        .setDimFilter(
-            new OrDimFilter(
-                Arrays.asList(
-                    new SelectorDimFilter("market", "spot", null),
-                    new SelectorDimFilter("market", "upfront", null)
+    final IAE exception = Assertions.assertThrows(
+        IAE.class,
+        () -> makeQueryBuilder()
+            .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+            .setQuerySegmentSpec(QueryRunnerTestHelper.FULL_ON_INTERVAL_SPEC)
+            .setDimensions(
+                new DefaultDimensionSpec("market", "market"),
+                new ExtractionDimensionSpec(
+                    ColumnHolder.TIME_COLUMN_NAME,
+                    ColumnHolder.TIME_COLUMN_NAME,
+                    new TimeFormatExtractionFn("EEEE", null, null, null, false)
                 )
             )
+            .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, QueryRunnerTestHelper.INDEX_DOUBLE_SUM)
+            .setPostAggregatorSpecs(Collections.singletonList(QueryRunnerTestHelper.ADD_ROWS_INDEX_CONSTANT))
+            .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
+            .setDimFilter(
+                new OrDimFilter(
+                    Arrays.asList(
+                        new SelectorDimFilter("market", "spot", null),
+                        new SelectorDimFilter("market", "upfront", null)
+                    )
+                )
+            )
+            .setLimitSpec(new DefaultLimitSpec(ImmutableList.of(), 1))
+            .build()
+    );
+    Assertions.assertTrue(
+        exception.getMessage().contains(
+            "'__time' cannot be used as an output name for dimensions, aggregators, or post-aggregators."
         )
-        .setLimitSpec(new DefaultLimitSpec(ImmutableList.of(), 1))
-        .build();
+    );
   }
 
   @Test
   public void testGroupByWithUnderUnderTimeAsDimensionNameWithHavingAndLimit()
   {
-    expectedException.expect(IAE.class);
-    expectedException.expectMessage(
-        "'__time' cannot be used as an output name for dimensions, aggregators, or post-aggregators."
-    );
-
-    makeQueryBuilder()
-        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
-        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
-        .setDimensions(new DefaultDimensionSpec("quality", "__time"))
-        .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
-        .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .setHavingSpec(
-            new OrHavingSpec(
-                ImmutableList.of(
-                    new DimensionSelectorHavingSpec("__time", "automotive", null),
-                    new DimensionSelectorHavingSpec("__time", "business", null)
+    final IAE exception = Assertions.assertThrows(
+        IAE.class,
+        () -> makeQueryBuilder()
+            .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+            .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+            .setDimensions(new DefaultDimensionSpec("quality", "__time"))
+            .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
+            .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
+            .setHavingSpec(
+                new OrHavingSpec(
+                    ImmutableList.of(
+                        new DimensionSelectorHavingSpec("__time", "automotive", null),
+                        new DimensionSelectorHavingSpec("__time", "business", null)
+                    )
                 )
             )
-        )
-        .setLimitSpec(
-            new DefaultLimitSpec(
-                ImmutableList.of(new OrderByColumnSpec("__time", OrderByColumnSpec.Direction.DESCENDING)),
-                null
+            .setLimitSpec(
+                new DefaultLimitSpec(
+                    ImmutableList.of(new OrderByColumnSpec("__time", OrderByColumnSpec.Direction.DESCENDING)),
+                    null
+                )
             )
+            .build()
+    );
+    Assertions.assertTrue(
+        exception.getMessage().contains(
+            "'__time' cannot be used as an output name for dimensions, aggregators, or post-aggregators."
         )
-        .build();
+    );
   }
 
   @Test
@@ -6362,7 +6613,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .build();
 
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    Assert.assertFalse(results.iterator().hasNext());
+    Assertions.assertFalse(results.iterator().hasNext());
   }
 
   @Test
@@ -6961,7 +7212,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to javascript functionality.
-    cannotVectorize();
 
     final GroupByQuery subquery = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -7136,6 +7386,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     );
 
     // Subqueries are handled by the ToolChest
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "subquery-multi-aggs");
   }
@@ -7236,7 +7494,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
         .setDimensions(new ArrayList<>()).setAggregatorSpecs(new CountAggregatorFactory("count"))
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
-        .overrideContext(ImmutableMap.of(QueryContexts.TIMEOUT_KEY, 10000))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.TIMEOUT, 10000L))
         .build();
 
     List<ResultRow> expectedResults = Collections.singletonList(
@@ -7667,7 +7925,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
             new LongLastAggregatorFactory("innerlast", "index", null)
         )
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
-        .overrideContext(ImmutableMap.of(QueryContexts.FINALIZE_KEY, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FINALIZE, true))
         .build();
 
     GroupByQuery query = makeQueryBuilder()
@@ -8661,7 +8919,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
             ImmutableList.of()
         ))
         .setLimitSpec(DefaultLimitSpec.builder().limit(25).orderBy("placement", "market").build())
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -8685,7 +8943,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByWithTimeColumn()
   {
     // Cannot vectorize due to javascript aggregator.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -8711,6 +8968,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "time");
   }
@@ -8719,7 +8984,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByTimeExtraction()
   {
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -8944,6 +9208,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "time-extraction");
   }
@@ -8953,7 +9225,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByTimeExtractionWithNulls()
   {
     // Cannot vectorize due to extraction dimension specs.
-    cannotVectorize();
 
     final DimExtractionFn nullWednesdays = new DimExtractionFn()
     {
@@ -9211,6 +9482,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "time-extraction");
   }
@@ -9228,7 +9507,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(new PeriodGranularity(new Period("P1M"), null, null))
         .setDimFilter(new SelectorDimFilter("quality", "mezzanine", null))
-        .setContext(ImmutableMap.of(QueryContexts.BY_SEGMENT_KEY, true));
+        .setContext(QueryContext.ofMap(QueryContextParameters.BY_SEGMENT, true));
     final GroupByQuery fullQuery = builder.build();
 
     int segmentCount = 32;
@@ -9261,10 +9540,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9274,7 +9553,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
 
@@ -9299,7 +9578,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )).setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(new PeriodGranularity(new Period("P1M"), null, null))
         .setDimFilter(new SelectorDimFilter("quality", "mezzanine", null))
-        .setContext(ImmutableMap.of(QueryContexts.BY_SEGMENT_KEY, true));
+        .setContext(QueryContext.ofMap(QueryContextParameters.BY_SEGMENT, true));
     final GroupByQuery fullQuery = builder.build();
 
     int segmentCount = 32;
@@ -9332,10 +9611,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9345,7 +9624,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
   @Test
@@ -9369,7 +9648,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )).setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(new PeriodGranularity(new Period("P1M"), null, null))
         .setDimFilter(new SelectorDimFilter("quality", "mezzanine", null))
-        .overrideContext(ImmutableMap.of(QueryContexts.BY_SEGMENT_KEY, true));
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BY_SEGMENT, true));
     final GroupByQuery fullQuery = builder.build();
 
     int segmentCount = 32;
@@ -9402,10 +9681,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9415,7 +9694,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment-dim-extraction"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
   // Extraction Filters testing
@@ -9936,7 +10215,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
         .setGranularity(new PeriodGranularity(new Period("P1M"), null, null))
         .setDimFilter(superFilter)
-        .overrideContext(ImmutableMap.of(QueryContexts.BY_SEGMENT_KEY, true));
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.BY_SEGMENT, true));
     final GroupByQuery fullQuery = builder.build();
 
     int segmentCount = 32;
@@ -9970,10 +10249,10 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     for (int i = 0; i < segmentCount; i++) {
       singleSegmentRunners.add(toolChest.preMergeQueryDecoration(runner));
     }
-    ExecutorService exec = Executors.newCachedThreadPool();
+    final QueryProcessingPool pool = new ForwardingQueryProcessingPool(Executors.newCachedThreadPool());
     QueryRunner theRunner = toolChest.postMergeQueryDecoration(
         new FinalizeResultsQueryRunner<>(
-            toolChest.mergeResults(factory.mergeRunners(Executors.newCachedThreadPool(), singleSegmentRunners)),
+            toolChest.mergeResults(factory.mergeRunners(pool, singleSegmentRunners)),
             toolChest
         )
     );
@@ -9983,7 +10262,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         theRunner.run(QueryPlus.wrap(fullQuery)),
         "bySegment-filter"
     );
-    exec.shutdownNow();
+    pool.shutdownNow();
   }
 
   @Test
@@ -10042,7 +10321,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     String helloJsFn = "function(str) { return 'hello' }";
     ExtractionFn helloFn = new JavaScriptExtractionFn(helloJsFn, false, JavaScriptConfig.getEnabledInstance());
@@ -10126,6 +10404,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "cardinality-agg");
   }
@@ -10344,7 +10630,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
         .build();
 
-    Assert.assertEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
+    Assertions.assertEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
 
     List<ResultRow> expectedResults = Arrays.asList(
         makeRow(
@@ -10388,9 +10674,11 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    expectedException.expect(DruidException.class);
-    expectedException.expectMessage("Type [COMPLEX<hyperUnique>] is not groupable");
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    final DruidException exception = Assertions.assertThrows(
+        DruidException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Type [COMPLEX<hyperUnique>] is not groupable"));
   }
 
   @Test
@@ -10410,7 +10698,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    Assert.assertNotEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
+    Assertions.assertNotEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
 
     List<ResultRow> expectedResults = Arrays.asList(
         makeRow(
@@ -10445,7 +10733,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     String jsFn = "function(str) { return 'super-' + str; }";
     ExtractionFn jsExtractionFn = new JavaScriptExtractionFn(jsFn, false, JavaScriptConfig.getEnabledInstance());
@@ -10481,6 +10768,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
             166L
         )
     );
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-extraction");
   }
@@ -10533,7 +10828,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     String jsFn = "function(str) { return 'super-' + str; }";
     ExtractionFn jsExtractionFn = new JavaScriptExtractionFn(jsFn, false, JavaScriptConfig.getEnabledInstance());
@@ -10569,6 +10863,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
             166L
         )
     );
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "long-extraction");
   }
@@ -10593,7 +10895,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.DAY_GRAN)
         .build();
 
-    Assert.assertEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
+    Assertions.assertEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
 
     List<ResultRow> expectedResults = Arrays.asList(
         makeRow(
@@ -10639,7 +10941,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    Assert.assertNotEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
+    Assertions.assertNotEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
 
     List<ResultRow> expectedResults = Arrays.asList(
         makeRow(
@@ -10684,7 +10986,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
         .build();
 
-    Assert.assertNotEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
+    Assertions.assertNotEquals(Functions.<Sequence<ResultRow>>identity(), query.getLimitSpec().build(query));
 
     List<ResultRow> expectedResults = Arrays.asList(
         makeRow(
@@ -10719,7 +11021,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     String jsFn = "function(str) { return 'super-' + str; }";
     ExtractionFn jsExtractionFn = new JavaScriptExtractionFn(jsFn, false, JavaScriptConfig.getEnabledInstance());
@@ -10758,6 +11059,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "float");
   }
@@ -10922,7 +11231,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByNumericStringsAsNumericWithDecoration()
   {
     // Cannot vectorize due to regex-filtered dimension spec.
-    cannotVectorize();
 
     // rows with `technology` have `170000` in the qualityNumericString field
     RegexFilteredDimensionSpec regexSpec = new RegexFilteredDimensionSpec(
@@ -10965,6 +11273,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "numeric-string");
   }
@@ -10973,7 +11289,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByDecorationOnNumerics()
   {
     // Cannot vectorize due to filtered dimension spec.
-    cannotVectorize();
 
     RegexFilteredDimensionSpec regexSpec = new RegexFilteredDimensionSpec(
         new DefaultDimensionSpec("qualityLong", "ql", ColumnType.LONG),
@@ -11011,6 +11326,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "numeric");
   }
@@ -11095,7 +11418,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     // Granularity != ALL requires time-ordering.
     assumeTimeOrdered();
 
-    cannotVectorize();
 
     // Following extractionFn will generate null value for one kind of quality
     ExtractionFn extractionFn = new SearchQuerySpecDimExtractionFn(new ContainsSearchQuerySpec("1200", false));
@@ -11169,6 +11491,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outerQuery)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outerQuery);
     TestHelper.assertExpectedObjects(expectedResults, results, "numerics");
   }
@@ -11263,7 +11593,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     ExtractionFn strlenFn = StrlenExtractionFn.instance();
 
@@ -11304,6 +11633,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "string-long");
   }
@@ -11315,7 +11652,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to javascript aggregators.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -11375,6 +11711,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "numeric-dims");
   }
@@ -11386,7 +11730,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     String jsFn = "function(obj) { return obj; }";
     ExtractionFn jsExtractionFn = new JavaScriptExtractionFn(jsFn, false, JavaScriptConfig.getEnabledInstance());
@@ -11421,6 +11764,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(outerQuery, "2011-04-01", "alias", "technology", "qf_outer", 17000.0f, "rows", 2L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outerQuery)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outerQuery);
     TestHelper.assertExpectedObjects(expectedResults, results, "extraction-fn");
   }
@@ -11432,7 +11783,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     GroupByQuery subquery = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -11467,6 +11817,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(outerQuery, "2011-04-01", "alias", "technology", "time_week", 1301270400000L, "rows", 2L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, outerQuery)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, outerQuery);
     TestHelper.assertExpectedObjects(expectedResults, results, "extraction-fn");
   }
@@ -11490,7 +11848,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 2
             )
         ).setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT)
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -11536,7 +11894,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 2
             )
         ).setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT)
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -11566,7 +11924,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testGroupByLimitPushDownWithLongDimensionNotInLimitSpec()
   {
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -11580,7 +11937,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 6
             )
         ).setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT)
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .build();
 
     List<ResultRow> expectedResults = Arrays.asList(
@@ -11634,6 +11991,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "order-limit");
   }
@@ -11642,7 +12007,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void testMergeLimitPushDownResultsWithLongDimensionNotInLimitSpec()
   {
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     GroupByQuery.Builder builder = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -11660,7 +12024,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 20
             )
         )
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setGranularity(Granularities.ALL);
 
     final GroupByQuery allGranQuery = builder.build();
@@ -11702,6 +12066,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         makeRow(allGranQuery, "2011-04-02", "qualityLen", 13L, "rows", 2L)
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> mergedRunner.run(QueryPlus.wrap(GroupByQueryRunnerTestHelper.populateResourceId(allGranQuery)))
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     TestHelper.assertExpectedObjects(
         allGranExpectedResults,
         mergedRunner.run(QueryPlus.wrap(GroupByQueryRunnerTestHelper.populateResourceId(allGranQuery))),
@@ -11723,7 +12095,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 5
             )
         )
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setGranularity(Granularities.ALL);
 
     final GroupByQuery allGranQuery = builder.build();
@@ -11789,7 +12161,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 5
             )
         )
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setGranularity(Granularities.ALL);
 
     final GroupByQuery allGranQuery = builder.build();
@@ -11856,7 +12228,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 3
             )
         )
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setGranularity(Granularities.ALL);
 
     final GroupByQuery allGranQuery = builder.build();
@@ -11928,9 +12300,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 5
             )
         )
-        .overrideContext(
-            ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true)
-        )
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setGranularity(Granularities.ALL);
 
     final GroupByQuery allGranQuery = builder.build();
@@ -12009,12 +12379,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
                 5
             )
         )
-        .overrideContext(
-            ImmutableMap.of(
-                GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN,
-                true
-            )
-        )
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setGranularity(Granularities.ALL);
 
     final GroupByQuery allGranQuery = builder.build();
@@ -12068,9 +12433,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByLimitPushDownPostAggNotSupported()
   {
-    expectedException.expect(UnsupportedOperationException.class);
-    expectedException.expectMessage("Limit push down when sorting by a post aggregator is not supported.");
-
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN).setDimensions(new DefaultDimensionSpec(
@@ -12090,15 +12452,16 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .setPostAggregatorSpecs(
             Collections.singletonList(new ConstantPostAggregator("constant", 1))
         )
-        .overrideContext(
-            ImmutableMap.of(
-                GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN,
-                true
-            )
-        )
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .build();
 
-    GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    final UnsupportedOperationException exception = Assertions.assertThrows(
+        UnsupportedOperationException.class,
+        () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+    );
+    Assertions.assertTrue(
+        exception.getMessage().contains("Limit push down when sorting by a post aggregator is not supported.")
+    );
   }
 
   @Test
@@ -12133,7 +12496,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         .build();
 
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
-    Assert.assertFalse(results.iterator().hasNext());
+    Assertions.assertFalse(results.iterator().hasNext());
   }
 
 
@@ -12290,9 +12653,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testRejectForceLimitPushDownWithHaving()
   {
-    expectedException.expect(IAE.class);
-    expectedException.expectMessage("Cannot force limit push down when a having spec is present.");
-
     final GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
@@ -12305,10 +12665,11 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
             )
         )
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT)
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .setHavingSpec(new GreaterThanHavingSpec("rows", 10))
         .build();
-    query.isApplyLimitPushDown();
+    final IAE exception = Assertions.assertThrows(IAE.class, query::isApplyLimitPushDown);
+    Assertions.assertTrue(exception.getMessage().contains("Cannot force limit push down when a having spec is present."));
   }
 
   @Test
@@ -12318,7 +12679,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // Cannot vectorize due to extraction dimension spec.
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -12345,8 +12705,19 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         ImmutableList.of(runner, runner)
     );
 
-    QueryRunner<ResultRow> mergingRunner = factory.mergeRunners(Execs.directExecutor(), ImmutableList.of(ceqr));
+    final QueryRunner<ResultRow> mergingRunner = factory.mergeRunners(
+        DirectQueryProcessingPool.INSTANCE,
+        ImmutableList.of(ceqr)
+    );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, mergingRunner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, mergingRunner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "type-conversion");
   }
@@ -12446,7 +12817,7 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
         .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT)
         .setGranularity(QueryRunnerTestHelper.ALL_GRAN)
-        .overrideContext(ImmutableMap.of(GroupByQueryConfig.CTX_KEY_APPLY_LIMIT_PUSH_DOWN, false))
+        .overrideContext(QueryContext.ofMap(QueryContextParameters.APPLY_LIMIT_PUSH_DOWN, false))
         .setLimitSpec(new DefaultLimitSpec(ImmutableList.of(new OrderByColumnSpec(
             "nullable",
             OrderByColumnSpec.Direction.ASCENDING
@@ -12577,7 +12948,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // expression agg not yet vectorized
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -12804,6 +13174,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "groupBy");
   }
@@ -12811,7 +13189,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByWithExpressionAggregatorWithComplex()
   {
-    cannotVectorize();
     final GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
         .setQuerySegmentSpec(QueryRunnerTestHelper.FULL_ON_INTERVAL_SPEC)
@@ -12845,6 +13222,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     List<ResultRow> expectedResults = Collections.singletonList(
         makeRow(query, "1970-01-01", "car", QueryRunnerTestHelper.UNIQUES_9, "carExpr", QueryRunnerTestHelper.UNIQUES_9)
     );
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "subquery-cardinality");
   }
@@ -12904,7 +13289,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // expression agg not yet vectorized
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -13183,6 +13567,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "groupBy");
   }
@@ -13194,7 +13586,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     assumeTimeOrdered();
 
     // expression agg not yet vectorized
-    cannotVectorize();
 
     GroupByQuery query = makeQueryBuilder()
         .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
@@ -13369,6 +13760,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "groupBy");
   }
@@ -13479,7 +13878,6 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   @Test
   public void testGroupByFloatMinExpressionVsVirtualColumnWithExplicitStringVirtualColumnTypedInput()
   {
-    cannotVectorize();
     // SQL should never plan anything like this, where the virtual column type mismatches the aggregator type
     // but it still works ok
     GroupByQuery query = makeQueryBuilder()
@@ -13528,6 +13926,14 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
         )
     );
 
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "groupBy");
   }
@@ -13735,25 +14141,20 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   {
     try (final CursorHolder cursorHolder =
              originalRunner.getSegment().as(CursorFactory.class).makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
-      Assume.assumeTrue(Cursors.getTimeOrdering(cursorHolder.getOrdering()) == Order.ASCENDING);
+      Assumptions.assumeTrue(Cursors.getTimeOrdering(cursorHolder.getOrdering()) == Order.ASCENDING);
     }
   }
 
   private Map<String, Object> makeContext()
   {
-    return ImmutableMap.<String, Object>builder()
-                       .put(QueryContexts.VECTORIZE_KEY, vectorize ? "force" : "false")
-                       .put(QueryContexts.VECTORIZE_VIRTUAL_COLUMNS_KEY, vectorize ? "force" : "false")
-                       .put("vectorSize", 16) // Small vector size to ensure we use more than one.
-                       .build();
-  }
-
-  private void cannotVectorize()
-  {
-    if (vectorize) {
-      expectedException.expect(RuntimeException.class);
-      expectedException.expectMessage("Cannot vectorize!");
-    }
+    return QueryContext.ofMap(
+        QueryContextParameters.VECTORIZE,
+        vectorize ? QueryContexts.Vectorize.FORCE : QueryContexts.Vectorize.FALSE,
+        QueryContextParameters.VECTORIZE_VIRTUAL_COLUMNS,
+        vectorize ? QueryContexts.Vectorize.FORCE : QueryContexts.Vectorize.FALSE,
+        QueryContextParameters.VECTOR_SIZE,
+        16 // Small vector size to ensure we use more than one.
+    );
   }
 
   private void verifyGroupByMetricsForSmallBufferConfig(boolean skipMergeDictionaryMetric)
@@ -13762,12 +14163,12 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
       return;
     }
     GroupByStatsProvider.AggregateStats aggregateStats = statsProvider.getStatsSince();
-    Assert.assertEquals(1, aggregateStats.getSpilledQueries());
-    Assert.assertTrue(aggregateStats.getSpilledBytes() > 0);
-    Assert.assertEquals(1, aggregateStats.getMergeBufferQueries());
-    Assert.assertTrue(aggregateStats.getMergeBufferAcquisitionTimeNs() > 0);
+    Assertions.assertEquals(1, aggregateStats.getSpilledQueries());
+    Assertions.assertTrue(aggregateStats.getSpilledBytes() > 0);
+    Assertions.assertEquals(1, aggregateStats.getMergeBufferQueries());
+    Assertions.assertTrue(aggregateStats.getMergeBufferAcquisitionTimeNs() > 0);
     if (!skipMergeDictionaryMetric) {
-      Assert.assertTrue(aggregateStats.getMergeDictionarySize() > 0);
+      Assertions.assertTrue(aggregateStats.getMergeDictionarySize() > 0);
     }
   }
 
@@ -13776,4 +14177,3 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
     verifyGroupByMetricsForSmallBufferConfig(false);
   }
 }
-

@@ -20,6 +20,7 @@
 package org.apache.druid.server.coordinator.duty;
 
 import org.apache.druid.client.DruidServer;
+import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.client.ServerInventoryView;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -36,10 +37,11 @@ import org.apache.druid.server.coordinator.stats.CoordinatorRunStats;
 import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.coordinator.stats.RowKey;
 import org.apache.druid.server.coordinator.stats.Stats;
-import org.apache.druid.timeline.DataSegment;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -92,7 +94,7 @@ public class PrepareBalancerAndLoadQueues implements CoordinatorDuty
     cancelLoadsOnDecommissioningServers(cluster);
 
     final CoordinatorRunStats stats = params.getCoordinatorStats();
-    collectHistoricalStats(cluster, stats);
+    collectHistoricalStats(cluster, stats, dynamicConfig.getTierToAliasName());
     collectUsedSegmentStats(params, stats);
     collectDebugStats(segmentLoadingConfig, stats);
 
@@ -170,39 +172,83 @@ public class PrepareBalancerAndLoadQueues implements CoordinatorDuty
     return cluster.build();
   }
 
-  private void collectHistoricalStats(DruidCluster cluster, CoordinatorRunStats stats)
+  private void collectHistoricalStats(
+      DruidCluster cluster,
+      CoordinatorRunStats stats,
+      Map<String, String> tierToAliasName
+  )
   {
+    final Map<String, CacheTotals> aliasCacheTotals = new HashMap<>();
     cluster.getHistoricals().forEach((tier, historicals) -> {
-      RowKey rowKey = RowKey.of(Dimension.TIER, tier);
+      final String alias = tierToAliasName.get(tier);
+      final RowKey rowKey = alias == null
+                            ? RowKey.of(Dimension.TIER, tier)
+                            : RowKey.with(Dimension.TIER, tier).and(Dimension.TIER_ALIAS, alias);
       stats.add(Stats.Tier.HISTORICAL_COUNT, rowKey, historicals.size());
 
-      long totalCapacity = 0;
       long storageCapacity = 0;
+      long cacheCapacity = 0;
+      long cacheUsed = 0;
       long cloneCount = 0;
       for (ServerHolder holder : historicals) {
         if (holder.isUnmanaged()) {
           cloneCount += 1;
         } else {
-          totalCapacity += holder.getMaxSize();
-          storageCapacity += holder.getStorageSize();
+          storageCapacity += holder.getMaxSize();
+          cacheCapacity += holder.getStorageSize();
+          // getCurrSize(), not getSizeUsed(): queued loads are counted at full segment size, which would overstate
+          // disk usage on a tier serving partial loads for the duration of every load
+          cacheUsed += holder.getServer().getCurrSize();
         }
       }
       stats.add(Stats.Tier.CLONE_COUNT, rowKey, cloneCount);
-      stats.add(Stats.Tier.TOTAL_CAPACITY, rowKey, totalCapacity);
       stats.add(Stats.Tier.STORAGE_CAPACITY, rowKey, storageCapacity);
+      // Deprecated alias of tier/storage/capacity, emitted until the deprecation period is over
+      stats.add(Stats.Tier.TOTAL_CAPACITY, rowKey, storageCapacity);
+      stats.add(Stats.Tier.CACHE_CAPACITY, rowKey, cacheCapacity);
+      stats.add(Stats.Tier.CACHE_USED, rowKey, cacheUsed);
+      if (cacheCapacity > 0) {
+        stats.add(Stats.Tier.CACHE_UTILIZATION, rowKey, toPercent(cacheUsed, cacheCapacity));
+      }
+      if (alias != null) {
+        aliasCacheTotals.merge(alias, new CacheTotals(cacheUsed, cacheCapacity), CacheTotals::plus);
+      }
     });
+
+    aliasCacheTotals.forEach((alias, totals) -> {
+      if (totals.capacity() > 0) {
+        stats.add(
+            Stats.Tier.ALIAS_CACHE_UTILIZATION,
+            RowKey.of(Dimension.TIER_ALIAS, alias),
+            toPercent(totals.used(), totals.capacity())
+        );
+      }
+    });
+  }
+
+  private record CacheTotals(long used, long capacity)
+  {
+    CacheTotals plus(CacheTotals other)
+    {
+      return new CacheTotals(used + other.used, capacity + other.capacity);
+    }
+  }
+
+  private static long toPercent(long used, long capacity)
+  {
+    return Math.round(100.0 * used / capacity);
   }
 
   private void collectUsedSegmentStats(DruidCoordinatorRuntimeParams params, CoordinatorRunStats stats)
   {
-    params.getUsedSegmentsTimelinesPerDataSource().forEach((dataSource, timeline) -> {
-      long totalSizeOfUsedSegments = timeline.iterateAllObjects().stream()
-                                             .mapToLong(DataSegment::getSize).sum();
+    for (final ImmutableDruidDataSource dataSource : params.getDataSourcesSnapshot().getDataSourcesWithAllUsedSegments()) {
+      final long totalSizeOfUsedSegments = dataSource.getTotalSizeOfSegments();
+      final int numUsedSegments = dataSource.getNumSegments();
 
-      RowKey datasourceKey = RowKey.of(Dimension.DATASOURCE, dataSource);
+      final RowKey datasourceKey = RowKey.of(Dimension.DATASOURCE, dataSource.getName());
       stats.add(Stats.Segments.USED_BYTES, datasourceKey, totalSizeOfUsedSegments);
-      stats.add(Stats.Segments.USED, datasourceKey, timeline.getNumObjects());
-    });
+      stats.add(Stats.Segments.USED, datasourceKey, numUsedSegments);
+    }
   }
 
   private void collectDebugStats(SegmentLoadingConfig config, CoordinatorRunStats stats)

@@ -41,6 +41,7 @@ import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.data.input.StringTuple;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.frame.FrameType;
 import org.apache.druid.frame.allocation.ArenaMemoryAllocatorFactory;
 import org.apache.druid.frame.channel.ReadableConcatFrameChannel;
@@ -58,6 +59,7 @@ import org.apache.druid.frame.write.InvalidFieldException;
 import org.apache.druid.frame.write.InvalidNullByteException;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.granularity.GranularitySpec;
+import org.apache.druid.indexer.granularity.SegmentGranularitySpec;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
 import org.apache.druid.indexer.partitions.DimensionRangePartitionsSpec;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
@@ -94,6 +96,7 @@ import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.msq.counters.ChannelCounters;
 import org.apache.druid.msq.counters.CounterSnapshots;
 import org.apache.druid.msq.counters.CounterSnapshotsTree;
@@ -167,12 +170,11 @@ import org.apache.druid.msq.util.IntervalUtils;
 import org.apache.druid.msq.util.MSQFutureUtils;
 import org.apache.druid.msq.util.MSQMetricUtils;
 import org.apache.druid.msq.util.MultiStageQueryContext;
-import org.apache.druid.query.BaseQuery;
-import org.apache.druid.query.DefaultQueryMetrics;
-import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.rowsandcols.serde.WireTransferableContext;
 import org.apache.druid.segment.IndexSpec;
@@ -185,7 +187,6 @@ import org.apache.druid.segment.realtime.appenderator.SegmentIdWithShardSpec;
 import org.apache.druid.segment.transform.CompactionTransformSpec;
 import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.sql.calcite.parser.DruidSqlInsert;
 import org.apache.druid.sql.calcite.planner.ColumnMappings;
 import org.apache.druid.storage.ExportStorageProvider;
 import org.apache.druid.timeline.CompactionState;
@@ -219,6 +220,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -252,11 +254,19 @@ public class ControllerImpl implements Controller
   private final AtomicReference<MSQErrorReport> workerErrorRef = new AtomicReference<>();
 
   /**
-   * Set by {@link #stop(CancellationReason)}. If non-null, this reason takes priority over any exception
-   * encountered during execution when building the error report. If we didn't do this, interrupts arising
-   * from cancellation could produce errors that are less informative than the actual cancellation reason.
+   * Set by {@link #stop(CancellationReason, Throwable)}. If non-null, this reason takes priority over any
+   * exception encountered during execution when building the error report. If we didn't do this, interrupts
+   * arising from cancellation could produce errors that are less informative than the actual cancellation reason.
    */
   private volatile CancellationReason cancelReason;
+
+  /**
+   * Set by {@link #stop(CancellationReason, Throwable)} when cancellation was triggered by an external error
+   * (such as a failure writing results back to the client). If non-null, this exception is logged and included
+   * in the error report instead of a bare {@link CanceledFault}, so the original error is not lost.
+   */
+  @Nullable
+  private volatile Throwable cancelException;
 
   // For system warning reporting
   private final ConcurrentLinkedQueue<MSQErrorReport> workerWarnings = new ConcurrentLinkedQueue<>();
@@ -264,6 +274,9 @@ public class ControllerImpl implements Controller
   // Query definition.
   // For live reports. Written by the main controller thread, read by HTTP threads.
   private final AtomicReference<QueryDefinition> queryDefRef = new AtomicReference<>();
+
+  // Final report. Written by the main controller thread before notifying the query listener, read by HTTP threads.
+  private final AtomicReference<TaskReport.ReportMap> finalReport = new AtomicReference<>();
 
   // Last reported CounterSnapshots per stage per worker
   // For live reports. Written by the main controller thread, read by HTTP threads.
@@ -297,6 +310,10 @@ public class ControllerImpl implements Controller
   // WorkerNumber -> WorkOrders which need to be retried and are determined by the controller.
   // Map is always populated in the main controller thread by addToRetryQueue and pruned in retryFailedTasks.
   private final Map<Integer, Set<WorkOrder>> workOrdersToRetry = new HashMap<>();
+
+  // Stage number -> number of segments read by the stage's work orders, for query/segments/count. Keyed by stage, so
+  // a stage that starts again is not counted twice. Written by the main controller thread.
+  private final ConcurrentHashMap<Integer, Long> stageSegmentCounts = new ConcurrentHashMap<>();
 
   // Time at which the query started.
   // For live reports. Written by the main controller thread, read by HTTP threads.
@@ -359,10 +376,19 @@ public class ControllerImpl implements Controller
     }
     catch (Throwable e) {
       log.error(e, "Controller internal execution encountered exception.");
-      queryListener.onQueryComplete(makeStatusReportForException(e));
+      completeQuery(queryListener, makeStatusReportForException(e));
       throw e;
     }
     // Call onQueryComplete after Closer is fully closed, ensuring no controller-related processing is ongoing.
+    completeQuery(queryListener, reportPayload);
+  }
+
+  /**
+   * Publishes the final report for {@link #getReports()}, then calls {@link QueryListener#onQueryComplete}.
+   */
+  private void completeQuery(final QueryListener queryListener, final MSQTaskReportPayload reportPayload)
+  {
+    finalReport.set(TaskReport.buildTaskReports(new MSQTaskReport(queryId(), reportPayload)));
     queryListener.onQueryComplete(reportPayload);
   }
 
@@ -375,14 +401,20 @@ public class ControllerImpl implements Controller
   }
 
   @Override
-  public void stop(CancellationReason reason)
+  public void stop(CancellationReason reason, @Nullable Throwable cause)
   {
     final QueryDefinition queryDef = queryDefRef.get();
 
     // stopGracefully() is called when the containing process is terminated, or when the task is canceled.
-    log.info("Query [%s] canceled.", queryDef != null ? queryDef.getQueryId() : "<no id yet>");
+    final String queryIdForLog = queryDef != null ? queryDef.getQueryId() : "<no id yet>";
+    if (cause != null) {
+      log.warn(cause, "Query[%s] canceled, reason[%s].", queryIdForLog, reason);
+    } else {
+      log.info("Query[%s] canceled, reason[%s].", queryIdForLog, reason);
+    }
 
     cancelReason = reason;
+    cancelException = cause;
     stopExternalFetchers();
     kernelManipulationQueue.clear(); // No point processing any possibly-queued commands.
     addToKernelManipulationQueue(
@@ -422,6 +454,7 @@ public class ControllerImpl implements Controller
           MultiStageQueryContext.getSketchEncoding(querySpec.getContext())
       );
       closer.register(workerSketchFetcher::close);
+      closer.register(() -> workerManager.stop(true));
 
       // Execution-related: run the multi-stage QueryDefinition.
       final InputSpecSlicerFactory inputSpecSlicerFactory = makeInputSpecSlicerFactory(
@@ -483,7 +516,14 @@ public class ControllerImpl implements Controller
 
       taskStateForReport = TaskState.FAILED;
 
-      if (cancelReason != null) {
+      if (cancelReason == CancellationReason.UNKNOWN && cancelException != null) {
+        // Cancellation triggered by an external error. Report the original error.
+        if (exceptionEncountered != null) {
+          cancelException.addSuppressed(exceptionEncountered);
+        }
+        errorForReport =
+            MSQErrorReport.fromException(queryId(), selfHost, null, cancelException, querySpec.getColumnMappings());
+      } else if (cancelReason != null) {
         errorForReport = MSQErrorReport.fromFault(queryId(), selfHost, null, new CanceledFault(cancelReason));
       } else {
         errorForReport = MSQTasks.makeErrorReport(queryId(), selfHost, controllerError, workerError);
@@ -600,24 +640,32 @@ public class ControllerImpl implements Controller
 
   private void emitQueryMetrics(@Nullable final QueryDefinition queryDef, final boolean success)
   {
-    final Set<String> datasources = new HashSet<>();
-    final Set<Interval> intervals = new HashSet<>();
-    if (queryDef != null) {
-      for (StageDefinition stageDefinition : queryDef.getStageDefinitions()) {
-        datasources.addAll(stageDefinition.getDatasources());
-        intervals.addAll(MSQMetricUtils.getIntervals(stageDefinition));
+    final Query<?> metricsQuery;
+
+    if (querySpec instanceof LegacyMSQSpec) {
+      // Use the native query, so metrics have the same dimensions as they would for native execution.
+      metricsQuery = ((LegacyMSQSpec) querySpec).getQuery();
+    } else {
+      final Set<String> datasources = new HashSet<>();
+      final Set<Interval> intervals = new HashSet<>();
+      if (queryDef != null) {
+        for (StageDefinition stageDefinition : queryDef.getStageDefinitions()) {
+          datasources.addAll(stageDefinition.getDatasources());
+          intervals.addAll(MSQMetricUtils.getIntervals(stageDefinition));
+        }
       }
+
+      metricsQuery = MSQMetricsQuery.create(datasources, intervals, querySpec.getContext());
     }
 
-    long startTime = DateTimeUtils.getInstantMillis(MultiStageQueryContext.getStartTime(querySpec.getContext()));
+    final QueryMetrics<?> queryMetrics = context.makeQueryMetrics(metricsQuery);
 
-    final MSQMetricEventBuilder metricBuilder = new MSQMetricEventBuilder();
-    metricBuilder.setDimension(DruidMetrics.DATASOURCE, DefaultQueryMetrics.getTableNamesAsString(datasources))
-                 .setDimension(DruidMetrics.INTERVAL, DefaultQueryMetrics.getIntervalsAsStringArray(intervals))
-                 .setDimension(DruidMetrics.DURATION, BaseQuery.calculateDuration(intervals))
-                 .setDimension(DruidMetrics.SUCCESS, success)
-                 .setMetric("query/time", System.currentTimeMillis() - startTime);
-    context.emitMetric(metricBuilder);
+    final long startTime =
+        DateTimeUtils.getInstantMillis(MultiStageQueryContext.getStartTime(querySpec.getContext()));
+    queryMetrics.success(success);
+    queryMetrics.reportQueryTime(TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - startTime));
+    queryMetrics.reportQueriedSegmentCount(stageSegmentCounts.values().stream().mapToLong(Long::longValue).sum());
+    context.emitQueryMetrics(queryMetrics);
   }
 
   private void emitSummaryMetrics(final MSQTaskReportPayload msqTaskReportPayload, final MSQSpec querySpec)
@@ -656,7 +704,7 @@ public class ControllerImpl implements Controller
 
     log.debug("Processed bytes[%d] for query[%s].", totalProcessedBytes, querySpec.getId());
 
-    final MSQMetricEventBuilder metricBuilder = new MSQMetricEventBuilder();
+    final ServiceMetricEvent.Builder metricBuilder = context.makeMetricBuilder();
     metricBuilder.setMetric("ingest/input/bytes", totalProcessedBytes);
     context.emitMetric(metricBuilder);
   }
@@ -827,7 +875,7 @@ public class ControllerImpl implements Controller
   /**
    * Adds the work orders for worker to {@link ControllerImpl#workOrdersToRetry} if the {@link ControllerQueryKernel} determines that there
    * are work orders which needs reprocessing.
-   * <br></br>
+   * <br>
    * This method is not thread safe, so it should always be called inside the main controller thread.
    */
   private void addToRetryQueue(ControllerQueryKernel kernel, int worker, MSQFault fault)
@@ -1042,8 +1090,13 @@ public class ControllerImpl implements Controller
 
   @Override
   @Nullable
-  public TaskReport.ReportMap liveReports()
+  public TaskReport.ReportMap getReports()
   {
+    final TaskReport.ReportMap completeReport = finalReport.get();
+    if (completeReport != null) {
+      return completeReport;
+    }
+
     final QueryDefinition queryDef = queryDefRef.get();
 
     if (queryDef == null) {
@@ -1289,7 +1342,8 @@ public class ControllerImpl implements Controller
         clusterBy,
         querySpec.getColumnMappings(),
         clusterByVirtualColumnMappings,
-        mayHaveMultiValuedClusterByFields
+        mayHaveMultiValuedClusterByFields,
+        MultiStageQueryContext.isFailOnMultiValuedRangePartition(querySpec.getContext())
     );
     final List<String> shardColumns = shardReasonPair.lhs;
     final String commentary = shardReasonPair.rhs;
@@ -1501,6 +1555,12 @@ public class ControllerImpl implements Controller
         queryKernel.createWorkOrders(stageNumber, maxInputFilesPerWorker, extraInfos);
     final StageId stageId = new StageId(queryDef.getQueryId(), stageNumber);
 
+    long segmentCount = 0;
+    for (final WorkOrder workOrder : workOrders.values()) {
+      segmentCount += MSQMetricUtils.countSegments(workOrder.getInputs());
+    }
+    stageSegmentCounts.put(stageNumber, segmentCount);
+
     queryKernel.startStage(stageId);
     contactWorkersForStage(
         queryKernel,
@@ -1615,7 +1675,7 @@ public class ControllerImpl implements Controller
       );
     }
 
-    MSQMetricEventBuilder metricBuilder = new MSQMetricEventBuilder();
+    final ServiceMetricEvent.Builder metricBuilder = context.makeMetricBuilder();
 
     metricBuilder.setMetric("ingest/tombstones/count", numTombstones);
     context.emitMetric(metricBuilder);
@@ -1737,11 +1797,7 @@ public class ControllerImpl implements Controller
       @SuppressWarnings("unchecked")
       Set<DataSegment> segments = (Set<DataSegment>) queryKernel.getResultObjectForStage(finalStageId);
 
-      boolean storeCompactionState = querySpec.getContext()
-          .getBoolean(
-              Tasks.STORE_COMPACTION_STATE_KEY,
-              Tasks.DEFAULT_STORE_COMPACTION_STATE
-          );
+      boolean storeCompactionState = querySpec.getContext().getOrDefault(QueryContextParameters.STORE_COMPACTION_STATE);
 
       final String indexingStateFingerprint = querySpec.getContext().getString(Tasks.INDEXING_STATE_FINGERPRINT_KEY);
 
@@ -1855,13 +1911,26 @@ public class ControllerImpl implements Controller
 
     Granularity segmentGranularity = destination.getSegmentGranularity();
 
-    GranularitySpec granularitySpec = new UniformGranularitySpec(
-        segmentGranularity,
-        querySpec.getContext().getGranularity(DruidSqlInsert.SQL_INSERT_QUERY_GRANULARITY, jsonMapper),
-        dataSchema.getGranularitySpec().isRollup(),
-        // Not using dataSchema.getGranularitySpec().inputIntervals() as that always has ETERNITY
-        destination.getReplaceTimeChunks()
-    );
+    // For baseTable (clustered) mode, segment granularity + intervals live in a SegmentGranularitySpec and query
+    // granularity lives in the baseTable spec's virtual column (already recorded via dataSchema.getBaseTable()), so the
+    // legacy UniformGranularitySpec is left null. For the legacy (non-baseTable) path, the GranularitySpec carries
+    // everything as before and the SegmentGranularitySpec is left null.
+    final GranularitySpec granularitySpec;
+    final SegmentGranularitySpec segmentGranularitySpec;
+    if (dataSchema.getBaseTable() != null) {
+      // Not using dataSchema.getGranularitySpec().inputIntervals() as that always has ETERNITY
+      segmentGranularitySpec = new SegmentGranularitySpec(segmentGranularity, destination.getReplaceTimeChunks());
+      granularitySpec = null;
+    } else {
+      granularitySpec = new UniformGranularitySpec(
+          segmentGranularity,
+          querySpec.getContext().getGranularity(QueryContextParameters.SQL_INSERT_QUERY_GRANULARITY.getName(), jsonMapper),
+          dataSchema.getGranularitySpec().isRollup(),
+          // Not using dataSchema.getGranularitySpec().inputIntervals() as that always has ETERNITY
+          destination.getReplaceTimeChunks()
+      );
+      segmentGranularitySpec = null;
+    }
 
     DimensionsSpec dimensionsSpec = dataSchema.getDimensionsSpec();
 
@@ -1895,6 +1964,8 @@ public class ControllerImpl implements Controller
         transformSpec,
         indexSpec,
         granularitySpec,
+        segmentGranularitySpec,
+        dataSchema.getBaseTable(),
         dataSchema.getProjections()
     );
   }
@@ -1965,11 +2036,21 @@ public class ControllerImpl implements Controller
       final ClusterBy clusterBy,
       final ColumnMappings columnMappings,
       final Map<String, VirtualColumn> clusterByVirtualColumns,
-      boolean mayHaveMultiValuedClusterByFields
+      boolean mayHaveMultiValuedClusterByFields,
+      boolean failOnMultiValuedRangePartition
   )
   {
     if (mayHaveMultiValuedClusterByFields) {
       // DimensionRangeShardSpec cannot handle multivalued fields.
+      if (failOnMultiValuedRangePartition) {
+        // Falling back would silently store the rows under a different partitioning than was asked for. A caller that
+        // compares what it wrote against what it asked for, as compaction does, would never see the two agree.
+        throw InvalidInput.exception(
+            "Cannot use 'range' partitioning because CLUSTERED BY %s contains multi-valued fields. Use 'dynamic'"
+            + " partitioning, or partition by single-valued columns only.",
+            clusterBy.getColumns().stream().map(KeyColumn::columnName).collect(Collectors.toList())
+        );
+      }
       return Pair.of(
           Collections.emptyList(),
           "Cannot use 'range' shard specs since CLUSTERED BY contains multi-valued fields."
@@ -2505,7 +2586,6 @@ public class ControllerImpl implements Controller
       log.debug("Query [%s] starting task launcher.", queryDef.getQueryId());
 
       workerTaskLauncherFuture = workerManager.start();
-      closer.register(() -> workerManager.stop(true));
 
       workerTaskLauncherFuture.addListener(
           () ->

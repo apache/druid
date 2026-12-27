@@ -27,7 +27,7 @@ import TabItem from '@theme/TabItem';
   ~ under the License.
   -->
 
-This document describes the API endpoints to retrieve and manage dynamic configurations for the [Coordinator](../design/coordinator.md) and [Overlord](../design/overlord.md) in Apache Druid.
+This document describes the API endpoints to retrieve and manage dynamic configurations for the [Coordinator](../design/coordinator.md) and [Overlord](../design/overlord.md) in Apache&circledR; Druid.
 
 In this topic, `http://ROUTER_IP:ROUTER_PORT` is a placeholder for your Router service address and port.
 Replace it with the information for your deployment.
@@ -91,6 +91,7 @@ Host: http://ROUTER_IP:ROUTER_PORT
 ```json
 {
     "millisToWaitBeforeDeleting": 900000,
+    "maxOvershadowedSegmentsToMarkUnusedPerRun": 50000,
     "maxSegmentsToMove": 100,
     "replicantLifetime": 15,
     "replicationThrottleLimit": 500,
@@ -108,6 +109,7 @@ Host: http://ROUTER_IP:ROUTER_PORT
     "debugDimensions": null,
     "turboLoadingNodes": [],
     "cloneServers": {},
+    "cloneSyncCriteria": {},
     "historicalTierAliases": {
         "hot": ["hot_1", "hot_2"]
     }
@@ -180,7 +182,8 @@ curl "http://ROUTER_IP:ROUTER_PORT/druid/coordinator/v1/config" \
   "maxNonPrimaryReplicantsToLoad": 2147483647,
   "useRoundRobinSegmentAssignment": true,
   "turboLoadingNodes": [],
-  "cloneServers": {}
+  "cloneServers": {},
+  "cloneSyncCriteria": {}
 }'
 ```
 
@@ -213,7 +216,8 @@ Content-Length: 683
   "maxNonPrimaryReplicantsToLoad": 2147483647,
   "useRoundRobinSegmentAssignment": true,
   "turboLoadingNodes": [],
-  "cloneServers": {}
+  "cloneServers": {},
+  "cloneSyncCriteria": {}
 }
 ```
 

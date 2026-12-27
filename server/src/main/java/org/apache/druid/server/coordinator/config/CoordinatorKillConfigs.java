@@ -148,7 +148,12 @@ public class CoordinatorKillConfigs
   /**
    * Creates a KillUnusedSegmentsConfig. This config is initialized lazily as
    * it uses the indexingPeriod as the default cleanup period.
+   *
+   * @deprecated Auto-kill of unused segments on the Coordinator is deprecated.
+   * Use auto-kill on the Overlord instead by setting
+   * {@code druid.manager.segments.killUnused.enabled=true}.
    */
+  @Deprecated
   public KillUnusedSegmentsConfig unusedSegments(Duration indexingPeriod)
   {
     return new KillUnusedSegmentsConfig(

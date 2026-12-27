@@ -42,10 +42,12 @@ import org.apache.druid.query.TestQueryRunners;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.aggregation.MetricManipulatorFns;
 import org.apache.druid.query.aggregation.SerializablePairLongDouble;
 import org.apache.druid.query.aggregation.SerializablePairLongFloat;
 import org.apache.druid.query.aggregation.SerializablePairLongLong;
 import org.apache.druid.query.aggregation.SerializablePairLongString;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.cardinality.CardinalityAggregator;
 import org.apache.druid.query.aggregation.firstlast.last.DoubleLastAggregatorFactory;
 import org.apache.druid.query.aggregation.firstlast.last.FloatLastAggregatorFactory;
@@ -68,8 +70,8 @@ import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.SegmentId;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -77,6 +79,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
 {
@@ -157,8 +160,8 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
         null
     ).getCacheStrategy(query2);
 
-    Assert.assertFalse(Arrays.equals(strategy1.computeCacheKey(query1), strategy2.computeCacheKey(query2)));
-    Assert.assertFalse(Arrays.equals(
+    Assertions.assertFalse(Arrays.equals(strategy1.computeCacheKey(query1), strategy2.computeCacheKey(query2)));
+    Assertions.assertFalse(Arrays.equals(
         strategy1.computeResultLevelCacheKey(query1),
         strategy2.computeResultLevelCacheKey(query2)
     ));
@@ -242,9 +245,9 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
     ).getCacheStrategy(query2);
 
     //segment level cache key excludes postaggregates in topn
-    Assert.assertTrue(Arrays.equals(strategy1.computeCacheKey(query1), strategy2.computeCacheKey(query2)));
-    Assert.assertFalse(Arrays.equals(strategy1.computeCacheKey(query1), strategy1.computeResultLevelCacheKey(query1)));
-    Assert.assertFalse(Arrays.equals(
+    Assertions.assertTrue(Arrays.equals(strategy1.computeCacheKey(query1), strategy2.computeCacheKey(query2)));
+    Assertions.assertFalse(Arrays.equals(strategy1.computeCacheKey(query1), strategy1.computeResultLevelCacheKey(query1)));
+    Assertions.assertFalse(Arrays.equals(
         strategy1.computeResultLevelCacheKey(query1),
         strategy2.computeResultLevelCacheKey(query2)
     ));
@@ -281,16 +284,16 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
       TopNQuery query1 = builder.threshold(10).context(null).build();
       MockQueryRunner mockRunner = new MockQueryRunner(runner);
       new TopNQueryQueryToolChest.ThresholdAdjustingQueryRunner(mockRunner).run(QueryPlus.wrap(query1));
-      Assert.assertEquals(1000, mockRunner.query.getThreshold());
+      Assertions.assertEquals(1000, mockRunner.query.getThreshold());
 
       TopNQuery query2 = builder.threshold(10).context(context).build();
 
       new TopNQueryQueryToolChest.ThresholdAdjustingQueryRunner(mockRunner).run(QueryPlus.wrap(query2));
-      Assert.assertEquals(500, mockRunner.query.getThreshold());
+      Assertions.assertEquals(500, mockRunner.query.getThreshold());
 
       TopNQuery query3 = builder.threshold(2000).context(context).build();
       new TopNQueryQueryToolChest.ThresholdAdjustingQueryRunner(mockRunner).run(QueryPlus.wrap(query3));
-      Assert.assertEquals(2000, mockRunner.query.getThreshold());
+      Assertions.assertEquals(2000, mockRunner.query.getThreshold());
     }
   }
 
@@ -308,7 +311,7 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
         .threshold(1)
         .build();
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         RowSignature.builder()
                     .addTimeColumn()
                     .add("dim", ColumnType.STRING)
@@ -466,7 +469,7 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
 
     Result<TopNResultValue> fromCacheResult = strategy.pullFromSegmentLevelCache().apply(fromCacheValue);
 
-    Assert.assertEquals(result1, fromCacheResult);
+    Assertions.assertEquals(result1, fromCacheResult);
 
     final Result<TopNResultValue> result2 = new Result<>(
         // test timestamps that result in integer size millis
@@ -528,7 +531,60 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
     );
 
     Result<TopNResultValue> fromResultCacheResult = strategy.pullFromCache(true).apply(fromResultCacheValue);
-    Assert.assertEquals(typeAdjustedResult2, fromResultCacheResult);
+    Assertions.assertEquals(typeAdjustedResult2, fromResultCacheResult);
+  }
+
+  @Test
+  public void testStringMinNullableDeserializationAndCacheStrategy() throws IOException
+  {
+    final TopNQuery query = new TopNQuery(
+        new TableDataSource("dummy"),
+        VirtualColumns.EMPTY,
+        new DefaultDimensionSpec("test", "test"),
+        new NumericTopNMetricSpec("minStr"),
+        3,
+        new MultipleIntervalSegmentSpec(ImmutableList.of(Intervals.of("2015-01-01/2015-01-02"))),
+        null,
+        Granularities.ALL,
+        ImmutableList.of(new StringMinAggregatorFactory("minStr", "strCol")),
+        null,
+        null
+    );
+
+    final Map<String, Object> nullRow = new HashMap<>();
+    nullRow.put("test", "dimNull");
+    nullRow.put("minStr", null);
+
+    final Map<String, Object> nonNullRow = new HashMap<>();
+    nonNullRow.put("test", "dimVal");
+    nonNullRow.put("minStr", "abc");
+
+    final Result<TopNResultValue> result = new Result<>(
+        DateTimes.utc(123L),
+        TopNResultValue.create(Arrays.asList(nullRow, nonNullRow))
+    );
+
+    final TopNQueryQueryToolChest toolChest = new TopNQueryQueryToolChest(null, null);
+
+    // Pre-compute / post-merge deserialization path must preserve null values
+    final Result<TopNResultValue> deserialized = toolChest
+        .makePreComputeManipulatorFn(query, MetricManipulatorFns.deserializing())
+        .apply(result);
+    Assertions.assertEquals(result, deserialized);
+
+    // Cache round-trip (both segment-level and result-level) must preserve null values
+    final CacheStrategy<Result<TopNResultValue>, Object, TopNQuery> strategy = toolChest.getCacheStrategy(query);
+    final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
+
+    for (final boolean isResultLevelCache : new boolean[]{false, true}) {
+      final Object prepared = Objects.requireNonNull(strategy).prepareForCache(isResultLevelCache).apply(result);
+      final Object fromCache = objectMapper.readValue(
+          objectMapper.writeValueAsBytes(prepared),
+          strategy.getCacheObjectClazz()
+      );
+      final Result<TopNResultValue> pulled = strategy.pullFromCache(isResultLevelCache).apply(fromCache);
+      Assertions.assertEquals(result, pulled);
+    }
   }
 
   private void doTestCacheStrategyOrderByPost(final ColumnType valueType, final Object dimValue) throws IOException
@@ -597,7 +653,7 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
 
     Result<TopNResultValue> fromCacheResult = strategy.pullFromSegmentLevelCache().apply(fromCacheValue);
 
-    Assert.assertEquals(result1, fromCacheResult);
+    Assertions.assertEquals(result1, fromCacheResult);
 
     final Result<TopNResultValue> resultLevelCacheResult = new Result<>(
         // test timestamps that result in integer size millis
@@ -624,7 +680,7 @@ public class TopNQueryQueryToolChestTest extends InitializedNullHandlingTest
     );
 
     Result<TopNResultValue> fromResultCacheResult = strategy.pullFromCache(true).apply(fromResultCacheValue);
-    Assert.assertEquals(resultLevelCacheResult, fromResultCacheResult);
+    Assertions.assertEquals(resultLevelCacheResult, fromResultCacheResult);
   }
 
   static class MockQueryRunner implements QueryRunner<Result<TopNResultValue>>

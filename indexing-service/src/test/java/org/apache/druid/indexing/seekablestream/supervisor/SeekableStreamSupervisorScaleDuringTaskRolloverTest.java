@@ -25,9 +25,11 @@ import org.apache.druid.indexing.overlord.supervisor.autoscaler.SupervisorTaskAu
 import org.apache.druid.indexing.seekablestream.supervisor.autoscaler.CostBasedAutoScalerConfig;
 import org.apache.druid.query.DruidMetrics;
 import org.easymock.EasyMock;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorTestUtils.expectSupervisorConfig;
 
 public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends SeekableStreamSupervisorTestBase
 {
@@ -35,7 +37,7 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
 
   private SupervisorStateManagerConfig supervisorConfig;
 
-  @Before
+  @BeforeEach
   public void setup()
   {
     supervisorConfig = new SupervisorStateManagerConfig();
@@ -62,7 +64,7 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
     supervisor.maybeScaleDuringTaskRollover();
 
     // Then
-    Assert.assertNull(supervisor.getIoConfig().getAutoScalerConfig());
+    Assertions.assertNull(supervisor.getIoConfig().getAutoScalerConfig());
   }
 
   @Test
@@ -85,11 +87,11 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
     supervisor.maybeScaleDuringTaskRollover();
 
     // Then
-    Assert.assertNotNull(supervisor.getIoConfig().getAutoScalerConfig());
-    Assert.assertEquals(
-        "Task count should not change when rolloverTaskCount <= 0",
+    Assertions.assertNotNull(supervisor.getIoConfig().getAutoScalerConfig());
+    Assertions.assertEquals(
         beforeTaskCount,
-        (int) supervisor.getIoConfig().getTaskCount()
+        (int) supervisor.getIoConfig().getTaskCount(),
+        "Task count should not change when rolloverTaskCount <= 0"
     );
   }
 
@@ -113,11 +115,11 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
     supervisor.maybeScaleDuringTaskRollover();
 
     // Then
-    Assert.assertNotNull(supervisor.getIoConfig().getAutoScalerConfig());
-    Assert.assertEquals(
-        "Task count should be updated to " + targetTaskCount + " when rolloverTaskCount > 0",
+    Assertions.assertNotNull(supervisor.getIoConfig().getAutoScalerConfig());
+    Assertions.assertEquals(
         targetTaskCount,
-        (int) supervisor.getIoConfig().getTaskCount()
+        (int) supervisor.getIoConfig().getTaskCount(),
+        "Task count should be updated to " + targetTaskCount + " when rolloverTaskCount > 0"
     );
   }
 
@@ -141,11 +143,11 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
     supervisor.maybeScaleDuringTaskRollover();
 
     // Then
-    Assert.assertNotNull(supervisor.getIoConfig().getAutoScalerConfig());
-    Assert.assertEquals(
-        "Task count should not change when rolloverTaskCount is 0",
+    Assertions.assertNotNull(supervisor.getIoConfig().getAutoScalerConfig());
+    Assertions.assertEquals(
         beforeTaskCount,
-        (int) supervisor.getIoConfig().getTaskCount()
+        (int) supervisor.getIoConfig().getTaskCount(),
+        "Task count should not change when rolloverTaskCount is 0"
     );
   }
 
@@ -158,9 +160,7 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
   {
     EasyMock.expect(spec.getId()).andReturn(SUPERVISOR).anyTimes();
     EasyMock.expect(spec.getSupervisorStateManagerConfig()).andReturn(supervisorConfig).anyTimes();
-    EasyMock.expect(spec.getDataSchema()).andReturn(getDataSchema(DATASOURCE)).anyTimes();
-    EasyMock.expect(spec.getIoConfig()).andReturn(ioConfig).anyTimes();
-    EasyMock.expect(spec.getTuningConfig()).andReturn(getTuningConfig()).anyTimes();
+    expectSupervisorConfig(spec, getDataSchema(DATASOURCE), ioConfig, getTuningConfig());
     EasyMock.expect(spec.getEmitter()).andReturn(emitter).anyTimes();
     EasyMock.expect(spec.getContextValue(EasyMock.eq(DruidMetrics.TAGS))).andReturn(null).anyTimes();
     EasyMock.expect(spec.isSuspended()).andReturn(false).anyTimes();

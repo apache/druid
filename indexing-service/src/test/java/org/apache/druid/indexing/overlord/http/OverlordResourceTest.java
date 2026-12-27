@@ -25,10 +25,14 @@ import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.SettableFuture;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.audit.AuditEntry;
 import org.apache.druid.audit.AuditManager;
 import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.ErrorResponse;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.RunnerTaskState;
 import org.apache.druid.indexer.TaskInfo;
@@ -39,6 +43,9 @@ import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.TaskLockType;
 import org.apache.druid.indexing.common.TimeChunkLock;
+import org.apache.druid.indexing.common.actions.LockListAction;
+import org.apache.druid.indexing.common.actions.TaskActionClient;
+import org.apache.druid.indexing.common.actions.TaskActionHolder;
 import org.apache.druid.indexing.common.task.KillUnusedSegmentsTask;
 import org.apache.druid.indexing.common.task.NoopTask;
 import org.apache.druid.indexing.common.task.Task;
@@ -54,15 +61,18 @@ import org.apache.druid.indexing.overlord.TaskStorage;
 import org.apache.druid.indexing.overlord.WorkerTaskRunnerQueryAdapter;
 import org.apache.druid.indexing.overlord.setup.WorkerBehaviorConfig;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.RE;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.UOE;
 import org.apache.druid.metadata.LockFilterPolicy;
-import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
 import org.apache.druid.metadata.TaskLookup.CompleteTaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
 import org.apache.druid.segment.TestHelper;
+import org.apache.druid.server.mocks.MockAsyncContext;
+import org.apache.druid.server.mocks.MockHttpServletResponse;
 import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.AuthConfig;
@@ -75,19 +85,17 @@ import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 import org.easymock.Capture;
 import org.easymock.EasyMock;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
 import org.joda.time.Interval;
-import org.joda.time.Period;
 import org.joda.time.chrono.ISOChronology;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
+import javax.servlet.AsyncEvent;
+import javax.servlet.AsyncListener;
 import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.Response;
@@ -99,6 +107,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 public class OverlordResourceTest
 {
@@ -117,10 +126,7 @@ public class OverlordResourceTest
   private WorkerTaskRunnerQueryAdapter workerTaskRunnerQueryAdapter;
   private AuditManager auditManager;
 
-  @Rule
-  public ExpectedException expectedException = ExpectedException.none();
-
-  @Before
+  @BeforeEach
   public void setUp()
   {
     taskRunner = EasyMock.createMock(TaskRunner.class);
@@ -145,6 +151,8 @@ public class OverlordResourceTest
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(
         Optional.of(taskRunner)
     ).anyTimes();
+    EasyMock.expect(taskLockbox.getLastLockFailure(EasyMock.anyString(), EasyMock.anyString()))
+            .andStubReturn(null);
 
     AuthorizerMapper authMapper = new AuthorizerMapper(null)
     {
@@ -159,19 +167,19 @@ public class OverlordResourceTest
             final String username = authenticationResult.getIdentity();
             switch (resource.getName()) {
               case "allow":
-                return new Access(true);
+                return Access.OK;
               case Datasources.WIKIPEDIA:
                 // Only "Wiki Reader" can read "wikipedia"
-                return new Access(
-                    action == Action.READ && Users.WIKI_READER.equals(username)
-                );
+                return action == Action.READ && Users.WIKI_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED;
               case Datasources.BUZZFEED:
                 // Only "Buzz Reader" can read "buzzfeed"
-                return new Access(
-                    action == Action.READ && Users.BUZZ_READER.equals(username)
-                );
+                return action == Action.READ && Users.BUZZ_READER.equals(username)
+                       ? Access.OK
+                       : Access.DENIED;
               default:
-                return new Access(false);
+                return Access.DENIED;
             }
           }
 
@@ -189,11 +197,12 @@ public class OverlordResourceTest
         auditManager,
         authMapper,
         workerTaskRunnerQueryAdapter,
-        authConfig
+        authConfig,
+        TestHelper.JSON_MAPPER
     );
   }
 
-  @After
+  @AfterEach
   public void tearDown()
   {
     EasyMock.verify(
@@ -233,8 +242,8 @@ public class OverlordResourceTest
     replayAll();
 
     final Response response = overlordResource.getLeader();
-    Assert.assertEquals("boz", response.getEntity());
-    Assert.assertEquals(200, response.getStatus());
+    Assertions.assertEquals("boz", response.getEntity());
+    Assertions.assertEquals(200, response.getStatus());
   }
 
   @Test
@@ -246,13 +255,13 @@ public class OverlordResourceTest
 
     // true
     final Response response1 = overlordResource.isLeader();
-    Assert.assertEquals(ImmutableMap.of("leader", true), response1.getEntity());
-    Assert.assertEquals(200, response1.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("leader", true), response1.getEntity());
+    Assertions.assertEquals(200, response1.getStatus());
 
     // false
     final Response response2 = overlordResource.isLeader();
-    Assert.assertEquals(ImmutableMap.of("leader", false), response2.getEntity());
-    Assert.assertEquals(404, response2.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("leader", false), response2.getEntity());
+    Assertions.assertEquals(404, response2.getStatus());
   }
 
   @Test
@@ -284,8 +293,8 @@ public class OverlordResourceTest
 
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource.getWaitingTasks(req)
                                                                                   .getEntity();
-    Assert.assertEquals(1, responseObjects.size());
-    Assert.assertEquals("id_2", responseObjects.get(0).getId());
+    Assertions.assertEquals(1, responseObjects.size());
+    Assertions.assertEquals("id_2", responseObjects.get(0).getId());
   }
 
   @Test
@@ -309,9 +318,9 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List) overlordResource
         .getCompleteTasks(null, req).getEntity();
 
-    Assert.assertEquals(2, responseObjects.size());
-    Assert.assertEquals(tasksIds.get(1), responseObjects.get(0).getId());
-    Assert.assertEquals(tasksIds.get(2), responseObjects.get(1).getId());
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals(tasksIds.get(1), responseObjects.get(0).getId());
+    Assertions.assertEquals(tasksIds.get(2), responseObjects.get(1).getId());
   }
 
   @Test
@@ -344,8 +353,8 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List) overlordResource.getRunningTasks(null, req)
                                                                   .getEntity();
 
-    Assert.assertEquals(1, responseObjects.size());
-    Assert.assertEquals(tasksIds.get(1), responseObjects.get(0).getId());
+    Assertions.assertEquals(1, responseObjects.size());
+    Assertions.assertEquals(tasksIds.get(1), responseObjects.get(0).getId());
   }
 
   @Test
@@ -364,8 +373,8 @@ public class OverlordResourceTest
     replayAll();
 
     final List<TaskStatusPlus> activeTasks = taskQueryTool.getAllActiveTasks();
-    Assert.assertEquals(2, activeTasks.size());
-    Assert.assertTrue(activeTasks.stream().allMatch(status -> status.getStatusCode().equals(TaskState.RUNNING)));
+    Assertions.assertEquals(2, activeTasks.size());
+    Assertions.assertTrue(activeTasks.stream().allMatch(status -> status.getStatusCode().equals(TaskState.RUNNING)));
   }
 
   @Test
@@ -405,7 +414,7 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks(null, null, null, null, null, req)
         .getEntity();
-    Assert.assertEquals(4, responseObjects.size());
+    Assertions.assertEquals(4, responseObjects.size());
   }
 
   @Test
@@ -445,9 +454,66 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks(null, "allow", null, null, null, req)
         .getEntity();
-    Assert.assertEquals(7, responseObjects.size());
-    Assert.assertEquals("id_5", responseObjects.get(0).getId());
-    Assert.assertEquals("DataSource Check", "allow", responseObjects.get(0).getDataSource());
+    Assertions.assertEquals(7, responseObjects.size());
+    Assertions.assertEquals("id_5", responseObjects.get(0).getId());
+    Assertions.assertEquals("allow", responseObjects.get(0).getDataSource(), "DataSource Check");
+  }
+
+  @Test
+  public void testGetTasksFilterCreatedTimeInterval()
+  {
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(
+                TaskLookupType.ACTIVE,
+                ActiveTaskLookup.getInstance(),
+                TaskLookupType.COMPLETE,
+                CompleteTaskLookup.withCreatedTimeInterval(
+                    5,
+                    Intervals.of("2021-08-12T23:50:00.000Z/2021-08-13T00:00:00.000Z")
+                )
+            ),
+            null
+        )
+    ).andReturn(
+        ImmutableList.of(
+            createTaskStatusPlus("complete", TaskState.SUCCESS, DateTimes.of("2021-08-12T23:51:23.151Z")),
+            createTaskStatusPlus("active_before", TaskState.RUNNING, DateTimes.of("2021-08-12T23:49:59.999Z")),
+            createTaskStatusPlus("active_at_start", TaskState.RUNNING, DateTimes.of("2021-08-12T23:50:00.000Z")),
+            createTaskStatusPlus("active_at_end", TaskState.RUNNING, DateTimes.of("2021-08-13T00:00:00.000Z"))
+        )
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks())
+            .andReturn(ImmutableList.of());
+
+    replayAll();
+
+    final List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
+        .getTasks(null, null, "2021-08-12T23:50:00.000Z_2021-08-13T00:00:00.000Z", 5, null, req)
+        .getEntity();
+    Assertions.assertEquals(
+        List.of("complete", "active_at_start"),
+        responseObjects.stream().map(TaskStatusPlus::getId).collect(Collectors.toList())
+    );
+  }
+
+  @Test
+  public void testGetTasksWithCreatedTimeIntervalNotComparableAsStringsReturnsBadRequest()
+  {
+    replayAll();
+
+    for (String interval : List.of("2023-01-01_10000-01-01", "10000-01-01_10001-01-01", "-0001-01-01_2023-01-01")) {
+      final Response response = overlordResource.getTasks(null, null, interval, null, null, req);
+      Assertions.assertEquals(400, response.getStatus());
+      Assertions.assertEquals(
+          StringUtils.format(
+              "Invalid createdTimeInterval[%s]. The start and end must be between years 0 and 9999.",
+              interval
+          ),
+          ((ErrorResponse) response.getEntity()).getUnderlyingException().getMessage()
+      );
+    }
   }
 
   @Test
@@ -490,8 +556,47 @@ public class OverlordResourceTest
             null,
             req
         ).getEntity();
-    Assert.assertEquals(1, responseObjects.size());
-    Assert.assertEquals("id_2", responseObjects.get(0).getId());
+    Assertions.assertEquals(1, responseObjects.size());
+    Assertions.assertEquals("id_2", responseObjects.get(0).getId());
+  }
+
+  @Test
+  public void testGetTasksFilterWaitingStateShowsLastLockFailure()
+  {
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(
+                TaskLookupType.ACTIVE,
+                ActiveTaskLookup.getInstance()
+            ),
+            null
+        )
+    ).andStubReturn(
+        ImmutableList.of(
+            createTaskStatusPlus("id_1", TaskState.RUNNING, "allow"),
+            createTaskStatusPlus("id_2", TaskState.RUNNING, "allow")
+        )
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks())
+            .andReturn(ImmutableList.of());
+    EasyMock.expect(taskLockbox.getLastLockFailure("allow", "id_1"))
+            .andReturn("Lock conflicts with tasks[id_0]");
+
+    replayAll();
+
+    List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
+        .getTasks("waiting", null, null, null, null, req)
+        .getEntity();
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals("id_1", responseObjects.get(0).getId());
+    Assertions.assertEquals(RunnerTaskState.WAITING, responseObjects.get(0).getRunnerStatusCode());
+    Assertions.assertEquals(
+        "Last lock attempt failed: Lock conflicts with tasks[id_0]",
+        responseObjects.get(0).getErrorMsg()
+    );
+    Assertions.assertEquals("id_2", responseObjects.get(1).getId());
+    Assertions.assertNull(responseObjects.get(1).getErrorMsg());
   }
 
   @Test
@@ -531,9 +636,9 @@ public class OverlordResourceTest
         .getTasks("running", "allow", null, null, null, req)
         .getEntity();
 
-    Assert.assertEquals(2, responseObjects.size());
-    Assert.assertEquals(tasksIds.get(0), responseObjects.get(0).getId());
-    Assert.assertEquals("DataSource Check", "allow", responseObjects.get(0).getDataSource());
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals(tasksIds.get(0), responseObjects.get(0).getId());
+    Assertions.assertEquals("allow", responseObjects.get(0).getDataSource(), "DataSource Check");
   }
 
   @Test
@@ -573,9 +678,9 @@ public class OverlordResourceTest
         .getTasks("pending", null, null, null, null, req)
         .getEntity();
 
-    Assert.assertEquals(1, responseObjects.size());
-    Assert.assertEquals(tasksIds.get(1), responseObjects.get(0).getId());
-    Assert.assertEquals("DataSource Check", "allow", responseObjects.get(0).getDataSource());
+    Assertions.assertEquals(1, responseObjects.size());
+    Assertions.assertEquals(tasksIds.get(1), responseObjects.get(0).getId());
+    Assertions.assertEquals("allow", responseObjects.get(0).getDataSource(), "DataSource Check");
   }
 
   @Test
@@ -599,20 +704,22 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks("complete", null, null, null, null, req)
         .getEntity();
-    Assert.assertEquals(2, responseObjects.size());
-    Assert.assertEquals("id_1", responseObjects.get(0).getId());
-    Assert.assertTrue("DataSource Check", "allow".equals(responseObjects.get(0).getDataSource()));
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals("id_1", responseObjects.get(0).getId());
+    Assertions.assertTrue("allow".equals(responseObjects.get(0).getDataSource()), "DataSource Check");
   }
 
   @Test
   public void testGetTasksFilterCompleteStateWithInterval()
   {
     expectAuthorizationTokenCheck();
-    Duration duration = new Period("PT86400S").toStandardDuration();
     EasyMock.expect(
         taskStorage.getTaskStatusPlusList(
-            EasyMock.anyObject(),
-            EasyMock.anyObject()
+            ImmutableMap.of(
+                TaskLookupType.COMPLETE,
+                CompleteTaskLookup.withCreatedTimeInterval(null, Intervals.of("2010-01-01/P1D"))
+            ),
+            null
         )
     ).andStubReturn(
             ImmutableList.of(
@@ -628,9 +735,9 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks("complete", null, interval, null, null, req)
         .getEntity();
-    Assert.assertEquals(2, responseObjects.size());
-    Assert.assertEquals("id_2", responseObjects.get(0).getId());
-    Assert.assertEquals("DataSource Check", "allow", responseObjects.get(0).getDataSource());
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals("id_2", responseObjects.get(0).getId());
+    Assertions.assertEquals("allow", responseObjects.get(0).getDataSource(), "DataSource Check");
   }
 
   @Test
@@ -676,9 +783,9 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks(null, null, null, null, null, req)
         .getEntity();
-    Assert.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals(2, responseObjects.size());
     for (TaskStatusPlus taskStatus : responseObjects) {
-      Assert.assertEquals(Datasources.WIKIPEDIA, taskStatus.getDataSource());
+      Assertions.assertEquals(Datasources.WIKIPEDIA, taskStatus.getDataSource());
     }
   }
 
@@ -724,9 +831,9 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks(null, null, null, null, "to-return", req)
         .getEntity();
-    Assert.assertEquals(1, responseObjects.size());
+    Assertions.assertEquals(1, responseObjects.size());
     for (TaskStatusPlus taskStatus : responseObjects) {
-      Assert.assertEquals("to-return", taskStatus.getType());
+      Assertions.assertEquals("to-return", taskStatus.getType());
     }
   }
 
@@ -740,7 +847,7 @@ public class OverlordResourceTest
     replayAll();
 
     // Verify that only the tasks of read access datasource are returned
-    Assert.assertThrows(
+    Assertions.assertThrows(
         WebApplicationException.class,
         () -> overlordResource.getTasks(null, Datasources.BUZZFEED, null, null, null, req)
     );
@@ -770,9 +877,9 @@ public class OverlordResourceTest
     List<TaskStatusPlus> responseObjects = (List<TaskStatusPlus>) overlordResource
         .getTasks("complete", null, null, null, null, req)
         .getEntity();
-    Assert.assertEquals(2, responseObjects.size());
-    Assert.assertEquals("id_1", responseObjects.get(0).getId());
-    Assert.assertEquals("DataSource Check", "allow", responseObjects.get(0).getDataSource());
+    Assertions.assertEquals(2, responseObjects.size());
+    Assertions.assertEquals("id_1", responseObjects.get(0).getId());
+    Assertions.assertEquals("allow", responseObjects.get(0).getDataSource(), "DataSource Check");
   }
 
   @Test
@@ -783,7 +890,7 @@ public class OverlordResourceTest
     Object responseObject = overlordResource
         .getTasks("blah", "ds_test", null, null, null, req)
         .getEntity();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "Invalid task state[blah]. Must be one of [pending, waiting, running, complete].",
         responseObject.toString()
     );
@@ -792,14 +899,13 @@ public class OverlordResourceTest
   @Test
   public void testSecuredTaskPost()
   {
-    expectedException.expect(ForbiddenException.class);
     expectAuthorizationTokenCheck();
     EasyMock.expect(authConfig.isEnableInputSourceSecurity()).andReturn(false);
 
     replayAll();
 
-    Task task = NoopTask.create();
-    overlordResource.taskPost(task, req);
+    final Task task = NoopTask.create();
+    Assertions.assertThrows(ForbiddenException.class, () -> overlordResource.taskPost(task, req));
   }
 
   @Test
@@ -831,12 +937,12 @@ public class OverlordResourceTest
     Task task = new KillUnusedSegmentsTask("kill_all", "allow", Intervals.ETERNITY, null, null, 10, null, null);
     overlordResource.taskPost(task, req);
 
-    Assert.assertTrue(auditEntryCapture.hasCaptured());
+    Assertions.assertTrue(auditEntryCapture.hasCaptured());
     AuditEntry auditEntry = auditEntryCapture.getValue();
-    Assert.assertEquals(username, auditEntry.getAuditInfo().getAuthor());
-    Assert.assertEquals("killing segments", auditEntry.getAuditInfo().getComment());
-    Assert.assertEquals("druid", auditEntry.getAuditInfo().getIdentity());
-    Assert.assertEquals("127.0.0.1", auditEntry.getAuditInfo().getIp());
+    Assertions.assertEquals(username, auditEntry.getAuditInfo().getAuthor());
+    Assertions.assertEquals("killing segments", auditEntry.getAuditInfo().getComment());
+    Assertions.assertEquals("druid", auditEntry.getAuditInfo().getIdentity());
+    Assertions.assertEquals("127.0.0.1", auditEntry.getAuditInfo().getIp());
   }
 
   @Test
@@ -848,10 +954,8 @@ public class OverlordResourceTest
     replayAll();
 
     // Verify that taskPost fails for user who has only datasource read access
-    Task task = NoopTask.forDatasource(Datasources.WIKIPEDIA);
-    expectedException.expect(ForbiddenException.class);
-    expectedException.expect(ForbiddenException.class);
-    overlordResource.taskPost(task, req);
+    final Task task = NoopTask.forDatasource(Datasources.WIKIPEDIA);
+    Assertions.assertThrows(ForbiddenException.class, () -> overlordResource.taskPost(task, req));
   }
 
   @Test
@@ -873,8 +977,8 @@ public class OverlordResourceTest
 
     Response response = overlordResource
         .killPendingSegments("allow", new Interval(DateTimes.MIN, DateTimes.nowUtc()).toString(), req);
-    Assert.assertEquals(200, response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("numDeleted", 2), response.getEntity());
+    Assertions.assertEquals(200, response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("numDeleted", 2), response.getEntity());
   }
 
   @Test
@@ -899,8 +1003,8 @@ public class OverlordResourceTest
     Response response = overlordResource
         .killPendingSegments("allow", new Interval(DateTimes.MIN, DateTimes.nowUtc()).toString(), req);
 
-    Assert.assertEquals(400, response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("error", exceptionMsg), response.getEntity());
+    Assertions.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("error", exceptionMsg), response.getEntity());
   }
 
   @Test
@@ -925,8 +1029,8 @@ public class OverlordResourceTest
     Response response = overlordResource
         .killPendingSegments("allow", new Interval(DateTimes.MIN, DateTimes.nowUtc()).toString(), req);
 
-    Assert.assertEquals(500, response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("error", exceptionMsg), response.getEntity());
+    Assertions.assertEquals(500, response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("error", exceptionMsg), response.getEntity());
   }
 
   @Test
@@ -951,8 +1055,8 @@ public class OverlordResourceTest
     Response response = overlordResource
         .killPendingSegments("allow", new Interval(DateTimes.MIN, DateTimes.nowUtc()).toString(), req);
 
-    Assert.assertEquals(500, response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("error", exceptionMsg), response.getEntity());
+    Assertions.assertEquals(500, response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("error", exceptionMsg), response.getEntity());
   }
 
   @Test
@@ -967,8 +1071,8 @@ public class OverlordResourceTest
     Response response = overlordResource
         .killPendingSegments("allow", new Interval(DateTimes.MIN, DateTimes.nowUtc()).toString(), req);
 
-    Assert.assertEquals(503, response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("error", "overlord is not the leader or not initialized yet"), response.getEntity());
+    Assertions.assertEquals(503, response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("error", "overlord is not the leader or not initialized yet"), response.getEntity());
   }
 
   @Test
@@ -994,14 +1098,14 @@ public class OverlordResourceTest
         TestHelper.makeJsonMapper().writeValueAsString(response1.getEntity()),
         TaskPayloadResponse.class
     );
-    Assert.assertEquals(new TaskPayloadResponse("mytask", task), taskPayloadResponse1);
+    Assertions.assertEquals(new TaskPayloadResponse("mytask", task), taskPayloadResponse1);
 
     final Response response2 = overlordResource.getTaskPayload("othertask");
     final TaskPayloadResponse taskPayloadResponse2 = TestHelper.makeJsonMapper().readValue(
         TestHelper.makeJsonMapper().writeValueAsString(response2.getEntity()),
         TaskPayloadResponse.class
     );
-    Assert.assertEquals(new TaskPayloadResponse("othertask", null), taskPayloadResponse2);
+    Assertions.assertEquals(new TaskPayloadResponse("othertask", null), taskPayloadResponse2);
   }
 
   @Test
@@ -1042,9 +1146,7 @@ public class OverlordResourceTest
         TestHelper.makeJsonMapper().writeValueAsString(response1.getEntity()),
         TaskStatusResponse.class
     );
-    TaskStatusPlus tsp = taskStatusResponse1.getStatus();
-    Assert.assertEquals(tsp.getStatusCode(), tsp.getStatus());
-    Assert.assertEquals(
+    Assertions.assertEquals(
         new TaskStatusResponse(
             taskId,
             new TaskStatusPlus(
@@ -1069,7 +1171,7 @@ public class OverlordResourceTest
         TestHelper.makeJsonMapper().writeValueAsString(response2.getEntity()),
         TaskStatusResponse.class
     );
-    Assert.assertEquals(new TaskStatusResponse("othertask", null), taskStatusResponse2);
+    Assertions.assertEquals(new TaskStatusResponse("othertask", null), taskStatusResponse2);
   }
 
   @Test
@@ -1091,7 +1193,7 @@ public class OverlordResourceTest
     replayAll();
 
     final Response response = overlordResource.getDatasourceLockedIntervals(lockFilterPolicies);
-    Assert.assertEquals(200, response.getStatus());
+    Assertions.assertEquals(200, response.getStatus());
 
     final ObjectMapper jsonMapper = TestHelper.makeJsonMapper();
     Map<String, List<Interval>> observedIntervals = jsonMapper.readValue(
@@ -1099,7 +1201,7 @@ public class OverlordResourceTest
         new TypeReference<>() {}
     );
 
-    Assert.assertEquals(expectedIntervals, observedIntervals);
+    Assertions.assertEquals(expectedIntervals, observedIntervals);
   }
 
   @Test
@@ -1108,10 +1210,10 @@ public class OverlordResourceTest
     replayAll();
 
     Response response = overlordResource.getDatasourceLockedIntervals(null);
-    Assert.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(400, response.getStatus());
 
     response = overlordResource.getDatasourceLockedIntervals(Collections.emptyList());
-    Assert.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(400, response.getStatus());
   }
 
   @Test
@@ -1147,7 +1249,7 @@ public class OverlordResourceTest
     replayAll();
 
     final Response response = overlordResource.getActiveLocks(lockFilterPolicies);
-    Assert.assertEquals(200, response.getStatus());
+    Assertions.assertEquals(200, response.getStatus());
 
     final ObjectMapper jsonMapper = TestHelper.makeJsonMapper();
     Map<String, List<TaskLock>> observedLocks = jsonMapper.readValue(
@@ -1157,7 +1259,7 @@ public class OverlordResourceTest
         }
     ).getDatasourceToLocks();
 
-    Assert.assertEquals(expectedLocks, observedLocks);
+    Assertions.assertEquals(expectedLocks, observedLocks);
   }
 
   @Test
@@ -1166,10 +1268,10 @@ public class OverlordResourceTest
     replayAll();
 
     Response response = overlordResource.getActiveLocks(null);
-    Assert.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(400, response.getStatus());
 
     response = overlordResource.getActiveLocks(Collections.emptyList());
-    Assert.assertEquals(400, response.getStatus());
+    Assertions.assertEquals(400, response.getStatus());
   }
 
   @Test
@@ -1191,59 +1293,7 @@ public class OverlordResourceTest
     final Map<String, Integer> response = (Map<String, Integer>) overlordResource
         .doShutdown("id_1")
         .getEntity();
-    Assert.assertEquals("id_1", response.get("task"));
-  }
-
-  @Test
-  public void testShutdownAllTasks()
-  {
-    // This is disabled since OverlordResource.shutdownTasksForDataSource is annotated with DatasourceResourceFilter
-    // This should be fixed in https://github.com/apache/druid/issues/6685.
-    // expectAuthorizationTokenCheck();
-    TaskQueue mockQueue = EasyMock.createMock(TaskQueue.class);
-    EasyMock.expect(taskMaster.getTaskQueue()).andReturn(
-        Optional.of(mockQueue)
-    ).anyTimes();
-    EasyMock.expect(
-        taskStorage.getTaskInfos(TaskLookup.activeTasksOnly(), "datasource")
-    ).andStubReturn(ImmutableList.of(
-        new TaskInfo(
-            DateTime.now(ISOChronology.getInstanceUTC()),
-            TaskStatus.success("id_1"),
-            new NoopTask("id_1", null, "datasource", 1L, 0L, null)
-        ),
-        new TaskInfo(
-            DateTime.now(ISOChronology.getInstanceUTC()),
-            TaskStatus.success("id_2"),
-            new NoopTask("id_2", null, "datasource", 1L, 0L, null)
-        )
-    ));
-    mockQueue.shutdown("id_1", "Shutdown request from user");
-    EasyMock.expectLastCall();
-    mockQueue.shutdown("id_2", "Shutdown request from user");
-    EasyMock.expectLastCall();
-
-    replayAll();
-    EasyMock.replay(mockQueue);
-
-    final Map<String, String> response = (Map<String, String>) overlordResource
-        .shutdownTasksForDataSource("datasource")
-        .getEntity();
-    Assert.assertEquals("datasource", response.get("dataSource"));
-  }
-
-  @Test
-  public void testShutdownAllTasksForNonExistingDataSource()
-  {
-    final TaskQueue taskQueue = EasyMock.createMock(TaskQueue.class);
-    EasyMock.expect(overlord.isLeader()).andReturn(true).anyTimes();
-    EasyMock.expect(taskMaster.getTaskQueue()).andReturn(Optional.of(taskQueue)).anyTimes();
-    EasyMock.expect(taskStorage.getTaskInfos(EasyMock.anyObject(TaskLookup.class), EasyMock.anyString()))
-            .andReturn(Collections.emptyList());
-    replayAll();
-
-    final Response response = overlordResource.shutdownTasksForDataSource("notExisting");
-    Assert.assertEquals(Status.NOT_FOUND.getStatusCode(), response.getStatus());
+    Assertions.assertEquals("id_1", response.get("task"));
   }
 
   @Test
@@ -1258,8 +1308,8 @@ public class OverlordResourceTest
 
     final Response response = overlordResource.enableWorker(host);
 
-    Assert.assertEquals(HttpResponseStatus.OK.getCode(), response.getStatus());
-    Assert.assertEquals(ImmutableMap.of(host, "enabled"), response.getEntity());
+    Assertions.assertEquals(HttpResponseStatus.OK.code(), response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of(host, "enabled"), response.getEntity());
   }
 
   @Test
@@ -1274,8 +1324,8 @@ public class OverlordResourceTest
 
     final Response response = overlordResource.disableWorker(host);
 
-    Assert.assertEquals(HttpResponseStatus.OK.getCode(), response.getStatus());
-    Assert.assertEquals(ImmutableMap.of(host, "disabled"), response.getEntity());
+    Assertions.assertEquals(HttpResponseStatus.OK.code(), response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of(host, "disabled"), response.getEntity());
   }
 
   @Test
@@ -1290,8 +1340,8 @@ public class OverlordResourceTest
 
     final Response response = overlordResource.enableWorker(host);
 
-    Assert.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.getCode(), response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("error", "Worker API returns error!"), response.getEntity());
+    Assertions.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("error", "Worker API returns error!"), response.getEntity());
   }
 
   @Test
@@ -1306,8 +1356,31 @@ public class OverlordResourceTest
 
     final Response response = overlordResource.disableWorker(host);
 
-    Assert.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.getCode(), response.getStatus());
-    Assert.assertEquals(ImmutableMap.of("error", "Worker API returns error!"), response.getEntity());
+    Assertions.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), response.getStatus());
+    Assertions.assertEquals(ImmutableMap.of("error", "Worker API returns error!"), response.getEntity());
+  }
+
+  @Test
+  public void testHandoffWorkerTasksWhenTaskRunnerIsNotWorkerTaskRunner()
+  {
+    replayAll();
+
+    final Response response = overlordResource.handoffWorkerTasks(
+        "mm-0.svc.ns.svc.cluster.local:8091"
+    );
+
+    Assertions.assertEquals(HttpResponseStatus.INTERNAL_SERVER_ERROR.code(), response.getStatus());
+    Assertions.assertEquals(
+        ImmutableMap.of(
+            "error",
+            StringUtils.format(
+                "Task runner type[%s] does not support worker handoff. "
+                + "This API requires a worker-based task runner, such as 'httpRemote' or 'k8sAndWorker'.",
+                taskRunner.getClass().getName()
+            )
+        ),
+        response.getEntity()
+    );
   }
 
   @Test
@@ -1316,7 +1389,7 @@ public class OverlordResourceTest
     EasyMock.expect(overlord.isLeader()).andReturn(false);
     replayAll();
     final Response response = overlordResource.getTotalWorkerCapacity();
-    Assert.assertEquals(HttpResponseStatus.SERVICE_UNAVAILABLE.getCode(), response.getStatus());
+    Assertions.assertEquals(HttpResponseStatus.SERVICE_UNAVAILABLE.code(), response.getStatus());
   }
 
   @Test
@@ -1334,10 +1407,10 @@ public class OverlordResourceTest
     replayAll();
 
     final Response response = overlordResource.getTotalWorkerCapacity();
-    Assert.assertEquals(HttpResponseStatus.OK.getCode(), response.getStatus());
-    Assert.assertEquals(-1, ((TotalWorkerCapacityResponse) response.getEntity()).getCurrentClusterCapacity());
-    Assert.assertEquals(-1, ((TotalWorkerCapacityResponse) response.getEntity()).getUsedClusterCapacity());
-    Assert.assertEquals(-1, ((TotalWorkerCapacityResponse) response.getEntity()).getMaximumCapacityWithAutoScale());
+    Assertions.assertEquals(HttpResponseStatus.OK.code(), response.getStatus());
+    Assertions.assertEquals(-1, ((TotalWorkerCapacityResponse) response.getEntity()).getCurrentClusterCapacity());
+    Assertions.assertEquals(-1, ((TotalWorkerCapacityResponse) response.getEntity()).getUsedClusterCapacity());
+    Assertions.assertEquals(-1, ((TotalWorkerCapacityResponse) response.getEntity()).getMaximumCapacityWithAutoScale());
   }
 
   @Test
@@ -1357,10 +1430,10 @@ public class OverlordResourceTest
     replayAll();
 
     final Response response = overlordResource.getTotalWorkerCapacity();
-    Assert.assertEquals(HttpResponseStatus.OK.getCode(), response.getStatus());
-    Assert.assertEquals(expectedWorkerCapacity, ((TotalWorkerCapacityResponse) response.getEntity()).getCurrentClusterCapacity());
-    Assert.assertEquals(expectedWorkerCapacity, ((TotalWorkerCapacityResponse) response.getEntity()).getUsedClusterCapacity());
-    Assert.assertEquals(expectedWorkerCapacityWithAutoscale, ((TotalWorkerCapacityResponse) response.getEntity()).getMaximumCapacityWithAutoScale());
+    Assertions.assertEquals(HttpResponseStatus.OK.code(), response.getStatus());
+    Assertions.assertEquals(expectedWorkerCapacity, ((TotalWorkerCapacityResponse) response.getEntity()).getCurrentClusterCapacity());
+    Assertions.assertEquals(expectedWorkerCapacity, ((TotalWorkerCapacityResponse) response.getEntity()).getUsedClusterCapacity());
+    Assertions.assertEquals(expectedWorkerCapacityWithAutoscale, ((TotalWorkerCapacityResponse) response.getEntity()).getMaximumCapacityWithAutoScale());
   }
 
   @Test
@@ -1388,7 +1461,7 @@ public class OverlordResourceTest
         new ResourceAction(new Resource(inputSourceType, ResourceType.EXTERNAL), Action.READ)
     );
     Set<ResourceAction> resourceActions = overlordResource.getNeededResourceActionsForTask(task);
-    Assert.assertEquals(expectedResourceActions, resourceActions);
+    Assertions.assertEquals(expectedResourceActions, resourceActions);
   }
 
   @Test
@@ -1407,12 +1480,12 @@ public class OverlordResourceTest
     EasyMock.replay(task);
     replayAll();
 
-    final UOE e = Assert.assertThrows(
+    final UOE e = Assertions.assertThrows(
         UOE.class,
         () -> overlordResource.getNeededResourceActionsForTask(task)
     );
 
-    Assert.assertEquals(expectedException, e);
+    Assertions.assertEquals(expectedException, e);
   }
 
   @Test
@@ -1438,7 +1511,7 @@ public class OverlordResourceTest
         new ResourceAction(new Resource(dataSource, ResourceType.DATASOURCE), Action.WRITE)
     );
     Set<ResourceAction> resourceActions = overlordResource.getNeededResourceActionsForTask(task);
-    Assert.assertEquals(expectedResourceActions, resourceActions);
+    Assertions.assertEquals(expectedResourceActions, resourceActions);
   }
 
   @Test
@@ -1452,7 +1525,7 @@ public class OverlordResourceTest
 
     final Object response = overlordResource.getMultipleTaskStatuses(ImmutableSet.of("task"))
                                             .getEntity();
-    Assert.assertEquals(ImmutableMap.of("task", TaskStatus.running("task")), response);
+    Assertions.assertEquals(ImmutableMap.of("task", TaskStatus.running("task")), response);
   }
 
   @Test
@@ -1465,7 +1538,7 @@ public class OverlordResourceTest
 
     final Object response = overlordResource.getMultipleTaskStatuses(ImmutableSet.of("task"))
                                             .getEntity();
-    Assert.assertEquals(ImmutableMap.of("task", TaskStatus.running("task")), response);
+    Assertions.assertEquals(ImmutableMap.of("task", TaskStatus.running("task")), response);
   }
 
   @Test
@@ -1473,10 +1546,10 @@ public class OverlordResourceTest
   {
     replayAll();
     OverlordResource overlordResource =
-        new OverlordResource(null, null, null, null, null, null, null, null, null, null);
+        new OverlordResource(null, null, null, null, null, null, null, null, null, null, null);
     final Response response = overlordResource.getTaskSegments("taskId");
-    Assert.assertEquals(404, response.getStatus());
-    Assert.assertEquals(
+    Assertions.assertEquals(404, response.getStatus());
+    Assertions.assertEquals(
         Collections.singletonMap(
             "error",
             "Segment IDs committed by a task action are not persisted anymore."
@@ -1484,6 +1557,158 @@ public class OverlordResourceTest
         ),
         response.getEntity()
     );
+  }
+
+  @Test
+  public void test_performTaskAction_returnsOk_whenFutureCompletes()
+  {
+    final NoopTask task = NoopTask.create();
+    final TaskActionHolder holder = new TaskActionHolder(task, new LockListAction());
+    final List<TaskLock> result = List.of(
+        new TimeChunkLock(TaskLockType.EXCLUSIVE, "groupId", "ds", Intervals.ETERNITY, "v1", 0)
+    );
+
+    final TaskActionClient taskActionClient = EasyMock.createMock(TaskActionClient.class);
+    EasyMock.expect(taskMaster.getTaskActionClient(task))
+            .andReturn(Optional.of(taskActionClient))
+            .once();
+    EasyMock.expect(taskActionClient.submitAsync(holder.getAction()))
+            .andReturn(Futures.immediateFuture(result))
+            .once();
+
+    final MockAsyncContext asyncContext = new MockAsyncContext();
+    final MockHttpServletResponse asyncResponse = new MockHttpServletResponse();
+    asyncContext.response = asyncResponse;
+    EasyMock.expect(req.startAsync()).andReturn(asyncContext).once();
+
+    EasyMock.replay(taskActionClient);
+    replayAll();
+
+    overlordResource.performTaskAction(holder, req);
+
+    Assertions.assertEquals(Status.OK.getStatusCode(), asyncResponse.getStatus());
+    Assertions.assertTrue(asyncContext.isCompleted());
+
+    EasyMock.verify(taskActionClient);
+  }
+
+  @Test
+  public void test_performTaskAction_returnsGatewayTimeout_whenRequestTimesOut() throws Exception
+  {
+    final NoopTask task = NoopTask.create();
+    final TaskActionHolder holder = new TaskActionHolder(task, new LockListAction());
+
+    final TaskActionClient taskActionClient = EasyMock.createMock(TaskActionClient.class);
+    final SettableFuture<Object> future = SettableFuture.create();
+
+    EasyMock.expect(taskMaster.getTaskActionClient(task))
+            .andReturn(Optional.of(taskActionClient))
+            .once();
+    EasyMock.expect(taskActionClient.submitAsync(holder.getAction()))
+            .andReturn(future)
+            .once();
+
+    final Capture<AsyncListener> listenerCapture = Capture.newInstance();
+    final MockAsyncContext asyncContext = new MockAsyncContext()
+    {
+      @Override
+      public void addListener(AsyncListener listener)
+      {
+        listenerCapture.setValue(listener);
+      }
+    };
+    final MockHttpServletResponse asyncResponse = new MockHttpServletResponse();
+    asyncContext.response = asyncResponse;
+    EasyMock.expect(req.startAsync()).andReturn(asyncContext).once();
+
+    EasyMock.replay(taskActionClient);
+    replayAll();
+
+    // Perform the action and then invoke timeout on the async context
+    overlordResource.performTaskAction(holder, req);
+
+    Assertions.assertTrue(listenerCapture.hasCaptured());
+    final AsyncEvent timeoutEvent = EasyMock.createMock(AsyncEvent.class);
+    EasyMock.expect(timeoutEvent.getAsyncContext()).andReturn(asyncContext).anyTimes();
+    EasyMock.replay(timeoutEvent);
+
+    listenerCapture.getValue().onTimeout(timeoutEvent);
+
+    Assertions.assertEquals(HttpResponseStatus.GATEWAY_TIMEOUT.code(), asyncResponse.getStatus());
+    Assertions.assertTrue(asyncContext.isCompleted());
+    Assertions.assertTrue(future.isCancelled());
+
+    EasyMock.verify(taskActionClient);
+  }
+
+  @Test
+  public void test_performTaskAction_returnsErrorStatusCode_whenFutureFailsWithDruidException()
+  {
+    final NoopTask task = NoopTask.create();
+    final TaskActionHolder holder = new TaskActionHolder(task, new LockListAction());
+    final DruidException druidException = InvalidInput.exception("Task[%s] not found", task.getId());
+
+    final TaskActionClient taskActionClient = EasyMock.createMock(TaskActionClient.class);
+    EasyMock.expect(taskMaster.getTaskActionClient(task))
+            .andReturn(Optional.of(taskActionClient))
+            .once();
+    EasyMock.expect(taskActionClient.submitAsync(holder.getAction()))
+            .andReturn(Futures.immediateFailedFuture(druidException))
+            .once();
+
+    final MockAsyncContext asyncContext = new MockAsyncContext();
+    final MockHttpServletResponse asyncResponse = new MockHttpServletResponse();
+    asyncContext.response = asyncResponse;
+    EasyMock.expect(req.startAsync()).andReturn(asyncContext).once();
+
+    EasyMock.replay(taskActionClient);
+    replayAll();
+
+    overlordResource.performTaskAction(holder, req);
+
+    Assertions.assertEquals(druidException.getStatusCode(), asyncResponse.getStatus());
+    Assertions.assertTrue(asyncContext.isCompleted());
+
+    EasyMock.verify(taskActionClient);
+  }
+
+  @Test
+  public void test_performTaskAction_returns500_whenFutureFailsWithGenericException() throws Exception
+  {
+    final NoopTask task = NoopTask.create();
+    final TaskActionHolder holder = new TaskActionHolder(task, new LockListAction());
+
+    final TaskActionClient taskActionClient = EasyMock.createMock(TaskActionClient.class);
+    EasyMock.expect(taskMaster.getTaskActionClient(task))
+            .andReturn(Optional.of(taskActionClient))
+            .once();
+    EasyMock.expect(taskActionClient.submitAsync(holder.getAction()))
+            .andReturn(Futures.immediateFailedFuture(new ISE("Something went wrong")))
+            .once();
+
+    final MockAsyncContext asyncContext = new MockAsyncContext();
+    final MockHttpServletResponse asyncResponse = new MockHttpServletResponse();
+    asyncContext.response = asyncResponse;
+    EasyMock.expect(req.startAsync()).andReturn(asyncContext).once();
+
+    EasyMock.replay(taskActionClient);
+    replayAll();
+
+    overlordResource.performTaskAction(holder, req);
+
+    Assertions.assertEquals(Status.INTERNAL_SERVER_ERROR.getStatusCode(), asyncResponse.getStatus());
+    Assertions.assertTrue(asyncContext.isCompleted());
+
+    final Map<String, String> responsePayload = TestHelper.JSON_MAPPER.readValue(
+        asyncResponse.baos.toByteArray(),
+        new TypeReference<>() {}
+    );
+    Assertions.assertEquals(
+        Map.of("error", "Something went wrong"),
+        responsePayload
+    );
+
+    EasyMock.verify(taskActionClient);
   }
 
   private void expectAuthorizationTokenCheck()
@@ -1495,10 +1720,10 @@ public class OverlordResourceTest
   {
     AuthenticationResult authenticationResult = new AuthenticationResult(username, "druid", null, null);
     EasyMock.expect(req.getAttribute(AuthConfig.DRUID_ALLOW_UNSECURED_PATH)).andReturn(null).anyTimes();
-    EasyMock.expect(req.getAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED)).andReturn(null).atLeastOnce();
     EasyMock.expect(req.getAttribute(AuthConfig.DRUID_AUTHENTICATION_RESULT))
             .andReturn(authenticationResult)
             .atLeastOnce();
+    EasyMock.expect(req.getAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED)).andReturn(null).atLeastOnce();
 
     req.setAttribute(AuthConfig.DRUID_AUTHORIZATION_CHECKED, false);
     EasyMock.expectLastCall().anyTimes();
@@ -1512,13 +1737,29 @@ public class OverlordResourceTest
     return createTaskStatusPlus(taskId, taskState, datasource, "test");
   }
 
+  private TaskStatusPlus createTaskStatusPlus(String taskId, TaskState taskState, DateTime createdTime)
+  {
+    return createTaskStatusPlus(taskId, taskState, "allow", "test", createdTime);
+  }
+
   private TaskStatusPlus createTaskStatusPlus(String taskId, TaskState taskState, String datasource, String taskType)
+  {
+    return createTaskStatusPlus(taskId, taskState, datasource, taskType, DateTime.now(ISOChronology.getInstanceUTC()));
+  }
+
+  private TaskStatusPlus createTaskStatusPlus(
+      String taskId,
+      TaskState taskState,
+      String datasource,
+      String taskType,
+      DateTime createdTime
+  )
   {
     return new TaskStatusPlus(
         taskId,
         null,
         taskType,
-        DateTime.now(ISOChronology.getInstanceUTC()),
+        createdTime,
         DateTimes.EPOCH,
         taskState,
         taskState.isComplete() ? RunnerTaskState.NONE : RunnerTaskState.WAITING,

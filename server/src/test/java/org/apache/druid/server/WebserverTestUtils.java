@@ -20,6 +20,7 @@
 package org.apache.druid.server;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -34,7 +35,7 @@ import com.sun.jersey.guice.spi.container.GuiceComponentProviderFactory;
 import com.sun.jersey.spi.inject.SingletonTypeInjectableProvider;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.annotations.Client;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.server.initialization.jetty.DruidGuiceContainer;
@@ -75,8 +76,9 @@ public class WebserverTestUtils
   )
       throws IOException
   {
-    Injector injector = Initialization.makeInjectorWithModules(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(binder -> {
           binder.bindConstant().annotatedWith(Names.named("serviceName")).to(SERVICE_NAME);
           binder.bindConstant().annotatedWith(Names.named("servicePort")).to(baseUri.getPort());

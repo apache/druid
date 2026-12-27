@@ -19,221 +19,238 @@
 
 package org.apache.druid.iceberg.input;
 
+import org.apache.druid.data.input.InputRow;
+import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.impl.MapInputRowParser;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 
-import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Set;
 
 /**
- * Converts an Iceberg {@link Record} into a {@code Map<String, Object>} suitable
- * for consumption by Druid's {@link org.apache.druid.data.input.impl.MapInputRowParser}.
- *
- * Handles all Iceberg primitive types, nested structs, lists, and maps.
- * The converter uses Iceberg field IDs internally for schema resolution,
- * making it robust against column renames (V3 schema evolution).
+ * Static utility class for converting Iceberg {@link Record} objects to Druid {@link InputRow}.
  */
 public class IcebergRecordConverter
 {
-  private final Schema schema;
+  private static final long MILLIS_PER_DAY = 86_400_000L;
 
-  public IcebergRecordConverter(final Schema schema)
+  private IcebergRecordConverter()
   {
-    this.schema = schema;
   }
 
   /**
-   * Converts an Iceberg Record to a flat Map using the converter's schema.
-   * Only top-level columns from the schema are included in the output map.
+   * Convert an Iceberg {@link Record} to a {@link Map} of field name → Java value.
+   * Iceberg primitive types are passed through; temporal and binary types are converted
+   * to representations suitable for Druid ingestion.
+   *
+   * @param binaryAsString mirrors {@code ParquetInputFormat}'s {@code binaryAsString} option:
+   *                       when true, binary/fixed values are decoded as UTF-8 strings instead
+   *                       of returned as {@code byte[]}.
    */
-  public Map<String, Object> convert(final Record record)
+  public static Map<String, Object> convertToMap(Record record, Schema schema, boolean binaryAsString)
   {
-    final Map<String, Object> result = new LinkedHashMap<>();
-    for (final Types.NestedField field : schema.columns()) {
-      final Object value = record.getField(field.name());
-      result.put(field.name(), convertValue(value, field.type()));
+    return convertToMap(record, schema, binaryAsString, true);
+  }
+
+  /**
+   * Same as {@link #convertToMap(Record, Schema, boolean)}, but when {@code discoverNestedFields} is false, the
+   * returned map hides struct, list and map columns from key iteration (and so from schemaless dimension discovery)
+   * while still returning them from {@code get}, so explicitly named dimensions and transforms keep working. This
+   * mirrors {@code ParquetGroupFlattenerMaker#discoverRootFields}, which only discovers primitive root fields
+   * unless schema discovery is enabled.
+   *
+   * @param discoverNestedFields typically {@code DimensionsSpec#useSchemaDiscovery()}
+   */
+  public static Map<String, Object> convertToMap(
+      Record record,
+      Schema schema,
+      boolean binaryAsString,
+      boolean discoverNestedFields
+  )
+  {
+    Map<String, Object> result = new LinkedHashMap<>();
+    Set<String> nonDiscoverable = new HashSet<>();
+    for (Types.NestedField field : schema.columns()) {
+      String name = field.name();
+      Object value = record.getField(name);
+      result.put(name, convertValue(value, field.type(), binaryAsString));
+      if (!discoverNestedFields && !field.type().isPrimitiveType()) {
+        nonDiscoverable.add(name);
+      }
     }
-    return result;
+    return nonDiscoverable.isEmpty() ? result : new DiscoveryRestrictedMap(result, nonDiscoverable);
   }
 
   /**
-   * Converts a single Iceberg value to a Druid-compatible Java type.
-   * Returns null for null inputs.
+   * A read-through view of a row whose iteration skips {@code hiddenKeys} but whose lookups still resolve them.
    */
-  static Object convertValue(final Object value, final Type type)
+  private static class DiscoveryRestrictedMap extends AbstractMap<String, Object>
+  {
+    private final Map<String, Object> delegate;
+    private final Set<Map.Entry<String, Object>> discoverableEntries;
+
+    DiscoveryRestrictedMap(Map<String, Object> delegate, Set<String> hiddenKeys)
+    {
+      this.delegate = delegate;
+      this.discoverableEntries = new LinkedHashSet<>();
+      for (Map.Entry<String, Object> entry : delegate.entrySet()) {
+        if (!hiddenKeys.contains(entry.getKey())) {
+          discoverableEntries.add(entry);
+        }
+      }
+    }
+
+    @Override
+    public Set<Map.Entry<String, Object>> entrySet()
+    {
+      return Collections.unmodifiableSet(discoverableEntries);
+    }
+
+    @Override
+    public Object get(Object key)
+    {
+      return delegate.get(key);
+    }
+
+    @Override
+    public boolean containsKey(Object key)
+    {
+      return delegate.containsKey(key);
+    }
+  }
+
+  /**
+   * Convert a raw-value map plus an {@link InputRowSchema} into an {@link InputRow}, resolving
+   * dimensions with the same {@link MapInputRowParser#findDimensions} semantics used by the
+   * standard Druid input-format path (schema discovery, include-all, and exclusions all apply).
+   */
+  public static InputRow toInputRow(Map<String, Object> row, InputRowSchema inputRowSchema)
+  {
+    return MapInputRowParser.parse(inputRowSchema, row);
+  }
+
+  private static Object convertValue(Object value, Type type, boolean binaryAsString)
   {
     if (value == null) {
       return null;
     }
-
-    switch (type.typeId()) {
-      case BOOLEAN:
-      case INTEGER:
-      case LONG:
-      case FLOAT:
-      case DOUBLE:
+    if (type instanceof Types.TimestampNanoType) {
+      // Iceberg V3 nanosecond timestamps; Druid timestamps are millis, as for the microsecond type below.
+      if (value instanceof OffsetDateTime) {
+        return ((OffsetDateTime) value).toInstant().toEpochMilli();
+      }
+      if (value instanceof LocalDateTime) {
+        return ((LocalDateTime) value).toInstant(ZoneOffset.UTC).toEpochMilli();
+      }
+      if (value instanceof Long) {
+        return Math.floorDiv((Long) value, 1_000_000L);
+      }
+      return value;
+    }
+    if (type instanceof Types.TimestampType) {
+      if (value instanceof OffsetDateTime) {
+        return ((OffsetDateTime) value).toInstant().toEpochMilli();
+      }
+      if (value instanceof LocalDateTime) {
+        return ((LocalDateTime) value).toInstant(ZoneOffset.UTC).toEpochMilli();
+      }
+      if (value instanceof Long) {
+        // Iceberg timestamps are stored as microseconds since epoch; Druid expects milliseconds.
+        return Math.floorDiv((Long) value, 1000L);
+      }
+      return value;
+    }
+    if (type instanceof Types.DateType) {
+      // Epoch millis, matching the existing Parquet and Arrow readers.
+      if (value instanceof LocalDate) {
+        return ((LocalDate) value).toEpochDay() * MILLIS_PER_DAY;
+      }
+      if (value instanceof Integer) {
+        // Iceberg dates are stored as days since epoch.
+        return (Integer) value * MILLIS_PER_DAY;
+      }
+      return value;
+    }
+    if (type instanceof Types.TimeType) {
+      // Millis since midnight, matching the Arrow reader.
+      if (value instanceof LocalTime) {
+        return ((LocalTime) value).toNanoOfDay() / 1_000_000L;
+      }
+      if (value instanceof Long) {
+        // Iceberg times are stored as microseconds since midnight.
+        return Math.floorDiv((Long) value, 1000L);
+      }
+      return value;
+    }
+    if (type instanceof Types.BinaryType || type instanceof Types.FixedType) {
+      byte[] bytes;
+      if (value instanceof ByteBuffer) {
+        ByteBuffer buf = (ByteBuffer) value;
+        bytes = new byte[buf.remaining()];
+        buf.duplicate().get(bytes);
+      } else if (value instanceof byte[]) {
+        bytes = (byte[]) value;
+      } else {
         return value;
-
-      case STRING:
-        // Iceberg may return CharSequence (e.g., Utf8); convert to String
-        return value.toString();
-
-      case DATE:
-        // GenericParquetReaders returns LocalDate
-        if (value instanceof LocalDate) {
-          return value.toString();
+      }
+      return binaryAsString ? StringUtils.fromUtf8(bytes) : bytes;
+    }
+    if (type instanceof Types.StructType) {
+      if (value instanceof Record) {
+        Record nested = (Record) value;
+        Map<String, Object> nestedMap = new LinkedHashMap<>();
+        Types.StructType structType = (Types.StructType) type;
+        for (Types.NestedField field : structType.fields()) {
+          nestedMap.put(field.name(), convertValue(nested.getField(field.name()), field.type(), binaryAsString));
         }
-        // Fallback: integer days since epoch
-        if (value instanceof Integer) {
-          return LocalDate.ofEpochDay((Integer) value).toString();
+        return nestedMap;
+      }
+      return value;
+    }
+    if (type instanceof Types.ListType) {
+      if (value instanceof List) {
+        List<?> listValue = (List<?>) value;
+        Types.ListType listType = (Types.ListType) type;
+        List<Object> result = new ArrayList<>(listValue.size());
+        for (Object item : listValue) {
+          result.add(convertValue(item, listType.elementType(), binaryAsString));
         }
-        return value.toString();
-
-      case TIME:
-        // GenericParquetReaders returns LocalTime
-        if (value instanceof LocalTime) {
-          return value.toString();
+        return result;
+      }
+      return value;
+    }
+    if (type instanceof Types.MapType) {
+      if (value instanceof Map) {
+        Map<?, ?> mapValue = (Map<?, ?>) value;
+        Types.MapType mapType = (Types.MapType) type;
+        Map<Object, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : mapValue.entrySet()) {
+          result.put(
+              convertValue(entry.getKey(), mapType.keyType(), binaryAsString),
+              convertValue(entry.getValue(), mapType.valueType(), binaryAsString)
+          );
         }
-        // Fallback: long microseconds since midnight
-        if (value instanceof Long) {
-          return LocalTime.ofNanoOfDay((Long) value * 1000L).toString();
-        }
-        return value.toString();
-
-      case TIMESTAMP:
-        return convertTimestamp(value);
-
-      case TIMESTAMP_NANO:
-        return convertTimestampNano(value);
-
-      case DECIMAL:
-        // BigDecimal passes through; Druid handles it natively
-        if (value instanceof BigDecimal) {
-          return ((BigDecimal) value).doubleValue();
-        }
-        return value;
-
-      case UUID:
-        if (value instanceof UUID) {
-          return value.toString();
-        }
-        return value.toString();
-
-      case FIXED:
-      case BINARY:
-        if (value instanceof ByteBuffer) {
-          final ByteBuffer buf = (ByteBuffer) value;
-          final byte[] bytes = new byte[buf.remaining()];
-          buf.duplicate().get(bytes);
-          return bytes;
-        }
-        if (value instanceof byte[]) {
-          return value;
-        }
-        return value;
-
-      case STRUCT:
-        return convertStruct(value, type.asStructType());
-
-      case LIST:
-        return convertList(value, type.asListType());
-
-      case MAP:
-        return convertMap(value, type.asMapType());
-
-      default:
-        // GEOMETRY, GEOGRAPHY, VARIANT, UNKNOWN: convert to string as best-effort
-        return value.toString();
+        return result;
+      }
+      return value;
     }
-  }
-
-  private static Object convertTimestamp(final Object value)
-  {
-    // GenericParquetReaders returns LocalDateTime (no tz) or OffsetDateTime (with tz)
-    if (value instanceof OffsetDateTime) {
-      return ((OffsetDateTime) value).toInstant().toEpochMilli();
-    }
-    if (value instanceof LocalDateTime) {
-      return ((LocalDateTime) value).toInstant(ZoneOffset.UTC).toEpochMilli();
-    }
-    // Fallback: long microseconds since epoch
-    if (value instanceof Long) {
-      return (Long) value / 1000L;
-    }
-    return value.toString();
-  }
-
-  private static Object convertTimestampNano(final Object value)
-  {
-    if (value instanceof OffsetDateTime) {
-      return ((OffsetDateTime) value).toInstant().toEpochMilli();
-    }
-    if (value instanceof LocalDateTime) {
-      return ((LocalDateTime) value).toInstant(ZoneOffset.UTC).toEpochMilli();
-    }
-    // Fallback: long nanoseconds since epoch, truncate to millis
-    if (value instanceof Long) {
-      return (Long) value / 1_000_000L;
-    }
-    return value.toString();
-  }
-
-  private static Map<String, Object> convertStruct(final Object value, final Types.StructType structType)
-  {
-    if (!(value instanceof Record)) {
-      return null;
-    }
-    final Record nested = (Record) value;
-    final Map<String, Object> result = new LinkedHashMap<>();
-    for (final Types.NestedField field : structType.fields()) {
-      final Object fieldValue = nested.getField(field.name());
-      result.put(field.name(), convertValue(fieldValue, field.type()));
-    }
-    return result;
-  }
-
-  @SuppressWarnings("unchecked")
-  private static List<Object> convertList(final Object value, final Types.ListType listType)
-  {
-    if (!(value instanceof List)) {
-      return null;
-    }
-    final List<?> source = (List<?>) value;
-    final Type elementType = listType.elementType();
-    final List<Object> result = new ArrayList<>(source.size());
-    for (final Object element : source) {
-      result.add(convertValue(element, elementType));
-    }
-    return result;
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Map<String, Object> convertMap(final Object value, final Types.MapType mapType)
-  {
-    if (!(value instanceof Map)) {
-      return null;
-    }
-    final Map<?, ?> source = (Map<?, ?>) value;
-    final Type keyType = mapType.keyType();
-    final Type valueType = mapType.valueType();
-    final Map<String, Object> result = new LinkedHashMap<>();
-    for (final Map.Entry<?, ?> entry : source.entrySet()) {
-      // Map keys are always converted to String for Druid compatibility
-      final String key = String.valueOf(convertValue(entry.getKey(), keyType));
-      result.put(key, convertValue(entry.getValue(), valueType));
-    }
-    return result;
+    return value;
   }
 }

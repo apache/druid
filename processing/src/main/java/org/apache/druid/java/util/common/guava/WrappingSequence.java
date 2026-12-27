@@ -59,7 +59,7 @@ final class WrappingSequence<T> implements Sequence<T>
       catch (Exception e) {
         t.addSuppressed(e);
       }
-      Throwables.propagateIfPossible(t);
+      Throwables.throwIfUnchecked(t);
       throw new RuntimeException(t);
     }
     // "Normal" close
@@ -97,7 +97,7 @@ final class WrappingSequence<T> implements Sequence<T>
       catch (Exception e) {
         t.addSuppressed(e);
       }
-      Throwables.propagateIfPossible(t);
+      Throwables.throwIfUnchecked(t);
       throw new RuntimeException(t);
     }
   }

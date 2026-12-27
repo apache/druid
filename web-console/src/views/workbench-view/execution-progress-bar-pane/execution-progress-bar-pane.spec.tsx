@@ -16,17 +16,29 @@
  * limitations under the License.
  */
 
-import { EXECUTION_INGEST_COMPLETE } from '../../../druid-models/mocks';
-import { shallow } from '../../../utils/shallow-renderer';
+import { render } from '@testing-library/react';
 
-import { ExecutionProgressBarPane } from './execution-progress-bar-pane';
+import { EXECUTION_INGEST_COMPLETE } from '../../../druid-models/mocks';
+
+import { ExecutionProgressBarPane, TwoToneProgressBar } from './execution-progress-bar-pane';
 
 describe('ExecutionProgressBarPane', () => {
   it('matches snapshot', () => {
-    const comp = shallow(
+    const { container } = render(
       <ExecutionProgressBarPane execution={EXECUTION_INGEST_COMPLETE} onCancel={() => {}} />,
     );
 
-    expect(comp).toMatchSnapshot();
+    expect(container.firstChild).toMatchSnapshot();
+  });
+});
+
+describe('TwoToneProgressBar', () => {
+  it('shows active work after done work', () => {
+    const { container } = render(<TwoToneProgressBar progress={{ done: 0.25, active: 0.5 }} />);
+
+    const bar = container.firstChild as HTMLElement;
+    expect(bar.getAttribute('aria-valuenow')).toEqual('75');
+    expect((bar.querySelector('.active') as HTMLElement).style.width).toEqual('75%');
+    expect((bar.querySelector('.done') as HTMLElement).style.width).toEqual('25%');
   });
 });

@@ -25,6 +25,7 @@ import com.google.inject.Inject;
 import org.apache.druid.guice.Hdfs;
 import org.apache.druid.java.util.common.IOE;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.storage.hdfs.HdfsFileSystemHandle;
 import org.apache.druid.tasklogs.TaskLogs;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FSDataInputStream;
@@ -86,12 +87,13 @@ public class HdfsTaskLogs implements TaskLogs
 
   private void pushTaskFile(Path path, File logFile) throws IOException
   {
-    final FileSystem fs = path.getFileSystem(hadoopConfig);
-    try (
-        final InputStream in = new FileInputStream(logFile);
-        final OutputStream out = fs.create(path, true)
-    ) {
-      ByteStreams.copy(in, out);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, hadoopConfig)) {
+      try (
+          final InputStream in = new FileInputStream(logFile);
+          final OutputStream out = handle.get().create(path, true)
+      ) {
+        ByteStreams.copy(in, out);
+      }
     }
   }
 
@@ -118,22 +120,32 @@ public class HdfsTaskLogs implements TaskLogs
 
   private Optional<InputStream> streamTaskFile(final Path path, final long offset) throws IOException
   {
-    final FileSystem fs = path.getFileSystem(hadoopConfig);
-    if (fs.exists(path)) {
-      log.info("Reading task log from: %s", path);
-      final long seekPos;
-      if (offset < 0) {
-        final FileStatus stat = fs.getFileStatus(path);
-        seekPos = Math.max(0, stat.getLen() + offset);
+    final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, hadoopConfig);
+    try {
+      final FileSystem fs = handle.get();
+      if (fs.exists(path)) {
+        log.info("Reading task log from: %s", path);
+        final long seekPos;
+        if (offset < 0) {
+          final FileStatus stat = fs.getFileStatus(path);
+          seekPos = Math.max(0, stat.getLen() + offset);
+        } else {
+          seekPos = offset;
+        }
+        final FSDataInputStream inputStream = fs.open(path);
+        inputStream.seek(seekPos);
+        log.info("Read task log from: %s (seek = %,d)", path, seekPos);
+        // Bind the stream to the handle, so that an owned (uncached) FileSystem is closed when the
+        // stream is closed, since the stream outlives this method.
+        return Optional.of(handle.bind(inputStream));
       } else {
-        seekPos = offset;
+        handle.close();
+        return Optional.absent();
       }
-      final FSDataInputStream inputStream = fs.open(path);
-      inputStream.seek(seekPos);
-      log.info("Read task log from: %s (seek = %,d)", path, seekPos);
-      return Optional.of(inputStream);
-    } else {
-      return Optional.absent();
+    }
+    catch (IOException e) {
+      handle.close();
+      throw e;
     }
   }
 
@@ -175,35 +187,38 @@ public class HdfsTaskLogs implements TaskLogs
   {
     log.info("Deleting all task logs from hdfs dir [%s].", config.getDirectory());
     Path taskLogDir = new Path(config.getDirectory());
-    FileSystem fs = taskLogDir.getFileSystem(hadoopConfig);
-    fs.delete(taskLogDir, true);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(taskLogDir, hadoopConfig)) {
+      handle.get().delete(taskLogDir, true);
+    }
   }
 
   @Override
   public void killOlderThan(long timestamp) throws IOException
   {
     Path taskLogDir = new Path(config.getDirectory());
-    FileSystem fs = taskLogDir.getFileSystem(hadoopConfig);
-    if (fs.exists(taskLogDir)) {
-      FileStatus taskLogFileStatus = fs.getFileStatus(taskLogDir);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(taskLogDir, hadoopConfig)) {
+      final FileSystem fs = handle.get();
+      if (fs.exists(taskLogDir)) {
+        FileStatus taskLogFileStatus = fs.getFileStatus(taskLogDir);
 
-      if (!taskLogFileStatus.isDirectory()) {
-        throw new IOE("taskLogDir [%s] must be a directory.", taskLogDir);
-      }
-
-      RemoteIterator<LocatedFileStatus> iter = fs.listLocatedStatus(taskLogDir);
-      while (iter.hasNext()) {
-        LocatedFileStatus file = iter.next();
-        if (file.getModificationTime() < timestamp) {
-          Path p = file.getPath();
-          log.info("Deleting hdfs task log [%s].", p.toUri().toString());
-          fs.delete(p, true);
+        if (!taskLogFileStatus.isDirectory()) {
+          throw new IOE("taskLogDir [%s] must be a directory.", taskLogDir);
         }
 
-        if (Thread.currentThread().isInterrupted()) {
-          throw new IOException(
-              new InterruptedException("Thread interrupted. Couldn't delete all tasklogs.")
-          );
+        RemoteIterator<LocatedFileStatus> iter = fs.listLocatedStatus(taskLogDir);
+        while (iter.hasNext()) {
+          LocatedFileStatus file = iter.next();
+          if (file.getModificationTime() < timestamp) {
+            Path p = file.getPath();
+            log.info("Deleting hdfs task log [%s].", p.toUri().toString());
+            fs.delete(p, true);
+          }
+
+          if (Thread.currentThread().isInterrupted()) {
+            throw new IOException(
+                new InterruptedException("Thread interrupted. Couldn't delete all tasklogs.")
+            );
+          }
         }
       }
     }

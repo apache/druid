@@ -20,6 +20,7 @@
 package org.apache.druid.client;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.joda.time.Period;
 
 import java.util.Set;
 
@@ -41,6 +42,9 @@ public class BrokerSegmentWatcherConfig
 
   @JsonProperty
   private boolean awaitInitializationOnStart = true;
+
+  @JsonProperty
+  private Period failRequestsOfRemovedServerAfter = Period.seconds(30);
 
   public Set<String> getWatchedTiers()
   {
@@ -65,5 +69,10 @@ public class BrokerSegmentWatcherConfig
   public boolean isAwaitInitializationOnStart()
   {
     return awaitInitializationOnStart;
+  }
+
+  public Period getFailRequestsOfRemovedServerAfter()
+  {
+    return failRequestsOfRemovedServerAfter;
   }
 }

@@ -27,6 +27,7 @@ import org.apache.druid.server.coordinator.loading.SegmentLoadQueueManager;
 import org.apache.druid.server.coordinator.loading.SegmentLoadingConfig;
 import org.apache.druid.server.coordinator.loading.SegmentReplicationStatus;
 import org.apache.druid.server.coordinator.loading.StrategicSegmentAssigner;
+import org.apache.druid.server.coordinator.rules.RetentionRulesSnapshot;
 import org.apache.druid.server.coordinator.stats.CoordinatorRunStats;
 import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.timeline.DataSegment;
@@ -51,9 +52,11 @@ public class DruidCoordinatorRuntimeParams
   private final CoordinatorDynamicConfig coordinatorDynamicConfig;
   private final DruidCompactionConfig compactionConfig;
   private final SegmentLoadingConfig segmentLoadingConfig;
+  private final RetentionRulesSnapshot retentionRulesSnapshot;
   private final CoordinatorRunStats stats;
   private final BalancerStrategy balancerStrategy;
   private final Set<String> broadcastDatasources;
+  private final Set<DataSegment> overshadowedButServedSegments;
 
   private DruidCoordinatorRuntimeParams(
       DruidCluster druidCluster,
@@ -63,9 +66,11 @@ public class DruidCoordinatorRuntimeParams
       CoordinatorDynamicConfig coordinatorDynamicConfig,
       DruidCompactionConfig compactionConfig,
       SegmentLoadingConfig segmentLoadingConfig,
+      RetentionRulesSnapshot retentionRulesSnapshot,
       CoordinatorRunStats stats,
       BalancerStrategy balancerStrategy,
-      Set<String> broadcastDatasources
+      Set<String> broadcastDatasources,
+      Set<DataSegment> overshadowedButServedSegments
   )
   {
     this.druidCluster = druidCluster;
@@ -75,9 +80,11 @@ public class DruidCoordinatorRuntimeParams
     this.coordinatorDynamicConfig = coordinatorDynamicConfig;
     this.compactionConfig = compactionConfig;
     this.segmentLoadingConfig = segmentLoadingConfig;
+    this.retentionRulesSnapshot = retentionRulesSnapshot;
     this.stats = stats;
     this.balancerStrategy = balancerStrategy;
     this.broadcastDatasources = broadcastDatasources;
+    this.overshadowedButServedSegments = overshadowedButServedSegments;
   }
 
   public DruidCluster getDruidCluster()
@@ -148,6 +155,15 @@ public class DruidCoordinatorRuntimeParams
     return segmentLoadingConfig;
   }
 
+  /**
+   * Retention rules of all datasources, snapshotted at the start of this run.
+   */
+  public RetentionRulesSnapshot getRetentionRulesSnapshot()
+  {
+    Preconditions.checkState(retentionRulesSnapshot != null, "retentionRulesSnapshot must be set");
+    return retentionRulesSnapshot;
+  }
+
   public CoordinatorRunStats getCoordinatorStats()
   {
     return stats;
@@ -161,6 +177,15 @@ public class DruidCoordinatorRuntimeParams
   public Set<String> getBroadcastDatasources()
   {
     return broadcastDatasources;
+  }
+
+  /**
+   * Used segments which are overshadowed by other used segments but are still being served,
+   * since no served segment overshadows them.
+   */
+  public Set<DataSegment> getOvershadowedButServedSegments()
+  {
+    return overshadowedButServedSegments;
   }
 
   public DataSourcesSnapshot getDataSourcesSnapshot()
@@ -184,9 +209,11 @@ public class DruidCoordinatorRuntimeParams
         coordinatorDynamicConfig,
         compactionConfig,
         segmentLoadingConfig,
+        retentionRulesSnapshot,
         stats,
         balancerStrategy,
-        broadcastDatasources
+        broadcastDatasources,
+        overshadowedButServedSegments
     );
   }
 
@@ -200,15 +227,18 @@ public class DruidCoordinatorRuntimeParams
     private CoordinatorDynamicConfig coordinatorDynamicConfig;
     private DruidCompactionConfig compactionConfig;
     private SegmentLoadingConfig segmentLoadingConfig;
+    private RetentionRulesSnapshot retentionRulesSnapshot;
     private CoordinatorRunStats stats;
     private BalancerStrategy balancerStrategy;
     private Set<String> broadcastDatasources;
+    private Set<DataSegment> overshadowedButServedSegments;
 
     private Builder()
     {
       this.coordinatorDynamicConfig = CoordinatorDynamicConfig.builder().build();
       this.compactionConfig = DruidCompactionConfig.empty();
       this.broadcastDatasources = Collections.emptySet();
+      this.overshadowedButServedSegments = Collections.emptySet();
     }
 
     private Builder(
@@ -219,9 +249,11 @@ public class DruidCoordinatorRuntimeParams
         CoordinatorDynamicConfig coordinatorDynamicConfig,
         DruidCompactionConfig compactionConfig,
         SegmentLoadingConfig segmentLoadingConfig,
+        RetentionRulesSnapshot retentionRulesSnapshot,
         CoordinatorRunStats stats,
         BalancerStrategy balancerStrategy,
-        Set<String> broadcastDatasources
+        Set<String> broadcastDatasources,
+        Set<DataSegment> overshadowedButServedSegments
     )
     {
       this.druidCluster = cluster;
@@ -231,9 +263,11 @@ public class DruidCoordinatorRuntimeParams
       this.coordinatorDynamicConfig = coordinatorDynamicConfig;
       this.compactionConfig = compactionConfig;
       this.segmentLoadingConfig = segmentLoadingConfig;
+      this.retentionRulesSnapshot = retentionRulesSnapshot;
       this.stats = stats;
       this.balancerStrategy = balancerStrategy;
       this.broadcastDatasources = broadcastDatasources;
+      this.overshadowedButServedSegments = overshadowedButServedSegments;
     }
 
     public DruidCoordinatorRuntimeParams build()
@@ -252,9 +286,11 @@ public class DruidCoordinatorRuntimeParams
           coordinatorDynamicConfig,
           compactionConfig,
           segmentLoadingConfig,
+          retentionRulesSnapshot,
           stats,
           balancerStrategy,
-          broadcastDatasources
+          broadcastDatasources,
+          overshadowedButServedSegments
       );
     }
 
@@ -346,6 +382,15 @@ public class DruidCoordinatorRuntimeParams
       return this;
     }
 
+    /**
+     * Sets the snapshot of retention rules to be used by all duties in this run.
+     */
+    public Builder withRetentionRulesSnapshot(RetentionRulesSnapshot retentionRulesSnapshot)
+    {
+      this.retentionRulesSnapshot = retentionRulesSnapshot;
+      return this;
+    }
+
     public Builder withCompactionConfig(DruidCompactionConfig config)
     {
       this.compactionConfig = config;
@@ -361,6 +406,12 @@ public class DruidCoordinatorRuntimeParams
     public Builder withBroadcastDatasources(Set<String> broadcastDatasources)
     {
       this.broadcastDatasources = broadcastDatasources;
+      return this;
+    }
+
+    public Builder withOvershadowedButServedSegments(Set<DataSegment> overshadowedButServedSegments)
+    {
+      this.overshadowedButServedSegments = overshadowedButServedSegments;
       return this;
     }
   }

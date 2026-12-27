@@ -97,7 +97,7 @@ public class DruidContainer extends GenericContainer<DruidContainer>
     final Integer[] exposedPorts = command.getExposedPorts();
     withExposedPorts(exposedPorts);
 
-    serviceProperties.putAll(command.getDefaultProperties());
+    command.getDefaultProperties().forEach(serviceProperties::setProperty);
 
     final int servicePort = exposedPorts[0];
     serviceProperties.setProperty("druid.plaintextPort", String.valueOf(servicePort));

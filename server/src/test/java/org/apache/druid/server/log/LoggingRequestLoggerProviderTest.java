@@ -20,6 +20,7 @@
 package org.apache.druid.server.log;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -30,10 +31,9 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.guice.QueryableModule;
-import org.apache.druid.initialization.Initialization;
-import org.hamcrest.Matchers;
-import org.junit.Assert;
-import org.junit.Test;
+import org.apache.druid.initialization.ServerInjectorBuilder;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.Properties;
 import java.util.UUID;
@@ -51,39 +51,40 @@ public class LoggingRequestLoggerProviderTest
   public void testDefaultConfigParsing()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "slf4j");
+    properties.setProperty(propertyPrefix + ".type", "slf4j");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final LoggingRequestLogger requestLogger = (LoggingRequestLogger) provider.get().get();
-    Assert.assertFalse(requestLogger.isSetContextMDC());
-    Assert.assertFalse(requestLogger.isSetMDC());
+    Assertions.assertFalse(requestLogger.isSetContextMDC());
+    Assertions.assertFalse(requestLogger.isSetMDC());
   }
 
   @Test
   public void testConfigParsingFull()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "slf4j");
-    properties.put(propertyPrefix + ".setMDC", "true");
-    properties.put(propertyPrefix + ".setContextMDC", "true");
+    properties.setProperty(propertyPrefix + ".type", "slf4j");
+    properties.setProperty(propertyPrefix + ".setMDC", "true");
+    properties.setProperty(propertyPrefix + ".setContextMDC", "true");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final LoggingRequestLogger requestLogger = (LoggingRequestLogger) provider.get().get();
-    Assert.assertTrue(requestLogger.isSetContextMDC());
-    Assert.assertTrue(requestLogger.isSetMDC());
+    Assertions.assertTrue(requestLogger.isSetContextMDC());
+    Assertions.assertTrue(requestLogger.isSetMDC());
   }
 
   @Test
   public void testNoopConfigParsing()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "noop");
+    properties.setProperty(propertyPrefix + ".type", "noop");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
-    Assert.assertThat(provider.get().get(), Matchers.instanceOf(NoopRequestLogger.class));
+    Assertions.assertInstanceOf(NoopRequestLogger.class, provider.get().get());
   }
 
   private Injector makeInjector()
   {
-    return Initialization.makeInjectorWithModules(
+    return ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.<Module>of(
             new QueryableModule()
             {

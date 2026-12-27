@@ -97,8 +97,9 @@ public class TimestampExtractExprMacro implements ExprMacroTable.ExprMacro
       case QUARTER:
         return (dateTime.monthOfYear().get() - 1) / 3 + 1;
       case YEAR:
-      case ISOYEAR:
         return dateTime.year().get();
+      case ISOYEAR:
+        return dateTime.weekyear().get();
       case DECADE:
         // The year field divided by 10, See https://www.postgresql.org/docs/10/functions-datetime.html
         return dateTime.year().get() / 10;

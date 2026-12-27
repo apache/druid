@@ -48,14 +48,15 @@ import org.apache.druid.segment.index.semantic.DruidPredicateIndexes;
 import org.apache.druid.segment.index.semantic.LexicographicalRangeIndexes;
 import org.apache.druid.segment.index.semantic.NullValueIndex;
 import org.apache.druid.segment.index.semantic.NumericRangeIndexes;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.apache.druid.segment.index.semantic.SpatialIndex;
 import org.apache.druid.segment.index.semantic.StringValueSetIndexes;
 import org.apache.druid.segment.serde.Serializer;
 import org.apache.druid.segment.writeout.OnHeapMemorySegmentWriteOutMedium;
 import org.apache.druid.testing.InitializedNullHandlingTest;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.roaringbitmap.IntIterator;
 
 import java.io.IOException;
@@ -63,6 +64,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.WritableByteChannel;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingTest
 {
@@ -76,7 +78,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
   Supplier<FrontCodedIntArrayIndexed> globalArrays;
 
 
-  @Before
+  @BeforeEach
   public void setup() throws IOException
   {
     ByteBuffer stringBuffer = ByteBuffer.allocate(1 << 12);
@@ -159,19 +161,19 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
 
     NullValueIndex nullIndex = indexSupplier.as(NullValueIndex.class);
-    Assert.assertNotNull(nullIndex);
+    Assertions.assertNotNull(nullIndex);
 
     // sanity check to make sure we don't return indexes we don't support
-    Assert.assertNull(indexSupplier.as(SpatialIndex.class));
+    Assertions.assertNull(indexSupplier.as(SpatialIndex.class));
 
     // 10 rows
     // local: [b, foo, fooo, z]
     // column: [foo, b, fooo, b, z, fooo, z, b, b, foo]
 
     BitmapColumnIndex columnIndex = nullIndex.get();
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
-    Assert.assertEquals(0, bitmap.size());
+    Assertions.assertEquals(0, bitmap.size());
   }
 
   @Test
@@ -180,26 +182,26 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // 10 rows
     // local: [b, foo, fooo, z]
     // column: [foo, b, fooo, b, z, fooo, z, b, b, foo]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("b");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 7, 8);
 
     // non-existent in local column
     columnIndex = valueSetIndex.forValue("fo");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("b", "fooo", "z")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 2, 3, 4, 5, 6, 7, 8);
   }
@@ -210,7 +212,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
 
     LexicographicalRangeIndexes rangeIndex = indexSupplier.as(LexicographicalRangeIndexes.class);
-    Assert.assertNotNull(rangeIndex);
+    Assertions.assertNotNull(rangeIndex);
 
     // 10 rows
     // global: [null, a, b, fo, foo, fooo, g, gg, ggg, z]
@@ -218,63 +220,63 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [foo, b, fooo, b, z, fooo, z, b, b, foo]
 
     BitmapColumnIndex forRange = rangeIndex.forRange(null, false, "a", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     ImmutableBitmap bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange(null, true, "a", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange(null, false, "b", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange(null, false, "b", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 7, 8);
 
 
     forRange = rangeIndex.forRange("a", false, "b", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange("a", true, "b", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 7, 8);
 
     forRange = rangeIndex.forRange("b", false, "fon", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 7, 8);
 
     forRange = rangeIndex.forRange("bb", false, "fon", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange("b", true, "foo", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 9);
 
     forRange = rangeIndex.forRange("f", true, "g", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 5, 9);
 
     forRange = rangeIndex.forRange(null, false, "g", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 1, 2, 3, 5, 7, 8, 9);
 
     forRange = rangeIndex.forRange("f", false, null, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 4, 5, 6, 9);
 
@@ -341,7 +343,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
 
     LexicographicalRangeIndexes rangeIndex = indexSupplier.as(LexicographicalRangeIndexes.class);
-    Assert.assertNotNull(rangeIndex);
+    Assertions.assertNotNull(rangeIndex);
 
     // 10 rows
     // local: [b, foo, fooo, z]
@@ -404,7 +406,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("b", "z"))
@@ -415,9 +417,79 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [foo, b, fooo, b, z, fooo, z, b, b, foo]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 4, 6, 7, 8);
+  }
+
+  @Test
+  public void testSingleTypeStringColumnRegexMatchIndex() throws IOException
+  {
+    final NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringSupplier();
+
+    final RegexMatchIndexes regexIndexes = indexSupplier.as(RegexMatchIndexes.class);
+    Assertions.assertNotNull(regexIndexes);
+
+    // 10 rows
+    // local: [b, foo, fooo, z]
+    // column: [foo, b, fooo, b, z, fooo, z, b, b, foo]
+
+    checkBitmap(computeRegex(regexIndexes, "^b\\z", false), 1, 3, 7, 8);
+    checkBitmap(computeRegex(regexIndexes, "^fo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "oo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^z$", false), 4, 6);
+  }
+
+  @Test
+  public void testSingleTypeStringColumnWithNullRegexMatchIndex() throws IOException
+  {
+    final NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringWithNullsSupplier();
+
+    final RegexMatchIndexes regexIndexes = indexSupplier.as(RegexMatchIndexes.class);
+    Assertions.assertNotNull(regexIndexes);
+
+    // 10 rows
+    // global: [null, a, b, fo, foo, fooo, g, gg, ggg, z]
+    // local: [null, b, foo, fooo, z]
+    // column: [foo, null, fooo, b, z, fooo, z, null, null, foo]
+
+    // exact
+    checkBitmap(computeRegex(regexIndexes, "^foo\\z", false), 0, 9);
+    checkBitmap(computeRegex(regexIndexes, "^foo\\z", true), 0, 1, 7, 8, 9);
+    // in the global dictionary, but not in this field
+    checkBitmap(computeRegex(regexIndexes, "^fo\\z", false));
+    checkBitmap(computeRegex(regexIndexes, "^a\\z", false));
+    // in neither dictionary
+    checkBitmap(computeRegex(regexIndexes, "^c\\z", false));
+    checkBitmap(computeRegex(regexIndexes, "^c\\z", true), 1, 7, 8);
+    checkBitmap(computeRegex(regexIndexes, "^zz\\z", false));
+    // prefix only
+    checkBitmap(computeRegex(regexIndexes, "^fo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^foo.*", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^g", false));
+    // prefix in neither dictionary
+    checkBitmap(computeRegex(regexIndexes, "^f", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "^y", false));
+    checkBitmap(computeRegex(regexIndexes, "^zz", false));
+    checkBitmap(computeRegex(regexIndexes, "^fo", true), 0, 1, 2, 5, 7, 8, 9);
+    // prefix with check
+    checkBitmap(computeRegex(regexIndexes, "^foo$", false), 0, 9);
+    checkBitmap(computeRegex(regexIndexes, "^fo+\\z", false), 0, 2, 5, 9);
+    // contains
+    checkBitmap(computeRegex(regexIndexes, "oo", false), 0, 2, 5, 9);
+    checkBitmap(computeRegex(regexIndexes, "b", false), 3);
+    checkBitmap(computeRegex(regexIndexes, "b", true), 1, 3, 7, 8);
+    // required literals with check
+    checkBitmap(computeRegex(regexIndexes, "o.o", false), 2, 5);
+    // unsupported
+    Assertions.assertNull(regexIndexes.forPattern(Pattern.compile("[bz]"), null));
+  }
+
+  private ImmutableBitmap computeRegex(RegexMatchIndexes regexIndexes, String regex, boolean includeUnknown)
+  {
+    final BitmapColumnIndex columnIndex = regexIndexes.forPattern(Pattern.compile(regex), null);
+    Assertions.assertNotNull(columnIndex, regex);
+    return columnIndex.computeBitmapResult(bitmapResultFactory, includeUnknown);
   }
 
   @Test
@@ -426,14 +498,14 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringWithNullsSupplier();
 
     NullValueIndex nullIndex = indexSupplier.as(NullValueIndex.class);
-    Assert.assertNotNull(nullIndex);
+    Assertions.assertNotNull(nullIndex);
 
     // 10 rows
     // local: [null, b, foo, fooo, z]
     // column: [foo, null, fooo, b, z, fooo, z, null, null, foo]
 
     BitmapColumnIndex columnIndex = nullIndex.get();
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 7, 8);
   }
@@ -444,26 +516,26 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringWithNullsSupplier();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // 10 rows
     // local: [null, b, foo, fooo, z]
     // column: [foo, null, fooo, b, z, fooo, z, null, null, foo]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("b");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 3);
 
     // non-existent in local column
     columnIndex = valueSetIndex.forValue("fo");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("b", "fooo", "z")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 3, 4, 5, 6);
   }
@@ -474,40 +546,40 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringWithNullsSupplier();
 
     LexicographicalRangeIndexes rangeIndex = indexSupplier.as(LexicographicalRangeIndexes.class);
-    Assert.assertNotNull(rangeIndex);
+    Assertions.assertNotNull(rangeIndex);
 
     // 10 rows
     // local: [null, b, foo, fooo, z]
     // column: [foo, null, fooo, b, z, fooo, z, null, null, foo]
 
     BitmapColumnIndex forRange = rangeIndex.forRange("f", true, "g", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     ImmutableBitmap bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 5, 9);
 
     forRange = rangeIndex.forRange(null, false, "g", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 3, 5, 9);
 
     forRange = rangeIndex.forRange(null, false, "a", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange(null, false, "b", true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndex.forRange(null, false, "b", false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 3);
 
     forRange = rangeIndex.forRange("f", false, null, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 4, 5, 6, 9);
 
@@ -550,7 +622,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeStringWithNullsSupplier();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("b", "z"))
@@ -561,7 +633,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [foo, null, fooo, b, z, fooo, z, null, null, foo]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 3, 4, 6);
   }
@@ -572,23 +644,23 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplier();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // sanity check to make sure we don't return indexes we don't support
-    Assert.assertNull(indexSupplier.as(SpatialIndex.class));
+    Assertions.assertNull(indexSupplier.as(SpatialIndex.class));
 
     // 10 rows
     // local: [1, 3, 100, 300]
     // column: [100, 1, 300, 1, 3, 3, 100, 300, 300, 1]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("1");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 9);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("1", "300", "700")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 2, 3, 7, 8, 9);
   }
@@ -599,14 +671,14 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplier();
 
     NumericRangeIndexes rangeIndexes = indexSupplier.as(NumericRangeIndexes.class);
-    Assert.assertNotNull(rangeIndexes);
+    Assertions.assertNotNull(rangeIndexes);
 
     // 10 rows
     // local: [1, 3, 100, 300]
     // column: [100, 1, 300, 1, 3, 3, 100, 300, 300, 1]
 
     BitmapColumnIndex forRange = rangeIndexes.forRange(10L, true, 400L, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     ImmutableBitmap bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 6, 7, 8);
@@ -658,7 +730,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplier();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("1", "3"))
@@ -669,7 +741,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [100, 1, 300, 1, 3, 3, 100, 300, 300, 1]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 4, 5, 9);
   }
@@ -680,14 +752,14 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplierWithNull();
 
     NullValueIndex nullIndex = indexSupplier.as(NullValueIndex.class);
-    Assert.assertNotNull(nullIndex);
+    Assertions.assertNotNull(nullIndex);
 
     // 10 rows
     // local: [null, 1, 3, 100, 300]
     // column: [100, 1, null, 1, 3, null, 100, 300, null, 1]
 
     BitmapColumnIndex columnIndex = nullIndex.get();
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 5, 8);
   }
@@ -698,20 +770,20 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplierWithNull();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // 10 rows
     // local: [null, 1, 3, 100, 300]
     // column: [100, 1, null, 1, 3, null, 100, 300, null, 1]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("3");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 4);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("1", "3", "300")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 4, 7, 9);
 
@@ -722,13 +794,13 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     treeSet.add("3");
     treeSet.add("300");
     columnIndex = valueSetIndex.forSortedValues(treeSet);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 2, 3, 4, 5, 7, 8, 9);
 
     // null value should really use NullValueIndex, but this works for classic reasons
     columnIndex = valueSetIndex.forValue(null);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 5, 8);
   }
@@ -739,14 +811,14 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplierWithNull();
 
     NumericRangeIndexes rangeIndexes = indexSupplier.as(NumericRangeIndexes.class);
-    Assert.assertNotNull(rangeIndexes);
+    Assertions.assertNotNull(rangeIndexes);
 
     // 10 rows
     // local: [null, 1, 3, 100, 300]
     // column: [100, 1, null, 1, 3, null, 100, 300, null, 1]
 
     BitmapColumnIndex forRange = rangeIndexes.forRange(100, false, 700, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     ImmutableBitmap bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 6, 7);
@@ -794,7 +866,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeLongSupplierWithNull();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("3", "100"))
@@ -805,7 +877,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [100, 1, null, 1, 3, null, 100, 300, null, 1]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 4, 6);
   }
@@ -816,23 +888,23 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplier();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // sanity check to make sure we don't return indexes we don't support
-    Assert.assertNull(indexSupplier.as(SpatialIndex.class));
+    Assertions.assertNull(indexSupplier.as(SpatialIndex.class));
 
     // 10 rows
     // local: [1.1, 1.2, 3.3, 6.6]
     // column: [1.1, 1.1, 1.2, 3.3, 1.2, 6.6, 3.3, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("1.2");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 4, 7);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("1.2", "3.3", "6.6")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 3, 4, 5, 6, 7, 9);
   }
@@ -843,26 +915,26 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplier();
 
     NumericRangeIndexes rangeIndexes = indexSupplier.as(NumericRangeIndexes.class);
-    Assert.assertNotNull(rangeIndexes);
+    Assertions.assertNotNull(rangeIndexes);
 
     // 10 rows
     // local: [1.1, 1.2, 3.3, 6.6]
     // column: [1.1, 1.1, 1.2, 3.3, 1.2, 6.6, 3.3, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex forRange = rangeIndexes.forRange(1.0, true, 5.0, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     ImmutableBitmap bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 1, 2, 3, 4, 6, 7, 8, 9);
 
     forRange = rangeIndexes.forRange(1.1, false, 3.3, false);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 1, 2, 3, 4, 6, 7, 8, 9);
 
     forRange = rangeIndexes.forRange(1.1, true, 3.3, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 4, 7);
@@ -876,43 +948,43 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     checkBitmap(bitmap, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
 
     forRange = rangeIndexes.forRange(1.111, true, 1.19, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndexes.forRange(1.01, true, 1.09, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndexes.forRange(0.05, true, 0.98, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndexes.forRange(0.05, true, 1.1, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndexes.forRange(8.99, true, 10.10, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndexes.forRange(8.99, true, 10.10, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
 
     forRange = rangeIndexes.forRange(10.00, true, 10.10, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
@@ -924,7 +996,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplier();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("1.2", "3.3", "5.0"))
@@ -935,7 +1007,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [1.1, 1.1, 1.2, 3.3, 1.2, 6.6, 3.3, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 3, 4, 6, 7, 9);
   }
@@ -946,14 +1018,14 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplierWithNull();
 
     NullValueIndex nullIndex = indexSupplier.as(NullValueIndex.class);
-    Assert.assertNotNull(nullIndex);
+    Assertions.assertNotNull(nullIndex);
 
     // 10 rows
     // local: [null, 1.1, 1.2, 3.3, 6.6]
     // column: [1.1, null, 1.2, null, 1.2, 6.6, null, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex columnIndex = nullIndex.get();
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 6);
   }
@@ -964,20 +1036,20 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplierWithNull();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // 10 rows
     // local: [null, 1.1, 1.2, 3.3, 6.6]
     // column: [1.1, null, 1.2, null, 1.2, 6.6, null, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("6.6");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 5);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("1.2", "3.3", "7.7")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 4, 7, 9);
 
@@ -988,13 +1060,13 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     treeSet.add("3.3");
     treeSet.add("7.7");
     columnIndex = valueSetIndex.forSortedValues(treeSet);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 2, 3, 4, 6, 7, 9);
 
     // null value should really use NullValueIndex, but this works for classic reasons
     columnIndex = valueSetIndex.forValue(null);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 6);
   }
@@ -1005,14 +1077,14 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplierWithNull();
 
     NumericRangeIndexes rangeIndexes = indexSupplier.as(NumericRangeIndexes.class);
-    Assert.assertNotNull(rangeIndexes);
+    Assertions.assertNotNull(rangeIndexes);
 
     // 10 rows
     // local: [null, 1.1, 1.2, 3.3, 6.6]
     // column: [1.1, null, 1.2, null, 1.2, 6.6, null, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex forRange = rangeIndexes.forRange(1.1, false, 5.0, true);
-    Assert.assertNotNull(forRange);
+    Assertions.assertNotNull(forRange);
 
     ImmutableBitmap bitmap = forRange.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 2, 4, 7, 8, 9);
@@ -1048,7 +1120,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeSingleTypeDoubleSupplierWithNull();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("1.2", "3.3"))
@@ -1059,7 +1131,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [1.1, null, 1.2, null, 1.2, 6.6, null, 1.2, 1.1, 3.3]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 4, 7, 9);
   }
@@ -1070,17 +1142,17 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeVariantSupplierWithNull();
 
     NullValueIndex nullIndex = indexSupplier.as(NullValueIndex.class);
-    Assert.assertNotNull(nullIndex);
+    Assertions.assertNotNull(nullIndex);
 
     // sanity check to make sure we don't return indexes we don't support
-    Assert.assertNull(indexSupplier.as(SpatialIndex.class));
+    Assertions.assertNull(indexSupplier.as(SpatialIndex.class));
 
     // 10 rows
     // local: [null, b, z, 1, 300, 1.1, 9.9]
     // column: [1, b, null, 9.9, 300, 1, z, null, 1.1, b]
 
     BitmapColumnIndex columnIndex = nullIndex.get();
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 7);
   }
@@ -1091,30 +1163,30 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeVariantSupplierWithNull();
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // 10 rows
     // local: [null, b, z, 1, 300, 1.1, 9.9]
     // column: [1, b, null, 9.9, 300, 1, z, null, 1.1, b]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("b");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 9);
 
     columnIndex = valueSetIndex.forValue("1");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0, 5);
 
     columnIndex = valueSetIndex.forValue("1.1");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 8);
 
     // set index
     columnIndex = valueSetIndex.forSortedValues(new TreeSet<>(ImmutableSet.of("b", "300", "9.9", "1.6")));
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 4, 9);
 
@@ -1126,13 +1198,13 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     treeSet.add("9.9");
     treeSet.add("1.6");
     columnIndex = valueSetIndex.forSortedValues(treeSet);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 2, 3, 4, 7, 9);
 
     // null value should really use NullValueIndex, but this works for classic reasons
     columnIndex = valueSetIndex.forValue(null);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2, 7);
   }
@@ -1143,10 +1215,10 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeVariantSupplierWithNull();
 
     LexicographicalRangeIndexes rangeIndex = indexSupplier.as(LexicographicalRangeIndexes.class);
-    Assert.assertNull(rangeIndex);
+    Assertions.assertNull(rangeIndex);
 
     NumericRangeIndexes numericRangeIndexes = indexSupplier.as(NumericRangeIndexes.class);
-    Assert.assertNull(numericRangeIndexes);
+    Assertions.assertNull(numericRangeIndexes);
   }
 
   @Test
@@ -1155,7 +1227,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeVariantSupplierWithNull();
 
     DruidPredicateIndexes predicateIndex = indexSupplier.as(DruidPredicateIndexes.class);
-    Assert.assertNotNull(predicateIndex);
+    Assertions.assertNotNull(predicateIndex);
     DruidPredicateFactory predicateFactory = new InDimFilter.InFilterDruidPredicateFactory(
         null,
         InDimFilter.ValuesSet.copyOf(ImmutableSet.of("b", "z", "9.9", "300"))
@@ -1166,7 +1238,7 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     // column: [1, b, null, 9.9, 300, 1, z, null, 1.1, b]
 
     BitmapColumnIndex columnIndex = predicateIndex.forPredicate(predicateFactory);
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 1, 3, 4, 6, 9);
   }
@@ -1177,22 +1249,22 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     NestedFieldColumnIndexSupplier<?> indexSupplier = makeVariantSupplierWithNull();
 
     DictionaryEncodedStringValueIndex lowLevelIndex = indexSupplier.as(DictionaryEncodedStringValueIndex.class);
-    Assert.assertNotNull(lowLevelIndex);
-    Assert.assertNotNull(indexSupplier.as(DictionaryEncodedValueIndex.class));
+    Assertions.assertNotNull(lowLevelIndex);
+    Assertions.assertNotNull(indexSupplier.as(DictionaryEncodedValueIndex.class));
 
     // 10 rows
     // local: [null, b, z, 1, 300, 1.1, 9.9]
     // column: [1, b, null, 9.9, 300, 1, z, null, 1.1, b]
 
-    Assert.assertNull(lowLevelIndex.getValue(0));
-    Assert.assertEquals("b", lowLevelIndex.getValue(1));
-    Assert.assertEquals("z", lowLevelIndex.getValue(2));
-    Assert.assertEquals("1", lowLevelIndex.getValue(3));
-    Assert.assertEquals("300", lowLevelIndex.getValue(4));
-    Assert.assertEquals("1.1", lowLevelIndex.getValue(5));
-    Assert.assertEquals("9.9", lowLevelIndex.getValue(6));
+    Assertions.assertNull(lowLevelIndex.getValue(0));
+    Assertions.assertEquals("b", lowLevelIndex.getValue(1));
+    Assertions.assertEquals("z", lowLevelIndex.getValue(2));
+    Assertions.assertEquals("1", lowLevelIndex.getValue(3));
+    Assertions.assertEquals("300", lowLevelIndex.getValue(4));
+    Assertions.assertEquals("1.1", lowLevelIndex.getValue(5));
+    Assertions.assertEquals("9.9", lowLevelIndex.getValue(6));
 
-    Assert.assertEquals(7, lowLevelIndex.getCardinality());
+    Assertions.assertEquals(7, lowLevelIndex.getCardinality());
     checkBitmap(lowLevelIndex.getBitmap(0), 2, 7);
     checkBitmap(lowLevelIndex.getBitmap(1), 1, 9);
     checkBitmap(lowLevelIndex.getBitmap(-1));
@@ -1315,24 +1387,24 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
     );
 
     StringValueSetIndexes valueSetIndex = indexSupplier.as(StringValueSetIndexes.class);
-    Assert.assertNotNull(valueSetIndex);
+    Assertions.assertNotNull(valueSetIndex);
 
     // 3 rows
     // local: [null, '1', -2]
     // column: ['1', null, -2]
 
     BitmapColumnIndex columnIndex = valueSetIndex.forValue("1");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     ImmutableBitmap bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 0);
 
     columnIndex = valueSetIndex.forValue("-2");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap, 2);
 
     columnIndex = valueSetIndex.forValue("2");
-    Assert.assertNotNull(columnIndex);
+    Assertions.assertNotNull(columnIndex);
     bitmap = columnIndex.computeBitmapResult(bitmapResultFactory, false);
     checkBitmap(bitmap);
   }
@@ -1946,10 +2018,10 @@ public class NestedFieldColumnIndexSupplierTest extends InitializedNullHandlingT
   {
     IntIterator iterator = bitmap.iterator();
     for (int i : expectedRows) {
-      Assert.assertTrue(iterator.hasNext());
-      Assert.assertEquals(i, iterator.next());
+      Assertions.assertTrue(iterator.hasNext());
+      Assertions.assertEquals(i, iterator.next());
     }
-    Assert.assertFalse(iterator.hasNext());
+    Assertions.assertFalse(iterator.hasNext());
   }
 
   static void writeToBuffer(ByteBuffer buffer, Serializer serializer) throws IOException

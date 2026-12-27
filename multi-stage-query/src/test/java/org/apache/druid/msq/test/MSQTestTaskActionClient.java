@@ -93,7 +93,7 @@ public class MSQTestTaskActionClient implements TaskActionClient
           segmentAllocateAction.getDataSource(),
           interval,
           VERSION,
-          segmentAllocateAction.getPartialShardSpec().complete(mapper, newPartitionId.addAndGet(1), 100)
+          segmentAllocateAction.getPartialShardSpec().complete(mapper, newPartitionId.addAndGet(1), 0)
       );
     } else if (taskAction instanceof LockListAction) {
       return (RetType) ImmutableList.of(new TimeChunkLock(
@@ -105,12 +105,15 @@ public class MSQTestTaskActionClient implements TaskActionClient
           0
       ));
     } else if (taskAction instanceof RetrieveUsedSegmentsAction) {
-      String dataSource = ((RetrieveUsedSegmentsAction) taskAction).getDataSource();
+      final RetrieveUsedSegmentsAction retrieveUsedSegmentsAction = (RetrieveUsedSegmentsAction) taskAction;
+      final String dataSource = retrieveUsedSegmentsAction.getDataSource();
+      // Like the Overlord, return only the segment details the action asks for.
       return (RetType) injector.getInstance(SpecificSegmentsQuerySegmentWalker.class)
                                .getSegments()
                                .stream()
                                .filter(dataSegment -> dataSegment.getDataSource()
                                                                  .equals(dataSource))
+                               .map(dataSegment -> dataSegment.retainOnlyDetails(retrieveUsedSegmentsAction.getDetails()))
                                .collect(Collectors.toSet());
     } else if (taskAction instanceof SegmentTransactionalInsertAction) {
       final Set<DataSegment> segments = ((SegmentTransactionalInsertAction) taskAction).getSegments();

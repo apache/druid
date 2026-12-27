@@ -37,7 +37,6 @@ import org.apache.iceberg.hive.HiveCatalog;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -81,10 +80,10 @@ public class HiveIcebergCatalog extends IcebergCatalog
     this.catalogUri = Preconditions.checkNotNull(catalogUri, "catalogUri cannot be null");
     this.catalogProperties = DynamicConfigProviderUtils.extraConfigAndSetStringMap(catalogProperties, DRUID_DYNAMIC_CONFIG_PROVIDER_KEY, mapper);
     this.caseSensitive = caseSensitive == null ? true : caseSensitive;
-    this.configuration = configuration;
+    // Copy the injected configuration: it is shared by all catalogs, so per-spec properties must not leak into it.
+    this.configuration = new Configuration(configuration);
     this.catalogProperties
         .forEach(this.configuration::set);
-    this.hiveCatalog = retrieveCatalog();
   }
 
   @Override
@@ -94,16 +93,6 @@ public class HiveIcebergCatalog extends IcebergCatalog
       hiveCatalog = setupCatalog();
     }
     return hiveCatalog;
-  }
-
-  @Override
-  public Map<String, String> getHadoopConfigOverrides()
-  {
-    final Map<String, String> overrides = new LinkedHashMap<>();
-    for (final Map.Entry<String, String> entry : configuration) {
-      overrides.put(entry.getKey(), entry.getValue());
-    }
-    return overrides;
   }
 
   private HiveCatalog setupCatalog()

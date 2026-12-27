@@ -19,48 +19,41 @@
 
 package org.apache.druid.sql.calcite.schema;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.common.base.Preconditions;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
-import org.apache.calcite.rex.RexCall;
-import org.apache.calcite.rex.RexInputRef;
-import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.ProjectableFilterableTable;
 import org.apache.calcite.schema.Schema;
 import org.apache.calcite.schema.impl.AbstractTable;
-import org.apache.calcite.sql.SqlKind;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.StringFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.StringFullResponseHolder;
-import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizerMapper;
-import org.apache.druid.sql.calcite.planner.PlannerContext;
+import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
 import org.apache.druid.sql.calcite.table.RowSignatures;
-import org.jboss.netty.handler.codec.http.HttpMethod;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletResponse;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -73,21 +66,14 @@ import java.util.stream.Collectors;
  * that server would have multiple values in the column {@code node_roles} rather than duplicating all the
  * rows.
  */
-public class SystemServerPropertiesTable extends AbstractTable implements ProjectableFilterableTable
+public class SystemServerPropertiesTable extends AbstractTable
+    implements ProjectableFilterableTable, SystemTableDataSourceTable
 {
   private static final Logger log = new Logger(SystemServerPropertiesTable.class);
 
-  public static final String TABLE_NAME = "server_properties";
+  public static final String TABLE_NAME = ServerPropertiesTableDescriptor.TABLE_NAME;
 
-  static final RowSignature ROW_SIGNATURE = RowSignature
-      .builder()
-      .add("server", ColumnType.STRING)
-      .add("service_name", ColumnType.STRING)
-      .add("node_roles", ColumnType.STRING)
-      .add("property", ColumnType.STRING)
-      .add("value", ColumnType.STRING)
-      .add("error_message", ColumnType.STRING)
-      .build();
+  static final RowSignature ROW_SIGNATURE = ServerPropertiesTableDescriptor.ROW_SIGNATURE;
 
   private static final int SERVER_INDEX = ROW_SIGNATURE.indexOf("server");
   private static final int SERVICE_NAME_INDEX = ROW_SIGNATURE.indexOf("service_name");
@@ -100,18 +86,24 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
   private final AuthorizerMapper authorizerMapper;
   private final HttpClient httpClient;
   private final ObjectMapper jsonMapper;
+  private final AuthenticationResult authenticationResult;
+  private final boolean enableDruidEngineForSystemTables;
 
   public SystemServerPropertiesTable(
       DruidNodeDiscoveryProvider druidNodeDiscoveryProvider,
       AuthorizerMapper authorizerMapper,
       HttpClient httpClient,
-      ObjectMapper jsonMapper
+      ObjectMapper jsonMapper,
+      AuthenticationResult authenticationResult,
+      boolean enableDruidEngineForSystemTables
   )
   {
     this.druidNodeDiscoveryProvider = druidNodeDiscoveryProvider;
     this.authorizerMapper = authorizerMapper;
     this.httpClient = httpClient;
     this.jsonMapper = jsonMapper;
+    this.authenticationResult = authenticationResult;
+    this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
   }
 
   @Override
@@ -126,6 +118,13 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
     return Schema.TableType.SYSTEM_TABLE;
   }
 
+  @Nullable
+  @Override
+  public ServerPropertiesDataSourceTable asDataSourceTable()
+  {
+    return enableDruidEngineForSystemTables ? new ServerPropertiesDataSourceTable() : null;
+  }
+
   @Override
   public Enumerable<Object[]> scan(
       final DataContext root,
@@ -133,14 +132,11 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
       @Nullable final int[] projects
   )
   {
-    final AuthenticationResult authenticationResult = (AuthenticationResult) Preconditions.checkNotNull(
-        root.get(PlannerContext.DATA_CTX_AUTHENTICATION_RESULT),
-        "authenticationResult in dataContext"
-    );
     SystemSchema.checkStateReadAccessForServers(authenticationResult, authorizerMapper);
 
-    // Extract equality filters to skip fetching properties from non-matching servers.
-    final Map<Integer, Set<String>> columnFilters = extractColumnEqualityFilters(filters, SERVER_INDEX, SERVICE_NAME_INDEX);
+    // Extract server/service_name constraints to skip fetching properties from non-matching servers.
+    final Map<Integer, Set<String>> columnFilters =
+        SystemSchemaFilters.extractColumnValues(filters, SERVER_INDEX, SERVICE_NAME_INDEX);
     final Set<String> serverFilter = columnFilters.get(SERVER_INDEX);
     final Set<String> serviceNameFilter = columnFilters.get(SERVICE_NAME_INDEX);
 
@@ -183,57 +179,6 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
     return Linq4j.asEnumerable(rows);
   }
 
-  /**
-   * Extracts simple equality filters ({@code column = 'literal'}) for the specified columns.
-   * Only handles top-level AND equalities; any other predicate (!=, LIKE, OR, functions) is
-   * ignored and left for Calcite to apply as a post-filter.
-   *
-   * @return map from column index to the set of literal values; absent key means no filter for that column
-   */
-  private static Map<Integer, Set<String>> extractColumnEqualityFilters(final List<RexNode> filters, final int... columnIndices)
-  {
-    final Map<Integer, Set<String>> result = new HashMap<>();
-    for (final RexNode filter : filters) {
-      for (final int columnIndex : columnIndices) {
-        final String value = extractEqualityOnColumn(filter, columnIndex);
-        if (value != null) {
-          result.computeIfAbsent(columnIndex, k -> new HashSet<>()).add(value);
-          break;
-        }
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns the string literal value if the node is a simple {@code column = 'literal'} (or reversed) equality
-   * on the given column index. Returns null for anything else — Calcite handles those as post-filters.
-   */
-  @Nullable
-  private static String extractEqualityOnColumn(final RexNode node, final int columnIndex)
-  {
-    if (!(node instanceof RexCall)) {
-      return null;
-    }
-    final RexCall call = (RexCall) node;
-    if (call.getKind() != SqlKind.EQUALS) {
-      return null;
-    }
-    final RexNode left = call.getOperands().get(0);
-    final RexNode right = call.getOperands().get(1);
-
-    if (left instanceof RexInputRef && right instanceof RexLiteral) {
-      if (((RexInputRef) left).getIndex() == columnIndex) {
-        return RexLiteral.stringValue(right);
-      }
-    } else if (right instanceof RexInputRef && left instanceof RexLiteral) {
-      if (((RexInputRef) right).getIndex() == columnIndex) {
-        return RexLiteral.stringValue(left);
-      }
-    }
-    return null;
-  }
-
   private static Object[] projectRow(final Object[] row, @Nullable final int[] projects)
   {
     if (projects == null) {
@@ -250,21 +195,23 @@ public class SystemServerPropertiesTable extends AbstractTable implements Projec
   {
     final String url = druidNode.getUriToUse().resolve("/status/properties").toString();
     try {
-      final Request request = new Request(HttpMethod.GET, new URL(url));
+      final Request request = new Request(HttpMethod.GET, URIs.toURL(url));
       final StringFullResponseHolder response;
       response = httpClient
           .go(request, new StringFullResponseHandler(StandardCharsets.UTF_8))
           .get();
 
-      if (response.getStatus().getCode() != HttpServletResponse.SC_OK) {
-        final String errorMsg = StringUtils.format("HTTP %d: %s",
-                                                    response.getStatus().getCode(),
-                                                    response.getStatus().getReasonPhrase());
+      if (response.getStatus().code() != HttpServletResponse.SC_OK) {
+        final String errorMsg = StringUtils.format(
+            "HTTP %d: %s",
+            response.getStatus().code(),
+            response.getStatus().reasonPhrase()
+        );
         log.warn("Failed to get properties from node[%s]: error[%s]", url, errorMsg);
         return new PropertiesResult(new HashMap<>(), errorMsg);
       }
       return new PropertiesResult(
-          jsonMapper.readValue(response.getContent(), new TypeReference<>(){}),
+          jsonMapper.readValue(response.getContent(), JacksonUtils.TYPE_REFERENCE_MAP_STRING_STRING),
           null
       );
     }

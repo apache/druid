@@ -20,6 +20,7 @@
 package org.apache.druid.query.lookup;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -28,7 +29,7 @@ import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.metrics.TaskHolder;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.coordination.BroadcastDatasourceLoadingSpec;
@@ -37,18 +38,20 @@ import org.apache.druid.server.metrics.DefaultLoadSpecHolder;
 import org.apache.druid.server.metrics.LoadSpecHolder;
 import org.apache.druid.server.metrics.TestLoadSpecHolder;
 import org.apache.druid.server.metrics.TestTaskHolder;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.util.Properties;
 import java.util.Set;
 
+
 public class LookupListeningAnnouncerConfigTest
 {
   private static final String PROPERTY_BASE = "some.property";
-  private final Injector injector = Initialization.makeInjectorWithModules(
+  private final Injector injector = ServerInjectorBuilder.makeServerInjector(
       GuiceInjectors.makeStartupInjector(),
+      ImmutableSet.of(),
       ImmutableList.of(
           new Module()
           {
@@ -72,7 +75,7 @@ public class LookupListeningAnnouncerConfigTest
 
   private final Properties properties = injector.getInstance(Properties.class);
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     properties.clear();
@@ -88,7 +91,7 @@ public class LookupListeningAnnouncerConfigTest
     );
     configProvider.inject(properties, configurator);
     final LookupListeningAnnouncerConfig config = configProvider.get();
-    Assert.assertEquals(LookupListeningAnnouncerConfig.DEFAULT_TIER, config.getLookupTier());
+    Assertions.assertEquals(LookupListeningAnnouncerConfig.DEFAULT_TIER, config.getLookupTier());
   }
 
   @Test
@@ -96,42 +99,44 @@ public class LookupListeningAnnouncerConfigTest
   {
     final String lookupTier = "some_tier";
     final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTier", lookupTier);
+    properties.setProperty(PROPERTY_BASE + ".lookupTier", lookupTier);
     final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
         PROPERTY_BASE,
         LookupListeningAnnouncerConfig.class
     );
     configProvider.inject(properties, configurator);
     final LookupListeningAnnouncerConfig config = configProvider.get();
-    Assert.assertEquals(lookupTier, config.getLookupTier());
+    Assertions.assertEquals(lookupTier, config.getLookupTier());
   }
 
-  @Test(expected = NullPointerException.class)
+  @Test
   public void testFailsOnEmptyTier()
   {
-    final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTier", "");
-    final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
-        PROPERTY_BASE,
-        LookupListeningAnnouncerConfig.class
-    );
-    configProvider.inject(properties, configurator);
-    final LookupListeningAnnouncerConfig config = configProvider.get();
-    config.getLookupTier();
+    Assertions.assertThrows(NullPointerException.class, () -> {
+      final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
+      properties.setProperty(PROPERTY_BASE + ".lookupTier", "");
+      final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
+          PROPERTY_BASE,
+          LookupListeningAnnouncerConfig.class
+      );
+      configProvider.inject(properties, configurator);
+      final LookupListeningAnnouncerConfig config = configProvider.get();
+      config.getLookupTier();
+    });
   }
 
   @Test
   public void testDatasourceInjection()
   {
     final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
+    properties.setProperty(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
     final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
         PROPERTY_BASE,
         LookupListeningAnnouncerConfig.class
     );
     configProvider.inject(properties, configurator);
     final LookupListeningAnnouncerConfig config = configProvider.get();
-    Assert.assertEquals("some_datasource", config.getLookupTier());
+    Assertions.assertEquals("some_datasource", config.getLookupTier());
   }
 
   @Test
@@ -139,30 +144,33 @@ public class LookupListeningAnnouncerConfigTest
   {
     final LoadSpecHolder taskHolder = new DefaultLoadSpecHolder();
     injector.injectMembers(taskHolder);
-    Assert.assertEquals(LookupLoadingSpec.Mode.ALL, taskHolder.getLookupLoadingSpec().getMode());
+    Assertions.assertEquals(LookupLoadingSpec.Mode.ALL, taskHolder.getLookupLoadingSpec().getMode());
   }
 
-  @Test(expected = IllegalArgumentException.class)
+  @Test
   public void testFailsInjection()
   {
-    final String lookupTier = "some_tier";
-    final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTier", lookupTier);
-    properties.put(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
-    final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
-        PROPERTY_BASE,
-        LookupListeningAnnouncerConfig.class
-    );
-    configProvider.inject(properties, configurator);
-    final LookupListeningAnnouncerConfig config = configProvider.get();
-    Assert.assertEquals(lookupTier, config.getLookupTier());
+    Assertions.assertThrows(IllegalArgumentException.class, () -> {
+      final String lookupTier = "some_tier";
+      final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
+      properties.setProperty(PROPERTY_BASE + ".lookupTier", lookupTier);
+      properties.setProperty(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
+      final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
+          PROPERTY_BASE,
+          LookupListeningAnnouncerConfig.class
+      );
+      configProvider.inject(properties, configurator);
+      final LookupListeningAnnouncerConfig config = configProvider.get();
+      Assertions.assertEquals(lookupTier, config.getLookupTier());
+    });
   }
 
   @Test
   public void testLookupTierDefaultsForNonPeonServers()
   {
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             (Module) binder -> JsonConfigProvider.bindInstance(
                 binder,
@@ -172,14 +180,14 @@ public class LookupListeningAnnouncerConfigTest
             new LookupModule()
         ));
     final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
+    properties.setProperty(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
     final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
         PROPERTY_BASE,
         LookupListeningAnnouncerConfig.class
     );
     configProvider.inject(properties, configurator);
     final LookupListeningAnnouncerConfig config = configProvider.get();
-    Assert.assertEquals("__default", config.getLookupTier());
-    Assert.assertEquals(LookupLoadingSpec.ALL, config.getLookupLoadingSpec());
+    Assertions.assertEquals("__default", config.getLookupTier());
+    Assertions.assertEquals(LookupLoadingSpec.ALL, config.getLookupLoadingSpec());
   }
 }

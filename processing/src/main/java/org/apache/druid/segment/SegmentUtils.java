@@ -91,6 +91,23 @@ public class SegmentUtils
   }
 
   /**
+   * Whether a segment of the given binary version may be pushed to deep storage as a single compressed archive, such
+   * as an {@code index.zip}, when {@code druid.storage.compressionFormat} (or deprecated {@code druid.storage.zip})
+   * asks for one.
+   * <p>
+   * Versions before {@link IndexIO#V10_VERSION} may. V10 and later may not: a V10 segment is a single
+   * {@link IndexIO#V10_FILE_NAME} file whose header lets a server fetch only the byte ranges it needs from deep storage,
+   * which is what partial loading relies on, and an archive around it would leave nothing to read ranges from.
+   * {@link org.apache.druid.segment.loading.DataSegmentPusher} implementations should check this before compressing,
+   * and push the segment uncompressed when it returns false, whatever format is configured. V10 segments that were
+   * pushed compressed before this was enforced still load, through the full download path.
+   */
+  public static boolean supportsExternalCompression(int binaryVersion)
+  {
+    return binaryVersion < IndexIO.V10_VERSION;
+  }
+
+  /**
    * Returns an object whose toString() returns a String with identifiers of the given segments, comma-separated. Useful
    * for log messages. Not useful for anything else, because this doesn't take special effort to escape commas that
    * occur in identifiers (not common, but could potentially occur in a datasource name).

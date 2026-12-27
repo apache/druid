@@ -19,7 +19,6 @@
 
 package org.apache.druid.indexing.worker.shuffle;
 
-import com.google.common.base.Throwables;
 import com.google.common.io.ByteSource;
 import com.google.common.io.Files;
 import com.google.inject.Inject;
@@ -174,7 +173,7 @@ public class LocalIntermediaryDataManager implements IntermediaryDataManager
         supervisorTaskChecker.awaitTermination(10, TimeUnit.SECONDS);
       }
       catch (InterruptedException e) {
-        Throwables.propagate(e);
+        throw new RuntimeException(e);
       }
     }
     supervisorTaskCheckTimes.clear();
@@ -301,7 +300,7 @@ public class LocalIntermediaryDataManager implements IntermediaryDataManager
     final BucketNumberedShardSpec<?> bucketNumberedShardSpec = (BucketNumberedShardSpec<?>) segment.getShardSpec();
 
     //noinspection unused
-    try (final Closer resourceCloser = closer) {
+    try (final Closer ignoredCloser = closer) {
       FileUtils.mkdirp(taskTempDir);
 
       // Temporary compressed file. Will be removed when taskTempDir is deleted.

@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.frame.channel.ChannelClosedForWritesException;
 import org.apache.druid.frame.channel.ReadableByteChunksFrameChannel;
@@ -46,7 +47,6 @@ import org.apache.druid.msq.statistics.ClusterByStatisticsSnapshot;
 import org.apache.druid.rpc.IgnoreHttpResponseHandler;
 import org.apache.druid.rpc.RequestBuilder;
 import org.apache.druid.rpc.ServiceClient;
-import org.jboss.netty.handler.codec.http.HttpMethod;
 
 import javax.annotation.Nonnull;
 import javax.ws.rs.core.HttpHeaders;
@@ -58,6 +58,8 @@ import java.io.IOException;
  */
 public abstract class BaseWorkerClientImpl implements WorkerClient
 {
+  private static final TypeReference<CounterSnapshotsTree> TYPE_REFERENCE_COUNTER_SNAPSHOTS_TREE =
+      new TypeReference<>() {};
   private static final Logger log = new Logger(BaseWorkerClientImpl.class);
 
   private final ObjectMapper objectMapper;
@@ -84,7 +86,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
   public ListenableFuture<Void> postWorkOrder(String workerId, WorkOrder workOrder)
   {
     return getClient(workerId).asyncRequest(
-        new RequestBuilder(HttpMethod.POST, "/workOrder")
+        newRequest(HttpMethod.POST, "/workOrder")
             .objectContent(objectMapper, contentType, workOrder),
         IgnoreHttpResponseHandler.INSTANCE
     );
@@ -105,7 +107,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
     );
 
     return getClient(workerId).asyncRequest(
-        new RequestBuilder(HttpMethod.POST, path),
+        newRequest(HttpMethod.POST, path),
         new SketchResponseHandler(objectMapper)
     );
   }
@@ -127,7 +129,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
     );
 
     return getClient(workerId).asyncRequest(
-        new RequestBuilder(HttpMethod.POST, path),
+        newRequest(HttpMethod.POST, path),
         new SketchResponseHandler(objectMapper)
     );
   }
@@ -146,7 +148,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
     );
 
     return getClient(workerId).asyncRequest(
-        new RequestBuilder(HttpMethod.POST, path)
+        newRequest(HttpMethod.POST, path)
             .objectContent(objectMapper, contentType, partitionBoundaries),
         IgnoreHttpResponseHandler.INSTANCE
     );
@@ -168,7 +170,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
     );
 
     return getClient(workerId).asyncRequest(
-        new RequestBuilder(HttpMethod.POST, path),
+        newRequest(HttpMethod.POST, path),
         IgnoreHttpResponseHandler.INSTANCE
     );
   }
@@ -177,7 +179,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
   public ListenableFuture<Void> postFinish(String workerId)
   {
     return getClient(workerId).asyncRequest(
-        new RequestBuilder(HttpMethod.POST, "/finish"),
+        newRequest(HttpMethod.POST, "/finish"),
         IgnoreHttpResponseHandler.INSTANCE
     );
   }
@@ -187,10 +189,10 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
   {
     return FutureUtils.transform(
         getClient(workerId).asyncRequest(
-            new RequestBuilder(HttpMethod.GET, "/counters").header(HttpHeaders.ACCEPT, contentType),
+            newRequest(HttpMethod.GET, "/counters").header(HttpHeaders.ACCEPT, contentType),
             new BytesFullResponseHandler()
         ),
-        holder -> deserialize(holder, new TypeReference<>() {})
+        holder -> deserialize(holder, TYPE_REFERENCE_COUNTER_SNAPSHOTS_TREE)
     );
   }
 
@@ -209,7 +211,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
     final SettableFuture<Boolean> retVal = SettableFuture.create();
     final ListenableFuture<FrameFilePartialFetch> clientFuture =
         client.asyncRequest(
-            new RequestBuilder(HttpMethod.GET, StringUtils.format("%s?offset=%d", path, offset))
+            newRequest(HttpMethod.GET, StringUtils.format("%s?offset=%d", path, offset))
                 .header(HttpHeaders.ACCEPT_ENCODING, "identity"), // Data is compressed at app level
             new FrameFileHttpResponseHandler(channel)
         );
@@ -259,6 +261,15 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
    * Create a client to communicate with a given worker ID.
    */
   protected abstract ServiceClient getClient(String workerId);
+
+  /**
+   * Creates a {@link RequestBuilder} for a request to a worker. Subclasses can override this to customize all
+   * requests, such as by setting a timeout.
+   */
+  protected RequestBuilder newRequest(final HttpMethod method, final String encodedPathAndQueryString)
+  {
+    return new RequestBuilder(method, encodedPathAndQueryString);
+  }
 
   /**
    * Deserialize a {@link BytesFullResponseHolder} as JSON.

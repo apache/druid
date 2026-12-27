@@ -28,6 +28,8 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import io.netty.handler.codec.http.HttpHeaders;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.concurrent.LifecycleLock;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.RetryUtils;
@@ -37,17 +39,18 @@ import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.server.coordinator.BytesAccumulatingResponseHandler;
-import org.jboss.netty.handler.codec.http.HttpHeaders;
-import org.jboss.netty.handler.codec.http.HttpMethod;
 import org.joda.time.Duration;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletResponse;
+
 import java.io.InputStream;
 import java.net.URL;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -246,7 +249,7 @@ public class ChangeRequestHttpSyncer<T>
       log.debug("Sending sync request to server[%s]", logIdentity);
 
       ListenableFuture<InputStream> syncRequestFuture = httpClient.go(
-          new Request(HttpMethod.GET, new URL(baseServerURL, req))
+          new Request(HttpMethod.GET, baseServerURL.toURI().resolve(req).toURL())
               .addHeader(HttpHeaders.Names.ACCEPT, SmileMediaTypes.APPLICATION_JACKSON_SMILE)
               .addHeader(HttpHeaders.Names.CONTENT_TYPE, SmileMediaTypes.APPLICATION_JACKSON_SMILE),
           responseHandler,
@@ -347,7 +350,7 @@ public class ChangeRequestHttpSyncer<T>
               markServerUnstableAndAlert(t, logMsg);
             }
           },
-          executor
+          rejectionSafeCallbackExecutor()
       );
     }
     catch (Throwable th) {
@@ -449,6 +452,21 @@ public class ChangeRequestHttpSyncer<T>
   public boolean isExecutorShutdown()
   {
     return executor.isShutdown();
+  }
+
+  @VisibleForTesting
+  Executor rejectionSafeCallbackExecutor()
+  {
+    return command -> {
+      try {
+        executor.execute(command);
+      }
+      catch (RejectedExecutionException e) {
+        // The executor is shut down, so this callback can never run. Drop it quietly
+        // rather than letting Guava log the rejection at SEVERE.
+        log.debug("Not running sync callback for server[%s]; executor is shut down.", logIdentity);
+      }
+    };
   }
 
   /**

@@ -64,6 +64,7 @@ import org.apache.druid.k8s.overlord.common.httpclient.vertx.DruidKubernetesVert
 import org.apache.druid.k8s.overlord.common.httpclient.vertx.DruidKubernetesVertxHttpClientFactory;
 import org.apache.druid.k8s.overlord.execution.KubernetesTaskExecutionConfigResource;
 import org.apache.druid.k8s.overlord.execution.KubernetesTaskRunnerDynamicConfig;
+import org.apache.druid.k8s.overlord.execution.KubernetesTaskRunnerPodTemplateResource;
 import org.apache.druid.k8s.overlord.runnerstrategy.RunnerStrategy;
 import org.apache.druid.k8s.overlord.taskadapter.DynamicConfigPodTemplateSelector;
 import org.apache.druid.k8s.overlord.taskadapter.MultiContainerTaskAdapter;
@@ -71,7 +72,6 @@ import org.apache.druid.k8s.overlord.taskadapter.PodTemplateTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.SingleContainerTaskAdapter;
 import org.apache.druid.k8s.overlord.taskadapter.TaskAdapter;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
 import org.apache.druid.tasklogs.TaskLogs;
 
 import javax.annotation.Nullable;
@@ -129,6 +129,7 @@ public class KubernetesOverlordModule implements DruidModule
           .in(LazySingleton.class);
 
     Jerseys.addResource(binder, KubernetesTaskExecutionConfigResource.class);
+    Jerseys.addResource(binder, KubernetesTaskRunnerPodTemplateResource.class);
 
     PolyBind.createChoiceWithDefault(
         binder,
@@ -290,7 +291,6 @@ public class KubernetesOverlordModule implements DruidModule
       Properties properties,
       KubernetesTaskRunnerEffectiveConfig kubernetesTaskRunnerConfig,
       TaskConfig taskConfig,
-      StartupLoggingConfig startupLoggingConfig,
       @Self DruidNode druidNode,
       @Smile ObjectMapper smileMapper,
       TaskLogs taskLogs,
@@ -319,7 +319,6 @@ public class KubernetesOverlordModule implements DruidModule
           client,
           kubernetesTaskRunnerConfig,
           taskConfig,
-          startupLoggingConfig,
           druidNode,
           smileMapper,
           taskLogs
@@ -338,7 +337,6 @@ public class KubernetesOverlordModule implements DruidModule
           client,
           kubernetesTaskRunnerConfig,
           taskConfig,
-          startupLoggingConfig,
           druidNode,
           smileMapper,
           taskLogs
@@ -378,7 +376,7 @@ public class KubernetesOverlordModule implements DruidModule
           RunnerStrategy.class
       );
 
-      props.put(runnerStrategyPropertyBase + ".type", runnerStrategy);
+      props.setProperty(runnerStrategyPropertyBase + ".type", runnerStrategy);
       provider.inject(props, configurator);
 
       return provider.get();

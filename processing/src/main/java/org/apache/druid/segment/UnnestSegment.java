@@ -47,6 +47,9 @@ public class UnnestSegment extends WrappedSegment
   {
     if (CursorFactory.class.equals(clazz)) {
       return (T) new UnnestCursorFactory(delegate.as(CursorFactory.class), unnestColumn, filter);
+    } else if (TimeBoundaryInspector.class.equals(clazz)) {
+      // Unnesting may remove rows, but does not modify __time.
+      return (T) WrappedTimeBoundaryInspector.create(delegate.as(TimeBoundaryInspector.class));
     } else if (TopNOptimizationInspector.class.equals(clazz)) {
       return (T) new SimpleTopNOptimizationInspector(filter == null);
     }

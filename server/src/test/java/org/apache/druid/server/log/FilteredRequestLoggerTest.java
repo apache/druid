@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.ProvisionException;
+import jakarta.validation.Validation;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
@@ -32,20 +33,15 @@ import org.apache.druid.query.metadata.metadata.SegmentMetadataQuery;
 import org.apache.druid.server.QueryStats;
 import org.apache.druid.server.RequestLogLine;
 import org.easymock.EasyMock;
-import org.junit.Assert;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
-import javax.validation.Validation;
 import java.io.IOException;
 import java.util.Properties;
 import java.util.Set;
 
 public class FilteredRequestLoggerTest
 {
-  @Rule
-  public final ExpectedException expectedException = ExpectedException.none();
   private final DefaultObjectMapper mapper = new DefaultObjectMapper();
   private final SegmentMetadataQuery testSegmentMetadataQuery = new SegmentMetadataQuery(
       new TableDataSource("foo"),
@@ -86,7 +82,9 @@ public class FilteredRequestLoggerTest
         delegate,
         1000,
         2000,
-        Set.of()
+        Set.of(),
+        false,
+        false
     );
     RequestLogLine nativeRequestLogLine = EasyMock.createMock(RequestLogLine.class);
     EasyMock.expect(nativeRequestLogLine.getQueryStats())
@@ -129,7 +127,9 @@ public class FilteredRequestLoggerTest
         delegate,
         1000,
         2000,
-        Set.of()
+        Set.of(),
+        false,
+        false
     );
 
     RequestLogLine nativeRequestLogLine = RequestLogLine.forNative(
@@ -152,8 +152,8 @@ public class FilteredRequestLoggerTest
     logger.logSqlQuery(sqlRequestLogLine);
     logger.logSqlQuery(sqlRequestLogLine);
 
-    Assert.assertEquals(2, delegate.nativeCount);
-    Assert.assertEquals(2, delegate.sqlCount);
+    Assertions.assertEquals(2, delegate.nativeCount);
+    Assertions.assertEquals(2, delegate.sqlCount);
   }
 
   @Test
@@ -165,7 +165,9 @@ public class FilteredRequestLoggerTest
         delegate,
         1000,
         2000,
-        Set.of(Query.SEGMENT_METADATA)
+        Set.of(Query.SEGMENT_METADATA),
+        false,
+        false
     );
 
     RequestLogLine nativeRequestLogLine = RequestLogLine.forNative(
@@ -186,8 +188,128 @@ public class FilteredRequestLoggerTest
     logger.logNativeQuery(nativeRequestLogLine);
     logger.logSqlQuery(sqlRequestLogLine);
 
-    Assert.assertEquals(0, delegate.nativeCount);
-    Assert.assertEquals(1, delegate.sqlCount);
+    Assertions.assertEquals(0, delegate.nativeCount);
+    Assertions.assertEquals(1, delegate.sqlCount);
+  }
+
+  @Test
+  public void testAlwaysLogFailuresBypassesFilters() throws IOException
+  {
+    final RequestLogLine nativeFailure = RequestLogLine.forNative(
+        testSegmentMetadataQuery.withSqlQueryId("sql-id"),
+        DateTimes.nowUtc(),
+        null,
+        new QueryStats(ImmutableMap.of("query/time", 1, "success", false))
+    );
+    final RequestLogLine sqlFailure = RequestLogLine.forSql(
+        "SELECT * FROM foo",
+        null,
+        DateTimes.nowUtc(),
+        null,
+        new QueryStats(ImmutableMap.of("sqlQuery/time", 1, "success", false))
+    );
+
+    final MockLogger enabledDelegate = new MockLogger();
+    final FilteredRequestLoggerProvider.FilteredRequestLogger enabled = new FilteredRequestLoggerProvider.FilteredRequestLogger(
+        enabledDelegate,
+        1000,
+        2000,
+        Set.of(Query.SEGMENT_METADATA),
+        true,
+        true
+    );
+    enabled.logNativeQuery(nativeFailure);
+    enabled.logSqlQuery(sqlFailure);
+    Assertions.assertEquals(1, enabledDelegate.nativeCount);
+    Assertions.assertEquals(1, enabledDelegate.sqlCount);
+
+    final MockLogger disabledDelegate = new MockLogger();
+    final FilteredRequestLoggerProvider.FilteredRequestLogger disabled = new FilteredRequestLoggerProvider.FilteredRequestLogger(
+        disabledDelegate,
+        1000,
+        2000,
+        Set.of(),
+        false,
+        false
+    );
+    disabled.logNativeQuery(nativeFailure);
+    disabled.logSqlQuery(sqlFailure);
+    Assertions.assertEquals(0, disabledDelegate.nativeCount);
+    Assertions.assertEquals(0, disabledDelegate.sqlCount);
+  }
+
+  @Test
+  public void testAlwaysLogFailuresStillFiltersSuccesses() throws IOException
+  {
+    final MockLogger delegate = new MockLogger();
+    final FilteredRequestLoggerProvider.FilteredRequestLogger logger = new FilteredRequestLoggerProvider.FilteredRequestLogger(
+        delegate,
+        1000,
+        2000,
+        Set.of(),
+        true,
+        false
+    );
+
+    logger.logNativeQuery(
+        RequestLogLine.forNative(
+            testSegmentMetadataQuery,
+            DateTimes.nowUtc(),
+            null,
+            new QueryStats(ImmutableMap.of("query/time", 1, "success", true))
+        )
+    );
+    logger.logSqlQuery(
+        RequestLogLine.forSql(
+            "SELECT * FROM foo",
+            null,
+            DateTimes.nowUtc(),
+            null,
+            new QueryStats(ImmutableMap.of("sqlQuery/time", 1, "success", true))
+        )
+    );
+
+    Assertions.assertEquals(0, delegate.nativeCount);
+    Assertions.assertEquals(0, delegate.sqlCount);
+  }
+
+  @Test
+  public void testMuteSqlPlannedNativeQueries() throws IOException
+  {
+    final MockLogger delegate = new MockLogger();
+    final FilteredRequestLoggerProvider.FilteredRequestLogger logger = new FilteredRequestLoggerProvider.FilteredRequestLogger(
+        delegate,
+        5,
+        5,
+        Set.of(),
+        false,
+        true
+    );
+
+    final QueryStats stats = new QueryStats(ImmutableMap.of("query/time", 10, "success", true));
+    logger.logNativeQuery(
+        RequestLogLine.forNative(
+            testSegmentMetadataQuery.withSqlQueryId("sql-id"),
+            DateTimes.nowUtc(),
+            null,
+            stats
+        )
+    );
+    Assertions.assertEquals(0, delegate.nativeCount);
+
+    logger.logNativeQuery(RequestLogLine.forNative(testSegmentMetadataQuery, DateTimes.nowUtc(), null, stats));
+    Assertions.assertEquals(1, delegate.nativeCount);
+
+    logger.logSqlQuery(
+        RequestLogLine.forSql(
+            "SELECT * FROM foo",
+            null,
+            DateTimes.nowUtc(),
+            null,
+            new QueryStats(ImmutableMap.of("sqlQuery/time", 10, "success", true))
+        )
+    );
+    Assertions.assertEquals(1, delegate.sqlCount);
   }
 
   @Test
@@ -215,9 +337,38 @@ public class FilteredRequestLoggerTest
         ((FilteredRequestLoggerProvider.FilteredRequestLogger) provider.get());
     final LoggingRequestLogger delegate = (LoggingRequestLogger) logger.getDelegate();
 
-    Assert.assertEquals(100, logger.getQueryTimeThresholdMs());
-    Assert.assertTrue(delegate.isSetContextMDC());
-    Assert.assertTrue(delegate.isSetMDC());
+    Assertions.assertEquals(100, logger.getQueryTimeThresholdMs());
+    Assertions.assertFalse(logger.isAlwaysLogFailures());
+    Assertions.assertFalse(logger.isMuteSqlPlannedNativeQueries());
+    Assertions.assertTrue(delegate.isSetContextMDC());
+    Assertions.assertTrue(delegate.isSetMDC());
+  }
+
+  @Test
+  public void testConfigurationFailureAndSqlPlannedFlags()
+  {
+    final Properties properties = new Properties();
+    properties.setProperty("log.type", "filtered");
+    properties.setProperty("log.alwaysLogFailures", "true");
+    properties.setProperty("log.muteSqlPlannedNativeQueries", "true");
+    properties.setProperty("log.delegate.type", "noop");
+
+    final JsonConfigurator configurator = new JsonConfigurator(
+        mapper,
+        Validation.buildDefaultValidatorFactory()
+                  .getValidator()
+    );
+
+    final FilteredRequestLoggerProvider provider = (FilteredRequestLoggerProvider) configurator.configurate(
+        properties,
+        "log",
+        RequestLoggerProvider.class
+    );
+    final FilteredRequestLoggerProvider.FilteredRequestLogger logger =
+        ((FilteredRequestLoggerProvider.FilteredRequestLogger) provider.get());
+
+    Assertions.assertTrue(logger.isAlwaysLogFailures());
+    Assertions.assertTrue(logger.isMuteSqlPlannedNativeQueries());
   }
 
   @Test
@@ -244,13 +395,13 @@ public class FilteredRequestLoggerTest
         ((FilteredRequestLoggerProvider.FilteredRequestLogger) provider.get());
     final TestRequestLogger delegate = (TestRequestLogger) logger.getDelegate();
 
-    Assert.assertFalse(delegate.isStarted());
+    Assertions.assertFalse(delegate.isStarted());
 
     logger.start();
-    Assert.assertTrue(delegate.isStarted());
+    Assertions.assertTrue(delegate.isStarted());
 
     logger.stop();
-    Assert.assertFalse(delegate.isStarted());
+    Assertions.assertFalse(delegate.isStarted());
   }
 
   @Test
@@ -267,9 +418,11 @@ public class FilteredRequestLoggerTest
                   .getValidator()
     );
 
-    expectedException.expect(ProvisionException.class);
-    expectedException.expectMessage("Could not resolve type id 'nope'");
-    configurator.configurate(properties, "log", RequestLoggerProvider.class);
+    final ProvisionException exception = Assertions.assertThrows(
+        ProvisionException.class,
+        () -> configurator.configurate(properties, "log", RequestLoggerProvider.class)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Could not resolve type id 'nope'"));
   }
 
   @Test
@@ -285,8 +438,10 @@ public class FilteredRequestLoggerTest
                   .getValidator()
     );
 
-    expectedException.expect(ProvisionException.class);
-    expectedException.expectMessage("log.delegate - must not be null");
-    configurator.configurate(properties, "log", RequestLoggerProvider.class);
+    final ProvisionException exception = Assertions.assertThrows(
+        ProvisionException.class,
+        () -> configurator.configurate(properties, "log", RequestLoggerProvider.class)
+    );
+    Assertions.assertTrue(exception.getMessage().contains("log.delegate - must not be null"));
   }
 }

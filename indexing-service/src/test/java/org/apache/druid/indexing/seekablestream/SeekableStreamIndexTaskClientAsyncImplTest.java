@@ -23,6 +23,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import io.netty.handler.codec.http.DefaultHttpResponse;
+import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
 import org.apache.druid.indexer.TaskLocation;
 import org.apache.druid.indexer.TaskStatus;
@@ -40,18 +44,12 @@ import org.apache.druid.rpc.ServiceLocations;
 import org.apache.druid.rpc.ServiceNotAvailableException;
 import org.apache.druid.segment.incremental.ParseExceptionReport;
 import org.easymock.EasyMock;
-import org.hamcrest.CoreMatchers;
-import org.hamcrest.MatcherAssert;
-import org.jboss.netty.handler.codec.http.DefaultHttpResponse;
-import org.jboss.netty.handler.codec.http.HttpMethod;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
-import org.jboss.netty.handler.codec.http.HttpVersion;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import javax.ws.rs.core.MediaType;
 import java.io.IOException;
@@ -60,6 +58,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 public class SeekableStreamIndexTaskClientAsyncImplTest
 {
@@ -74,18 +73,18 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
   private ServiceClientFactory serviceClientFactory;
   private SeekableStreamIndexTaskClient<Integer, Long> client;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     serviceClient = new MockServiceClient();
     serviceClientFactory = (serviceName, serviceLocator, retryPolicy) -> {
-      Assert.assertEquals(TASK_ID, serviceName);
+      Assertions.assertEquals(TASK_ID, serviceName);
       return serviceClient;
     };
     client = new TestSeekableStreamIndexTaskClientAsyncImpl();
   }
 
-  @After
+  @AfterEach
   public void tearDown()
   {
     serviceClient.verify();
@@ -103,7 +102,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(checkpoints)
     );
 
-    Assert.assertEquals(checkpoints, client.getCheckpointsAsync(TASK_ID, false).get());
+    Assertions.assertEquals(checkpoints, client.getCheckpointsAsync(TASK_ID, false).get());
   }
 
   @Test
@@ -118,7 +117,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(offsets)
     );
 
-    Assert.assertEquals(offsets, client.getCurrentOffsetsAsync(TASK_ID, false).get());
+    Assertions.assertEquals(offsets, client.getCurrentOffsetsAsync(TASK_ID, false).get());
   }
 
   @Test
@@ -133,7 +132,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(offsets)
     );
 
-    Assert.assertEquals(offsets, client.getEndOffsetsAsync(TASK_ID).get());
+    Assertions.assertEquals(offsets, client.getEndOffsetsAsync(TASK_ID).get());
   }
 
   @Test
@@ -144,7 +143,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new ServiceNotAvailableException(TASK_ID)
     );
 
-    Assert.assertEquals(Collections.emptyMap(), client.getEndOffsetsAsync(TASK_ID).get());
+    Assertions.assertEquals(Collections.emptyMap(), client.getEndOffsetsAsync(TASK_ID).get());
   }
 
   @Test
@@ -157,7 +156,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertEquals(true, client.stopAsync(TASK_ID, true).get());
+    Assertions.assertEquals(true, client.stopAsync(TASK_ID, true).get());
   }
 
   @Test
@@ -170,7 +169,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertEquals(true, client.stopAsync(TASK_ID, false).get());
+    Assertions.assertEquals(true, client.stopAsync(TASK_ID, false).get());
   }
 
   @Test
@@ -186,7 +185,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         )
     );
 
-    Assert.assertEquals(false, client.stopAsync(TASK_ID, false).get());
+    Assertions.assertEquals(false, client.stopAsync(TASK_ID, false).get());
   }
 
   @Test
@@ -197,7 +196,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new ServiceNotAvailableException(TASK_ID)
     );
 
-    Assert.assertEquals(false, client.stopAsync(TASK_ID, false).get());
+    Assertions.assertEquals(false, client.stopAsync(TASK_ID, false).get());
   }
 
   @Test
@@ -208,7 +207,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new ServiceClosedException(TASK_ID)
     );
 
-    Assert.assertEquals(true, client.stopAsync(TASK_ID, false).get());
+    Assertions.assertEquals(true, client.stopAsync(TASK_ID, false).get());
   }
 
   @Test
@@ -219,12 +218,12 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new IOException()
     );
 
-    final ExecutionException e = Assert.assertThrows(
+    final ExecutionException e = Assertions.assertThrows(
         ExecutionException.class,
         () -> client.stopAsync(TASK_ID, false).get()
     );
 
-    MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IOException.class));
+    Assertions.assertInstanceOf(IOException.class, e.getCause());
   }
 
   @Test
@@ -237,7 +236,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertEquals(true, client.resumeAsync(TASK_ID).get());
+    Assertions.assertEquals(true, client.resumeAsync(TASK_ID).get());
   }
 
   @Test
@@ -248,7 +247,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new IOException()
     );
 
-    Assert.assertEquals(false, client.resumeAsync(TASK_ID).get());
+    Assertions.assertEquals(false, client.resumeAsync(TASK_ID).get());
   }
 
   @Test
@@ -265,7 +264,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertEquals(true, client.setEndOffsetsAsync(TASK_ID, offsets, false).get());
+    Assertions.assertEquals(true, client.setEndOffsetsAsync(TASK_ID, offsets, false).get());
   }
 
   @Test
@@ -276,7 +275,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new IOException()
     );
 
-    Assert.assertEquals(false, client.resumeAsync(TASK_ID).get());
+    Assertions.assertEquals(false, client.resumeAsync(TASK_ID).get());
   }
 
   @Test
@@ -289,7 +288,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(SeekableStreamIndexTaskRunner.Status.READING)
     );
 
-    Assert.assertEquals(SeekableStreamIndexTaskRunner.Status.READING, client.getStatusAsync(TASK_ID).get());
+    Assertions.assertEquals(SeekableStreamIndexTaskRunner.Status.READING, client.getStatusAsync(TASK_ID).get());
   }
 
   @Test
@@ -300,7 +299,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new ServiceNotAvailableException(TASK_ID)
     );
 
-    Assert.assertEquals(SeekableStreamIndexTaskRunner.Status.NOT_STARTED, client.getStatusAsync(TASK_ID).get());
+    Assertions.assertEquals(SeekableStreamIndexTaskRunner.Status.NOT_STARTED, client.getStatusAsync(TASK_ID).get());
   }
 
   @Test
@@ -315,7 +314,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(startTime)
     );
 
-    Assert.assertEquals(startTime, client.getStartTimeAsync(TASK_ID).get());
+    Assertions.assertEquals(startTime, client.getStartTimeAsync(TASK_ID).get());
   }
 
   @Test
@@ -328,7 +327,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertNull(client.getStartTimeAsync(TASK_ID).get());
+    Assertions.assertNull(client.getStartTimeAsync(TASK_ID).get());
   }
 
   @Test
@@ -339,7 +338,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new ServiceNotAvailableException(TASK_ID)
     );
 
-    Assert.assertNull(client.getStartTimeAsync(TASK_ID).get());
+    Assertions.assertNull(client.getStartTimeAsync(TASK_ID).get());
   }
 
   @Test
@@ -354,7 +353,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(offsets)
     );
 
-    Assert.assertEquals(offsets, client.pauseAsync(TASK_ID).get());
+    Assertions.assertEquals(offsets, client.pauseAsync(TASK_ID).get());
   }
 
   @Test
@@ -369,15 +368,14 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(offsets)
     );
 
-    final ExecutionException e = Assert.assertThrows(
+    final ExecutionException e = Assertions.assertThrows(
         ExecutionException.class,
         () -> client.pauseAsync(TASK_ID).get()
     );
 
-    MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(
-        e.getCause().getMessage(),
-        CoreMatchers.startsWith("Pause request for task [the-task] failed with response [100 Continue]")
+    Assertions.assertInstanceOf(IllegalStateException.class, e.getCause());
+    Assertions.assertTrue(
+        e.getCause().getMessage().startsWith("Pause request for task [the-task] failed with response [100 Continue]")
     );
   }
 
@@ -403,7 +401,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(offsets)
     );
 
-    Assert.assertEquals(offsets, client.pauseAsync(TASK_ID).get());
+    Assertions.assertEquals(offsets, client.pauseAsync(TASK_ID).get());
   }
 
   @Test
@@ -419,12 +417,12 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         new IOException()
     );
 
-    final ExecutionException e = Assert.assertThrows(
+    final ExecutionException e = Assertions.assertThrows(
         ExecutionException.class,
         () -> client.pauseAsync(TASK_ID).get()
     );
 
-    MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IOException.class));
+    Assertions.assertInstanceOf(IOException.class, e.getCause());
   }
 
   @Test
@@ -454,7 +452,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(offsets)
     );
 
-    Assert.assertEquals(offsets, client.pauseAsync(TASK_ID).get());
+    Assertions.assertEquals(offsets, client.pauseAsync(TASK_ID).get());
   }
 
   @Test
@@ -482,15 +480,43 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(SeekableStreamIndexTaskRunner.Status.READING)
     );
 
-    final ExecutionException e = Assert.assertThrows(
+    final ExecutionException e = Assertions.assertThrows(
         ExecutionException.class,
         () -> client.pauseAsync(TASK_ID).get()
     );
 
-    MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(
-        e.getCause().getMessage(),
-        CoreMatchers.startsWith("Task [the-task] failed to change its status from [READING] to [PAUSED]")
+    Assertions.assertInstanceOf(IllegalStateException.class, e.getCause());
+    Assertions.assertTrue(
+        e.getCause().getMessage().startsWith("Task [the-task] failed to change its status from [READING] to [PAUSED]")
+    );
+  }
+
+  @Test
+  public void test_pauseAsync_failsWithoutRetryWhenPublishing() throws Exception
+  {
+    // No further /status requests are expected. A retry would fail inside the client's retry executor and leave the
+    // future incomplete, so the bounded get() turns it into a test failure rather than a hang.
+    serviceClient.expectAndRespond(
+        new RequestBuilder(HttpMethod.POST, "/pause").timeout(httpTimeout),
+        HttpResponseStatus.ACCEPTED,
+        Collections.emptyMap(),
+        ByteArrays.EMPTY_ARRAY
+    ).expectAndRespond(
+        new RequestBuilder(HttpMethod.GET, "/status").timeout(httpTimeout),
+        HttpResponseStatus.OK,
+        Collections.emptyMap(),
+        jsonMapper.writeValueAsBytes(SeekableStreamIndexTaskRunner.Status.PUBLISHING)
+    );
+
+    final ExecutionException e = Assertions.assertThrows(
+        ExecutionException.class,
+        () -> client.pauseAsync(TASK_ID).get(10, TimeUnit.SECONDS)
+    );
+
+    Assertions.assertInstanceOf(IllegalStateException.class, e.getCause());
+    Assertions.assertEquals(
+        "Task [the-task] started publishing before it could pause, aborting",
+        e.getCause().getMessage()
     );
   }
 
@@ -506,7 +532,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(retVal)
     );
 
-    Assert.assertEquals(retVal, client.getMovingAveragesAsync(TASK_ID).get());
+    Assertions.assertEquals(retVal, client.getMovingAveragesAsync(TASK_ID).get());
   }
 
   @Test
@@ -519,7 +545,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertNull(client.getMovingAveragesAsync(TASK_ID).get());
+    Assertions.assertNull(client.getMovingAveragesAsync(TASK_ID).get());
   }
 
   @Test
@@ -532,7 +558,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         null
     );
 
-    Assert.assertNull(client.getMovingAveragesAsync(TASK_ID).get());
+    Assertions.assertNull(client.getMovingAveragesAsync(TASK_ID).get());
   }
 
   @Test
@@ -549,7 +575,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         jsonMapper.writeValueAsBytes(retVal)
     );
 
-    Assert.assertEquals(retVal, client.getParseErrorsAsync(TASK_ID).get());
+    Assertions.assertEquals(retVal, client.getParseErrorsAsync(TASK_ID).get());
   }
 
   @Test
@@ -562,7 +588,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         ByteArrays.EMPTY_ARRAY
     );
 
-    Assert.assertNull(client.getParseErrorsAsync(TASK_ID).get());
+    Assertions.assertNull(client.getParseErrorsAsync(TASK_ID).get());
   }
 
   @Test
@@ -575,7 +601,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
 
     try (final SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator locator =
              new SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator(taskInfoProvider, TASK_ID)) {
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ServiceLocations.closed(),
           locator.locate().get()
       );
@@ -596,7 +622,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
 
     try (final SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator locator =
              new SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator(taskInfoProvider, TASK_ID)) {
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ServiceLocations.forLocations(Collections.emptySet()),
           locator.locate().get()
       );
@@ -617,7 +643,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
 
     try (final SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator locator =
              new SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator(taskInfoProvider, TASK_ID)) {
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ServiceLocations.forLocation(new ServiceLocation("foo", 80, -1, "/druid/worker/v1/chat/" + TASK_ID)),
           locator.locate().get()
       );
@@ -636,7 +662,7 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
 
     try (final SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator locator =
              new SeekableStreamIndexTaskClientAsyncImpl.SeekableStreamTaskLocator(taskInfoProvider, TASK_ID)) {
-      Assert.assertEquals(
+      Assertions.assertEquals(
           ServiceLocations.closed(),
           locator.locate().get()
       );

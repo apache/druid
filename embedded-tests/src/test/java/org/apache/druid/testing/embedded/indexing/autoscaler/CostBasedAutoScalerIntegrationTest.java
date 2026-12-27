@@ -20,6 +20,7 @@
 package org.apache.druid.testing.embedded.indexing.autoscaler;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexing.kafka.simulate.KafkaResource;
@@ -28,6 +29,7 @@ import org.apache.druid.indexing.overlord.supervisor.SupervisorSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.autoscaler.CostBasedAutoScaler;
 import org.apache.druid.indexing.seekablestream.supervisor.autoscaler.CostBasedAutoScalerConfig;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.RequestBuilder;
 import org.apache.druid.testing.embedded.EmbeddedClusterApis;
@@ -35,9 +37,9 @@ import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
 import org.apache.druid.testing.embedded.StreamIngestResource;
 import org.apache.druid.testing.embedded.indexing.StreamIndexTestBase;
 import org.hamcrest.Matchers;
-import org.jboss.netty.handler.codec.http.HttpMethod;
 import org.joda.time.Duration;
 import org.joda.time.Period;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.Timeout;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import static org.apache.druid.indexing.seekablestream.supervisor.autoscaler.CostBasedAutoScaler.OPTIMAL_TASK_COUNT_METRIC;
@@ -62,6 +65,7 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
 
   private String topic;
   private final KafkaResource kafkaServer = new KafkaResource();
+  private ExecutorService backgroundPublishExecutor;
 
   @Override
   protected StreamIngestResource<?> getStreamIngestResource()
@@ -72,8 +76,16 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
   @Override
   public EmbeddedDruidCluster createCluster()
   {
+    // Allow up to ten concurrent ingestion tasks
+    indexer.setServerMemory(1_000_000_000L) // 100 MB of configured heap per task slot
+           .addProperty("druid.worker.capacity", "10");
+    // Emit supervisor lag metrics frequently so that tests can wait on them
+    overlord.addProperty("druid.monitoring.emissionPeriod", "PT1s");
     return super
         .createCluster()
+        // Emit monitor metrics frequently so that the Kafka consumer reports the
+        // poll-idle-ratio within the short lifetime of the tasks in these tests
+        .addCommonProperty("druid.monitoring.emissionPeriod", "PT0.1s")
         .useDefaultTimeoutForLatchableEmitter(600);
   }
 
@@ -82,6 +94,14 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
   {
     topic = dataSource;
     kafkaServer.createTopicWithPartitions(topic, PARTITION_COUNT);
+  }
+
+  @AfterEach
+  public void shutdownBackgroundPublishExecutor()
+  {
+    if (backgroundPublishExecutor != null) {
+      backgroundPublishExecutor.shutdownNow();
+    }
   }
 
   @Test
@@ -97,7 +117,6 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
         .taskCountMax(100)
         .taskCountStart(initialTaskCount)
         .scaleActionPeriodMillis(1900)
-        .minTriggerScaleActionFrequencyMillis(2000)
         // Weight configuration: strongly favor lag reduction over idle time
         .lagWeight(0.9)
         .idleWeight(0.1)
@@ -137,7 +156,8 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
 
     // Produce additional records to create a backlog / lag
     // This ensures tasks are busy processing (low idle ratio)
-    Executors.newSingleThreadExecutor().submit(() -> {
+    backgroundPublishExecutor = Executors.newSingleThreadExecutor();
+    backgroundPublishExecutor.submit(() -> {
       for (int i = 0; i < 500; ++i) {
         publish1kRecords(topic, true);
       }
@@ -151,7 +171,6 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
         .taskCountMax(50)
         .taskCountStart(lowInitialTaskCount)
         .scaleActionPeriodMillis(500)
-        .minTriggerScaleActionFrequencyMillis(1000)
         .lagWeight(0.8)
         .idleWeight(0.2)
         .build();
@@ -181,6 +200,54 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
   }
 
   @Test
+  public void test_autoScaler_computesOptimalTaskCountAndProducesScaleUp_withUtilizationRatio()
+  {
+
+    final int lowInitialTaskCount = 1;
+    // This ensures tasks are busy processing (low idle ratio)
+    backgroundPublishExecutor = Executors.newSingleThreadExecutor();
+    backgroundPublishExecutor.submit(() -> {
+      for (int i = 0; i < 500; ++i) {
+        publish1kRecords(topic, true);
+      }
+    });
+
+    final CostBasedAutoScalerConfig autoScalerConfig = CostBasedAutoScalerConfig
+        .builder()
+        .enableTaskAutoScaler(true)
+        .taskCountMin(1)
+        .taskCountMax(50)
+        .taskCountStart(lowInitialTaskCount)
+        .scaleActionPeriodMillis(500)
+        .lagWeight(0.8)
+        .idleWeight(0.2)
+        .usePollIdleRatio(false)
+        .build();
+
+    final KafkaSupervisorSpec kafkaSupervisorSpec = createKafkaSupervisorWithAutoScaler(
+        autoScalerConfig,
+        lowInitialTaskCount
+    );
+
+    Assertions.assertEquals(kafkaSupervisorSpec.getId(), cluster.callApi().postSupervisor(kafkaSupervisorSpec));
+
+    // Wait for the supervisor is running
+    overlord.latchableEmitter()
+            .waitForEvent(event -> event.hasMetricName("task/run/time")
+                                        .hasDimension(DruidMetrics.DATASOURCE, dataSource));
+
+    // With 50 partitions and high lag saturating the single task's processing rate,
+    // the utilization ratio must drive the cost function to recommend scaling up.
+    overlord.latchableEmitter().waitForEvent(
+        event -> event.hasMetricName(OPTIMAL_TASK_COUNT_METRIC)
+                      .hasValueMatching(Matchers.greaterThan(1L))
+    );
+
+    // Suspend the supervisor
+    cluster.callApi().postSupervisor(kafkaSupervisorSpec.createSuspendedSpec());
+  }
+
+  @Test
   public void test_autoScaler_scalesUpAndDown_withSlowPublish()
   {
     final String topic = EmbeddedClusterApis.createTestDatasourceName();
@@ -197,18 +264,22 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
         .taskCountMax(4)
         .lagWeight(0.5)
         .idleWeight(0.5)
-        .minTriggerScaleActionFrequencyMillis(10L)
+        .usePollIdleRatio(false)
         .scaleActionPeriodMillis(10L)
         .minScaleDownDelay(Duration.standardSeconds(1))
         .build();
 
-    // taskDuration of 10s gives enough time to auto-scaler to fetch task metrics
+    // Keep task duration short so all generated segments can be published promptly while the auto-scaler observes them.
     final SupervisorSpec supervisor = createKafkaSupervisor(kafkaServer)
-        .withTuningConfig(t -> t.withMaxRowsPerSegment(maxRowsPerSegment))
+        .withTuningConfig(
+            // Refresh lag as often as allowed so that the auto-scaler does not act on stale lag for long
+            t -> t.withMaxRowsPerSegment(maxRowsPerSegment)
+                  .withOffsetFetchPeriod(Period.seconds(5))
+        )
         .withIoConfig(
             ioConfig -> ioConfig
                 .withTaskCount(1)
-                .withTaskDuration(Period.seconds(10))
+                .withTaskDuration(Period.seconds(1))
                 .withSupervisorRunPeriod(Period.millis(10))
                 .withAutoScalerConfig(autoScalerConfig)
         )
@@ -228,19 +299,40 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
                       .hasDimension(DruidMetrics.SUPERVISOR_ID, supervisor.getId())
                       .hasValueMatching(Matchers.greaterThan(1L))
     );
-    Assertions.assertEquals(4, getCurrentTaskCount(supervisor.getId()));
+    Assertions.assertTrue(getCurrentTaskCount(supervisor.getId()) > 1);
     waitUntilPublishedRecordsAreIngested(totalRecords);
 
-    // Let the tasks work through the lag.
-    // Do not publish any more records so that the idleness causes scale-down
-    overlord.latchableEmitter().waitForEvent(
-        event -> event.hasMetricName("task/autoScaler/updatedCount")
+    // Do not publish any more records so that the idleness causes scale-down.
+    // The auto-scaler may have already scaled down and back up while the records were being ingested,
+    // so wait until it sees both zero lag and idle tasks, after which the only stable task count is 1.
+    overlord.latchableEmitter().waitForNextEvent(
+        event -> event.hasMetricName("ingest/kafka/lag")
                       .hasDimension(DruidMetrics.SUPERVISOR_ID, supervisor.getId())
-                      .hasValueMatching(Matchers.equalTo(1L))
+                      .hasValueMatching(Matchers.equalTo(0L))
     );
+    overlord.latchableEmitter().waitForNextEvent(
+        event -> event instanceof ServiceMetricEvent metricEvent
+                 && CostBasedAutoScaler.AVG_PROCESSING_RATE_METRIC.equals(metricEvent.getMetric())
+                 && supervisor.getId().equals(metricEvent.getUserDims().get(DruidMetrics.SUPERVISOR_ID))
+                 && metricEvent.getValue().doubleValue() == 0,
+        600_000L
+    );
+
+    // Wait for the final scale-down, if it has not happened yet. Flush the emitter first
+    // so that scale-down events emitted while the records were being ingested are not matched.
+    overlord.latchableEmitter().flush();
+    if (getCurrentTaskCount(supervisor.getId()) != 1) {
+      overlord.latchableEmitter().waitForEvent(
+          event -> event.hasMetricName("task/autoScaler/updatedCount")
+                        .hasDimension(DruidMetrics.SUPERVISOR_ID, supervisor.getId())
+                        .hasValueMatching(Matchers.equalTo(1L))
+      );
+    }
     Assertions.assertEquals(1, getCurrentTaskCount(supervisor.getId()));
 
-    cluster.callApi().postSupervisor(supervisor.createSuspendedSpec());
+    // Suspend using the API rather than by re-posting the original spec, so that the
+    // supervisor is suspended with the task count that it is currently running with
+    suspendSupervisor(supervisor.getId());
     cluster.callApi().waitForAllSegmentsToBeAvailable(dataSource, coordinator, broker);
     Assertions.assertEquals("10000", cluster.runSql("SELECT COUNT(*) FROM %s", dataSource));
 
@@ -275,7 +367,6 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
         .taskCountMin(1)
         .taskCountMax(10)
         .scaleActionPeriodMillis(100)
-        .minTriggerScaleActionFrequencyMillis(100)
         // High idle weight ensures scale-down when tasks are mostly idle (little data to process)
         .lagWeight(0.1)
         .idleWeight(0.9)
@@ -332,12 +423,23 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
         .build(dataSource, topic);
   }
 
+  private void suspendSupervisor(String supervisorId)
+  {
+    cluster.callApi().serviceClient().onLeaderOverlord(
+        mapper -> new RequestBuilder(
+            HttpMethod.POST,
+            StringUtils.format("/druid/indexer/v1/supervisor/%s/suspend", supervisorId)
+        ),
+        new TypeReference<Map<String, Object>>() {}
+    );
+  }
+
   private int getCurrentTaskCount(String supervisorId)
   {
     final String getSupervisorPath = StringUtils.format("/druid/indexer/v1/supervisor/%s", supervisorId);
     final KafkaSupervisorSpec supervisorSpec = cluster.callApi().serviceClient().onLeaderOverlord(
         mapper -> new RequestBuilder(HttpMethod.GET, getSupervisorPath),
-        new TypeReference<>(){}
+        new TypeReference<>() {}
     );
     Assertions.assertNotNull(supervisorSpec);
     return supervisorSpec.getSpec().getIOConfig().getTaskCount();

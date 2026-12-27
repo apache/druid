@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -61,10 +62,10 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
   {
     stopped = true;
 
-    final Iterator<OutboxQueue<MessageType>> it = queues.values().iterator();
-    while (it.hasNext()) {
-      it.next().stop();
-      it.remove();
+    for (Map.Entry<String, OutboxQueue<MessageType>> entry : queues.entrySet()) {
+      final OutboxQueue<MessageType> queue = entry.getValue();
+      queue.stop();
+      queues.remove(entry.getKey(), queue);
     }
   }
 
@@ -75,8 +76,18 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       return Futures.immediateCancelledFuture();
     }
 
-    return queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>())
-                 .sendMessage(message);
+    final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>());
+
+    final ListenableFuture<?> sendFuture = queue.sendMessage(message);
+
+    // Close the race where this thread read stopped == false before stop() wrote true and then
+    // sat unscheduled long enough for stop()'s single iteration to pass. On resumption, the
+    // volatile re-read of stopped sees the write, and we tear down our own queue — queue.stop()
+    // cancels sendFuture through FutureBox.
+    if (stopped && queues.remove(clientHost, queue)) {
+      queue.stop();
+    }
+    return sendFuture;
   }
 
   @Override
@@ -87,11 +98,22 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
     }
 
     final OutboxQueue<MessageType> queue = queues.computeIfAbsent(clientHost, id -> new OutboxQueue<>());
-    if (epoch != queue.epoch && epoch != MessageRelay.INIT) {
-      return Futures.immediateFuture(new MessageBatch<>(Collections.emptyList(), queue.epoch, 0));
+
+    final ListenableFuture<MessageBatch<MessageType>> getFuture;
+    if (epoch == MessageRelay.INIT) {
+      // Respond right away, even if there are no messages, so the client can see the current epoch.
+      getFuture = queue.getMessages(startWatermark, false);
+    } else if (epoch != queue.epoch) {
+      getFuture = Futures.immediateFuture(new MessageBatch<>(Collections.emptyList(), queue.epoch, 0));
+    } else {
+      getFuture = queue.getMessages(startWatermark, true);
     }
 
-    return queue.getMessages(startWatermark);
+    // Post-install re-check — same reasoning as sendMessage.
+    if (stopped && queues.remove(clientHost, queue)) {
+      queue.stop();
+    }
+    return getFuture;
   }
 
   @Override
@@ -156,7 +178,14 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
       return pendingFutures.register(future);
     }
 
-    ListenableFuture<MessageBatch<T>> getMessages(final long newStartWatermark)
+    /**
+     * Acknowledges messages below {@code newStartWatermark}, then returns the next batch.
+     *
+     * @param newStartWatermark acknowledgement watermark; messages below this (but not including it) are acked
+     * @param wait if true, return a future that resolves when at least one message is available. If false, returns
+     *             a future that is immediately resolved even if no messages are available.
+     */
+    ListenableFuture<MessageBatch<T>> getMessages(final long newStartWatermark, final boolean wait)
     {
       synchronized (this) {
         // Ack and drain all messages up to startWatermark.
@@ -166,7 +195,7 @@ public class OutboxImpl<MessageType> implements Outbox<MessageType>
           message.lhs.set(null);
         }
 
-        if (queue.isEmpty()) {
+        if (queue.isEmpty() && wait) {
           // Send next batch when a message is available.
           if (messageAvailableFuture.isDone()) {
             messageAvailableFuture = SettableFuture.create();

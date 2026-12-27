@@ -26,6 +26,10 @@ export const QUERY_CONTEXT_COMPLETIONS: JsonCompletionRule[] = [
     completions: [
       { value: 'timeout', documentation: 'Query timeout in milliseconds' },
       {
+        value: 'perSegmentTimeout',
+        documentation: 'Per-segment processing timeout in milliseconds',
+      },
+      {
         value: 'priority',
         documentation: 'Query priority (higher = more important)',
       },
@@ -85,7 +89,7 @@ export const QUERY_CONTEXT_COMPLETIONS: JsonCompletionRule[] = [
         documentation: 'Maximum rows in subquery results',
       },
       {
-        value: 'enableParallelMerges',
+        value: 'enableParallelMerge',
         documentation: 'Enable parallel merge processing',
       },
       // Multi-stage query specific

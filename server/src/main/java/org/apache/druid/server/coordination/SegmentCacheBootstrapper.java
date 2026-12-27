@@ -35,6 +35,7 @@ import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
+import org.apache.druid.segment.SegmentLazyLoadFailCallback;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.loading.SegmentLoadingException;
 import org.apache.druid.server.SegmentManager;
@@ -113,7 +114,8 @@ public class SegmentCacheBootstrapper
         }
       }
       catch (Exception e) {
-        Throwables.propagateIfPossible(e, IOException.class);
+        Throwables.throwIfInstanceOf(e, IOException.class);
+        Throwables.throwIfUnchecked(e);
         throw new RuntimeException(e);
       }
       isComplete = true;
@@ -190,18 +192,19 @@ public class SegmentCacheBootstrapper
                     "Loading segment[%d/%d][%s]",
                     counter.incrementAndGet(), numSegments, segment.getId()
                 );
+                final DataSegment loaded;
                 try {
-                  segmentManager.loadSegmentOnBootstrap(
-                      segment,
-                      () -> loadDropHandler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false)
-                  );
+                  loaded = segmentManager.loadSegmentOnBootstrap(segment, new RemoveSegmentOnLazyLoadFailure(segment));
                 }
                 catch (Exception e) {
                   loadDropHandler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
                   throw new SegmentLoadingException(e, "Exception loading segment[%s]", segment.getId());
                 }
                 try {
-                  backgroundSegmentAnnouncer.announceSegment(segment);
+                  // loadSegmentOnBootstrap returns a PartialLoadedDataSegment wrapper when the historical
+                  // materialized a partial-load footprint on restart; enqueue that so the announcement carries
+                  // accurate loadedBytes (see PartialLoadedDataSegment + SegmentChangeRequestLoad.forAnnouncement).
+                  backgroundSegmentAnnouncer.announceSegment(loaded);
                 }
                 catch (InterruptedException e) {
                   Thread.currentThread().interrupt();
@@ -296,6 +299,31 @@ public class SegmentCacheBootstrapper
       log.info("Fetched [%d] bootstrap segments in [%d]ms.", bootstrapSegments.size(), fetchRunMillis);
     }
     return bootstrapSegments;
+  }
+
+  /**
+   * Stops serving a segment that failed to load lazily and drops it, which leaves it to be loaded again.
+   */
+  private final class RemoveSegmentOnLazyLoadFailure implements SegmentLazyLoadFailCallback
+  {
+    private final DataSegment segment;
+
+    private RemoveSegmentOnLazyLoadFailure(final DataSegment segment)
+    {
+      this.segment = segment;
+    }
+
+    @Override
+    public void execute()
+    {
+      loadDropHandler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+    }
+
+    @Override
+    public SegmentLazyLoadFailCallback forSegment(final DataSegment other)
+    {
+      return new RemoveSegmentOnLazyLoadFailure(other);
+    }
   }
 
   private static class BackgroundSegmentAnnouncer implements AutoCloseable

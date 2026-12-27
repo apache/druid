@@ -42,6 +42,7 @@ import org.apache.druid.indexing.common.task.batch.parallel.SinglePhaseSubTask;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.UOE;
 import org.apache.druid.query.Query;
+import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.server.coordination.BroadcastDatasourceLoadingSpec;
 import org.apache.druid.server.lookup.cache.LookupLoadingSpec;
@@ -64,6 +65,10 @@ import java.util.Set;
  * useful for producing sharded segments.</li>
  * <li>Tasks do not need to explicitly release locks; they are released upon task completion. Tasks may choose
  * to release locks early if they desire.</li>
+ * <li>Concurrent access: {@link #run(TaskToolbox)} is executed on a single worker thread, whereas
+ * {@link #stopGracefully(TaskConfig)} and {@link #getQueryRunner(Query)} may be invoked concurrently
+ * from other threads. Any state shared between {@link #run(TaskToolbox)} and those methods must be
+ * thread-safe.</li>
  * </ul>
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -118,7 +123,19 @@ public interface Task
    */
   default int getPriority()
   {
-    return getContextValue(Tasks.PRIORITY_KEY, Tasks.DEFAULT_TASK_PRIORITY);
+    return QueryContexts.getAsInt(
+        Tasks.PRIORITY_KEY,
+        getContextValue(Tasks.PRIORITY_KEY),
+        getDefaultPriority()
+    );
+  }
+
+  /**
+   * Default value for {@link Tasks#PRIORITY_KEY} if not specified in the task context.
+   */
+  default int getDefaultPriority()
+  {
+    return Tasks.DEFAULT_TASK_PRIORITY;
   }
 
   /**

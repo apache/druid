@@ -42,12 +42,12 @@ public class DefaultQueryConfigTest
         DefaultQueryConfig.class
     );
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".context.joinFilterRewriteMaxSize", "10");
-    properties.put(propertyPrefix + ".context.vectorize", "true");
+    properties.setProperty(propertyPrefix + ".context.joinFilterRewriteMaxSize", "10");
+    properties.setProperty(propertyPrefix + ".context.vectorize", "true");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final DefaultQueryConfig defaultQueryConfig = provider.get();
     Assertions.assertNotNull(defaultQueryConfig.getContext());
-    Assertions.assertEquals(2, defaultQueryConfig.getContext().size());
+    Assertions.assertEquals(2, defaultQueryConfig.getContext().asMap().size());
     Assertions.assertEquals("10", defaultQueryConfig.getContext().get("joinFilterRewriteMaxSize"));
     Assertions.assertEquals("true", defaultQueryConfig.getContext().get("vectorize"));
   }
@@ -65,7 +65,7 @@ public class DefaultQueryConfigTest
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final DefaultQueryConfig defaultQueryConfig = provider.get();
     Assertions.assertNotNull(defaultQueryConfig.getContext());
-    Assertions.assertEquals(0, defaultQueryConfig.getContext().size());
+    Assertions.assertEquals(0, defaultQueryConfig.getContext().asMap().size());
   }
 
   private Injector createInjector()

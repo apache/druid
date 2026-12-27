@@ -31,6 +31,7 @@ import org.apache.druid.segment.index.BitmapColumnIndex;
 import org.apache.druid.segment.index.IndexedStringDictionaryEncodedStringValueIndex;
 import org.apache.druid.segment.index.IndexedStringDruidPredicateIndexes;
 import org.apache.druid.segment.index.IndexedUtf8LexicographicalRangeIndexes;
+import org.apache.druid.segment.index.IndexedUtf8RegexMatchIndexes;
 import org.apache.druid.segment.index.IndexedUtf8ValueIndexes;
 import org.apache.druid.segment.index.SimpleImmutableBitmapIndex;
 import org.apache.druid.segment.index.semantic.DictionaryEncodedStringValueIndex;
@@ -38,6 +39,7 @@ import org.apache.druid.segment.index.semantic.DictionaryEncodedValueIndex;
 import org.apache.druid.segment.index.semantic.DruidPredicateIndexes;
 import org.apache.druid.segment.index.semantic.LexicographicalRangeIndexes;
 import org.apache.druid.segment.index.semantic.NullValueIndex;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.apache.druid.segment.index.semantic.SpatialIndex;
 import org.apache.druid.segment.index.semantic.StringValueSetIndexes;
 import org.apache.druid.segment.index.semantic.Utf8ValueSetIndexes;
@@ -106,6 +108,8 @@ public class StringUtf8ColumnIndexSupplier<TIndexed extends Indexed<ByteBuffer>>
             new StringEncodingStrategies.Utf8ToStringIndexed(dict),
             singleThreadedBitmaps
         );
+      } else if (clazz.equals(RegexMatchIndexes.class)) {
+        return (T) new IndexedUtf8RegexMatchIndexes<>(bitmapFactory, dict, singleThreadedBitmaps);
       } else if (clazz.equals(LexicographicalRangeIndexes.class)) {
         return (T) new IndexedUtf8LexicographicalRangeIndexes<>(
             bitmapFactory,

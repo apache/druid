@@ -16,9 +16,14 @@
  * limitations under the License.
  */
 
-import { QueryResult, sane } from 'druid-query-toolkit';
+import { Column, QueryResult, sane } from 'druid-query-toolkit';
 
-import { queryResultsToString, stringifyCsvValue, stringifyTsvValue } from './download';
+import {
+  queryResultsToClipboardString,
+  queryResultsToString,
+  stringifyCsvValue,
+  stringifyTsvValue,
+} from './download';
 
 describe('download', () => {
   it('stringifyCsvValue', () => {
@@ -139,6 +144,48 @@ describe('download', () => {
         | 1970-01-01T00:00:00.000Z | O'Reilly, Patrick |  45 |              | <br>Loves\ttabs                 |
         | 1970-01-01T00:00:00.000Z | 李四 (Li Si)        |  27 | 北京 (Beijing) | 喜欢编程和阅读                        |
       `);
+    });
+  });
+
+  describe('queryResultsToClipboardString', () => {
+    const queryResultWithNullChar = new QueryResult({
+      header: [
+        new Column({ name: 'country', sqlType: 'VARCHAR', nativeType: 'STRING' }),
+        new Column({ name: 'city', sqlType: 'VARCHAR', nativeType: 'STRING' }),
+      ],
+      rows: [
+        ['Australia', 'Sydney'],
+        ['Null Island', 'a\0b'],
+        ['Brazil', 'Sao Paulo'],
+      ],
+    });
+
+    it('replaces NUL characters for CSV, TSV, and Markdown', () => {
+      expect(queryResultsToClipboardString(queryResultWithNullChar, 'csv')).toEqual(sane`
+        country,city
+        Australia,Sydney
+        Null Island,a␀b
+        Brazil,Sao Paulo
+      `);
+
+      expect(queryResultsToClipboardString(queryResultWithNullChar, 'tsv')).toEqual(
+        'country\tcity\nAustralia\tSydney\nNull Island\ta\u2400b\nBrazil\tSao Paulo',
+      );
+
+      expect(queryResultsToClipboardString(queryResultWithNullChar, 'markdown')).toContain(
+        'a\u2400b',
+      );
+      expect(queryResultsToClipboardString(queryResultWithNullChar, 'markdown')).not.toContain(
+        '\0',
+      );
+    });
+
+    it('preserves raw NUL characters in queryResultsToString for downloads and escapes in JSON/SQL', () => {
+      expect(queryResultsToString(queryResultWithNullChar, 'csv')).toContain('a\0b');
+      expect(queryResultsToClipboardString(queryResultWithNullChar, 'json')).toContain('a\\u0000b');
+      expect(queryResultsToClipboardString(queryResultWithNullChar, 'sql')).toContain(
+        "U&'a\\0000b'",
+      );
     });
   });
 });

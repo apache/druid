@@ -43,7 +43,7 @@ class AtomicUpdateGroup<T extends Overshadowable<T>> implements Overshadowable<A
   // However, there's a tradeoff between time and space. Storing in a map would be faster than storing in a list,
   // but it would take at least additional 4 bytes per chunk to store its key.
   // This may matter if there are a lot of segments to keep in memory as in brokers or the coordinator.
-  private final List<PartitionChunk<T>> chunks = new ArrayList<>();
+  private final List<PartitionChunk<T>> chunks;
 
   static <T extends Overshadowable<T>> AtomicUpdateGroup<T> copy(AtomicUpdateGroup<T> group)
   {
@@ -52,12 +52,13 @@ class AtomicUpdateGroup<T extends Overshadowable<T>> implements Overshadowable<A
 
   AtomicUpdateGroup(PartitionChunk<T> chunk)
   {
+    this.chunks = new ArrayList<>(1);
     this.chunks.add(chunk);
   }
 
   private AtomicUpdateGroup(List<PartitionChunk<T>> chunks)
   {
-    this.chunks.addAll(chunks);
+    this.chunks = new ArrayList<>(chunks);
   }
 
   public void add(PartitionChunk<T> chunk)

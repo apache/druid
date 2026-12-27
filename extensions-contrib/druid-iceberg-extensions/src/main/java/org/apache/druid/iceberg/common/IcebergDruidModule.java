@@ -50,8 +50,8 @@ public class IcebergDruidModule implements DruidModule
                 new NamedType(LocalCatalog.class, LocalCatalog.TYPE_KEY),
                 new NamedType(RestIcebergCatalog.class, RestIcebergCatalog.TYPE_KEY),
                 new NamedType(IcebergInputSource.class, IcebergInputSource.TYPE_KEY),
-                new NamedType(IcebergFileTaskInputSource.class, IcebergFileTaskInputSource.TYPE_KEY),
-                new NamedType(GlueIcebergCatalog.class, GlueIcebergCatalog.TYPE_KEY)
+                new NamedType(GlueIcebergCatalog.class, GlueIcebergCatalog.TYPE_KEY),
+                new NamedType(IcebergFileTaskInputSource.class, IcebergFileTaskInputSource.TYPE_KEY)
             )
     );
   }

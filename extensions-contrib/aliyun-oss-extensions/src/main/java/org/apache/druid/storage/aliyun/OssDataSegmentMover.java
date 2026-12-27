@@ -152,8 +152,8 @@ public class OssDataSegmentMover implements DataSegmentMover
       );
     }
     catch (Exception e) {
-      Throwables.propagateIfInstanceOf(e, OSSException.class);
-      Throwables.propagateIfInstanceOf(e, SegmentLoadingException.class);
+      Throwables.throwIfInstanceOf(e, OSSException.class);
+      Throwables.throwIfInstanceOf(e, SegmentLoadingException.class);
       throw new RuntimeException(e);
     }
   }

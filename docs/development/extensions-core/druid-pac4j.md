@@ -23,7 +23,7 @@ title: "Druid pac4j based Security extension"
   -->
 
 
-Apache Druid Extension to enable [OpenID Connect](https://openid.net/connect/) based Authentication for Druid Processes using [pac4j](https://github.com/pac4j/pac4j) as the underlying client library.
+Apache&circledR; Druid Extension to enable [OpenID Connect](https://openid.net/connect/) based Authentication for Druid Processes using [pac4j](https://github.com/pac4j/pac4j) as the underlying client library.
 This can be used  with any authentication server that supports same e.g. [Okta](https://developer.okta.com/).
 The pac4j authenticator should only be used at the router node to enable a group of users in existing authentication server to interact with Druid cluster, using the [web console](../../operations/web-console.md). 
 
@@ -62,3 +62,7 @@ Users must set a strong passphrase to ensure that an attacker is not able to gue
 A compromised passphrase may allow an attacker to read and manipulate session cookies.
 For more details, see [CVE-2024-45384](https://nvd.nist.gov/vuln/detail/CVE-2024-45384).
 :::
+
+### Authentication result context
+
+After a successful login, the pac4j authenticator sets the `AuthenticationResult` context to `{"profile": {"attributes": {...}}}`, where `attributes` holds the claims from the user's OIDC profile. Custom authorizers can read these claims, such as group membership, to make access decisions.

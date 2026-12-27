@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.segment.loading.StorageLocationConfig;
+import org.apache.druid.segment.realtime.appenderator.SwappedIndexReleaseConfig;
 import org.apache.druid.segment.realtime.appenderator.TaskDirectory;
 import org.joda.time.Period;
 
@@ -45,6 +46,7 @@ public class TaskConfig implements TaskDirectory
   private static final Period DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT = new Period("PT5M");
   private static final boolean DEFAULT_STORE_EMPTY_COLUMNS = true;
   private static final long DEFAULT_TMP_STORAGE_BYTES_PER_TASK = -1;
+  private static final boolean DEFAULT_VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED = true;
 
   @JsonProperty
   private final String baseDir;
@@ -79,6 +81,12 @@ public class TaskConfig implements TaskDirectory
   @JsonProperty
   private final boolean buildV10;
 
+  @JsonProperty
+  private final boolean virtualStoragePartialDownloadsEnabled;
+
+  @JsonProperty
+  private final SwappedIndexReleaseConfig swappedIndexRelease;
+
   @JsonCreator
   public TaskConfig(
       @JsonProperty("baseDir") String baseDir,
@@ -91,7 +99,9 @@ public class TaskConfig implements TaskDirectory
       @JsonProperty("storeEmptyColumns") @Nullable Boolean storeEmptyColumns,
       @JsonProperty("encapsulatedTask") boolean enableTaskLevelLogPush,
       @JsonProperty("tmpStorageBytesPerTask") @Nullable Long tmpStorageBytesPerTask,
-      @JsonProperty("buildV10") boolean buildV10
+      @JsonProperty("buildV10") boolean buildV10,
+      @JsonProperty("virtualStoragePartialDownloadsEnabled") @Nullable Boolean virtualStoragePartialDownloadsEnabled,
+      @JsonProperty("swappedIndexRelease") @Nullable SwappedIndexReleaseConfig swappedIndexRelease
   )
   {
     this.baseDir = Configs.valueOrDefault(baseDir, System.getProperty("java.io.tmpdir"));
@@ -118,6 +128,11 @@ public class TaskConfig implements TaskDirectory
     this.storeEmptyColumns = Configs.valueOrDefault(storeEmptyColumns, DEFAULT_STORE_EMPTY_COLUMNS);
     this.tmpStorageBytesPerTask = Configs.valueOrDefault(tmpStorageBytesPerTask, DEFAULT_TMP_STORAGE_BYTES_PER_TASK);
     this.buildV10 = buildV10;
+    this.virtualStoragePartialDownloadsEnabled = Configs.valueOrDefault(
+        virtualStoragePartialDownloadsEnabled,
+        DEFAULT_VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED
+    );
+    this.swappedIndexRelease = Configs.valueOrDefault(swappedIndexRelease, SwappedIndexReleaseConfig.DEFAULT);
   }
 
   private TaskConfig(
@@ -131,7 +146,9 @@ public class TaskConfig implements TaskDirectory
       boolean storeEmptyColumns,
       boolean encapsulatedTask,
       long tmpStorageBytesPerTask,
-      boolean buildV10
+      boolean buildV10,
+      boolean virtualStoragePartialDownloadsEnabled,
+      SwappedIndexReleaseConfig swappedIndexRelease
   )
   {
     this.baseDir = baseDir;
@@ -145,6 +162,8 @@ public class TaskConfig implements TaskDirectory
     this.encapsulatedTask = encapsulatedTask;
     this.tmpStorageBytesPerTask = tmpStorageBytesPerTask;
     this.buildV10 = buildV10;
+    this.virtualStoragePartialDownloadsEnabled = virtualStoragePartialDownloadsEnabled;
+    this.swappedIndexRelease = swappedIndexRelease;
   }
 
   @JsonProperty
@@ -243,6 +262,18 @@ public class TaskConfig implements TaskDirectory
     return buildV10;
   }
 
+  @JsonProperty
+  public boolean isVirtualStoragePartialDownloadsEnabled()
+  {
+    return virtualStoragePartialDownloadsEnabled;
+  }
+
+  @JsonProperty
+  public SwappedIndexReleaseConfig getSwappedIndexRelease()
+  {
+    return swappedIndexRelease;
+  }
+
   private String defaultDir(@Nullable String configParameter, final String defaultVal)
   {
     if (configParameter == null) {
@@ -265,7 +296,9 @@ public class TaskConfig implements TaskDirectory
         storeEmptyColumns,
         encapsulatedTask,
         tmpStorageBytesPerTask,
-        buildV10
+        buildV10,
+        virtualStoragePartialDownloadsEnabled,
+        swappedIndexRelease
     );
   }
 
@@ -282,7 +315,9 @@ public class TaskConfig implements TaskDirectory
         storeEmptyColumns,
         encapsulatedTask,
         tmpStorageBytesPerTask,
-        buildV10
+        buildV10,
+        virtualStoragePartialDownloadsEnabled,
+        swappedIndexRelease
     );
   }
 }

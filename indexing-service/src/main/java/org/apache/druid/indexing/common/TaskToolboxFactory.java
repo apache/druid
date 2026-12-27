@@ -45,6 +45,7 @@ import org.apache.druid.indexing.worker.shuffle.IntermediaryDataManager;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.metrics.MonitorScheduler;
 import org.apache.druid.query.DruidProcessingConfig;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
 import org.apache.druid.query.policy.PolicyEnforcer;
@@ -229,6 +230,7 @@ public class TaskToolboxFactory
   public TaskToolbox build(TaskConfig config, Task task)
   {
     final File taskWorkDir = config.getTaskWorkDir(task.getId());
+    final QueryContext taskContext = QueryContext.of(task.getContext());
     return new TaskToolbox.Builder()
         .config(config)
         .config(segmentLoaderConfig)
@@ -247,7 +249,16 @@ public class TaskToolboxFactory
         .queryProcessingPool(queryProcessingPool)
         .joinableFactory(joinableFactory)
         .monitorSchedulerProvider(monitorSchedulerProvider)
-        .segmentCacheManager(segmentCacheManagerFactory.manufacturate(taskWorkDir, true))
+        .segmentCacheManager(segmentCacheManagerFactory.manufacturate(
+            taskWorkDir,
+            null,
+            true,
+            // getBoolean (not the raw getContextValue) so a string "true"/"false" is parsed
+            taskContext.getBoolean(
+                Tasks.VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_KEY,
+                config.isVirtualStoragePartialDownloadsEnabled()
+            )
+        ))
         .jsonMapper(jsonMapper)
         .taskWorkDir(taskWorkDir)
         .indexIO(indexIO)
@@ -255,7 +266,8 @@ public class TaskToolboxFactory
         .cacheConfig(cacheConfig)
         .cachePopulatorStats(cachePopulatorStats)
         .indexMerger(
-            config.buildV10()
+            // getBoolean (not the raw getContextValue) so a string "true"/"false" is parsed
+            taskContext.getBoolean(Tasks.BUILD_V10_KEY, config.buildV10())
             ? indexMergerV10Factory.create()
             : indexMergerV9Factory.create(
                 task.getContextValue(Tasks.STORE_EMPTY_COLUMNS_KEY, config.isStoreEmptyColumns())

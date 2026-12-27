@@ -228,6 +228,16 @@ public interface QueryMetrics<QueryType extends Query<?>>
   void sqlQueryId(@SuppressWarnings("UnusedParameters") String sqlQueryId);
 
   /**
+   * Sets the engine that runs the query as a dimension, such as {@link DefaultQueryMetrics#NATIVE_ENGINE}. May be
+   * called after {@link #query}, so delegating implementations must delegate it rather than throw.
+   */
+  @PublicApi
+  default void engine(String engine)
+  {
+    // Emit nothing by default.
+  }
+
+  /**
    * Sets {@link Query#getContext()} of the given query as dimension.
    */
   @PublicApi
@@ -329,7 +339,16 @@ public interface QueryMetrics<QueryType extends Query<?>>
   QueryMetrics<QueryType> reportQueryBytes(long byteCount);
 
   /**
-   * Registers "segments queried count" metric.
+   * Registers the {@code query/segments/count} metric, the number of segments touched by the query.
+   *
+   * Emitted once per query. The meaning of the metric depends on the emitting process:
+   * <ul>
+   *   <li>On the Broker, it is the number of segments in the planned query distribution (a snapshot-based
+   *       count that may double-count segments that moved and were re-fetched).</li>
+   *   <li>On a data node (Historical, Peon/realtime), it is the number of segments that node actually scanned
+   *       for the query.</li>
+   * </ul>
+   * The two are disambiguated by the emitting service/host, not by the metric name.
    */
   QueryMetrics<QueryType> reportQueriedSegmentCount(long segmentCount);
 

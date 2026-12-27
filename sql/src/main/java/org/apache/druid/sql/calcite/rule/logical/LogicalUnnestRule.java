@@ -21,9 +21,9 @@ package org.apache.druid.sql.calcite.rule.logical;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Project;
@@ -36,6 +36,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.sql.calcite.rel.DruidCorrelateUnnestRel;
+import org.immutables.value.Value;
 
 /**
  * Recognizes a LogicalUnnest operation in the plan.
@@ -60,11 +61,17 @@ import org.apache.druid.sql.calcite.rel.DruidCorrelateUnnestRel;
  * It raises an error for cases when {@link LogicalCorrelate} can't be
  * translated as those are currently unsupported in Druid.
  */
-public class LogicalUnnestRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class LogicalUnnestRule extends RelRule<LogicalUnnestRule.Config> implements SubstitutionRule
 {
   public LogicalUnnestRule()
   {
-    super(operand(LogicalCorrelate.class, any()));
+    this(ImmutableLogicalUnnestRule.Config.builder().build());
+  }
+
+  protected LogicalUnnestRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -186,5 +193,23 @@ public class LogicalUnnestRule extends RelOptRule implements SubstitutionRule
   {
     rel = rel.stripped();
     return (rel instanceof LogicalValues);
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(LogicalCorrelate.class).anyInputs();
+    }
+
+    @Override
+    default LogicalUnnestRule toRule()
+    {
+      return new LogicalUnnestRule(this);
+    }
   }
 }

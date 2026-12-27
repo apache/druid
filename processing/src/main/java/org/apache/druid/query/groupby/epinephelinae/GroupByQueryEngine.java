@@ -23,7 +23,6 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
-import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.BaseSequence;
@@ -35,6 +34,7 @@ import org.apache.druid.query.CursorGranularizer;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.aggregation.AggregatorAdapters;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
@@ -328,8 +328,8 @@ public class GroupByQueryEngine
       // Time is the same for every row in the cursor
       this.timestamp = fudgeTimestamp != null ? fudgeTimestamp : granularizer.getBucketStart();
       this.allSingleValueDims = allSingleValueDims;
-      this.allowMultiValueGrouping = query.context().getBoolean(
-          GroupByQueryConfig.CTX_KEY_ENABLE_MULTI_VALUE_UNNESTING,
+      this.allowMultiValueGrouping = query.context().getOrDefault(
+          QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING,
           true
       );
     }
@@ -706,6 +706,7 @@ public class GroupByQueryEngine
   private static class ArrayAggregateIterator extends GroupByEngineIterator<IntKey>
   {
     private final int cardinality;
+    private final List<GroupByColumnSelectorPlus> groupingSelectors;
 
     @Nullable
     private final GroupByColumnSelectorPlus dim;
@@ -729,13 +730,8 @@ public class GroupByQueryEngine
     {
       super(query, querySpecificConfig, processingConfig, cursor, granularizer, buffer, fudgeTimestamp, dims, allSingleValueDims);
       this.cardinality = cardinality;
-      if (dims.length == 1) {
-        this.dim = dims[0];
-      } else if (dims.length == 0) {
-        this.dim = null;
-      } else {
-        throw new IAE("Group key should be a single dimension");
-      }
+      this.groupingSelectors = Arrays.asList(dims);
+      this.dim = dims.length == 0 ? null : dims[0];
     }
 
     @Override
@@ -751,23 +747,30 @@ public class GroupByQueryEngine
     @Override
     protected void aggregateSingleValueDims(Grouper<IntKey> grouper)
     {
-      aggregateSingleValueDims((IntGrouper) grouper);
+      aggregateSingleValueDimsWithIntGrouper((IntGrouper) grouper);
     }
 
     @Override
     protected void aggregateMultiValueDims(Grouper<IntKey> grouper)
     {
-      aggregateMultiValueDims((IntGrouper) grouper);
+      aggregateMultiValueDimsWithIntGrouper((IntGrouper) grouper);
     }
 
-    private void aggregateSingleValueDims(IntGrouper grouper)
+    private void aggregateSingleValueDimsWithIntGrouper(IntGrouper grouper)
     {
       // No need to track strategy internal state footprint, because array-based grouping does not use strategies.
       // It accesses dimension selectors directly and only works on truly dictionary-coded columns.
 
       while (!cursor.isDone()) {
         final int key;
-        if (dim != null) {
+        if (dims.length > 1) {
+          int combinedKey = 0;
+          for (final GroupByColumnSelectorPlus dimension : dims) {
+            final IndexedInts row = ((DimensionSelector) dimension.getSelector()).getRow();
+            combinedKey = combinedKey * (dimension.getValueCardinality() + 1) + getSingleValue(row) + 1;
+          }
+          key = combinedKey;
+        } else if (dim != null) {
           // dim is always an indexed string dimension
           final IndexedInts indexedInts = ((DimensionSelector) dim.getSelector()).getRow();
           key = getSingleValue(indexedInts);
@@ -783,7 +786,7 @@ public class GroupByQueryEngine
       }
     }
 
-    private void aggregateMultiValueDims(IntGrouper grouper)
+    private void aggregateMultiValueDimsWithIntGrouper(IntGrouper grouper)
     {
       // No need to track strategy internal state footprint, because array-based grouping does not use strategies.
       // It accesses dimension selectors directly and only works on truly dictionary-coded columns.
@@ -832,7 +835,14 @@ public class GroupByQueryEngine
     protected void putToRow(IntKey key, ResultRow resultRow)
     {
       final int intKey = key.intValue();
-      if (dim != null) {
+      if (dims.length > 1) {
+        GroupingEngine.writeArrayAggregationKeyToResultRow(
+            intKey,
+            groupingSelectors,
+            resultRow,
+            query.getResultRowDimensionStart()
+        );
+      } else if (dim != null) {
         if (intKey != GroupByColumnSelectorStrategy.GROUP_BY_MISSING_VALUE) {
           resultRow.set(dim.getResultRowPosition(), ((DimensionSelector) dim.getSelector()).lookupName(intKey));
         } else {

@@ -21,16 +21,17 @@ package org.apache.druid.guice;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Module;
 import com.google.inject.name.Names;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.easymock.EasyMock;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -109,7 +110,7 @@ public abstract class JsonConfigTesterBase<T>
           value = field.get(config).toString();
         }
 
-        Assert.assertEquals(propertyValues.get(propertyKey), value);
+        Assertions.assertEquals(propertyValues.get(propertyKey), value);
         ++assertions;
       }
     }
@@ -118,7 +119,7 @@ public abstract class JsonConfigTesterBase<T>
   protected JsonConfigurator configurator;
   protected JsonConfigProvider<T> configProvider;
 
-  @Before
+  @BeforeEach
   public void setup() throws IllegalAccessException
   {
     assertions = 0;
@@ -141,10 +142,12 @@ public abstract class JsonConfigTesterBase<T>
         }
       }
     }
-    testProperties.putAll(System.getProperties());
-    testProperties.putAll(propertyValues);
-    injector = Initialization.makeInjectorWithModules(
+    final Properties systemProperties = System.getProperties();
+    systemProperties.stringPropertyNames().forEach(propertyName -> testProperties.setProperty(propertyName, systemProperties.getProperty(propertyName)));
+    propertyValues.forEach(testProperties::setProperty);
+    injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(simpleJsonConfigModule)
     );
     configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
@@ -157,7 +160,7 @@ public abstract class JsonConfigTesterBase<T>
   {
     configProvider.inject(testProperties, configurator);
     validateEntries(configProvider.get());
-    Assert.assertEquals(propertyValues.size(), assertions);
+    Assertions.assertEquals(propertyValues.size(), assertions);
   }
 
 

@@ -19,22 +19,36 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelOptTable;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.logical.LogicalTableScan;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.DruidQueryRel;
+import org.apache.druid.sql.calcite.schema.SystemSchema;
 import org.apache.druid.sql.calcite.table.DruidTable;
+import org.immutables.value.Value;
 
-public class DruidTableScanRule extends RelOptRule
+import javax.annotation.Nullable;
+
+@Value.Enclosing
+public class DruidTableScanRule extends RelRule<DruidTableScanRule.Config>
 {
   private final PlannerContext plannerContext;
 
   public DruidTableScanRule(final PlannerContext plannerContext)
   {
-    super(operand(LogicalTableScan.class, any()));
-    this.plannerContext = plannerContext;
+    this(
+        ImmutableDruidTableScanRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
+    );
+  }
+
+  protected DruidTableScanRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -42,11 +56,36 @@ public class DruidTableScanRule extends RelOptRule
   {
     final LogicalTableScan scan = call.rel(0);
     final RelOptTable table = scan.getTable();
-    final DruidTable druidTable = table.unwrap(DruidTable.class);
+    DruidTable druidTable = table.unwrap(DruidTable.class);
+    if (druidTable == null) {
+      // QueryHandler has already selected native planning, so only resolve the advertised native representation here.
+      druidTable = SystemSchema.getSystemTableDataSourceTable(table);
+    }
     if (druidTable != null) {
       call.transformTo(
           DruidQueryRel.scanTable(scan, table, druidTable, plannerContext)
       );
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(LogicalTableScan.class).anyInputs();
+    }
+
+    @Override
+    default DruidTableScanRule toRule()
+    {
+      return new DruidTableScanRule(this);
     }
   }
 }

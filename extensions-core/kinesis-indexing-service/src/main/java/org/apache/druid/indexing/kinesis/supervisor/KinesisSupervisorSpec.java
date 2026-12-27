@@ -23,7 +23,7 @@ import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.inject.name.Named;
 import org.apache.druid.common.aws.AWSCredentialsConfig;
 import org.apache.druid.guice.annotations.Json;
@@ -35,6 +35,7 @@ import org.apache.druid.indexing.overlord.TaskMaster;
 import org.apache.druid.indexing.overlord.TaskStorage;
 import org.apache.druid.indexing.overlord.supervisor.Supervisor;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorStateManagerConfig;
+import org.apache.druid.indexing.seekablestream.supervisor.BoundedStreamConfig;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorSpec;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.metrics.DruidMonitorSchedulerConfig;
@@ -65,7 +66,7 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
       @JacksonInject TaskMaster taskMaster,
       @JacksonInject IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       @JacksonInject KinesisIndexTaskClientFactory kinesisIndexTaskClientFactory,
-      @JacksonInject @Json ObjectMapper mapper,
+      @JacksonInject @Json JsonMapper mapper,
       @JacksonInject ServiceEmitter emitter,
       @JacksonInject DruidMonitorSchedulerConfig monitorSchedulerConfig,
       @JacksonInject RowIngestionMetersFactory rowIngestionMetersFactory,
@@ -132,35 +133,37 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   @Override
   public String getSource()
   {
-    return getIoConfig() != null ? getIoConfig().getStream() : null;
+    return getSpec().getIOConfig() != null ? getSpec().getIOConfig().getStream() : null;
   }
 
   @Override
   public String toString()
   {
     return "KinesisSupervisorSpec{" +
-           "dataSchema=" + getDataSchema() +
-           ", tuningConfig=" + getTuningConfig() +
-           ", ioConfig=" + getIoConfig() +
+           "dataSchema=" + getSpec().getDataSchema() +
+           ", tuningConfig=" + getSpec().getTuningConfig() +
+           ", ioConfig=" + getSpec().getIOConfig() +
            ", suspended=" + isSuspended() +
            ", context=" + getContext() +
            '}';
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KinesisSupervisorTuningConfig getTuningConfig()
   {
-    return (KinesisSupervisorTuningConfig) super.getTuningConfig();
+    return getSpec().getTuningConfig();
   }
 
   @Override
-  @Deprecated
+  @Deprecated(since = "0.17.0", forRemoval = true)
   @JsonProperty
+  @SuppressWarnings("removal") // kept for typed top-level JSON (preserves "type"); remove with the base getter
   public KinesisSupervisorIOConfig getIoConfig()
   {
-    return (KinesisSupervisorIOConfig) super.getIoConfig();
+    return getSpec().getIOConfig();
   }
 
   @Override
@@ -171,16 +174,116 @@ public class KinesisSupervisorSpec extends SeekableStreamSupervisorSpec
   }
 
   @Override
+  public Builder toBuilder()
+  {
+    return new Builder().awsCredentialsConfig(awsCredentialsConfig).copyFrom(this);
+  }
+
+  public static class Builder extends SeekableStreamSupervisorSpec.Builder<Builder>
+  {
+    private AWSCredentialsConfig awsCredentialsConfig;
+
+    public Builder awsCredentialsConfig(AWSCredentialsConfig awsCredentialsConfig)
+    {
+      this.awsCredentialsConfig = awsCredentialsConfig;
+      return this;
+    }
+
+    @Override
+    protected Builder self()
+    {
+      return this;
+    }
+
+    @Override
+    public KinesisSupervisorSpec build()
+    {
+      return new KinesisSupervisorSpec(
+          id,
+          null,
+          dataSchema,
+          (KinesisSupervisorTuningConfig) tuningConfig,
+          (KinesisSupervisorIOConfig) ioConfig,
+          context,
+          suspended,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          awsCredentialsConfig,
+          null
+      );
+    }
+  }
+
+  @Override
   protected KinesisSupervisorSpec toggleSuspend(boolean suspend)
   {
     return new KinesisSupervisorSpec(
         getId(),
         getSpec(),
-        getDataSchema(),
-        getTuningConfig(),
-        getIoConfig(),
+        getSpec().getDataSchema(),
+        getSpec().getTuningConfig(),
+        getSpec().getIOConfig(),
         getContext(),
         suspend,
+        taskStorage,
+        taskMaster,
+        indexerMetadataStorageCoordinator,
+        (KinesisIndexTaskClientFactory) indexTaskClientFactory,
+        mapper,
+        emitter,
+        monitorSchedulerConfig,
+        rowIngestionMetersFactory,
+        awsCredentialsConfig,
+        supervisorStateManagerConfig
+    );
+  }
+
+  @Override
+  public KinesisSupervisorSpec createBackfillSpec(
+      String backfillId,
+      BoundedStreamConfig boundedStreamConfig,
+      @Nullable Integer taskCount
+  )
+  {
+    KinesisSupervisorIOConfig ioConfig = getSpec().getIOConfig();
+    KinesisSupervisorIOConfig backfillIoConfig = new KinesisSupervisorIOConfig(
+        ioConfig.getStream(),
+        ioConfig.getInputFormat(),
+        ioConfig.getEndpoint(),
+        null,
+        ioConfig.getReplicas(),
+        taskCount != null ? taskCount : ioConfig.getTaskCount(),
+        ioConfig.getTaskDuration().toPeriod(),
+        ioConfig.getStartDelay().toPeriod(),
+        ioConfig.getPeriod().toPeriod(),
+        ioConfig.isUseEarliestSequenceNumber(),
+        ioConfig.getCompletionTimeout().toPeriod(),
+        ioConfig.getLateMessageRejectionPeriod().isPresent() ? ioConfig.getLateMessageRejectionPeriod().get().toPeriod() : null,
+        ioConfig.getEarlyMessageRejectionPeriod().isPresent() ? ioConfig.getEarlyMessageRejectionPeriod().get().toPeriod() : null,
+        ioConfig.getLateMessageRejectionStartDateTime().isPresent() ? ioConfig.getLateMessageRejectionStartDateTime().get() : null,
+        ioConfig.getRecordsPerFetch(),
+        ioConfig.getFetchDelayMillis(),
+        ioConfig.getAwsAssumedRoleArn(),
+        ioConfig.getAwsExternalId(),
+        ioConfig.getAutoScalerConfig(),
+        ioConfig.isDeaggregate(),
+        ioConfig.getServerPriorityToReplicas(),
+        boundedStreamConfig
+    );
+    return new KinesisSupervisorSpec(
+        backfillId,
+        null,
+        getSpec().getDataSchema(),
+        getSpec().getTuningConfig(),
+        backfillIoConfig,
+        getContext(),
+        isSuspended(),
         taskStorage,
         taskMaster,
         indexerMetadataStorageCoordinator,

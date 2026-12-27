@@ -21,8 +21,8 @@ package org.apache.druid.storage.s3.output;
 
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.error.DruidException;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
@@ -44,24 +44,51 @@ public class S3ExportStorageProviderTest
     S3ExportStorageProvider.validateS3Prefix(ImmutableList.of("s3://bucket-name"), "bucket-name", "validPath");
     S3ExportStorageProvider.validateS3Prefix(validPrefixes, "bucket-name", "validPath1/../validPath2/");
 
-    Assert.assertThrows(
+    Assertions.assertThrows(
         DruidException.class,
         () -> S3ExportStorageProvider.validateS3Prefix(validPrefixes, "incorrect-bucket", "validPath1/")
     );
-    Assert.assertThrows(
+    Assertions.assertThrows(
         DruidException.class,
         () -> S3ExportStorageProvider.validateS3Prefix(validPrefixes, "bucket-name", "invalidPath1")
     );
-    Assert.assertThrows(
+    Assertions.assertThrows(
         DruidException.class,
         () -> S3ExportStorageProvider.validateS3Prefix(validPrefixes, "bucket-name", "validPath123")
     );
   }
 
   @Test
+  public void testValidatePathsWithAccessPointArn()
+  {
+    final String arn = "arn:aws:s3:us-east-1:123456789012:accesspoint:my-ap";
+    final List<String> arnPrefixes = ImmutableList.of("s3://" + arn + "/exports/");
+
+    S3ExportStorageProvider.validateS3Prefix(arnPrefixes, arn, "exports/table");
+    Assertions.assertThrows(
+        DruidException.class,
+        () -> S3ExportStorageProvider.validateS3Prefix(arnPrefixes, "bucket-name", "exports/table")
+    );
+    Assertions.assertThrows(
+        DruidException.class,
+        () -> S3ExportStorageProvider.validateS3Prefix(validPrefixes, arn, "validPath1/")
+    );
+  }
+
+  @Test
+  public void testSlashFormArnBucketIsNormalized()
+  {
+    Assertions.assertEquals(
+        "arn:aws:s3::123456789012:accesspoint:abcdef0123456.mrap",
+        new S3ExportStorageProvider("arn:aws:s3::123456789012:accesspoint/abcdef0123456.mrap", "export", null, null)
+            .getBucket()
+    );
+  }
+
+  @Test
   public void testExportManifestFilePath()
   {
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "s3://export-bucket/export/table/file1",
         new S3ExportStorageProvider("export-bucket", "export/table", null, null).getFilePathForManifest("file1")
     );

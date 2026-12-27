@@ -66,7 +66,7 @@ public abstract class AbstractDartComponentSupplier extends AbstractMSQComponent
   public void gatherProperties(Properties properties)
   {
     super.gatherProperties(properties);
-    properties.put(DartModules.DART_ENABLED_PROPERTY, "true");
+    properties.setProperty(DartModules.DART_ENABLED_PROPERTY, "true");
   }
 
   @Override

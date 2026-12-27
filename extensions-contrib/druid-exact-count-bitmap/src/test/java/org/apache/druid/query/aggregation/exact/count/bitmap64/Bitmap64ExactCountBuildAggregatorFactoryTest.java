@@ -26,6 +26,8 @@ import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ValueType;
+import org.apache.druid.segment.vector.VectorColumnSelectorFactory;
+import org.apache.druid.segment.vector.VectorValueSelector;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -152,5 +154,60 @@ public class Bitmap64ExactCountBuildAggregatorFactoryTest
   {
     String expected = "Bitmap64ExactCountBuildAggregatorFactory { name=" + NAME + ", fieldName=" + FIELD_NAME + " }";
     Assertions.assertEquals(expected, factory.toString());
+  }
+
+  /**
+   * MSQ rollup ingestion, compaction and projection matching rename aggregators, and the default implementation of
+   * withName throws.
+   */
+  @Test
+  public void testWithName()
+  {
+    final Bitmap64ExactCountBuildAggregatorFactory original =
+        new Bitmap64ExactCountBuildAggregatorFactory("original", "field");
+
+    Assertions.assertEquals(
+        new Bitmap64ExactCountBuildAggregatorFactory("renamed", "field"),
+        original.withName("renamed")
+    );
+    Assertions.assertEquals(
+        new Bitmap64ExactCountMergeAggregatorFactory("renamed", "renamed"),
+        original.withName("renamed").getCombiningFactory()
+    );
+    // projection matching: this factory can be answered from the same aggregator stored under another name
+    Assertions.assertEquals(
+        new Bitmap64ExactCountMergeAggregatorFactory("original", "original"),
+        original.substituteCombiningFactory(original.withName("stored"))
+    );
+  }
+
+  /**
+   * At ingestion, a raw input field has no column capabilities, so the type check is skipped.
+   */
+  @Test
+  public void testFactorizeVectorWithMissingColumn()
+  {
+    final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
+    EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(null);
+    EasyMock.expect(selectorFactory.makeValueSelector(FIELD_NAME))
+            .andReturn(EasyMock.createMock(VectorValueSelector.class));
+    EasyMock.replay(selectorFactory);
+
+    Assertions.assertInstanceOf(Bitmap64ExactCountBuildVectorAggregator.class, factory.factorizeVector(selectorFactory));
+    EasyMock.verify(selectorFactory);
+  }
+
+  @Test
+  public void testFactorizeVectorWithNonNumericColumnThrowsIAE()
+  {
+    for (final ValueType type : new ValueType[]{ValueType.STRING, ValueType.COMPLEX}) {
+      final VectorColumnSelectorFactory selectorFactory = EasyMock.createMock(VectorColumnSelectorFactory.class);
+      final ColumnCapabilities capabilities = EasyMock.createMock(ColumnCapabilities.class);
+      EasyMock.expect(selectorFactory.getColumnCapabilities(FIELD_NAME)).andReturn(capabilities).anyTimes();
+      EasyMock.expect(capabilities.getType()).andReturn(type).anyTimes();
+      EasyMock.replay(selectorFactory, capabilities);
+
+      Assertions.assertThrows(IAE.class, () -> factory.factorizeVector(selectorFactory));
+    }
   }
 }

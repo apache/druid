@@ -19,192 +19,143 @@
 
 package org.apache.druid.iceberg.input;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.TimestampSpec;
+import org.apache.druid.java.util.common.DateTimes;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.Record;
 import org.apache.iceberg.types.Types;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
-import java.nio.ByteBuffer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Arrays;
-import java.util.List;
+import java.util.Collections;
 import java.util.Map;
 
 public class IcebergRecordConverterTest
 {
+  private static final Schema SCHEMA = new Schema(
+      Types.NestedField.optional(1, "ts", Types.TimestampType.withZone()),
+      Types.NestedField.optional(2, "ts_local", Types.TimestampType.withoutZone()),
+      Types.NestedField.optional(3, "d", Types.DateType.get()),
+      Types.NestedField.optional(4, "t", Types.TimeType.get())
+  );
+
   @Test
-  public void testConvertPrimitiveTypes()
+  public void testJavaTimeValuesConvertedToMillis()
   {
-    final Schema schema = new Schema(
-        Types.NestedField.required(1, "boolCol", Types.BooleanType.get()),
-        Types.NestedField.required(2, "intCol", Types.IntegerType.get()),
-        Types.NestedField.required(3, "longCol", Types.LongType.get()),
-        Types.NestedField.required(4, "floatCol", Types.FloatType.get()),
-        Types.NestedField.required(5, "doubleCol", Types.DoubleType.get()),
-        Types.NestedField.required(6, "stringCol", Types.StringType.get())
-    );
+    final Record record = GenericRecord.create(SCHEMA);
+    record.setField("ts", OffsetDateTime.of(2024, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC));
+    record.setField("ts_local", LocalDateTime.of(2024, 1, 2, 3, 4, 5));
+    record.setField("d", LocalDate.of(2024, 1, 2));
+    record.setField("t", LocalTime.of(1, 2, 3));
 
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("boolCol", true);
-    record.setField("intCol", 42);
-    record.setField("longCol", 123456789L);
-    record.setField("floatCol", 3.14f);
-    record.setField("doubleCol", 2.718);
-    record.setField("stringCol", "hello");
+    final Map<String, Object> row = IcebergRecordConverter.convertToMap(record, SCHEMA, false);
 
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
-
-    Assert.assertEquals(true, result.get("boolCol"));
-    Assert.assertEquals(42, result.get("intCol"));
-    Assert.assertEquals(123456789L, result.get("longCol"));
-    Assert.assertEquals(3.14f, result.get("floatCol"));
-    Assert.assertEquals(2.718, result.get("doubleCol"));
-    Assert.assertEquals("hello", result.get("stringCol"));
+    final long expectedMillis = 1704164645000L;
+    Assertions.assertEquals(expectedMillis, row.get("ts"));
+    Assertions.assertEquals(expectedMillis, row.get("ts_local"));
+    Assertions.assertEquals(1704153600000L, row.get("d"));
+    Assertions.assertEquals(3_723_000L, row.get("t"));
   }
 
   @Test
-  public void testConvertDateAndTimeTypes()
+  public void testNumericTemporalValuesConvertedToDruidUnits()
+  {
+    final Record record = GenericRecord.create(SCHEMA);
+    record.setField("ts", 1704164645000000L);
+    record.setField("ts_local", 1704164645000000L);
+    record.setField("d", 19724);
+    record.setField("t", 3_723_000_000L);
+
+    final Map<String, Object> row = IcebergRecordConverter.convertToMap(record, SCHEMA, false);
+
+    Assertions.assertEquals(1704164645000L, row.get("ts"));
+    Assertions.assertEquals(1704164645000L, row.get("ts_local"));
+    Assertions.assertEquals(1704153600000L, row.get("d"));
+    Assertions.assertEquals(3_723_000L, row.get("t"));
+  }
+
+  @Test
+  public void testNanosecondTimestampsConvertedToMillis()
   {
     final Schema schema = new Schema(
-        Types.NestedField.required(1, "dateCol", Types.DateType.get()),
-        Types.NestedField.required(2, "timeCol", Types.TimeType.get()),
-        Types.NestedField.required(3, "tsCol", Types.TimestampType.withoutZone()),
-        Types.NestedField.required(4, "tstzCol", Types.TimestampType.withZone())
+        Types.NestedField.optional(1, "ts_nano", Types.TimestampNanoType.withZone()),
+        Types.NestedField.optional(2, "ts_nano_local", Types.TimestampNanoType.withoutZone()),
+        Types.NestedField.optional(3, "ts_nano_raw", Types.TimestampNanoType.withoutZone())
+    );
+    final Record record = GenericRecord.create(schema);
+    record.setField("ts_nano", OffsetDateTime.of(2024, 1, 2, 3, 4, 5, 123_456_789, ZoneOffset.UTC));
+    record.setField("ts_nano_local", LocalDateTime.of(2024, 1, 2, 3, 4, 5, 123_456_789));
+    record.setField("ts_nano_raw", 1704164645123456789L);
+
+    final Map<String, Object> row = IcebergRecordConverter.convertToMap(record, schema, false);
+
+    Assertions.assertEquals(1704164645123L, row.get("ts_nano"));
+    Assertions.assertEquals(1704164645123L, row.get("ts_nano_local"));
+    Assertions.assertEquals(1704164645123L, row.get("ts_nano_raw"));
+  }
+
+  @Test
+  public void testTimestampSpecReadsConvertedTimestamp()
+  {
+    final Record record = GenericRecord.create(SCHEMA);
+    record.setField("ts", 1704164645000000L);
+
+    final Map<String, Object> row = IcebergRecordConverter.convertToMap(record, SCHEMA, false);
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("ts", "millis", null),
+        DimensionsSpec.EMPTY,
+        null
     );
 
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("dateCol", LocalDate.of(2024, 6, 15));
-    record.setField("timeCol", LocalTime.of(14, 30, 0));
-    record.setField("tsCol", LocalDateTime.of(2024, 6, 15, 14, 30, 0));
-    record.setField("tstzCol", OffsetDateTime.of(2024, 6, 15, 14, 30, 0, 0, ZoneOffset.UTC));
-
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
-
-    Assert.assertEquals("2024-06-15", result.get("dateCol"));
-    Assert.assertEquals("14:30", result.get("timeCol"));
-    // Both timestamp types should return epoch millis
-    Assert.assertTrue(result.get("tsCol") instanceof Long);
-    Assert.assertTrue(result.get("tstzCol") instanceof Long);
-    Assert.assertEquals(
-        LocalDateTime.of(2024, 6, 15, 14, 30, 0).toInstant(ZoneOffset.UTC).toEpochMilli(),
-        result.get("tsCol")
-    );
-    Assert.assertEquals(
-        OffsetDateTime.of(2024, 6, 15, 14, 30, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli(),
-        result.get("tstzCol")
+    Assertions.assertEquals(
+        1704164645000L,
+        IcebergRecordConverter.toInputRow(row, inputRowSchema).getTimestampFromEpoch()
     );
   }
 
   @Test
-  public void testConvertDecimalType()
+  public void testComplexColumnsNotDiscoveredWithoutSchemaDiscovery()
   {
     final Schema schema = new Schema(
-        Types.NestedField.required(1, "decimalCol", Types.DecimalType.of(10, 2))
+        Types.NestedField.optional(1, "id", Types.StringType.get()),
+        Types.NestedField.optional(2, "tags", Types.ListType.ofOptional(3, Types.StringType.get())),
+        Types.NestedField.optional(
+            4,
+            "payload",
+            Types.StructType.of(Types.NestedField.optional(5, "x", Types.StringType.get()))
+        )
     );
+    final Record record = GenericRecord.create(schema);
+    record.setField("id", "a");
+    record.setField("tags", ImmutableList.of("t1"));
 
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("decimalCol", new BigDecimal("123.45"));
+    final Map<String, Object> restricted = IcebergRecordConverter.convertToMap(record, schema, false, false);
+    Assertions.assertEquals(Collections.singleton("id"), restricted.keySet());
+    // Lookups still resolve hidden columns so explicit dimensions and transforms keep working.
+    Assertions.assertEquals(ImmutableList.of("t1"), restricted.get("tags"));
+    Assertions.assertTrue(restricted.containsKey("payload"));
 
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
+    final Map<String, Object> discovered = IcebergRecordConverter.convertToMap(record, schema, false, true);
+    Assertions.assertEquals(ImmutableSet.of("id", "tags", "payload"), discovered.keySet());
 
-    Assert.assertEquals(123.45, (Double) result.get("decimalCol"), 0.001);
-  }
-
-  @Test
-  public void testConvertBinaryType()
-  {
-    final Schema schema = new Schema(
-        Types.NestedField.required(1, "binaryCol", Types.BinaryType.get())
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec(null, null, DateTimes.of("2024-01-01")),
+        DimensionsSpec.EMPTY,
+        null
     );
-
-    final byte[] data = new byte[]{1, 2, 3, 4};
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("binaryCol", ByteBuffer.wrap(data));
-
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
-
-    Assert.assertArrayEquals(data, (byte[]) result.get("binaryCol"));
-  }
-
-  @Test
-  public void testConvertNullValues()
-  {
-    final Schema schema = new Schema(
-        Types.NestedField.optional(1, "nullableStr", Types.StringType.get()),
-        Types.NestedField.optional(2, "nullableInt", Types.IntegerType.get())
+    Assertions.assertEquals(
+        ImmutableList.of("id"),
+        IcebergRecordConverter.toInputRow(restricted, inputRowSchema).getDimensions()
     );
-
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("nullableStr", null);
-    record.setField("nullableInt", null);
-
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
-
-    Assert.assertNull(result.get("nullableStr"));
-    Assert.assertNull(result.get("nullableInt"));
-  }
-
-  @Test
-  public void testConvertNestedStruct()
-  {
-    final Types.StructType addressType = Types.StructType.of(
-        Types.NestedField.required(3, "city", Types.StringType.get()),
-        Types.NestedField.required(4, "zip", Types.IntegerType.get())
-    );
-    final Schema schema = new Schema(
-        Types.NestedField.required(1, "name", Types.StringType.get()),
-        Types.NestedField.required(2, "address", addressType)
-    );
-
-    final GenericRecord addressRecord = GenericRecord.create(addressType);
-    addressRecord.setField("city", "SanFrancisco");
-    addressRecord.setField("zip", 94105);
-
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("name", "Alice");
-    record.setField("address", addressRecord);
-
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
-
-    Assert.assertEquals("Alice", result.get("name"));
-    @SuppressWarnings("unchecked")
-    final Map<String, Object> addressMap = (Map<String, Object>) result.get("address");
-    Assert.assertNotNull(addressMap);
-    Assert.assertEquals("SanFrancisco", addressMap.get("city"));
-    Assert.assertEquals(94105, addressMap.get("zip"));
-  }
-
-  @Test
-  public void testConvertListType()
-  {
-    final Schema schema = new Schema(
-        Types.NestedField.required(1, "tags", Types.ListType.ofRequired(2, Types.StringType.get()))
-    );
-
-    final GenericRecord record = GenericRecord.create(schema);
-    record.setField("tags", Arrays.asList("tag1", "tag2", "tag3"));
-
-    final IcebergRecordConverter converter = new IcebergRecordConverter(schema);
-    final Map<String, Object> result = converter.convert(record);
-
-    @SuppressWarnings("unchecked")
-    final List<Object> tags = (List<Object>) result.get("tags");
-    Assert.assertNotNull(tags);
-    Assert.assertEquals(3, tags.size());
-    Assert.assertEquals("tag1", tags.get(0));
-    Assert.assertEquals("tag2", tags.get(1));
-    Assert.assertEquals("tag3", tags.get(2));
   }
 }

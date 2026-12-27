@@ -36,7 +36,6 @@ import org.apache.druid.collections.BlockingPool;
 import org.apache.druid.collections.NonBlockingPool;
 import org.apache.druid.guice.BuiltInTypesModule;
 import org.apache.druid.guice.CatalogCoreModule;
-import org.apache.druid.guice.DruidInjectorBuilder;
 import org.apache.druid.guice.ExpressionModule;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
@@ -81,7 +80,6 @@ import org.apache.druid.quidem.ProjectPathUtils;
 import org.apache.druid.quidem.TestSqlModule;
 import org.apache.druid.segment.join.JoinableFactoryWrapper;
 import org.apache.druid.segment.realtime.ChatHandlerProvider;
-import org.apache.druid.segment.realtime.NoopChatHandlerProvider;
 import org.apache.druid.server.ClientQuerySegmentWalker;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.LocalQuerySegmentWalker;
@@ -105,18 +103,19 @@ import org.apache.druid.sql.calcite.SqlTestFrameworkConfig;
 import org.apache.druid.sql.calcite.TempDirProducer;
 import org.apache.druid.sql.calcite.planner.CalciteRulesManager;
 import org.apache.druid.sql.calcite.planner.CatalogResolver;
+import org.apache.druid.sql.calcite.planner.CatalogTableWriter;
 import org.apache.druid.sql.calcite.planner.DruidOperatorTable;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.planner.PlannerFactory;
 import org.apache.druid.sql.calcite.rule.ExtensionCalciteRuleProvider;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
-import org.apache.druid.sql.calcite.schema.DruidSchema;
-import org.apache.druid.sql.calcite.schema.DruidSchemaCatalog;
+import org.apache.druid.sql.calcite.schema.DruidSchemaCatalogProvider;
 import org.apache.druid.sql.calcite.schema.DruidSchemaManager;
+import org.apache.druid.sql.calcite.schema.DruidSchemaProvider;
 import org.apache.druid.sql.calcite.schema.LookupSchema;
 import org.apache.druid.sql.calcite.schema.NoopDruidSchemaManager;
-import org.apache.druid.sql.calcite.schema.SystemSchema;
+import org.apache.druid.sql.calcite.schema.SystemSchemaProvider;
 import org.apache.druid.sql.calcite.util.datasets.TestDataSet;
 import org.apache.druid.sql.calcite.view.DruidViewMacroFactory;
 import org.apache.druid.sql.calcite.view.InProcessViewManager;
@@ -124,9 +123,9 @@ import org.apache.druid.sql.calcite.view.ViewManager;
 import org.apache.druid.sql.guice.SqlModule;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.inject.Named;
+
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
@@ -221,12 +220,9 @@ public class SqlTestFramework
       return CatalogResolver.NULL_RESOLVER;
     }
 
-    /**
-     * Configure the JSON mapper.
-     */
-    @Deprecated
-    default void configureJsonMapper(ObjectMapper mapper)
+    default CatalogTableWriter createCatalogTableWriter()
     {
+      return CatalogTableWriter.NOT_AVAILABLE;
     }
 
     JoinableFactoryWrapper createJoinableFactoryWrapper(LookupExtractorFactoryContainerProvider lookupProvider);
@@ -239,15 +235,6 @@ public class SqlTestFramework
     default void close() throws IOException
     {
     }
-
-    /**
-     * Configures modules and overrides.
-     *
-     * New classes should use the {@link QueryComponentSupplier#getCoreModule()}
-     * and {@link QueryComponentSupplier#getOverrideModule()} methods.
-     */
-    @Deprecated
-    void configureGuice(DruidInjectorBuilder injectorBuilder, List<Module> overrideModules);
 
     /**
      * Communicates if explain are supported.
@@ -277,24 +264,12 @@ public class SqlTestFramework
     }
 
     @Override
-    public void configureGuice(DruidInjectorBuilder builder, List<Module> overrideModules)
-    {
-      delegate.configureGuice(builder, overrideModules);
-    }
-
-    @Override
     public SpecificSegmentsQuerySegmentWalker addSegmentsToWalker(
         SpecificSegmentsQuerySegmentWalker walker,
         ObjectMapper jsonMapper
     )
     {
       return delegate.addSegmentsToWalker(walker, jsonMapper);
-    }
-
-    @Override
-    public void configureJsonMapper(ObjectMapper mapper)
-    {
-      delegate.configureJsonMapper(mapper);
     }
 
     @Override
@@ -507,19 +482,23 @@ public class SqlTestFramework
 
                 @Provides
                 @LazySingleton
-                private DruidSchema makeDruidSchema(
+                private DruidSchemaProvider makeDruidSchemaProvider(
                     final Injector injector,
                     QueryRunnerFactoryConglomerate conglomerate,
                     QuerySegmentWalker walker,
                     Builder builder,
+                    PlannerConfig plannerConfig,
+                    AuthorizerMapper authorizerMapper,
                     TimelineServerView timelineServerView
                 )
                 {
-                  return QueryFrameworkUtils.createMockSchema(
+                  return QueryFrameworkUtils.createMockSchemaProvider(
                       injector,
                       conglomerate,
                       (SpecificSegmentsQuerySegmentWalker) walker,
                       builder.componentSupplier.getPlannerComponentSupplier().createSchemaManager(),
+                      plannerConfig,
+                      authorizerMapper,
                       builder.catalogResolver,
                       timelineServerView
                   );
@@ -527,12 +506,19 @@ public class SqlTestFramework
 
                 @Provides
                 @LazySingleton
-                private SystemSchema makeSystemSchema(
+                private SystemSchemaProvider makeSystemSchema(
+                    DruidSchemaProvider druidSchemaProvider,
+                    TimelineServerView timelineServerView,
                     AuthorizerMapper authorizerMapper,
-                    DruidSchema druidSchema,
-                    TimelineServerView timelineServerView)
+                    PlannerConfig plannerConfig
+                )
                 {
-                  return CalciteTests.createMockSystemSchema(druidSchema, timelineServerView, authorizerMapper);
+                  return CalciteTests.createMockSystemSchemaProvider(
+                      druidSchemaProvider.getSegmentMetadataCache(),
+                      timelineServerView,
+                      authorizerMapper,
+                      plannerConfig
+                  );
                 }
 
                 @Provides
@@ -551,26 +537,25 @@ public class SqlTestFramework
 
                 @Provides
                 @LazySingleton
-                private DruidSchemaCatalog makeCatalog(
-                    final PlannerConfig plannerConfig,
+                private DruidSchemaCatalogProvider makeCatalogProvider(
                     final ViewManager viewManager,
                     AuthorizerMapper authorizerMapper,
-                    DruidSchema druidSchema,
-                    SystemSchema systemSchema,
+                    DruidSchemaProvider druidSchemaProvider,
+                    SystemSchemaProvider systemSchemaProvider,
                     LookupSchema lookupSchema,
-                    DruidOperatorTable createOperatorTable
+                    DruidOperatorTable createOperatorTable,
+                    PlannerConfig plannerConfig
                 )
                 {
-                  final DruidSchemaCatalog rootSchema = QueryFrameworkUtils.createMockRootSchema(
-                      plannerConfig,
+                  return QueryFrameworkUtils.createMockRootSchemaProvider(
                       viewManager,
                       authorizerMapper,
-                      druidSchema,
-                      systemSchema,
+                      druidSchemaProvider,
+                      systemSchemaProvider,
                       lookupSchema,
-                      createOperatorTable
+                      createOperatorTable,
+                      plannerConfig
                   );
-                  return rootSchema;
                 }
               }
           ),
@@ -584,23 +569,6 @@ public class SqlTestFramework
     public DruidModule getOverrideModule()
     {
       return DruidModuleCollection.of();
-    }
-
-    /**
-     * Configures Guice modules (mostly).
-     *
-     * Deprecated; see: {@link QueryComponentSupplier#configureGuice(DruidInjectorBuilder, List)}
-     */
-    @Deprecated
-    protected void configureGuice(DruidInjectorBuilder builder)
-    {
-    }
-
-    @Override
-    @Deprecated
-    public void configureGuice(DruidInjectorBuilder builder, List<Module> overrideModules)
-    {
-      configureGuice(builder);
     }
 
     @Override
@@ -752,6 +720,7 @@ public class SqlTestFramework
     private final QueryComponentSupplier componentSupplier;
     private int mergeBufferCount;
     private CatalogResolver catalogResolver = CatalogResolver.NULL_RESOLVER;
+    private CatalogTableWriter catalogTableWriter = CatalogTableWriter.NOT_AVAILABLE;
     private List<Module> overrideModules = new ArrayList<>();
     private SqlTestFrameworkConfig config;
     private Closer resourceCloser = Closer.create();
@@ -770,6 +739,12 @@ public class SqlTestFramework
     public Builder catalogResolver(CatalogResolver catalogResolver)
     {
       this.catalogResolver = catalogResolver;
+      return this;
+    }
+
+    public Builder catalogTableWriter(CatalogTableWriter catalogTableWriter)
+    {
+      this.catalogTableWriter = catalogTableWriter;
       return this;
     }
 
@@ -800,6 +775,11 @@ public class SqlTestFramework
       return catalogResolver;
     }
 
+    public CatalogTableWriter getCatalogTableWriter()
+    {
+      return catalogTableWriter;
+    }
+
     public Closer getResourceCloser()
     {
       return resourceCloser;
@@ -826,7 +806,7 @@ public class SqlTestFramework
     )
     {
       this.viewManager = componentSupplier.createViewManager();
-      final DruidSchemaCatalog rootSchema = QueryFrameworkUtils.createMockRootSchema(
+      final DruidSchemaCatalogProvider schemaProvider = QueryFrameworkUtils.createMockRootSchemaProvider(
           framework.injector,
           framework.conglomerate(),
           framework.walker(),
@@ -839,7 +819,7 @@ public class SqlTestFramework
       );
 
       this.plannerFactory = new PlannerFactory(
-          rootSchema,
+          schemaProvider,
           framework.operatorTable(),
           framework.macroTable(),
           plannerConfig,
@@ -849,6 +829,7 @@ public class SqlTestFramework
           new CalciteRulesManager(componentSupplier.extensionCalciteRules()),
           framework.injector.getInstance(JoinableFactoryWrapper.class),
           framework.builder.catalogResolver,
+          framework.builder.catalogTableWriter,
           authConfig != null ? authConfig : new AuthConfig(),
           NoopPolicyEnforcer.instance(),
           new DruidHookDispatcher()
@@ -911,7 +892,7 @@ public class SqlTestFramework
     @Provides
     ChatHandlerProvider getChatHandlerProvider()
     {
-      return new NoopChatHandlerProvider();
+      return new ChatHandlerProvider();
     }
 
     @Override
@@ -1146,7 +1127,7 @@ public class SqlTestFramework
           serverConfig,
           injector.getInstance(Cache.class),
           injector.getInstance(CacheConfig.class),
-          new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+          new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1),
           new SubqueryCountStatsProvider(),
           new DefaultGenericQueryMetricsFactory()
       );
@@ -1156,7 +1137,7 @@ public class SqlTestFramework
     @LazySingleton
     public SubqueryGuardrailHelper makeSubqueryGuardrailHelper()
     {
-      return new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1);
+      return new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1);
     }
 
     @Override
@@ -1179,6 +1160,8 @@ public class SqlTestFramework
     this.componentSupplier = builder.componentSupplier;
     Properties properties = new Properties();
     this.componentSupplier.gatherProperties(properties);
+    // Unlike the default, so that tests catch query context parameters missing from QueryContextParameters
+    properties.putIfAbsent("druid.query.context.rejectUnknownParameters", "true");
     Injector startupInjector = new StartupInjectorBuilder()
         .withProperties(properties)
         .build();
@@ -1193,7 +1176,6 @@ public class SqlTestFramework
 
     ArrayList<Module> overrideModules = new ArrayList<>(builder.overrideModules);
     overrideModules.addAll(DruidModuleCollection.flatten(componentSupplier.getOverrideModule()));
-    builder.componentSupplier.configureGuice(injectorBuilder, overrideModules);
 
     ServiceInjectorBuilder serviceInjector = new ServiceInjectorBuilder(injectorBuilder);
     serviceInjector.addAll(overrideModules);
@@ -1201,7 +1183,6 @@ public class SqlTestFramework
     this.injector = serviceInjector.build();
     this.engine = injector.getInstance(componentSupplier.getSqlEngineClass());
 
-    componentSupplier.configureJsonMapper(queryJsonMapper());
     componentSupplier.finalizeTestFramework(this);
   }
 

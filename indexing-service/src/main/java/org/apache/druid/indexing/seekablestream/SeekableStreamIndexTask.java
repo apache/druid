@@ -123,9 +123,9 @@ public abstract class SeekableStreamIndexTask<PartitionIdType, SequenceOffsetTyp
   }
 
   @Override
-  public int getPriority()
+  public int getDefaultPriority()
   {
-    return getContextValue(Tasks.PRIORITY_KEY, Tasks.DEFAULT_REALTIME_TASK_PRIORITY);
+    return Tasks.DEFAULT_REALTIME_TASK_PRIORITY;
   }
 
   @Override
@@ -237,7 +237,8 @@ public abstract class SeekableStreamIndexTask<PartitionIdType, SequenceOffsetTyp
         dataSchema,
         SeekableStreamAppenderatorConfig.fromTuningConfig(
             tuningConfig.withBasePersistDirectory(toolbox.getPersistDir()),
-            toolbox.getProcessingConfig()
+            toolbox.getProcessingConfig(),
+            toolbox.getRuntimeInfo()
         ),
         toolbox.getConfig(),
         metrics,

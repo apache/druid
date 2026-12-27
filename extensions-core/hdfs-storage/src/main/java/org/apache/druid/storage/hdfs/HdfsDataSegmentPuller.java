@@ -123,15 +123,29 @@ public class HdfsDataSegmentPuller implements URIDataPuller
       @Override
       public InputStream openInputStream() throws IOException
       {
-        final FileSystem fs = path.getFileSystem(config);
-        return fs.open(path);
+        final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, config);
+        try {
+          // Bind the stream to the handle, so that an owned (uncached) FileSystem is closed when the
+          // stream is closed, since the stream outlives this method.
+          return handle.bind(handle.get().open(path));
+        }
+        catch (IOException e) {
+          handle.close();
+          throw e;
+        }
       }
 
       @Override
       public OutputStream openOutputStream() throws IOException
       {
-        final FileSystem fs = path.getFileSystem(config);
-        return fs.create(path, overwrite);
+        final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, config);
+        try {
+          return handle.bind(handle.get().create(path, overwrite));
+        }
+        catch (IOException e) {
+          handle.close();
+          throw e;
+        }
       }
 
       @Override
@@ -155,9 +169,8 @@ public class HdfsDataSegmentPuller implements URIDataPuller
       @Override
       public long getLastModified()
       {
-        try {
-          final FileSystem fs = path.getFileSystem(config);
-          return fs.getFileStatus(path).getModificationTime();
+        try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, config)) {
+          return handle.get().getFileStatus(path).getModificationTime();
         }
         catch (IOException ex) {
           throw new HdfsIOException(ex);
@@ -167,9 +180,8 @@ public class HdfsDataSegmentPuller implements URIDataPuller
       @Override
       public boolean delete()
       {
-        try {
-          final FileSystem fs = path.getFileSystem(config);
-          return fs.delete(path, false);
+        try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, config)) {
+          return handle.get().delete(path, false);
         }
         catch (IOException ex) {
           throw new HdfsIOException(ex);
@@ -205,8 +217,8 @@ public class HdfsDataSegmentPuller implements URIDataPuller
     catch (IOException e) {
       throw new SegmentLoadingException(e, "");
     }
-    try {
-      final FileSystem fs = path.getFileSystem(config);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, config)) {
+      final FileSystem fs = handle.get();
       if (fs.getFileStatus(path).isDirectory()) {
 
         // --------    directory     ---------

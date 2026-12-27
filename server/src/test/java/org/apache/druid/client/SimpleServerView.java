@@ -38,6 +38,7 @@ import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.TimelineLookup;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
+import org.apache.druid.utils.RuntimeInfo;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -75,7 +76,8 @@ public class SimpleServerView implements TimelineServerView
         conglomerate,
         NOOP_QUERY_WATCHER,
         objectMapper,
-        httpClient
+        httpClient,
+        new RuntimeInfo()
     );
   }
 

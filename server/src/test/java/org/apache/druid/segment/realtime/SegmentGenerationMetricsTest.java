@@ -19,8 +19,8 @@
 
 package org.apache.druid.segment.realtime;
 
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 public class SegmentGenerationMetricsTest
 {
@@ -32,7 +32,7 @@ public class SegmentGenerationMetricsTest
     SegmentGenerationMetrics snapshot = metrics.snapshot();
     assertMessageGapAggregateMetricsReset(metrics);
     // invalid value
-    Assert.assertTrue(0 > snapshot.maxSegmentHandoffTime());
+    Assertions.assertTrue(0 > snapshot.maxSegmentHandoffTime());
   }
 
   @Test
@@ -46,13 +46,13 @@ public class SegmentGenerationMetricsTest
 
     SegmentGenerationMetrics snapshot = metrics.snapshot();
 
-    Assert.assertTrue(snapshot.messageGap() >= 20L);
+    Assertions.assertTrue(snapshot.messageGap() >= 20L);
     final SegmentGenerationMetrics.MessageGapStats messageGapStats = snapshot.getMessageGapStats();
-    Assert.assertEquals(20L, messageGapStats.min());
-    Assert.assertEquals(20L, messageGapStats.max());
-    Assert.assertEquals(messageGapStats.min(), messageGapStats.max());
-    Assert.assertEquals(20L, messageGapStats.avg(), 0);
-    Assert.assertEquals(7, snapshot.maxSegmentHandoffTime());
+    Assertions.assertEquals(20L, messageGapStats.min());
+    Assertions.assertEquals(20L, messageGapStats.max());
+    Assertions.assertEquals(messageGapStats.min(), messageGapStats.max());
+    Assertions.assertEquals(20L, messageGapStats.avg(), 0);
+    Assertions.assertEquals(7, snapshot.maxSegmentHandoffTime());
   }
 
   @Test
@@ -69,15 +69,52 @@ public class SegmentGenerationMetricsTest
     SegmentGenerationMetrics snapshot = metrics.snapshot();
 
     // Latest message gap must be invalid after processing is done
-    Assert.assertEquals(-1, snapshot.messageGap());
+    Assertions.assertEquals(-1, snapshot.messageGap());
 
     final SegmentGenerationMetrics.MessageGapStats messageGapStats = snapshot.getMessageGapStats();
-    Assert.assertEquals(0, messageGapStats.count());
-    Assert.assertEquals(Long.MIN_VALUE, messageGapStats.max());
-    Assert.assertEquals(Long.MAX_VALUE, messageGapStats.min());
-    Assert.assertEquals(Double.NaN, messageGapStats.avg(), 0);
+    Assertions.assertEquals(0, messageGapStats.count());
+    Assertions.assertEquals(Long.MIN_VALUE, messageGapStats.max());
+    Assertions.assertEquals(Long.MAX_VALUE, messageGapStats.min());
+    Assertions.assertEquals(Double.NaN, messageGapStats.avg(), 0);
     // value must be invalid
-    Assert.assertTrue(0 > snapshot.maxSegmentHandoffTime());
+    Assertions.assertTrue(0 > snapshot.maxSegmentHandoffTime());
+  }
+
+  @Test
+  public void testPersistCpuTimeAccumulatesAcrossPersists()
+  {
+    final SegmentGenerationMetrics metrics = new SegmentGenerationMetrics();
+
+    metrics.incrementPersistCpuTime(5L);
+    metrics.incrementPersistCpuTime(7L);
+    final SegmentGenerationMetrics firstSnapshot = metrics.snapshot();
+    Assertions.assertEquals(12L, firstSnapshot.persistCpuTime());
+
+    metrics.incrementPersistCpuTime(3L);
+    final SegmentGenerationMetrics secondSnapshot = metrics.snapshot();
+    Assertions.assertEquals(15L, secondSnapshot.persistCpuTime());
+    Assertions.assertEquals(3L, secondSnapshot.persistCpuTime() - firstSnapshot.persistCpuTime());
+  }
+
+  @Test
+  public void testReleaseBackPressureCountsPeriodInProgress() throws InterruptedException
+  {
+    final SegmentGenerationMetrics metrics = new SegmentGenerationMetrics();
+    Assertions.assertEquals(0, metrics.releaseBackPressureMillis());
+
+    metrics.startReleaseBackPressure();
+    Thread.sleep(20);
+    final long inProgressMillis = metrics.releaseBackPressureMillis();
+    Assertions.assertTrue(inProgressMillis > 0);
+    Assertions.assertTrue(metrics.snapshot().releaseBackPressureMillis() >= inProgressMillis);
+
+    final long periodMillis = metrics.stopReleaseBackPressure();
+    Assertions.assertTrue(periodMillis >= inProgressMillis);
+    Assertions.assertEquals(periodMillis, metrics.releaseBackPressureMillis());
+
+    metrics.startReleaseBackPressure();
+    metrics.stopReleaseBackPressure();
+    Assertions.assertTrue(metrics.releaseBackPressureMillis() >= periodMillis);
   }
 
   @Test
@@ -93,23 +130,23 @@ public class SegmentGenerationMetricsTest
     metrics.markProcessingDone();
     SegmentGenerationMetrics snapshot = metrics.snapshot();
     // Latest message gap must be invalid after processing is done
-    Assert.assertEquals(-1, snapshot.messageGap());
+    Assertions.assertEquals(-1, snapshot.messageGap());
 
     final SegmentGenerationMetrics.MessageGapStats messageGapStats = snapshot.getMessageGapStats();
-    Assert.assertEquals(5, messageGapStats.count());
-    Assert.assertEquals(0, messageGapStats.min());
-    Assert.assertEquals(120, messageGapStats.max());
-    Assert.assertEquals(60.0, messageGapStats.avg(), 0);
+    Assertions.assertEquals(5, messageGapStats.count());
+    Assertions.assertEquals(0, messageGapStats.min());
+    Assertions.assertEquals(120, messageGapStats.max());
+    Assertions.assertEquals(60.0, messageGapStats.avg(), 0);
 
-    Assert.assertEquals(7L, snapshot.maxSegmentHandoffTime());
+    Assertions.assertEquals(7L, snapshot.maxSegmentHandoffTime());
   }
 
   private static void assertMessageGapAggregateMetricsReset(final SegmentGenerationMetrics metrics)
   {
     final SegmentGenerationMetrics.MessageGapStats messageGapStats = metrics.getMessageGapStats();
-    Assert.assertEquals(0, messageGapStats.count());
-    Assert.assertEquals(Long.MIN_VALUE, messageGapStats.max());
-    Assert.assertEquals(Long.MAX_VALUE, messageGapStats.min());
-    Assert.assertEquals(Double.NaN, messageGapStats.avg(), 0);
+    Assertions.assertEquals(0, messageGapStats.count());
+    Assertions.assertEquals(Long.MIN_VALUE, messageGapStats.max());
+    Assertions.assertEquals(Long.MAX_VALUE, messageGapStats.min());
+    Assertions.assertEquals(Double.NaN, messageGapStats.avg(), 0);
   }
 }

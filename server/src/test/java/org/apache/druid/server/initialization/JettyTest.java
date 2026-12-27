@@ -20,12 +20,14 @@
 package org.apache.druid.server.initialization;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Module;
 import com.google.inject.multibindings.Multibinder;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.commons.io.IOUtils;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.Jerseys;
@@ -33,7 +35,8 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.HttpClientConfig;
@@ -51,15 +54,13 @@ import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.CustomCheckX509TrustManager;
 import org.apache.druid.server.security.TLSCertificateChecker;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
-import org.jboss.netty.handler.codec.http.HttpMethod;
-import org.joda.time.Duration;
-import org.junit.Assert;
-import org.junit.Ignore;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -82,6 +83,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
@@ -96,8 +98,8 @@ import java.util.zip.GZIPOutputStream;
 
 public class JettyTest extends BaseJettyTest
 {
-  @Rule
-  public TemporaryFolder folder = new TemporaryFolder();
+  @RegisterExtension
+  public final TemporaryFolderExtension folder = TemporaryFolderExtension.testCaseScoped();
 
   private HttpClientConfig sslConfig;
 
@@ -153,8 +155,9 @@ public class JettyTest extends BaseJettyTest
     final int ephemeralPort = ThreadLocalRandom.current().nextInt(49152, 65535);
 
     latchedRequestState = new LatchedRequestStateHolder();
-    injector = Initialization.makeInjectorWithModules(
+    injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.<Module>of(
             new Module()
             {
@@ -227,7 +230,7 @@ public class JettyTest extends BaseJettyTest
   }
 
   @Test
-  @Ignore // this test will deadlock if it hits an issue, so ignored by default
+  @Disabled // this test will deadlock if it hits an issue, so ignored by default
   public void testTimeouts() throws Exception
   {
     // test for request timeouts properly not locking up all threads
@@ -252,7 +255,7 @@ public class JettyTest extends BaseJettyTest
                       try {
                         ListenableFuture<StatusResponseHolder> go =
                             client.go(
-                                new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/slow/hello")),
+                                new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/slow/hello")),
                                 StatusResponseHandler.getInstance()
                             );
                         startTime2 = System.currentTimeMillis();
@@ -286,53 +289,61 @@ public class JettyTest extends BaseJettyTest
   @Test
   public void testGzipResponseCompression() throws Exception
   {
-    final URL url = new URL("http://localhost:" + port + "/default");
+    final URL url = URIs.toURL("http://localhost:" + port + "/default");
     final HttpURLConnection get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty("Accept-Encoding", "gzip");
-    Assert.assertEquals("gzip", get.getContentEncoding());
-    Assert.assertEquals(
-        DEFAULT_RESPONSE_CONTENT,
-        IOUtils.toString(new GZIPInputStream(get.getInputStream()), StandardCharsets.UTF_8)
-    );
+    Assertions.assertEquals("gzip", get.getContentEncoding());
+    try (final InputStream inputStream = new GZIPInputStream(get.getInputStream())) {
+      Assertions.assertEquals(
+          DEFAULT_RESPONSE_CONTENT,
+          IOUtils.toString(inputStream, StandardCharsets.UTF_8)
+      );
+    }
 
     final HttpURLConnection post = (HttpURLConnection) url.openConnection();
     post.setRequestProperty("Accept-Encoding", "gzip");
     post.setRequestMethod("POST");
-    Assert.assertEquals("gzip", post.getContentEncoding());
-    Assert.assertEquals(
-        DEFAULT_RESPONSE_CONTENT,
-        IOUtils.toString(new GZIPInputStream(post.getInputStream()), StandardCharsets.UTF_8)
-    );
+    Assertions.assertEquals("gzip", post.getContentEncoding());
+    try (final InputStream inputStream = new GZIPInputStream(post.getInputStream())) {
+      Assertions.assertEquals(
+          DEFAULT_RESPONSE_CONTENT,
+          IOUtils.toString(inputStream, StandardCharsets.UTF_8)
+      );
+    }
 
     final HttpURLConnection getNoGzip = (HttpURLConnection) url.openConnection();
-    Assert.assertNotEquals("gzip", getNoGzip.getContentEncoding());
-    Assert.assertEquals(DEFAULT_RESPONSE_CONTENT, IOUtils.toString(getNoGzip.getInputStream(), StandardCharsets.UTF_8));
+    Assertions.assertNotEquals("gzip", getNoGzip.getContentEncoding());
+    try (final InputStream inputStream = getNoGzip.getInputStream()) {
+      Assertions.assertEquals(DEFAULT_RESPONSE_CONTENT, IOUtils.toString(inputStream, StandardCharsets.UTF_8));
+    }
 
     final HttpURLConnection postNoGzip = (HttpURLConnection) url.openConnection();
     postNoGzip.setRequestMethod("POST");
-    Assert.assertNotEquals("gzip", postNoGzip.getContentEncoding());
-    Assert.assertEquals(
-        DEFAULT_RESPONSE_CONTENT,
-        IOUtils.toString(postNoGzip.getInputStream(), StandardCharsets.UTF_8)
-    );
+    Assertions.assertNotEquals("gzip", postNoGzip.getContentEncoding());
+    try (final InputStream inputStream = postNoGzip.getInputStream()) {
+      Assertions.assertEquals(
+          DEFAULT_RESPONSE_CONTENT,
+          IOUtils.toString(inputStream, StandardCharsets.UTF_8)
+      );
+    }
   }
 
   // Tests that threads are not stuck when partial chunk is not finalized
   // https://bugs.eclipse.org/bugs/show_bug.cgi?id=424107
   @Test
-  @Ignore
+  @Disabled
   // above bug is not fixed in jetty for gzip encoding, and the chunk is still finalized instead of throwing exception.
   public void testChunkNotFinalized() throws Exception
   {
     ListenableFuture<InputStream> go =
         client.go(
-            new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/exception/exception")),
+            new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/exception/exception")),
             new InputStreamResponseHandler()
         );
     try {
       StringWriter writer = new StringWriter();
       IOUtils.copy(go.get(), writer, "utf-8");
-      Assert.fail("Should have thrown Exception");
+      Assertions.fail("Should have thrown Exception");
     }
     catch (IOException e) {
       // Expected.
@@ -352,7 +363,7 @@ public class JettyTest extends BaseJettyTest
           {
             try {
               ListenableFuture<InputStream> go = client.go(
-                  new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/exception/exception")),
+                  new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/exception/exception")),
                   new InputStreamResponseHandler()
               );
               StringWriter writer = new StringWriter();
@@ -375,14 +386,14 @@ public class JettyTest extends BaseJettyTest
   @Test
   public void testExtensionAuthFilter() throws Exception
   {
-    URL url = new URL("http://localhost:" + port + "/default");
+    final URL url = URIs.toURL("http://localhost:" + port + "/default");
     HttpURLConnection get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty(DummyAuthFilter.AUTH_HDR, DummyAuthFilter.SECRET_USER);
-    Assert.assertEquals(HttpServletResponse.SC_OK, get.getResponseCode());
+    Assertions.assertEquals(HttpServletResponse.SC_OK, get.getResponseCode());
 
     get = (HttpURLConnection) url.openConnection();
     get.setRequestProperty(DummyAuthFilter.AUTH_HDR, "hacker");
-    Assert.assertEquals(HttpServletResponse.SC_UNAUTHORIZED, get.getResponseCode());
+    Assertions.assertEquals(HttpServletResponse.SC_UNAUTHORIZED, get.getResponseCode());
   }
 
   @Test
@@ -393,10 +404,10 @@ public class JettyTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.POST, new URL("http://localhost:" + port + "/return"));
+    final Request request = new Request(HttpMethod.POST, URIs.toURL("http://localhost:" + port + "/return"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
-    Assert.assertEquals(text, new String(IOUtils.toByteArray(client.go(
+    Assertions.assertEquals(text, new String(IOUtils.toByteArray(client.go(
         request,
         new InputStreamResponseHandler()
     ).get()), Charset.defaultCharset()));
@@ -410,7 +421,7 @@ public class JettyTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.GET, new URL("http://localhost:" + port + "/latched/hello"));
+    final Request request = new Request(HttpMethod.GET, URIs.toURL("http://localhost:" + port + "/latched/hello"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
 
@@ -418,17 +429,17 @@ public class JettyTest extends BaseJettyTest
     latchedRequestState.reset();
     waitForJettyServerModuleActiveConnectionsZero(jsm);
 
-    Assert.assertEquals(0, jsm.getActiveConnections());
+    Assertions.assertEquals(0, jsm.getActiveConnections());
     ListenableFuture<InputStream> go = client.go(
         request,
         new InputStreamResponseHandler()
     );
     latchedRequestState.clientWaitForServerToStartRequest();
-    Assert.assertEquals(1, jsm.getActiveConnections());
+    Assertions.assertEquals(1, jsm.getActiveConnections());
     latchedRequestState.clientReadyToFinishRequest();
     go.get();
     waitForJettyServerModuleActiveConnectionsZero(jsm);
-    Assert.assertEquals(0, jsm.getActiveConnections());
+    Assertions.assertEquals(0, jsm.getActiveConnections());
   }
 
   @Test
@@ -439,7 +450,7 @@ public class JettyTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.GET, new URL("https://localhost:" + tlsPort + "/latched/hello"));
+    final Request request = new Request(HttpMethod.GET, URIs.toURL("https://localhost:" + tlsPort + "/latched/hello"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
     HttpClient client;
@@ -457,17 +468,17 @@ public class JettyTest extends BaseJettyTest
     latchedRequestState.reset();
 
     waitForJettyServerModuleActiveConnectionsZero(jsm);
-    Assert.assertEquals(0, jsm.getActiveConnections());
+    Assertions.assertEquals(0, jsm.getActiveConnections());
     ListenableFuture<InputStream> go = client.go(
         request,
         new InputStreamResponseHandler()
     );
     latchedRequestState.clientWaitForServerToStartRequest();
-    Assert.assertEquals(1, jsm.getActiveConnections());
+    Assertions.assertEquals(1, jsm.getActiveConnections());
     latchedRequestState.clientReadyToFinishRequest();
     go.get();
     waitForJettyServerModuleActiveConnectionsZero(jsm);
-    Assert.assertEquals(0, jsm.getActiveConnections());
+    Assertions.assertEquals(0, jsm.getActiveConnections());
   }
 
   @Test
@@ -484,7 +495,7 @@ public class JettyTest extends BaseJettyTest
     X509Certificate[] chain = new X509Certificate[]{mockX509Certificate};
 
     // The EndpointIdentificationAlgorithm should not be null as we set it to HTTPS earlier
-    Assert.assertNotNull(sslEngine.getSSLParameters().getEndpointIdentificationAlgorithm());
+    Assertions.assertNotNull(sslEngine.getSSLParameters().getEndpointIdentificationAlgorithm());
 
     CustomCheckX509TrustManager customCheckX509TrustManager = new CustomCheckX509TrustManager(
         mockX509ExtendedTrustManager,
@@ -505,7 +516,7 @@ public class JettyTest extends BaseJettyTest
     // The EndpointIdentificationAlgorithm should be null or empty Stringas the CustomCheckX509TrustManager
     // has validateServerHostnames set to false
     String endpointIdentificationAlgorithm = transformedSSLEngine.getSSLParameters().getEndpointIdentificationAlgorithm();
-    Assert.assertTrue(endpointIdentificationAlgorithm == null || endpointIdentificationAlgorithm.isEmpty());
+    Assertions.assertTrue(endpointIdentificationAlgorithm == null || endpointIdentificationAlgorithm.isEmpty());
   }
 
   private void waitForJettyServerModuleActiveConnectionsZero(JettyServerModule jsm) throws InterruptedException

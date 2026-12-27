@@ -42,7 +42,7 @@ Main classes:
   a multi-stage query.
 - [InputSpec](src/main/java/org/apache/druid/msq/input/InputSpec.java) represents an input to a stage. Links between
   stages are represented by [StageInputSpec](src/main/java/org/apache/druid/msq/input/stage/StageInputSpec.java).
-- [ShuffleSpec](src/main/java/org/apache/druid/msq/input/ShuffleSpec.java) represents the shuffle that happens as part
+- [ShuffleSpec](src/main/java/org/apache/druid/msq/kernel/ShuffleSpec.java) represents the shuffle that happens as part
   of stage output.
 
 ## Indexing service
@@ -94,9 +94,9 @@ Main classes:
   machine that drives execution on the controller.
 - [WorkerStageKernel](src/main/java/org/apache/druid/msq/kernel/worker/WorkerStageKernel.java) is the state machine
   that drives execution on workers.
-- [ControllerImpl](src/main/java/org/apache/druid/msq/kernel/exec/ControllerImpl.java) embeds a ControllerQueryKernel
+- [ControllerImpl](src/main/java/org/apache/druid/msq/exec/ControllerImpl.java) embeds a ControllerQueryKernel
   and handles controller-side execution beyond the state machine, including query planning, RPC, counters, and so on.
-- [WorkerImpl](src/main/java/org/apache/druid/msq/kernel/exec/WorkerImpl.java) embeds a WorkerStageKernel and handles
+- [WorkerImpl](src/main/java/org/apache/druid/msq/exec/WorkerImpl.java) embeds a WorkerStageKernel and handles
   worker-side execution beyond the state machine, including setup of processors, channels, counters, and so on.
 
 ## Statistics

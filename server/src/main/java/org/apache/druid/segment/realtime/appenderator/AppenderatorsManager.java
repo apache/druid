@@ -43,6 +43,7 @@ import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.server.SegmentManager;
 import org.apache.druid.server.ServerManager;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Interval;
 
 /**
@@ -104,6 +105,7 @@ public interface AppenderatorsManager
       String taskId,
       DataSchema schema,
       AppenderatorConfig config,
+      RuntimeInfo runtimeInfo,
       TaskDirectory taskDirectory,
       SegmentGenerationMetrics metrics,
       DataSegmentPusher dataSegmentPusher,

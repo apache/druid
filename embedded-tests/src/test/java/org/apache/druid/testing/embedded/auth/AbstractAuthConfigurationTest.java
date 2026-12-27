@@ -25,6 +25,8 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
+import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.calcite.avatica.AvaticaSqlException;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexing.common.task.Task;
@@ -35,10 +37,12 @@ import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.auth.BasicCredentials;
 import org.apache.druid.java.util.http.client.response.StatusResponseHolder;
 import org.apache.druid.msq.dart.controller.sql.DartSqlEngine;
-import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.Druids;
+import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.http.SqlTaskStatus;
+import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.TestHelper;
-import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.Action;
 import org.apache.druid.server.security.Resource;
 import org.apache.druid.server.security.ResourceAction;
@@ -47,6 +51,7 @@ import org.apache.druid.sql.avatica.DruidAvaticaJsonHandler;
 import org.apache.druid.testing.embedded.EmbeddedBroker;
 import org.apache.druid.testing.embedded.EmbeddedCoordinator;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
+import org.apache.druid.testing.embedded.EmbeddedDruidServer;
 import org.apache.druid.testing.embedded.EmbeddedHistorical;
 import org.apache.druid.testing.embedded.EmbeddedIndexer;
 import org.apache.druid.testing.embedded.EmbeddedOverlord;
@@ -55,8 +60,6 @@ import org.apache.druid.testing.embedded.EmbeddedRouter;
 import org.apache.druid.testing.embedded.indexing.MoreResources;
 import org.apache.druid.testing.embedded.junit5.EmbeddedClusterTestBase;
 import org.apache.druid.timeline.DataSegment;
-import org.jboss.netty.handler.codec.http.HttpMethod;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -107,7 +110,7 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
           Action.READ
       ),
       new ResourceAction(
-          new Resource(QueryContexts.ENGINE, ResourceType.QUERY_CONTEXT),
+          new Resource(QueryContextParameters.ENGINE.getName(), ResourceType.QUERY_CONTEXT),
           Action.WRITE
       ),
       new ResourceAction(
@@ -263,7 +266,8 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
         .addCommonProperty("druid.auth.unsecuredPaths", "[\"/druid/coordinator/v1/loadqueue\"]")
         .addCommonProperty("druid.auth.authorizeQueryContextParams", "true")
         .addCommonProperty("druid.msq.dart.enabled", "true")
-        .addCommonProperty("druid.sql.planner.authorizeSystemTablesDirectly", "true")
+        .addCommonProperty("druid.auth.authorizeSystemTablesDirectly", "true")
+        .addCommonProperty("druid.query.enableDruidEngineForSystemTables", "true")
         .addCommonProperty("druid.server.http.allowedHttpMethods", "[\"OPTIONS\"]")
         .addServer(coordinator)
         .addServer(overlord)
@@ -338,30 +342,32 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
         getServerUrl(broker) + "/druid/v2/datasources/auth_test"
     );
 
-    // as user that can only read auth_test
-    final String expectedMsg = "{\"Access-Check-Result\":\"" + Access.DEFAULT_ERROR_MESSAGE + "\"}";
-    verifySystemSchemaQueryIsForbidden(
+    // As a user that can only read auth_test. This cluster runs with the default
+    // druid.sql.planner.authorizeTableVisibility = true, so the sys tables are not visible to this user at all and
+    // naming one is a validation error rather than an authorization error. (With authorizeTableVisibility = false
+    // these would instead be forbidden.)
+    verifySystemSchemaQueryIsNotFound(
         datasourceOnlyUserClient,
         SYS_SCHEMA_SEGMENTS_QUERY,
-        expectedMsg
+        "segments"
     );
 
-    verifySystemSchemaQueryIsForbidden(
+    verifySystemSchemaQueryIsNotFound(
         datasourceOnlyUserClient,
         SYS_SCHEMA_SERVERS_QUERY,
-        expectedMsg
+        "servers"
     );
 
-    verifySystemSchemaQueryIsForbidden(
+    verifySystemSchemaQueryIsNotFound(
         datasourceOnlyUserClient,
         SYS_SCHEMA_SERVER_SEGMENTS_QUERY,
-        expectedMsg
+        "server_segments"
     );
 
-    verifySystemSchemaQueryIsForbidden(
+    verifySystemSchemaQueryIsNotFound(
         datasourceOnlyUserClient,
         SYS_SCHEMA_TASKS_QUERY,
-        expectedMsg
+        "tasks"
     );
   }
 
@@ -461,7 +467,7 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
     verifySystemSchemaQuery(
         stateOnlyUserClient,
         SYS_SCHEMA_SERVER_SEGMENTS_QUERY,
-        "server,segment_id"
+        "server,segment_id,datasource"
     );
 
     verifySystemSchemaQuery(
@@ -640,6 +646,48 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
     verifyGroupMappingsInvalidAuthNameFails();
   }
 
+  /**
+   * Native {@code systemTable} queries sent to {@code /druid/v2/} authorize the caller on the Broker, the Router, the
+   * Coordinator and the Overlord.
+   */
+  @Test
+  public void test_nativeSystemTableQuery_authorizedOnEveryService()
+  {
+    assertNativeSystemTableQueryStatus(getHttpClient(User.ADMIN), HttpResponseStatus.OK);
+
+    // Neither user has SYSTEM_TABLE READ on server_properties, so both are denied before the table's own STATE READ
+    // check runs.
+    for (final User user : List.of(User.DATASOURCE_ONLY_USER, User.DATASOURCE_AND_SYS_USER)) {
+      assertNativeSystemTableQueryStatus(getHttpClient(user), HttpResponseStatus.FORBIDDEN);
+    }
+  }
+
+  /**
+   * Sends a native {@code sys.server_properties} Scan to {@code /druid/v2/} on the Broker, the Router, the Coordinator
+   * and the Overlord, each of which reads its own rows of the table, and checks every response status.
+   */
+  protected void assertNativeSystemTableQueryStatus(final HttpClient client, final HttpResponseStatus expectedStatus)
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                  .dataSource(new SystemTableDataSource("server_properties"))
+                                  .eternityInterval()
+                                  .columns("server", "property")
+                                  .limit(5)
+                                  .build();
+    for (final EmbeddedDruidServer<?> server : List.of(broker, router, coordinator, overlord)) {
+      final StatusResponseHolder response = HttpUtil.makeRequest(
+          client,
+          HttpMethod.POST,
+          getServerUrl(server) + "/druid/v2/",
+          query,
+          expectedStatus
+      );
+      if (HttpResponseStatus.OK.equals(expectedStatus)) {
+        Assertions.assertTrue(response.getContent().contains("\"events\""), response.getContent());
+      }
+    }
+  }
+
   @Test
   public void testMaliciousUser()
   {
@@ -807,7 +855,7 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
   )
   {
     final Map<String, Object> dartContext = new HashMap<>(context);
-    dartContext.put(QueryContexts.ENGINE, DartSqlEngine.NAME);
+    dartContext.put(QueryContextParameters.ENGINE.getName(), DartSqlEngine.NAME);
     return makeSQLQueryRequest(httpClient, query, "/druid/v2/sql", dartContext, expectedStatus);
   }
 
@@ -872,6 +920,28 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
     StatusResponseHolder responseHolder = makeSQLQueryRequest(client, query, HttpResponseStatus.FORBIDDEN);
     Assertions.assertEquals(responseHolder.getStatus(), HttpResponseStatus.FORBIDDEN);
     Assertions.assertEquals(responseHolder.getContent(), expectedErrorMessage);
+  }
+
+  /**
+   * Verifies that a sys table is not visible to the user at all, i.e. that naming it is a validation error rather
+   * than an authorization error. This is the behavior when {@code druid.sql.planner.authorizeTableVisibility} is
+   * true (the default) and the user lacks READ on the corresponding SYSTEM_TABLE resource.
+   */
+  private void verifySystemSchemaQueryIsNotFound(
+      HttpClient client,
+      String query,
+      String expectedMissingTable
+  )
+  {
+    final StatusResponseHolder responseHolder =
+        makeSQLQueryRequest(client, query, HttpResponseStatus.BAD_REQUEST);
+    Assertions.assertEquals(HttpResponseStatus.BAD_REQUEST, responseHolder.getStatus());
+
+    final String content = responseHolder.getContent();
+    Assertions.assertTrue(
+        content.contains("Object '" + expectedMissingTable + "' not found within 'sys'"),
+        StringUtils.format("Expected [%s] to be not found within 'sys', but got[%s]", expectedMissingTable, content)
+    );
   }
 
   protected String getBrokerAvacticaUrl()
@@ -1000,9 +1070,10 @@ public abstract class AbstractAuthConfigurationTest extends EmbeddedClusterTestB
         + "localhost:8091,localhost,8091,-1,indexer,_default_tier,0,0,";
 
     adminServerSegments = StringUtils.format(
-        "server,segment_id\n"
-        + "localhost:8083,%s",
-        segmentId
+        "server,segment_id,datasource\n"
+        + "localhost:8083,%s,%s",
+        segmentId,
+        dataSource
     );
   }
 

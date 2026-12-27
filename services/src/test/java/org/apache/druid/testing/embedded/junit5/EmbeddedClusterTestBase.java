@@ -96,6 +96,7 @@ public abstract class EmbeddedClusterTestBase
     cluster = createCluster();
     cluster.setTestClassName(getClass().getSimpleName());
     cluster.start();
+    cluster.callApi().waitForRoutersToDiscoverBrokers();
   }
 
   @AfterAll

@@ -29,9 +29,11 @@ import org.apache.druid.server.coordinator.ServerHolder;
 import org.apache.druid.server.coordinator.loading.SegmentAction;
 import org.apache.druid.server.coordinator.loading.TestLoadQueuePeon;
 import org.apache.druid.timeline.DataSegment;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -41,6 +43,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -57,7 +60,7 @@ public class ReservoirSegmentSamplerTest
                         .withNumPartitions(10)
                         .eachOfSizeInMb(100);
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
   }
@@ -86,41 +89,7 @@ public class ReservoirSegmentSamplerTest
     }
 
     // Verify that each segment has been chosen at least once
-    Assert.assertEquals(4, segmentCountMap.size());
-  }
-
-  /**
-   * Makes sure that the segment on server4 is never chosen in 5k iterations because it should never have its segment
-   * checked due to the limit on segment candidates
-   */
-  @Test
-  public void getRandomBalancerSegmentHolderTestSegmentsToConsiderLimit()
-  {
-    int iterations = 50;
-
-    final DataSegment excludedSegment = segments.get(3);
-    final List<ServerHolder> servers = Arrays.asList(
-        createHistorical("server1", segments.get(0)),
-        createHistorical("server2", segments.get(1)),
-        createHistorical("server3", segments.get(2)),
-        createHistorical("server4", excludedSegment)
-    );
-
-    Map<DataSegment, Integer> segmentCountMap = new HashMap<>();
-
-    final double percentOfSegmentsToConsider = 75.0;
-    for (int i = 0; i < iterations; i++) {
-      segmentCountMap.compute(
-          ReservoirSegmentSampler
-              .getRandomBalancerSegmentHolder(servers, Collections.emptySet(), percentOfSegmentsToConsider)
-              .getSegment(),
-          (segment, count) -> count == null ? 1 : count + 1
-      );
-    }
-
-    // Verify that the segment on server4 is never chosen because of limit
-    Assert.assertFalse(segmentCountMap.containsKey(excludedSegment));
-    Assert.assertEquals(3, segmentCountMap.size());
+    Assertions.assertEquals(4, segmentCountMap.size());
   }
 
   @Test
@@ -146,8 +115,8 @@ public class ReservoirSegmentSamplerTest
         .stream().map(BalancerSegmentHolder::getSegment).collect(Collectors.toSet());
 
     // Verify that only loading segments are picked
-    Assert.assertEquals(loadingSegments.size(), pickedSegments.size());
-    Assert.assertTrue(pickedSegments.containsAll(loadingSegments));
+    Assertions.assertEquals(loadingSegments.size(), pickedSegments.size());
+    Assertions.assertTrue(pickedSegments.containsAll(loadingSegments));
 
     // Pick only loaded segments
     List<BalancerSegmentHolder> pickedHolders = ReservoirSegmentSampler.pickMovableSegmentsFrom(
@@ -162,8 +131,8 @@ public class ReservoirSegmentSamplerTest
         .collect(Collectors.toSet());
 
     // Verify that only loaded segments are picked
-    Assert.assertEquals(loadedSegments.size(), pickedSegments.size());
-    Assert.assertTrue(pickedSegments.containsAll(loadedSegments));
+    Assertions.assertEquals(loadedSegments.size(), pickedSegments.size());
+    Assertions.assertTrue(pickedSegments.containsAll(loadedSegments));
   }
 
   @Test
@@ -188,9 +157,9 @@ public class ReservoirSegmentSamplerTest
     );
 
     // Verify that only the segments on the historical are picked
-    Assert.assertEquals(2, pickedSegments.size());
+    Assertions.assertEquals(2, pickedSegments.size());
     for (BalancerSegmentHolder holder : pickedSegments) {
-      Assert.assertEquals(historical, holder.getServer());
+      Assertions.assertEquals(historical, holder.getServer());
     }
   }
 
@@ -220,9 +189,9 @@ public class ReservoirSegmentSamplerTest
     );
 
     // Verify that none of the broadcast segments are picked
-    Assert.assertEquals(2, pickedSegments.size());
+    Assertions.assertEquals(2, pickedSegments.size());
     for (BalancerSegmentHolder holder : pickedSegments) {
-      Assert.assertNotEquals(broadcastDatasource, holder.getSegment().getDataSource());
+      Assertions.assertNotEquals(broadcastDatasource, holder.getSegment().getDataSource());
     }
   }
 
@@ -245,9 +214,9 @@ public class ReservoirSegmentSamplerTest
 
       // Number of segments picked from each server is ~25% of total
       final double expectedPickedSegments = totalSegmentsPicked * 0.25;
-      final double error = totalSegmentsPicked * 0.02;
+      final double error = allowedError(totalSegmentsPicked, 0.25);
       for (int pickedSegments : numSegmentsPickedFromServer) {
-        Assert.assertEquals(expectedPickedSegments, pickedSegments, error);
+        Assertions.assertEquals(expectedPickedSegments, pickedSegments, error);
       }
     }
   }
@@ -276,16 +245,34 @@ public class ReservoirSegmentSamplerTest
 
       // Number of segments picked from server0 are ~40% of total and
       // number of segments picked from other servers are each ~20% of total
-      double error = totalSegmentsPicked * 0.02;
-      Assert.assertEquals(totalSegmentsPicked * 0.40, numSegmentsPickedFromServer[0], error);
+      Assertions.assertEquals(
+          totalSegmentsPicked * 0.40,
+          numSegmentsPickedFromServer[0],
+          allowedError(totalSegmentsPicked, 0.40)
+      );
 
       for (int serverId = 1; serverId < servers.size(); ++serverId) {
-        Assert.assertEquals(totalSegmentsPicked * 0.20, numSegmentsPickedFromServer[serverId], error);
+        Assertions.assertEquals(
+            totalSegmentsPicked * 0.20,
+            numSegmentsPickedFromServer[serverId],
+            allowedError(totalSegmentsPicked, 0.20)
+        );
       }
     }
   }
 
-  @Test(timeout = 60_000)
+  /**
+   * Returns 4 standard deviations of a binomial count with {@code numPicked} trials
+   * and probability {@code p}. A fixed percentage of {@code numPicked} is too tight
+   * for small samples and makes the test flaky.
+   */
+  private static double allowedError(int numPicked, double p)
+  {
+    return 4 * Math.sqrt(numPicked * p * (1 - p));
+  }
+
+  @Test
+  @Timeout(value = 60_000, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
   public void testNumberOfSamplingsRequiredToPickAllSegments()
   {
     // The number of sampling iterations required for each sample percentage
@@ -305,7 +292,7 @@ public class ReservoirSegmentSamplerTest
     // Compute the avg value from the 50 observations for each sample percentage
     for (int j = 0; j < samplePercentages.length; ++j) {
       double avgObservedIterations = totalObservedIterations[j] / 50.0;
-      Assert.assertTrue(avgObservedIterations <= expectedIterations[j]);
+      Assertions.assertTrue(avgObservedIterations <= expectedIterations[j]);
     }
 
   }

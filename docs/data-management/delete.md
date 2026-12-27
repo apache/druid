@@ -24,7 +24,7 @@ title: "Data deletion"
 
 ## Delete data for a time range manually
 
-Apache Druid stores data [partitioned by time chunk](../design/storage.md) and supports
+Apache&circledR; Druid stores data [partitioned by time chunk](../design/storage.md) and supports
 deleting data for time chunks by dropping segments. This is a fast, metadata-only operation.
 
 Deletion by time range happens in two steps:
@@ -80,9 +80,7 @@ Deleting an entire table works the same way as [deleting part of a table by time
 mark all segments unused using the Coordinator API or web console. Then, optionally, delete it permanently using a
 [`kill` task](#kill-task).
 
-<a name="kill-task"></a>
-
-## Delete data permanently using `kill` tasks
+## Delete data permanently using `kill` tasks {/* #kill-task */}
 
 Data that has been overwritten or soft-deleted still remains as segments that have been marked unused. You can use a
 `kill` task to permanently delete this data.
@@ -112,26 +110,35 @@ Some of the parameters used in the task payload are further explained below:
 | `limit`     | null (no limit) | Maximum number of segments for the kill task to delete.|
 | `maxUsedStatusLastUpdatedTime` | null (no cutoff) | Maximum timestamp used as a cutoff to include unused segments. The kill task only considers segments which lie in the specified `interval` and were marked as unused no later than this time. The default behavior is to kill all unused segments in the `interval` regardless of when they where marked as unused.|
 
-
-**WARNING:** The `kill` task permanently removes all information about the affected segments from the metadata store and
+:::warning
+- The `kill` task permanently removes all information about the affected segments from the metadata store and
 deep storage. This operation cannot be undone.
+- When using [concurrent locks](../ingestion/concurrent-append-replace.md) to run a `kill` task, ensure to keep a large
+enough buffer period before killing segments after they have been marked as unused. Otherwise, there may be a potential
+data loss if a concurrent append job upgrades one of the segments that are being killed.
+:::
 
 ### Auto-kill data using Coordinator duties
+
+:::warning
+Auto-kill of unused segments on the Coordinator is deprecated and will be removed in a future release.
+Use [auto-kill on the Overlord](#auto-kill-data-on-the-overlord) instead.
+:::
 
 Instead of submitting `kill` tasks manually to permanently delete data for a given interval, you can enable auto-kill of unused segments on the Coordinator.
 The Coordinator runs a duty periodically to identify intervals containing unused segments that are eligible for kill. It then launches a `kill` task for each of these intervals.
 
 Refer to [Data management on the Coordinator](../configuration/index.md#data-management) to configure auto-kill of unused segments on the Coordinator.
 
-### Auto-kill data on the Overlord (Experimental)
+### Auto-kill data on the Overlord
 
 :::info
-This is an experimental feature that:
+This feature:
 - Can be used only if [segment metadata caching](../configuration/index.md#segment-metadata-cache) is enabled on the Overlord.
 - MUST NOT be used if auto-kill of unused segments is already enabled on the Coordinator.
 :::
 
-This is an experimental feature to run kill tasks in an "embedded" mode on the Overlord itself.
+The Overlord can run kill tasks in an "embedded" mode, within the Overlord process itself.
 
 These embedded tasks offer several advantages over auto-kill performed by the Coordinator as they:
 - avoid a lot of unnecessary REST API calls to the Overlord from tasks or the Coordinator.
@@ -139,10 +146,10 @@ These embedded tasks offer several advantages over auto-kill performed by the Co
 - run on the Overlord and do not take up task slots.
 - finish faster as they save on the overhead of launching a task process.
 - kill a small number of segments per task, to ensure that locks on an interval are not held for too long.
-- skip locked intervals to avoid head-of-line blocking in kill tasks.
+- use a dedicated `KILL` lock type which allows killing of segments in the background while an ingestion proceeds for the same interval.
 - require little to no configuration.
 - can keep up with a large number of unused segments in the cluster.
 - take advantage of the segment metadata cache on the Overlord.
 
-Refer to [Auto-kill unused segments on the Overlord](../configuration/index.md#auto-kill-unused-segments-experimental) to configure auto-kill of unused segments on the Overlord.
+Refer to [Auto-kill unused segments on the Overlord](../configuration/index.md#auto-kill-unused-segments) to configure auto-kill of unused segments on the Overlord.
 See [Auto-kill metrics](../operations/metrics.md#auto-kill-unused-segments) for the metrics emitted by embedded kill tasks.

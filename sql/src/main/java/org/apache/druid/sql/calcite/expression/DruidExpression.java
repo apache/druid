@@ -154,15 +154,6 @@ public class DruidExpression
    * @deprecated use {@link #functionCall(String)} instead
    */
   @Deprecated
-  public static String functionCall(final String functionName, final List<DruidExpression> args)
-  {
-    return functionCall(functionName).compile(args);
-  }
-
-  /**
-   * @deprecated use {@link #functionCall(String)} instead
-   */
-  @Deprecated
   public static String functionCall(final String functionName, final DruidExpression... args)
   {
     return functionCall(functionName).compile(Arrays.asList(args));
@@ -295,23 +286,6 @@ public class DruidExpression
   }
 
   /**
-   * @deprecated use {@link #ofExpression(ColumnType, ExpressionGenerator, List)} instead to participate in virtual
-   * column and expression optimization
-   */
-  @Deprecated
-  public static DruidExpression fromExpression(final String expression)
-  {
-    return new DruidExpression(
-        NodeType.EXPRESSION,
-        null,
-        null,
-        new LiteralExpressionGenerator(expression),
-        Collections.emptyList(),
-        null
-    );
-  }
-
-  /**
    * @deprecated use {@link #ofFunctionCall(ColumnType, String, List)} instead to participate in virtual column and
    * expression optimization
    */
@@ -322,7 +296,7 @@ public class DruidExpression
         NodeType.EXPRESSION,
         null,
         null,
-        new LiteralExpressionGenerator(functionCall(functionName, args)),
+        new LiteralExpressionGenerator(functionCall(functionName).compile(args)),
         Collections.emptyList(),
         null
     );
@@ -502,6 +476,25 @@ public class DruidExpression
         expressionGenerator,
         newArgs,
         virtualColumnCreator
+    );
+  }
+
+  /**
+   * Returns a copy of this expression as {@link NodeType#SPECIALIZED} backed by a plain
+   * {@link ExpressionVirtualColumn}. When used as an argument of another {@link NodeType#SPECIALIZED} expression, the
+   * {@link org.apache.druid.sql.calcite.rel.VirtualColumnRegistry} will lift this expression into its own virtual
+   * column and replace the argument with a direct column reference to it, which allows the parent virtual column to
+   * reference it.
+   */
+  public DruidExpression asSpecialized()
+  {
+    return new DruidExpression(
+        NodeType.SPECIALIZED,
+        druidType,
+        simpleExtraction,
+        expressionGenerator,
+        arguments,
+        DEFAULT_VIRTUAL_COLUMN_BUILDER
     );
   }
 

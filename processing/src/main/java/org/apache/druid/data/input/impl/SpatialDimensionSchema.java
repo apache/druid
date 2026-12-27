@@ -21,12 +21,14 @@ package org.apache.druid.data.input.impl;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.netty.util.SuppressForbidden;
 
 import java.util.List;
 
 /**
  */
 @Deprecated
+@SuppressForbidden(reason = "SpatialDimensionSchema")
 public class SpatialDimensionSchema
 {
   private final String dimName;

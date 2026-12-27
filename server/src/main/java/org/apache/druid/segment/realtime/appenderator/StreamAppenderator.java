@@ -67,6 +67,7 @@ import org.apache.druid.segment.SchemaPayloadPlus;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentSchemaMapping;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.IncrementalIndexAddResult;
 import org.apache.druid.segment.incremental.ParseExceptionHandler;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
@@ -75,6 +76,7 @@ import org.apache.druid.segment.loading.DataSegmentPusher;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.apache.druid.segment.metadata.FingerprintGenerator;
+import org.apache.druid.segment.projections.ClusteredValueGroupsBaseTableSchema;
 import org.apache.druid.segment.realtime.FireHydrant;
 import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.segment.realtime.sink.Sink;
@@ -151,6 +153,7 @@ public class StreamAppenderator implements Appenderator
   private final Set<SegmentIdWithShardSpec> droppingSinks = Sets.newConcurrentHashSet();
   private final long maxBytesTuningConfig;
   private final boolean skipBytesInMemoryOverheadCheck;
+  private final SwappedIndexReleaseGate swappedIndexReleaseGate;
 
   private final QuerySegmentWalker texasRanger;
   // This variable updated in add(), persist(), and drop()
@@ -250,6 +253,8 @@ public class StreamAppenderator implements Appenderator
 
     maxBytesTuningConfig = tuningConfig.getMaxBytesInMemoryOrDefault();
     skipBytesInMemoryOverheadCheck = tuningConfig.isSkipBytesInMemoryOverheadCheck();
+    final int persistExecutorCapacity = tuningConfig.getNumPersistThreads() + tuningConfig.getMaxPendingPersists();
+    swappedIndexReleaseGate = new SwappedIndexReleaseGate(persistExecutorCapacity);
     this.centralizedDatasourceSchemaConfig = centralizedDatasourceSchemaConfig;
     this.sinkSchemaAnnouncer = new SinkSchemaAnnouncer();
 
@@ -280,6 +285,12 @@ public class StreamAppenderator implements Appenderator
   public String getDataSource()
   {
     return schema.getDataSource();
+  }
+
+  @Override
+  public SwappedIndexReleaseGate getSwappedIndexReleaseGate()
+  {
+    return swappedIndexReleaseGate;
   }
 
   @Override
@@ -453,7 +464,7 @@ public class StreamAppenderator implements Appenderator
         isPersistRequired = true;
       }
     }
-    return new AppenderatorAddResult(identifier, sink.getNumRows(), isPersistRequired);
+    return new AppenderatorAddResult(identifier, sink.getNumRows(), isPersistRequired, addResult.getParseException());
   }
 
   @Override
@@ -520,7 +531,7 @@ public class StreamAppenderator implements Appenderator
           tuningConfig.getIndexSpec(),
           Collections.emptyList()
       );
-      bytesCurrentlyInMemory.addAndGet(calculateSinkMemoryInUsed(retVal));
+      bytesCurrentlyInMemory.addAndGet(calculateSinkMemoryInUsed());
 
       // Add sink prior to announcing it, to ensure it is immediately queryable.
       addSink(identifier, retVal);
@@ -673,6 +684,7 @@ public class StreamAppenderator implements Appenderator
         totalHydrantsPersisted.add(1);
       }
     }
+    swappedIndexReleaseGate.trackGroup(Lists.transform(indexesToPersist, pair -> pair.lhs));
     log.debug("Submitting persist runnable for dataSource[%s]", schema.getDataSource());
 
     final Object commitMetadata = committer == null ? null : committer.getMetadata();
@@ -751,8 +763,8 @@ public class StreamAppenderator implements Appenderator
               throw e;
             }
             finally {
-              metrics.setPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
-              metrics.incrementPersistTimeMillis(persistStopwatch.millisElapsed());
+              metrics.incrementPersistCpuTime(JvmUtils.safeGetThreadCpuTime() - startPersistCpuNanos);
+              metrics.incrementPersistTimeNanos(persistStopwatch.nanosElapsed());
               metrics.incrementNumPersists();
               persistStopwatch.stop();
             }
@@ -942,7 +954,7 @@ public class StreamAppenderator implements Appenderator
       final File mergedFile;
       final DataSegment mergedSegment;
       final Stopwatch mergeStopwatch = Stopwatch.createStarted();
-      final long mergeTimeMillis;
+      final long mergeTimeNanos;
       final long startMergeCpuNanos = JvmUtils.safeGetThreadCpuTime();
       List<QueryableIndex> indexes = new ArrayList<>();
       Closer closer = Closer.create();
@@ -969,17 +981,25 @@ public class StreamAppenderator implements Appenderator
         );
 
         metrics.setMergeCpuTime(JvmUtils.safeGetThreadCpuTime() - startMergeCpuNanos);
-        mergeTimeMillis = mergeStopwatch.millisElapsed();
-        metrics.setMergeTime(mergeTimeMillis);
+        mergeTimeNanos = mergeStopwatch.nanosElapsed();
+        metrics.setMergeTime(mergeTimeNanos);
 
-        log.debug("Segment[%s] built in %,dms.", identifier, mergeTimeMillis);
+        log.debug("Segment[%s] built in %,dms.", identifier, TimeUnit.NANOSECONDS.toMillis(mergeTimeNanos));
         QueryableIndex index = indexIO.loadIndex(mergedFile);
         closer.register(index);
+        // Clustered segments have no top-level columns (getAvailableDimensions() is empty); their logical
+        // dimensions live on the cluster summary and are identical across all groups, so source the published
+        // dimensions list from there.
+        final ClusteredValueGroupsBaseTableSchema clusterSummary = index.getClusteredBaseSummary();
+        final List<String> dimensions = clusterSummary == null
+                                        ? Lists.newArrayList(index.getAvailableDimensions().iterator())
+                                        : new ArrayList<>(clusterSummary.getDimensionNames());
         mergedSegment =
             sink.getSegment()
                 .toBuilder()
-                .dimensions(Lists.newArrayList(index.getAvailableDimensions().iterator()))
+                .dimensions(dimensions)
                 .totalRows(index.getNumRows())
+                .clusterGroups(clusterSummary == null ? null : clusterSummary.toClusterGroupTuples())
                 .build();
       }
       catch (Throwable t) {
@@ -1005,7 +1025,7 @@ public class StreamAppenderator implements Appenderator
           segment.getSize(),
           segment.getTotalRows(),
           indexes.size(),
-          mergeTimeMillis,
+          TimeUnit.NANOSECONDS.toMillis(mergeTimeNanos),
           pushTimeMillis,
           objectMapper.writeValueAsString(segment.getLoadSpec())
       );
@@ -1172,12 +1192,53 @@ public class StreamAppenderator implements Appenderator
     }
   }
 
-  public void registerUpgradedPendingSegment(PendingSegmentRecord pendingSegmentRecord) throws IOException
+  /**
+   * Result of a {@link #registerUpgradedPendingSegment} call. Each skipped outcome carries the human-readable
+   * {@link #getReason() reason} emitted as the {@code reason} metric dimension.
+   */
+  public enum PendingSegmentUpgradeResult
+  {
+    ANNOUNCED(null),
+    /** The task holds no pending segment matching upgradedFromSegmentId (request targeted the wrong task). */
+    SKIPPED_UNKNOWN_BASE("unknown base sink"),
+    /** The base sink is gone even though this task once held it. */
+    SKIPPED_NO_SINK("base sink already dropped"),
+    /** The base sink is being dropped (handoff in progress); the durable path re-announces at the new version. */
+    SKIPPED_DROPPING("dropping base sink");
+
+    @Nullable
+    private final String reason;
+
+    PendingSegmentUpgradeResult(@Nullable String reason)
+    {
+      this.reason = reason;
+    }
+
+    /**
+     * Reason a request was skipped, for the {@code reason} metric dimension; null for {@link #ANNOUNCED}.
+     */
+    @Nullable
+    public String getReason()
+    {
+      return reason;
+    }
+  }
+
+  public PendingSegmentUpgradeResult registerUpgradedPendingSegment(PendingSegmentRecord pendingSegmentRecord) throws IOException
   {
     SegmentIdWithShardSpec basePendingSegment = idToPendingSegment.get(pendingSegmentRecord.getUpgradedFromSegmentId());
     SegmentIdWithShardSpec upgradedPendingSegment = pendingSegmentRecord.getId();
-    if (!sinks.containsKey(basePendingSegment) || droppingSinks.contains(basePendingSegment)) {
-      return;
+    if (basePendingSegment == null || droppingSinks.contains(basePendingSegment) || !sinks.containsKey(basePendingSegment)) {
+      if (basePendingSegment == null) {
+        // This task never allocated a segment matching upgradedFromSegmentId, i.e. the request targeted the wrong task.
+        return PendingSegmentUpgradeResult.SKIPPED_UNKNOWN_BASE;
+      } else if (droppingSinks.contains(basePendingSegment)) {
+        // Expected during handoff: the base sink is being dropped.
+        return PendingSegmentUpgradeResult.SKIPPED_DROPPING;
+      } else {
+        // Unexpected: the base sink is gone even though this task once held it.
+        return PendingSegmentUpgradeResult.SKIPPED_NO_SINK;
+      }
     }
 
     final Sink sink = sinks.get(basePendingSegment);
@@ -1192,6 +1253,8 @@ public class StreamAppenderator implements Appenderator
     segmentAnnouncer.announceSegment(newSegment);
     baseSegmentToUpgradedSegments.get(basePendingSegment).add(upgradedPendingSegment);
     upgradedSegmentToBaseSegment.put(upgradedPendingSegment, basePendingSegment);
+    log.info("Announced upgraded segment[%s] for base segment[%s] on task[%s]", upgradedPendingSegment, basePendingSegment, myId);
+    return PendingSegmentUpgradeResult.ANNOUNCED;
   }
 
   private DataSegment getUpgradedSegment(DataSegment baseSegment, SegmentIdWithShardSpec upgradedVersion)
@@ -1474,7 +1537,7 @@ public class StreamAppenderator implements Appenderator
       // i.e. those that haven't been persisted for *InMemory counters, or pushed to deep storage for the total counter.
       rowsCurrentlyInMemory.addAndGet(-sink.getNumRowsInMemory());
       bytesCurrentlyInMemory.addAndGet(-sink.getBytesInMemory());
-      bytesCurrentlyInMemory.addAndGet(-calculateSinkMemoryInUsed(sink));
+      bytesCurrentlyInMemory.addAndGet(-calculateSinkMemoryInUsed());
       for (FireHydrant hydrant : sink) {
         // Decrement memory used by all Memory Mapped Hydrant
         if (!hydrant.equals(sink.getCurrHydrant())) {
@@ -1536,7 +1599,7 @@ public class StreamAppenderator implements Appenderator
                 if (cache != null) {
                   cache.close(SinkQuerySegmentWalker.makeHydrantCacheIdentifier(hydrant));
                 }
-                hydrant.swapSegment(null);
+                swapOutIndex(hydrant, null);
               }
 
               if (removeOnDiskData) {
@@ -1701,10 +1764,10 @@ public class StreamAppenderator implements Appenderator
             numRows
         );
 
-        indexToPersist.swapSegment(new QueryableIndexSegment(
-            indexIO.loadIndex(persistedFile),
-            indexToPersist.getSegmentId()
-        ));
+        swapOutIndex(
+            indexToPersist,
+            new QueryableIndexSegment(indexIO.loadIndex(persistedFile), indexToPersist.getSegmentId())
+        );
 
         return numRows;
       }
@@ -1734,6 +1797,24 @@ public class StreamAppenderator implements Appenderator
     }
   }
 
+  /**
+   * Swaps out the hydrant's segment. If that takes an in-memory index out of service while queries are still reading
+   * it, counts the index in {@link SegmentGenerationMetrics#unreleasedPersistBytes()} until the last of them releases
+   * it. That heap is held only by queries: it is no longer part of {@link #bytesCurrentlyInMemory}.
+   */
+  private void swapOutIndex(FireHydrant hydrant, @Nullable Segment newSegment)
+  {
+    final IncrementalIndex index = hydrant.getIndex();
+    if (index == null) {
+      hydrant.swapSegment(newSegment);
+      return;
+    }
+    final long bytes = index.getBytesInMemory().get();
+    hydrant.swapSegment(newSegment);
+    metrics.addUnreleasedPersistBytes(bytes);
+    hydrant.addIndexClosedListener(() -> metrics.addUnreleasedPersistBytes(-bytes));
+  }
+
   private int calculateMMappedHydrantMemoryInUsed(FireHydrant hydrant)
   {
     if (skipBytesInMemoryOverheadCheck) {
@@ -1749,7 +1830,7 @@ public class StreamAppenderator implements Appenderator
     return total;
   }
 
-  private int calculateSinkMemoryInUsed(Sink sink)
+  private int calculateSinkMemoryInUsed()
   {
     if (skipBytesInMemoryOverheadCheck) {
       return 0;

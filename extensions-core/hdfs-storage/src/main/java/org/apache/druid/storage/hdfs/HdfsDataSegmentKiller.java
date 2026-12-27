@@ -29,6 +29,7 @@ import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.segment.loading.DataSegmentKiller;
 import org.apache.druid.segment.loading.SegmentLoadingException;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
@@ -64,57 +65,99 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
     return new Path(String.valueOf(segment.getLoadSpec().get(PATH_KEY)));
   }
 
+  private static boolean isUncompressedDirectorySegment(final String filename)
+  {
+    if ("index".equals(filename)) {
+      return true;
+    }
+    final String[] segmentParts = filename.split("_");
+    return segmentParts.length >= 2
+           && segmentParts.length <= 3
+           && StringUtils.isNumeric(segmentParts[0])
+           && "index".equals(segmentParts[segmentParts.length - 1]);
+  }
+
   @Override
   public void kill(DataSegment segment) throws SegmentLoadingException
   {
     final Path segmentPath = getPath(segment);
     log.info("Killing segment[%s] mapped to path[%s]", segment.getId(), segmentPath);
 
-    try (final FileSystem fs = segmentPath.getFileSystem(config)) {
-      String filename = segmentPath.getName();
-      if (!filename.endsWith(".zip")) {
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(segmentPath, config)) {
+      final FileSystem fs = handle.get();
+      final String filename = segmentPath.getName();
+      final CompressionUtils.Format compressionFormat = CompressionUtils.Format.fromFileName(filename);
+
+      final String nameWithoutExtension = compressionFormat == null
+        ? filename
+        : filename.substring(0, filename.length() - compressionFormat.getSuffix().length());
+
+      final boolean hasSupportedCompressionFormat =
+        compressionFormat == CompressionUtils.Format.ZIP
+          || compressionFormat == CompressionUtils.Format.LZ4;
+
+      final boolean hasNoExtension = compressionFormat == null;
+
+      if (!hasNoExtension && !hasSupportedCompressionFormat) {
         throw new SegmentLoadingException("Unknown file type[%s]", segmentPath);
-      } else {
-
-        if (!fs.exists(segmentPath)) {
-          log.warn("Segment path [%s] does not exist", segmentPath);
-          return;
-        }
-
-        // There are 3 supported path formats:
-        //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum/index.zip
-        //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_index.zip
-        //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_UUID_index.zip
-        String[] zipParts = filename.split("_");
-
-        Path descriptorPath = new Path(segmentPath.getParent(), "descriptor.json");
-        if (zipParts.length > 1) {
-          Preconditions.checkState(zipParts.length <= 3 &&
-                                   StringUtils.isNumeric(zipParts[0]) &&
-                                   "index.zip".equals(zipParts[zipParts.length - 1]),
-                                   "Unexpected segmentPath format [%s]", segmentPath
-          );
-
-          descriptorPath = new Path(
-              segmentPath.getParent(),
-              org.apache.druid.java.util.common.StringUtils.format(
-                  "%s_%sdescriptor.json",
-                  zipParts[0],
-                  zipParts.length == 2 ? "" : zipParts[1] + "_"
-              )
-          );
-        }
-
-        if (!fs.delete(segmentPath, false)) {
-          throw new SegmentLoadingException("Unable to kill segment, failed to delete [%s]", segmentPath.toString());
-        }
-
-        // descriptor.json is a file to store segment metadata in deep storage. This file is deprecated and not stored
-        // anymore, but we still delete them if exists.
-        fs.delete(descriptorPath, false);
-
-        removeEmptyParentDirectories(fs, segmentPath, zipParts.length > 1 ? 2 : 3);
       }
+
+      if (hasNoExtension && !isUncompressedDirectorySegment(filename)) {
+        throw new SegmentLoadingException("Unknown file type[%s]", segmentPath);
+      }
+
+      if (!fs.exists(segmentPath)) {
+        log.warn("Segment path [%s] does not exist", segmentPath);
+        return;
+      }
+
+      final boolean isUncompressed = fs.getFileStatus(segmentPath).isDirectory();
+
+      if (isUncompressed) {
+        if (!isUncompressedDirectorySegment(nameWithoutExtension)) {
+          throw new SegmentLoadingException("Unknown directory segment path[%s]", segmentPath);
+        }
+      } else {
+        if ((compressionFormat != CompressionUtils.Format.ZIP && compressionFormat != CompressionUtils.Format.LZ4)) {
+          throw new SegmentLoadingException("Segment path [%s] is not a directory", segmentPath);
+        }
+      }
+
+      // There are 3 supported path formats for each segment compression format:
+      //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum/index.zip
+      //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_index.zip
+      //    - hdfs://nn1/hdfs_base_directory/data_source_name/interval/version/shardNum_UUID_index.zip
+      // The same formats with an index.lz4 suffix or without suffix (uncompressed directory) are also supported.
+      final String[] segmentParts = nameWithoutExtension.split("_");
+
+      Path descriptorPath = new Path(segmentPath.getParent(), "descriptor.json");
+      if (segmentParts.length > 1) {
+        Preconditions.checkState(
+            segmentParts.length <= 3 &&
+            StringUtils.isNumeric(segmentParts[0]) &&
+            "index".equals(segmentParts[segmentParts.length - 1]),
+            "Unexpected segmentPath format [%s]", segmentPath
+        );
+
+        descriptorPath = new Path(
+            segmentPath.getParent(),
+            org.apache.druid.java.util.common.StringUtils.format(
+                "%s_%sdescriptor.json",
+                segmentParts[0],
+                segmentParts.length == 2 ? "" : segmentParts[1] + "_"
+            )
+        );
+      }
+
+      if (!fs.delete(segmentPath, isUncompressed)) {
+        throw new SegmentLoadingException("Unable to kill segment, failed to delete [%s]", segmentPath.toString());
+      }
+
+      // descriptor.json is a file to store segment metadata in deep storage. This file is deprecated and not stored
+      // anymore, but we still delete them if exists.
+      fs.delete(descriptorPath, false);
+
+      removeEmptyParentDirectories(fs, segmentPath, segmentParts.length > 1 ? 2 : 3);
     }
     catch (IOException e) {
       throw new SegmentLoadingException(e, "Unable to kill segment");
@@ -129,8 +172,9 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
     }
 
     log.info("Deleting all segment files from hdfs dir [%s].", storageDirectory.toUri().toString());
-    final FileSystem fs = storageDirectory.getFileSystem(config);
-    fs.delete(storageDirectory, true);
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(storageDirectory, config)) {
+      handle.get().delete(storageDirectory, true);
+    }
   }
 
   private void removeEmptyParentDirectories(final FileSystem fs, final Path segmentPath, final int depth)
@@ -157,13 +201,15 @@ public class HdfsDataSegmentKiller implements DataSegmentKiller
       return;
     }
 
-    final FileSystem fs = dirToDelete.getFileSystem(config);
-    if (!fs.exists(dirToDelete)) {
-      return;
-    }
-    log.info("Deleting deep storage directory[%s]", dirToDelete);
-    if (!fs.delete(dirToDelete, true)) {
-      throw new IOException("Failed to delete deep storage directory[" + dirToDelete + "].");
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(dirToDelete, config)) {
+      final FileSystem fs = handle.get();
+      if (!fs.exists(dirToDelete)) {
+        return;
+      }
+      log.info("Deleting deep storage directory[%s]", dirToDelete);
+      if (!fs.delete(dirToDelete, true)) {
+        throw new IOException("Failed to delete deep storage directory[" + dirToDelete + "].");
+      }
     }
   }
 

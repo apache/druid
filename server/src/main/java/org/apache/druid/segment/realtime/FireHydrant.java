@@ -20,10 +20,11 @@
 package org.apache.druid.segment.realtime;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.util.concurrent.MoreExecutors;
+import com.google.common.util.concurrent.SettableFuture;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.segment.IncrementalIndexSegment;
 import org.apache.druid.segment.Metadata;
-import org.apache.druid.segment.PhysicalSegmentInspector;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
@@ -43,12 +44,13 @@ public class FireHydrant
   private final AtomicReference<ReferenceCountedSegmentProvider> segmentReferenceProvider;
   @Nullable
   private volatile IncrementalIndex index;
+  private final SettableFuture<Void> indexClosed = SettableFuture.create();
 
   public FireHydrant(IncrementalIndex index, int count, SegmentId segmentId)
   {
     this.index = index;
     this.segmentReferenceProvider = new AtomicReference<>(
-        ReferenceCountedSegmentProvider.of(new IncrementalIndexSegment(index, segmentId))
+        ReferenceCountedSegmentProvider.of(new CloseNotifyingIncrementalIndexSegment(index, segmentId, indexClosed))
     );
     this.count = count;
   }
@@ -60,6 +62,7 @@ public class FireHydrant
         ReferenceCountedSegmentProvider.of(segment)
     );
     this.count = count;
+    indexClosed.set(null);
   }
 
   @Nullable
@@ -93,8 +96,7 @@ public class FireHydrant
   {
     final Segment segment = segmentReferenceProvider.get().getBaseSegment();
     if (segment != null) {
-      final PhysicalSegmentInspector segmentInspector = segment.as(PhysicalSegmentInspector.class);
-      final Metadata metadata = segmentInspector == null ? null : segmentInspector.getMetadata();
+      final Metadata metadata = segment.as(Metadata.class);
       return metadata != null && metadata.getAggregators() != null ? metadata.getAggregators().length : 0;
     }
     return 0;
@@ -204,6 +206,16 @@ public class FireHydrant
     }
   }
 
+  /**
+   * Runs the listener once the {@link IncrementalIndex} this hydrant was created with is closed, which happens after
+   * {@link #swapSegment} swapped it out and every query that acquired it released it. The listener runs on the thread
+   * releasing the last reference, or at once if the index is closed already or the hydrant was created from a segment.
+   */
+  public void addIndexClosedListener(Runnable listener)
+  {
+    indexClosed.addListener(listener, MoreExecutors.directExecutor());
+  }
+
   @VisibleForTesting
   public ReferenceCountedSegmentProvider getHydrantSegment()
   {
@@ -219,5 +231,27 @@ public class FireHydrant
            "queryable=" + (segmentReferenceProvider.get() == null ? "null" : segmentReferenceProvider.get().getBaseSegment().getId()) +
            ", count=" + count +
            '}';
+  }
+
+  private static class CloseNotifyingIncrementalIndexSegment extends IncrementalIndexSegment
+  {
+    private final SettableFuture<Void> closed;
+
+    CloseNotifyingIncrementalIndexSegment(IncrementalIndex index, SegmentId segmentId, SettableFuture<Void> closed)
+    {
+      super(index, segmentId);
+      this.closed = closed;
+    }
+
+    @Override
+    public void close()
+    {
+      try {
+        super.close();
+      }
+      finally {
+        closed.set(null);
+      }
+    }
   }
 }

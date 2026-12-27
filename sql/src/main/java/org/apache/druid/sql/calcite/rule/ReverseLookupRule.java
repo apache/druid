@@ -21,8 +21,8 @@ package org.apache.druid.sql.calcite.rule;
 
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.rules.SubstitutionRule;
@@ -39,6 +39,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.extraction.MapLookupExtractor;
 import org.apache.druid.query.filter.InDimFilter;
 import org.apache.druid.query.lookup.LookupExtractionFn;
@@ -51,6 +52,7 @@ import org.apache.druid.sql.calcite.filtration.CollectComparisons;
 import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.utils.CollectionUtils;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -73,32 +75,46 @@ import java.util.Set;
  * together as many LOOKUP calls as possible prior to attempting to reverse, since reversing a lookup may require
  * iteration of the lookup. We don't want to do that more often than necessary.
  */
-public class ReverseLookupRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class ReverseLookupRule extends RelRule<ReverseLookupRule.Config> implements SubstitutionRule
 {
+  /**
+   * @deprecated Use {@link QueryContextParameters#SQL_REVERSE_LOOKUP_THRESHOLD} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final String CTX_THRESHOLD = "sqlReverseLookupThreshold";
+
+  /**
+   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_REVERSE_LOOKUP_THRESHOLD} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final int DEFAULT_THRESHOLD = 10000;
+
   /**
    * Context parameter for tests, to allow us to confirm that this rule doesn't do too many calls to
    * {@link InDimFilter#optimize}. This is important because certain lookup implementations, most
    * prominently {@link MapLookupExtractor}, do a full iteration of the map for each call to
    * {@link LookupExtractor#unapplyAll}, which may be called by {@link InDimFilter#optimize}.
+   * @deprecated Use {@link QueryContextParameters#MAX_OPTIMIZE_COUNT_FOR_DRUID_REVERSE_LOOKUP_RULE} instead.
    */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_MAX_OPTIMIZE_COUNT = "maxOptimizeCountForDruidReverseLookupRule";
-
-  /**
-   * Context parameter to prevent creating too-large IN filters as a result of reverse lookups.
-   */
-  public static final String CTX_THRESHOLD = "sqlReverseLookupThreshold";
-
-  /**
-   * Context parameter for tests, to allow us to force the case where we avoid creating a bunch of ORs.
-   */
-  public static final int DEFAULT_THRESHOLD = 10000;
 
   private final PlannerContext plannerContext;
 
   public ReverseLookupRule(final PlannerContext plannerContext)
   {
-    super(operand(LogicalFilter.class, any()));
-    this.plannerContext = plannerContext;
+    this(
+        ImmutableReverseLookupRule.Config.builder()
+            .plannerContext(plannerContext)
+            .build()
+    );
+  }
+
+  protected ReverseLookupRule(final Config config)
+  {
+    super(config);
+    this.plannerContext = config.plannerContext();
   }
 
   @Override
@@ -106,11 +122,16 @@ public class ReverseLookupRule extends RelOptRule implements SubstitutionRule
   {
     final Filter filter = call.rel(0);
 
-    final int maxOptimizeCount = plannerContext.queryContext().getInt(CTX_MAX_OPTIMIZE_COUNT, Integer.MAX_VALUE);
+    // Lets tests confirm that this rule doesn't do too many calls to InDimFilter#optimize. This is important because
+    // certain lookup implementations, most prominently MapLookupExtractor, do a full iteration of the map for each call
+    // to LookupExtractor#unapplyAll, which may be called by InDimFilter#optimize.
+    final int maxOptimizeCount = plannerContext.queryContext().getOrDefault(
+        QueryContextParameters.MAX_OPTIMIZE_COUNT_FOR_DRUID_REVERSE_LOOKUP_RULE
+    );
     final int maxInSize =
         Math.min(
             plannerContext.queryContext().getInSubQueryThreshold(),
-            plannerContext.queryContext().getInt(CTX_THRESHOLD, DEFAULT_THRESHOLD)
+            plannerContext.queryContext().getOrDefault(QueryContextParameters.SQL_REVERSE_LOOKUP_THRESHOLD)
         );
     final ReverseLookupShuttle reverseLookupShuttle = new ReverseLookupShuttle(
         plannerContext,
@@ -708,6 +729,27 @@ public class ReverseLookupRule extends RelOptRule implements SubstitutionRule
     public int hashCode()
     {
       return Objects.hash(arg, lookupName, replaceMissingValueWith, multiValue, negate);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Nullable
+    PlannerContext plannerContext();
+
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(LogicalFilter.class).anyInputs();
+    }
+
+    @Override
+    default ReverseLookupRule toRule()
+    {
+      return new ReverseLookupRule(this);
     }
   }
 }

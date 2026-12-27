@@ -23,7 +23,7 @@ title: "Expressions"
   -->
 
 :::info
- Apache Druid supports two query languages: [native queries](../querying/querying.md) and [Druid SQL](../querying/sql.md).
+ Apache&circledR; Druid supports two query languages: [native queries](../querying/querying.md) and [Druid SQL](../querying/sql.md).
  This document describes the native language. For information about functions available in SQL, refer to the
  [SQL documentation](../querying/sql-scalar.md).
 :::
@@ -323,7 +323,7 @@ For the IPv6 address function, the `address` argument accepts a semicolon separa
 
 
 ## Vectorization support
-A number of expressions support ['vectorized' query engines](../querying/query-context-reference.md#vectorization-parameters)
+A number of expressions support ['vectorized' query engines](../querying/vectorization.md)
 
 Supported features:
 * constants and identifiers are supported for any column type

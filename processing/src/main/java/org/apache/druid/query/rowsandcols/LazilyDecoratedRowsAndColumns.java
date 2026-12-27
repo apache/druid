@@ -23,7 +23,7 @@ import com.google.common.collect.ImmutableList;
 import org.apache.druid.common.semantic.SemanticCreator;
 import org.apache.druid.common.semantic.SemanticUtils;
 import org.apache.druid.frame.Frame;
-import org.apache.druid.frame.allocation.ArenaMemoryAllocatorFactory;
+import org.apache.druid.frame.allocation.HeapMemoryAllocatorFactory;
 import org.apache.druid.frame.key.KeyColumn;
 import org.apache.druid.frame.key.KeyOrder;
 import org.apache.druid.frame.write.FrameWriter;
@@ -32,6 +32,7 @@ import org.apache.druid.frame.write.FrameWriters;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.UOE;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.ValueMatcher;
 import org.apache.druid.query.operator.ColumnWithDirection;
@@ -271,26 +272,22 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
       }
 
       final FrameWriterFactory frameWriterFactory = FrameWriters.makeColumnBasedFrameWriterFactory(
-          new ArenaMemoryAllocatorFactory(allocatorCapacity),
+          new HeapMemoryAllocatorFactory(allocatorCapacity),
           signature,
           sortColumns
       );
 
-      final FrameWriter writer = frameWriterFactory.newFrameWriter(columnSelectorFactory);
-      for (; !cursor.isDoneOrInterrupted() && remainingRowsToSkip > 0; remainingRowsToSkip--) {
-        cursor.advance();
-      }
-      for (; !cursor.isDoneOrInterrupted() && remainingRowsToFetch > 0; remainingRowsToFetch--) {
-        writer.addSelection();
-        cursor.advance();
-      }
+      try (final FrameWriter writer = frameWriterFactory.newFrameWriter(columnSelectorFactory)) {
+        for (; !cursor.isDoneOrInterrupted() && remainingRowsToSkip > 0; remainingRowsToSkip--) {
+          cursor.advance();
+        }
+        for (; !cursor.isDoneOrInterrupted() && remainingRowsToFetch > 0; remainingRowsToFetch--) {
+          if (!writer.addSelection()) {
+            throw materializationLimitExceeded();
+          }
+          cursor.advance();
+        }
 
-      if (writer == null) {
-        // This means that the accumulate was never called, which can only happen if we didn't have any cursors.
-        // We would only have zero cursors if we essentially didn't match anything, meaning that our RowsAndColumns
-        // should be completely empty.
-        return null;
-      } else {
         final byte[] bytes = writer.toByteArray();
         return Pair.of(bytes, siggy.get());
       }
@@ -370,7 +367,7 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     // is being left as an exercise for the future.
 
     final RowSignature.Builder sigBob = RowSignature.builder();
-    final ArenaMemoryAllocatorFactory memFactory = new ArenaMemoryAllocatorFactory(allocatorCapacity);
+    final HeapMemoryAllocatorFactory memFactory = new HeapMemoryAllocatorFactory(allocatorCapacity);
 
     for (String column : columnsToGenerate) {
       final Column racColumn = rac.findColumn(column);
@@ -383,26 +380,38 @@ public class LazilyDecoratedRowsAndColumns implements RowsAndColumns
     long remainingRowsToSkip = limit.getOffset();
     long remainingRowsToFetch = limit.getLimitOrMax();
 
-    final FrameWriter frameWriter = FrameWriters.makeColumnBasedFrameWriterFactory(
-        memFactory,
-        sigBob.build(),
-        Collections.emptyList()
-    ).newFrameWriter(selectorFactory);
+    try (
+        final FrameWriter frameWriter = FrameWriters.makeColumnBasedFrameWriterFactory(
+            memFactory,
+            sigBob.build(),
+            Collections.emptyList()
+        ).newFrameWriter(selectorFactory)
+    ) {
+      rowId.set(0);
+      for (; rowId.get() < numRows && remainingRowsToFetch > 0; rowId.incrementAndGet()) {
+        final int theId = rowId.get();
+        if (rowsToSkip != null && rowsToSkip.get(theId)) {
+          continue;
+        }
+        if (remainingRowsToSkip > 0) {
+          remainingRowsToSkip--;
+          continue;
+        }
+        remainingRowsToFetch--;
+        if (!frameWriter.addSelection()) {
+          throw materializationLimitExceeded();
+        }
+      }
 
-    rowId.set(0);
-    for (; rowId.get() < numRows && remainingRowsToFetch > 0; rowId.incrementAndGet()) {
-      final int theId = rowId.get();
-      if (rowsToSkip != null && rowsToSkip.get(theId)) {
-        continue;
-      }
-      if (remainingRowsToSkip > 0) {
-        remainingRowsToSkip--;
-        continue;
-      }
-      remainingRowsToFetch--;
-      frameWriter.addSelection();
+      return Pair.of(frameWriter.toByteArray(), sigBob.build());
     }
+  }
 
-    return Pair.of(frameWriter.toByteArray(), sigBob.build());
+  private ResourceLimitExceededException materializationLimitExceeded()
+  {
+    return ResourceLimitExceededException.withMessage(
+        "RowsAndColumns materialization exceeded the configured frame capacity of [%,d] bytes",
+        allocatorCapacity
+    );
   }
 }

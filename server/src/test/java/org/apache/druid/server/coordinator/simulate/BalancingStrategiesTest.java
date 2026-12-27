@@ -19,18 +19,24 @@
 
 package org.apache.druid.server.coordinator.simulate;
 
+import com.google.common.collect.ImmutableList;
 import org.apache.druid.client.DruidServer;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.segment.TestDataSource;
+import org.apache.druid.server.coordinator.balancer.CostBalancerStrategy;
 import org.apache.druid.timeline.DataSegment;
-import org.junit.Assert;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass(name = "{0}")
+@MethodSource("getTestParameters")
 public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
 {
   private static final long SIZE_1TB = 1_000_000;
@@ -38,7 +44,6 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
   private final String strategy;
   private final List<DataSegment> segments = Segments.WIKI_10X100D;
 
-  @Parameterized.Parameters(name = "{0}")
   public static String[] getTestParameters()
   {
     return new String[]{"cost", "cachingCost"};
@@ -50,6 +55,7 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
   }
 
   @Override
+  @BeforeEach
   public void setUp()
   {
 
@@ -79,7 +85,7 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
     verifyNotEmitted(Metric.MOVED_COUNT);
 
     for (DruidServer historical : historicals) {
-      Assert.assertEquals(200, historical.getTotalSegments());
+      Assertions.assertEquals(200, historical.getTotalSegments());
     }
 
     // Run 2: nothing is assigned, nothing is moved as servers are already balanced
@@ -114,7 +120,7 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
 
     // Verify that each server is equally loaded
     for (DruidServer historical : historicals) {
-      Assert.assertEquals(250, historical.getTotalSegments());
+      Assertions.assertEquals(250, historical.getTotalSegments());
     }
 
     // Add another historical
@@ -122,16 +128,37 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
     addServer(newHistorical);
     historicals.add(newHistorical);
 
-    // Run the coordinator for a few cycles
-    for (int i = 0; i < 7; ++i) {
+    // Run the coordinator until the segments have been balanced. Check after every cycle, since
+    // later moves can take a server out of range; they are checked separately below.
+    boolean isBalanced = false;
+    for (int i = 0; i < 10 && !isBalanced; ++i) {
       runCoordinatorCycle();
       loadQueuedSegments();
+      isBalanced = historicals.stream().allMatch(
+          historical -> historical.getTotalSegments() >= 195 && historical.getTotalSegments() <= 205
+      );
     }
 
-    // Verify that the segments have been balanced
-    for (DruidServer historical : historicals) {
-      long loadedSegments = historical.getTotalSegments();
-      Assert.assertTrue(loadedSegments >= 195 && loadedSegments <= 205);
+    Assertions.assertTrue(
+        isBalanced,
+        () -> "Segment counts: "
+              + historicals.stream().map(DruidServer::getTotalSegments).collect(Collectors.toList())
+    );
+
+    // Run a few more cycles. The balancer may still move segments to improve their placement,
+    // but no cycle may increase the total cost of the cluster.
+    double previousCost = computeTotalCost(historicals);
+    for (int i = 0; i < 5; ++i) {
+      runCoordinatorCycle();
+      loadQueuedSegments();
+
+      // Allow for rounding, since the cost is a sum of many doubles in no particular order.
+      final double cost = computeTotalCost(historicals);
+      Assertions.assertTrue(
+          cost <= previousCost * (1 + 1e-9),
+          StringUtils.format("Cost increased from [%s] to [%s]", previousCost, cost)
+      );
+      previousCost = cost;
     }
   }
 
@@ -160,7 +187,7 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
 
     // Verify that each server is equally loaded
     for (DruidServer historical : historicals) {
-      Assert.assertEquals(200, historical.getTotalSegments());
+      Assertions.assertEquals(200, historical.getTotalSegments());
     }
 
     // Remove a historical
@@ -171,11 +198,26 @@ public class BalancingStrategiesTest extends CoordinatorSimulationBaseTest
     runCoordinatorCycle();
     loadQueuedSegments();
     int assignedCount = getValue(Metric.ASSIGNED_COUNT, null).intValue();
-    Assert.assertTrue(assignedCount >= 200);
+    Assertions.assertTrue(assignedCount >= 200);
 
     for (DruidServer historical : historicals) {
-      Assert.assertEquals(250, historical.getTotalSegments());
+      Assertions.assertEquals(250, historical.getTotalSegments());
     }
   }
 
+  /**
+   * Returns the total joint cost of the segments on each server, as defined by
+   * {@link CostBalancerStrategy#computeJointSegmentsCost}.
+   */
+  private static double computeTotalCost(List<DruidServer> historicals)
+  {
+    double totalCost = 0;
+    for (DruidServer historical : historicals) {
+      final List<DataSegment> serverSegments = ImmutableList.copyOf(historical.iterateAllSegments());
+      for (DataSegment segment : serverSegments) {
+        totalCost += CostBalancerStrategy.computeJointSegmentsCost(segment, serverSegments);
+      }
+    }
+    return totalCost;
+  }
 }

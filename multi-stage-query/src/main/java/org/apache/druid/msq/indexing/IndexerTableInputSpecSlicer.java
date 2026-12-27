@@ -48,6 +48,7 @@ import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.filter.SegmentPruner;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentDetail;
 import org.apache.druid.timeline.SegmentTimeline;
 import org.apache.druid.timeline.TimelineLookup;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
@@ -59,6 +60,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -165,7 +167,13 @@ public class IndexerTableInputSpecSlicer implements InputSpecSlicer
   )
   {
     final TimelineLookup<String, DataSegment> timeline =
-        getTimeline(tableInputSpec.getDataSource(), tableInputSpec.getIntervals());
+        getTimeline(
+            tableInputSpec.getDataSource(),
+            tableInputSpec.getIntervals(),
+            // Without a pruner, no details are needed, not even LoadSpec, because workers fetch them from the
+            // Coordinator.
+            segmentPruner == null ? SegmentDetail.none() : segmentPruner.getRequiredSegmentDetails()
+        );
     final Predicate<SegmentDescriptor> segmentFilter = tableInputSpec.getSegments() != null
                                                        ? Set.copyOf(tableInputSpec.getSegments())::contains
                                                        : Predicates.alwaysTrue();
@@ -197,7 +205,8 @@ public class IndexerTableInputSpecSlicer implements InputSpecSlicer
   @Nullable
   private VersionedIntervalTimeline<String, DataSegment> getTimeline(
       final String dataSource,
-      final List<Interval> intervals
+      final List<Interval> intervals,
+      final EnumSet<SegmentDetail> segmentDetails
   )
   {
     final boolean includeRealtime = SegmentSource.shouldQueryRealtimeServers(includeSegmentSource);
@@ -221,8 +230,13 @@ public class IndexerTableInputSpecSlicer implements InputSpecSlicer
       if (intervals.isEmpty()) {
         publishedUsedSegments = Collections.emptySet();
       } else {
-        publishedUsedSegments =
-            taskActionClient.submit(new RetrieveUsedSegmentsAction(dataSource, intervals));
+        publishedUsedSegments = taskActionClient.submit(
+            new RetrieveUsedSegmentsAction(
+                dataSource,
+                intervals,
+                segmentDetails
+            )
+        );
       }
     }
     catch (IOException e) {

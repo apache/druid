@@ -54,7 +54,8 @@ public class HdfsFileTimestampVersionFinder extends HdfsDataSegmentPuller implem
     };
     long modifiedTime = Long.MIN_VALUE;
     URI mostRecentURI = null;
-    try (final FileSystem fs = dir.getFileSystem(config)) {
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(dir, config)) {
+      final FileSystem fs = handle.get();
       for (FileStatus status : fs.listStatus(dir, filter)) {
         if (status.isFile()) {
           final long thisModifiedTime = status.getModificationTime();
@@ -83,13 +84,14 @@ public class HdfsFileTimestampVersionFinder extends HdfsDataSegmentPuller implem
     try {
       return RetryUtils.retry(
           () -> {
-            final FileSystem fs = path.getFileSystem(config);
-
-            if (fs.exists(path)) {
-              FileStatus fileStatus = fs.getFileStatus(path);
-              return mostRecentInDir(fileStatus.isDirectory() ? path : path.getParent(), pattern);
-            } else {
-              return null;
+            try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(path, config)) {
+              final FileSystem fs = handle.get();
+              if (fs.exists(path)) {
+                FileStatus fileStatus = fs.getFileStatus(path);
+                return mostRecentInDir(fileStatus.isDirectory() ? path : path.getParent(), pattern);
+              } else {
+                return null;
+              }
             }
           },
           shouldRetryPredicate(),

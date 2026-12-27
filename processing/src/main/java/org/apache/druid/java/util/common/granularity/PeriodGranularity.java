@@ -31,6 +31,7 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.joda.time.Chronology;
 import org.joda.time.DateTime;
+import org.joda.time.DateTimeConstants;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Interval;
 import org.joda.time.Period;
@@ -128,6 +129,37 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
   @Override
   public long increment(long t)
   {
+    if (!hasOrigin && !isCompound && period.getHours() == 1 && truncateImplicitHour(t) == t) {
+      final long next = chronology.hours().add(t, 1);
+      final DateTimeZone zone = chronology.getZone();
+      // Keep ordinary hour addition unless a partial-hour offset change affects this bucket.
+      if ((zone.getOffset(chronology.hourOfDay().roundFloor(t)) - zone.getOffset(next))
+          % DateTimeConstants.MILLIS_PER_HOUR == 0) {
+        return next;
+      }
+      final long nextHour = truncateImplicitHour(next);
+      long cursor = t;
+      long nextTransition = zone.nextTransition(cursor);
+      while (nextTransition > cursor && nextTransition < nextHour) {
+        // Only partial-hour offset changes split a bucket.
+        if ((zone.getOffset(nextTransition) - zone.getOffset(nextTransition - 1))
+            % DateTimeConstants.MILLIS_PER_HOUR != 0) {
+          return nextTransition;
+        }
+        cursor = nextTransition;
+        nextTransition = zone.nextTransition(cursor);
+      }
+      return nextHour;
+    }
+    if (hasImplicitHourAlignment()) {
+      final int hours = period.getHours();
+      final long boundary = getUnroundedHourBucketStart(t, hours);
+      // Only adjust bucket starts. Other timestamps retain ordinary period addition.
+      if (chronology.hourOfDay().roundFloor(boundary) == t) {
+        // Advance before rounding so the bucket end matches the next bucket start across offset changes.
+        return chronology.hourOfDay().roundFloor(chronology.hours().add(boundary, hours));
+      }
+    }
     return chronology.add(period, t, 1);
   }
 
@@ -493,22 +525,10 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
     final int hours = period.getHours();
     if (hours > 0) {
       if (hours > 1 || hasOrigin) {
-        // align on multiples from origin
-        long h = chronology.hours().getDifferenceAsLong(t, origin);
-        h -= h % hours;
-        long tt = chronology.hours().add(origin, h);
-        // always round down to the previous period (for timestamps prior to origin)
-        if (t < tt && origin > 0) {
-          t = chronology.hours().add(tt, -hours);
-        } else if (t > tt && origin < 0) {
-          t = chronology.minuteOfHour().roundFloor(tt);
-          t = chronology.minuteOfHour().set(t, 0);
-        } else {
-          t = tt;
-        }
-        return t;
+        final long boundary = getUnroundedHourBucketStart(t, hours);
+        return hasImplicitHourAlignment() ? chronology.hourOfDay().roundFloor(boundary) : boundary;
       } else {
-        return chronology.hourOfDay().roundFloor(t);
+        return truncateImplicitHour(t);
       }
     }
 
@@ -569,6 +589,65 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
     }
 
     return t;
+  }
+
+  /**
+   * Preserve local clock-hour boundaries for simple multi-hour periods when no origin is supplied and the
+   * default origin is before the Unix epoch. Explicit origins retain their exact alignment.
+   * Compound periods use separate calculations.
+   */
+  private boolean hasImplicitHourAlignment()
+  {
+    return !hasOrigin && origin < 0 && !isCompound && period.getHours() > 1;
+  }
+
+  /**
+   * Find the origin-based boundary that becomes the bucket start after any required local-hour rounding.
+   * Return it unrounded so {@link #increment(long)} can calculate the next boundary before rounding it.
+   */
+  private long getUnroundedHourBucketStart(final long timestamp, final int hours)
+  {
+    long h = chronology.hours().getDifferenceAsLong(timestamp, origin);
+    h -= h % hours;
+    long boundary = chronology.hours().add(origin, h);
+    // Always round down, including for timestamps before the origin.
+    if (timestamp < boundary) {
+      boundary = chronology.hours().add(boundary, -hours);
+    }
+    if (hasImplicitHourAlignment()) {
+      final long nextBoundary = chronology.hours().add(boundary, hours);
+      // Select the bucket using rounded boundaries, since those are the starts returned to the caller.
+      if (chronology.hourOfDay().roundFloor(nextBoundary) <= timestamp) {
+        boundary = nextBoundary;
+      }
+    }
+    return boundary;
+  }
+
+  /**
+   * Preserve ordinary hour rounding, but start a partial bucket when the offset changes by a fraction of an hour.
+   */
+  private long truncateImplicitHour(final long timestamp)
+  {
+    final DateTimeZone zone = chronology.getZone();
+    final long boundary = chronology.hourOfDay().roundFloor(timestamp);
+    // Cached offset lookups avoid transition searches for ordinary hours and whole-hour offset changes.
+    if ((zone.getOffset(timestamp) - zone.getOffset(boundary)) % DateTimeConstants.MILLIS_PER_HOUR == 0) {
+      return boundary;
+    }
+    long cursor = timestamp;
+    while (cursor > boundary) {
+      // Joda returns the millisecond before a transition, or the input if there is no earlier transition.
+      final long previous = zone.previousTransition(cursor);
+      if (previous >= cursor || previous < boundary) {
+        break;
+      }
+      if ((zone.getOffset(previous + 1) - zone.getOffset(previous)) % DateTimeConstants.MILLIS_PER_HOUR != 0) {
+        return previous + 1;
+      }
+      cursor = previous;
+    }
+    return boundary;
   }
 
   private long truncateCompoundPeriod(long t)

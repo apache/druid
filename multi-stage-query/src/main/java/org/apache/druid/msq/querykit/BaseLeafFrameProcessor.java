@@ -32,15 +32,12 @@ import org.apache.druid.frame.write.FrameWriterFactory;
 import org.apache.druid.java.util.common.Unit;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
-import org.apache.druid.msq.counters.ChannelCounters;
 import org.apache.druid.msq.exec.DataServerQueryHandler;
 import org.apache.druid.msq.input.table.SegmentsInputSlice;
-import org.apache.druid.segment.PhysicalSegmentInspector;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.SegmentReference;
-import org.apache.druid.utils.CloseableUtils;
 
 import java.io.IOException;
 import java.util.Collections;
@@ -91,13 +88,18 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
     final ReturnOrAwait retVal;
 
     if (baseInput.hasSegment()) {
+      final SegmentReferenceHolder segmentHolder = baseInput.getSegment();
+      segmentHolder.fileCounter().start();
       try {
-        retVal = runWithSegment(baseInput.getSegment());
+        retVal = runWithSegment(segmentHolder);
       }
       catch (Exception e) {
         // Did not want to load the segment for exception handling, hence adding the descriptor in the log to figure out failures.
-        log.error(e, "Error processing segment descriptor: [%s]", baseInput.getSegment().getDescriptor());
+        log.error(e, "Error processing segment descriptor: [%s]", segmentHolder.getDescriptor());
         throw e;
+      }
+      if (retVal.isReturn()) {
+        segmentHolder.fileCounter().finishIfActive();
       }
     } else if (baseInput.hasDataServerQuery()) {
       retVal = runWithDataServerQuery(baseInput.getDataServerQuery());
@@ -112,9 +114,41 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
   @Override
   public void cleanup() throws IOException
   {
+    if (baseInput.hasSegment()) {
+      baseInput.getSegment().fileCounter().abandonIfActive();
+    }
+
     // Don't close the output channel, because multiple workers write to the same channel.
     // The channel should be closed by the caller.
-    FrameProcessors.closeAll(inputChannels(), Collections.emptyList(), outputChannelHolder, frameWriterFactoryHolder);
+    FrameProcessors.closeAll(
+        inputChannels(),
+        Collections.emptyList(),
+        outputChannelHolder,
+        frameWriterFactoryHolder,
+        this::releaseUntakenSegmentReference
+    );
+  }
+
+  /**
+   * Marks this processor's segment as done. Subclasses call this when their {@link #runIncrementally} returns
+   * without calling ours. If the segment was being read, it counts as finished; if not, it is released and counts
+   * as skipped.
+   */
+  protected void finishSegmentInputEarly() throws IOException
+  {
+    if (baseInput.hasSegment()) {
+      final SegmentReferenceHolder segmentHolder = baseInput.getSegment();
+      segmentHolder.fileCounter().finishIfActive();
+
+      // Null if processing already claimed the reference, in which case the processor's closer releases it.
+      final SegmentReference segmentReference = segmentHolder.getSegmentReferenceOnce();
+      if (segmentReference != null) {
+        segmentReference.close();
+      }
+
+      // Does nothing if the segment was finished above.
+      segmentHolder.fileCounter().skip();
+    }
   }
 
   protected FrameWriterFactory getFrameWriterFactory()
@@ -154,19 +188,6 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
       throw DruidException.defensive("Missing segmentReference[%s]", segmentHolder.getDescriptor());
     }
 
-    try {
-      final ChannelCounters counters = segmentHolder.getInputCounters();
-      if (counters != null) {
-        // Attach a counters.addFile call to the closer, to ensure input metrics are updated.
-        // Get row count prior to mapping, because mapped segments often do not provide PhysicalSegmentInspector.
-        final int rowCount = getSegmentRowCount(segmentReference);
-        closer.register(() -> counters.addFile(rowCount, 0));
-      }
-    }
-    catch (Throwable e) {
-      throw CloseableUtils.closeAndWrapInCatch(e, segmentReference);
-    }
-
     final Segment segment = closer.register(segmentReference.map(segmentMapFn)).getSegmentReference().orElse(null);
     if (segment == null) {
       throw DruidException.defensive("Missing segment[%s]", segmentHolder.getDescriptor());
@@ -189,15 +210,16 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
   }
 
   /**
-   * Helper to get the number of rows for a segment, using a {@link PhysicalSegmentInspector}. Returns 0 when the
-   * number is unknown.
+   * Closes the reference of a segment input that {@link #mapSegment} never took, which is the case when this processor
+   * is cleaned up without having run. Does nothing once {@link #mapSegment} took the reference.
    */
-  private int getSegmentRowCount(final SegmentReference segmentReference)
+  private void releaseUntakenSegmentReference() throws IOException
   {
-    return segmentReference
-        .getSegmentReference()
-        .flatMap(segment -> Optional.ofNullable(segment.as(PhysicalSegmentInspector.class)))
-        .map(PhysicalSegmentInspector::getNumRows)
-        .orElse(0);
+    if (baseInput.hasSegment()) {
+      final SegmentReference segmentReference = baseInput.getSegment().getSegmentReferenceOnce();
+      if (segmentReference != null) {
+        segmentReference.close();
+      }
+    }
   }
 }

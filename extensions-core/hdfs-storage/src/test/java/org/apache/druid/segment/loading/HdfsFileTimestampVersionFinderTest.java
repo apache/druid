@@ -21,26 +21,29 @@ package org.apache.druid.segment.loading;
 
 import com.google.common.io.ByteStreams;
 import org.apache.druid.java.util.common.FileUtils;
-import org.apache.druid.java.util.common.IOE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.storage.hdfs.HdfsFileTimestampVersionFinder;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Path;
-import org.junit.After;
-import org.junit.AfterClass;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Test;
+import org.apache.hadoop.fs.RawLocalFileSystem;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 public class HdfsFileTimestampVersionFinderTest
@@ -54,20 +57,16 @@ public class HdfsFileTimestampVersionFinderTest
   private static byte[] pathByteContents = StringUtils.toUtf8(pathContents);
   private static Configuration conf;
 
-  @BeforeClass
+  @BeforeAll
   public static void setupStatic() throws IOException
   {
-    hdfsTmpDir = File.createTempFile("hdfsHandlerTest", "dir");
-    if (!hdfsTmpDir.delete()) {
-      throw new IOE("Unable to delete hdfsTmpDir [%s]", hdfsTmpDir.getAbsolutePath());
-    }
+    hdfsTmpDir = FileUtils.createTempDir("hdfsHandlerTest");
     conf = new Configuration(true);
     fileSystem = new LocalFileSystem();
     fileSystem.initialize(hdfsTmpDir.toURI(), conf);
     fileSystem.setWorkingDirectory(new Path(hdfsTmpDir.toURI()));
 
-    final File tmpFile = File.createTempFile("hdfsHandlerTest", ".data");
-    tmpFile.delete();
+    final File tmpFile = new File(hdfsTmpDir, "input.data");
     try {
       Files.copy(new ByteArrayInputStream(pathByteContents), tmpFile.toPath());
       try (OutputStream stream = fileSystem.create(filePath)) {
@@ -79,7 +78,7 @@ public class HdfsFileTimestampVersionFinderTest
     }
   }
 
-  @AfterClass
+  @AfterAll
   public static void tearDownStatic() throws IOException
   {
     FileUtils.deleteDirectory(hdfsTmpDir);
@@ -89,13 +88,13 @@ public class HdfsFileTimestampVersionFinderTest
 
   private HdfsFileTimestampVersionFinder finder;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     finder = new HdfsFileTimestampVersionFinder(conf);
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws IOException
   {
     fileSystem.delete(perTestPath, true);
@@ -106,7 +105,7 @@ public class HdfsFileTimestampVersionFinderTest
   public void testSimpleLatestVersion() throws IOException, InterruptedException
   {
     final Path oldPath = new Path(perTestPath, "555test.txt");
-    Assert.assertFalse(fileSystem.exists(oldPath));
+    Assertions.assertFalse(fileSystem.exists(oldPath));
     try (final OutputStream outputStream = fileSystem.create(oldPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
@@ -115,13 +114,13 @@ public class HdfsFileTimestampVersionFinderTest
     Thread.sleep(10);
 
     final Path newPath = new Path(perTestPath, "666test.txt");
-    Assert.assertFalse(fileSystem.exists(newPath));
+    Assertions.assertFalse(fileSystem.exists(newPath));
     try (final OutputStream outputStream = fileSystem.create(newPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
     }
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         fileSystem.makeQualified(newPath).toUri(),
         finder.getLatestVersion(fileSystem.makeQualified(oldPath).toUri(), Pattern.compile(".*")));
   }
@@ -130,7 +129,7 @@ public class HdfsFileTimestampVersionFinderTest
   public void testAlreadyLatestVersion() throws IOException, InterruptedException
   {
     final Path oldPath = new Path(perTestPath, "555test.txt");
-    Assert.assertFalse(fileSystem.exists(oldPath));
+    Assertions.assertFalse(fileSystem.exists(oldPath));
     try (final OutputStream outputStream = fileSystem.create(oldPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
@@ -139,13 +138,13 @@ public class HdfsFileTimestampVersionFinderTest
     Thread.sleep(10);
 
     final Path newPath = new Path(perTestPath, "666test.txt");
-    Assert.assertFalse(fileSystem.exists(newPath));
+    Assertions.assertFalse(fileSystem.exists(newPath));
     try (final OutputStream outputStream = fileSystem.create(newPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
     }
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         fileSystem.makeQualified(newPath).toUri(),
         finder.getLatestVersion(fileSystem.makeQualified(newPath).toUri(), Pattern.compile(".*")));
   }
@@ -154,15 +153,15 @@ public class HdfsFileTimestampVersionFinderTest
   public void testNoLatestVersion() throws IOException
   {
     final Path oldPath = new Path(perTestPath, "555test.txt");
-    Assert.assertFalse(fileSystem.exists(oldPath));
-    Assert.assertNull(finder.getLatestVersion(fileSystem.makeQualified(oldPath).toUri(), Pattern.compile(".*")));
+    Assertions.assertFalse(fileSystem.exists(oldPath));
+    Assertions.assertNull(finder.getLatestVersion(fileSystem.makeQualified(oldPath).toUri(), Pattern.compile(".*")));
   }
 
   @Test
   public void testSimpleLatestVersionInDir() throws IOException, InterruptedException
   {
     final Path oldPath = new Path(perTestPath, "555test.txt");
-    Assert.assertFalse(fileSystem.exists(oldPath));
+    Assertions.assertFalse(fileSystem.exists(oldPath));
     try (final OutputStream outputStream = fileSystem.create(oldPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
@@ -171,13 +170,13 @@ public class HdfsFileTimestampVersionFinderTest
     Thread.sleep(10);
 
     final Path newPath = new Path(perTestPath, "666test.txt");
-    Assert.assertFalse(fileSystem.exists(newPath));
+    Assertions.assertFalse(fileSystem.exists(newPath));
     try (final OutputStream outputStream = fileSystem.create(newPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
     }
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         fileSystem.makeQualified(newPath).toUri(),
         finder.getLatestVersion(fileSystem.makeQualified(perTestPath).toUri(), Pattern.compile(".*test\\.txt")));
   }
@@ -186,7 +185,7 @@ public class HdfsFileTimestampVersionFinderTest
   public void testSkipMismatch() throws IOException, InterruptedException
   {
     final Path oldPath = new Path(perTestPath, "555test.txt");
-    Assert.assertFalse(fileSystem.exists(oldPath));
+    Assertions.assertFalse(fileSystem.exists(oldPath));
     try (final OutputStream outputStream = fileSystem.create(oldPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
@@ -195,14 +194,145 @@ public class HdfsFileTimestampVersionFinderTest
     Thread.sleep(10);
 
     final Path newPath = new Path(perTestPath, "666test.txt2");
-    Assert.assertFalse(fileSystem.exists(newPath));
+    Assertions.assertFalse(fileSystem.exists(newPath));
     try (final OutputStream outputStream = fileSystem.create(newPath);
          final InputStream inputStream = new ByteArrayInputStream(pathByteContents)) {
       ByteStreams.copy(inputStream, outputStream);
     }
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         fileSystem.makeQualified(oldPath).toUri(),
         finder.getLatestVersion(fileSystem.makeQualified(perTestPath).toUri(), Pattern.compile(".*test\\.txt")));
+  }
+
+  @Test
+  public void testLatestVersionDoesNotCloseCachedSharedFileSystem() throws IOException
+  {
+    final File testRoot = FileUtils.createTempDir();
+    CloseTrackingFileSystem.resetCounters();
+    final Configuration trackingConf = new Configuration();
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    // Caching is enabled (default): the FileSystem is shared JVM-wide via FileSystem.CACHE.
+
+    final File dir = new File(testRoot, "dir");
+    FileUtils.mkdirp(dir);
+    Assertions.assertTrue(new File(dir, "555test.txt").createNewFile());
+
+    final HdfsFileTimestampVersionFinder trackingFinder = new HdfsFileTimestampVersionFinder(trackingConf);
+    final String dirUri = StringUtils.format("%s://%s", CloseTrackingFileSystem.SCHEME, dir.getAbsolutePath());
+
+    Assertions.assertNotNull(trackingFinder.getLatestVersion(URI.create(dirUri), Pattern.compile(".*test\\.txt")));
+
+    // A single cached instance was created and it was never closed; closing it would make
+    // concurrent users of the same JVM-wide instance fail with "Filesystem closed".
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(0, CloseTrackingFileSystem.CLOSED.get());
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  @Test
+  public void testLatestVersionClosesUncachedFileSystemWhenCachingDisabled() throws IOException
+  {
+    final File testRoot = FileUtils.createTempDir();
+    CloseTrackingFileSystem.resetCounters();
+    final Configuration trackingConf = new Configuration();
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    trackingConf.set(
+        StringUtils.format("fs.%s.impl.disable.cache", CloseTrackingFileSystem.SCHEME),
+        "true"
+    );
+
+    final File dir = new File(testRoot, "dir");
+    FileUtils.mkdirp(dir);
+    Assertions.assertTrue(new File(dir, "555test.txt").createNewFile());
+
+    final HdfsFileTimestampVersionFinder trackingFinder = new HdfsFileTimestampVersionFinder(trackingConf);
+    final String dirUri = StringUtils.format("%s://%s", CloseTrackingFileSystem.SCHEME, dir.getAbsolutePath());
+
+    Assertions.assertNotNull(trackingFinder.getLatestVersion(URI.create(dirUri), Pattern.compile(".*test\\.txt")));
+
+    // With caching disabled, a fresh instance is created per Path#getFileSystem call (one in
+    // getLatestVersion and one in mostRecentInDir) and each must be closed to avoid leaking
+    // HDFS client resources.
+    Assertions.assertEquals(2, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(2, CloseTrackingFileSystem.CLOSED.get());
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  /**
+   * A local {@link FileSystem} exposed under a dedicated scheme that counts constructed and closed
+   * instances, so tests can assert ownership behavior of shared vs. uncached FileSystem instances.
+   * Unlike {@link RawLocalFileSystem}, it fails like a real closed HDFS client once closed, so
+   * tests also catch use of an instance after its handle has closed it.
+   */
+  public static class CloseTrackingFileSystem extends RawLocalFileSystem
+  {
+    private static final String SCHEME = "closetracking-finder";
+
+    private static final AtomicInteger CONSTRUCTED = new AtomicInteger();
+    private static final AtomicInteger CLOSED = new AtomicInteger();
+
+    private volatile boolean closed;
+
+    static void resetCounters()
+    {
+      CONSTRUCTED.set(0);
+      CLOSED.set(0);
+    }
+
+    public CloseTrackingFileSystem()
+    {
+      CONSTRUCTED.incrementAndGet();
+    }
+
+    @Override
+    public URI getUri()
+    {
+      return URI.create(SCHEME + ":///");
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+      CLOSED.incrementAndGet();
+      closed = true;
+      super.close();
+    }
+
+    @Override
+    public FileStatus getFileStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.getFileStatus(f);
+    }
+
+    @Override
+    public FileStatus[] listStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.listStatus(f);
+    }
+
+    @Override
+    public boolean delete(Path p, boolean recursive) throws IOException
+    {
+      checkOpen();
+      return super.delete(p, recursive);
+    }
+
+    private void checkOpen() throws IOException
+    {
+      if (closed) {
+        throw new IOException("Filesystem closed");
+      }
+    }
   }
 }

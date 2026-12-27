@@ -19,18 +19,23 @@
 
 package org.apache.druid.security.pac4j;
 
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.apache.druid.server.security.AuthConfig;
+import org.apache.druid.server.security.AuthenticationResult;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.MockitoJUnitRunner;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.pac4j.core.config.Config;
+import org.pac4j.core.engine.SecurityLogic;
 import org.pac4j.core.exception.http.ForbiddenAction;
 import org.pac4j.core.exception.http.FoundAction;
 import org.pac4j.core.exception.http.HttpAction;
 import org.pac4j.core.exception.http.WithLocationAction;
+import org.pac4j.core.profile.CommonProfile;
 import org.pac4j.jee.context.JEEContext;
 import org.pac4j.jee.http.adapter.JEEHttpActionAdapter;
 
@@ -41,10 +46,15 @@ import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 
-@RunWith(MockitoJUnitRunner.class)
+@ExtendWith(MockitoExtension.class)
 public class Pac4jFilterTest
 {
   private static final String DRUID_AUTHENTICATION_RESULT = "Druid-Authentication-Result";
@@ -65,11 +75,11 @@ public class Pac4jFilterTest
   private JEEContext context;
   private Pac4jFilter pac4jFilter;
 
-  @Before
+  @BeforeEach
   public void setUp() throws IOException
   {
     // Mock the PrintWriter for the response
-    Mockito.when(response.getWriter()).thenReturn(printWriter);
+    lenient().when(response.getWriter()).thenReturn(printWriter);
     context = new JEEContext(request, response);
     pac4jFilter = new Pac4jFilter("test", "testAuthorizer", pac4jConfig, "/callback", "testPassphrase");
   }
@@ -175,8 +185,8 @@ public class Pac4jFilterTest
     Mockito.doReturn(httpAction.getCode()).when(response).getStatus();
     Mockito.doReturn(((WithLocationAction) httpAction).getLocation()).when(response).getHeader(any());
     JEEHttpActionAdapter.INSTANCE.adapt(httpAction, context);
-    Assert.assertEquals(response.getStatus(), 302);
-    Assert.assertEquals(response.getHeader("Location"), "testUrl");
+    Assertions.assertEquals(response.getStatus(), 302);
+    Assertions.assertEquals(response.getHeader("Location"), "testUrl");
   }
 
   @Test
@@ -185,7 +195,7 @@ public class Pac4jFilterTest
     HttpAction httpAction = ForbiddenAction.INSTANCE;
     Mockito.doReturn(httpAction.getCode()).when(response).getStatus();
     JEEHttpActionAdapter.INSTANCE.adapt(httpAction, context);
-    Assert.assertEquals(response.getStatus(), HttpServletResponse.SC_FORBIDDEN);
+    Assertions.assertEquals(response.getStatus(), HttpServletResponse.SC_FORBIDDEN);
   }
 
   @Test
@@ -193,7 +203,56 @@ public class Pac4jFilterTest
   {
     // Test that filter can be created without exceptions
     Pac4jFilter filter = new Pac4jFilter("testName", "testAuthorizer", pac4jConfig, "/test-callback", "testPassphrase");
-    Assert.assertNotNull(filter);
+    Assertions.assertNotNull(filter);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testDoFilterSetsProfileAttributesInAuthenticationResult() throws IOException, ServletException
+  {
+    List<String> groups = Arrays.asList("group-a", "group-b");
+
+    CommonProfile profile = new CommonProfile();
+    profile.setId("test-user-id");
+    profile.addAttribute("groups", groups);
+    profile.addAttribute("email", "test@example.com");
+
+    SecurityLogic stubbedSecurityLogic = (ctx, ss, config, adapter, actionAdapter, clients, authorizers, matchers, params) -> {
+      try {
+        return adapter.adapt(ctx, ss, Collections.singletonList(profile));
+      }
+      catch (Exception e) {
+        throw new RuntimeException(e);
+      }
+    };
+
+    Pac4jFilter filter = new Pac4jFilter("test", "testAuthorizer", pac4jConfig, "/callback", "testPassphrase")
+    {
+      @Override
+      protected SecurityLogic createSecurityLogic()
+      {
+        return stubbedSecurityLogic;
+      }
+    };
+
+    Mockito.when(request.getAttribute(DRUID_AUTHENTICATION_RESULT)).thenReturn(null);
+    Mockito.when(request.getRequestURI()).thenReturn("/druid/v2/datasources");
+
+    filter.doFilter(request, response, filterChain);
+
+    ArgumentCaptor<AuthenticationResult> captor = ArgumentCaptor.forClass(AuthenticationResult.class);
+    Mockito.verify(request).setAttribute(Mockito.eq(AuthConfig.DRUID_AUTHENTICATION_RESULT), captor.capture());
+
+    AuthenticationResult result = captor.getValue();
+    Assertions.assertEquals("test-user-id", result.getIdentity());
+
+    Map<String, Object> profileInContext = (Map<String, Object>) result.getContext().get("profile");
+    Assertions.assertNotNull(profileInContext);
+    Map<String, Object> attributes = (Map<String, Object>) profileInContext.get("attributes");
+    Assertions.assertNotNull(attributes);
+    Assertions.assertEquals(groups, attributes.get("groups"));
+    Assertions.assertEquals("test@example.com", attributes.get("email"));
+
+    Mockito.verify(filterChain).doFilter(request, response);
   }
 }
-

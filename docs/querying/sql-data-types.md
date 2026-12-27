@@ -24,7 +24,7 @@ sidebar_label: "SQL data types"
   -->
 
 :::info
- Apache Druid supports two query languages: Druid SQL and [native queries](querying.md).
+ Apache&circledR; Druid supports two query languages: Druid SQL and [native queries](querying.md).
  This document describes the SQL language.
 :::
 
@@ -60,7 +60,7 @@ The following table describes how Druid maps SQL types onto native types when ru
 |TINYINT|LONG|`0`||
 |SMALLINT|LONG|`0`||
 |INTEGER|LONG|`0`||
-|BIGINT|LONG|`0`|Druid LONG columns (except `__time`) are reported as BIGINT|
+|BIGINT|LONG|`0`|Druid LONG columns (except `__time`) are reported as BIGINT. `LONG` is supported only as a cast alias for `BIGINT`, for example `CAST(x AS LONG)` or `x::LONG`, matching the name Druid's native engine uses for this type.|
 |TIMESTAMP|LONG|`0`, meaning 1970-01-01 00:00:00 UTC|Druid's `__time` column is reported as TIMESTAMP. Casts between string and timestamp types assume standard SQL formatting, such as `2000-01-02 03:04:05`, not ISO 8601 formatting. For handling other formats, use one of the [time functions](sql-scalar.md#date-and-time-functions).|
 |DATE|LONG|`0`, meaning 1970-01-01|Casting TIMESTAMP to DATE rounds down the timestamp to the nearest day. Casts between string and date types assume standard SQL formatting&mdash;for example, `2000-01-02`. For handling other formats, use one of the [time functions](sql-scalar.md#date-and-time-functions).|
 |ARRAY|ARRAY|`NULL`|Druid native array types work as SQL arrays, and multi-value strings can be converted to arrays. See [Arrays](#arrays) for more information.|
@@ -77,11 +77,14 @@ For casts between two SQL types, the behavior depends on the runtime type:
 
 If a value cannot be cast to the target type, as in `CAST('foo' AS BIGINT)`, Druid a substitutes [NULL](#null-values).
 
+You can also write `CAST(value AS TYPE)` as `value::TYPE`. The `::` operator binds more tightly than unary and binary operators, so `-x::BIGINT` means `-(x::BIGINT)`. When a select item is a column cast with `::`, such as `x::BIGINT`, the output column is named after the input column (`x`), unless the select list contains `*` or if the name would duplicate another output column's name.
+
 ## Arrays
 
 Druid supports [`ARRAY` types](arrays.md), which behave as standard SQL arrays, where results are grouped by matching entire arrays. The [`UNNEST` operator](./sql.md#unnest) can be used to perform operations on individual array elements, translating each element into a separate row. 
 
-`ARRAY` typed columns can be stored in segments with JSON-based ingestion using the 'auto' typed dimension schema shared with [schema auto-discovery](../ingestion/schema-design.md#schema-auto-discovery-for-dimensions) to detect and ingest arrays as ARRAY typed columns. For [SQL based ingestion](../multi-stage-query/index.md), the query context parameter `arrayIngestMode` must be specified as `"array"` to ingest ARRAY types. In Druid 28, the default mode for this parameter is `"mvd"` for backwards compatibility, which instead can only handle `ARRAY<STRING>` which it stores in [multi-value string columns](#multi-value-strings). 
+For JSON-based ingestion, use the `auto` dimension type to [detect and ingest arrays](../ingestion/schema-design.md#schema-auto-discovery-for-dimensions).
+For [SQL-based ingestion](../multi-stage-query/index.md), Druid 31 and later store SQL arrays as array columns by default. The legacy `mvd` mode stores `VARCHAR ARRAY` values as [multi-value strings](#multi-value-strings) and doesn't support numeric arrays. See [`arrayIngestMode`](arrays.md#arrayingestmode) for details.
 
 You can convert multi-value dimensions to standard SQL arrays explicitly with `MV_TO_ARRAY` or implicitly using [array functions](./sql-array-functions.md). You can also use the array functions to construct arrays from multiple columns.
 

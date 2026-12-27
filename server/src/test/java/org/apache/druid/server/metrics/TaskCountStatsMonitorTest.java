@@ -19,17 +19,19 @@
 
 package org.apache.druid.server.metrics;
 
-import com.google.common.collect.ImmutableMap;
+import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.server.coordinator.stats.CoordinatorRunStats;
 import org.apache.druid.server.coordinator.stats.CoordinatorStat;
 import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.coordinator.stats.RowKey;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public class TaskCountStatsMonitorTest
 {
@@ -41,49 +43,21 @@ public class TaskCountStatsMonitorTest
                                                        .with(Dimension.TASK_TYPE, "kill")
                                                        .build();
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
-    statsProvider = new TaskCountStatsProvider()
-    {
-      @Override
-      public Map<RowKey, Long> getSuccessfulTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 1L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getFailedTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 1L, TASK_METRIC_KEY2, 1L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getRunningTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 1L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getPendingTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 2L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getWaitingTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 2L, TASK_METRIC_KEY2, 1L);
-      }
-
-      @Override
-      public CoordinatorRunStats getStats()
-      {
-        final CoordinatorRunStats stats = new CoordinatorRunStats();
-        stats.add(Stat.INFO_1, 10);
-        stats.addToSegmentStat(Stat.DEBUG_1, "hot", "wiki", 20);
-        return stats;
-      }
+    statsProvider = () -> {
+      final CoordinatorRunStats stats = new CoordinatorRunStats();
+      stats.add(Stat.SUCCESS, TASK_METRIC_KEY1, 1L);
+      stats.add(Stat.FAILED, TASK_METRIC_KEY1, 1L);
+      stats.add(Stat.FAILED, TASK_METRIC_KEY2, 1L);
+      stats.add(Stat.RUNNING, TASK_METRIC_KEY1, 1L);
+      stats.add(Stat.PENDING, TASK_METRIC_KEY1, 2L);
+      stats.add(Stat.WAITING, TASK_METRIC_KEY1, 2L);
+      stats.add(Stat.WAITING, TASK_METRIC_KEY2, 1L);
+      stats.add(Stat.INFO_1, 10);
+      stats.addToSegmentStat(Stat.DEBUG_1, "hot", "wiki", 20);
+      return stats;
     };
   }
 
@@ -94,7 +68,7 @@ public class TaskCountStatsMonitorTest
     final StubServiceEmitter emitter = new StubServiceEmitter("service", "host");
     monitor.doMonitor(emitter);
 
-    Assert.assertEquals(9, emitter.getNumEmittedEvents());
+    Assertions.assertEquals(9, emitter.getNumEmittedEvents());
 
     emitter.verifyValue("task/success/count", Map.of("dataSource", "d1", "taskType", "index"), 1L);
     emitter.verifyValue("task/failed/count", Map.of("dataSource", "d1", "taskType", "index"), 1L);
@@ -108,8 +82,41 @@ public class TaskCountStatsMonitorTest
     emitter.verifyValue(Stat.DEBUG_1.getMetricName(), Map.of("tier", "hot", "dataSource", "wiki"), 20L);
   }
 
+  @Test
+  public void testDimensionsDoNotLeakAcrossRows()
+  {
+    final RowKey streamingKey = RowKey.with(Dimension.DATASOURCE, "d1")
+                                      .with(Dimension.TASK_TYPE, "index_kafka")
+                                      .with(Dimension.SUPERVISOR_ID, "s1")
+                                      .build();
+    final CoordinatorRunStats stats = new CoordinatorRunStats();
+    stats.add(Stat.RUNNING, streamingKey, 3L);
+    stats.add(Stat.RUNNING, TASK_METRIC_KEY2, 1L);
+    stats.add(Stat.RUNNING, RowKey.empty(), 1L);
+
+    final StubServiceEmitter emitter = new StubServiceEmitter("service", "host");
+    new TaskCountStatsMonitor(() -> stats).doMonitor(emitter);
+
+    Assertions.assertEquals(
+        Set.of(
+            Map.of("dataSource", "d1", "taskType", "index_kafka", "supervisorId", "s1"),
+            Map.of("dataSource", "d1", "taskType", "kill"),
+            Map.of()
+        ),
+        emitter.getMetricEvents("task/running/count")
+               .stream()
+               .map(ServiceMetricEvent::getUserDims)
+               .collect(Collectors.toSet())
+    );
+  }
+
   private static class Stat
   {
+    static final CoordinatorStat SUCCESS = CoordinatorStat.toDebugAndEmit("success", "task/success/count");
+    static final CoordinatorStat FAILED = CoordinatorStat.toDebugAndEmit("failed", "task/failed/count");
+    static final CoordinatorStat RUNNING = CoordinatorStat.toDebugAndEmit("running", "task/running/count");
+    static final CoordinatorStat PENDING = CoordinatorStat.toDebugAndEmit("pending", "task/pending/count");
+    static final CoordinatorStat WAITING = CoordinatorStat.toDebugAndEmit("waiting", "task/waiting/count");
     static final CoordinatorStat INFO_1 = CoordinatorStat.toLogAndEmit("i1", "info/1", CoordinatorStat.Level.INFO);
     static final CoordinatorStat DEBUG_1 = CoordinatorStat.toDebugAndEmit("d1", "debug/1");
   }

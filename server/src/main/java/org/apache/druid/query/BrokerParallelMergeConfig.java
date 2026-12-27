@@ -19,13 +19,14 @@
 
 package org.apache.druid.query;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.guava.ParallelMergeCombiningSequence;
 import org.apache.druid.java.util.common.logger.Logger;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 
 import javax.annotation.Nullable;
 
@@ -57,14 +58,15 @@ public class BrokerParallelMergeConfig
       @JsonProperty("defaultMaxQueryParallelism") @Nullable Integer defaultMaxQueryParallelism,
       @JsonProperty("targetRunTimeMillis") @Nullable Integer targetRunTimeMillis,
       @JsonProperty("initialYieldNumRows") @Nullable Integer initialYieldNumRows,
-      @JsonProperty("smallBatchNumRows") @Nullable Integer smallBatchNumRows
+      @JsonProperty("smallBatchNumRows") @Nullable Integer smallBatchNumRows,
+      @JacksonInject final RuntimeInfo runtimeInfo
   )
   {
     this.parallelism = Configs.valueOrDefault(
         parallelism,
         // assume 2 hyper-threads per core, so that this value is probably by default the number
         // of physical cores * 1.5
-        (int) Math.ceil(JvmUtils.getRuntimeInfo().getAvailableProcessors() * 0.75)
+        (int) Math.ceil(runtimeInfo.getAvailableProcessors() * 0.75)
     );
 
     // need at least 3 to do 2 layer merge
@@ -87,7 +89,7 @@ public class BrokerParallelMergeConfig
 
     this.defaultMaxQueryParallelism = Configs.valueOrDefault(
         defaultMaxQueryParallelism,
-        (int) Math.max(JvmUtils.getRuntimeInfo().getAvailableProcessors() * 0.5, 1)
+        (int) Math.max(runtimeInfo.getAvailableProcessors() * 0.5, 1)
     );
 
     this.targetRunTimeMillis = Configs.valueOrDefault(
@@ -109,7 +111,7 @@ public class BrokerParallelMergeConfig
   @VisibleForTesting
   public BrokerParallelMergeConfig()
   {
-    this(null, null, null, null, null, null, null);
+    this(null, null, null, null, null, null, null, new RuntimeInfo());
   }
 
   public boolean useParallelMergePool()

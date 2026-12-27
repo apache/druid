@@ -22,11 +22,11 @@ package org.apache.druid.java.util.emitter.core;
 /**
  */
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Strings;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStart;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -100,7 +100,10 @@ public class LoggingEmitter implements Emitter
   {
     final InputStream is = openAllowedMetricsStream(path);
     try {
-      final Map<String, Object> metricsMap = jsonMapper.readValue(is, new TypeReference<Map<String, Object>>() {});
+      final Map<String, Object> metricsMap = jsonMapper.readValue(
+          is,
+          JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT
+      );
       return Collections.unmodifiableSet(metricsMap.keySet());
     }
     catch (IOException e) {

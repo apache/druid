@@ -34,8 +34,10 @@ import org.apache.calcite.plan.hep.HepProgramBuilder;
 import org.apache.calcite.plan.volcano.AbstractConverter;
 import org.apache.calcite.plan.volcano.VolcanoPlanner;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.RelFactories;
 import org.apache.calcite.rel.metadata.DefaultRelMetadataProvider;
+import org.apache.calcite.rel.rules.AggregateExpandDistinctAggregatesRule;
 import org.apache.calcite.rel.rules.AggregateProjectMergeRule;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.DateRangeRules;
@@ -55,6 +57,7 @@ import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.JoinAlgorithm;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.sql.calcite.external.ExternalTableScanRule;
 import org.apache.druid.sql.calcite.rule.AggregateMergeRule;
 import org.apache.druid.sql.calcite.rule.AggregatePullUpLookupRule;
@@ -69,8 +72,8 @@ import org.apache.druid.sql.calcite.rule.ExtensionCalciteRuleProvider;
 import org.apache.druid.sql.calcite.rule.FilterDecomposeCoalesceRule;
 import org.apache.druid.sql.calcite.rule.FilterDecomposeConcatRule;
 import org.apache.druid.sql.calcite.rule.FilterJoinExcludePushToChildRule;
-import org.apache.druid.sql.calcite.rule.FixIncorrectInExpansionTypes;
 import org.apache.druid.sql.calcite.rule.FlattenConcatRule;
+import org.apache.druid.sql.calcite.rule.InlineValuesSubQueryRule;
 import org.apache.druid.sql.calcite.rule.ProjectAggregatePruneUnusedCallRule;
 import org.apache.druid.sql.calcite.rule.ReverseLookupRule;
 import org.apache.druid.sql.calcite.rule.RewriteFirstValueLastValueRule;
@@ -84,12 +87,23 @@ import org.apache.druid.sql.calcite.run.EngineFeature;
 import org.apache.druid.sql.hook.DruidHook;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
 public class CalciteRulesManager
 {
+  /**
+   * @deprecated Use {@link QueryContextParameters#SQL_PLANNER_BLOAT} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final String BLOAT_PROPERTY = "sqlPlannerBloat";
+
+  /**
+   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_PLANNER_BLOAT} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final int DEFAULT_BLOAT = 1000;
+
   private static final Logger log = new Logger(CalciteRulesManager.class);
 
   public static final int DRUID_CONVENTION_RULES = 0;
@@ -99,9 +113,6 @@ public class CalciteRulesManager
   private static final int HEP_DEFAULT_MATCH_LIMIT = Integer.parseInt(
       System.getProperty(HEP_DEFAULT_MATCH_LIMIT_CONFIG_STRING, "1200")
   );
-  public static final String BLOAT_PROPERTY = "sqlPlannerBloat";
-  public static final int DEFAULT_BLOAT = 1000;
-
   /**
    * Rules from {@link org.apache.calcite.plan.RelOptRules#BASE_RULES}, minus:
    *
@@ -114,16 +125,14 @@ public class CalciteRulesManager
    * and {@link CoreRules#FILTER_INTO_JOIN}, which are part of {@link #FANCY_JOIN_RULES}.
    * 4) {@link CoreRules#PROJECT_FILTER_TRANSPOSE} because PartialDruidQuery would like to have the Project on top of the Filter -
    * this rule could create a lot of non-useful plans.
-   * 5) {@link CoreRules#PROJECT_MERGE} added later with bloat parameter configured from query context as a workaround for Calcite exception
-   * (there are not enough rules to produce a node with desired properties) thrown while running complex sql-queries with
-   * big amount of subqueries.
+   * 5) {@link CoreRules#PROJECT_MERGE} and {@link CoreRules#FILTER_PROJECT_TRANSPOSE} added later with bloat parameter
+   * configured from query context.
    */
   private static final List<RelOptRule> BASE_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_STAR_TABLE,
           CoreRules.AGGREGATE_PROJECT_STAR_TABLE,
           CoreRules.FILTER_SCAN,
-          CoreRules.FILTER_PROJECT_TRANSPOSE,
           CoreRules.JOIN_PUSH_EXPRESSIONS,
           CoreRules.AGGREGATE_EXPAND_WITHIN_DISTINCT,
           CoreRules.FILTER_AGGREGATE_TRANSPOSE,
@@ -171,11 +180,13 @@ public class CalciteRulesManager
    * 1) {@link CoreRules#UNION_MERGE} since it isn't very effective given how Druid unions currently operate, and is
    * potentially expensive in terms of planning time.
    * 2) {@link DateRangeRules#FILTER_INSTANCE} due to https://issues.apache.org/jira/browse/CALCITE-1601.
+   * 3) {@link CoreRules#UNION_PULL_UP_CONSTANTS} because it rewrites a Union into a Project over a Union and prunes
+   * the original Union (CALCITE-6586), which leaves plans that {@link org.apache.druid.sql.calcite.rel.DruidUnionRel}
+   * cannot plan and prevents {@link CoreRules#UNION_MERGE} from flattening unions in the decoupled planner.
    */
   private static final List<RelOptRule> ABSTRACT_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_ANY_PULL_UP_CONSTANTS,
-          CoreRules.UNION_PULL_UP_CONSTANTS,
           PruneEmptyRules.UNION_INSTANCE,
           PruneEmptyRules.INTERSECT_INSTANCE,
           PruneEmptyRules.MINUS_INSTANCE,
@@ -289,18 +300,18 @@ public class CalciteRulesManager
     builder.addRuleCollection(baseRuleSet(plannerContext, false));
     builder.addRuleInstance(CoreRules.UNION_MERGE);
     builder.addRuleInstance(FilterCorrelateRule.Config.DEFAULT.toRule());
-    builder.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(filterProjectTransposeRule(plannerContext));
     builder.addRuleInstance(JoinExtractFilterRule.Config.DEFAULT.toRule());
     builder.addRuleInstance(FilterIntoJoinRuleConfig.DEFAULT.withPredicate(DruidJoinRule::isSupportedPredicate).toRule());
-    builder.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(filterProjectTransposeRule(plannerContext));
     builder.addRuleInstance(new LogicalUnnestRule());
     builder.addRuleInstance(new UnnestInputCleanupRule());
-    builder.addRuleInstance(ProjectMergeRule.Config.DEFAULT.toRule());
+    builder.addRuleInstance(projectMergeRule(plannerContext));
     builder.addRuleInstance(ProjectRemoveRule.Config.DEFAULT.toRule());
 
     final HepProgramBuilder cleanupRules = HepProgram.builder();
-    cleanupRules.addRuleInstance(FilterProjectTransposeRule.Config.DEFAULT.toRule());
-    cleanupRules.addRuleInstance(CoreRules.PROJECT_MERGE);
+    cleanupRules.addRuleInstance(filterProjectTransposeRule(plannerContext));
+    cleanupRules.addRuleInstance(projectMergeRule(plannerContext));
     cleanupRules.addRuleInstance(AggregateProjectMergeRule.Config.DEFAULT.toRule());
     return Programs.sequence(
         Programs.of(builder.build(), true, DefaultRelMetadataProvider.INSTANCE),
@@ -322,7 +333,7 @@ public class CalciteRulesManager
     // Program that pre-processes the tree before letting the full-on VolcanoPlanner loose.
     final List<Program> prePrograms = new ArrayList<>();
     prePrograms.add(new LoggingProgram("Start", isDebug));
-    prePrograms.add(sqlToRelWorkaroundProgram());
+    prePrograms.add(new InlineValuesSubQueryRule(plannerContext));
     prePrograms.add(Programs.subQuery(DefaultRelMetadataProvider.INSTANCE));
     prePrograms.add(new LoggingProgram("Finished subquery program", isDebug));
     prePrograms.add(DecorrelateAndTrimFieldsProgram.INSTANCE);
@@ -336,12 +347,6 @@ public class CalciteRulesManager
     }
 
     return Programs.sequence(prePrograms.toArray(new Program[0]));
-  }
-
-  private Program sqlToRelWorkaroundProgram()
-  {
-    Set<RelOptRule> rules = Collections.singleton(new FixIncorrectInExpansionTypes());
-    return Programs.hep(rules, true, DefaultRelMetadataProvider.INSTANCE);
   }
 
   /**
@@ -497,15 +502,19 @@ public class CalciteRulesManager
                         .build();
   }
 
-  public List<RelOptRule> configurableRuleSet(PlannerContext plannerContext)
+  private ProjectMergeRule projectMergeRule(PlannerContext plannerContext)
   {
-    return ImmutableList.of(ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule());
+    return ProjectMergeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
+  }
+
+  private FilterProjectTransposeRule filterProjectTransposeRule(PlannerContext plannerContext)
+  {
+    return FilterProjectTransposeRule.Config.DEFAULT.withBloat(getBloatProperty(plannerContext)).toRule();
   }
 
   private int getBloatProperty(PlannerContext plannerContext)
   {
-    final Integer bloat = plannerContext.queryContext().getInt(BLOAT_PROPERTY);
-    return (bloat != null) ? bloat : DEFAULT_BLOAT;
+    return plannerContext.queryContext().getOrDefault(QueryContextParameters.SQL_PLANNER_BLOAT);
   }
 
   public List<RelOptRule> baseRuleSet(final PlannerContext plannerContext, boolean withJoinRules)
@@ -518,7 +527,8 @@ public class CalciteRulesManager
     rules.addAll(ABSTRACT_RULES);
     rules.addAll(ABSTRACT_RELATIONAL_RULES);
     rules.add(new DruidAggregateCaseToFilterRule(plannerContext.queryContext().isExtendedFilteredSumRewrite()));
-    rules.addAll(configurableRuleSet(plannerContext));
+    rules.add(projectMergeRule(plannerContext));
+    rules.add(filterProjectTransposeRule(plannerContext));
 
     if (withJoinRules) {
       rules.addAll(FANCY_JOIN_RULES);
@@ -534,6 +544,21 @@ public class CalciteRulesManager
         rules.add(CoreRules.AGGREGATE_EXPAND_DISTINCT_AGGREGATES);
       } else {
         rules.add(CoreRules.AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN);
+        // AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN bails out on aggregates with more than one
+        // grouping set and leaves the distinct call unexpanded. That prevents Druid conversion and
+        // surfaces as "Query could not be planned" for GROUPING SETS combined with exact
+        // COUNT(DISTINCT). When the engine supports GROUPING SETS, also install the grouping-sets
+        // aware expansion restricted to aggregates with more than one grouping set, so simple
+        // COUNT(DISTINCT) still takes the cheaper JOIN expansion. See apache/druid#13125.
+        if (plannerContext.featureAvailable(EngineFeature.GROUPING_SETS)) {
+          rules.add(AggregateExpandDistinctAggregatesRule.Config.DEFAULT
+              .withOperandSupplier(b -> b.operand(Aggregate.class)
+                  .predicate(a -> a.getGroupSets().size() > 1)
+                  .anyInputs())
+              .withDescription("AggregateExpandDistinctAggregatesRule:grouping-sets")
+              .as(AggregateExpandDistinctAggregatesRule.Config.class)
+              .toRule());
+        }
       }
     }
 

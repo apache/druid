@@ -36,9 +36,9 @@ import org.apache.druid.msq.indexing.report.MSQStatusReport;
 import org.apache.druid.msq.indexing.report.MSQTaskReport;
 import org.apache.druid.msq.indexing.report.MSQTaskReportPayload;
 import org.apache.druid.msq.util.MultiStageQueryContext;
-import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.sql.http.StandardQueryState;
 import org.joda.time.DateTime;
@@ -82,6 +82,13 @@ public class ControllerHolder
    */
   @GuardedBy("this")
   private CancellationReason cancelReason;
+
+  /**
+   * Report for a query canceled before {@link Controller#run} was called. (In this case, the controller won't
+   * have a report.)
+   */
+  @Nullable
+  private volatile TaskReport.ReportMap canceledReport;
 
   public ControllerHolder(
       final Controller controller,
@@ -169,12 +176,12 @@ public class ControllerHolder
       Thread.currentThread().setName(makeThreadName());
 
       try {
-        final CaptureReportQueryListener reportListener = new CaptureReportQueryListener(listener);
+        TaskReport.ReportMap completeReport = null;
 
         try {
           if (transitionToRunning()) {
             try {
-              controller.run(reportListener);
+              controller.run(listener);
             }
             finally {
               synchronized (this) {
@@ -183,14 +190,22 @@ public class ControllerHolder
                 //noinspection ResultOfMethodCallIgnored
                 Thread.interrupted();
               }
+
+              // Final, since controller.run() calls onQueryComplete before it returns or throws.
+              completeReport = controller.getReports();
             }
 
-            updateStateOnQueryComplete(reportListener.getReport());
+            updateStateOnQueryComplete(completeReport);
           } else {
-            // Canceled before running.
+            // Canceled before running. Notify the listener outside the lock, so it does not block getState().
+            final MSQTaskReportPayload canceledReport;
             synchronized (this) {
-              reportListener.onQueryComplete(makeCanceledReport(cancelReason));
+              canceledReport = makeCanceledReport(cancelReason);
             }
+
+            completeReport = TaskReport.buildTaskReports(new MSQTaskReport(controller.queryId(), canceledReport));
+            this.canceledReport = completeReport;
+            listener.onQueryComplete(canceledReport);
           }
         }
         catch (Throwable e) {
@@ -198,25 +213,13 @@ public class ControllerHolder
               e,
               "Controller[%s] failed, queryId[%s], sqlQueryId[%s]",
               controller.queryId(),
-              controller.getQueryContext().getString(BaseQuery.QUERY_ID),
+              controller.getQueryContext().get(QueryContextParameters.QUERY_ID),
               sqlQueryId
           );
         }
         finally {
-          // Build report and then call "deregister".
-          final MSQTaskReport taskReport;
-
-          if (reportListener.hasReport()) {
-            taskReport = new MSQTaskReport(controller.queryId(), reportListener.getReport());
-          } else {
-            taskReport = null;
-          }
-
-          final TaskReport.ReportMap reportMap = new TaskReport.ReportMap();
-          reportMap.put(MSQTaskReport.REPORT_KEY, taskReport);
-
           if (controllerRegistry != null) {
-            controllerRegistry.deregister(this, reportMap);
+            controllerRegistry.deregister(this, completeReport);
           }
         }
       }
@@ -238,7 +241,7 @@ public class ControllerHolder
   /**
    * Places this holder into {@link State#CANCELED} and stops the controller.
    */
-  public void cancel(final CancellationReason reason)
+  public void cancel(final CancellationReason reason, @Nullable final Throwable cause)
   {
     final State prevState;
     synchronized (this) {
@@ -251,7 +254,7 @@ public class ControllerHolder
     }
 
     if (prevState == State.RUNNING) {
-      controller.stop(reason);
+      controller.stop(reason, cause);
 
       // Interrupt the controller thread as a failsafe, in case the controller is blocked on something.
       synchronized (this) {
@@ -260,6 +263,16 @@ public class ControllerHolder
         }
       }
     }
+  }
+
+  /**
+   * Return the reports for this query.
+   */
+  @Nullable
+  public TaskReport.ReportMap getReports()
+  {
+    final TaskReport.ReportMap canceledReport = this.canceledReport;
+    return canceledReport != null ? canceledReport : controller.getReports();
   }
 
   /**
@@ -299,12 +312,12 @@ public class ControllerHolder
     if (delayMs <= 0) {
       // Deadline has already passed. Cancel immediately rather than scheduling, so the cancellation
       // takes effect even when using a direct executor for the controller thread.
-      cancel(CancellationReason.QUERY_TIMEOUT);
+      cancel(CancellationReason.QUERY_TIMEOUT, null);
       return null;
     }
 
     return scheduledExec.schedule(
-        () -> cancel(CancellationReason.QUERY_TIMEOUT),
+        () -> cancel(CancellationReason.QUERY_TIMEOUT, null),
         delayMs,
         TimeUnit.MILLISECONDS
     );
@@ -334,19 +347,26 @@ public class ControllerHolder
    * If {@link #state} is {@link State#RUNNING}, update it based on the outcome of a query.
    * Otherwise do nothing.
    */
-  private synchronized void updateStateOnQueryComplete(final MSQTaskReportPayload report)
+  private synchronized void updateStateOnQueryComplete(@Nullable final TaskReport.ReportMap reportMap)
   {
-    if (state != State.RUNNING) {
+    if (state != State.RUNNING
+        || reportMap == null
+        || !(reportMap.get(MSQTaskReport.REPORT_KEY) instanceof MSQTaskReport msqReport)
+        || msqReport.getPayload() == null
+        || msqReport.getPayload().getStatus() == null) {
       return;
     }
 
-    switch (report.getStatus().getStatus()) {
+    switch (msqReport.getPayload().getStatus().getStatus()) {
       case SUCCESS:
         state = State.SUCCESS;
         break;
 
       case FAILED:
         state = State.FAILED;
+        break;
+
+      case RUNNING:
         break;
     }
   }

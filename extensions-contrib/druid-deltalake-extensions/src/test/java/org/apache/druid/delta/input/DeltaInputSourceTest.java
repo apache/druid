@@ -19,29 +19,38 @@
 
 package org.apache.druid.delta.input;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import io.delta.kernel.exceptions.KernelException;
+import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowListPlusRawValues;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.InputSource;
 import org.apache.druid.data.input.InputSourceReader;
+import org.apache.druid.data.input.InputSplit;
+import org.apache.druid.data.input.impl.DimensionsSpec;
+import org.apache.druid.data.input.impl.StringDimensionSchema;
+import org.apache.druid.data.input.impl.TimestampSpec;
+import org.apache.druid.delta.DeltaAssertions;
 import org.apache.druid.delta.filter.DeltaAndFilter;
 import org.apache.druid.delta.filter.DeltaEqualsFilter;
 import org.apache.druid.delta.filter.DeltaFilter;
 import org.apache.druid.delta.filter.DeltaGreaterThanFilter;
 import org.apache.druid.delta.filter.DeltaGreaterThanOrEqualsFilter;
+import org.apache.druid.delta.filter.DeltaLessThanFilter;
 import org.apache.druid.delta.filter.DeltaLessThanOrEqualsFilter;
 import org.apache.druid.delta.filter.DeltaNotFilter;
 import org.apache.druid.delta.filter.DeltaOrFilter;
 import org.apache.druid.error.DruidException;
-import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
-import org.hamcrest.MatcherAssert;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -53,16 +62,15 @@ import java.util.stream.Collectors;
 
 public class DeltaInputSourceTest
 {
-  @Before
+  @BeforeEach
   public void setUp()
   {
     System.setProperty("user.timezone", "UTC");
   }
 
-  @RunWith(Parameterized.class)
-  public static class TablePathParameterTests
+  @Nested
+  public class TablePathParameterTests
   {
-    @Parameterized.Parameters
     public static Object[][] data()
     {
       return new Object[][]{
@@ -128,64 +136,66 @@ public class DeltaInputSourceTest
           }
       };
     }
-
-    @Parameterized.Parameter(0)
-    public String deltaTablePath;
-    @Parameterized.Parameter(1)
-    public InputRowSchema schema;
-    @Parameterized.Parameter(2)
-    public Long snapshotVersion;
-    @Parameterized.Parameter(3)
-    public List<Map<String, Object>> expectedRows;
-
-    @Test
-    public void testSampleDeltaTable() throws IOException
+    @MethodSource("data")
+    @ParameterizedTest
+    public void testSampleDeltaTable(
+        String deltaTablePath,
+        InputRowSchema schema,
+        Long snapshotVersion,
+        List<Map<String, Object>> expectedRows
+    ) throws IOException
     {
       final DeltaInputSource deltaInputSource = new DeltaInputSource(deltaTablePath, null, null, snapshotVersion);
       final InputSourceReader inputSourceReader = deltaInputSource.reader(schema, null, null);
 
       List<InputRowListPlusRawValues> actualSampledRows = sampleAllRows(inputSourceReader);
-      Assert.assertEquals(expectedRows.size(), actualSampledRows.size());
+      Assertions.assertEquals(expectedRows.size(), actualSampledRows.size());
 
       for (int idx = 0; idx < expectedRows.size(); idx++) {
         Map<String, Object> expectedRow = expectedRows.get(idx);
         InputRowListPlusRawValues actualSampledRow = actualSampledRows.get(idx);
-        Assert.assertNull(actualSampledRow.getParseException());
+        Assertions.assertNull(actualSampledRow.getParseException());
 
         Map<String, Object> actualSampledRawVals = actualSampledRow.getRawValues();
-        Assert.assertNotNull(actualSampledRawVals);
-        Assert.assertNotNull(actualSampledRow.getRawValuesList());
-        Assert.assertEquals(1, actualSampledRow.getRawValuesList().size());
+        Assertions.assertNotNull(actualSampledRawVals);
+        Assertions.assertNotNull(actualSampledRow.getRawValuesList());
+        Assertions.assertEquals(1, actualSampledRow.getRawValuesList().size());
 
         for (String key : expectedRow.keySet()) {
           if (!schema.getColumnsFilter().apply(key)) {
-            Assert.assertNull(actualSampledRawVals.get(key));
+            Assertions.assertNull(actualSampledRawVals.get(key));
           } else {
             if (schema.getTimestampSpec().getTimestampColumn().equals(key)) {
               final long expectedMillis = (Long) expectedRow.get(key);
-              Assert.assertEquals(expectedMillis, actualSampledRawVals.get(key));
+              Assertions.assertEquals(expectedMillis, actualSampledRawVals.get(key));
             } else {
-              Assert.assertEquals(expectedRow.get(key), actualSampledRawVals.get(key));
+              Assertions.assertEquals(expectedRow.get(key), actualSampledRawVals.get(key));
             }
           }
         }
       }
     }
 
-    @Test
-    public void testReadDeltaTable() throws IOException
+    @MethodSource("data")
+    @ParameterizedTest
+    public void testReadDeltaTable(
+        String deltaTablePath,
+        InputRowSchema schema,
+        Long snapshotVersion,
+        List<Map<String, Object>> expectedRows
+    ) throws IOException
     {
       final DeltaInputSource deltaInputSource = new DeltaInputSource(deltaTablePath, null, null, snapshotVersion);
       final InputSourceReader inputSourceReader = deltaInputSource.reader(schema, null, null);
       final List<InputRow> actualReadRows = readAllRows(inputSourceReader);
       validateRows(expectedRows, actualReadRows, schema);
     }
+
   }
 
-  @RunWith(Parameterized.class)
-  public static class FilterParameterTests
+  @Nested
+  public class FilterParameterTests
   {
-    @Parameterized.Parameters
     public static Object[][] data()
     {
       return new Object[][]{
@@ -295,43 +305,40 @@ public class DeltaInputSourceTest
       };
     }
 
-    @Parameterized.Parameter(0)
-    public String deltaTablePath;
-    @Parameterized.Parameter(1)
-    public DeltaFilter filter;
-    @Parameterized.Parameter(2)
-    public InputRowSchema schema;
-    @Parameterized.Parameter(3)
-    public List<Map<String, Object>> expectedRows;
-
-    @Test
-    public void testSampleDeltaTable() throws IOException
+    @MethodSource("data")
+    @ParameterizedTest
+    public void testSampleDeltaTable(
+        String deltaTablePath,
+        DeltaFilter filter,
+        InputRowSchema schema,
+        List<Map<String, Object>> expectedRows
+    ) throws IOException
     {
       final DeltaInputSource deltaInputSource = new DeltaInputSource(deltaTablePath, null, filter, null);
       final InputSourceReader inputSourceReader = deltaInputSource.reader(schema, null, null);
 
       List<InputRowListPlusRawValues> actualSampledRows = sampleAllRows(inputSourceReader);
-      Assert.assertEquals(expectedRows.size(), actualSampledRows.size());
+      Assertions.assertEquals(expectedRows.size(), actualSampledRows.size());
 
       for (int idx = 0; idx < expectedRows.size(); idx++) {
         Map<String, Object> expectedRow = expectedRows.get(idx);
         InputRowListPlusRawValues actualSampledRow = actualSampledRows.get(idx);
-        Assert.assertNull(actualSampledRow.getParseException());
+        Assertions.assertNull(actualSampledRow.getParseException());
 
         Map<String, Object> actualSampledRawVals = actualSampledRow.getRawValues();
-        Assert.assertNotNull(actualSampledRawVals);
-        Assert.assertNotNull(actualSampledRow.getRawValuesList());
-        Assert.assertEquals(1, actualSampledRow.getRawValuesList().size());
+        Assertions.assertNotNull(actualSampledRawVals);
+        Assertions.assertNotNull(actualSampledRow.getRawValuesList());
+        Assertions.assertEquals(1, actualSampledRow.getRawValuesList().size());
 
         for (String key : expectedRow.keySet()) {
           if (!schema.getColumnsFilter().apply(key)) {
-            Assert.assertNull(actualSampledRawVals.get(key));
+            Assertions.assertNull(actualSampledRawVals.get(key));
           } else {
             if (schema.getTimestampSpec().getTimestampColumn().equals(key)) {
               final long expectedMillis = (Long) expectedRow.get(key);
-              Assert.assertEquals(expectedMillis, actualSampledRawVals.get(key));
+              Assertions.assertEquals(expectedMillis, actualSampledRawVals.get(key));
             } else {
-              Assert.assertEquals(expectedRow.get(key), actualSampledRawVals.get(key));
+              Assertions.assertEquals(expectedRow.get(key), actualSampledRawVals.get(key));
             }
           }
         }
@@ -346,29 +353,35 @@ public class DeltaInputSourceTest
       return rows.stream().filter(filter).collect(Collectors.toList());
     }
 
-    @Test
-    public void testReadDeltaTable() throws IOException
+    @MethodSource("data")
+    @ParameterizedTest
+    public void testReadDeltaTable(
+        String deltaTablePath,
+        DeltaFilter filter,
+        InputRowSchema schema,
+        List<Map<String, Object>> expectedRows
+    ) throws IOException
     {
       final DeltaInputSource deltaInputSource = new DeltaInputSource(deltaTablePath, null, filter, null);
       final InputSourceReader inputSourceReader = deltaInputSource.reader(schema, null, null);
       final List<InputRow> actualReadRows = readAllRows(inputSourceReader);
       validateRows(expectedRows, actualReadRows, schema);
     }
+
   }
 
-  public static class InvalidInputTests
+  @Nested
+  public class InvalidInputTests
   {
     @Test
     public void testNullTable()
     {
-      MatcherAssert.assertThat(
-          Assert.assertThrows(
+      DeltaAssertions.assertInvalidInput(
+          Assertions.assertThrows(
               DruidException.class,
               () -> new DeltaInputSource(null, null, null, null)
           ),
-          DruidExceptionMatcher.invalidInput().expectMessageIs(
-              "tablePath cannot be null."
-          )
+          "tablePath cannot be null."
       );
     }
 
@@ -377,14 +390,12 @@ public class DeltaInputSourceTest
     {
       final DeltaInputSource deltaInputSource = new DeltaInputSource("non-existent-table", null, null, null);
 
-      MatcherAssert.assertThat(
-          Assert.assertThrows(
+      DeltaAssertions.assertInvalidInput(
+          Assertions.assertThrows(
               DruidException.class,
               () -> deltaInputSource.createSplits(null, null)
           ),
-          DruidExceptionMatcher.invalidInput().expectMessageIs(
-              "tablePath[non-existent-table] not found."
-          )
+          "tablePath[non-existent-table] not found."
       );
     }
 
@@ -393,14 +404,12 @@ public class DeltaInputSourceTest
     {
       final DeltaInputSource deltaInputSource = new DeltaInputSource("non-existent-table", null, null, null);
 
-      MatcherAssert.assertThat(
-          Assert.assertThrows(
+      DeltaAssertions.assertInvalidInput(
+          Assertions.assertThrows(
               DruidException.class,
               () -> deltaInputSource.reader(null, null, null)
           ),
-          DruidExceptionMatcher.invalidInput().expectMessageIs(
-              "tablePath[non-existent-table] not found."
-          )
+          "tablePath[non-existent-table] not found."
       );
     }
 
@@ -414,7 +423,7 @@ public class DeltaInputSourceTest
           100L
       );
 
-      Assert.assertThrows(
+      Assertions.assertThrows(
           KernelException.class,
           () -> deltaInputSource.reader(null, null, null)
       );
@@ -439,27 +448,135 @@ public class DeltaInputSourceTest
     return rows;
   }
 
+  /**
+   * Regression test for https://github.com/apache/druid/issues/18606.
+   *
+   * {@link DeltaInputSourceReader.DeltaInputSourceIterator} used a local variable for the
+   * per-file {@code CloseableIterator<FilteredColumnarBatch>}. When {@code hasNext()} returned
+   * after the first non-empty batch of a file, that iterator went out of scope. The next
+   * {@code hasNext()} call advanced to the next file, skipping all remaining batches of the
+   * current file. With the Delta kernel default batch size of 1024 rows this produced exactly
+   * {@code 1024 * numFiles} rows regardless of actual file size.
+   *
+   * Test table: 2 Parquet files x 2000 rows = 4000 rows total.
+   * Without the fix: 1024 x 2 = 2048 rows.
+   * With the fix:    4000 rows.
+   */
+  @Nested
+  public class BatchDrainRegressionTests
+  {
+    @Test
+    public void testAllRowsReturnedWhenFileExceedsOneBatch() throws IOException
+    {
+      final DeltaInputSource deltaInputSource = new DeltaInputSource(
+          LargeRowGroupDeltaTable.DELTA_TABLE_PATH,
+          null,
+          null,
+          null
+      );
+      final InputSourceReader inputSourceReader = deltaInputSource.reader(
+          LargeRowGroupDeltaTable.SCHEMA,
+          null,
+          null
+      );
+      final List<InputRow> rows = readAllRows(inputSourceReader);
+      Assertions.assertEquals(
+          LargeRowGroupDeltaTable.EXPECTED_ROW_COUNT,
+          rows.size(),
+          "Expected all rows to be read. "
+          + "If this fails with " + (1024 * 2) + " rows, the per-file batch drain bug (GH-18606) has regressed."
+      );
+    }
+  }
+
+  /**
+   * MSQ reads a Delta table with a columns filter that holds only the columns declared in the query.
+   * The input source's own filter can use a column that isn't declared,
+   * and must select the same rows as when every column is read.
+   */
+  @Nested
+  public class FilterOnUndeclaredColumnTests
+  {
+    public static Object[][] data()
+    {
+      return new Object[][]{
+          // "name" is the partition column: the filter selects whole partitions, so the result is exact.
+          {PartitionedDeltaTable.DELTA_TABLE_PATH, new DeltaEqualsFilter("name", "Employee2"), "id", 3},
+          // "age" is not a partition column: files are skipped by their statistics. Each file holds one row.
+          {NonPartitionedDeltaTable.DELTA_TABLE_PATH, new DeltaGreaterThanFilter("age", "24"), "id", 7},
+          // One of the two files has ids from 1 up, so it is skipped. The other holds 1998 rows.
+          // All of them are returned although only one matches, because the filter doesn't remove single rows.
+          {LargeRowGroupDeltaTable.DELTA_TABLE_PATH, new DeltaLessThanFilter("id", "1"), "name", 1998}
+      };
+    }
+
+    @MethodSource("data")
+    @ParameterizedTest
+    public void testSameRowsAsReadingEveryColumn(
+        String deltaTablePath,
+        DeltaFilter filter,
+        String declaredColumn,
+        int expectedRowCount
+    ) throws IOException
+    {
+      final DeltaInputSource inputSource = new DeltaInputSource(deltaTablePath, null, filter, null);
+      final InputRowSchema everyColumn = schema(declaredColumn, ColumnsFilter.all());
+      final InputRowSchema declaredOnly =
+          schema(declaredColumn, ColumnsFilter.inclusionBased(ImmutableSet.of("__time", declaredColumn)));
+
+      final List<Object> expected = readColumn(inputSource, everyColumn, declaredColumn);
+      Assertions.assertEquals(expectedRowCount, expected.size());
+      Assertions.assertFalse(expected.contains(null));
+      Assertions.assertEquals(expected, readColumn(inputSource, declaredOnly, declaredColumn), "read without splitting");
+
+      // MSQ always reads the splits of the table.
+      final List<Object> fromSplits = new ArrayList<>();
+      for (InputSplit<DeltaSplit> split : inputSource.createSplits(null, null).collect(Collectors.toList())) {
+        fromSplits.addAll(readColumn(inputSource.withSplit(split), declaredOnly, declaredColumn));
+      }
+      Assertions.assertEquals(expected, fromSplits, "read from splits");
+    }
+
+    private static InputRowSchema schema(String declaredColumn, ColumnsFilter columnsFilter)
+    {
+      return new InputRowSchema(
+          new TimestampSpec("__time", "auto", DateTimes.EPOCH),
+          new DimensionsSpec(ImmutableList.of(new StringDimensionSchema(declaredColumn))),
+          columnsFilter
+      );
+    }
+
+    private static List<Object> readColumn(InputSource inputSource, InputRowSchema schema, String column)
+        throws IOException
+    {
+      return readAllRows(inputSource.reader(schema, null, null))
+          .stream()
+          .map(row -> row.getRaw(column))
+          .collect(Collectors.toList());
+    }
+  }
+
   private static void validateRows(
       final List<Map<String, Object>> expectedRows,
       final List<InputRow> actualReadRows,
       final InputRowSchema schema
   )
   {
-    Assert.assertEquals(expectedRows.size(), actualReadRows.size());
+    Assertions.assertEquals(expectedRows.size(), actualReadRows.size());
 
     for (int idx = 0; idx < expectedRows.size(); idx++) {
       final Map<String, Object> expectedRow = expectedRows.get(idx);
       final InputRow actualInputRow = actualReadRows.get(idx);
       for (String key : expectedRow.keySet()) {
         if (!schema.getColumnsFilter().apply(key)) {
-          Assert.assertNull(actualInputRow.getRaw(key));
+          Assertions.assertNull(actualInputRow.getRaw(key));
         } else {
           if (schema.getTimestampSpec().getTimestampColumn().equals(key)) {
             final long expectedMillis = (Long) expectedRow.get(key) * 1000;
-            Assert.assertEquals(expectedMillis, actualInputRow.getTimestampFromEpoch());
-            Assert.assertEquals(DateTimes.utc(expectedMillis), actualInputRow.getTimestamp());
+            Assertions.assertEquals(expectedMillis, actualInputRow.getTimestampFromEpoch());
+            Assertions.assertEquals(DateTimes.utc(expectedMillis), actualInputRow.getTimestamp());
           } else {
-            Assert.assertEquals(expectedRow.get(key), actualInputRow.getRaw(key));
+            Assertions.assertEquals(expectedRow.get(key), actualInputRow.getRaw(key));
           }
         }
       }

@@ -37,12 +37,23 @@ class PartialSegmentBundleCacheEntryIdentifierTest
   void testNotEqualToSegmentCacheEntryIdentifierWithSameSegmentId()
   {
     final SegmentId segmentId = SegmentId.of("ds", Intervals.of("2025/2026"), "v1", 0);
+    final SegmentCacheEntryIdentifier segment = new SegmentCacheEntryIdentifier(segmentId);
     final PartialSegmentBundleCacheEntryIdentifier bundle = new PartialSegmentBundleCacheEntryIdentifier(
-        segmentId,
+        segment,
         "__base"
     );
-    final SegmentCacheEntryIdentifier segment = new SegmentCacheEntryIdentifier(segmentId);
     Assertions.assertNotEquals(bundle, segment);
     Assertions.assertNotEquals(segment, bundle);
+  }
+
+  @Test
+  void testToStringIsParentIdentifierThenBundleName()
+  {
+    final SegmentId segmentId = SegmentId.of("ds", Intervals.of("2025/2026"), "v1", 0);
+    final PartialSegmentBundleCacheEntryIdentifier bundle = new PartialSegmentBundleCacheEntryIdentifier(
+        new SegmentCacheEntryIdentifier(segmentId),
+        "__base"
+    );
+    Assertions.assertEquals(segmentId + ":__base", bundle.toString());
   }
 }
