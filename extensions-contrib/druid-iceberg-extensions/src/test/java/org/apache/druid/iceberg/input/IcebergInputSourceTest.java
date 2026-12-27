@@ -19,6 +19,7 @@
 
 package org.apache.druid.iceberg.input;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.avro.generic.GenericData;
@@ -38,7 +39,9 @@ import org.apache.druid.data.input.impl.NestedInputFormat;
 import org.apache.druid.data.input.impl.SplittableInputSource;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.iceberg.common.IcebergDruidModule;
 import org.apache.druid.iceberg.filter.IcebergEqualsFilter;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
@@ -1498,6 +1501,84 @@ public class IcebergInputSourceTest
     }
     Assertions.assertEquals(1, result.size(), "Only the row in the delete's partition must be removed");
     Assertions.assertEquals("Bob", result.get(0).getDimension("name").get(0));
+  }
+
+  /**
+   * MSQ and parallel tasks send the V2 split source to workers as JSON. After a round trip it must still carry both
+   * delete files and read the same rows.
+   */
+  @Test
+  public void testInputSourceV2SplitSourceJsonRoundTrip() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2SplitJsonTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final List<Map<String, Object>> rows = ImmutableList.of(
+        ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L),
+        ImmutableMap.of("id", "2", "name", "Bob", "__time", 1000L),
+        ImmutableMap.of("id", "3", "name", "Charlie", "__time", 2000L)
+    );
+    final String dataFilePath = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    table.newAppend().appendFile(writeParquetDataFile(table, v2Schema, rows, dataFilePath)).commit();
+
+    final DeleteFile posDeleteFile = writePositionDeleteFile(
+        table,
+        dataFilePath,
+        0L,
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    final DeleteFile eqDeleteFile = writeEqualityDeleteFile(
+        table,
+        v2Schema.select("name"),
+        ImmutableList.of(2),
+        ImmutableList.of(ImmutableMap.of("name", "Charlie")),
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    table.newRowDelta().addDeletes(posDeleteFile).addDeletes(eqDeleteFile).commit();
+
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+    final List<InputSplit<List<String>>> splits = inputSource.createSplits(null, null).collect(Collectors.toList());
+    Assertions.assertEquals(1, splits.size());
+
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerModules(new IcebergDruidModule().getJacksonModules());
+    final InputSource roundTripped = mapper.readValue(
+        mapper.writeValueAsString(inputSource.withSplit(splits.get(0))),
+        InputSource.class
+    );
+
+    Assertions.assertInstanceOf(IcebergFileTaskInputSource.class, roundTripped);
+    Assertions.assertEquals(2, ((IcebergFileTaskInputSource) roundTripped).getDeleteFiles().size());
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    Assertions.assertEquals(ImmutableList.of("2"), readIds(roundTripped, inputRowSchema));
   }
 
   /**
