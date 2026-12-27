@@ -36,7 +36,6 @@ export interface CoordinatorDynamicConfig {
   replicationThrottleLimit?: number;
   decommissioningNodes?: string[];
   pauseCoordination?: boolean;
-  replicateAfterLoadTimeout?: boolean;
   useRoundRobinSegmentAssignment?: boolean;
   smartSegmentLoading?: boolean;
   turboLoadingNodes?: string[];
@@ -253,21 +252,6 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
       <>
         The maximum number of overshadowed segments the Coordinator marks as unused in a single run.
         Remaining overshadowed segments are marked as unused in subsequent runs.
-      </>
-    ),
-  },
-  {
-    name: 'replicateAfterLoadTimeout',
-    type: 'boolean',
-    defaultValue: false,
-    info: (
-      <>
-        Boolean flag for whether or not additional replication is needed for segments that have
-        failed to load due to the expiry of <Code>druid.coordinator.load.timeout</Code>. If this is
-        set to true, the coordinator will attempt to replicate the failed segment on a different
-        historical server. This helps improve the segment availability if there are a few slow
-        historicals in the cluster. However, the slow historical may still load the segment later
-        and the coordinator may issue drop requests if the segment is over-replicated.
       </>
     ),
   },

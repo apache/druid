@@ -55,7 +55,6 @@ public class CoordinatorDynamicConfigTest
                      + "  \"maxSegmentsInNodeLoadingQueue\": 1,\n"
                      + "  \"decommissioningNodes\": [\"host1\", \"host2\"],\n"
                      + "  \"pauseCoordination\": false,\n"
-                     + "  \"replicateAfterLoadTimeout\": false,\n"
                      + "  \"turboLoadingNodes\":[\"host1\", \"host3\"],\n"
                      + "  \"cloneServers\":{\"host5\": \"host6\"}\n"
                      + "}\n";
@@ -86,7 +85,6 @@ public class CoordinatorDynamicConfigTest
         1,
         decommissioning,
         false,
-        false,
         turboLoadingNodes,
         cloneServers
     );
@@ -105,7 +103,6 @@ public class CoordinatorDynamicConfigTest
         1,
         ImmutableSet.of("host1"),
         false,
-        false,
         turboLoadingNodes,
         cloneServers
     );
@@ -123,7 +120,6 @@ public class CoordinatorDynamicConfigTest
         2,
         1,
         ImmutableSet.of("host1"),
-        false,
         false,
         turboLoadingNodes,
         cloneServers
@@ -143,26 +139,6 @@ public class CoordinatorDynamicConfigTest
         1,
         ImmutableSet.of("host1"),
         true,
-        false,
-        turboLoadingNodes,
-        cloneServers
-    );
-
-    actual = CoordinatorDynamicConfig.builder().withReplicateAfterLoadTimeout(true).build(actual);
-    assertConfig(
-        actual,
-        1,
-        1,
-        1,
-        1,
-        2,
-        whitelist,
-        0.15,
-        2,
-        1,
-        ImmutableSet.of("host1"),
-        true,
-        true,
         turboLoadingNodes,
         cloneServers
     );
@@ -180,7 +156,6 @@ public class CoordinatorDynamicConfigTest
         2,
         1,
         ImmutableSet.of("host1"),
-        true,
         true,
         turboLoadingNodes,
         cloneServers
@@ -200,7 +175,6 @@ public class CoordinatorDynamicConfigTest
         1,
         ImmutableSet.of("host1"),
         true,
-        true,
         turboLoadingNodes,
         cloneServers
     );
@@ -218,7 +192,6 @@ public class CoordinatorDynamicConfigTest
         5,
         1,
         ImmutableSet.of("host1"),
-        true,
         true,
         turboLoadingNodes,
         cloneServers
@@ -240,7 +213,6 @@ public class CoordinatorDynamicConfigTest
         1,
         ImmutableSet.of("host1"),
         true,
-        true,
         ImmutableSet.of("host3"),
         ImmutableMap.of("host3", "host4")
     );
@@ -251,6 +223,7 @@ public class CoordinatorDynamicConfigTest
   {
     String jsonStr = "{\n"
                      + "  \"unknownProperty\": 2, \n"
+                     + "  \"replicateAfterLoadTimeout\": true, \n"
                      + "  \"maxSegmentsInNodeLoadingQueue\": 15\n"
                      + "}\n";
 
@@ -274,7 +247,6 @@ public class CoordinatorDynamicConfigTest
         null,
         null,
         ImmutableSet.of("host1"),
-        true,
         true,
         false,
         false,
@@ -303,7 +275,6 @@ public class CoordinatorDynamicConfigTest
         null,
         null,
         ImmutableSet.of("host1"),
-        true,
         true,
         false,
         false,
@@ -358,7 +329,6 @@ public class CoordinatorDynamicConfigTest
         1,
         decommissioning,
         false,
-        false,
         turboLoading,
         cloneServers
     );
@@ -377,7 +347,6 @@ public class CoordinatorDynamicConfigTest
         1,
         ImmutableSet.of("host1"),
         false,
-        false,
         turboLoading,
         cloneServers
     );
@@ -395,7 +364,6 @@ public class CoordinatorDynamicConfigTest
         Integer.MAX_VALUE,
         1,
         ImmutableSet.of("host1"),
-        false,
         false,
         turboLoading,
         cloneServers
@@ -437,7 +405,6 @@ public class CoordinatorDynamicConfigTest
         1,
         ImmutableSet.of(),
         false,
-        false,
         ImmutableSet.of(),
         ImmutableMap.of()
     );
@@ -478,7 +445,6 @@ public class CoordinatorDynamicConfigTest
         1,
         decommissioning,
         false,
-        false,
         ImmutableSet.of(),
         ImmutableMap.of()
     );
@@ -515,7 +481,6 @@ public class CoordinatorDynamicConfigTest
         EXPECTED_DEFAULT_MAX_SEGMENTS_IN_NODE_LOADING_QUEUE,
         ImmutableSet.of(),
         false,
-        false,
         ImmutableSet.of(),
         ImmutableMap.of()
     );
@@ -538,7 +503,6 @@ public class CoordinatorDynamicConfigTest
         Integer.MAX_VALUE,
         EXPECTED_DEFAULT_MAX_SEGMENTS_IN_NODE_LOADING_QUEUE,
         emptyList,
-        false,
         false,
         ImmutableSet.of(),
         ImmutableMap.of()
@@ -565,7 +529,6 @@ public class CoordinatorDynamicConfigTest
         Integer.MAX_VALUE,
         EXPECTED_DEFAULT_MAX_SEGMENTS_IN_NODE_LOADING_QUEUE,
         ImmutableSet.of(),
-        false,
         false,
         ImmutableSet.of(),
         ImmutableMap.of()
@@ -620,7 +583,6 @@ public class CoordinatorDynamicConfigTest
       int expectedMaxSegmentsInNodeLoadingQueue,
       Set<String> decommissioningNodes,
       boolean pauseCoordination,
-      boolean replicateAfterLoadTimeout,
       Set<String> turboLoadingNodes,
       Map<String, String> cloneServers
   )
@@ -642,7 +604,6 @@ public class CoordinatorDynamicConfigTest
     Assertions.assertEquals(expectedMaxSegmentsInNodeLoadingQueue, config.getMaxSegmentsInNodeLoadingQueue());
     Assertions.assertEquals(decommissioningNodes, config.getDecommissioningNodes());
     Assertions.assertEquals(pauseCoordination, config.getPauseCoordination());
-    Assertions.assertEquals(replicateAfterLoadTimeout, config.getReplicateAfterLoadTimeout());
     Assertions.assertEquals(turboLoadingNodes, config.getTurboLoadingNodes());
     Assertions.assertEquals(cloneServers, config.getCloneServers());
   }
