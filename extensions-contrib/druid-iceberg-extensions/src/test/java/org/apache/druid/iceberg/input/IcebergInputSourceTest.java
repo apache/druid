@@ -53,6 +53,7 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
@@ -78,6 +79,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -1419,6 +1421,86 @@ public class IcebergInputSourceTest
   }
 
   /**
+   * Per the Iceberg spec, an equality delete stored with a partitioned spec applies only to data files in its own
+   * partition. Both partitions hold id 1, but only the row in the delete's partition must be removed.
+   */
+  @Test
+  public void testInputSourceV2EqualityDeleteScopedToPartition() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2PartitionEqDeleteTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final PartitionSpec spec = PartitionSpec.builderFor(v2Schema).identity("name").build();
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        spec,
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final Map<String, Object> aliceRow = ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L);
+    final Map<String, Object> bobRow = ImmutableMap.of("id", "1", "name", "Bob", "__time", 1000L);
+    final DataFile aliceFile = writeParquetDataFile(
+        table,
+        v2Schema,
+        ImmutableList.of(aliceRow),
+        table.location() + "/data/name=Alice/" + UUID.randomUUID() + ".parquet",
+        spec,
+        partitionKey(spec, v2Schema, aliceRow)
+    );
+    final DataFile bobFile = writeParquetDataFile(
+        table,
+        v2Schema,
+        ImmutableList.of(bobRow),
+        table.location() + "/data/name=Bob/" + UUID.randomUUID() + ".parquet",
+        spec,
+        partitionKey(spec, v2Schema, bobRow)
+    );
+    table.newAppend().appendFile(aliceFile).appendFile(bobFile).commit();
+
+    final DeleteFile aliceDeletes = writeEqualityDeleteFile(
+        table,
+        v2Schema.select("id"),
+        ImmutableList.of(1),
+        ImmutableList.of(ImmutableMap.of("id", "1")),
+        table.location() + "/delete-files/name=Alice/" + UUID.randomUUID() + ".parquet",
+        spec,
+        partitionKey(spec, v2Schema, aliceRow)
+    );
+    table.newRowDelta().addDeletes(aliceDeletes).commit();
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+
+    final List<InputRow> result = new ArrayList<>();
+    try (CloseableIterator<InputRow> it = inputSource.reader(inputRowSchema, null, FileUtils.createTempDir()).read(null)) {
+      it.forEachRemaining(result::add);
+    }
+    Assertions.assertEquals(1, result.size(), "Only the row in the delete's partition must be removed");
+    Assertions.assertEquals("Bob", result.get(0).getDimension("name").get(0));
+  }
+
+  /**
    * On the V2 (delete-aware) path, a configured {@code flattenSpec} with fields can't be applied
    * by the native reader, so ingestion must fail fast rather than silently ignore it.
    */
@@ -1692,13 +1774,26 @@ public class IcebergInputSourceTest
       String filePath
   ) throws IOException
   {
+    return writeParquetDataFile(table, schema, rows, filePath, PartitionSpec.unpartitioned(), null);
+  }
+
+  private DataFile writeParquetDataFile(
+      Table table,
+      Schema schema,
+      List<Map<String, Object>> rows,
+      String filePath,
+      PartitionSpec spec,
+      @Nullable StructLike partition
+  ) throws IOException
+  {
     OutputFile outputFile = table.io().newOutputFile(filePath);
     DataWriter<GenericRecord> dataWriter =
         Parquet.writeData(outputFile)
                .schema(schema)
                .createWriterFunc(GenericParquetWriter::create)
                .overwrite()
-               .withSpec(PartitionSpec.unpartitioned())
+               .withSpec(spec)
+               .withPartition(partition)
                .build();
     try {
       for (Map<String, Object> row : rows) {
@@ -1797,13 +1892,35 @@ public class IcebergInputSourceTest
       String deleteFilePath
   ) throws IOException
   {
+    return writeEqualityDeleteFile(
+        table,
+        eqDeleteSchema,
+        equalityFieldIds,
+        deleteRows,
+        deleteFilePath,
+        PartitionSpec.unpartitioned(),
+        null
+    );
+  }
+
+  private DeleteFile writeEqualityDeleteFile(
+      Table table,
+      Schema eqDeleteSchema,
+      List<Integer> equalityFieldIds,
+      List<Map<String, Object>> deleteRows,
+      String deleteFilePath,
+      PartitionSpec spec,
+      @Nullable StructLike partition
+  ) throws IOException
+  {
     OutputFile outputFile = table.io().newOutputFile(deleteFilePath);
     int[] fieldIdArray = equalityFieldIds.stream().mapToInt(Integer::intValue).toArray();
     EqualityDeleteWriter<GenericRecord> writer =
         Parquet.writeDeletes(outputFile)
                .createWriterFunc(GenericParquetWriter::create)
                .overwrite()
-               .withSpec(PartitionSpec.unpartitioned())
+               .withSpec(spec)
+               .withPartition(partition)
                .rowSchema(eqDeleteSchema)
                .equalityFieldIds(fieldIdArray)
                .buildEqualityWriter();
@@ -1849,6 +1966,15 @@ public class IcebergInputSourceTest
     DataFile dataFile = dataWriter.toDataFile();
     table.newAppend().appendFile(dataFile).commit();
     return dataFile;
+  }
+
+  private static PartitionKey partitionKey(PartitionSpec spec, Schema schema, Map<String, Object> row)
+  {
+    final GenericRecord record = GenericRecord.create(schema);
+    row.forEach(record::setField);
+    final PartitionKey key = new PartitionKey(spec, schema);
+    key.partition(record);
+    return key;
   }
 
   private static List<String> readIds(InputSource inputSource, InputRowSchema inputRowSchema) throws IOException
