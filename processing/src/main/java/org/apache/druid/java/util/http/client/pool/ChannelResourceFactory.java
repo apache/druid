@@ -286,10 +286,12 @@ public class ChannelResourceFactory implements ResourceFactory<String, ChannelFu
   }
 
   @Override
-  public void close(ChannelFuture resource)
+  public void close(final ChannelFuture resource)
   {
     log.trace("Closing");
-    resource.awaitUninterruptibly().channel().close();
+    // Cancel pending TLS/proxy setup so waiting callers are released.
+    resource.cancel(false);
+    resource.channel().close();
   }
 
   /**
