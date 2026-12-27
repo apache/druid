@@ -3669,6 +3669,10 @@ public interface Function extends NamedFunction
     @Override
     ExprEval doApply(ExprEval arrayExpr, ExprEval scalarExpr)
     {
+      if (scalarExpr.isNumericNull()) {
+        return ExprEval.ofType(arrayExpr.elementType(), null);
+      }
+
       final Object[] array = arrayExpr.asArray();
       final int position = scalarExpr.asInt();
 

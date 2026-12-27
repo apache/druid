@@ -336,6 +336,10 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_offset([1, 2, 3], 3)", null);
     assertArrayExpr("array_offset([1, 2, 3], -1)", null);
     assertExpr("array_offset(a, 2)", "baz");
+    assertExpr("array_offset(a, array_offset_of(['device', 'plan'], 'device'))", "foo");
+    assertExpr("array_offset(a, array_offset_of(['device', 'plan'], 'country'))", null);
+    assertExpr("array_offset([10, 20], nonexistent)", null);
+    assertExpr("array_offset([10, 20], 'abc')", null);
     // nested types only work with typed bindings right now, and pretty limited support for stuff
     assertExpr("array_offset(nestedArray, 1)", ImmutableMap.of("x", 4L, "y", 6.6), typedBindings, ExprMacroTable.nil());
   }
@@ -347,6 +351,9 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_ordinal([1, 2, 3], 4)", null);
     assertArrayExpr("array_ordinal([1, 2, 3], 0)", null);
     assertExpr("array_ordinal(a, 3)", "baz");
+    assertExpr("array_ordinal(a, array_ordinal_of(['device', 'plan'], 'device'))", "foo");
+    assertExpr("array_ordinal(a, array_ordinal_of(['device', 'plan'], 'country'))", null);
+    assertExpr("array_ordinal([10, 20], nonexistent)", null);
     // nested types only work with typed bindings right now, and pretty limited support for stuff
     assertExpr("array_ordinal(nestedArray, 2)", ImmutableMap.of("x", 4L, "y", 6.6), typedBindings, ExprMacroTable.nil());
   }
