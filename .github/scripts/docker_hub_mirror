@@ -25,6 +25,10 @@
 # they are: locally built images such as apache/druid:docker-tests still resolve, and the
 # daemon falls back to Docker Hub when the mirror does not have an image.
 #
+# The mirror is a cache: during a Docker Hub outage it only serves images it already holds.
+# It applies only to docker.io image names, and not to images pulled by containerd inside a
+# container (such as K3s).
+#
 # Usage: docker_hub_mirror [<mirror-url>]   (default https://mirror.gcr.io)
 # DOCKER_DAEMON_CONFIG overrides the daemon config path (default /etc/docker/daemon.json).
 
