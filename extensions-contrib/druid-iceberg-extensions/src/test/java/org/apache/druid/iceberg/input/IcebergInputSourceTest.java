@@ -1354,6 +1354,71 @@ public class IcebergInputSourceTest
   }
 
   /**
+   * Per the Iceberg spec, a null in an equality delete column matches rows where that column is null.
+   */
+  @Test
+  public void testInputSourceV2EqualityDeleteWithNullKey() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2NullEqDeleteTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.optional(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final Map<String, Object> rowWithNullName = new HashMap<>();
+    rowWithNullName.put("id", "2");
+    rowWithNullName.put("name", null);
+    rowWithNullName.put("__time", 1000L);
+    final List<Map<String, Object>> rows = ImmutableList.of(
+        ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L),
+        rowWithNullName,
+        ImmutableMap.of("id", "3", "name", "Charlie", "__time", 2000L)
+    );
+    final String dataFilePath = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    table.newAppend().appendFile(writeParquetDataFile(table, v2Schema, rows, dataFilePath)).commit();
+
+    final Map<String, Object> nullNameKey = new HashMap<>();
+    nullNameKey.put("name", null);
+    final DeleteFile eqDeleteFile = writeEqualityDeleteFile(
+        table,
+        v2Schema.select("name"),
+        ImmutableList.of(2),
+        ImmutableList.of(nullNameKey),
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    table.newRowDelta().addDeletes(eqDeleteFile).commit();
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+
+    Assertions.assertEquals(ImmutableList.of("1", "3"), readIds(inputSource, inputRowSchema));
+  }
+
+  /**
    * On the V2 (delete-aware) path, a configured {@code flattenSpec} with fields can't be applied
    * by the native reader, so ingestion must fail fast rather than silently ignore it.
    */
