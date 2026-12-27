@@ -100,6 +100,24 @@ public class AggregationsTest extends CalciteTestBase
     Assertions.assertEquals("d", expression.getDirectColumn());
   }
 
+  @Test
+  public void testTypeHintForNumericOrComplexAggregator()
+  {
+    final ColumnType complexType = ColumnType.ofComplex("someSketch");
+    final RexNode complexInput =
+        rexBuilder.makeInputRef(RowSignatures.makeComplexType(typeFactory, complexType, true), 0);
+
+    Assertions.assertEquals(complexType, Aggregations.getTypeHintForNumericOrComplexAggregator(complexInput));
+    Assertions.assertEquals(
+        ColumnType.FLOAT,
+        Aggregations.getTypeHintForNumericOrComplexAggregator(makeInputRef("s"))
+    );
+    Assertions.assertEquals(
+        ColumnType.FLOAT,
+        Aggregations.getTypeHintForNumericOrComplexAggregator(makeInputRef("d"))
+    );
+  }
+
   private DruidExpression toDruidExpression(final RexNode rexNode)
   {
     return Aggregations.toDruidExpressionForNumericAggregator(
