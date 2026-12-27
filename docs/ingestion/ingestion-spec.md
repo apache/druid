@@ -237,6 +237,11 @@ A `dimensionsSpec` can have the following components:
 Each dimension in the `dimensions` list can either be a name or an object. Providing a name is equivalent to providing
 a `string` type dimension object with the given name, e.g. `"page"` is equivalent to `{"name": "page", "type": "string"}`.
 
+Dimension names, including those discovered from input fields, can't contain commas (`,`).
+The default [v9 segment format](../design/segments.md#v9-segment-files) also disallows carriage returns (`\r`) and line feeds (`\n`) in names.
+To ingest a field such as `A,B`, use a [transform](#transformspec) to rename it to `A_B` and include `A_B` in `dimensions`.
+If you enable `includeAllDimensions` or `useSchemaDiscovery`, add `A,B` to `dimensionExclusions` so Druid skips the original name.
+
 Dimension objects can have the following components:
 
 | Field | Description | Default |
@@ -255,7 +260,8 @@ In this case, when `includeAllDimensions` and `useSchemaDiscovery` are both `fal
 
 Druid will interpret a `dimensionsSpec` in two possible ways: _normal_ or _schemaless_.
 
-Normal interpretation occurs when `dimensions` is non-empty. In this case, this list will be taken as the set of dimensions to be ingested, and the list of `dimensionExclusions` will be ignored.
+Normal interpretation applies when `dimensions` is non-empty and both `includeAllDimensions` and `useSchemaDiscovery` are `false`.
+Druid ingests only the listed dimensions and ignores `dimensionExclusions`.
 
 :::info
  The following description of schemaless refers to  string-based schemaless  where Druid treats dimensions it discovers as strings. We recommend you use schema auto-discovery instead where Druid infers the type for the dimension. For more information, see [`dimensionsSpec`](#dimensionsspec).
