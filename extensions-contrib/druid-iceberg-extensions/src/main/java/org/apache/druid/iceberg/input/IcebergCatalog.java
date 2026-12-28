@@ -99,6 +99,26 @@ public abstract class IcebergCatalog
   }
 
   /**
+   * Loads the table by its identifier, without listing the namespace first. Used by readers of planned splits,
+   * which may each load the table.
+   */
+  public Table loadTable(String tableNamespace, String tableName)
+  {
+    final TableIdentifier tableIdentifier = TableIdentifier.of(Namespace.of(tableNamespace), tableName);
+    final ClassLoader currCtxClassloader = Thread.currentThread().getContextClassLoader();
+    try {
+      Thread.currentThread().setContextClassLoader(getClass().getClassLoader());
+      return retrieveCatalog().loadTable(tableIdentifier);
+    }
+    catch (Exception e) {
+      throw new RE(e, "Failed to load iceberg table with identifier [%s]", tableIdentifier);
+    }
+    finally {
+      Thread.currentThread().setContextClassLoader(currCtxClassloader);
+    }
+  }
+
+  /**
    * Bundles the {@link FileScanTask} list produced by scan planning with the JSON-serialized
    * Iceberg table schema. The schema is captured once on the coordinator so that worker nodes
    * can deserialize it without contacting the catalog.

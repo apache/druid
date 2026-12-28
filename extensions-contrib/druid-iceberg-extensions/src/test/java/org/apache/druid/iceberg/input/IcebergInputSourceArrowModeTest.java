@@ -21,12 +21,15 @@ package org.apache.druid.iceberg.input;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.InputSource;
 import org.apache.druid.data.input.InputSourceReader;
+import org.apache.druid.data.input.InputSplit;
+import org.apache.druid.data.input.MaxSizeSplitHintSpec;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LocalInputSourceFactory;
 import org.apache.druid.data.input.impl.TimestampSpec;
@@ -46,6 +49,7 @@ import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
@@ -65,14 +69,16 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
- * Covers {@link IcebergInputSource} with {@code useArrowReader} enabled, where the Arrow delegate reads the
- * table scan directly instead of going through a warehouse input source.
+ * Covers {@link IcebergInputSource} with {@code useArrowReader} enabled, where the Arrow delegate plans the table scan
+ * once and splits its file scan tasks, instead of going through a warehouse input source.
  */
 public class IcebergInputSourceArrowModeTest
 {
@@ -134,23 +140,96 @@ public class IcebergInputSourceArrowModeTest
   }
 
   @Test
-  public void testIsNotSplittable()
+  public void testIsSplittable()
   {
     final IcebergInputSource src = arrowSource(null, null, null);
-    Assertions.assertFalse(src.isSplittable());
+    Assertions.assertTrue(src.isSplittable());
     Assertions.assertFalse(src.needsFormat());
   }
 
   @Test
-  public void testSingleSplitReturnsOwningSourceSoRowsAreNotDropped() throws IOException
+  public void testSplitsReadEveryRowOnce() throws IOException
+  {
+    appendNamedRow("Bar");
+    appendNamedRow("Baz");
+    final IcebergInputSource src = arrowSource(null, null, null);
+    final MaxSizeSplitHintSpec oneFilePerSplit = new MaxSizeSplitHintSpec(null, 1);
+
+    final List<InputSplit<List<String>>> splits = src.createSplits(null, oneFilePerSplit).collect(Collectors.toList());
+    Assertions.assertEquals(3, splits.size());
+    Assertions.assertEquals(3, src.estimateNumSplits(null, oneFilePerSplit));
+
+    final List<String> names = new ArrayList<>();
+    for (final InputSplit<List<String>> split : splits) {
+      final InputSource splitSource = src.withSplit(split);
+      Assertions.assertInstanceOf(IcebergArrowSplitInputSource.class, splitSource);
+      names.addAll(names(readAll(splitSource)));
+    }
+    Collections.sort(names);
+    Assertions.assertEquals(ImmutableList.of("Bar", "Baz", "Foo"), names);
+  }
+
+  @Test
+  public void testSmallFilesShareASplitByDefault() throws IOException
+  {
+    appendNamedRow("Bar");
+    appendNamedRow("Baz");
+    final IcebergInputSource src = arrowSource(null, null, null);
+    Assertions.assertEquals(1, src.createSplits(null, null).count());
+    Assertions.assertEquals(1, src.estimateNumSplits(null, null));
+  }
+
+  @Test
+  public void testOpenFileCostSpreadsSmallFilesOverSplits() throws IOException
+  {
+    appendNamedRow("Bar");
+    appendNamedRow("Baz");
+    testCatalog.retrieveTable(NAMESPACE, TABLENAME)
+               .updateProperties()
+               .set(TableProperties.SPLIT_OPEN_FILE_COST, String.valueOf(1L << 30))
+               .commit();
+    final IcebergInputSource src = arrowSource(null, null, null);
+    Assertions.assertEquals(3, src.createSplits(null, null).count());
+    Assertions.assertEquals(3, src.estimateNumSplits(null, null));
+  }
+
+  @Test
+  public void testSplitsKeepTheirSnapshotAndSchema() throws IOException
   {
     final IcebergInputSource src = arrowSource(null, null, null);
-    Assertions.assertEquals(1, src.estimateNumSplits(null, null));
-    final InputSource split = src.createSplits(null, null)
-                                 .map(src::withSplit)
-                                 .findFirst()
-                                 .orElseThrow(() -> new IllegalStateException("expected one split"));
-    Assertions.assertSame(src, split);
+    final List<InputSplit<List<String>>> splits = src.createSplits(null, null).collect(Collectors.toList());
+
+    final Table table = testCatalog.retrieveTable(NAMESPACE, TABLENAME);
+    table.updateSchema().addColumn("extra", Types.StringType.get()).commit();
+    appendNamedRow("Bar");
+
+    final List<InputRow> rows = new ArrayList<>();
+    for (final InputSplit<List<String>> split : splits) {
+      rows.addAll(readAll(src.withSplit(split)));
+    }
+    Assertions.assertEquals(ImmutableList.of("Foo"), names(rows));
+    Assertions.assertNotNull(testCatalog.retrieveTable(NAMESPACE, TABLENAME).schema().findField("extra"));
+    Assertions.assertFalse(rows.get(0).getDimensions().contains("extra"));
+  }
+
+  @Test
+  public void testCreateSplitsReusesThePlan() throws IOException
+  {
+    final IcebergInputSource src = arrowSource(null, null, null);
+    final List<List<String>> first = src.createSplits(null, null).map(InputSplit::get).collect(Collectors.toList());
+    appendNamedRow("Bar");
+    final List<List<String>> second = src.createSplits(null, null).map(InputSplit::get).collect(Collectors.toList());
+    Assertions.assertEquals(first, second);
+  }
+
+  @Test
+  public void testEmptyTableHasNoSplits() throws IOException
+  {
+    dropTableFromCatalog(tableIdentifier);
+    testCatalog.retrieveCatalog().createTable(tableIdentifier, tableSchema, PartitionSpec.unpartitioned());
+    final IcebergInputSource src = arrowSource(null, null, null);
+    Assertions.assertEquals(0, src.createSplits(null, null).count());
+    Assertions.assertEquals(0, src.estimateNumSplits(null, null));
   }
 
   @Test
@@ -254,6 +333,12 @@ public class IcebergInputSourceArrowModeTest
         () -> src.reader(inputRowSchema, null, FileUtils.createTempDir()).read()
     );
     Assertions.assertTrue(ex.getMessage().contains("does not support Iceberg snapshots with delete files"));
+
+    final DruidException splitEx = Assertions.assertThrows(
+        DruidException.class,
+        () -> arrowSource(null, null, null).createSplits(null, null)
+    );
+    Assertions.assertTrue(splitEx.getMessage().contains("does not support Iceberg snapshots with delete files"));
   }
 
   @Test
@@ -295,7 +380,7 @@ public class IcebergInputSourceArrowModeTest
   @Test
   public void testWarehouseSourceNotRequiredInArrowMode()
   {
-    Assertions.assertFalse(arrowSource(null, null, null).isSplittable());
+    Assertions.assertTrue(arrowSource(null, null, null).isUseArrowReader());
   }
 
   @Test
@@ -333,7 +418,7 @@ public class IcebergInputSourceArrowModeTest
     Assertions.assertTrue(roundTripped.isUseArrowReader());
     Assertions.assertEquals(512, roundTripped.getArrowBatchSize());
     Assertions.assertFalse(roundTripped.needsFormat());
-    Assertions.assertFalse(roundTripped.isSplittable());
+    Assertions.assertTrue(roundTripped.isSplittable());
   }
 
   @Test
@@ -386,6 +471,20 @@ public class IcebergInputSourceArrowModeTest
       it.forEachRemaining(rows::add);
     }
     return rows;
+  }
+
+  private void appendNamedRow(final String name) throws IOException
+  {
+    appendRow(
+        testCatalog.retrieveTable(NAMESPACE, TABLENAME),
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of("id", "1", "name", name)
+    );
+  }
+
+  private static List<String> names(final List<InputRow> rows)
+  {
+    return rows.stream().map(row -> row.getDimension("name").get(0)).collect(Collectors.toList());
   }
 
   private void createAndLoadTable(TableIdentifier id) throws IOException
