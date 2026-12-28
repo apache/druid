@@ -2880,7 +2880,7 @@ public interface Function extends NamedFunction
         return ExprEval.ofString(null);
       }
 
-      // Behaves like SubstringDimExtractionFn, not SQL SUBSTRING
+      // For non-negative indexes this behaves like SubstringDimExtractionFn, not SQL SUBSTRING
       int index = args.get(1).eval(bindings).asInt();
       int length = args.get(2).eval(bindings).asInt();
 

@@ -5610,7 +5610,7 @@ Alias for [`SUBSTRING`](#substring).
 
 ## SUBSTRING
 
-Returns a substring of the expression starting at a given one-based index. If `length` is omitted, extracts characters to the end of the string, otherwise returns a substring of `length` characters.
+Returns a substring of the expression starting at a given one-based index. If `length` is omitted, extracts characters to the end of the string, otherwise returns a substring of `length` characters. An `index` below 1 is treated as a position before the start of the string, so those positions count toward `length`. For example, `SUBSTRING('abc', 0, 3)` returns `ab`, not `abc`.
 
 * **Syntax:** `SUBSTRING(expr, index[, length])`
 * **Function type:** Scalar, string
