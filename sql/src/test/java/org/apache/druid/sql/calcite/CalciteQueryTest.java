@@ -14228,26 +14228,23 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionExplicitJoinBothSidesFilteredPositive(PlannerConfig plannerConfig)
   {
-    try {
-      testQuery(
-          plannerConfig,
-          "SELECT COUNT(*) FROM\n"
-              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') a\n"
-              + "  INNER JOIN\n"
-              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') b\n"
-              + "  ON a.dim1 = b.dim1",
-          CalciteTests.REGULAR_USER_AUTH_RESULT,
-          ImmutableList.of(),
-          ImmutableList.of()
-      );
-    }
-    catch (CannotBuildQueryException e) {
-      Assertions.fail("requireTimeCondition rejected a join where both legs are bounded: " + e.getMessage());
-    }
-    catch (AssertionError ignored) {
-      // testQuery may fail comparing actual output to the empty expected lists; that is not
-      // what this test asserts. The only failure mode we care about is CannotBuildQueryException.
-    }
+    // The two configs share the same output (the guard only gates planning); native plans
+    // differ across configs, so we skip the native-query shape check and keep row-level
+    // expectations only.
+    testBuilder()
+        .plannerConfig(plannerConfig)
+        .sql(
+            "SELECT COUNT(*) FROM\n"
+                + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') a\n"
+                + "  INNER JOIN\n"
+                + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') b\n"
+                + "  ON a.dim1 = b.dim1"
+        )
+        .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
+        .cannotVectorize()
+        .verifyNativeQueries(xs -> false)
+        .expectedResults(ImmutableList.of(new Object[]{6L}))
+        .run();
   }
 
   @Test
@@ -14297,22 +14294,19 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionLookupRightSidePositive(PlannerConfig plannerConfig)
   {
-    try {
-      testQuery(
-          plannerConfig,
-          "SELECT COUNT(*) FROM druid.foo\n"
-              + "  INNER JOIN lookup.lookyloo l ON foo.dim1 = l.k\n"
-              + "  WHERE foo.__time >= '2000-01-01'",
-          CalciteTests.REGULAR_USER_AUTH_RESULT,
-          ImmutableList.of(),
-          ImmutableList.of()
-      );
-    }
-    catch (CannotBuildQueryException e) {
-      Assertions.fail("requireTimeCondition rejected a bounded join against a global lookup: " + e.getMessage());
-    }
-    catch (AssertionError ignored) {
-    }
+    // Only "abc" from foo.dim1 matches a lookyloo key. Native plans differ across configs,
+    // so we skip the native-query shape check and keep row-level expectations only.
+    testBuilder()
+        .plannerConfig(plannerConfig)
+        .sql(
+            "SELECT COUNT(*) FROM druid.foo\n"
+                + "  INNER JOIN lookup.lookyloo l ON foo.dim1 = l.k\n"
+                + "  WHERE foo.__time >= '2000-01-01'"
+        )
+        .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
+        .verifyNativeQueries(xs -> false)
+        .expectedResults(ImmutableList.of(new Object[]{1L}))
+        .run();
   }
 
   @Test
@@ -14346,22 +14340,20 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionNonCollapsibleSubqueryPositive(PlannerConfig plannerConfig)
   {
-    try {
-      testQuery(
-          plannerConfig,
-          "SELECT COUNT(*) FROM (\n"
-              + "  SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01' LIMIT 10\n"
-              + ")",
-          CalciteTests.REGULAR_USER_AUTH_RESULT,
-          ImmutableList.of(),
-          ImmutableList.of()
-      );
-    }
-    catch (CannotBuildQueryException e) {
-      Assertions.fail("requireTimeCondition rejected a non-collapsible subquery with a bounded inner scan: " + e.getMessage());
-    }
-    catch (AssertionError ignored) {
-    }
+    // All 6 foo rows pass the __time filter and the LIMIT 10 does not truncate.
+    // Native plans differ across configs, so we skip the native-query shape check.
+    testBuilder()
+        .plannerConfig(plannerConfig)
+        .sql(
+            "SELECT COUNT(*) FROM (\n"
+                + "  SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01' LIMIT 10\n"
+                + ")"
+        )
+        .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
+        .cannotVectorize()
+        .verifyNativeQueries(xs -> false)
+        .expectedResults(ImmutableList.of(new Object[]{6L}))
+        .run();
   }
 
   // Nested rollup: an outer GROUP BY over a subquery whose inner GROUP BY owns the
@@ -14372,27 +14364,29 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionNestedRollupPositive(PlannerConfig plannerConfig)
   {
-    try {
-      testQuery(
-          plannerConfig,
-          "SELECT __time, SUM(cnt) AS cnt, dim1\n"
-              + "FROM (\n"
-              + "  SELECT TIME_FLOOR(__time, 'PT1H') AS __time, SUM(cnt) AS cnt, dim1\n"
-              + "  FROM druid.foo\n"
-              + "  WHERE __time >= '2000-01-01' AND __time < '2001-01-01'\n"
-              + "  GROUP BY TIME_FLOOR(__time, 'PT1H'), dim1\n"
-              + ")\n"
-              + "GROUP BY __time, dim1",
-          CalciteTests.REGULAR_USER_AUTH_RESULT,
-          ImmutableList.of(),
-          ImmutableList.of()
-      );
-    }
-    catch (CannotBuildQueryException e) {
-      Assertions.fail("requireTimeCondition rejected a nested-rollup with a bounded inner GROUP BY: " + e.getMessage());
-    }
-    catch (AssertionError ignored) {
-    }
+    // Three foo rows fall inside [2000-01-01, 2001-01-01); each lands in its own hourly
+    // bucket with a distinct dim1, so the nested GROUP BY yields three rows with cnt = 1.
+    // Native plans differ across configs, so we skip the native-query shape check.
+    testBuilder()
+        .plannerConfig(plannerConfig)
+        .sql(
+            "SELECT __time, SUM(cnt) AS cnt, dim1\n"
+                + "FROM (\n"
+                + "  SELECT TIME_FLOOR(__time, 'PT1H') AS __time, SUM(cnt) AS cnt, dim1\n"
+                + "  FROM druid.foo\n"
+                + "  WHERE __time >= '2000-01-01' AND __time < '2001-01-01'\n"
+                + "  GROUP BY TIME_FLOOR(__time, 'PT1H'), dim1\n"
+                + ")\n"
+                + "GROUP BY __time, dim1"
+        )
+        .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
+        .verifyNativeQueries(xs -> false)
+        .expectedResults(ImmutableList.of(
+            new Object[]{timestamp("2000-01-01"), 1L, ""},
+            new Object[]{timestamp("2000-01-02"), 1L, "10.1"},
+            new Object[]{timestamp("2000-01-03"), 1L, "2"}
+        ))
+        .run();
   }
 
   // A CTE is inlined by Calcite into an equivalent nested subquery. When the CTE
@@ -14402,26 +14396,28 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionCtePositive(PlannerConfig plannerConfig)
   {
-    try {
-      testQuery(
-          plannerConfig,
-          "WITH recent AS (\n"
-              + "  SELECT TIME_FLOOR(__time, 'PT1H') AS __time, SUM(cnt) AS cnt, dim1\n"
-              + "  FROM druid.foo\n"
-              + "  WHERE __time >= '2000-01-01' AND __time < '2001-01-01'\n"
-              + "  GROUP BY TIME_FLOOR(__time, 'PT1H'), dim1\n"
-              + ")\n"
-              + "SELECT __time, SUM(cnt) AS cnt, dim1 FROM recent GROUP BY __time, dim1",
-          CalciteTests.REGULAR_USER_AUTH_RESULT,
-          ImmutableList.of(),
-          ImmutableList.of()
-      );
-    }
-    catch (CannotBuildQueryException e) {
-      Assertions.fail("requireTimeCondition rejected a CTE with a bounded inner __time filter: " + e.getMessage());
-    }
-    catch (AssertionError ignored) {
-    }
+    // Calcite inlines the CTE, so the shape is equivalent to the nested-rollup test above:
+    // three hourly buckets, each with a distinct dim1 and cnt = 1. Native plans differ
+    // across configs, so we skip the native-query shape check.
+    testBuilder()
+        .plannerConfig(plannerConfig)
+        .sql(
+            "WITH recent AS (\n"
+                + "  SELECT TIME_FLOOR(__time, 'PT1H') AS __time, SUM(cnt) AS cnt, dim1\n"
+                + "  FROM druid.foo\n"
+                + "  WHERE __time >= '2000-01-01' AND __time < '2001-01-01'\n"
+                + "  GROUP BY TIME_FLOOR(__time, 'PT1H'), dim1\n"
+                + ")\n"
+                + "SELECT __time, SUM(cnt) AS cnt, dim1 FROM recent GROUP BY __time, dim1"
+        )
+        .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
+        .verifyNativeQueries(xs -> false)
+        .expectedResults(ImmutableList.of(
+            new Object[]{timestamp("2000-01-01"), 1L, ""},
+            new Object[]{timestamp("2000-01-02"), 1L, "10.1"},
+            new Object[]{timestamp("2000-01-03"), 1L, "2"}
+        ))
+        .run();
   }
 
   // A CTE with no __time filter anywhere inlines to an unbounded scan under the outer;
