@@ -33,8 +33,10 @@ import org.junit.jupiter.api.Test;
 import java.math.BigInteger;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 public class JSONFlattenerMakerTest
 {
@@ -133,16 +135,259 @@ public class JSONFlattenerMakerTest
         """
     );
     Assertions.assertEquals(
-        List.of("author"),
-        FLATTENER_MAKER.makeJsonPathExtractor("$.book[1].keys()").apply(books)
+        List.of("A", "C"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$..book[?(@.isbn)].author").apply(books)
     );
     Assertions.assertEquals(
-        List.of("A", "C"),
-        FLATTENER_MAKER.makeJsonPathExtractor("$..book[?(@.keys() contains 'isbn')].author").apply(books)
+        List.of("B"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[?(!@.isbn)].author").apply(books)
     );
     Assertions.assertEquals(
         List.of("A"),
-        FLATTENER_MAKER.makeJsonPathExtractor("$..book[?(@.isbn != null)].author").apply(books)
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[?(@.isbn != null)].author").apply(books)
+    );
+  }
+
+  @Test
+  public void testJsonPathFilterPreservesMissingValuesInProjections() throws JsonProcessingException
+  {
+    final JsonNode input = OBJECT_MAPPER.readTree(
+        """
+        {"book":[
+          {"id":1,"publisher":{"name":"A"}},
+          {"id":2},
+          {"publisher":{"name":"B"}},
+          {"id":3,"publisher":{"name":"C"}}
+        ]}
+        """
+    );
+    Assertions.assertEquals(
+        Arrays.asList("A", null, "B", "C"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[*].publisher.name").apply(input)
+    );
+    Assertions.assertEquals(
+        Arrays.asList("A", null, "C"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[?(@.id)].publisher.name").apply(input)
+    );
+    Assertions.assertEquals(
+        List.of(1L, 3L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[ ?( @.publisher.name && @.id ) ].id").apply(input)
+    );
+  }
+
+  @Test
+  public void testJsonPathFilterOnMissingAndNullInputs() throws JsonProcessingException
+  {
+    final JsonNode input = OBJECT_MAPPER.readTree(
+        """
+        {"empty":null,"items":[null,{},{"id":1}]}
+        """
+    );
+    Assertions.assertEquals(
+        List.of(),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.absent[?(!@.id)]").apply(input)
+    );
+    Assertions.assertEquals(
+        List.of(),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.empty[?(!@.id)]").apply(input)
+    );
+    Assertions.assertEquals(
+        Arrays.asList(null, Map.of()),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(!@.id)]").apply(input)
+    );
+  }
+
+  @Test
+  public void testJsonPathFilterInFunctionArgument() throws JsonProcessingException
+  {
+    final JsonNode books = OBJECT_MAPPER.readTree(
+        """
+        {"book":[
+          {"isbn":"X","price":3,"label":["ISBN-"]},
+          {"price":5},
+          {"isbn":"Y","price":7},
+          {"price":9}
+        ]}
+        """
+    );
+    final Function<JsonNode, Object> price = FLATTENER_MAKER.makeJsonPathExtractor("$.sum($.book[?(@.isbn)].price)");
+    Assertions.assertEquals(10D, price.apply(books));
+    Assertions.assertEquals(
+        2D,
+        price.apply(OBJECT_MAPPER.readTree("""
+            {"book":[{"price":11},{"isbn":"Z","price":2}]}
+            """))
+    );
+    Assertions.assertEquals(
+        List.of("ISBN-XY"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.book[?(@.label)].label.concat($.book[*].isbn)").apply(books)
+    );
+  }
+
+  @Test
+  public void testJsonPathProjectionInsideFilter() throws JsonProcessingException
+  {
+    final JsonNode data = OBJECT_MAPPER.readTree(
+        """
+        {"items":[
+          {"id":1,"list":[{"p":{"k":2}},{}]},
+          {"id":2,"list":[{"p":{"k":3}},{"p":null}]},
+          {"id":3}
+        ]}
+        """
+    );
+    Assertions.assertEquals(
+        List.of(1L, 2L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.list[*].p.k size 2)].id").apply(data)
+    );
+    Assertions.assertEquals(
+        List.of(1L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.list[?(!@.p)] size 1)].id").apply(data)
+    );
+    // Every item has an id. Adding this check must not change an inner value comparison.
+    Assertions.assertEquals(
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.list[?(@.p == null)] size 0)].id").apply(data),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.id && @.list[?(@.p == null)] size 0)].id").apply(data)
+    );
+    Assertions.assertEquals(
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[*].list[?(@.p == null)]").apply(data),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.id)].list[?(@.p == null)]").apply(data)
+    );
+  }
+
+  @Test
+  public void testJsonPathComparisonInsideFilter() throws JsonProcessingException
+  {
+    final JsonNode input = OBJECT_MAPPER.readTree(
+        """
+        {"items":[{"id":1,"key":null},{"id":2},{"id":3,"key":true,"obj":{"n":1}}]}
+        """
+    );
+    // A comparison must keep Druid's existing handling of missing properties.
+    Assertions.assertEquals(
+        List.of(1L, 2L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.obj.keys() size 0)].id").apply(input)
+    );
+    Assertions.assertEquals(
+        List.of(1L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.key && @.obj.keys() size 0)].id").apply(input)
+    );
+  }
+
+  @Test
+  public void testJsonPathNestedFilterKeepsValueComparisons() throws JsonProcessingException
+  {
+    final JsonNode data = OBJECT_MAPPER.readTree(
+        """
+        {"items":[{"id":1,"list":[{}]},{"id":2,"list":[{"obj":{"key":1}}]}]}
+        """
+    );
+
+    // Every item has an id. Checking for it must not change how keys() handles a missing object.
+    Assertions.assertEquals(
+        List.of(1L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.id && @.list[?(@.obj.keys() size 0)] size 1)].id")
+                       .apply(data)
+    );
+  }
+
+  @Test
+  public void testJsonPathNestedFiltersOnSameList() throws JsonProcessingException
+  {
+    final JsonNode data = OBJECT_MAPPER.readTree(
+        """
+        {"items":[
+          {"id":1,"list":[{"tags":[{}]},{}]},
+          {"id":2,"list":[{"tags":[{"key":null}]}]},
+          {"id":3,"list":[{"flag":true}]}
+        ]}
+        """
+    );
+    // The first filter may short-circuit. The second one must still use its own predicate.
+    final String expression =
+        "$.items[?(@.list[?(@.flag)] size 1 || @.list[?(@.tags[?(!@.key)] size 1)] size 1)].id";
+    Assertions.assertEquals(List.of(1L, 3L), FLATTENER_MAKER.makeJsonPathExtractor(expression).apply(data));
+  }
+
+  @Test
+  public void testJsonPathEmptyNestedSelection() throws JsonProcessingException
+  {
+    final JsonNode data = OBJECT_MAPPER.readTree(
+        """
+        {"items":[{"id":1,"tags":[]},{"id":2,"tags":null},{"id":3},{"id":4,"tags":[{}]}]}
+        """
+    );
+    // A missing path selects no entries. Filtering an explicit null is invalid, not an empty list.
+    Assertions.assertEquals(
+        List.of(1L, 3L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.tags[?(!@.key)] size 0)].id").apply(data)
+    );
+    // An invalid target must not prevent evaluation of the other side of the OR.
+    Assertions.assertEquals(
+        List.of(1L, 2L, 3L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.tags[?(!@.key)] size 0 || @.id == 2)].id").apply(data)
+    );
+  }
+
+  @Test
+  public void testJsonPathCountFilteredChildren() throws JsonProcessingException
+  {
+    final JsonNode data = OBJECT_MAPPER.readTree(
+        """
+        {"book":[{"isbn":null,"authors":["A","B"]},{"authors":["C"]},{"isbn":"X","authors":["D"]}],
+         "shelf":{"book":[{"authors":["E"]},{"isbn":"Y","authors":["F","G"]}]}}
+        """
+    );
+    // Count the authors of matching books. size() evaluates its argument against the shelf.
+    Assertions.assertEquals(
+        3,
+        FLATTENER_MAKER.makeJsonPathExtractor("$.length($.book[?(@.isbn)].authors)").apply(data)
+    );
+    Assertions.assertEquals(
+        2,
+        FLATTENER_MAKER.makeJsonPathExtractor("$.shelf.size($.book[?(@.isbn)].authors)").apply(data)
+    );
+  }
+
+  @Test
+  public void testJsonPathDocumentReferencesInsideFilters() throws JsonProcessingException
+  {
+    final JsonNode data = OBJECT_MAPPER.readTree(
+        """
+        {"target":1,"items":[
+          {"id":1,"target":2,"tags":[{"code":1,"flag":null}],"label":["tag-"]},
+          {"id":2,"target":1,"tags":[{"code":2,"flag":true}]}
+        ]}
+        """
+    );
+    // The inner predicate must read target from the document, even if the item also has a target.
+    Assertions.assertEquals(
+        List.of(1L),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.tags[?(@.flag && @.code == $.target)] size 1)].id")
+                       .apply(data)
+    );
+    Assertions.assertEquals(
+        List.of("tag-1"),
+        FLATTENER_MAKER.makeJsonPathExtractor("$.items[?(@.id == $.target)].label.concat($.items[?(@.label)].id)")
+                       .apply(data)
+    );
+  }
+
+  @Test
+  public void testJsonPathQuotedFilterText() throws JsonProcessingException
+  {
+    final JsonNode input = OBJECT_MAPPER.readTree(
+        """
+        {"[?(@.id)]":[{"k":1},{"id":2},{"id":3,"k":false}],"book":[{"id":1},{"id":2,"k":1}]}
+        """
+    );
+    Assertions.assertEquals(
+        List.of(1L, false),
+        FLATTENER_MAKER.makeJsonPathExtractor("$['[?(@.id)]'][?(@['k'])].k").apply(input)
+    );
+    Assertions.assertEquals(
+        "\"[?(@.id)]\"2",
+        FLATTENER_MAKER.makeJsonPathExtractor("$.concat(\t\"[?(@.id)]\",$.book[?(@.k)].id)").apply(input)
     );
   }
 
