@@ -141,10 +141,8 @@ public class JsonLineReaderTest
       while (iterator.hasNext()) {
         final InputRow row = iterator.next();
         Assertions.assertEquals("test", Iterables.getOnlyElement(row.getDimension("bar")));
-        // Since foo is in the JSONPathSpec it comes as an array of [null]
-        // row.getRaw("foo") and row.getDimension("foo") return an array of nulls
-        Assertions.assertEquals(Collections.singletonList(null), row.getRaw("foo"));
-        Assertions.assertEquals(Collections.singletonList(null), row.getDimension("foo"));
+        Assertions.assertEquals(Collections.emptyList(), row.getRaw("foo"));
+        Assertions.assertTrue(row.getDimension("foo").isEmpty());
         Assertions.assertTrue(row.getDimension("baz").isEmpty());
         numActualIterations++;
       }

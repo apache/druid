@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigInteger;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +41,14 @@ public class JSONFlattenerMakerTest
 {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+  private static final String BOOKS_JSON = """
+      {"book": [
+        {"author": "missing"},
+        {"author": "value", "isbn": "1234", "edition": {"isbn": "ABCD"}, "pages": [1]},
+        {"author": "explicitNull", "isbn": null, "edition": {"isbn": null}, "pages": [null]},
+        {"author": "nullParent", "isbn": false, "edition": null, "pages": []}
+      ]}
+      """;
   private static final JSONFlattenerMaker FLATTENER_MAKER = new JSONFlattenerMaker(true, false);
   private static final JSONFlattenerMaker FLATTENER_MAKER_NESTED = new JSONFlattenerMaker(true, true);
 
@@ -213,5 +222,55 @@ public class JSONFlattenerMakerTest
     Assertions.assertEquals("hello?", JSONFlattenerMaker.charsetFix("hello\uDCAF", encoder));
     Assertions.assertEquals("hello💯", JSONFlattenerMaker.charsetFix("hello\uD83D\uDCAF", encoder));
     Assertions.assertEquals("héllö", JSONFlattenerMaker.charsetFix("héllö", encoder));
+  }
+
+  @Test
+  public void testJsonPathFieldExistenceFilter() throws JsonProcessingException
+  {
+    final JsonNode books = OBJECT_MAPPER.readTree(BOOKS_JSON);
+    Assertions.assertEquals(
+        List.of("value", "explicitNull", "nullParent"),
+        readPath("$..book[?(@.isbn)].author", books)
+    );
+    Assertions.assertEquals(List.of("missing"), readPath("$.book[?(!@.isbn)].author", books));
+  }
+
+  @Test
+  public void testJsonPathNestedFieldExistenceFilter() throws JsonProcessingException
+  {
+    final JsonNode books = OBJECT_MAPPER.readTree(BOOKS_JSON);
+    Assertions.assertEquals(
+        List.of("value", "explicitNull"),
+        readPath("$.book[?(@.edition.isbn)].author", books)
+    );
+  }
+
+  @Test
+  public void testJsonPathPreservesMissingValues() throws JsonProcessingException
+  {
+    final JsonNode books = OBJECT_MAPPER.readTree(BOOKS_JSON);
+    Assertions.assertEquals(
+        List.of("missing", "explicitNull"),
+        readPath("$.book[?(@.isbn == null)].author", books)
+    );
+    Assertions.assertEquals(
+        Arrays.asList(null, "1234", null, false),
+        readPath("$.book[*].isbn", books)
+    );
+    Assertions.assertEquals(
+        Arrays.asList(null, "ABCD", null, null),
+        readPath("$.book[?(@.author)].edition.isbn", books)
+    );
+    Assertions.assertEquals(
+        Arrays.asList(1L, null, null),
+        readPath("$.book[*].pages[0]", books)
+    );
+    Assertions.assertNull(readPath("$.book[0].edition.isbn", books));
+    Assertions.assertNull(readPath("$.book[2].isbn", books));
+  }
+
+  private static Object readPath(final String expr, final JsonNode node)
+  {
+    return FLATTENER_MAKER.makeJsonPathExtractor(expr).apply(node);
   }
 }
