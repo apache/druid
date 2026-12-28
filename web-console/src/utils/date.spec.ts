@@ -181,6 +181,16 @@ describe('date', () => {
       expect(() => parseIsoDate('2016-06-32')).toThrow('Invalid day: must be between 1 and 31');
     });
 
+    it('rejects days that do not exist in the given month', () => {
+      expect(() => parseIsoDate('2026-04-31')).toThrow('Invalid date');
+      expect(() => parseIsoDate('2026-02-29T12:34:56Z')).toThrow('Invalid date');
+      expect(() => parseIsoDate('2100-02-29')).toThrow('Invalid date');
+    });
+
+    it('accepts leap days', () => {
+      expect(parseIsoDate('2000-02-29')).toEqual(new Date(Date.UTC(2000, 1, 29)));
+    });
+
     it('throws error for invalid hour', () => {
       expect(() => parseIsoDate('2016-06-20 25:00:00')).toThrow(
         'Invalid hour: must be between 0 and 23',
