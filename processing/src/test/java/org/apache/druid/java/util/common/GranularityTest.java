@@ -942,6 +942,75 @@ public class GranularityTest
   }
 
   @Test
+  public void testIncrementAfterDayWithoutMidnight()
+  {
+    // The clock went straight from 23:59:59 to 01:00:00, so 2025-09-07 starts at 01:00. The days after it do not.
+    final DateTimeZone santiago = DateTimes.inferTzFromString("America/Santiago");
+    final DateTime gapDay = new DateTime("2025-09-07T01", santiago);
+
+    for (final DateTime origin : new DateTime[]{null, new DateTime("2025-01-01", santiago)}) {
+      final PeriodGranularity day = new PeriodGranularity(Period.days(1), origin, santiago);
+      Assertions.assertEquals(
+          ImmutableList.of(
+              new Interval(new DateTime("2025-09-06", santiago), gapDay),
+              new Interval(gapDay, new DateTime("2025-09-08", santiago)),
+              new Interval(new DateTime("2025-09-08", santiago), new DateTime("2025-09-09", santiago))
+          ),
+          ImmutableList.copyOf(
+              day.getIterable(new Interval(new DateTime("2025-09-06", santiago), new DateTime("2025-09-09", santiago)))
+          )
+      );
+      // A timestamp that is not the start of a bucket still moves by exactly one day.
+      Assertions.assertEquals(
+          new DateTime("2025-09-08T01:30", santiago),
+          day.increment(new DateTime("2025-09-07T01:30", santiago))
+      );
+    }
+
+    final PeriodGranularity twoDays = new PeriodGranularity(Period.days(2), gapDay, santiago);
+    Assertions.assertEquals(new DateTime("2025-09-09T01", santiago), twoDays.bucketEnd(gapDay));
+  }
+
+  @Test
+  public void testIncrementAfterMonthWithoutMidnight()
+  {
+    // 2017-10-01 starts at 01:00 in Asuncion.
+    final DateTimeZone asuncion = DateTimes.inferTzFromString("America/Asuncion");
+    final DateTime gapDay = new DateTime("2017-10-01T01", asuncion);
+    for (final int months : new int[]{1, 3}) {
+      final PeriodGranularity granularity = new PeriodGranularity(Period.months(months), null, asuncion);
+      Assertions.assertEquals(
+          new Interval(gapDay, gapDay.plusMonths(months).withTimeAtStartOfDay()),
+          granularity.bucket(gapDay)
+      );
+    }
+  }
+
+  @Test
+  public void testBucketStartWeekWithoutMidnight()
+  {
+    // 2025-09-07 is a Sunday, its week starts on Monday at 00:00.
+    final DateTimeZone santiago = DateTimes.inferTzFromString("America/Santiago");
+    final PeriodGranularity week = new PeriodGranularity(Period.weeks(1), null, santiago);
+    final Interval expected = new Interval(new DateTime("2025-09-01", santiago), new DateTime("2025-09-08", santiago));
+    Assertions.assertEquals(expected, week.bucket(new DateTime("2025-09-06T12", santiago)));
+    Assertions.assertEquals(expected, week.bucket(new DateTime("2025-09-07T12", santiago)));
+  }
+
+  @Test
+  public void testIncrementWithLateMonthOriginMakesProgress()
+  {
+    final DateTimeZone santiago = DateTimes.inferTzFromString("America/Santiago");
+    final PeriodGranularity month = new PeriodGranularity(Period.months(1), new DateTime("2025-01-31", santiago), santiago);
+    DateTime time = new DateTime("2025-01-31", santiago);
+    for (int i = 0; i < 36; i++) {
+      final DateTime next = month.increment(time);
+      Assertions.assertTrue(next.isAfter(time));
+      time = next;
+    }
+  }
+
+  @Test
   public void testIsFinerComparator()
   {
     Assertions.assertTrue(Granularity.IS_FINER_THAN.compare(NONE, SECOND) < 0);
