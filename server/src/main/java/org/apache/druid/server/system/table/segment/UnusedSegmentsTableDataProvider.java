@@ -194,7 +194,8 @@ public class UnusedSegmentsTableDataProvider implements SystemTableDataProvider
     return () -> new RowGroupIterator(
         reader.read(filter, storeColumns, failTime),
         new SystemTableRowGroup(columns.getRowSignature(), maxRows),
-        columns
+        columns,
+        jsonMapper
     );
   }
 
@@ -452,7 +453,7 @@ public class UnusedSegmentsTableDataProvider implements SystemTableDataProvider
   /**
    * Fills the same row group again and again with the records, and closes the records when it is closed.
    */
-  private class RowGroupIterator implements CloseableIterator<SystemTableRowGroup>
+  private static class RowGroupIterator implements CloseableIterator<SystemTableRowGroup>
   {
     private final CloseableIterator<UnusedSegmentRecord> records;
     private final SystemTableRowGroup rowGroup;
@@ -465,7 +466,8 @@ public class UnusedSegmentsTableDataProvider implements SystemTableDataProvider
     private RowGroupIterator(
         final CloseableIterator<UnusedSegmentRecord> records,
         final SystemTableRowGroup rowGroup,
-        final SystemTableColumnSelection columns
+        final SystemTableColumnSelection columns,
+        final ObjectMapper jsonMapper
     )
     {
       this.records = records;
