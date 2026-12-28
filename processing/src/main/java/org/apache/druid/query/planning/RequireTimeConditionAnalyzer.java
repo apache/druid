@@ -27,6 +27,7 @@ import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.spec.QuerySegmentSpec;
+import org.apache.druid.query.union.UnionQuery;
 
 import javax.annotation.Nullable;
 
@@ -159,6 +160,19 @@ public final class RequireTimeConditionAnalyzer
     @Override
     protected Query<?> visitQuery(Query<?> query)
     {
+      return query;
+    }
+
+    @Override
+    protected Query<?> visitUnionQuery(UnionQuery query)
+    {
+      // Descend into each member query so requireTimeCondition is enforced per branch.
+      // Each sub is itself a Query<?> and reuses the shuttle via traverse(sub); if a
+      // branch leaf is unbounded, the first offender is recorded by visit(DataSource).
+      // Nested UnionQuery branches recurse through this same hook.
+      for (Query<?> sub : query.getQueries()) {
+        traverse(sub);
+      }
       return query;
     }
 
