@@ -67,6 +67,18 @@ public final class SystemTableStringFilters
     return result;
   }
 
+  /**
+   * Returns the column and the string values that a filter requires it to equal one of,
+   * or null if the filter doesn't have that form.
+   * A filter with that form matches exactly the rows whose column equals one of the values.
+   */
+  @Nullable
+  public static Map.Entry<String, Set<String>> getStringValues(final Filter filter)
+  {
+    final ColumnValues columnValues = getColumnValues(filter);
+    return columnValues == null ? null : Map.entry(columnValues.column(), columnValues.values());
+  }
+
   @Nullable
   private static ColumnValues getColumnValues(final Filter filter)
   {

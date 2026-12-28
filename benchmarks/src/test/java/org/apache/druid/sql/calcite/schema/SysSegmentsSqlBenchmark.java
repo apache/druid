@@ -34,6 +34,7 @@ import org.apache.druid.client.coordinator.NoopCoordinatorClient;
 import org.apache.druid.collections.ResourceHolder;
 import org.apache.druid.collections.StupidResourceHolder;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.guava.Sequence;
@@ -478,6 +479,7 @@ public class SysSegmentsSqlBenchmark
         conglomerate,
         descriptors,
         new ServerConfig(),
+        new DruidHttpClientConfig(),
         CalciteTests.mockCoordinatorNode()
     );
     final QueryLifecycleFactory queryLifecycleFactory = new QueryLifecycleFactory(

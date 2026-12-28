@@ -32,6 +32,8 @@ import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.column.RowSignature;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
 import java.util.Iterator;
 import java.util.List;
@@ -111,6 +113,29 @@ public class SystemTableSegmentWranglerTest
   }
 
   /**
+   * The row limit of the datasource reaches the provider, so it can stop reading early.
+   */
+  @Test
+  public void testPassesRowLimitToProvider()
+  {
+    final SystemTableDataProvider provider = Mockito.spy(new SystemTableCursorFactoryTest.RecordingProvider());
+    final Segment segment = wrangler(provider, Set.of()).getSegmentsForIntervals(
+        new SystemTableDataSource("tasks").withAccess(SystemTableAccess.ALL_ROWS).withRowLimit(10),
+        List.of()
+    ).iterator().next();
+
+    SystemTableCursorFactoryTest.readTaskIds(segment.as(CursorFactory.class), CursorBuildSpec.FULL_SCAN);
+
+    Mockito.verify(provider).getRowGroups(
+        ArgumentMatchers.any(),
+        ArgumentMatchers.any(),
+        ArgumentMatchers.anyInt(),
+        ArgumentMatchers.eq(10),
+        ArgumentMatchers.any()
+    );
+  }
+
+  /**
    * Window queries read every row of the segment at once, when the rows are first needed.
    * If reading the provider's rows fails, their iterator is still closed.
    */
@@ -137,8 +162,13 @@ public class SystemTableSegmentWranglerTest
         columns,
         maxRows
     );
-    final SystemTableSegment segment =
-        new SystemTableSegment(provider, SystemTableCursorFactoryTest.SIGNATURE, Set.of(), SystemTableAccess.ALL_ROWS);
+    final SystemTableSegment segment = new SystemTableSegment(
+        provider,
+        SystemTableCursorFactoryTest.SIGNATURE,
+        Set.of(),
+        SystemTableAccess.ALL_ROWS,
+        null
+    );
 
     final RowsAndColumns rowsAndColumns = (RowsAndColumns) segment.as(CloseableShapeshifter.class);
     Assertions.assertThrows(IllegalStateException.class, rowsAndColumns::numRows);

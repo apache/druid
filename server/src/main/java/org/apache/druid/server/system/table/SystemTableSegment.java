@@ -45,19 +45,21 @@ public class SystemTableSegment implements Segment
 
   /**
    * @param authorizationColumns columns that the access reads, which are read whatever columns the query reads
+   * @param rowLimit             most rows that the query needs, or null if it may need every row
    */
   public SystemTableSegment(
       final SystemTableDataProvider provider,
       final RowSignature rowSignature,
       final Set<String> authorizationColumns,
-      final SystemTableAccess access
+      final SystemTableAccess access,
+      @Nullable final Integer rowLimit
   )
   {
     this.provider = provider;
     this.rowSignature = rowSignature;
     this.authorizationColumns = authorizationColumns;
     this.access = access;
-    this.cursorFactory = new SystemTableCursorFactory(provider, rowSignature, authorizationColumns, access);
+    this.cursorFactory = new SystemTableCursorFactory(provider, rowSignature, authorizationColumns, access, rowLimit);
   }
 
   @Nullable

@@ -155,6 +155,40 @@ public class PostgreSQLConnector extends SQLMetadataConnector
     return String.format(Locale.ENGLISH, "LIMIT %d", limit);
   }
 
+  /**
+   * A PostgreSQL column compares strings exactly when its collation is deterministic,
+   * which every collation is unless it was created as nondeterministic.
+   * Druid creates its tables with unquoted names, which PostgreSQL stores in lower case.
+   */
+  @Override
+  public boolean comparesColumnExactly(final String tableName, final String columnName)
+  {
+    try {
+      final Boolean deterministic = getDBI().withHandle(
+          handle -> handle.createQuery(
+                              """
+                              SELECT COALESCE(c.collisdeterministic, TRUE)
+                              FROM pg_attribute a
+                              JOIN pg_class t ON a.attrelid = t.oid
+                              LEFT JOIN pg_collation c ON c.oid = a.attcollation
+                              WHERE t.relname = :tableName
+                                AND a.attname = :columnName
+                                AND pg_table_is_visible(t.oid)
+                              """
+                          )
+                          .bind("tableName", StringUtils.toLowerCase(tableName))
+                          .bind("columnName", StringUtils.toLowerCase(columnName))
+                          .map((index, r, ctx) -> r.getBoolean(1))
+                          .first()
+      );
+      return Boolean.TRUE.equals(deterministic);
+    }
+    catch (RuntimeException e) {
+      log.warn(e, "Could not read the collation of column[%s] of table[%s]", columnName, tableName);
+      return false;
+    }
+  }
+
   protected boolean canUpsert(Handle handle) throws SQLException
   {
     if (canUpsert == null) {

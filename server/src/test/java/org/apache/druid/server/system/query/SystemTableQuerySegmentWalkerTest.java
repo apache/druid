@@ -23,6 +23,7 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryPlus;
@@ -38,9 +39,11 @@ import org.apache.druid.server.LocalQuerySegmentWalker;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -64,13 +67,15 @@ public class SystemTableQuerySegmentWalkerTest
   }
 
   /**
-   * Queries on system tables run locally, under the server's timeout and scatter-gather limits.
+   * Queries on system tables run locally, under the server's timeout and scatter-gather limits,
+   * and the table gets the Scan's row limit.
    */
   @Test
   public void testQueryOnSystemTableRunsLocally()
   {
     final AtomicReference<Query<?>> executed = new AtomicReference<>();
-    Mockito.when(localWalker.getQueryRunnerForIntervals(ArgumentMatchers.any(), ArgumentMatchers.any()))
+    final ArgumentCaptor<Query<Object>> localQuery = ArgumentCaptor.captor();
+    Mockito.when(localWalker.getQueryRunnerForIntervals(localQuery.capture(), ArgumentMatchers.any()))
            .thenReturn((queryPlus, responseContext) -> {
              executed.set(queryPlus.getQuery());
              return Sequences.empty();
@@ -81,6 +86,7 @@ public class SystemTableQuerySegmentWalkerTest
                                           .withAccess(SystemTableAccess.ALL_ROWS)
                                   )
                                   .eternityInterval()
+                                  .limit(10)
                                   .build();
 
     final QueryRunner<?> runner = walker.getQueryRunnerForIntervals(query, query.getIntervals());
@@ -90,6 +96,7 @@ public class SystemTableQuerySegmentWalkerTest
         executed.get().context().getMaxScatterGatherBytes()
     );
     Assertions.assertTrue(executed.get().context().has(QueryContextParameters.QUERY_FAIL_TIME));
+    Assertions.assertEquals(10, getRowLimit(localQuery.getValue()));
     Mockito.verifyNoInteractions(delegate);
   }
 
@@ -156,5 +163,44 @@ public class SystemTableQuerySegmentWalkerTest
     );
     Assertions.assertEquals(DruidException.Category.UNSUPPORTED, e.getCategory());
     Mockito.verifyNoInteractions(delegate, localWalker);
+  }
+
+  /**
+   * The row limit the provider may stop at is the Scan's limit plus its offset.
+   */
+  @Test
+  public void testRowLimitIsLimitPlusOffset()
+  {
+    final ScanQuery query = Druids.newScanQueryBuilder()
+                                  .dataSource(new SystemTableDataSource("unused_segments"))
+                                  .eternityInterval()
+                                  .limit(10)
+                                  .offset(5)
+                                  .build();
+    Assertions.assertEquals(15, getRowLimit(SystemTableQuerySegmentWalker.withRowLimit(query)));
+  }
+
+  /**
+   * Without a limit, or when the Scan sorts its rows, the provider must return every row.
+   */
+  @Test
+  public void testNoRowLimitWithoutLimitOrWithOrdering()
+  {
+    final ScanQuery unlimited = Druids.newScanQueryBuilder()
+                                      .dataSource(new SystemTableDataSource("unused_segments"))
+                                      .eternityInterval()
+                                      .build();
+    Assertions.assertNull(getRowLimit(SystemTableQuerySegmentWalker.withRowLimit(unlimited)));
+    final ScanQuery sorted = Druids.ScanQueryBuilder.copy(unlimited)
+                                                    .limit(10)
+                                                    .orderBy(List.of(OrderBy.ascending("start")))
+                                                    .build();
+    Assertions.assertNull(getRowLimit(SystemTableQuerySegmentWalker.withRowLimit(sorted)));
+  }
+
+  @Nullable
+  private static Integer getRowLimit(final Query<?> query)
+  {
+    return ((SystemTableDataSource) query.getDataSource()).getRowLimit();
   }
 }

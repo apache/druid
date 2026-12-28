@@ -84,6 +84,20 @@ public interface SystemTableDescriptor
   }
 
   /**
+   * Whether the Broker streams the table's rows into the query that reads them,
+   * rather than collecting them all before it runs that query.
+   * The Broker streams the rows only into a query that reads them once, as they arrive:
+   * a Scan, timeseries or GROUP BY query directly over the table.
+   * Other queries still collect them.
+   * Streaming keeps the node queries open while the query runs,
+   * so it suits tables that can hold too many rows to collect, such as {@code sys.unused_segments}.
+   */
+  default boolean isStreamable()
+  {
+    return false;
+  }
+
+  /**
    * Whether an empty discovery result represents an empty table instead of unavailable infrastructure.
    */
   default boolean isEmptyDiscoveryAllowed()

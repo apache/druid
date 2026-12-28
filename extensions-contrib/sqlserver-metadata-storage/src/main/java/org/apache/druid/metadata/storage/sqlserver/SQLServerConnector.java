@@ -228,6 +228,35 @@ public class SQLServerConnector extends SQLMetadataConnector
     return String.format(Locale.ENGLISH, "OFFSET 0 ROWS FETCH NEXT %d ROWS ONLY", limit);
   }
 
+  /**
+   * SQL Server accepts {@code OFFSET ... FETCH} only after an {@code ORDER BY} clause, so order by a constant.
+   */
+  @Override
+  public String unorderedLimitClause(final int limit)
+  {
+    return "ORDER BY (SELECT NULL) " + limitClause(limit);
+  }
+
+  /**
+   * SQL Server has no {@code CHAR_LENGTH}.
+   * Its {@code LEN} counts characters, leaving out trailing spaces.
+   */
+  @Override
+  public String getCharLengthFunction()
+  {
+    return "LEN";
+  }
+
+  @Override
+  public int getCharLength(final String value)
+  {
+    int end = value.length();
+    while (end > 0 && value.charAt(end - 1) == ' ') {
+      end--;
+    }
+    return end;
+  }
+
   @Override
   protected String getDropIndexStatement(String indexName, String tableName)
   {

@@ -45,8 +45,9 @@ import java.util.Set;
  * <p>The server that authorizes a query attaches a {@link SystemTableAccess} with {@link #withAccess}, which says which
  * rows the caller may read. The table can't be read without it.</p>
  *
- * <p>Neither the access nor the scope is serialized, so a client can't supply them, and a query that is sent to another
- * service reads only that service's rows, under the access that service attaches.</p>
+ * <p>Neither the access, the scope nor the {@link #getRowLimit() row limit} is serialized,
+ * so a client can't supply them, and a query that is sent to another service reads only that service's rows,
+ * under the access that service attaches.</p>
  */
 public class SystemTableDataSource extends LeafDataSource
 {
@@ -81,18 +82,27 @@ public class SystemTableDataSource extends LeafDataSource
 
   private final Scope scope;
 
+  @Nullable
+  private final Integer rowLimit;
+
   @JsonCreator
   public SystemTableDataSource(@JsonProperty("table") final String table)
   {
-    this(table, null, Scope.LOCAL);
+    this(table, null, Scope.LOCAL, null);
   }
 
-  private SystemTableDataSource(final String table, @Nullable final SystemTableAccess access, final Scope scope)
+  private SystemTableDataSource(
+      final String table,
+      @Nullable final SystemTableAccess access,
+      final Scope scope,
+      @Nullable final Integer rowLimit
+  )
   {
     this.table = Preconditions.checkNotNull(table, "table");
     this.qualifiedTableName = "sys." + table;
     this.access = access;
     this.scope = Preconditions.checkNotNull(scope, "scope");
+    this.rowLimit = rowLimit;
   }
 
   @JsonProperty
@@ -151,7 +161,7 @@ public class SystemTableDataSource extends LeafDataSource
    */
   public SystemTableDataSource withAccess(final SystemTableAccess access)
   {
-    return new SystemTableDataSource(table, Preconditions.checkNotNull(access, "access"), scope);
+    return new SystemTableDataSource(table, Preconditions.checkNotNull(access, "access"), scope, rowLimit);
   }
 
   /**
@@ -169,7 +179,27 @@ public class SystemTableDataSource extends LeafDataSource
    */
   public SystemTableDataSource withScope(final Scope scope)
   {
-    return new SystemTableDataSource(table, access, scope);
+    return new SystemTableDataSource(table, access, scope, rowLimit);
+  }
+
+  /**
+   * Returns the most rows of the table that the query needs, or null if it may need every row.
+   * The service that runs the query sets it from the query's limit, so that the table's rows can be read only up to it.
+   * It counts the rows that match the query's filter and that the caller may read.
+   */
+  @JsonIgnore
+  @Nullable
+  public Integer getRowLimit()
+  {
+    return rowLimit;
+  }
+
+  /**
+   * Returns a copy of this datasource with the given row limit, or without one if it's null.
+   */
+  public SystemTableDataSource withRowLimit(@Nullable final Integer rowLimit)
+  {
+    return new SystemTableDataSource(table, access, scope, rowLimit);
   }
 
   @Override
@@ -233,13 +263,14 @@ public class SystemTableDataSource extends LeafDataSource
     final SystemTableDataSource that = (SystemTableDataSource) o;
     return scope == that.scope
            && Objects.equals(table, that.table)
-           && Objects.equals(access, that.access);
+           && Objects.equals(access, that.access)
+           && Objects.equals(rowLimit, that.rowLimit);
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(table, access, scope);
+    return Objects.hash(table, access, scope, rowLimit);
   }
 
   @Override
@@ -249,6 +280,7 @@ public class SystemTableDataSource extends LeafDataSource
            "table='" + table + '\'' +
            ", authorized=" + (access != null) +
            ", scope=" + scope +
+           ", rowLimit=" + rowLimit +
            '}';
   }
 }

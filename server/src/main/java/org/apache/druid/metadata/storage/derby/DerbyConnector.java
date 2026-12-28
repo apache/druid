@@ -35,6 +35,7 @@ import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.skife.jdbi.v2.DBI;
 import org.skife.jdbi.v2.Handle;
 import org.skife.jdbi.v2.tweak.HandleCallback;
+import org.skife.jdbi.v2.util.StringMapper;
 
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
@@ -126,6 +127,42 @@ public class DerbyConnector extends SQLMetadataConnector
   public String limitClause(int limit)
   {
     return String.format(Locale.ENGLISH, "FETCH NEXT %d ROWS ONLY", limit);
+  }
+
+  /**
+   * Derby compares the strings of every column exactly, apart from trailing spaces,
+   * when the database uses its default {@code UCS_BASIC} collation.
+   */
+  @Override
+  public boolean comparesColumnExactly(final String tableName, final String columnName)
+  {
+    try {
+      final String collation = getDBI().withHandle(
+          handle -> handle.createQuery("VALUES SYSCS_UTIL.SYSCS_GET_DATABASE_PROPERTY('derby.database.collation')")
+                          .map(StringMapper.FIRST)
+                          .first()
+      );
+      return collation == null || "UCS_BASIC".equals(collation);
+    }
+    catch (RuntimeException e) {
+      log.warn(e, "Could not read the collation of the Derby database");
+      return false;
+    }
+  }
+
+  /**
+   * Derby's {@code LENGTH} counts UTF-16 code units, as {@link String#length()} does.
+   */
+  @Override
+  public String getCharLengthFunction()
+  {
+    return "LENGTH";
+  }
+
+  @Override
+  public int getCharLength(final String value)
+  {
+    return value.length();
   }
 
   /**

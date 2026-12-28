@@ -51,25 +51,30 @@ public class SystemTableDataSourceTest
   }
 
   /**
-   * Neither the access nor the scope that a server attaches is serialized, so a client can't supply them: a table read
-   * from JSON has no access and the local scope.
+   * Neither the access, the scope nor the row limit that a server attaches is serialized, so a client can't supply them:
+   * a table read from JSON has no access, the local scope and no row limit.
    * Without access, the table read from JSON can't be processed, while the same table with access attached can.
    */
   @Test
-  public void testAccessAndScopeAreNotSerialized() throws Exception
+  public void testAttachedPropertiesAreNotSerialized() throws Exception
   {
     final ObjectMapper mapper = TestHelper.makeJsonMapper();
     final SystemTableDataSource attached =
-        dataSource.withAccess(SystemTableAccess.ALL_ROWS).withScope(SystemTableDataSource.Scope.CLUSTER);
+        dataSource.withRowLimit(10)
+                  .withAccess(SystemTableAccess.ALL_ROWS)
+                  .withScope(SystemTableDataSource.Scope.CLUSTER);
+    // Attaching the others keeps the row limit.
+    Assertions.assertEquals(10, attached.getRowLimit());
 
     Assertions.assertEquals(mapper.writeValueAsString(dataSource), mapper.writeValueAsString(attached));
     final SystemTableDataSource deserialized = (SystemTableDataSource) mapper.readValue(
         "{\"type\":\"systemTable\",\"table\":\"server_properties\","
-        + "\"access\":{\"rowPredicate\":null},\"scope\":\"CLUSTER\"}",
+        + "\"access\":{\"rowPredicate\":null},\"scope\":\"CLUSTER\",\"rowLimit\":10}",
         DataSource.class
     );
     Assertions.assertNull(deserialized.getAccess());
     Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, deserialized.getScope());
+    Assertions.assertNull(deserialized.getRowLimit());
     Assertions.assertEquals(dataSource, deserialized);
     Assertions.assertFalse(deserialized.isProcessable());
     Assertions.assertTrue(attached.isProcessable());

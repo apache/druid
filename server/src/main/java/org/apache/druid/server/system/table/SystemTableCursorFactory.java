@@ -27,6 +27,7 @@ import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.math.expr.ExprEval;
 import org.apache.druid.math.expr.ExpressionType;
 import org.apache.druid.query.OrderBy;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.filter.Filter;
 import org.apache.druid.segment.Cursor;
@@ -85,11 +86,13 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   private final RowSignature rowSignature;
   private final Set<String> authorizationColumns;
   private final SystemTableAccess access;
+  @Nullable
+  private final Integer rowLimit;
   private final RowAdapter<Object[]> rowAdapter;
   private final RowBasedCursorFactory<Object[]> capabilitiesCursorFactory;
 
   /**
-   * @param authorizationColumns columns that the access reads, which are read whatever columns the query reads
+   * Makes a cursor factory for a query that may need every row.
    */
   public SystemTableCursorFactory(
       final SystemTableDataProvider dataProvider,
@@ -98,10 +101,26 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       final SystemTableAccess access
   )
   {
+    this(dataProvider, rowSignature, authorizationColumns, access, null);
+  }
+
+  /**
+   * @param authorizationColumns columns that the access reads, which are read whatever columns the query reads
+   * @param rowLimit             most rows that the query needs, or null if it may need every row
+   */
+  public SystemTableCursorFactory(
+      final SystemTableDataProvider dataProvider,
+      final RowSignature rowSignature,
+      final Set<String> authorizationColumns,
+      final SystemTableAccess access,
+      @Nullable final Integer rowLimit
+  )
+  {
     this.dataProvider = dataProvider;
     this.rowSignature = rowSignature;
     this.authorizationColumns = authorizationColumns;
     this.access = access;
+    this.rowLimit = rowLimit;
     this.rowAdapter = columnName -> {
       final int columnNumber = rowSignature.indexOf(columnName);
       if (columnNumber < 0) {
@@ -130,6 +149,8 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
         unmaskedColumns(rowSignature, spec.getPhysicalColumns(), access),
         authorizationColumns
     );
+    final Integer providerRowLimit = getProviderRowLimit(rowLimit, spec.getFilter(), pushdownFilters, access);
+    final QueryContext queryContext = spec.getQueryContext();
     final Closer closer = Closer.create();
     // Each kind of cursor asks the provider for its own row groups, only once the cursor is made.
     return new CursorHolder()
@@ -138,7 +159,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       public Cursor asCursor()
       {
         final Iterable<Object[]> rows = SystemTableRowGroup.toRows(
-            dataProvider.getRowGroups(pushdownFilters, columns, ROW_GROUP_SIZE),
+            dataProvider.getRowGroups(pushdownFilters, columns, ROW_GROUP_SIZE, providerRowLimit, queryContext),
             columns
         );
         final CursorHolder rowCursorHolder = closer.register(
@@ -160,10 +181,11 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
         if (!canVectorize()) {
           throw DruidException.defensive("This query on a system table can't be vectorized");
         }
-        final int vectorSize = spec.getQueryContext().getVectorSize();
+        final int vectorSize = queryContext.getVectorSize();
         return closer.register(
             new SystemTableVectorCursor(
-                () -> dataProvider.getRowGroups(pushdownFilters, columns, vectorSize).iterator(),
+                () -> dataProvider.getRowGroups(pushdownFilters, columns, vectorSize, providerRowLimit, queryContext)
+                                  .iterator(),
                 access,
                 authorizationColumns,
                 columns,
@@ -295,6 +317,25 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
       return ColumnCapabilitiesImpl.copyOf(capabilities).setHasMultipleValues(false);
     }
     return capabilities;
+  }
+
+  /**
+   * Returns the row limit the provider gets, or null if it must return every row that matches the pushdown filters.
+   * The provider gets the query's row limit only when every one of those rows reaches the caller:
+   * when the pushdown filters are the whole filter and the caller may read every row.
+   * Otherwise the cursor drops rows the provider returns,
+   * so a provider that stopped after the limit could return too few.
+   */
+  @Nullable
+  static Integer getProviderRowLimit(
+      @Nullable final Integer rowLimit,
+      @Nullable final Filter filter,
+      final List<Filter> pushdownFilters,
+      final SystemTableAccess access
+  )
+  {
+    final int conjuncts = filter == null ? 0 : filter instanceof AndFilter andFilter ? andFilter.getFilters().size() : 1;
+    return access.rowPredicate() == null && pushdownFilters.size() == conjuncts ? rowLimit : null;
   }
 
   /**

@@ -67,7 +67,13 @@ public class SystemTableSegmentWrangler implements SegmentWrangler
       throw DruidException.defensive("System table[%s] was not authorized before execution", systemTable.getTable());
     }
     return List.of(
-        new SystemTableSegment(provider, descriptor.getRowSignature(), descriptor.getAuthorizationColumns(), access)
+        new SystemTableSegment(
+            provider,
+            descriptor.getRowSignature(),
+            descriptor.getAuthorizationColumns(),
+            access,
+            systemTable.getRowLimit()
+        )
     );
   }
 }
