@@ -69,6 +69,7 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
   private static final String ICEBERG_NAMESPACE = "default";
   private static final String ICEBERG_TABLE_NAME = "test_events";
   private static final String ICEBERG_V2_TABLE_NAME = "test_events_v2_deletes";
+  private static final String ICEBERG_MULTI_FILE_TABLE_NAME = "test_events_multi_file";
   private static final Logger log = new Logger(IcebergRestCatalogIngestionTest.class);
 
   private static final Schema ICEBERG_SCHEMA = new Schema(
@@ -145,6 +146,7 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
   {
     icebergCatalog.dropTable(ICEBERG_NAMESPACE, ICEBERG_TABLE_NAME);
     icebergCatalog.dropTable(ICEBERG_NAMESPACE, ICEBERG_V2_TABLE_NAME);
+    icebergCatalog.dropTable(ICEBERG_NAMESPACE, ICEBERG_MULTI_FILE_TABLE_NAME);
     icebergCatalog.dropNamespace(ICEBERG_NAMESPACE);
   }
 
@@ -161,12 +163,56 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
   }
 
   /**
-   * Native batch runs the non-splittable Arrow input as one sequential task, which closes the reader iterator twice.
+   * With the default of one concurrent subtask, native batch reads the Arrow input in one sequential task, which
+   * closes the reader iterator twice.
    */
   @Test
   public void testNativeBatchIngestFromIcebergRestCatalogWithArrowReader()
   {
     final String targetDataSource = dataSource + "_native_arrow";
+    runNativeBatchArrowTask(targetDataSource, ICEBERG_TABLE_NAME, "{\"type\": \"index_parallel\"}");
+    verifyIngestedRows(targetDataSource);
+  }
+
+  /**
+   * The Arrow input splits by data file, so native batch reads each of the three files in its own subtask, and each
+   * subtask publishes its own segment.
+   */
+  @Test
+  public void testParallelNativeBatchIngestFromIcebergRestCatalogWithArrowReader() throws IOException
+  {
+    final Table table = icebergCatalog.createTable(ICEBERG_NAMESPACE, ICEBERG_MULTI_FILE_TABLE_NAME, ICEBERG_SCHEMA);
+    final DataFile alice = writeDataFile(
+        table,
+        ImmutableList.of(ImmutableList.of("2024-01-01T00:00:00.000Z", "alice", 100L))
+    );
+    final DataFile bob = writeDataFile(
+        table,
+        ImmutableList.of(ImmutableList.of("2024-01-01T01:00:00.000Z", "bob", 200L))
+    );
+    final DataFile charlie = writeDataFile(
+        table,
+        ImmutableList.of(ImmutableList.of("2024-01-01T02:00:00.000Z", "charlie", 300L))
+    );
+    table.newAppend().appendFile(alice).appendFile(bob).appendFile(charlie).commit();
+
+    final String targetDataSource = dataSource + "_parallel_arrow";
+    runNativeBatchArrowTask(
+        targetDataSource,
+        ICEBERG_MULTI_FILE_TABLE_NAME,
+        "{\"type\": \"index_parallel\", \"maxNumConcurrentSubTasks\": 2,"
+        + " \"splitHintSpec\": {\"type\": \"maxSize\", \"maxNumFiles\": 1}}"
+    );
+    verifyIngestedRows(targetDataSource);
+    cluster.callApi().verifySqlQuery(
+        "SELECT COUNT(*) FROM sys.segments WHERE datasource = '%s'",
+        targetDataSource,
+        "3"
+    );
+  }
+
+  private void runNativeBatchArrowTask(final String targetDataSource, final String tableName, final String tuningConfig)
+  {
     final String taskId = EmbeddedClusterApis.newTaskId(targetDataSource);
     final String taskSpec = StringUtils.format(
         """
@@ -195,22 +241,22 @@ public class IcebergRestCatalogIngestionTest extends EmbeddedClusterTestBase
                     "arrowBatchSize": 2
                   }
                 },
-                "tuningConfig": {"type": "index_parallel"}
+                "tuningConfig": %s
               }
             }
             """,
         taskId,
         targetDataSource,
-        ICEBERG_TABLE_NAME,
+        tableName,
         ICEBERG_NAMESPACE,
-        icebergCatalog.getCatalogUri()
+        icebergCatalog.getCatalogUri(),
+        tuningConfig
     );
 
     final Map<String, Object> task = EmbeddedClusterApis.deserializeJsonToMap(taskSpec);
     cluster.callApi().onLeaderOverlord(o -> o.runTask(taskId, task));
     cluster.callApi().waitForTaskToSucceed(taskId, overlord);
     cluster.callApi().waitForAllSegmentsToBeAvailable(targetDataSource, coordinator, broker);
-    verifyIngestedRows(targetDataSource);
   }
 
   /**
