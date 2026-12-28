@@ -88,6 +88,9 @@ public class SegmentLoadDropHandler
   {
     private int count;
     private long dropGeneration;
+    private long latestLoadDropGeneration;
+    private boolean latestLoadAnnounced;
+    private boolean dirtyUnannounced;
   }
 
   // Keep history of load/drop request status in a LRU cache to maintain idempotency if same request shows up
@@ -181,6 +184,7 @@ public class SegmentLoadDropHandler
         final SegmentLoadState state = inFlightLoads.computeIfAbsent(segment, s -> new SegmentLoadState());
         state.count++;
         startDropGeneration = state.dropGeneration;
+        state.latestLoadDropGeneration = state.dropGeneration;
       }
 
       final boolean abortedByDrop;
@@ -199,8 +203,17 @@ public class SegmentLoadDropHandler
         catch (Exception e) {
           // decides whether to clean up a failed load; a load request for a segment this server already serves is a
           // reload, not a new load, and we only want to discard the half-materialized state a failed *new* load leaves
-          // behind.
-          if (segmentManager.isSegmentLoaded(segment)) {
+          // behind. However, if a pending drop was cancelled or an aborted load left the segment unannounced, the
+          // segment is not being served and must still be cleaned up.
+          final boolean keepServing;
+          synchronized (segmentDropLock) {
+            final SegmentLoadState state = inFlightLoads.get(segment);
+            final boolean announcedSinceStart = state != null && state.latestLoadAnnounced;
+            final boolean unannouncedByDrop = (currentDropLatch != null && !announcedSinceStart)
+                || (state != null && state.dirtyUnannounced);
+            keepServing = !unannouncedByDrop && segmentManager.isSegmentLoaded(segment);
+          }
+          if (keepServing) {
             log.warn(
                 e,
                 "Failed to load segment[%s], but it is serving already; leaving it in place to be retried.",
@@ -224,8 +237,15 @@ public class SegmentLoadDropHandler
               // announcing that wrapper lets SegmentChangeRequestLoad.forAnnouncement stamp accurate loadedBytes on
               // the wire form, so the coordinator's inventory sees the partial footprint rather than segment.getSize().
               announcer.announceSegment(loaded);
+              if (state != null) {
+                state.latestLoadAnnounced = true;
+                state.dirtyUnannounced = false;
+              }
               abortedByDrop = false;
             }
+          }
+          if (abortedByDrop) {
+            cleanupDroppedLoad(segment);
           }
         }
         catch (IOException e) {
@@ -288,6 +308,8 @@ public class SegmentLoadDropHandler
         final SegmentLoadState loadState = inFlightLoads.get(segment);
         if (loadState != null) {
           loadState.dropGeneration++;
+          loadState.latestLoadAnnounced = false;
+          loadState.dirtyUnannounced = false;
         }
         priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
       }
@@ -298,22 +320,7 @@ public class SegmentLoadDropHandler
         return;
       }
 
-      Runnable runnable = () -> {
-        try {
-          if (dropLatch.startDropping()) {
-            segmentManager.dropSegment(segment);
-          }
-        }
-        catch (Exception e) {
-          log.makeAlert(e, "Failed to remove segment! Possible resource leak!")
-             .addData("segment", segment)
-             .emit();
-        }
-        finally {
-          dropLatch.doneDropping();
-          segmentDropLatches.remove(segment, dropLatch);
-        }
-      };
+      Runnable runnable = () -> executeDrop(segment, dropLatch);
 
       if (scheduleDrop) {
         log.info(
@@ -342,6 +349,74 @@ public class SegmentLoadDropHandler
       if (null != callback) {
         callback.execute();
       }
+    }
+  }
+
+  /**
+   * Cleans up segment state left behind by a load that was aborted by a concurrent drop, when that drop has already
+   * started or completed and no newer load has superseded it.
+   */
+  private void cleanupDroppedLoad(final DataSegment segment) throws InterruptedException
+  {
+    final SegmentDropLatch cleanupLatch;
+    while (true) {
+      final SegmentDropLatch latchToAwait;
+      synchronized (segmentDropLock) {
+        final SegmentLoadState state = inFlightLoads.get(segment);
+        if (state != null
+            && state.latestLoadDropGeneration >= state.dropGeneration
+            && !segmentDropLatches.containsKey(segment)) {
+          // A newer load started at or after the most recent drop, so it supersedes that drop and owns the segment.
+          if (!state.latestLoadAnnounced) {
+            state.dirtyUnannounced = true;
+          }
+          return;
+        }
+
+        final SegmentDropLatch existingLatch = segmentDropLatches.get(segment);
+        if (existingLatch != null) {
+          if (existingLatch.isPending()) {
+            // The scheduled drop has not started dropping yet; since loadSegment() has already finished, that drop
+            // will clean up the segment when it runs unless a newer load cancels it.
+            return;
+          }
+          if (!existingLatch.isDone()) {
+            latchToAwait = existingLatch;
+          } else {
+            // The drop already finished and has not yet removed its latch; clear it and install our cleanup latch.
+            segmentDropLatches.remove(segment, existingLatch);
+            latchToAwait = null;
+          }
+        } else {
+          latchToAwait = null;
+        }
+        if (latchToAwait == null) {
+          cleanupLatch = new SegmentDropLatch();
+          segmentDropLatches.put(segment, cleanupLatch);
+          break;
+        }
+      }
+      latchToAwait.awaitIfStarted();
+    }
+
+    executeDrop(segment, cleanupLatch);
+  }
+
+  private void executeDrop(final DataSegment segment, final SegmentDropLatch dropLatch)
+  {
+    try {
+      if (dropLatch.startDropping()) {
+        segmentManager.dropSegment(segment);
+      }
+    }
+    catch (Exception e) {
+      log.makeAlert(e, "Failed to remove segment! Possible resource leak!")
+         .addData("segment", segment)
+         .emit();
+    }
+    finally {
+      dropLatch.doneDropping();
+      segmentDropLatches.remove(segment, dropLatch);
     }
   }
 

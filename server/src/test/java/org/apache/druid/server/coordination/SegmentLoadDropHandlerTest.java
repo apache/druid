@@ -63,6 +63,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.druid.segment.TestSegmentUtils.makeSegment;
@@ -910,6 +911,8 @@ public class SegmentLoadDropHandlerTest
     final DataSegment segment = makeSegment("completed_drop_race", "1", Intervals.of("P1d/2011-04-01"));
     final CountDownLatch loadStarted = new CountDownLatch(1);
     final CountDownLatch releaseLoad = new CountDownLatch(1);
+    final AtomicInteger dropCalls = new AtomicInteger(0);
+    final AtomicInteger removeInfoCalls = new AtomicInteger(0);
     final List<DataSegment> announced = new CopyOnWriteArrayList<>();
     final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
     {
@@ -929,6 +932,24 @@ public class SegmentLoadDropHandlerTest
           }
         }
         return super.load(seg);
+      }
+
+      @Override
+      public void removeInfoFile(DataSegment seg)
+      {
+        if (seg.equals(segment)) {
+          removeInfoCalls.incrementAndGet();
+        }
+        super.removeInfoFile(seg);
+      }
+
+      @Override
+      public void drop(DataSegment seg)
+      {
+        if (seg.equals(segment)) {
+          dropCalls.incrementAndGet();
+        }
+        super.drop(seg);
       }
     };
 
@@ -990,6 +1011,8 @@ public class SegmentLoadDropHandlerTest
       // Run a drop to completion (including removing its drop latch) before the in-flight load finishes.
       handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
       Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty(), "Drop latch should already be removed");
+      Assertions.assertEquals(1, dropCalls.get());
+      Assertions.assertEquals(1, removeInfoCalls.get());
 
       // Now allow the stale in-flight load to finish and perform its post-load check.
       releaseLoad.countDown();
@@ -998,6 +1021,20 @@ public class SegmentLoadDropHandlerTest
       Assertions.assertFalse(
           announced.contains(segment),
           "Segment must not be announced after a drop completed while the load was in flight"
+      );
+      Assertions.assertFalse(
+          segmentManager.isSegmentLoaded(segment),
+          "Drop-aborted load must not leave segment loaded in SegmentManager"
+      );
+      Assertions.assertEquals(
+          2,
+          dropCalls.get(),
+          "Drop-aborted load must drop cached segment state after loadSegment finishes"
+      );
+      Assertions.assertEquals(
+          2,
+          removeInfoCalls.get(),
+          "Drop-aborted load must remove segment info file after loadSegment finishes"
       );
       Assertions.assertEquals(SegmentChangeStatus.State.FAILED, status.getState());
     }
@@ -1117,7 +1154,428 @@ public class SegmentLoadDropHandlerTest
           announced.contains(segment),
           "Segment must not be announced after a drop completed during initial load/drop handoff"
       );
+      Assertions.assertFalse(
+          segmentManager.isSegmentLoaded(segment),
+          "Drop-aborted load must not leave segment loaded in SegmentManager"
+      );
+      Assertions.assertTrue(
+          dropCalls.get() >= 3,
+          "Drop-aborted load must clean up cache after loadSegment finishes"
+      );
       Assertions.assertEquals(SegmentChangeStatus.State.FAILED, status.getState());
+    }
+    finally {
+      normalExec.shutdownNow();
+      turboExec.shutdownNow();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testDropAbortedLoadDoesNotRemoveSupersedingLoad() throws Exception
+  {
+    final File segmentCacheDir = temporaryFolder.newFolder();
+    final DataSegment segment = makeSegment("superseding_load_race", "1", Intervals.of("P1d/2011-04-01"));
+    final AtomicInteger loadCalls = new AtomicInteger(0);
+    final AtomicInteger dropCalls = new AtomicInteger(0);
+    final CountDownLatch load1Started = new CountDownLatch(1);
+    final CountDownLatch releaseLoad1 = new CountDownLatch(1);
+    final List<DataSegment> announced = new CopyOnWriteArrayList<>();
+
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
+    {
+      @Override
+      public DataSegment load(DataSegment seg) throws SegmentLoadingException
+      {
+        if (seg.equals(segment) && loadCalls.incrementAndGet() == 1) {
+          load1Started.countDown();
+          try {
+            if (!releaseLoad1.await(10, TimeUnit.SECONDS)) {
+              throw new SegmentLoadingException("Timed out waiting to release load 1 for [%s]", seg.getId());
+            }
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SegmentLoadingException(e, "Interrupted while waiting to release load 1 for [%s]", seg.getId());
+          }
+        }
+        return super.load(seg);
+      }
+
+      @Override
+      public void drop(DataSegment seg)
+      {
+        if (seg.equals(segment)) {
+          dropCalls.incrementAndGet();
+        }
+        super.drop(seg);
+      }
+    };
+
+    final SegmentManager segmentManager = new SegmentManager(cacheManager);
+    final DataSegmentAnnouncer announcer = new NoopDataSegmentAnnouncer()
+    {
+      @Override
+      public void announceSegment(DataSegment s)
+      {
+        announced.add(s);
+      }
+
+      @Override
+      public void unannounceSegment(DataSegment s)
+      {
+        announced.remove(s);
+      }
+    };
+
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+        .infoDir(segmentCacheDir)
+        .numLoadingThreads(3)
+        .statusQueueMaxSize(10)
+        .announceIntervalMillis(50)
+        .locations(new StorageLocationConfig(segmentCacheDir, null, null))
+        .dropSegmentDelayMillis(0)
+        .build();
+
+    final ScheduledExecutorService normalExec = new ScheduledThreadPoolExecutor(
+        3,
+        Execs.makeThreadFactory("SupersedingLoadRaceTest-normal-%d")
+    );
+    final ThreadPoolExecutor turboExec = new ThreadPoolExecutor(
+        1,
+        1,
+        60L,
+        TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(),
+        Execs.makeThreadFactory("SupersedingLoadRaceTest-turbo-%d")
+    );
+
+    try {
+      final SegmentLoadDropHandler handler = new SegmentLoadDropHandler(
+          config,
+          announcer,
+          segmentManager,
+          normalExec,
+          turboExec
+      );
+
+      final ListenableFuture<List<DataSegmentChangeResponse>> load1Future = handler.processBatch(
+          ImmutableList.of(new SegmentChangeRequestLoad(segment)),
+          SegmentLoadingMode.NORMAL
+      );
+      Assertions.assertTrue(load1Started.await(10, TimeUnit.SECONDS), "Load 1 should have started");
+
+      // Drop runs to completion before load 2 arrives.
+      handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+      Assertions.assertEquals(1, dropCalls.get());
+
+      // Superseding load 2 starts after the drop, loads, and announces the segment.
+      final CountDownLatch load2Done = new CountDownLatch(1);
+      normalExec.submit(() -> handler.addSegment(segment, load2Done::countDown, SegmentLoadingMode.NORMAL));
+      Assertions.assertTrue(load2Done.await(10, TimeUnit.SECONDS), "Superseding load 2 should have completed");
+      Assertions.assertTrue(announced.contains(segment), "Superseding load 2 should have announced the segment");
+      Assertions.assertTrue(segmentManager.isSegmentLoaded(segment), "Superseding load 2 segment must be loaded");
+
+      // Now release stale load 1; it must fail without announcing and without dropping load 2's segment.
+      releaseLoad1.countDown();
+      final SegmentChangeStatus load1Status = load1Future.get(10, TimeUnit.SECONDS).get(0).getStatus();
+      Assertions.assertEquals(SegmentChangeStatus.State.FAILED, load1Status.getState());
+      Assertions.assertTrue(announced.contains(segment), "Superseding segment must remain announced");
+      Assertions.assertTrue(segmentManager.isSegmentLoaded(segment), "Superseding segment must remain loaded");
+      Assertions.assertEquals(
+          1,
+          dropCalls.get(),
+          "Aborted load must not drop a segment owned by a superseding load"
+      );
+    }
+    finally {
+      normalExec.shutdownNow();
+      turboExec.shutdownNow();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testDropAbortedLoadCleansUpWhenDropIsCurrentlyDropping() throws Exception
+  {
+    final File segmentCacheDir = temporaryFolder.newFolder();
+    final DataSegment segment = makeSegment("dropping_handoff_race", "1", Intervals.of("P1d/2011-04-01"));
+    final AtomicInteger dropCalls = new AtomicInteger(0);
+    final CountDownLatch loadStarted = new CountDownLatch(1);
+    final CountDownLatch releaseLoad = new CountDownLatch(1);
+    final CountDownLatch loadReturned = new CountDownLatch(1);
+    final CountDownLatch dropStarted = new CountDownLatch(1);
+    final CountDownLatch releaseDrop = new CountDownLatch(1);
+    final List<DataSegment> announced = new CopyOnWriteArrayList<>();
+
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
+    {
+      @Override
+      public DataSegment load(DataSegment seg) throws SegmentLoadingException
+      {
+        if (seg.equals(segment)) {
+          loadStarted.countDown();
+          try {
+            if (!releaseLoad.await(10, TimeUnit.SECONDS)) {
+              throw new SegmentLoadingException("Timed out waiting to release load for [%s]", seg.getId());
+            }
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SegmentLoadingException(e, "Interrupted while waiting to release load for [%s]", seg.getId());
+          }
+        }
+        return super.load(seg);
+      }
+
+      @Override
+      public void drop(DataSegment seg)
+      {
+        if (seg.equals(segment) && dropCalls.incrementAndGet() == 1) {
+          dropStarted.countDown();
+          try {
+            if (!releaseDrop.await(10, TimeUnit.SECONDS)) {
+              throw new RuntimeException("Timed out waiting to release drop for [" + seg.getId() + "]");
+            }
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+          }
+        }
+        super.drop(seg);
+      }
+    };
+
+    final SegmentManager segmentManager = new SegmentManager(cacheManager)
+    {
+      @Override
+      public DataSegment loadSegment(DataSegment dataSegment) throws SegmentLoadingException, IOException
+      {
+        final DataSegment loaded = super.loadSegment(dataSegment);
+        if (dataSegment.equals(segment)) {
+          loadReturned.countDown();
+        }
+        return loaded;
+      }
+    };
+
+    final DataSegmentAnnouncer announcer = new NoopDataSegmentAnnouncer()
+    {
+      @Override
+      public void announceSegment(DataSegment s)
+      {
+        announced.add(s);
+      }
+
+      @Override
+      public void unannounceSegment(DataSegment s)
+      {
+        announced.remove(s);
+      }
+    };
+
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+        .infoDir(segmentCacheDir)
+        .numLoadingThreads(3)
+        .statusQueueMaxSize(10)
+        .announceIntervalMillis(50)
+        .locations(new StorageLocationConfig(segmentCacheDir, null, null))
+        .dropSegmentDelayMillis(0)
+        .build();
+
+    final ScheduledExecutorService normalExec = new ScheduledThreadPoolExecutor(
+        3,
+        Execs.makeThreadFactory("DroppingHandoffRaceTest-normal-%d")
+    );
+    final ThreadPoolExecutor turboExec = new ThreadPoolExecutor(
+        1,
+        1,
+        60L,
+        TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(),
+        Execs.makeThreadFactory("DroppingHandoffRaceTest-turbo-%d")
+    );
+
+    try {
+      final SegmentLoadDropHandler handler = new SegmentLoadDropHandler(
+          config,
+          announcer,
+          segmentManager,
+          normalExec,
+          turboExec
+      );
+
+      final ListenableFuture<List<DataSegmentChangeResponse>> loadFuture = handler.processBatch(
+          ImmutableList.of(new SegmentChangeRequestLoad(segment)),
+          SegmentLoadingMode.NORMAL
+      );
+      Assertions.assertTrue(loadStarted.await(10, TimeUnit.SECONDS), "Load should have started");
+
+      // Start the drop and pause it in DROPPING state (past SegmentManager timeline removal).
+      final Future<?> dropFuture = normalExec.submit(
+          () -> handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false)
+      );
+      Assertions.assertTrue(dropStarted.await(10, TimeUnit.SECONDS), "Drop should have started");
+
+      // Let the load finish while the drop is still in DROPPING state.
+      releaseLoad.countDown();
+      Assertions.assertTrue(loadReturned.await(10, TimeUnit.SECONDS), "loadSegment should have returned");
+
+      // Now let the in-progress drop finish; the aborted load must await it and then clean up.
+      releaseDrop.countDown();
+      dropFuture.get(10, TimeUnit.SECONDS);
+
+      final SegmentChangeStatus status = loadFuture.get(10, TimeUnit.SECONDS).get(0).getStatus();
+      Assertions.assertEquals(SegmentChangeStatus.State.FAILED, status.getState());
+      Assertions.assertFalse(announced.contains(segment), "Segment must not be announced");
+      Assertions.assertFalse(
+          segmentManager.isSegmentLoaded(segment),
+          "Drop-aborted load must clean up SegmentManager after in-progress drop finishes"
+      );
+      Assertions.assertTrue(handler.getSegmentsToDelete().isEmpty());
+      Assertions.assertEquals(2, dropCalls.get(), "Post-load cleanup drop must run after the in-progress drop");
+    }
+    finally {
+      normalExec.shutdownNow();
+      turboExec.shutdownNow();
+    }
+  }
+
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testSupersedingLoadFailureCleansUpAfterAbortedLoadSkippedCleanup() throws Exception
+  {
+    final File segmentCacheDir = temporaryFolder.newFolder();
+    final DataSegment segment = makeSegment("superseding_fail_race", "1", Intervals.of("P1d/2011-04-01"));
+    final AtomicInteger loadCalls = new AtomicInteger(0);
+    final AtomicInteger dropCalls = new AtomicInteger(0);
+    final AtomicBoolean failLoad2 = new AtomicBoolean(false);
+    final CountDownLatch load1Started = new CountDownLatch(1);
+    final CountDownLatch releaseLoad1 = new CountDownLatch(1);
+    final CountDownLatch load2Started = new CountDownLatch(1);
+    final CountDownLatch releaseLoad2 = new CountDownLatch(1);
+    final List<DataSegment> announced = new CopyOnWriteArrayList<>();
+
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
+    {
+      @Override
+      public DataSegment load(DataSegment seg) throws SegmentLoadingException
+      {
+        if (seg.equals(segment)) {
+          final int call = loadCalls.incrementAndGet();
+          try {
+            if (call == 1) {
+              load1Started.countDown();
+              if (!releaseLoad1.await(10, TimeUnit.SECONDS)) {
+                throw new SegmentLoadingException("Timed out waiting to release load 1 for [%s]", seg.getId());
+              }
+            } else if (call == 2) {
+              load2Started.countDown();
+              if (!releaseLoad2.await(10, TimeUnit.SECONDS)) {
+                throw new SegmentLoadingException("Timed out waiting to release load 2 for [%s]", seg.getId());
+              }
+              if (failLoad2.get()) {
+                throw new SegmentLoadingException("Induced failure for superseding load 2 [%s]", seg.getId());
+              }
+            }
+          }
+          catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SegmentLoadingException(e, "Interrupted while waiting to release load for [%s]", seg.getId());
+          }
+        }
+        return super.load(seg);
+      }
+
+      @Override
+      public void drop(DataSegment seg)
+      {
+        if (seg.equals(segment)) {
+          dropCalls.incrementAndGet();
+        }
+        super.drop(seg);
+      }
+    };
+
+    final SegmentManager segmentManager = new SegmentManager(cacheManager);
+    final DataSegmentAnnouncer announcer = new NoopDataSegmentAnnouncer()
+    {
+      @Override
+      public void announceSegment(DataSegment s)
+      {
+        announced.add(s);
+      }
+
+      @Override
+      public void unannounceSegment(DataSegment s)
+      {
+        announced.remove(s);
+      }
+    };
+
+    final SegmentLoaderConfig config = SegmentLoaderConfig.builder()
+        .infoDir(segmentCacheDir)
+        .numLoadingThreads(3)
+        .statusQueueMaxSize(10)
+        .announceIntervalMillis(50)
+        .locations(new StorageLocationConfig(segmentCacheDir, null, null))
+        .dropSegmentDelayMillis(0)
+        .build();
+
+    final ScheduledExecutorService normalExec = new ScheduledThreadPoolExecutor(
+        3,
+        Execs.makeThreadFactory("SupersedingFailRaceTest-normal-%d")
+    );
+    final ThreadPoolExecutor turboExec = new ThreadPoolExecutor(
+        1,
+        1,
+        60L,
+        TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(),
+        Execs.makeThreadFactory("SupersedingFailRaceTest-turbo-%d")
+    );
+
+    try {
+      final SegmentLoadDropHandler handler = new SegmentLoadDropHandler(
+          config,
+          announcer,
+          segmentManager,
+          normalExec,
+          turboExec
+      );
+
+      final ListenableFuture<List<DataSegmentChangeResponse>> load1Future = handler.processBatch(
+          ImmutableList.of(new SegmentChangeRequestLoad(segment)),
+          SegmentLoadingMode.NORMAL
+      );
+      Assertions.assertTrue(load1Started.await(10, TimeUnit.SECONDS), "Load 1 should have started");
+
+      // Drop completes before superseding load 2 starts.
+      handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+      Assertions.assertEquals(1, dropCalls.get());
+
+      // Load 2 starts and blocks before failing.
+      final CountDownLatch load2Done = new CountDownLatch(1);
+      normalExec.submit(() -> handler.addSegment(segment, load2Done::countDown, SegmentLoadingMode.NORMAL));
+      Assertions.assertTrue(load2Started.await(10, TimeUnit.SECONDS), "Load 2 should have started");
+
+      // Load 1 finishes while load 2 is in flight, so load 1 aborts and defers ownership to load 2.
+      releaseLoad1.countDown();
+      final SegmentChangeStatus load1Status = load1Future.get(10, TimeUnit.SECONDS).get(0).getStatus();
+      Assertions.assertEquals(SegmentChangeStatus.State.FAILED, load1Status.getState());
+      Assertions.assertFalse(announced.contains(segment));
+
+      // Now load 2 fails; it must clean up the unannounced segment left by aborted load 1.
+      failLoad2.set(true);
+      releaseLoad2.countDown();
+      Assertions.assertTrue(load2Done.await(10, TimeUnit.SECONDS), "Load 2 should have finished");
+      Assertions.assertFalse(announced.contains(segment), "Segment must remain unannounced");
+      Assertions.assertFalse(
+          segmentManager.isSegmentLoaded(segment),
+          "Failed superseding load must clean up unannounced segment left by aborted load"
+      );
+      Assertions.assertEquals(2, dropCalls.get(), "Failed superseding load must drop cached segment state");
     }
     finally {
       normalExec.shutdownNow();
