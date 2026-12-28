@@ -297,7 +297,7 @@ public abstract class IcebergCatalog
    * {@code FAIL} throws a {@link DruidException}, {@code IGNORE} logs a warning. Shared by the
    * path-based and Arrow reader paths.
    */
-  public void enforceResidualMode(TableScan tableScan, ResidualFilterMode residualFilterMode)
+  public static void enforceResidualMode(TableScan tableScan, ResidualFilterMode residualFilterMode)
   {
     Expression detectedResidual = null;
     try (CloseableIterable<FileScanTask> tasks = tableScan.planFiles()) {

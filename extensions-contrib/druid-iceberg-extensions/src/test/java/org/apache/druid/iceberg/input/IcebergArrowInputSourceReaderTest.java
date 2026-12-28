@@ -38,6 +38,7 @@ import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -45,6 +46,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.parquet.Parquet;
@@ -446,13 +448,28 @@ public class IcebergArrowInputSourceReaderTest
   public void testArrowReaderClosesTasksWhenSetupFails() throws IOException
   {
     final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
-    final DataFile unsupportedFile = DataFiles.builder(table.spec())
-                                               .withPath(table.location() + "/unsupported.orc")
-                                               .withFormat(FileFormat.ORC)
-                                               .withRecordCount(1)
-                                               .withFileSizeInBytes(1)
-                                               .build();
-    table.newAppend().appendFile(unsupportedFile).commit();
+    table.newAppend().appendFile(orcDataFile(table)).commit();
+
+    // Skips the planner's Parquet check, so the failure comes from ArrowReader itself.
+    final List<FileScanTask> tasks = new ArrayList<>();
+    try (CloseableIterable<FileScanTask> planned = table.newScan().planFiles()) {
+      planned.forEach(tasks::add);
+    }
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        () -> new IcebergArrowScanPlan(table, table.currentSnapshot().snapshotId(), table.schema(), tasks),
+        true,
+        INPUT_SCHEMA,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    Assertions.assertThrows(UnsupportedOperationException.class, () -> readAll(reader));
+  }
+
+  @Test
+  public void testPlanRejectsNonParquetDataFiles()
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    table.newAppend().appendFile(orcDataFile(table)).commit();
 
     final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
         table,
@@ -463,7 +480,18 @@ public class IcebergArrowInputSourceReaderTest
         IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
     );
 
-    Assertions.assertThrows(UnsupportedOperationException.class, () -> readAll(reader));
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> readAll(reader));
+    Assertions.assertTrue(e.getMessage().contains("supports only Parquet data files"), e.getMessage());
+  }
+
+  private static DataFile orcDataFile(final Table table)
+  {
+    return DataFiles.builder(table.spec())
+                    .withPath(table.location() + "/unsupported.orc")
+                    .withFormat(FileFormat.ORC)
+                    .withRecordCount(1)
+                    .withFileSizeInBytes(1)
+                    .build();
   }
 
   @Test

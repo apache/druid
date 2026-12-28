@@ -43,8 +43,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.TableScan;
-import org.apache.iceberg.io.CloseableIterable;
 import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
@@ -615,6 +613,10 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
    */
   private class ArrowDelegate implements InputSourceDelegate
   {
+    /** Planned once and reused, so that every reader and every split of this source reads the same snapshot. */
+    @Nullable
+    private IcebergArrowScanPlan plan;
+
     @Override
     public boolean needsFormat()
     {
@@ -634,27 +636,12 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
         File temporaryDirectory
     )
     {
-      final Table table = retrieveTable();
-      TableScan scan = table.newScan().caseSensitive(icebergCatalog.isCaseSensitive());
-      if (icebergFilter != null) {
-        scan = icebergFilter.filter(scan);
-      }
-      if (snapshotTime != null) {
-        scan = scan.asOfTime(snapshotTime.getMillis());
-      }
-      if (icebergFilter != null) {
-        icebergCatalog.enforceResidualMode(scan, residualFilterMode);
-      }
-      validateParquetOnly(scan);
-
+      final IcebergArrowScanPlan scanPlan = plan();
       return new IcebergArrowInputSourceReader(
-          table,
-          icebergFilter,
-          snapshotTime,
+          () -> scanPlan,
           icebergCatalog.isCaseSensitive(),
           inputRowSchema,
-          arrowBatchSize,
-          residualFilterMode
+          arrowBatchSize
       );
     }
 
@@ -685,31 +672,18 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
       return splitHintSpec == null ? SplittableInputSource.DEFAULT_SPLIT_HINT_SPEC : splitHintSpec;
     }
 
-    /**
-     * Iceberg's Arrow reader only supports Parquet. Checked against table metadata so a mixed-format or
-     * ORC/Avro table fails with a clear message instead of an obscure error inside Arrow.
-     */
-    private void validateParquetOnly(final TableScan scan)
+    private IcebergArrowScanPlan plan()
     {
-      try (CloseableIterable<FileScanTask> fileTasks = scan.planFiles()) {
-        for (final FileScanTask fileTask : fileTasks) {
-          final FileFormat format = fileTask.file().format();
-          if (format != FileFormat.PARQUET) {
-            throw DruidException.forPersona(DruidException.Persona.USER)
-                                .ofCategory(DruidException.Category.UNSUPPORTED)
-                                .build(
-                                    "Arrow reader supports only Parquet data files, but table[%s.%s] has a"
-                                    + " data file in format[%s]. Set useArrowReader to false for this table.",
-                                    namespace,
-                                    tableName,
-                                    format
-                                );
-          }
-        }
+      if (plan == null) {
+        plan = IcebergArrowScanPlan.plan(
+            retrieveTable(),
+            icebergFilter,
+            snapshotTime,
+            icebergCatalog.isCaseSensitive(),
+            residualFilterMode
+        );
       }
-      catch (IOException e) {
-        throw new UncheckedIOException(e);
-      }
+      return plan;
     }
   }
 

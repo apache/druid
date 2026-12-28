@@ -122,6 +122,18 @@ public class IcebergInputSourceArrowModeTest
   }
 
   @Test
+  public void testReadersOfOneSourceReadTheSameSnapshot() throws IOException
+  {
+    final IcebergInputSource src = arrowSource(null, null, null);
+    Assertions.assertEquals(1, readAll(src).size());
+
+    appendRow(testCatalog.retrieveTable(NAMESPACE, TABLENAME), PartitionSpec.unpartitioned(), tableData);
+
+    Assertions.assertEquals(1, readAll(src).size());
+    Assertions.assertEquals(2, readAll(arrowSource(null, null, null)).size());
+  }
+
+  @Test
   public void testIsNotSplittable()
   {
     final IcebergInputSource src = arrowSource(null, null, null);
@@ -360,6 +372,20 @@ public class IcebergInputSourceArrowModeTest
         true,
         512
     );
+  }
+
+  private static List<InputRow> readAll(final InputSource src) throws IOException
+  {
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec(null, null, DateTimes.utc(0L)),
+        DimensionsSpec.builder().build(),
+        ColumnsFilter.all()
+    );
+    final List<InputRow> rows = new ArrayList<>();
+    try (CloseableIterator<InputRow> it = src.reader(inputRowSchema, null, FileUtils.createTempDir()).read()) {
+      it.forEachRemaining(rows::add);
+    }
+    return rows;
   }
 
   private void createAndLoadTable(TableIdentifier id) throws IOException
