@@ -148,7 +148,7 @@ exports[`TasksView matches snapshot 1`] = `
           <span
             class="counter"
           >
-            (8/9)
+            (9/10)
           </span>
         </span>
         <span
@@ -181,6 +181,12 @@ exports[`TasksView matches snapshot 1`] = `
       width="300"
     >
       Group ID
+    </stub-column>
+    <stub-column
+      id="task_group_id"
+      width="110"
+    >
+      Task Group ID
     </stub-column>
     <stub-column
       id="type"

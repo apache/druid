@@ -34,6 +34,7 @@ import org.apache.druid.indexer.TaskIdStatus;
 import org.apache.druid.indexer.TaskIdentifier;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
+import org.apache.druid.indexer.TaskTypeSpecificFields;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.java.util.common.DateTimes;
@@ -164,7 +165,7 @@ public abstract class SQLMetadataStorageActionHandler
       String entryId,
       DateTime timestamp,
       String dataSource,
-      Object entry,
+      Task entry,
       boolean active,
       Object status,
       String type,
@@ -172,9 +173,19 @@ public abstract class SQLMetadataStorageActionHandler
   )
   {
     try {
+      // Serialize the curated per-task-type fields alongside the payload so GET /tasks and
+      // sys.tasks can surface them without deserializing the full payload. Null when the
+      // task contributes no fields, so old rows and non-contributing task types match.
+      final TaskTypeSpecificFields taskTypeSpecificFields = entry.getTaskTypeSpecificFields();
+      final byte[] taskTypeSpecificFieldsJson =
+          (taskTypeSpecificFields == null || taskTypeSpecificFields.isEmpty())
+              ? null
+              : jsonMapper.writeValueAsBytes(taskTypeSpecificFields);
       final String sql = StringUtils.format(
-          "INSERT INTO %s (id, created_date, datasource, payload, type, group_id, active, status_payload) "
-          + "VALUES (:id, :created_date, :datasource, :payload, :type, :group_id, :active, :status_payload)",
+          "INSERT INTO %s "
+          + "(id, created_date, datasource, payload, type, group_id, active, status_payload, task_type_specific_fields) "
+          + "VALUES "
+          + "(:id, :created_date, :datasource, :payload, :type, :group_id, :active, :status_payload, :task_type_specific_fields)",
           getEntryTable()
       );
       handle.createStatement(sql)
@@ -186,6 +197,7 @@ public abstract class SQLMetadataStorageActionHandler
             .bind("group_id", groupId)
             .bind("active", active)
             .bind("status_payload", jsonMapper.writeValueAsBytes(status))
+            .bind("task_type_specific_fields", taskTypeSpecificFieldsJson)
             .execute();
       return null;
     }
@@ -441,7 +453,8 @@ public abstract class SQLMetadataStorageActionHandler
         + "  datasource, "
         + "  group_id, "
         + "  type, "
-        + "  status_payload "
+        + "  status_payload, "
+        + "  task_type_specific_fields "
         + "FROM "
         + "  %s "
         + "WHERE "
@@ -494,7 +507,8 @@ public abstract class SQLMetadataStorageActionHandler
         + "  status_payload, "
         + "  created_date, "
         + "  datasource, "
-        + "  payload "
+        + "  payload, "
+        + "  task_type_specific_fields "
         + "FROM "
         + "  %s "
         + "WHERE "
@@ -554,7 +568,8 @@ public abstract class SQLMetadataStorageActionHandler
         + "  group_id, "
         + "  type, "
         + "  datasource, "
-        + "  created_date "
+        + "  created_date, "
+        + "  task_type_specific_fields "
         + "FROM "
         + "  %s "
         + "WHERE "
@@ -588,7 +603,8 @@ public abstract class SQLMetadataStorageActionHandler
         + "  status_payload, "
         + "  payload, "
         + "  datasource, "
-        + "  created_date "
+        + "  created_date, "
+        + "  task_type_specific_fields "
         + "FROM "
         + "  %s "
         + "WHERE "
@@ -683,7 +699,27 @@ public abstract class SQLMetadataStorageActionHandler
     String datasource = resultSet.getString("datasource");
     TaskIdentifier taskIdentifier = new TaskIdentifier(id, groupId, type);
 
-    return new TaskIdStatus(taskIdentifier, status, datasource, createdTime);
+    // task_type_specific_fields is NULL for rows persisted before this column existed
+    // (we only populate it on newly submitted tasks), so null here is normal.
+    final byte[] fieldsBytes = resultSet.getBytes("task_type_specific_fields");
+    final TaskTypeSpecificFields taskTypeSpecificFields;
+    if (fieldsBytes == null || fieldsBytes.length == 0) {
+      taskTypeSpecificFields = null;
+    } else {
+      try {
+        taskTypeSpecificFields = objectMapper.readValue(fieldsBytes, TaskTypeSpecificFields.class);
+      }
+      catch (IOException e) {
+        log.warn(
+            e,
+            "Encountered exception while deserializing task_type_specific_fields for task[%s]; ignoring",
+            id
+        );
+        return new TaskIdStatus(taskIdentifier, status, datasource, createdTime);
+      }
+    }
+
+    return new TaskIdStatus(taskIdentifier, status, datasource, createdTime, taskTypeSpecificFields);
   }
 
   static class TaskIdentifierMapper implements ResultSetMapper<TaskIdentifier>

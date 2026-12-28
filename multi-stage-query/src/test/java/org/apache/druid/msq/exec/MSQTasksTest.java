@@ -357,7 +357,8 @@ public class MSQTasksTest
                   status.getDuration(),
                   location,
                   null,
-                  status.getErrorMsg()
+                  status.getErrorMsg(),
+                  null
               )
           )
       );

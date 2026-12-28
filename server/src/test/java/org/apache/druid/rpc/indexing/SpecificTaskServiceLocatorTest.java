@@ -77,6 +77,7 @@ public class SpecificTaskServiceLocatorTest
             null,
             TaskLocation.unknown(),
             null,
+            null,
             null
         )
     );
@@ -128,6 +129,7 @@ public class SpecificTaskServiceLocatorTest
             100L,
             TaskLocation.unknown(),
             null,
+            null,
             null
         )
     );
@@ -157,6 +159,7 @@ public class SpecificTaskServiceLocatorTest
             null,
             100L,
             TaskLocation.unknown(),
+            null,
             null,
             null
         )

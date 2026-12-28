@@ -84,4 +84,69 @@ public class TaskStatusPlusTest
     Assertions.assertTrue(serialized.contains("\"statusCode\":"));
     Assertions.assertTrue(serialized.contains("\"runnerStatusCode\":"));
   }
+
+  @Test
+  public void testSerdeWithTaskTypeSpecificFields() throws IOException
+  {
+    final TaskStatusPlus status = new TaskStatusPlus(
+        "testId",
+        "testGroupId",
+        "testType",
+        DateTimes.nowUtc(),
+        DateTimes.nowUtc(),
+        TaskState.RUNNING,
+        TaskState.RUNNING,
+        RunnerTaskState.RUNNING,
+        1000L,
+        TaskLocation.create("testHost", 1010, -1),
+        "ds_test",
+        null,
+        3,
+        "sup-1",
+        5,
+        75
+    );
+    final String json = jsonMapper.writeValueAsString(status);
+    Assertions.assertEquals(status, jsonMapper.readValue(json, TaskStatusPlus.class));
+  }
+
+  @Test
+  public void testFromTaskIdentifierInfoWithFields()
+  {
+    final TaskTypeSpecificFields fields = new TaskTypeSpecificFields(2, "sup-x", 4, 90);
+    final TaskIdentifier identifier = new TaskIdentifier("id-1", "group-1", "index_kafka");
+    final TaskStatus taskStatus = TaskStatus.success("id-1");
+    final TaskIdStatus idStatus = new TaskIdStatus(
+        identifier,
+        taskStatus,
+        "wiki",
+        DateTimes.of("2026-12-24T00:00:00.000Z"),
+        fields
+    );
+
+    final TaskStatusPlus plus = TaskStatusPlus.fromTaskIdentifierInfo(idStatus);
+    Assertions.assertEquals(2, (int) plus.getTaskGroupId());
+    Assertions.assertEquals("sup-x", plus.getSupervisorId());
+    Assertions.assertEquals(4, (int) plus.getPartitionCount());
+    Assertions.assertEquals(90, (int) plus.getServerPriority());
+  }
+
+  @Test
+  public void testFromTaskIdentifierInfoNullFields()
+  {
+    final TaskIdentifier identifier = new TaskIdentifier("id-2", "group-2", "index");
+    final TaskStatus taskStatus = TaskStatus.success("id-2");
+    final TaskIdStatus idStatus = new TaskIdStatus(
+        identifier,
+        taskStatus,
+        "wiki",
+        DateTimes.of("2026-12-24T00:00:00.000Z")
+    );
+
+    final TaskStatusPlus plus = TaskStatusPlus.fromTaskIdentifierInfo(idStatus);
+    Assertions.assertNull(plus.getTaskGroupId());
+    Assertions.assertNull(plus.getSupervisorId());
+    Assertions.assertNull(plus.getPartitionCount());
+    Assertions.assertNull(plus.getServerPriority());
+  }
 }

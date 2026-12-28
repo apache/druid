@@ -28,6 +28,7 @@ import org.apache.druid.indexer.TaskIdStatus;
 import org.apache.druid.indexer.TaskIdentifier;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
+import org.apache.druid.indexer.TaskTypeSpecificFields;
 import org.apache.druid.indexing.common.TaskToolbox;
 import org.apache.druid.indexing.common.actions.TaskActionClient;
 import org.apache.druid.indexing.common.config.TaskConfig;
@@ -329,13 +330,31 @@ public interface Task
     return new TaskIdentifier(this.getId(), this.getGroupId(), this.getType());
   }
 
+  /**
+   * Returns a curated set of task-type-aware fields that are persisted alongside the task
+   * payload in the metadata store and surfaced on {@code TaskStatusPlus} / {@code sys.tasks}
+   * without re-reading the full payload.
+   *
+   * <p>The default implementation populates only {@link TaskTypeSpecificFields#getServerPriority()}
+   * from the task context, since that is available for every task type. Subclasses can override
+   * to contribute additional fields (e.g. {@code taskGroupId}, {@code supervisorId},
+   * {@code partitionCount} on seekable-stream tasks).
+   */
+  @JsonIgnore
+  default TaskTypeSpecificFields getTaskTypeSpecificFields()
+  {
+    return new TaskTypeSpecificFields(null, null, null, getPriority());
+  }
+
   static TaskIdStatus toTaskIdentifierInfo(TaskInfo taskInfo)
   {
+    final Task task = taskInfo.getTask();
     return new TaskIdStatus(
-        taskInfo.getTask().getMetadata(),
+        task.getMetadata(),
         taskInfo.getStatus(),
         taskInfo.getDataSource(),
-        taskInfo.getCreatedTime()
+        taskInfo.getCreatedTime(),
+        task.getTaskTypeSpecificFields()
     );
   }
 

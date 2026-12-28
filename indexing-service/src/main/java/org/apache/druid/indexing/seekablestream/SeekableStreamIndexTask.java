@@ -28,6 +28,7 @@ import org.apache.druid.common.config.Configs;
 import org.apache.druid.data.input.impl.ByteEntity;
 import org.apache.druid.guice.PeonProcessingModule;
 import org.apache.druid.indexer.TaskStatus;
+import org.apache.druid.indexer.TaskTypeSpecificFields;
 import org.apache.druid.indexing.appenderator.ActionBasedPublishedSegmentRetriever;
 import org.apache.druid.indexing.appenderator.ActionBasedSegmentAllocator;
 import org.apache.druid.indexing.common.LockGranularity;
@@ -171,6 +172,20 @@ public abstract class SeekableStreamIndexTask<PartitionIdType, SequenceOffsetTyp
   public SeekableStreamIndexTaskIOConfig<PartitionIdType, SequenceOffsetType> getIOConfig()
   {
     return ioConfig;
+  }
+
+  @Override
+  public TaskTypeSpecificFields getTaskTypeSpecificFields()
+  {
+    // Use the configured Peon server-selection priority (getServerPriority) rather than the
+    // task lock/scheduling priority (getPriority), so the persisted summary matches the value
+    // operators set on the ioConfig and the Peon it maps to via DruidServerMetadata#getPriority.
+    return new TaskTypeSpecificFields(
+        ioConfig.getTaskGroupId(),
+        supervisorId,
+        ioConfig.getStartSequenceNumbers().getPartitionSequenceNumberMap().size(),
+        getServerPriority()
+    );
   }
 
   @Override

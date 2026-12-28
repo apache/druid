@@ -46,6 +46,14 @@ public class TaskStatusPlus
   private final String errorMsg;
   @Nullable
   private final String groupId;
+  @Nullable
+  private final Integer taskGroupId;
+  @Nullable
+  private final String supervisorId;
+  @Nullable
+  private final Integer partitionCount;
+  @Nullable
+  private final Integer serverPriority;
 
   public TaskStatusPlus(
       String id,
@@ -73,7 +81,92 @@ public class TaskStatusPlus
         duration,
         location,
         dataSource,
-        errorMsg
+        errorMsg,
+        null,
+        null,
+        null,
+        null
+    );
+  }
+
+  /**
+   * Preserves the pre-{@code taskGroupId} 12-argument public constructor so downstream
+   * callers that supplied the legacy {@code status} parameter continue to compile and
+   * link against this class. New callers should use the 13-argument form directly.
+   */
+  public TaskStatusPlus(
+      String id,
+      @Nullable String groupId,
+      @Nullable String type, // nullable for backward compatibility
+      DateTime createdTime,
+      DateTime queueInsertionTime,
+      @Nullable TaskState statusCode,
+      @Deprecated @Nullable TaskState status,  // present for backwards compatibility
+      @Nullable RunnerTaskState runnerTaskState,
+      @Nullable Long duration,
+      TaskLocation location,
+      @Nullable String dataSource, // nullable for backward compatibility
+      @Nullable String errorMsg
+  )
+  {
+    this(
+        id,
+        groupId,
+        type,
+        createdTime,
+        queueInsertionTime,
+        statusCode,
+        status,
+        runnerTaskState,
+        duration,
+        location,
+        dataSource,
+        errorMsg,
+        null,
+        null,
+        null,
+        null
+    );
+  }
+
+  /**
+   * Thirteen-argument form that preserves the {@code taskGroupId}-only shape used by callers
+   * written before the per-task-type summary fields ({@code supervisorId}, {@code partitionCount},
+   * {@code serverPriority}) were added. New callers should prefer the widest constructor.
+   */
+  public TaskStatusPlus(
+      String id,
+      @Nullable String groupId,
+      @Nullable String type,
+      DateTime createdTime,
+      DateTime queueInsertionTime,
+      @Nullable TaskState statusCode,
+      @Deprecated @Nullable TaskState status,
+      @Nullable RunnerTaskState runnerTaskState,
+      @Nullable Long duration,
+      TaskLocation location,
+      @Nullable String dataSource,
+      @Nullable String errorMsg,
+      @Nullable Integer taskGroupId
+  )
+  {
+    this(
+        id,
+        groupId,
+        type,
+        createdTime,
+        queueInsertionTime,
+        statusCode,
+        status,
+        runnerTaskState,
+        duration,
+        location,
+        dataSource,
+        errorMsg,
+        taskGroupId,
+        null,
+        null,
+        null
     );
   }
 
@@ -90,7 +183,11 @@ public class TaskStatusPlus
       @JsonProperty("duration") @Nullable Long duration,
       @JsonProperty("location") TaskLocation location,
       @JsonProperty("dataSource") @Nullable String dataSource, // nullable for backward compatibility
-      @JsonProperty("errorMsg") @Nullable String errorMsg
+      @JsonProperty("errorMsg") @Nullable String errorMsg,
+      @JsonProperty("taskGroupId") @Nullable Integer taskGroupId,
+      @JsonProperty("supervisorId") @Nullable String supervisorId,
+      @JsonProperty("partitionCount") @Nullable Integer partitionCount,
+      @JsonProperty("serverPriority") @Nullable Integer serverPriority
   )
   {
     if (statusCode != null && statusCode.isComplete()) {
@@ -117,6 +214,10 @@ public class TaskStatusPlus
     this.location = Preconditions.checkNotNull(location, "location");
     this.dataSource = dataSource;
     this.errorMsg = errorMsg;
+    this.taskGroupId = taskGroupId;
+    this.supervisorId = supervisorId;
+    this.partitionCount = partitionCount;
+    this.serverPriority = serverPriority;
   }
 
   @JsonProperty
@@ -199,6 +300,34 @@ public class TaskStatusPlus
     return errorMsg;
   }
 
+  @Nullable
+  @JsonProperty("taskGroupId")
+  public Integer getTaskGroupId()
+  {
+    return taskGroupId;
+  }
+
+  @Nullable
+  @JsonProperty("supervisorId")
+  public String getSupervisorId()
+  {
+    return supervisorId;
+  }
+
+  @Nullable
+  @JsonProperty("partitionCount")
+  public Integer getPartitionCount()
+  {
+    return partitionCount;
+  }
+
+  @Nullable
+  @JsonProperty("serverPriority")
+  public Integer getServerPriority()
+  {
+    return serverPriority;
+  }
+
   @Override
   public boolean equals(Object o)
   {
@@ -218,7 +347,11 @@ public class TaskStatusPlus
            Objects.equals(getDuration(), that.getDuration()) &&
            Objects.equals(getLocation(), that.getLocation()) &&
            Objects.equals(getDataSource(), that.getDataSource()) &&
-           Objects.equals(getErrorMsg(), that.getErrorMsg());
+           Objects.equals(getErrorMsg(), that.getErrorMsg()) &&
+           Objects.equals(getTaskGroupId(), that.getTaskGroupId()) &&
+           Objects.equals(getSupervisorId(), that.getSupervisorId()) &&
+           Objects.equals(getPartitionCount(), that.getPartitionCount()) &&
+           Objects.equals(getServerPriority(), that.getServerPriority());
   }
 
   @Override
@@ -234,7 +367,11 @@ public class TaskStatusPlus
         getDuration(),
         getLocation(),
         getDataSource(),
-        getErrorMsg()
+        getErrorMsg(),
+        getTaskGroupId(),
+        getSupervisorId(),
+        getPartitionCount(),
+        getServerPriority()
     );
   }
 
@@ -252,6 +389,10 @@ public class TaskStatusPlus
            ", location=" + location +
            ", dataSource='" + dataSource + '\'' +
            ", errorMsg='" + errorMsg + '\'' +
+           ", taskGroupId=" + taskGroupId +
+           ", supervisorId='" + supervisorId + '\'' +
+           ", partitionCount=" + partitionCount +
+           ", serverPriority=" + serverPriority +
            '}';
   }
 
@@ -264,7 +405,8 @@ public class TaskStatusPlus
    */
   public static TaskStatusPlus fromTaskIdentifierInfo(TaskIdStatus taskIdentifierInfo)
   {
-    TaskStatus status = taskIdentifierInfo.getStatus();
+    final TaskStatus status = taskIdentifierInfo.getStatus();
+    final TaskTypeSpecificFields fields = taskIdentifierInfo.getTaskTypeSpecificFields();
     return new TaskStatusPlus(
         taskIdentifierInfo.getTaskIdentifier().getId(),
         taskIdentifierInfo.getTaskIdentifier().getGroupId(),
@@ -272,11 +414,16 @@ public class TaskStatusPlus
         taskIdentifierInfo.getCreatedTime(),
         DateTimes.EPOCH,
         status.getStatusCode(),
+        status.getStatusCode(),
         status.getStatusCode().isComplete() ? RunnerTaskState.NONE : RunnerTaskState.WAITING,
         status.getDuration(),
         status.getLocation(),
         taskIdentifierInfo.getDataSource(),
-        status.getErrorMsg()
+        status.getErrorMsg(),
+        fields == null ? null : fields.getTaskGroupId(),
+        fields == null ? null : fields.getSupervisorId(),
+        fields == null ? null : fields.getPartitionCount(),
+        fields == null ? null : fields.getServerPriority()
     );
   }
 }
