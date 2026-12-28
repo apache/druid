@@ -126,7 +126,7 @@
   "segment/loadQueue/count" : { "dimensions" : ["server"], "type" : "gauge" },
   "segment/dropQueue/count" : { "dimensions" : ["server"], "type" : "gauge" },
   "segment/size" : { "dimensions" : ["dataSource"], "type" : "gauge" },
-  "segment/overShadowed/count" : { "dimensions" : [], "type" : "gauge" },
+  "segment/overshadowed/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
 
   "segment/metadataCache/sync/time": { "dimensions": [ "host", "service" ], "type" : "timer" },
 

@@ -29,8 +29,8 @@ import java.util.Set;
 /**
  * The columns of a system table that a {@link SystemTableDataProvider} must fill in each row,
  * by their position in the table's row signature.
- * They are the columns the query reads, and the columns that the table's row authorizer reads,
- * which {@link SystemTableDescriptor#getAuthorizationColumns()} names.
+ * They are the columns the query reads, except those whose values the caller may not read, and the columns that the
+ * table's row authorizer reads, which {@link SystemTableDescriptor#getAuthorizationColumns()} names.
  * The provider can leave the other columns null.
  */
 public final class SystemTableColumnSelection

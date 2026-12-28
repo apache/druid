@@ -172,7 +172,7 @@
     "segment/moved/bytes": [],
     "segment/moved/count": [],
     "segment/nuked/bytes": [],
-    "segment/overShadowed/count": [],
+    "segment/overshadowed/count": [],
     "segment/pendingDelete": [],
     "segment/scan/active": [],
     "segment/scan/pending": [],

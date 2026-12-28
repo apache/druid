@@ -66,8 +66,10 @@ import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.server.security.ResourceType;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
+import org.apache.druid.server.system.table.ServerSegmentsTableDescriptor;
 import org.apache.druid.server.system.table.ServersTableDataProvider;
 import org.apache.druid.server.system.table.ServersTableDescriptor;
+import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableAuthorization;
 import org.apache.druid.server.system.table.SystemTableRowAuthorizer;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
@@ -96,9 +98,7 @@ import java.util.stream.IntStream;
 public class SystemSchema extends AbstractTableSchema
 {
   public static final String SERVERS_TABLE = "servers";
-  public static final String SERVER_SEGMENTS_TABLE = "server_segments";
   public static final String TASKS_TABLE = "tasks";
-  public static final String SUPERVISOR_TABLE = "supervisors";
   public static final String QUERIES_TABLE = "queries";
 
   private static final Function<DataSegment, Iterable<ResourceAction>> SEGMENT_RA_GENERATOR =
@@ -133,12 +133,6 @@ public class SystemSchema extends AbstractTableSchema
 
   static final RowSignature SEGMENTS_SIGNATURE = SegmentsTableDescriptor.ROW_SIGNATURE;
 
-  static final RowSignature SERVER_SEGMENTS_SIGNATURE = RowSignature
-      .builder()
-      .add("server", ColumnType.STRING)
-      .add("segment_id", ColumnType.STRING)
-      .build();
-
   static final RowSignature TASKS_SIGNATURE = RowSignature
       .builder()
       .add("task_id", ColumnType.STRING)
@@ -155,19 +149,6 @@ public class SystemSchema extends AbstractTableSchema
       .add("plaintext_port", ColumnType.LONG)
       .add("tls_port", ColumnType.LONG)
       .add("error_msg", ColumnType.STRING)
-      .build();
-
-  static final RowSignature SUPERVISOR_SIGNATURE = RowSignature
-      .builder()
-      .add("supervisor_id", ColumnType.STRING)
-      .add("datasource", ColumnType.STRING)
-      .add("state", ColumnType.STRING)
-      .add("detailed_state", ColumnType.STRING)
-      .add("healthy", ColumnType.LONG)
-      .add("type", ColumnType.STRING)
-      .add("source", ColumnType.STRING)
-      .add("suspended", ColumnType.LONG)
-      .add("spec", ColumnType.STRING)
       .build();
 
   static final RowSignature QUERIES_SIGNATURE = RowSignature
@@ -269,9 +250,19 @@ public class SystemSchema extends AbstractTableSchema
           authenticationResult,
           SystemTableModule.isEnabled(properties)
       );
-      case SERVER_SEGMENTS_TABLE -> new ServerSegmentsTable(serverView, authorizerMapper, authenticationResult);
+      case ServerSegmentsTableDescriptor.TABLE_NAME -> new ServerSegmentsTable(
+          serverView,
+          authorizerMapper,
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
+      );
       case TASKS_TABLE -> new TasksTable(overlordClient, authorizerMapper, authenticationResult);
-      case SUPERVISOR_TABLE -> new SupervisorsTable(overlordClient, authorizerMapper, authenticationResult);
+      case SupervisorTableDescriptor.TABLE_NAME -> new SupervisorsTable(
+          overlordClient,
+          authorizerMapper,
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
+      );
       case SystemServerPropertiesTable.TABLE_NAME -> new SystemServerPropertiesTable(
           druidNodeDiscoveryProvider,
           authorizerMapper,
@@ -285,7 +276,8 @@ public class SystemSchema extends AbstractTableSchema
           queryConfigProvider,
           properties,
           authorizerMapper,
-          authenticationResult
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
       );
       case QUERIES_TABLE -> new QueriesTable(
           sqlEngineRegistryProvider,
@@ -397,11 +389,12 @@ public class SystemSchema extends AbstractTableSchema
       // Segments from the Coordinator are fetched on first read, so a scan that is never read holds no response.
       final Closer closer = Closer.create();
       final SystemTableAccess access = SEGMENTS_ROW_AUTHORIZER.authorize(authenticationResult, authorizerMapper);
-      final Iterable<Object[]> authorizedRows = access.filter(
+      final Iterable<Object[]> authorizedRows = access.apply(
           Iterables.filter(
               SegmentsTableDataProvider.getRawRows(segmentMetadataCache, metadataView, dataSourceFilter, closer),
               Objects::nonNull
-          )
+          ),
+          SegmentsTableDescriptor.ROW_SIGNATURE
       );
       return Linq4j.asEnumerable(() -> wrap(authorizedRows.iterator(), closer))
                    .where(Objects::nonNull)
@@ -491,27 +484,30 @@ public class SystemSchema extends AbstractTableSchema
   /**
    * This table contains row per segment per server.
    */
-  static class ServerSegmentsTable extends AbstractTable implements ScannableTable
+  static class ServerSegmentsTable extends AbstractTable implements ScannableTable, SystemTableDataSourceTable
   {
     private final TimelineServerView serverView;
     private final AuthorizerMapper authorizerMapper;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public ServerSegmentsTable(
         TimelineServerView serverView,
         AuthorizerMapper authorizerMapper,
-        AuthenticationResult authenticationResult
+        AuthenticationResult authenticationResult,
+        boolean enableDruidEngineForSystemTables
     )
     {
       this.serverView = serverView;
       this.authorizerMapper = authorizerMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
     @Override
     public RelDataType getRowType(RelDataTypeFactory typeFactory)
     {
-      return RowSignatures.toRelDataType(SERVER_SEGMENTS_SIGNATURE, typeFactory);
+      return RowSignatures.toRelDataType(ServerSegmentsTableDescriptor.ROW_SIGNATURE, typeFactory);
     }
 
     @Override
@@ -521,13 +517,20 @@ public class SystemSchema extends AbstractTableSchema
     }
 
     @Override
+    @Nullable
+    public DruidTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new ServerSegmentsDataSourceTable() : null;
+    }
+
+    @Override
     public Enumerable<Object[]> scan(DataContext root)
     {
       checkStateReadAccessForServers(authenticationResult, authorizerMapper);
 
       final List<Object[]> rows = new ArrayList<>();
       final List<ImmutableDruidServer> druidServers = serverView.getDruidServers();
-      final int serverSegmentsTableSize = SERVER_SEGMENTS_SIGNATURE.size();
+      final int serverSegmentsTableSize = ServerSegmentsTableDescriptor.ROW_SIGNATURE.size();
       for (ImmutableDruidServer druidServer : druidServers) {
         final Iterable<DataSegment> authorizedServerSegments = AuthorizationUtils.filterAuthorizedResources(
             authenticationResult,
@@ -540,6 +543,7 @@ public class SystemSchema extends AbstractTableSchema
           Object[] row = new Object[serverSegmentsTableSize];
           row[0] = druidServer.getHost();
           row[1] = segment.getId().toString();
+          row[2] = segment.getDataSource();
           rows.add(row);
         }
       }
@@ -672,36 +676,46 @@ public class SystemSchema extends AbstractTableSchema
   }
 
   /**
-   * This table contains a row per supervisor task.
+   * This table contains a row per supervisor.
    */
-  static class SupervisorsTable extends AbstractTable implements ScannableTable
+  static class SupervisorsTable extends AbstractTable implements ScannableTable, SystemTableDataSourceTable
   {
     private final OverlordClient overlordClient;
     private final AuthorizerMapper authorizerMapper;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public SupervisorsTable(
         OverlordClient overlordClient,
         AuthorizerMapper authorizerMapper,
-        AuthenticationResult authenticationResult
+        AuthenticationResult authenticationResult,
+        boolean enableDruidEngineForSystemTables
     )
     {
       this.overlordClient = overlordClient;
       this.authorizerMapper = authorizerMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
 
     @Override
     public RelDataType getRowType(RelDataTypeFactory typeFactory)
     {
-      return RowSignatures.toRelDataType(SUPERVISOR_SIGNATURE, typeFactory);
+      return RowSignatures.toRelDataType(SupervisorTableDescriptor.ROW_SIGNATURE, typeFactory);
     }
 
     @Override
     public TableType getJdbcTableType()
     {
       return TableType.SYSTEM_TABLE;
+    }
+
+    @Nullable
+    @Override
+    public DruidTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new SupervisorsDataSourceTable() : null;
     }
 
     @Override

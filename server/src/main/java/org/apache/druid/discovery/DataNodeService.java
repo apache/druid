@@ -21,6 +21,7 @@ package org.apache.druid.discovery;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.server.coordination.ServerType;
 
@@ -41,6 +42,7 @@ public class DataNodeService extends DruidService
   private final ServerType serverType;
   private final int priority;
   private final boolean isDiscoverable;
+  private final boolean deepStoragePathCacheEntries;
 
   @JsonCreator
   public static DataNodeService fromJson(
@@ -48,10 +50,19 @@ public class DataNodeService extends DruidService
       @JsonProperty("maxSize") long maxSize,
       @JsonProperty("storageSize") @Nullable Long storageSize,
       @JsonProperty(SERVER_TYPE_PROP_KEY) ServerType serverType,
-      @JsonProperty("priority") int priority
+      @JsonProperty("priority") int priority,
+      @JsonProperty("deepStoragePathCacheEntries") @Nullable Boolean deepStoragePathCacheEntries
   )
   {
-    return new DataNodeService(tier, maxSize, storageSize, serverType, priority);
+    return new DataNodeService(
+        tier,
+        maxSize,
+        storageSize,
+        serverType,
+        priority,
+        true,
+        Boolean.TRUE.equals(deepStoragePathCacheEntries)
+    );
   }
 
   public DataNodeService(
@@ -62,7 +73,7 @@ public class DataNodeService extends DruidService
       int priority
   )
   {
-    this(tier, maxSize, storageSize, serverType, priority, true);
+    this(tier, maxSize, storageSize, serverType, priority, true, false);
   }
 
   public DataNodeService(
@@ -71,7 +82,8 @@ public class DataNodeService extends DruidService
       @Nullable Long storageSize,
       ServerType serverType,
       int priority,
-      boolean isDiscoverable
+      boolean isDiscoverable,
+      boolean deepStoragePathCacheEntries
   )
   {
     this.tier = tier;
@@ -80,6 +92,7 @@ public class DataNodeService extends DruidService
     this.serverType = serverType;
     this.priority = priority;
     this.isDiscoverable = isDiscoverable;
+    this.deepStoragePathCacheEntries = deepStoragePathCacheEntries;
   }
 
   @JsonIgnore
@@ -119,6 +132,17 @@ public class DataNodeService extends DruidService
     return priority;
   }
 
+  /**
+   * Whether the segment cache keeps a single entry for all the segments that have the same load spec, see
+   * {@link org.apache.druid.segment.loading.SegmentLoaderConfig#isDeepStoragePathCacheEntries()}.
+   */
+  @JsonProperty
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isDeepStoragePathCacheEntries()
+  {
+    return deepStoragePathCacheEntries;
+  }
+
   @Override
   @JsonIgnore
   public boolean isDiscoverable()
@@ -139,6 +163,7 @@ public class DataNodeService extends DruidService
     return maxSize == that.maxSize &&
            storageSize == that.storageSize &&
            priority == that.priority &&
+           deepStoragePathCacheEntries == that.deepStoragePathCacheEntries &&
            Objects.equals(tier, that.tier) &&
            serverType == that.serverType;
   }
@@ -146,7 +171,7 @@ public class DataNodeService extends DruidService
   @Override
   public int hashCode()
   {
-    return Objects.hash(tier, maxSize, storageSize, serverType, priority);
+    return Objects.hash(tier, maxSize, storageSize, serverType, priority, deepStoragePathCacheEntries);
   }
 
   @Override
@@ -158,6 +183,7 @@ public class DataNodeService extends DruidService
            ", storageSize=" + storageSize +
            ", serverType=" + serverType +
            ", priority=" + priority +
+           ", deepStoragePathCacheEntries=" + deepStoragePathCacheEntries +
            '}';
   }
 }

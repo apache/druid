@@ -71,7 +71,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
 
   /**
    * @param rowGroups            starts a pass over the provider's row groups, of at most the query's vector size
-   * @param access               the rows the caller may read
+   * @param access               the rows the caller may read; masked values are read through the build spec's virtual columns
    * @param authorizationColumns the columns the caller's access reads
    * @param columns              the columns the provider fills
    */
@@ -252,9 +252,13 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
       return batch.getLongColumn(column);
     }
 
-    Object[] getObjectColumn(final int column)
+    Object[] getStringColumn(final int column)
     {
-      return batch.getObjectColumn(column);
+      final Object[] values = batch.getObjectColumn(column);
+      for (int row = 0; row < batch.size(); row++) {
+        SystemTableCursorFactory.readString(values, row);
+      }
+      return values;
     }
 
     boolean[] getNullColumn(final int column)
@@ -589,7 +593,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     @Override
     public Object[] getObjectVector()
     {
-      return offset.getObjectColumn(column);
+      return offset.getStringColumn(column);
     }
 
     @Override
@@ -628,7 +632,7 @@ class SystemTableVectorCursor implements VectorCursor, Closeable
     public int[] getRowVector()
     {
       if (vectorId != offset.getId()) {
-        final Object[] objects = offset.getObjectColumn(column);
+        final Object[] objects = offset.getStringColumn(column);
         for (int i = 0; i < offset.getCurrentVectorSize(); i++) {
           final String value = (String) objects[i];
           ids[i] = valueToId.computeIfAbsent(

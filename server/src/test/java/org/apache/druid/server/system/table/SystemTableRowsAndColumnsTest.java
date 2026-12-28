@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -158,6 +159,25 @@ public class SystemTableRowsAndColumnsTest
     Assertions.assertEquals(
         List.of(),
         readTaskIds(segment(new SystemTableCursorFactoryTest.RecordingProvider(), access), ON_DATASOURCE)
+    );
+  }
+
+  /**
+   * The leaf scan's filter reads masked values, and a filter on a masked column isn't pushed down, since the provider
+   * would filter on the real values.
+   * Here the access reads the real datasource to authorize rows, and masks it.
+   */
+  @Test
+  public void testFiltersOnMaskedValues()
+  {
+    final SystemTableCursorFactoryTest.RecordingProvider provider = new SystemTableCursorFactoryTest.RecordingProvider();
+    final SystemTableAccess access = new SystemTableAccess(row -> "allowed".equals(row[0]), Map.of("datasource", "hidden"));
+
+    Assertions.assertEquals(List.of(), readTaskIds(segment(provider, access), ON_DATASOURCE));
+    Assertions.assertEquals(List.of(), provider.filters);
+    Assertions.assertEquals(
+        List.of("task1"),
+        readTaskIds(segment(provider, access), new EqualityFilter("datasource", ColumnType.STRING, "hidden", null))
     );
   }
 

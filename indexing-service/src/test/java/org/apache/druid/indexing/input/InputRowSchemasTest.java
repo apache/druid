@@ -37,6 +37,7 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.apache.druid.segment.transform.ExpressionTransform;
 import org.apache.druid.segment.transform.TransformSpec;
@@ -107,6 +108,51 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
             )
         ),
         columnsFilter
+    );
+  }
+
+  @Test
+  public void testFromDataSchemaIncludesProjectionFilterColumns() throws Exception
+  {
+    // Column "c" is used only by the projection's filter.
+    // "v" is the projection's own virtual column, so it must not be read from the input.
+    final DataSchema dataSchema = TestHelper.makeJsonMapper().readValue(
+        """
+        {
+          "dataSource": "test",
+          "timestampSpec": {"column": "ts", "format": "millis"},
+          "dimensionsSpec": {"dimensions": ["a"]},
+          "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false},
+          "projections": [
+            {
+              "type": "aggregate",
+              "name": "filtered",
+              "virtualColumns": [
+                {"type": "expression", "name": "v", "expression": "upper(a)", "outputType": "STRING"}
+              ],
+              "filter": {
+                "type": "and",
+                "fields": [
+                  {"type": "equals", "column": "c", "matchValueType": "STRING", "matchValue": "x"},
+                  {"type": "equals", "column": "v", "matchValueType": "STRING", "matchValue": "Y"}
+                ]
+              },
+              "groupingColumns": [{"type": "string", "name": "a"}]
+            },
+            {
+              "type": "aggregate",
+              "name": "unfiltered",
+              "groupingColumns": [{"type": "string", "name": "a"}]
+            }
+          ]
+        }
+        """,
+        DataSchema.class
+    );
+
+    Assertions.assertEquals(
+        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "a", "c")),
+        InputRowSchemas.fromDataSchema(dataSchema).getColumnsFilter()
     );
   }
 

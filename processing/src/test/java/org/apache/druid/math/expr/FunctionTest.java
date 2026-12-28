@@ -46,6 +46,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -122,7 +123,7 @@ public class FunctionTest extends InitializedNullHandlingTest
            .put("str2", "v2")
            .put("nestedArray", nestedArray)
            .put("emptyArray", new Object[]{});
-    bestEffortBindings = InputBindings.forMap(builder.build());
+    bestEffortBindings = InputBindings.forMap(builder.build(), InputBindings.inspectorFromTypeMap(Map.of()));
     typedBindings = InputBindings.forMap(
         builder.build(), InputBindings.inspectorFromTypeMap(inputTypesBuilder.build())
     );
@@ -335,6 +336,10 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_offset([1, 2, 3], 3)", null);
     assertArrayExpr("array_offset([1, 2, 3], -1)", null);
     assertExpr("array_offset(a, 2)", "baz");
+    assertExpr("array_offset(a, array_offset_of(['device', 'plan'], 'device'))", "foo");
+    assertExpr("array_offset(a, array_offset_of(['device', 'plan'], 'country'))", null);
+    assertExpr("array_offset([10, 20], nonexistent)", null);
+    assertExpr("array_offset([10, 20], 'abc')", null);
     // nested types only work with typed bindings right now, and pretty limited support for stuff
     assertExpr("array_offset(nestedArray, 1)", ImmutableMap.of("x", 4L, "y", 6.6), typedBindings, ExprMacroTable.nil());
   }
@@ -346,6 +351,9 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_ordinal([1, 2, 3], 4)", null);
     assertArrayExpr("array_ordinal([1, 2, 3], 0)", null);
     assertExpr("array_ordinal(a, 3)", "baz");
+    assertExpr("array_ordinal(a, array_ordinal_of(['device', 'plan'], 'device'))", "foo");
+    assertExpr("array_ordinal(a, array_ordinal_of(['device', 'plan'], 'country'))", null);
+    assertExpr("array_ordinal([10, 20], nonexistent)", null);
     // nested types only work with typed bindings right now, and pretty limited support for stuff
     assertExpr("array_ordinal(nestedArray, 2)", ImmutableMap.of("x", 4L, "y", 6.6), typedBindings, ExprMacroTable.nil());
   }
@@ -621,6 +629,10 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_concat(0, [1, 2, 3])", new Long[]{0L, 1L, 2L, 3L});
     assertArrayExpr("array_concat(map(y -> y * 3, b), [1, 2, 3])", new Long[]{3L, 6L, 9L, 12L, 15L, 1L, 2L, 3L});
     assertArrayExpr("array_concat(0, 1)", new Long[]{0L, 1L});
+    // the second array is cast to the type of the first array
+    assertArrayExpr("array_concat([1, 2], [3.5, 4.5])", new Long[]{1L, 2L, 3L, 4L});
+    assertArrayExpr("array_concat([1.5, 2.5], [3, 4])", new Double[]{1.5, 2.5, 3.0, 4.0});
+    assertArrayExpr("array_concat(['a', 'b'], [1, 2])", new String[]{"a", "b", "1", "2"});
   }
 
   @Test
@@ -642,6 +654,10 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertArrayExpr("array_set_add_all(0, [1, 2, 3])", new Long[]{0L, 1L, 2L, 3L});
     assertArrayExpr("array_set_add_all(map(y -> y * 3, b), [1, 2, 3])", new Long[]{1L, 2L, 3L, 6L, 9L, 12L, 15L});
     assertArrayExpr("array_set_add_all(0, 1)", new Long[]{0L, 1L});
+    // the second array is cast to the type of the first array
+    assertArrayExpr("array_set_add_all([1, 2], [2.0, 3.0])", new Long[]{1L, 2L, 3L});
+    assertArrayExpr("array_set_add_all([1, 2], ['2', '3'])", new Long[]{1L, 2L, 3L});
+    assertArrayExpr("array_set_add_all(['a', 'b'], [1, 2])", new String[]{"1", "2", "a", "b"});
   }
 
   @Test

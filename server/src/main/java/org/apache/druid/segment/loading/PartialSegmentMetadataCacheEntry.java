@@ -89,15 +89,17 @@ import java.util.function.Predicate;
  * instance can be re-mounted after a previous cleanup completes; a fresh internal Phaser is installed on the next
  * successful mount.
  * <p>
- * <b>Deferred cleanup hook.</b> Callers can attach a {@link Runnable} via {@link #setOnUnmount} that fires once after
- * the mapper is closed in {@link #doActualUnmount}. This is the right place to schedule work that should run only when
- * the entry is truly purged.
+ * <b>Deferred cleanup hooks.</b> Callers can attach a {@link Runnable} per segment id via {@link #setOnUnmount} that
+ * fires once after the mapper is closed in {@link #doActualUnmount}. This is the place to schedule work that should
+ * run only when the entry is truly purged.
  */
 public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, ResizableCacheEntry
 {
   private static final EmittingLogger LOG = new EmittingLogger(PartialSegmentMetadataCacheEntry.class);
 
-  private final SegmentCacheEntryIdentifier id;
+  private final CacheEntryIdentifier id;
+  // the segment this entry was created for, which names the entry in logs and errors. The segments this entry acts
+  // for are named by its callers instead: see acquireReference, applyRule and setOnUnmount.
   private final SegmentId segmentId;
   private final File localCacheDir;
   private final String targetFilename;
@@ -139,8 +141,8 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   // under entryLock at call time), so safe to share across all acquireReference() calls.
   private final PartialBundleAcquirer bundleAcquirer;
 
-  // Optional deferred-cleanup hook invoked by doActualUnmount after the mapper is closed.
-  private final AtomicReference<Runnable> onUnmount = new AtomicReference<>();
+  // Optional deferred-cleanup hooks invoked by doActualUnmount after the mapper is closed, one per segment id.
+  private final ConcurrentHashMap<SegmentId, Runnable> onUnmountHooks = new ConcurrentHashMap<>();
 
   // bundle entries that are currently mounted against this segment, registered by PartialSegmentBundleCacheEntry on
   // successful mount and removed on unmount. Lets the drop path enumerate bundles for cascade-close without scanning
@@ -160,23 +162,23 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   private final AtomicReference<SettableFuture<Void>> mountFuture = new AtomicReference<>();
 
   /**
-   * Rule-holds state machine (all guarded by {@link #entryLock}). A partial-load rule is applied via
-   * {@link #applyRule(String, Set)} after {@link #mount(StorageLocation)}. While a rule is applied
-   * ({@code ruleFingerprint != null}):
+   * Rule-holds state machine (all guarded by {@link #entryLock}). A partial-load rule is applied on behalf of a
+   * segment id via {@link #applyRule(SegmentId, String, Set)} after {@link #mount(StorageLocation)}, and each segment
+   * id has at most one rule applied at a time ({@link #rules}). While any rule is applied ({@code !rules.isEmpty()}):
    * <ul>
    *   <li>The entry holds a self-referential {@link StorageLocation.ReservationHold} on its own weak reservation,
    *       preventing cache from evicting the metadata entry.</li>
-   *   <li>For each bundle name in {@link #ruleSelectedBundleNames} that has registered with this entry via
-   *       {@link #registerBundle}, the entry holds a {@link StorageLocation.ReservationHold} on the bundle's weak
-   *       reservation, preventing cache from evicting the bundle.</li>
+   *   <li>For each bundle name in {@link #ruleSelectedBundleNames}, which is the union of every applied rule's
+   *       selection, that has registered with this entry via {@link #registerBundle}, the entry holds a
+   *       {@link StorageLocation.ReservationHold} on the bundle's weak reservation, preventing cache from evicting the
+   *       bundle.</li>
    * </ul>
-   * {@link #clearRule()} releases the holds and clears the state. {@link #applyRule(String, Set)} with a different
-   * fingerprint / selection set diffs the current state and closes / acquires only the deltas, so overlapping bundle
-   * holds stay live across a rule swap.
+   * {@link #clearRule(SegmentId)} removes one segment id's rule and releases the holds that no remaining rule needs.
+   * {@link #applyRule(SegmentId, String, Set)} with a different fingerprint / selection set diffs the union before
+   * and after and closes / acquires only the deltas, so overlapping bundle holds stay live across a rule swap.
    */
   @GuardedBy("entryLock")
-  @Nullable
-  private String ruleFingerprint;
+  private final Map<SegmentId, AppliedRule> rules = new HashMap<>();
   @GuardedBy("entryLock")
   private Set<String> ruleSelectedBundleNames = Set.of();
   @GuardedBy("entryLock")
@@ -186,7 +188,13 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   @Nullable
   private StorageLocation.ReservationHold<PartialSegmentMetadataCacheEntry> metadataSelfHold;
 
+  /**
+   * @param id        the identifier this entry is registered under in its {@link StorageLocation}. Bundle entries of
+   *                  this segment are keyed by it too, see {@link PartialSegmentBundleCacheEntryIdentifier}
+   * @param segmentId the segment this entry is being created for
+   */
   public PartialSegmentMetadataCacheEntry(
+      CacheEntryIdentifier id,
       SegmentId segmentId,
       File localCacheDir,
       String targetFilename,
@@ -206,8 +214,8 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
           reservationEstimate
       );
     }
+    this.id = id;
     this.segmentId = segmentId;
-    this.id = new SegmentCacheEntryIdentifier(segmentId);
     this.localCacheDir = localCacheDir;
     this.targetFilename = targetFilename;
     this.externalFilenames = List.copyOf(externalFilenames);
@@ -222,7 +230,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   @Override
-  public SegmentCacheEntryIdentifier getId()
+  public CacheEntryIdentifier getId()
   {
     return id;
   }
@@ -234,18 +242,19 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * The fingerprint of the partial-load rule currently applied to this entry, or {@code null} if no rule has been
-   * applied. Set by {@link #applyRule(String, Set)} and cleared by {@link #clearRule()}. {@link #doActualUnmount()}
-   * asserts that this field is {@code null} at unmount time, the {@code metadataSelfHold} taken by applyRule pins
-   * the entry's phaser and prevents eviction reclaim / doActualUnmount from firing while a rule is applied. A fresh
-   * mount therefore always starts with no rule applied.
+   * The fingerprint of the partial-load rule currently applied to this entry on behalf of {@code segmentId}, or
+   * {@code null} if there is none. Set by {@link #applyRule(SegmentId, String, Set)} and cleared by
+   * {@link #clearRule(SegmentId)}. {@link #doActualUnmount()} asserts that no rule is applied at unmount time, the
+   * {@code metadataSelfHold} taken by applyRule pins the entry's phaser and prevents eviction reclaim /
+   * doActualUnmount from firing while a rule is applied. A fresh mount therefore always starts with no rule applied.
    */
   @Nullable
-  public String getRuleFingerprint()
+  public String getRuleFingerprint(SegmentId segmentId)
   {
     entryLock.lock();
     try {
-      return ruleFingerprint;
+      final AppliedRule rule = rules.get(segmentId);
+      return rule == null ? null : rule.fingerprint();
     }
     finally {
       entryLock.unlock();
@@ -253,14 +262,15 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * The set of bundle names currently pinned by an applied partial-load rule, or an empty set if no rule is applied.
-   * Return value is immutable; safe to inspect without further synchronization.
+   * The set of bundle names selected by the partial-load rule applied on behalf of {@code segmentId}, or an empty set
+   * if there is none. Return value is immutable; safe to inspect without further synchronization.
    */
-  public Set<String> getRuleSelectedBundleNames()
+  public Set<String> getRuleSelectedBundleNames(SegmentId segmentId)
   {
     entryLock.lock();
     try {
-      return ruleSelectedBundleNames;
+      final AppliedRule rule = rules.get(segmentId);
+      return rule == null ? Set.of() : rule.selectedBundleNames();
     }
     finally {
       entryLock.unlock();
@@ -268,15 +278,30 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * Whether a partial-load rule is currently applied to this entry. Equivalent to {@code getRuleFingerprint() != null}.
-   * While {@code true}, this entry holds a self-referential {@link StorageLocation.ReservationHold} that prevents cache
-   * from evicting it, so the metadata's V10 header stays resident until {@link #clearRule()} runs.
+   * Whether a partial-load rule is currently applied to this entry on behalf of {@code segmentId}. Equivalent to
+   * {@code getRuleFingerprint(segmentId) != null}.
+   */
+  public boolean isRuleHeld(SegmentId segmentId)
+  {
+    entryLock.lock();
+    try {
+      return rules.containsKey(segmentId);
+    }
+    finally {
+      entryLock.unlock();
+    }
+  }
+
+  /**
+   * Whether a partial-load rule is currently applied to this entry on behalf of any segment id. While {@code true},
+   * this entry holds a self-referential {@link StorageLocation.ReservationHold} that prevents cache from evicting it,
+   * so the metadata's V10 header stays resident until the last rule is cleared with {@link #clearRule(SegmentId)}.
    */
   public boolean isRuleHeld()
   {
     entryLock.lock();
     try {
-      return ruleFingerprint != null;
+      return !rules.isEmpty();
     }
     finally {
       entryLock.unlock();
@@ -284,24 +309,27 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * Apply (or replace) a partial-load rule on this entry. Must be called after {@link #mount(StorageLocation)}, the
-   * entry must be registered with its {@link StorageLocation} so it can acquire holds on itself and on its bundles.
+   * Apply (or replace) the partial-load rule this entry holds on behalf of {@code segmentId}. Must be called after
+   * {@link #mount(StorageLocation)}, the entry must be registered with its {@link StorageLocation} so it can acquire
+   * holds on itself and on its bundles. Rules applied on behalf of other segment ids are left as they are: the entry
+   * pins the union of every applied rule's selection.
    * <p>
-   * <b>Concurrency contract.</b> The caller MUST serialize {@code applyRule} and {@link #clearRule} for a given
-   * segment id through an external per-segment lock ({@code SegmentLocalCacheManager} uses its
-   * {@code ReferenceCountingLock segmentLocks}). This method releases {@link #entryLock} between Phase 2 (acquire
-   * holds outside the lock) and Phase 4 (release holds outside the lock); a concurrent invocation of
-   * {@code applyRule}/{@code clearRule} on the same entry can observe intermediate state during those windows and
-   * silently miss rule-hold installations or leak them. {@link #entryLock} alone is insufficient because it is
-   * released across the acquire/release phases by design (holding it across {@link StorageLocation} lock acquisition
-   * would invert the writeLock &rarr; entryLock ordering the storage layer already uses for eviction).
+   * <b>Concurrency contract.</b> The caller MUST serialize every {@code applyRule} and {@link #clearRule} call on this
+   * entry, whichever segment id it is for, through an external lock ({@code SegmentLocalCacheManager} uses its
+   * {@code ReferenceCountingLock segmentLocks}, which are keyed by this entry's identifier). This method releases
+   * {@link #entryLock} between Phase 2 (acquire holds outside the lock) and Phase 4 (release holds outside the lock);
+   * a concurrent invocation of {@code applyRule}/{@code clearRule} on the same entry can observe intermediate state
+   * during those windows and silently miss rule-hold installations or leak them. {@link #entryLock} alone is
+   * insufficient because it is released across the acquire/release phases by design (holding it across
+   * {@link StorageLocation} lock acquisition would invert the writeLock &rarr; entryLock ordering the storage layer
+   * already uses for eviction).
    * <p>
-   * On first application ({@code ruleFingerprint} transitions from {@code null}), a self-referential
+   * On first application (no rule applied for any segment id), a self-referential
    * {@link StorageLocation.ReservationHold} is taken to pin the metadata entry in-cache. On repeat calls with the same
    * {@code fingerprint} and matching {@code selectedBundleNames}, this is a no-op. On a genuine rule swap, only the
-   * delta between the previous and new selection is applied: bundle holds for names dropped from the selection are
-   * closed, and holds for names newly added are acquired for any bundle already registered with this entry (later
-   * arrivals get their hold via {@link #registerBundle}).
+   * delta between the union of selections before and after is applied: bundle holds for names no rule selects any
+   * longer are closed, and holds for names newly added are acquired for any bundle already registered with this entry
+   * (later arrivals get their hold via {@link #registerBundle}).
    * <p>
    * Bundles whose {@link StorageLocation.ReservationHold} is currently zero-refcount (never mounted, or evicted but
    * unregistered before this call) will not appear in {@link #linkedBundles} yet, so no hold is taken for them here;
@@ -310,11 +338,12 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
    *
    * @throws DruidException if the entry is not currently mounted
    */
-  public void applyRule(String fingerprint, Set<String> selectedBundleNames)
+  public void applyRule(SegmentId segmentId, String fingerprint, Set<String> selectedBundleNames)
   {
+    Objects.requireNonNull(segmentId, "segmentId");
     Objects.requireNonNull(fingerprint, "fingerprint");
     Objects.requireNonNull(selectedBundleNames, "selectedBundleNames");
-    final Set<String> newSelection = Set.copyOf(selectedBundleNames);
+    final AppliedRule newRule = new AppliedRule(fingerprint, Set.copyOf(selectedBundleNames));
 
     // Phase 1: snapshot under entryLock and compute the diff. Do NOT call StorageLocation methods here — that would
     // acquire the location's readLock while holding entryLock and could deadlock with a concurrent writeLock holder
@@ -331,11 +360,14 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
             id
         );
       }
-      if (fingerprint.equals(ruleFingerprint) && newSelection.equals(ruleSelectedBundleNames)) {
+      if (newRule.equals(rules.get(segmentId))) {
         return;
       }
       loc = location;
       needsSelfHold = (metadataSelfHold == null);
+      // what the rules select between them once this one has taken the place of whatever segmentId had before
+      final Set<String> newSelection = unionOfSelections(segmentId);
+      newSelection.addAll(newRule.selectedBundleNames());
       namesToRelease = new ArrayList<>();
       for (String name : ruleBundleHolds.keySet()) {
         if (!newSelection.contains(name)) {
@@ -377,7 +409,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
       final Map<String, StorageLocation.ReservationHold<PartialSegmentBundleCacheEntry>> acquired = new HashMap<>();
       for (String name : namesToAcquire) {
         final StorageLocation.ReservationHold<PartialSegmentBundleCacheEntry> h =
-            loc.addInternalWeakReservationHoldIfExists(new PartialSegmentBundleCacheEntryIdentifier(segmentId, name));
+            loc.addInternalWeakReservationHoldIfExists(new PartialSegmentBundleCacheEntryIdentifier(id, name));
         if (h != null) {
           acquired.put(name, h);
           uncommittedHolds.add(h);
@@ -407,8 +439,8 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
             uncommittedHolds.remove(e.getValue());
           }
         }
-        ruleFingerprint = fingerprint;
-        ruleSelectedBundleNames = newSelection;
+        rules.put(segmentId, newRule);
+        ruleSelectedBundleNames = Set.copyOf(unionOfSelections(null));
       }
       finally {
         entryLock.unlock();
@@ -464,7 +496,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
     final Map<String, StorageLocation.ReservationHold<PartialSegmentBundleCacheEntry>> acquired = new HashMap<>();
     for (String name : reconcileNames) {
       final StorageLocation.ReservationHold<PartialSegmentBundleCacheEntry> h =
-          loc.addInternalWeakReservationHoldIfExists(new PartialSegmentBundleCacheEntryIdentifier(segmentId, name));
+          loc.addInternalWeakReservationHoldIfExists(new PartialSegmentBundleCacheEntryIdentifier(id, name));
       if (h != null) {
         acquired.put(name, h);
         uncommittedHolds.add(h);
@@ -486,37 +518,64 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * Release the partial-load rule applied to this entry. Closes every {@link StorageLocation.ReservationHold} taken by
-   * {@link #applyRule(String, Set)} (the metadata self-hold and every bundle hold) and clears the rule state. Bundle
-   * entries that were kept resident only by the rule become eviction eligible; the metadata entry itself becomes
-   * eviction eligible as well (unless a concurrent query holds a reference). Safe to call when no rule is applied, no-op.
+   * Release the partial-load rule applied to this entry on behalf of {@code segmentId}. Closes every bundle
+   * {@link StorageLocation.ReservationHold} taken by {@link #applyRule(SegmentId, String, Set)} that no remaining rule
+   * selects, and the metadata self-hold once no rule remains at all. Bundle entries that were kept resident only by
+   * this rule become eviction eligible; when it was the last rule, the metadata entry itself becomes eviction eligible
+   * as well (unless a concurrent query holds a reference). Safe to call when no rule is applied for
+   * {@code segmentId}, no-op.
    * <p>
-   * <b>Concurrency contract.</b> Must be serialized against {@link #applyRule} for a given segment id via an external
-   * per-segment lock (see {@code applyRule}'s Concurrency contract). Hold releases run OUTSIDE {@link #entryLock}, so
-   * a concurrent {@code applyRule}/{@code clearRule} on the same entry can observe intermediate state.
+   * <b>Concurrency contract.</b> Must be serialized against every other {@link #applyRule} and {@code clearRule} call
+   * on this entry via an external lock (see {@code applyRule}'s Concurrency contract). Hold releases run OUTSIDE
+   * {@link #entryLock}, so a concurrent {@code applyRule}/{@code clearRule} on the same entry can observe
+   * intermediate state.
    * <p>
    * Snapshot-under-lock, release-outside-lock. Closing a {@link StorageLocation.ReservationHold} eventually acquires
    * the location's writeLock (via {@code createWeakEntryReleaseRunnable}), so it must not run under {@link #entryLock}
    * lest it invert the writeLock &rarr; entryLock ordering the storage layer already relies on.
    */
-  public void clearRule()
+  public void clearRule(SegmentId segmentId)
   {
     final List<StorageLocation.ReservationHold<?>> toClose = new ArrayList<>();
     entryLock.lock();
     try {
-      toClose.addAll(ruleBundleHolds.values());
-      ruleBundleHolds.clear();
-      if (metadataSelfHold != null) {
+      if (rules.remove(segmentId) == null) {
+        return;
+      }
+      ruleSelectedBundleNames = Set.copyOf(unionOfSelections(null));
+      final var holds = ruleBundleHolds.entrySet().iterator();
+      while (holds.hasNext()) {
+        final var hold = holds.next();
+        if (!ruleSelectedBundleNames.contains(hold.getKey())) {
+          toClose.add(hold.getValue());
+          holds.remove();
+        }
+      }
+      if (rules.isEmpty() && metadataSelfHold != null) {
         toClose.add(metadataSelfHold);
         metadataSelfHold = null;
       }
-      ruleFingerprint = null;
-      ruleSelectedBundleNames = Set.of();
     }
     finally {
       entryLock.unlock();
     }
     releaseHolds(toClose);
+  }
+
+  /**
+   * The names every applied rule selects between them, leaving out the rule of {@code excluded} if that is not null.
+   * A fresh mutable set.
+   */
+  @GuardedBy("entryLock")
+  private Set<String> unionOfSelections(@Nullable SegmentId excluded)
+  {
+    final Set<String> union = new HashSet<>();
+    for (Map.Entry<SegmentId, AppliedRule> rule : rules.entrySet()) {
+      if (!rule.getKey().equals(excluded)) {
+        union.addAll(rule.getValue().selectedBundleNames());
+      }
+    }
+    return union;
   }
 
   private void releaseHolds(List<StorageLocation.ReservationHold<?>> holds)
@@ -624,22 +683,34 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * The rule-declared on-disk footprint for this segment: this metadata entry's own reservation (V10 header plus
-   * post-mount adjustment) plus the sum of every rule-held bundle's reservation, plus every transitive dependency
-   * indirectly pinned by those rule-holds. A projection rule pins the projection bundle in {@link #ruleBundleHolds}
-   * and indirectly pins {@code __base} too. Both contribute to what the rule caused to be on disk, so both are
-   * included here. Deliberately excludes bundles linked for reasons unrelated to the rule (e.g. on-demand-loaded by
-   * queries), which are evictable and would inflate the report with transient state. Used by the historical to stamp
+   * The on-disk footprint declared by the rule applied on behalf of {@code segmentId}: this metadata entry's own
+   * reservation (V10 header plus post-mount adjustment) plus the sum of the reservations of the bundles that rule
+   * selects and that are rule-held, plus every transitive dependency indirectly pinned by those rule-holds. A
+   * projection rule pins the projection bundle in {@link #ruleBundleHolds} and indirectly pins {@code __base} too.
+   * Both contribute to what the rule caused to be on disk, so both are included here. Deliberately excludes bundles
+   * linked for reasons unrelated to this rule (e.g. on-demand-loaded by queries, or selected only by a rule applied
+   * for another segment id), which would inflate the report with state this rule does not account for. With no rule
+   * applied for {@code segmentId} this is the metadata entry's own reservation. Used by the historical to stamp
    * accurate {@code loadedBytes} on partial-load announcements.
    */
-  public long getRealizedBytes()
+  public long getRealizedBytes(SegmentId segmentId)
   {
     entryLock.lock();
     try {
       long total = currentSize;
+      final AppliedRule rule = rules.get(segmentId);
+      if (rule == null) {
+        return total;
+      }
+      final List<String> ruleHeldNames = new ArrayList<>();
+      for (String name : rule.selectedBundleNames()) {
+        if (ruleBundleHolds.containsKey(name)) {
+          ruleHeldNames.add(name);
+        }
+      }
       // Rule-selected bundles PLUS their transitive dependency closure. Each bundle's getSize() covers only that
       // bundle's own containers, deps like __base are separate entries whose sizes need to be added explicitly.
-      for (String name : bundlesInMountOrder(ruleBundleHolds.keySet())) {
+      for (String name : bundlesInMountOrder(ruleHeldNames)) {
         final StorageLocation.ReservationHold<PartialSegmentBundleCacheEntry> hold = ruleBundleHolds.get(name);
         if (hold != null) {
           // Rule-selected: size from the hold's entry (guaranteed non-null; final long field, no lock nesting).
@@ -717,11 +788,11 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
       }
       catch (Throwable t) {
         // Clear the future so the next caller gets a fresh attempt. Signal awaiters with the exception BEFORE firing
-        // the onUnmount hook so any thread observing the failure via awaitMount(future) sees the exception before
-        // observing the hook's file-system side effect (info-file deletion).
+        // the onUnmount hooks so any thread observing the failure via awaitMount(future) sees the exception before
+        // observing the hooks' file-system side effect (info-file deletion).
         mountFuture.set(null);
         ours.setException(t);
-        runOnUnmountHookOnce();
+        runOnUnmountHooksOnce();
         Throwables.throwIfInstanceOf(t, IOException.class);
         Throwables.throwIfUnchecked(t);
         throw DruidException.defensive(t, "Failed to mount metadata entry[%s]", id);
@@ -1080,15 +1151,15 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
    * reference. With no outstanding references, cleanup runs synchronously on the caller's thread.
    * <p>
    * If this entry was reserved but never mounted, there is no reference-counted gate to close; instead run the
-   * {@link #setOnUnmount onUnmount} hook directly so external cleanup (e.g. info-file deletion) still fires.
+   * {@link #setOnUnmount onUnmount} hooks directly so external cleanup (e.g. info-file deletion) still fires.
    * <p>
    * <b>Mid-mount race guard.</b> A concurrent reclaim can invoke {@code unmount()} while {@link #doMount} is still
-   * running its slow deep-storage header fetch and has not yet installed {@link #references}. Firing the hook here
+   * running its slow deep-storage header fetch and has not yet installed {@link #references}. Firing the hooks here
    * would race with {@code doMount}. Detect this via {@link #mountFuture} (set by {@link #mount} before
    * {@code doMount} runs; cleared by {@code doMount}'s failure path and by {@link #doActualUnmount}) and defer
    * hook-firing to the mount path: on success {@code verifyStillReservedOrRollback} calls {@code unmount()} again
-   * with {@link #references} installed and the hook fires via {@link #doActualUnmount}; on failure {@link #mount}'s
-   * catch block fires the hook directly (see below).
+   * with {@link #references} installed and the hooks fire via {@link #doActualUnmount}; on failure {@link #mount}'s
+   * catch block fires the hooks directly (see below).
    */
   @Override
   public void unmount()
@@ -1102,23 +1173,41 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
       // doMount is in flight and has not yet installed `references`; hook-firing is deferred to the mount path.
       return;
     }
-    // Never-mounted (or already-completed-cleanup) release: doActualUnmount won't run, so fire the hook here.
-    runOnUnmountHookOnce();
+    // Never-mounted (or already-completed-cleanup) release: doActualUnmount won't run, so fire the hooks here.
+    runOnUnmountHooksOnce();
   }
 
   /**
-   * Atomically extract and run the {@link #setOnUnmount onUnmount} hook if one is set. Idempotent across concurrent
-   * callers, the {@code getAndSet(null)} ensures exactly one caller ever observes a non-null hook.
+   * Atomically extract and run every {@link #setOnUnmount onUnmount} hook that is set. Idempotent across concurrent
+   * callers, removing each hook from the map before running it ensures exactly one caller ever runs it. A hook that
+   * throws does not stop the others from running.
    */
-  private void runOnUnmountHookOnce()
+  private void runOnUnmountHooksOnce()
   {
-    final Runnable hook = onUnmount.getAndSet(null);
-    if (hook != null) {
-      try {
-        hook.run();
+    runOnUnmountHooksEarly(hookOwner -> true);
+  }
+
+  @Override
+  public void runOnUnmountHooksEarly(Predicate<SegmentId> segmentIds)
+  {
+    for (SegmentId hookOwner : onUnmountHooks.keySet()) {
+      if (!segmentIds.test(hookOwner)) {
+        continue;
       }
-      catch (Throwable t) {
-        LOG.warn(t, "onUnmount hook failed for partial segment metadata entry[%s]", segmentId);
+      // remove() hands each hook to exactly one caller, so a hook never runs twice even if this races the purge
+      final Runnable hook = onUnmountHooks.remove(hookOwner);
+      if (hook != null) {
+        try {
+          hook.run();
+        }
+        catch (Throwable t) {
+          LOG.warn(
+              t,
+              "onUnmount hook of segment[%s] failed for partial segment metadata entry[%s]",
+              hookOwner,
+              id
+          );
+        }
       }
     }
   }
@@ -1153,17 +1242,17 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * Build a {@link Segment} backed by this entry's mounted file mapper. Returns {@link Optional#empty()} when the
-   * entry isn't mounted. The segment internally acquires one {@link #acquireMetadataReference} so that closing the
-   * segment is what releases the metadata-layer reference.
+   * Build a {@link Segment} backed by this entry's mounted file mapper, reporting {@code requestedId} as its id.
+   * Returns {@link Optional#empty()} when the entry isn't mounted. The segment internally acquires one
+   * {@link #acquireMetadataReference} so that closing the segment is what releases the metadata-layer reference.
    *
    * @throws DruidException if no {@code storagePool} was supplied at construction time (this entry is
    *                        metadata-only and cannot produce a queryable segment)
    */
   @Override
-  public Optional<Segment> acquireReference()
+  public Optional<Segment> acquireReference(SegmentId requestedId)
   {
-    return buildSegmentWithExtraClose(null, false);
+    return buildSegmentWithExtraClose(requestedId, null, false);
   }
 
   /**
@@ -1171,22 +1260,27 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
    * {@link Closer}.
    */
   @Override
-  public Optional<Segment> acquireReference(Closeable extraOnClose)
+  public Optional<Segment> acquireReference(SegmentId requestedId, Closeable extraOnClose)
   {
-    return buildSegmentWithExtraClose(extraOnClose, false);
+    return buildSegmentWithExtraClose(requestedId, extraOnClose, false);
   }
 
   /**
-   * Like {@link #acquireReference(Closeable)}, but for {@link AcquireMode#PARTIAL_RULE_HELD}: the returned segment only
-   * serves the bundles selected by the partial-load rule applied when this is called, and serves no rows if no rule is
-   * applied. Selected bundles that are not resident are still downloaded on demand by the async cursor factory.
+   * Like {@link #acquireReference(SegmentId, Closeable)}, but for {@link AcquireMode#PARTIAL_RULE_HELD}: the returned
+   * segment only serves the bundles selected by the partial-load rule applied on behalf of {@code requestedId} when
+   * this is called, and serves no rows if there is none. Selected bundles that are not resident are still downloaded
+   * on demand by the async cursor factory.
    */
-  public Optional<Segment> acquireRuleHeldReference(@Nullable Closeable extraOnClose)
+  public Optional<Segment> acquireRuleHeldReference(SegmentId requestedId, @Nullable Closeable extraOnClose)
   {
-    return buildSegmentWithExtraClose(extraOnClose, true);
+    return buildSegmentWithExtraClose(requestedId, extraOnClose, true);
   }
 
-  private Optional<Segment> buildSegmentWithExtraClose(@Nullable Closeable extraOnClose, boolean ruleHeldOnly)
+  private Optional<Segment> buildSegmentWithExtraClose(
+      SegmentId requestedId,
+      @Nullable Closeable extraOnClose,
+      boolean ruleHeldOnly
+  )
   {
     final PartialQueryableIndex index;
     final Predicate<String> servableBundles;
@@ -1205,10 +1299,12 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
       }
       index = queryableIndex;
       if (ruleHeldOnly) {
-        // Snapshot the selection (empty when no rule is applied). It names physical bundles, since the cache manager
-        // resolves it when applying the rule, while the planner asks by logical name, so resolve each requested name
-        // the same way the bundle acquirer does: on a legacy root-only segment every name maps to the root bundle.
-        final Set<String> selected = ruleSelectedBundleNames;
+        // Snapshot the selection of the rule applied for the requested segment (empty when there is none). It names
+        // physical bundles, since the cache manager resolves it when applying the rule, while the planner asks by
+        // logical name, so resolve each requested name the same way the bundle acquirer does: on a legacy root-only
+        // segment every name maps to the root bundle.
+        final AppliedRule rule = rules.get(requestedId);
+        final Set<String> selected = rule == null ? Set.of() : rule.selectedBundleNames();
         final PartialSegmentFileMapperV10 mapper = fileMapper;
         servableBundles = bundleName -> selected.contains(
             PartialSegmentBundleCacheEntry.resolveBundleName(mapper, bundleName)
@@ -1255,7 +1351,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
       return Optional.of(
           new PartialQueryableIndexSegment(
               index,
-              segmentId,
+              requestedId,
               onClose,
               bundleAcquirer,
               servableBundles
@@ -1276,7 +1372,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
    * <p>
    * Returns {@link Optional#empty()} when the segment is not fully resident in the cache.
    */
-  public Optional<Segment> acquireFullReference(@Nullable Closeable extraOnClose)
+  public Optional<Segment> acquireFullReference(SegmentId requestedId, @Nullable Closeable extraOnClose)
   {
     final PartialSegmentFileMapperV10 mapper = getFileMapper();
     if (mapper == null || !isFullyDownloaded()) {
@@ -1310,14 +1406,14 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
       onClose.register(extraOnClose);
     }
     onClose.register(bundleHolds);
-    return acquireReference(onClose);
+    return acquireReference(requestedId, onClose);
   }
 
   /**
    * The actual unmount work, invoked by the reference-counted gate's {@code onAdvance} once every outstanding
    * reference (plus the wrapper's own initial party) has been released. Closes the file mapper, deletes the on-disk
    * header files (the entry owns its storage-location footprint), and runs the optional {@link #setOnUnmount
-   * onUnmount} hook.
+   * onUnmount} hooks.
    */
   private void doActualUnmount()
   {
@@ -1327,12 +1423,12 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
         return;
       }
       // doActualUnmount must never fire while a partial-load rule is applied.
-      if (ruleFingerprint != null) {
+      if (!rules.isEmpty()) {
         throw DruidException.defensive(
-            "doActualUnmount fired for partial segment[%s] with rule state still applied (fingerprint=%s, "
+            "doActualUnmount fired for partial segment[%s] with rule state still applied (rules=%s, "
             + "selectedBundles=%s); the metadata self-hold invariant has been broken",
             segmentId,
-            ruleFingerprint,
+            rules,
             ruleSelectedBundleNames
         );
       }
@@ -1354,9 +1450,9 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
     finally {
       entryLock.unlock();
     }
-    // Run the hook outside entryLock so it can touch the file system / cache manager without contending with
+    // Run the hooks outside entryLock so they can touch the file system / cache manager without contending with
     // concurrent status reads, and so a slow or buggy hook can't deadlock against acquireReference paths.
-    runOnUnmountHookOnce();
+    runOnUnmountHooksOnce();
   }
 
   /**
@@ -1471,7 +1567,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
         // legacy/untagged segment (sole bundle is the root bundle) resolves any request to the root catch-all.
         final String bundleName = PartialSegmentBundleCacheEntry.resolveBundleName(mapper, requestedBundleName);
         final PartialSegmentBundleCacheEntryIdentifier bundleId =
-            new PartialSegmentBundleCacheEntryIdentifier(segmentId, bundleName);
+            new PartialSegmentBundleCacheEntryIdentifier(id, bundleName);
 
         // Take the hold atomically: reuse an existing entry if present, otherwise build + reserve a fresh one. Both
         // addWeakReservationHold* variants take the hold under the location lock, so there is no getCacheEntry-then-
@@ -1594,12 +1690,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
         || !hasBaseBundle()) {
       return List.of();
     }
-    return List.of(
-        new PartialSegmentBundleCacheEntryIdentifier(
-            segmentId,
-            Projections.BASE_TABLE_PROJECTION_NAME
-        )
-    );
+    return List.of(new PartialSegmentBundleCacheEntryIdentifier(id, Projections.BASE_TABLE_PROJECTION_NAME));
   }
 
   /**
@@ -1675,7 +1766,7 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
     // ReservationHold on this bundle, so the weak entry is guaranteed present and this acquire cannot return null
     // for a "just evicted" reason.
     final StorageLocation.ReservationHold<PartialSegmentBundleCacheEntry> hold =
-        loc.addInternalWeakReservationHoldIfExists(new PartialSegmentBundleCacheEntryIdentifier(segmentId, bundleName));
+        loc.addInternalWeakReservationHoldIfExists(new PartialSegmentBundleCacheEntryIdentifier(id, bundleName));
     if (hold == null) {
       return;
     }
@@ -1723,14 +1814,19 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
   }
 
   /**
-   * Attach a deferred-cleanup hook to run when this entry is finally purged. {@link #doActualUnmount} invokes the
-   * hook after closing the file mapper and deleting the entry's storage-location files, outside the entry lock.
-   * Replaces any previously-set hook. Pass {@code null} to clear.
+   * Attach a deferred-cleanup hook to run on behalf of {@code segmentId} when this entry is finally purged.
+   * {@link #doActualUnmount} invokes every hook after closing the file mapper and deleting the entry's
+   * storage-location files, outside the entry lock. Replaces the hook previously set for the same {@code segmentId},
+   * leaving those of other segment ids alone. Pass {@code null} to clear.
    */
   @Override
-  public void setOnUnmount(@Nullable Runnable hook)
+  public void setOnUnmount(SegmentId segmentId, @Nullable Runnable hook)
   {
-    onUnmount.set(hook);
+    if (hook == null) {
+      onUnmountHooks.remove(segmentId);
+    } else {
+      onUnmountHooks.put(segmentId, hook);
+    }
   }
 
   /**
@@ -1751,6 +1847,14 @@ public class PartialSegmentMetadataCacheEntry implements SegmentCacheEntry, Resi
     if (file.exists() && !file.delete()) {
       LOG.warn("Failed to delete header file[%s] during unmount of partial segment[%s]", file, segmentId);
     }
+  }
+
+  /**
+   * A partial-load rule as applied on behalf of one segment id: its fingerprint and the physical bundle names it
+   * selects ({@code selectedBundleNames} is immutable).
+   */
+  private record AppliedRule(String fingerprint, Set<String> selectedBundleNames)
+  {
   }
 
   private record WeakLoadTracker(StorageLocation mountLocation) implements PartialSegmentDownloadListener

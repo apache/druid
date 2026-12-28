@@ -85,7 +85,11 @@ import org.apache.druid.server.router.TieredBrokerConfig;
 import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.query.SystemTableGatheringQuerySegmentWalker;
 import org.apache.druid.server.system.query.SystemTableQuerySegmentWalker;
+import org.apache.druid.server.system.table.QueryContextParametersTableDataProvider;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
+import org.apache.druid.server.system.table.ServerSegmentsTableDataProvider;
+import org.apache.druid.server.system.table.ServerSegmentsTableDescriptor;
 import org.apache.druid.server.system.table.ServersTableDataProvider;
 import org.apache.druid.server.system.table.ServersTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
@@ -142,8 +146,14 @@ public class CliBroker extends ServerRunnable
             dataProviderBinder.addBinding(SegmentsTableDescriptor.TABLE_NAME)
                               .to(SegmentsTableDataProvider.class)
                               .in(LazySingleton.class);
+            dataProviderBinder.addBinding(ServerSegmentsTableDescriptor.TABLE_NAME)
+                              .to(ServerSegmentsTableDataProvider.class)
+                              .in(LazySingleton.class);
             dataProviderBinder.addBinding(ServersTableDescriptor.TABLE_NAME)
                               .to(ServersTableDataProvider.class)
+                              .in(LazySingleton.class);
+            dataProviderBinder.addBinding(QueryContextParametersTableDescriptor.TABLE_NAME)
+                              .to(QueryContextParametersTableDataProvider.class)
                               .in(LazySingleton.class);
           }
 

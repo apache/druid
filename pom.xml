@@ -71,11 +71,11 @@
 
     <properties>
         <!-- Druid version. Override with -Drevision=<version>; see flatten-maven-plugin below. -->
-        <revision>40.0.0-SNAPSHOT</revision>
+        <revision>41.0.0-SNAPSHOT</revision>
         <java.version>25</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.resourceEncoding>UTF-8</project.build.resourceEncoding>
-        <maven.resolver.version>2.0.26</maven.resolver.version>
+        <maven.resolver.version>2.0.27</maven.resolver.version>
         <apache.curator.version>5.9.0</apache.curator.version>
         <apache.kafka.version>4.4.0</apache.kafka.version>
         <!-- when updating apache ranger, verify the usage of aws-bundle-sdk vs aws-logs-sdk
@@ -84,7 +84,7 @@
         <antlr4.version>4.13.2</antlr4.version>
         <gson.version>2.15.0</gson.version>
         <scala.library.version>2.13.16</scala.library.version>
-        <avatica.version>1.29.0</avatica.version>
+        <avatica.version>1.30.0</avatica.version>
         <avro.version>1.12.2</avro.version>
         <parquet.version>1.18.2</parquet.version>
         <tsfile.version>2.5.0</tsfile.version>
@@ -109,17 +109,18 @@
         <iceberg.core.version>1.12.0</iceberg.core.version>
         <immutables.version>2.12.3</immutables.version>
         <arrow.version>20.0.0</arrow.version>
-        <jetty.version>12.1.15</jetty.version>
+        <jetty.version>12.1.16</jetty.version>
         <jspecify.version>1.0.1</jspecify.version>
         <jersey.version>1.19.4</jersey.version>
-        <jackson.version>2.23.0</jackson.version>
+        <jackson.version>2.23.1</jackson.version>
+        <jackson3.version>3.3.1</jackson3.version>
         <codehaus.jackson.version>1.9.13</codehaus.jackson.version>
         <log4j.version>2.26.1</log4j.version>
         <mysql.version>26.10.0</mysql.version>
         <mariadb.version>4.0.0</mariadb.version>
-        <netty4.version>4.2.21.Final</netty4.version>
+        <netty4.version>4.2.22.Final</netty4.version>
         <postgresql.version>42.7.15</postgresql.version>
-        <protobuf.version>4.36.2</protobuf.version>
+        <protobuf.version>4.37.0</protobuf.version>
         <resilience4j.version>2.4.0</resilience4j.version>
         <slf4j.version>2.0.20</slf4j.version>
         <jna.version>5.19.1</jna.version>
@@ -130,20 +131,20 @@
         <!-- AWS SDK v1 is still used as a transitive dependency by Hadoop and Ranger extensions.
              It should be removed once those extensions are upgraded or dropped (see #19109). -->
         <aws.sdk.v1.version>1.12.797</aws.sdk.v1.version>
-        <aws.sdk.v2.version>2.59.4</aws.sdk.v2.version>
+        <aws.sdk.v2.version>2.60.3</aws.sdk.v2.version>
         <aws.msk.iam.auth.version>2.4.0</aws.msk.iam.auth.version>
         <caffeine.version>3.3.1</caffeine.version>
         <jacoco.version>0.8.16</jacoco.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <hibernate-validator.version>9.2.0.Final</hibernate-validator.version>
         <httpclient.version>4.5.14</httpclient.version>
-        <httpcore5.version>5.5</httpcore5.version>
+        <httpcore5.version>5.5.1</httpcore5.version>
         <okhttp.version>5.5.1</okhttp.version>
         <kubernetes.client.version>25.0.0-legacy</kubernetes.client.version>
         <zookeeper.version>3.9.7</zookeeper.version>
         <checkerframework.version>4.5.0</checkerframework.version>
         <com.google.apis.compute.version>v1-rev20230606-2.0.0</com.google.apis.compute.version>
-        <com.google.cloud.libraries-bom.version>26.94.0</com.google.cloud.libraries-bom.version>
+        <com.google.cloud.libraries-bom.version>26.95.0</com.google.cloud.libraries-bom.version>
         <jdk.strong.encapsulation.argLine>
             <!-- Strong encapsulation parameters -->
             <!-- When updating this list, update all four locations: -->
@@ -547,7 +548,7 @@
             <dependency>
                 <groupId>com.github.fppt</groupId>
                 <artifactId>jedis-mock</artifactId>
-                <version>1.1.21</version>
+                <version>1.1.22</version>
             </dependency>
             <dependency>
               <groupId>io.kubernetes</groupId>
@@ -758,6 +759,13 @@
                 <groupId>com.fasterxml.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>
                 <version>${jackson.version}</version>
+                <scope>import</scope>
+                <type>pom</type>
+            </dependency>
+            <dependency>
+                <groupId>tools.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson3.version}</version>
                 <scope>import</scope>
                 <type>pom</type>
             </dependency>
@@ -1122,7 +1130,7 @@
             <dependency>
                 <groupId>org.apache.httpcomponents.client5</groupId>
                 <artifactId>httpclient5</artifactId>
-                <version>5.6.5</version>
+                <version>5.6.6</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.httpcomponents.core5</groupId>
@@ -1203,7 +1211,7 @@
             <dependency>
                 <groupId>org.roaringbitmap</groupId>
                 <artifactId>RoaringBitmap</artifactId>
-                <version>1.6.31</version>
+                <version>1.6.32</version>
             </dependency>
             <dependency>
                 <groupId>org.yaml</groupId>
@@ -1293,7 +1301,7 @@
             <dependency>
                 <groupId>org.codehaus.plexus</groupId>
                 <artifactId>plexus-utils</artifactId>
-                <version>4.2.0</version>
+                <version>4.3.0</version>
             </dependency>
             <dependency>
                 <groupId>com.github.ben-manes.caffeine</groupId>
@@ -1303,7 +1311,7 @@
             <dependency>
                 <groupId>org.apache.maven</groupId>
                 <artifactId>maven-artifact</artifactId>
-                <version>3.10.2</version>
+                <version>3.10.3</version>
             </dependency>
             <dependency>
                 <groupId>javax.ws.rs</groupId>
@@ -1988,7 +1996,7 @@
             <plugin>
                 <groupId>io.github.git-commit-id</groupId>
                 <artifactId>git-commit-id-maven-plugin</artifactId>
-                <version>10.0.1</version>
+                <version>10.0.2</version>
                 <executions>
                     <execution>
                         <goals>
@@ -2095,7 +2103,7 @@
                   <dependency>
                     <groupId>org.codehaus.plexus</groupId>
                     <artifactId>plexus-utils</artifactId>
-                    <version>4.2.0</version>
+                    <version>4.3.0</version>
                   </dependency>
                 </dependencies>
               </plugin>

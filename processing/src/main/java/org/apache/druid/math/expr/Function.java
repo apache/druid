@@ -608,7 +608,7 @@ public interface Function extends NamedFunction
       if (!lhsExpr.asArrayType().equals(rhsExpr.asArrayType())) {
         // try to cast if they types don't match
         ExprEval coerced = rhsExpr.castTo(arrayType);
-        ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), coerced.asArray()));
+        return ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), coerced.asArray()));
       }
 
       return ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), rhsExpr.asArray()));
@@ -3669,6 +3669,10 @@ public interface Function extends NamedFunction
     @Override
     ExprEval doApply(ExprEval arrayExpr, ExprEval scalarExpr)
     {
+      if (scalarExpr.isNumericNull()) {
+        return ExprEval.ofType(arrayExpr.elementType(), null);
+      }
+
       final Object[] array = arrayExpr.asArray();
       final int position = scalarExpr.asInt();
 

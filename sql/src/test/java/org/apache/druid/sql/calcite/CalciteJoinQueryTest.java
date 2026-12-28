@@ -2208,7 +2208,11 @@ public class CalciteJoinQueryTest extends BaseCalciteQueryTest
                           ),
                           "_j0.",
                           equalsCondition(
-                              DruidExpression.fromExpression("CAST(\"j0.k\", 'LONG')"),
+                              DruidExpression.ofExpression(
+                                  ColumnType.LONG,
+                                  args -> "CAST(\"j0.k\", 'LONG')",
+                                  Collections.emptyList()
+                              ),
                               DruidExpression.ofColumn(ColumnType.LONG, "_j0.cnt")
                           ),
                           JoinType.INNER

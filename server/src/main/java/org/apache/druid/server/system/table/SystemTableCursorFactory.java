@@ -24,6 +24,8 @@ import org.apache.druid.java.util.common.guava.BaseSequence;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.math.expr.ExprEval;
+import org.apache.druid.math.expr.ExpressionType;
 import org.apache.druid.query.OrderBy;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.filter.Filter;
@@ -34,21 +36,26 @@ import org.apache.druid.segment.Cursors;
 import org.apache.druid.segment.ResidentCursorFactory;
 import org.apache.druid.segment.RowAdapter;
 import org.apache.druid.segment.RowBasedCursorFactory;
+import org.apache.druid.segment.VirtualColumn;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnCapabilitiesImpl;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.filter.AndFilter;
 import org.apache.druid.segment.vector.VectorCursor;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.utils.CloseableUtils;
 
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -59,6 +66,11 @@ import java.util.Set;
  * to its {@link SystemTableAccess}, and then applies the whole query filter and the query's virtual columns. Rows are
  * authorized before any virtual column is computed, so a virtual column can't change which rows the caller sees.</p>
  *
+ * <p>The values that the caller may not read are replaced by constant virtual columns with the names of their
+ * columns, beneath the query's own virtual columns.
+ * The query's filter, expressions and aggregators read the replacements, the provider doesn't fill the replaced
+ * columns, and filters on them aren't pushed down to it.</p>
+ *
  * <p>Queries without a filter whose columns, virtual columns and aggregators can be vectorized read the rows in
  * batches through {@link SystemTableVectorCursor}.</p>
  */
@@ -67,7 +79,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   /**
    * The number of rows that a row group holds at most when the rows are read one at a time.
    */
-  static final int ROW_GROUP_SIZE = 512;
+  public static final int ROW_GROUP_SIZE = 512;
 
   private final SystemTableDataProvider dataProvider;
   private final RowSignature rowSignature;
@@ -92,7 +104,12 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
     this.access = access;
     this.rowAdapter = columnName -> {
       final int columnNumber = rowSignature.indexOf(columnName);
-      return columnNumber >= 0 ? row -> row[columnNumber] : row -> null;
+      if (columnNumber < 0) {
+        return _ -> null;
+      }
+      return ColumnType.STRING.equals(rowSignature.getColumnType(columnNumber).orElse(null))
+             ? row -> readString(row, columnNumber)
+             : row -> row[columnNumber];
     };
 
     // Row-based cursors report the same capabilities whatever their rows.
@@ -100,12 +117,17 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   }
 
   @Override
-  public CursorHolder makeCursorHolder(final CursorBuildSpec spec)
+  public CursorHolder makeCursorHolder(final CursorBuildSpec querySpec)
   {
+    final CursorBuildSpec spec = access.masksValues()
+                                 ? CursorBuildSpec.builder(querySpec)
+                                                  .addBaseVirtualColumns(maskingVirtualColumns(access, rowSignature))
+                                                  .build()
+                                 : querySpec;
     final List<Filter> pushdownFilters = getPushdownFilters(spec);
     final SystemTableColumnSelection columns = SystemTableColumnSelection.of(
         rowSignature,
-        spec.getPhysicalColumns(),
+        unmaskedColumns(rowSignature, spec.getPhysicalColumns(), access),
         authorizationColumns
     );
     final Closer closer = Closer.create();
@@ -167,8 +189,10 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   }
 
   /**
-   * Returns the provider's rows that the caller may read, as a sequence that closes the rows' iterator, if it's
-   * {@link Closeable}, once the sequence is closed or fully read, even if reading stopped early or failed.
+   * Returns the provider's rows that the caller may read.
+   * Values the caller may not read aren't replaced here: see {@link #maskingVirtualColumns}.
+   * The sequence closes the rows' iterator, if it's {@link Closeable}, once the sequence is closed or fully read, even
+   * if reading stopped early or failed.
    */
   static Sequence<Object[]> makeAuthorizedRowSequence(final Iterable<Object[]> rows, final SystemTableAccess access)
   {
@@ -191,6 +215,60 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
         }
     );
     return access.rowPredicate() == null ? rowSequence : rowSequence.filter(access.rowPredicate()::test);
+  }
+
+  /**
+   * Returns a constant virtual column for each column whose values the caller may not read, with the name of the
+   * column and the value that replaces it.
+   */
+  static VirtualColumns maskingVirtualColumns(final SystemTableAccess access, final RowSignature signature)
+  {
+    final List<VirtualColumn> virtualColumns = new ArrayList<>();
+    for (final Map.Entry<String, Object> masked : access.maskedValues().entrySet()) {
+      final ExprEval<?> replacement = SystemTableAccess.replacement(signature, masked.getKey(), masked.getValue());
+      virtualColumns.add(
+          new ExpressionVirtualColumn(masked.getKey(), replacement.toExpr(), ExpressionType.toColumnType(replacement.type()))
+      );
+    }
+    return VirtualColumns.create(virtualColumns);
+  }
+
+  /**
+   * Returns the columns that the provider must fill for a query that reads the given columns: the masked columns are
+   * replaced, so the provider doesn't fill them, and doesn't compute values that the caller may not read.
+   *
+   * @param queriedColumns columns the query reads, or null if it may read every column
+   * @return the columns to fill, or null if the provider must fill every column
+   */
+  @Nullable
+  public static Set<String> unmaskedColumns(
+      final RowSignature signature,
+      @Nullable final Set<String> queriedColumns,
+      final SystemTableAccess access
+  )
+  {
+    if (!access.masksValues()) {
+      return queriedColumns;
+    }
+    final Set<String> columns = new HashSet<>(queriedColumns == null ? signature.getColumnNames() : queriedColumns);
+    columns.removeAll(access.maskedValues().keySet());
+    return columns;
+  }
+
+  /**
+   * Returns a value of a {@code STRING} column as a string, and keeps the string in place of the value, so a value that
+   * is read many times, such as by a sort, is converted once.
+   */
+  @Nullable
+  static String readString(final Object[] values, final int index)
+  {
+    final Object value = values[index];
+    if (value == null || value instanceof String) {
+      return (String) value;
+    }
+    final String string = value.toString();
+    values[index] = string;
+    return string;
   }
 
   /**
@@ -230,6 +308,7 @@ public class SystemTableCursorFactory implements ResidentCursorFactory
   /**
    * Returns the conjuncts of a filter that read only the provider's pushdown columns. A column that a virtual column
    * of the query replaces isn't the provider's column, so filters on it aren't pushed down.
+   * That includes the masked columns, which the provider would filter on before they're masked.
    */
   static List<Filter> getPushdownFilters(
       final SystemTableDataProvider provider,

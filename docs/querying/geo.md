@@ -70,8 +70,8 @@ Each spatial dimension object in the `dimensions` array is defined by the follow
 |Property|Description|Required|
 |--------|-----------|--------|
 |`type`|Set to `spatial`.|yes|
-|`name`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be an array of coordinate values.|yes|
-|`dims`|The list of dimension names that comprise the spatial dimension.|no|
+|`name`|The name of a spatial dimension. You can construct a spatial dimension from other dimensions or it may already exist as part of an event. If a spatial dimension already exists, it must be a single string of comma-separated coordinates, such as `"37.779,-122.417"`.|yes|
+|`dims`|The list of dimension names that comprise the spatial dimension. Druid uses them only when the event has no value for `name`. If you omit `dims`, Druid uses only the existing value of `name`.|no|
 
 The legacy `spatialDimensions` JSON property is deprecated. Druid still accepts it for compatibility and converts its
 entries into spatial objects in `dimensions`. Serialized configurations use the `dimensions` array. New configurations
