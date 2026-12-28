@@ -14228,6 +14228,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionExplicitJoinBothSidesFilteredPositive(PlannerConfig plannerConfig)
   {
+    cannotVectorize();
+
     // The two configs share the same output (the guard only gates planning); native plans
     // differ across configs, so we skip the native-query shape check and keep row-level
     // expectations only.
@@ -14241,7 +14243,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 + "  ON a.dim1 = b.dim1"
         )
         .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
-        .cannotVectorize()
         .verifyNativeQueries(xs -> false)
         .expectedResults(ImmutableList.of(new Object[]{6L}))
         .run();
@@ -14294,6 +14295,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionLookupRightSidePositive(PlannerConfig plannerConfig)
   {
+    if (testBuilder().isDecoupledMode()) {
+      cannotVectorize();
+    }
+
     // Only "abc" from foo.dim1 matches a lookyloo key. Native plans differ across configs,
     // so we skip the native-query shape check and keep row-level expectations only.
     testBuilder()
@@ -14340,6 +14345,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @ParameterizedTest(name = "{0}")
   public void testRequireTimeConditionNonCollapsibleSubqueryPositive(PlannerConfig plannerConfig)
   {
+    cannotVectorize();
+
     // All 6 foo rows pass the __time filter and the LIMIT 10 does not truncate.
     // Native plans differ across configs, so we skip the native-query shape check.
     testBuilder()
@@ -14350,7 +14357,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 + ")"
         )
         .authResult(CalciteTests.REGULAR_USER_AUTH_RESULT)
-        .cannotVectorize()
         .verifyNativeQueries(xs -> false)
         .expectedResults(ImmutableList.of(new Object[]{6L}))
         .run();

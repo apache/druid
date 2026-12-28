@@ -20,7 +20,12 @@
 package org.apache.druid.sql.calcite;
 
 import com.google.common.collect.ImmutableList;
+import org.apache.druid.query.QueryDataSource;
+import org.apache.druid.query.scan.ScanQuery;
+import org.apache.druid.query.union.UnionQuery;
 import org.apache.druid.sql.calcite.NotYetSupported.NotYetSupportedProcessor;
+import org.apache.druid.sql.calcite.rel.CannotBuildQueryException;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -54,5 +59,71 @@ public class DecoupledPlanningCalciteUnionQueryTest extends CalciteUnionQueryTes
         )
         .expectedResults(ImmutableList.of(new Object[]{8L}))
         .run();
+  }
+
+  @Test
+  public void testRequireTimeConditionUnionAllWithLimitPositive()
+  {
+    skipVectorize();
+    testBuilder()
+        .plannerConfig(PLANNER_CONFIG_REQUIRE_TIME_CONDITION)
+        .sql(
+            "SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01'\n"
+            + "UNION ALL\n"
+            + "SELECT dim1 FROM druid.numfoo WHERE __time >= '2000-01-01'\n"
+            + "LIMIT 100"
+        )
+        .expectedResults(
+            new UnorderedResultsVerifier(
+                ImmutableList.of(
+                    new Object[]{""},
+                    new Object[]{"10.1"},
+                    new Object[]{"2"},
+                    new Object[]{"1"},
+                    new Object[]{"def"},
+                    new Object[]{"abc"},
+                    new Object[]{""},
+                    new Object[]{"10.1"},
+                    new Object[]{"2"},
+                    new Object[]{"1"},
+                    new Object[]{"def"},
+                    new Object[]{"abc"}
+                ),
+                ResultMatchMode.EQUALS,
+                null
+            )
+        )
+        .addCustomVerification(QueryVerification.ofResults(results -> {
+          Assertions.assertNull(results.exception);
+          Assertions.assertEquals(1, results.recordedQueries.size());
+          final ScanQuery scan = Assertions.assertInstanceOf(ScanQuery.class, results.recordedQueries.get(0));
+          Assertions.assertEquals(100L, scan.getScanRowsLimit());
+          final QueryDataSource dataSource = Assertions.assertInstanceOf(QueryDataSource.class, scan.getDataSource());
+          final UnionQuery union = Assertions.assertInstanceOf(UnionQuery.class, dataSource.getQuery());
+          Assertions.assertEquals(2, union.getQueries().size());
+        }))
+        .run();
+  }
+
+  @Test
+  public void testRequireTimeConditionUnionAllWithLimitSecondBranchMissingFilterNegative()
+  {
+    final CannotBuildQueryException exception = Assertions.assertThrows(
+        CannotBuildQueryException.class,
+        () -> testBuilder()
+            .plannerConfig(PLANNER_CONFIG_REQUIRE_TIME_CONDITION)
+            .sql(
+                "SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01'\n"
+                + "UNION ALL\n"
+                + "SELECT dim1 FROM druid.numfoo\n"
+                + "LIMIT 100"
+            )
+            .run()
+    );
+
+    Assertions.assertEquals(
+        "requireTimeCondition is enabled: datasource 'numfoo' inside a nested subquery has no filter on the __time column",
+        exception.getMessage()
+    );
   }
 }
