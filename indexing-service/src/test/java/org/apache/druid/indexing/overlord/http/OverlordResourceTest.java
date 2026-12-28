@@ -363,6 +363,75 @@ public class OverlordResourceTest
   }
 
   @Test
+  public void testGetRunningTasks_preservesTaskTypeSpecificFieldsFromStorage()
+  {
+    // Regression guard: when the TaskQueue is absent (non-leader overlord, or just no live
+    // SeekableStream task), running-task rebuild in TaskQueryTool#getTaskStatusPlusList must
+    // pass every curated summary field (taskGroupId, supervisorId, partitionCount,
+    // serverPriority) from the metadata-store copy through to the response, not null them out.
+    expectAuthorizationTokenCheck();
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getRunningTasks()).andReturn(
+        ImmutableList.of(new MockTaskRunnerWorkItem("id_1"))
+    );
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(TaskLookupType.ACTIVE, ActiveTaskLookup.getInstance()),
+            null
+        )
+    ).andStubReturn(
+        ImmutableList.of(createTaskStatusPlusWithSummary("id_1", TaskState.RUNNING, "allow", 7, "sup-1", 3, 42))
+    );
+    EasyMock.expect(taskRunner.getRunnerTaskState("id_1")).andStubReturn(RunnerTaskState.RUNNING);
+
+    replayAll();
+
+    final List<TaskStatusPlus> responseObjects =
+        (List<TaskStatusPlus>) overlordResource.getRunningTasks(null, req).getEntity();
+
+    Assertions.assertEquals(1, responseObjects.size());
+    final TaskStatusPlus status = responseObjects.get(0);
+    Assertions.assertEquals("id_1", status.getId());
+    Assertions.assertEquals(Integer.valueOf(7), status.getTaskGroupId());
+    Assertions.assertEquals("sup-1", status.getSupervisorId());
+    Assertions.assertEquals(Integer.valueOf(3), status.getPartitionCount());
+    Assertions.assertEquals(Integer.valueOf(42), status.getServerPriority());
+  }
+
+  @Test
+  public void testGetWaitingTasks_preservesTaskTypeSpecificFieldsFromStorage()
+  {
+    // Regression guard: waiting-task rebuild in TaskQueryTool#withLastLockFailure must preserve
+    // the four curated summary fields even when the lock-failure message is being folded in, so
+    // a seekable-stream task that is briefly waiting still shows its supervisor and partition
+    // count in the console.
+    expectAuthorizationTokenCheck();
+    EasyMock.expect(
+        taskStorage.getTaskStatusPlusList(
+            ImmutableMap.of(TaskLookupType.ACTIVE, ActiveTaskLookup.getInstance()),
+            null
+        )
+    ).andStubReturn(
+        ImmutableList.of(createTaskStatusPlusWithSummary("id_waiting", TaskState.RUNNING, "allow", 9, "sup-w", 4, 55))
+    );
+    EasyMock.<Collection<? extends TaskRunnerWorkItem>>expect(taskRunner.getKnownTasks()).andReturn(
+        ImmutableList.of()
+    );
+
+    replayAll();
+
+    final List<TaskStatusPlus> responseObjects =
+        (List<TaskStatusPlus>) overlordResource.getWaitingTasks(req).getEntity();
+
+    Assertions.assertEquals(1, responseObjects.size());
+    final TaskStatusPlus status = responseObjects.get(0);
+    Assertions.assertEquals("id_waiting", status.getId());
+    Assertions.assertEquals(Integer.valueOf(9), status.getTaskGroupId());
+    Assertions.assertEquals("sup-w", status.getSupervisorId());
+    Assertions.assertEquals(Integer.valueOf(4), status.getPartitionCount());
+    Assertions.assertEquals(Integer.valueOf(55), status.getServerPriority());
+  }
+
+  @Test
   public void test_getAllActiveTasks_withTaskQueryTool_returnsRunningTasksOnly()
   {
     EasyMock.expect(taskMaster.getTaskQueue()).andReturn(Optional.of(taskQueue));
@@ -1772,6 +1841,42 @@ public class OverlordResourceTest
         TaskLocation.unknown(),
         datasource,
         null
+    );
+  }
+
+  /**
+   * Builds a {@link TaskStatusPlus} whose metadata-store copy already carries the four curated
+   * summary fields ({@code taskGroupId}, {@code supervisorId}, {@code partitionCount},
+   * {@code serverPriority}). Used by the preservation tests that mock the storage path so the
+   * {@link TaskQueryTool} rebuild must pass those fields through to the response.
+   */
+  private TaskStatusPlus createTaskStatusPlusWithSummary(
+      String taskId,
+      TaskState taskState,
+      String datasource,
+      @javax.annotation.Nullable Integer taskGroupId,
+      @javax.annotation.Nullable String supervisorId,
+      @javax.annotation.Nullable Integer partitionCount,
+      @javax.annotation.Nullable Integer serverPriority
+  )
+  {
+    return new TaskStatusPlus(
+        taskId,
+        null,
+        "test",
+        DateTime.now(ISOChronology.getInstanceUTC()),
+        DateTimes.EPOCH,
+        taskState,
+        taskState,
+        taskState.isComplete() ? RunnerTaskState.NONE : RunnerTaskState.WAITING,
+        100L,
+        TaskLocation.unknown(),
+        datasource,
+        null,
+        taskGroupId,
+        supervisorId,
+        partitionCount,
+        serverPriority
     );
   }
 

@@ -28,12 +28,12 @@ import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.TaskStatusPlus;
+import org.apache.druid.indexer.TaskTypeSpecificFields;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.http.TaskStateLookup;
 import org.apache.druid.indexing.overlord.http.TotalWorkerCapacityResponse;
 import org.apache.druid.indexing.overlord.setup.WorkerBehaviorConfig;
-import org.apache.druid.indexing.seekablestream.SeekableStreamIndexTask;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
@@ -167,6 +167,7 @@ public class TaskQueryTool
         final Task task = taskInfo.getTask();
         final TaskStatus status = taskInfo.getStatus();
         if (status.isRunnable()) {
+          final TaskTypeSpecificFields fields = extractTaskTypeSpecificFields(task);
           taskStatusPlusList.add(
               new TaskStatusPlus(
                   task.getId(),
@@ -181,7 +182,10 @@ public class TaskQueryTool
                   status.getLocation(),
                   task.getDataSource(),
                   status.getErrorMsg(),
-                  extractTaskGroupId(task)
+                  fields == null ? null : fields.getTaskGroupId(),
+                  fields == null ? null : fields.getSupervisorId(),
+                  fields == null ? null : fields.getPartitionCount(),
+                  fields == null ? null : fields.getServerPriority()
               )
           );
         }
@@ -193,14 +197,17 @@ public class TaskQueryTool
     }
   }
 
+  /**
+   * Returns the full curated summary (see {@link TaskTypeSpecificFields}) for a live
+   * {@link Task}, or {@code null} when the task contributes nothing. Seekable-stream tasks
+   * override {@link Task#getTaskTypeSpecificFields()} to populate all four fields; other
+   * task types inherit the default (server priority only).
+   */
   @Nullable
-  private static Integer extractTaskGroupId(Task task)
+  private static TaskTypeSpecificFields extractTaskTypeSpecificFields(Task task)
   {
-    // Only seekable-stream ingestion tasks (Kafka, Kinesis, etc.) carry a supervisor-assigned taskGroupId.
-    if (task instanceof SeekableStreamIndexTask) {
-      return ((SeekableStreamIndexTask<?, ?, ?>) task).getIOConfig().getTaskGroupId();
-    }
-    return null;
+    final TaskTypeSpecificFields fields = task.getTaskTypeSpecificFields();
+    return (fields == null || fields.isEmpty()) ? null : fields;
   }
 
   /**
@@ -271,7 +278,7 @@ public class TaskQueryTool
     }
     final List<TaskStatusPlus> taskStatusPlusList = taskStatusPlusStream.collect(Collectors.toList());
 
-    final Map<String, Integer> taskGroupIdByTaskId = getActiveTaskGroupIds();
+    final Map<String, TaskTypeSpecificFields> taskTypeSpecificFieldsByTaskId = getActiveTaskTypeSpecificFields();
 
     // Separate complete and active tasks from taskStorage.
     // Note that taskStorage can return only either complete tasks or active tasks per TaskLookupType.
@@ -289,12 +296,14 @@ public class TaskQueryTool
 
     activeTaskStatusPlusList.forEach(statusPlus -> {
       final TaskRunnerWorkItem runnerWorkItem = runnerWorkItems.get(statusPlus.getId());
-      final Integer taskGroupId =
-          taskGroupIdByTaskId.getOrDefault(statusPlus.getId(), statusPlus.getTaskGroupId());
+      // Prefer the live Task's full summary (taskGroupId, supervisorId, partitionCount,
+      // serverPriority) over the metadata-store copy, so a running task reflects its
+      // current ioConfig even if the persisted row is stale or pre-dates the summary column.
+      final TaskTypeSpecificFields fields = resolveTaskTypeSpecificFields(statusPlus, taskTypeSpecificFieldsByTaskId);
       if (runnerWorkItem == null) {
         // a task is assumed to be a waiting task if it exists in taskStorage but not in taskRunner.
         if (state == TaskStateLookup.WAITING || state == TaskStateLookup.ALL) {
-          taskStatuses.add(withLastLockFailure(statusPlus, taskGroupId));
+          taskStatuses.add(withLastLockFailure(statusPlus, fields));
         }
       } else {
         if (state == TaskStateLookup.PENDING || state == TaskStateLookup.RUNNING || state == TaskStateLookup.ALL) {
@@ -312,7 +321,10 @@ public class TaskQueryTool
                   runnerWorkItem.getLocation(), // location in taskInfo is only updated after the task is done.
                   statusPlus.getDataSource(),
                   statusPlus.getErrorMsg(),
-                  taskGroupId
+                  fields.getTaskGroupId(),
+                  fields.getSupervisorId(),
+                  fields.getPartitionCount(),
+                  fields.getServerPriority()
               )
           );
         }
@@ -322,31 +334,62 @@ public class TaskQueryTool
     return taskStatuses;
   }
 
-  private Map<String, Integer> getActiveTaskGroupIds()
+  /**
+   * Snapshots the in-memory {@link TaskQueue} and returns, for each active task that
+   * contributes a non-empty curated summary, the summary keyed by task id. Returns an
+   * empty map on non-leader overlords (where the queue is absent).
+   */
+  private Map<String, TaskTypeSpecificFields> getActiveTaskTypeSpecificFields()
   {
     final Optional<TaskQueue> taskQueue = taskMaster.getTaskQueue();
     if (!taskQueue.isPresent()) {
       return Collections.emptyMap();
     }
-    final Map<String, Integer> result = new HashMap<>();
+    final Map<String, TaskTypeSpecificFields> result = new HashMap<>();
     for (TaskInfo taskInfo : taskQueue.get().getTaskInfos()) {
-      final Integer taskGroupId = extractTaskGroupId(taskInfo.getTask());
-      if (taskGroupId != null) {
-        result.put(taskInfo.getTask().getId(), taskGroupId);
+      final TaskTypeSpecificFields fields = extractTaskTypeSpecificFields(taskInfo.getTask());
+      if (fields != null) {
+        result.put(taskInfo.getTask().getId(), fields);
       }
     }
     return result;
   }
 
   /**
+   * Resolves the summary for an active task: the live {@link TaskQueue}-sourced value wins
+   * when present (the running task is the source of truth for its ioConfig); otherwise we
+   * fall back to whatever the metadata store already has on {@code statusPlus}. Never
+   * returns {@code null} — the fallback is a summary built from {@code statusPlus} getters,
+   * which are themselves nullable.
+   */
+  private static TaskTypeSpecificFields resolveTaskTypeSpecificFields(
+      TaskStatusPlus statusPlus,
+      Map<String, TaskTypeSpecificFields> byTaskId
+  )
+  {
+    final TaskTypeSpecificFields fromLive = byTaskId.get(statusPlus.getId());
+    if (fromLive != null) {
+      return fromLive;
+    }
+    return new TaskTypeSpecificFields(
+        statusPlus.getTaskGroupId(),
+        statusPlus.getSupervisorId(),
+        statusPlus.getPartitionCount(),
+        statusPlus.getServerPriority()
+    );
+  }
+
+  /**
    * Returns a copy of the given status of a WAITING task with:
    *   - the error message set to the reason for its most recent failed lock attempt, if any, and
-   *   - {@code taskGroupId} replaced with the value resolved from the in-memory
-   *     {@link TaskQueue}, so waiting seekable-stream tasks carry the supervisor-assigned id
-   *     rather than the {@code null} they inherit from the metadata store.
-   * The original instance is returned unchanged when neither value needs updating.
+   *   - the curated {@link TaskTypeSpecificFields} (taskGroupId, supervisorId, partitionCount,
+   *     serverPriority) replaced with the resolved summary, so waiting seekable-stream tasks
+   *     carry the supervisor-assigned values from the in-memory {@link TaskQueue} rather than
+   *     the {@code null}s they inherit from the metadata store.
+   * The original instance is returned unchanged when neither the error message nor any summary
+   * field needs updating.
    */
-  private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus, @Nullable Integer taskGroupId)
+  private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus, TaskTypeSpecificFields fields)
   {
     String errorMsg = statusPlus.getErrorMsg();
     if (errorMsg == null && statusPlus.getDataSource() != null) {
@@ -357,7 +400,10 @@ public class TaskQueryTool
     }
 
     if (Objects.equals(errorMsg, statusPlus.getErrorMsg())
-        && Objects.equals(taskGroupId, statusPlus.getTaskGroupId())) {
+        && Objects.equals(fields.getTaskGroupId(), statusPlus.getTaskGroupId())
+        && Objects.equals(fields.getSupervisorId(), statusPlus.getSupervisorId())
+        && Objects.equals(fields.getPartitionCount(), statusPlus.getPartitionCount())
+        && Objects.equals(fields.getServerPriority(), statusPlus.getServerPriority())) {
       return statusPlus;
     }
 
@@ -374,7 +420,10 @@ public class TaskQueryTool
         statusPlus.getLocation(),
         statusPlus.getDataSource(),
         errorMsg,
-        taskGroupId
+        fields.getTaskGroupId(),
+        fields.getSupervisorId(),
+        fields.getPartitionCount(),
+        fields.getServerPriority()
     );
   }
 

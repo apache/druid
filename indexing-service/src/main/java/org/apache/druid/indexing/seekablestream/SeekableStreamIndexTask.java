@@ -177,11 +177,14 @@ public abstract class SeekableStreamIndexTask<PartitionIdType, SequenceOffsetTyp
   @Override
   public TaskTypeSpecificFields getTaskTypeSpecificFields()
   {
+    // Use the configured Peon server-selection priority (getServerPriority) rather than the
+    // task lock/scheduling priority (getPriority), so the persisted summary matches the value
+    // operators set on the ioConfig and the Peon it maps to via DruidServerMetadata#getPriority.
     return new TaskTypeSpecificFields(
         ioConfig.getTaskGroupId(),
         supervisorId,
         ioConfig.getStartSequenceNumbers().getPartitionSequenceNumberMap().size(),
-        getPriority()
+        getServerPriority()
     );
   }
 
