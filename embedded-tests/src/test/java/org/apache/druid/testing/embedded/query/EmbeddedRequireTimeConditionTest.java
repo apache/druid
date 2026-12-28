@@ -77,15 +77,23 @@ public class EmbeddedRequireTimeConditionTest extends QueryTestBase
   @Test
   public void testQueryWithoutTimeConditionIsRejected()
   {
-    final Throwable thrown = Assertions.assertThrows(
-        Exception.class,
-        () -> cluster.callApi().onAnyBroker(
-            b -> b.submitSqlQuery(buildQuery("SELECT COUNT(*) FROM %s", null))
-        )
-    );
-    ExceptionMatcher.of(HttpResponseException.class)
-                    .expectMessageContains("has no filter on the __time column")
-                    .assertThat(thrown);
+    // The Broker client wraps the HTTP error in a RuntimeException, so the
+    // matcher must assert the outer type explicitly and reach the
+    // HttpResponseException via expectRootCause. Using assertThrowsAndMatches
+    // ties the thrown-type check to the matcher's own .of() class instead of
+    // a loose assertThrows(Exception.class, ...) + assertThat pair, which
+    // would accept any Throwable whose message happened to contain the
+    // expected substring.
+    ExceptionMatcher.of(RuntimeException.class)
+                    .expectRootCause(
+                        ExceptionMatcher.of(HttpResponseException.class)
+                                        .expectMessageContains("has no filter on the __time column")
+                    )
+                    .assertThrowsAndMatches(
+                        () -> cluster.callApi().onAnyBroker(
+                            b -> b.submitSqlQuery(buildQuery("SELECT COUNT(*) FROM %s", null))
+                        )
+                    );
   }
 
   @Test
