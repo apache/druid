@@ -1282,10 +1282,11 @@ public class DoublesSketchSqlAggregatorTest extends BaseCalciteQueryTest
     cannotVectorize();
     testQuery(
         StringUtils.format(
-            "SELECT\n"
-            + "  APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5),\n"
-            + "  DS_GET_QUANTILE(DS_QUANTILES_SKETCH(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x)), 0.5)\n"
-            + "FROM (VALUES ('%s'), ('%s')) AS t (x)",
+            """
+                SELECT
+                  APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5),
+                  DS_GET_QUANTILE(DS_QUANTILES_SKETCH(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x)), 0.5)
+                FROM (VALUES ('%s'), ('%s')) AS t (x)""",
             sketch1,
             sketch2
         ),
@@ -1330,9 +1331,10 @@ public class DoublesSketchSqlAggregatorTest extends BaseCalciteQueryTest
     testBuilder()
         .sql(
             StringUtils.format(
-                "SELECT y, APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5)\n"
-                + "FROM (VALUES ('a', '%s'), ('a', '%s'), ('b', '%s'), ('c', CAST(NULL AS VARCHAR))) AS t (y, x)\n"
-                + "GROUP BY y",
+                """
+                    SELECT y, APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5)
+                    FROM (VALUES ('a', '%s'), ('a', '%s'), ('b', '%s'), ('c', CAST(NULL AS VARCHAR))) AS t (y, x)
+                    GROUP BY y""",
                 makeBase64Sketch(1, 2, 3),
                 makeBase64Sketch(4, 5),
                 makeBase64Sketch(7, 8, 9)

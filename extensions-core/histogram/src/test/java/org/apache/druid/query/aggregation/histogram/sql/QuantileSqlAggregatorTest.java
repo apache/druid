@@ -290,10 +290,11 @@ public class QuantileSqlAggregatorTest extends BaseCalciteQueryTest
     cannotVectorize();
     testQuery(
         StringUtils.format(
-            "SELECT\n"
-            + "  APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.5),\n"
-            + "  APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.99)\n"
-            + "FROM (VALUES ('%s'), ('%s')) AS t (x)",
+            """
+                SELECT
+                  APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.5),
+                  APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.99)
+                FROM (VALUES ('%s'), ('%s')) AS t (x)""",
             histogram1,
             histogram2
         ),
@@ -337,9 +338,10 @@ public class QuantileSqlAggregatorTest extends BaseCalciteQueryTest
     testBuilder()
         .sql(
             StringUtils.format(
-                "SELECT y, APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.5)\n"
-                + "FROM (VALUES ('a', '%s'), ('a', '%s'), ('b', '%s'), ('c', CAST(NULL AS VARCHAR))) AS t (y, x)\n"
-                + "GROUP BY y",
+                """
+                    SELECT y, APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.5)
+                    FROM (VALUES ('a', '%s'), ('a', '%s'), ('b', '%s'), ('c', CAST(NULL AS VARCHAR))) AS t (y, x)
+                    GROUP BY y""",
                 makeBase64Histogram(1, 2, 3),
                 makeBase64Histogram(4, 5),
                 makeBase64Histogram(7, 8, 9)

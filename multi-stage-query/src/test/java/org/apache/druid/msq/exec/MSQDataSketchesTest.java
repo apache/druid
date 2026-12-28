@@ -204,13 +204,19 @@ public class MSQDataSketchesTest extends MSQTestBase
                     .build();
 
     testSelectQuery()
-        .setSql("SELECT\n"
-                + "  APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5) AS q1,\n"
-                + "  DS_GET_QUANTILE(DS_QUANTILES_SKETCH(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x)), 0.5) AS q2\n"
-                + "FROM TABLE(EXTERN(\n"
-                + "  '" + queryFramework().queryJsonMapper().writeValueAsString(inputSource) + "',\n"
-                + "  '{\"type\": \"json\"}'\n"
-                + ")) EXTEND (x VARCHAR)")
+        .setSql(
+            StringUtils.format(
+                """
+                    SELECT
+                      APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5) AS q1,
+                      DS_GET_QUANTILE(DS_QUANTILES_SKETCH(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x)), 0.5) AS q2
+                    FROM TABLE(EXTERN(
+                      '%s',
+                      '{"type": "json"}'
+                    )) EXTEND (x VARCHAR)""",
+                queryFramework().queryJsonMapper().writeValueAsString(inputSource)
+            )
+        )
         .setExpectedMSQSpec(LegacyMSQSpec.builder()
                                    .query(query)
                                    .columnMappings(new ColumnMappings(ImmutableList.of(
