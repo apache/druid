@@ -19,6 +19,7 @@
 
 package org.apache.druid.java.util.emitter;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Predicates;
 import com.google.common.collect.Maps;
@@ -27,7 +28,6 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.AlertBuilder;
-import org.apache.druid.java.util.emitter.service.AlertEvent;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 
 import javax.annotation.Nullable;
@@ -122,65 +122,34 @@ public class EmittingLogger extends Logger
 
   public class LoggingAlertBuilder extends AlertBuilder
   {
-    private final AlertCleanup cleanup;
+    private final Throwable t;
+    private final boolean isError;
+
+    private final AtomicBoolean emitted = new AtomicBoolean(false);
     private final Cleaners.Cleanable cleanable;
 
-    private LoggingAlertBuilder(Throwable t, String description, ServiceEmitter emitter, boolean isError)
+    @VisibleForTesting
+    LoggingAlertBuilder(Throwable t, String description, ServiceEmitter emitter, boolean isError)
     {
       super(description, emitter);
-      cleanup = new AlertCleanup(EmittingLogger.this, t, description, emitter, isError, dataMap, severity);
+      this.t = t;
+      this.isError = isError;
       addThrowable(t);
-      cleanable = Cleaners.register(this, cleanup);
-    }
-
-    // Publish data changes through the cleanup monitor and keep the builder reachable until each update finishes.
-    @Override
-    public AlertBuilder addData(final String identifier, final Object value)
-    {
-      try {
-        synchronized (cleanup) {
-          return super.addData(identifier, value);
+      final AtomicBoolean emissionState = emitted;
+      final EmittingLogger logger = EmittingLogger.this;
+      cleanable = Cleaners.register(this, () -> {
+        if (emissionState.compareAndSet(false, true)) {
+          logger.warn("Alert was not emitted: %s", description);
         }
-      }
-      finally {
-        Reference.reachabilityFence(this);
-      }
-    }
-
-    @Override
-    public AlertBuilder addData(final Map<String, ?> data)
-    {
-      try {
-        synchronized (cleanup) {
-          return super.addData(data);
-        }
-      }
-      finally {
-        Reference.reachabilityFence(this);
-      }
-    }
-
-    @Override
-    public AlertBuilder severity(final AlertEvent.Severity severity)
-    {
-      try {
-        synchronized (cleanup) {
-          super.severity(severity);
-          cleanup.severity = severity;
-          return this;
-        }
-      }
-      finally {
-        Reference.reachabilityFence(this);
-      }
+      });
     }
 
     @Override
     public void emit()
     {
       try {
-        cleanup.logIt("%s: %s");
-        cleanup.emitted.set(true);
+        logIt("%s: %s");
+        emitted.set(true);
         try {
           super.emit();
         }
@@ -192,58 +161,14 @@ public class EmittingLogger extends Logger
         Reference.reachabilityFence(this);
       }
     }
-  }
 
-  /**
-   * Holds the alert state without retaining the builder registered with the cleaner.
-   */
-  private static class AlertCleanup implements Runnable
-  {
-    private final EmittingLogger logger;
-    @Nullable
-    private final Throwable t;
-    private final String description;
-    private final ServiceEmitter emitter;
-    private final boolean isError;
-    private final Map<String, Object> dataMap;
-    private final AtomicBoolean emitted = new AtomicBoolean(false);
-    private AlertEvent.Severity severity;
-
-    private AlertCleanup(
-        final EmittingLogger logger,
-        @Nullable final Throwable t,
-        final String description,
-        final ServiceEmitter emitter,
-        final boolean isError,
-        final Map<String, Object> dataMap,
-        final AlertEvent.Severity severity
-    )
-    {
-      this.logger = logger;
-      this.t = t;
-      this.description = description;
-      this.emitter = emitter;
-      this.isError = isError;
-      this.dataMap = dataMap;
-      this.severity = severity;
-    }
-
-    @Override
-    public synchronized void run()
-    {
-      if (emitted.compareAndSet(false, true)) {
-        logIt("Alert not emitted, emitting. %s: %s");
-        AlertBuilder.createEmittable(emitter, "%s", description).severity(severity).addData(dataMap).emit();
-      }
-    }
-
-    private synchronized void logIt(final String format)
+    private void logIt(String format)
     {
       if (t == null) {
         if (isError) {
-          logger.error(format, description, dataMap);
+          error(format, description, dataMap);
         } else {
-          logger.warn(format, description, dataMap);
+          warn(format, description, dataMap);
         }
       } else {
         // Filter out the stack trace from the message, because it should be in the logline already if it's wanted.
@@ -252,9 +177,9 @@ public class EmittingLogger extends Logger
             Predicates.not(Predicates.equalTo("exceptionStackTrace"))
         );
         if (isError) {
-          logger.error(t, format, description, filteredDataMap);
+          error(t, format, description, filteredDataMap);
         } else {
-          logger.warn(t, format, description, filteredDataMap);
+          warn(t, format, description, filteredDataMap);
         }
       }
     }
