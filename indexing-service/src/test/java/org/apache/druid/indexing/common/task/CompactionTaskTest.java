@@ -2844,6 +2844,148 @@ public class CompactionTaskTest
   }
 
   @Test
+  public void testSubtaskReusesTimeChunkLockWhenCompactionTaskUsesTimeChunkLock() throws Exception
+  {
+    final Interval fullInterval = Intervals.of("2021-01-01T00:00:00.000Z/2021-01-02T00:00:00.000Z");
+    final Interval hour0 = Intervals.of("2021-01-01T00:00:00.000Z/2021-01-01T01:00:00.000Z");
+    final Interval hour1 = Intervals.of("2021-01-01T01:00:00.000Z/2021-01-01T02:00:00.000Z");
+    final Interval minuteInHour1 = Intervals.of("2021-01-01T01:00:00.000Z/2021-01-01T01:01:00.000Z");
+    final Interval hour2 = Intervals.of("2021-01-01T02:00:00.000Z/2021-01-01T03:00:00.000Z");
+
+    final List<DataSegment> segments = List.of(
+        createSegmentWithPartition(hour0, "v1", 0),
+        createSegmentWithPartition(hour1, "v1", 0),
+        createSegmentWithPartition(minuteInHour1, "v2", 0),
+        createSegmentWithPartition(hour2, "v1", 0)
+    );
+
+    final CompactionTask compactionTask = new Builder(DATA_SOURCE, segmentCacheManagerFactory)
+        .inputSpec(new CompactionIntervalSpec(fullInterval, null), false)
+        .context(Map.of(Tasks.FORCE_TIME_CHUNK_LOCK_KEY, false))
+        .build();
+
+    final NativeCompactionRunner runner = new NativeCompactionRunner(segmentCacheManagerFactory);
+    Assertions.assertNull(compactionTask.getLockGranularityToUse());
+    Assertions.assertEquals(
+        Boolean.FALSE,
+        runner.createContextForSubtask(compactionTask).get(Tasks.FORCE_TIME_CHUNK_LOCK_KEY)
+    );
+
+    taskActionTestKit.getTaskLockbox().add(compactionTask);
+    final TaskActionClient localClient = new LocalTaskActionClient(
+        compactionTask,
+        taskActionTestKit.getTaskActionToolbox()
+    );
+    final TaskActionClient segmentAwareClient = createSegmentFilteringTaskActionClient(localClient, segments);
+
+    Assertions.assertTrue(compactionTask.isReady(segmentAwareClient));
+    Assertions.assertEquals(LockGranularity.TIME_CHUNK, compactionTask.getLockGranularityToUse());
+
+    final Map<String, Object> subtaskContext = runner.createContextForSubtask(compactionTask);
+    Assertions.assertEquals(Boolean.TRUE, subtaskContext.get(Tasks.FORCE_TIME_CHUNK_LOCK_KEY));
+
+    final ParallelIndexSupervisorTask subtask = createSubtaskForInterval(compactionTask, hour0, subtaskContext);
+    Assertions.assertTrue(subtask.isReady(segmentAwareClient));
+    Assertions.assertEquals(LockGranularity.TIME_CHUNK, subtask.getTaskLockHelper().getLockGranularityToUse());
+  }
+
+  @Test
+  public void testSubtaskPreservesSegmentLockWhenCompactionTaskUsesSegmentLock() throws Exception
+  {
+    final Interval fullInterval = Intervals.of("2021-01-01T00:00:00.000Z/2021-01-02T00:00:00.000Z");
+    final Interval hour0 = Intervals.of("2021-01-01T00:00:00.000Z/2021-01-01T01:00:00.000Z");
+    final Interval hour1 = Intervals.of("2021-01-01T01:00:00.000Z/2021-01-01T02:00:00.000Z");
+
+    final List<DataSegment> segments = List.of(
+        createSegmentWithPartition(hour0, "v1", 0),
+        createSegmentWithPartition(hour1, "v1", 0)
+    );
+
+    final CompactionTask compactionTask = new Builder(DATA_SOURCE, segmentCacheManagerFactory)
+        .inputSpec(new CompactionIntervalSpec(fullInterval, null), false)
+        .context(Map.of(Tasks.FORCE_TIME_CHUNK_LOCK_KEY, false))
+        .build();
+
+    taskActionTestKit.getTaskLockbox().add(compactionTask);
+    final TaskActionClient localClient = new LocalTaskActionClient(
+        compactionTask,
+        taskActionTestKit.getTaskActionToolbox()
+    );
+    final TaskActionClient segmentAwareClient = createSegmentFilteringTaskActionClient(localClient, segments);
+
+    Assertions.assertTrue(compactionTask.isReady(segmentAwareClient));
+    Assertions.assertEquals(LockGranularity.SEGMENT, compactionTask.getLockGranularityToUse());
+
+    final NativeCompactionRunner runner = new NativeCompactionRunner(segmentCacheManagerFactory);
+    final Map<String, Object> subtaskContext = runner.createContextForSubtask(compactionTask);
+    Assertions.assertEquals(Boolean.FALSE, subtaskContext.get(Tasks.FORCE_TIME_CHUNK_LOCK_KEY));
+
+    final ParallelIndexSupervisorTask subtask = createSubtaskForInterval(compactionTask, hour0, subtaskContext);
+    Assertions.assertTrue(subtask.isReady(segmentAwareClient));
+    Assertions.assertEquals(LockGranularity.SEGMENT, subtask.getTaskLockHelper().getLockGranularityToUse());
+  }
+
+  private TaskActionClient createSegmentFilteringTaskActionClient(
+      final TaskActionClient delegate,
+      final List<DataSegment> segments
+  )
+  {
+    return new TaskActionClient()
+    {
+      @Override
+      public <RetType> RetType submit(final TaskAction<RetType> action) throws IOException
+      {
+        if (action instanceof RetrieveUsedSegmentsAction) {
+          final List<Interval> requestedIntervals = ((RetrieveUsedSegmentsAction) action).getIntervals();
+          final List<DataSegment> matching = segments
+              .stream()
+              .filter(s -> requestedIntervals.stream().anyMatch(interval -> interval.overlaps(s.getInterval())))
+              .collect(Collectors.toList());
+          @SuppressWarnings("unchecked")
+          final RetType retVal = (RetType) matching;
+          return retVal;
+        }
+        return delegate.submit(action);
+      }
+    };
+  }
+
+  private ParallelIndexSupervisorTask createSubtaskForInterval(
+      final CompactionTask compactionTask,
+      final Interval interval,
+      final Map<String, Object> subtaskContext
+  )
+  {
+    final DataSchema dataSchema = DataSchema.builder()
+        .withDataSource(DATA_SOURCE)
+        .withTimestamp(new TimestampSpec(TIMESTAMP_COLUMN, null, null))
+        .withDimensions(new DimensionsSpec(List.of(new StringDimensionSchema("dim1"))))
+        .withGranularity(
+            new UniformGranularitySpec(Granularities.HOUR, Granularities.MINUTE, false, List.of(interval))
+        )
+        .build();
+
+    final List<ParallelIndexIngestionSpec> ingestionSpecs = NativeCompactionRunner.createIngestionSpecs(
+        Map.of(new MultipleIntervalSegmentSpec(List.of(interval)), dataSchema),
+        toolbox,
+        compactionTask.getIoConfig(),
+        new PartitionConfigurationManager(compactionTask.getTuningConfig()),
+        COORDINATOR_CLIENT,
+        segmentCacheManagerFactory
+    );
+
+    return new ParallelIndexSupervisorTask(
+        compactionTask.getId(),
+        compactionTask.getGroupId(),
+        compactionTask.getTaskResource(),
+        ingestionSpecs.get(0),
+        compactionTask.getId() + "_0",
+        subtaskContext,
+        true
+    );
+  }
+
+  @Test
   public void testSegmentProviderCheckSegmentsAllowsSubsetForTimeChunk() throws Exception
   {
     final Interval testInterval = Intervals.of("2024-11-18T00:00:00.000Z/2024-11-25T00:00:00.000Z");

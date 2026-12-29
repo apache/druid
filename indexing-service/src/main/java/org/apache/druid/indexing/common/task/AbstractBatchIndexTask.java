@@ -322,6 +322,12 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
     return Preconditions.checkNotNull(taskLockHelper, "taskLockHelper is not initialized yet");
   }
 
+  @Nullable
+  LockGranularity getLockGranularityToUse()
+  {
+    return taskLockHelper == null ? null : taskLockHelper.getLockGranularityToUse();
+  }
+
   /**
    * Attempts to acquire a lock that covers certain intervals.
    * <p>

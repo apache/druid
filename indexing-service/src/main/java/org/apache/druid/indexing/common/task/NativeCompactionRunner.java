@@ -29,6 +29,7 @@ import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.indexer.report.TaskReport;
+import org.apache.druid.indexing.common.LockGranularity;
 import org.apache.druid.indexing.common.SegmentCacheManagerFactory;
 import org.apache.druid.indexing.common.TaskToolbox;
 import org.apache.druid.indexing.common.task.batch.parallel.ParallelIndexIOConfig;
@@ -407,8 +408,11 @@ public class NativeCompactionRunner implements CompactionRunner
     newContext.putIfAbsent(CompactSegments.STORE_COMPACTION_STATE_KEY, STORE_COMPACTION_STATE);
     // Set the priority of the compaction task.
     newContext.put(Tasks.PRIORITY_KEY, compactionTask.getPriority());
-    // Native minor compaction uses REPLACE ingestion mode, which uses time chunk lock.
-    if (compactionTask.getIoConfig().getInputSpec() instanceof MinorCompactionInputSpec) {
+    // Propagate time chunk lock when the compaction task already acquired one (for example,
+    // when input segments have mixed granularities) so per-interval subtasks do not try to
+    // acquire conflicting segment locks. Native minor compaction also requires time chunk lock.
+    if (compactionTask.getLockGranularityToUse() == LockGranularity.TIME_CHUNK
+        || compactionTask.getIoConfig().getInputSpec() instanceof MinorCompactionInputSpec) {
       newContext.put(Tasks.FORCE_TIME_CHUNK_LOCK_KEY, true);
     }
     return newContext;
