@@ -77,6 +77,8 @@ To use a standalone redis, following properties must be set.
 
 Note: if both `druid.cache.cluster.nodes` and `druid.cache.host` are provided, cluster mode is preferred.
 
+Standalone mode attempts a Redis connection during startup. A slow or unavailable Redis endpoint can delay startup according to `druid.cache.timeout` (default: `PT2S`), but a failed connection attempt does not prevent startup.
+
 ### Shared Properties
 
 Except for the properties above, there are some extra properties which can be customized to meet different needs.
