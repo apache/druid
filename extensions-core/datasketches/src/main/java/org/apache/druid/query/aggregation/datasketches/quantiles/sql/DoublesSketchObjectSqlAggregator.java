@@ -31,6 +31,7 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.SketchQueryContext;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchAggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchModule;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.sql.calcite.aggregation.Aggregation;
 import org.apache.druid.sql.calcite.aggregation.Aggregations;
 import org.apache.druid.sql.calcite.aggregation.SqlAggregator;
@@ -119,7 +120,7 @@ public class DoublesSketchObjectSqlAggregator implements SqlAggregator
     } else {
       String virtualColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(
           input,
-          Aggregations.getTypeHintForNumericOrComplexAggregator(inputOperand)
+          Aggregations.getComplexTypeOrDefault(inputOperand, ColumnType.FLOAT)
       );
       aggregatorFactory = new DoublesSketchAggregatorFactory(
           name,

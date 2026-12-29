@@ -36,6 +36,7 @@ import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchMo
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToQuantilePostAggregator;
 import org.apache.druid.query.aggregation.post.FieldAccessPostAggregator;
 import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.sql.calcite.aggregation.Aggregation;
 import org.apache.druid.sql.calcite.aggregation.Aggregations;
 import org.apache.druid.sql.calcite.aggregation.SqlAggregator;
@@ -179,7 +180,7 @@ public class DoublesSketchApproxQuantileSqlAggregator implements SqlAggregator
     } else {
       String virtualColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(
           input,
-          Aggregations.getTypeHintForNumericOrComplexAggregator(inputOperand)
+          Aggregations.getComplexTypeOrDefault(inputOperand, ColumnType.FLOAT)
       );
       aggregatorFactory = new DoublesSketchAggregatorFactory(
           histogramName,

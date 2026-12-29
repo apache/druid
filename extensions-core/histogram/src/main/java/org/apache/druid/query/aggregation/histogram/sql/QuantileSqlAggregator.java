@@ -159,7 +159,7 @@ public class QuantileSqlAggregator implements SqlAggregator
       fieldName = input.getDirectColumn();
       fieldType = inputAccessor.getInputRowSignature().getColumnType(fieldName).orElse(null);
     } else {
-      fieldType = Aggregations.getTypeHintForNumericOrComplexAggregator(inputOperand);
+      fieldType = Aggregations.getComplexTypeOrDefault(inputOperand, ColumnType.FLOAT);
       fieldName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(input, fieldType);
     }
 

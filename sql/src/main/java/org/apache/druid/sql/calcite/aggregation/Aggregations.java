@@ -120,14 +120,15 @@ public class Aggregations
    * whether to aggregate numbers or merge complex values. So the hint must be the complex type if the expression returns
    * one.
    *
-   * @param rexNode aggregator input
+   * @param rexNode     aggregator input
+   * @param defaultType type hint for an input that is not complex, normally the numeric type that the aggregator reads
    *
-   * @return the type of the expression if it is a complex type, otherwise {@link ColumnType#FLOAT}
+   * @return the type of the expression if it is a complex type, otherwise {@code defaultType}
    */
-  public static ColumnType getTypeHintForNumericOrComplexAggregator(final RexNode rexNode)
+  public static ColumnType getComplexTypeOrDefault(final RexNode rexNode, final ColumnType defaultType)
   {
     final ColumnType inputType = Calcites.getColumnTypeForRelDataType(rexNode.getType());
-    return inputType != null && inputType.is(ValueType.COMPLEX) ? inputType : ColumnType.FLOAT;
+    return inputType != null && inputType.is(ValueType.COMPLEX) ? inputType : defaultType;
   }
 
   @Nullable
