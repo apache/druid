@@ -9436,6 +9436,66 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testGroupBySubstringFromIndexZero()
+  {
+    // Cannot vectorize due to substring function.
+    cannotVectorizeUnlessFallback();
+
+    // Position 0 is before the first character, so it counts toward the length: SUBSTRING(x, 0, 3) has 2 characters.
+    final List<Object[]> expected = ImmutableList.of(
+        new Object[]{"1", 1L},
+        new Object[]{"10", 1L},
+        new Object[]{"2", 1L},
+        new Object[]{"ab", 1L},
+        new Object[]{"de", 1L}
+    );
+    final String sql = "SELECT SUBSTRING(dim1, 0, 3), COUNT(*) FROM druid.foo WHERE dim1 <> '' GROUP BY 1";
+
+    testBuilder().sql(sql).expectedResults(expected).run();
+    testBuilder()
+        .sql(sql)
+        .queryContext(
+            QueryContexts.override(QUERY_CONTEXT_DEFAULT, QueryContextParameters.SQL_USE_EXTRACTION_FNS, true)
+        )
+        .expectedResults(expected)
+        .run();
+  }
+
+  @Test
+  public void testGroupBySubstringFromNonLiteralIndexBelowOne()
+  {
+    // Cannot vectorize due to substring function.
+    cannotVectorizeUnlessFallback();
+
+    // cnt is 1 on every row, so the index is 0 and SUBSTRING(x, 0, 3) has 2 characters.
+    testBuilder()
+        .sql("SELECT SUBSTRING(dim1, cnt - 1, 3), COUNT(*) FROM druid.foo WHERE dim1 <> '' GROUP BY 1")
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 1L},
+                new Object[]{"10", 1L},
+                new Object[]{"2", 1L},
+                new Object[]{"ab", 1L},
+                new Object[]{"de", 1L}
+            )
+        )
+        .run();
+
+    // The index is -1, so only 1 character of the length lands inside the string.
+    testBuilder()
+        .sql("SELECT SUBSTRING(dim1, cnt - 2, 3), COUNT(*) FROM druid.foo WHERE dim1 <> '' GROUP BY 1")
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 2L},
+                new Object[]{"2", 1L},
+                new Object[]{"a", 1L},
+                new Object[]{"d", 1L}
+            )
+        )
+        .run();
+  }
+
+  @Test
   public void testCountDistinctOfTrim()
   {
     cannotVectorizeUnlessFallback();

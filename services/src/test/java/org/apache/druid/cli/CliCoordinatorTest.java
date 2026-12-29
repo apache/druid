@@ -46,6 +46,7 @@ import org.apache.druid.server.system.query.SystemTableQueryResource;
 import org.apache.druid.server.system.query.SystemTableQuerySegmentWalker;
 import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
+import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -129,6 +130,7 @@ public class CliCoordinatorTest
     Assertions.assertTrue(queryRunnerFactories(injector).containsKey(SegmentMetadataQuery.class));
     Assertions.assertEquals("testValue", injector.getInstance(QueryConfigProvider.class).getContext().get("testKey"));
     Assertions.assertTrue(systemTableDataProviders(injector).containsKey(SupervisorTableDescriptor.TABLE_NAME));
+    Assertions.assertTrue(systemTableDataProviders(injector).containsKey(TaskTableDescriptor.TABLE_NAME));
   }
 
   /**

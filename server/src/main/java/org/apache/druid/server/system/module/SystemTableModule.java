@@ -36,6 +36,7 @@ import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
 import org.apache.druid.server.system.table.segment.UnusedSegmentsTableDescriptor;
+import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 
 import java.util.Properties;
 
@@ -44,7 +45,7 @@ import java.util.Properties;
  * {@code sys.server_properties} table.
  *
  * <p>Table-specific integrations contribute their providers to the system-table multibinders on the services that
- * serve them, such as the {@code sys.supervisors} provider on the Overlord.</p>
+ * serve them, such as the {@code sys.supervisors} and {@code sys.tasks} providers on the Overlord.</p>
  */
 public class SystemTableModule implements Module
 {
@@ -82,9 +83,11 @@ public class SystemTableModule implements Module
     // Only Brokers bind the provider of the query context parameters table, whose effective defaults are a Broker's.
     descriptorBinder.addBinding(QueryContextParametersTableDescriptor.TABLE_NAME)
                     .toInstance(new QueryContextParametersTableDescriptor());
-    // Only Overlords bind the provider of sys.supervisors, which reads the Overlord's supervisor state.
+    // Only Overlords bind the providers of sys.supervisors and sys.tasks, which read the Overlord's state.
     descriptorBinder.addBinding(SupervisorTableDescriptor.TABLE_NAME)
                     .toInstance(new SupervisorTableDescriptor());
+    descriptorBinder.addBinding(TaskTableDescriptor.TABLE_NAME)
+                    .toInstance(new TaskTableDescriptor());
     // Only Coordinators bind the provider of sys.unused_segments, which reads the metadata store.
     descriptorBinder.addBinding(UnusedSegmentsTableDescriptor.TABLE_NAME)
                     .toInstance(new UnusedSegmentsTableDescriptor());

@@ -73,6 +73,7 @@ import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableAuthorization;
 import org.apache.druid.server.system.table.SystemTableRowAuthorizer;
 import org.apache.druid.server.system.table.segment.UnusedSegmentsTableDescriptor;
+import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
@@ -99,7 +100,6 @@ import java.util.stream.IntStream;
 public class SystemSchema extends AbstractTableSchema
 {
   public static final String SERVERS_TABLE = "servers";
-  public static final String TASKS_TABLE = "tasks";
   public static final String QUERIES_TABLE = "queries";
 
   private static final Function<DataSegment, Iterable<ResourceAction>> SEGMENT_RA_GENERATOR =
@@ -136,24 +136,6 @@ public class SystemSchema extends AbstractTableSchema
   }
 
   static final RowSignature SEGMENTS_SIGNATURE = SegmentsTableDescriptor.ROW_SIGNATURE;
-
-  static final RowSignature TASKS_SIGNATURE = RowSignature
-      .builder()
-      .add("task_id", ColumnType.STRING)
-      .add("group_id", ColumnType.STRING)
-      .add("type", ColumnType.STRING)
-      .add("datasource", ColumnType.STRING)
-      .add("created_time", ColumnType.STRING)
-      .add("queue_insertion_time", ColumnType.STRING)
-      .add("status", ColumnType.STRING)
-      .add("runner_status", ColumnType.STRING)
-      .add("duration", ColumnType.LONG)
-      .add("location", ColumnType.STRING)
-      .add("host", ColumnType.STRING)
-      .add("plaintext_port", ColumnType.LONG)
-      .add("tls_port", ColumnType.LONG)
-      .add("error_msg", ColumnType.STRING)
-      .build();
 
   static final RowSignature QUERIES_SIGNATURE = RowSignature
       .builder()
@@ -260,7 +242,12 @@ public class SystemSchema extends AbstractTableSchema
           authenticationResult,
           SystemTableModule.isEnabled(properties)
       );
-      case TASKS_TABLE -> new TasksTable(overlordClient, authorizerMapper, authenticationResult);
+      case TaskTableDescriptor.TABLE_NAME -> new TasksTable(
+          overlordClient,
+          authorizerMapper,
+          authenticationResult,
+          SystemTableModule.isEnabled(properties)
+      );
       case SupervisorTableDescriptor.TABLE_NAME -> new SupervisorsTable(
           overlordClient,
           authorizerMapper,
@@ -561,33 +548,43 @@ public class SystemSchema extends AbstractTableSchema
   /**
    * This table contains row per task.
    */
-  static class TasksTable extends AbstractTable implements ScannableTable
+  static class TasksTable extends AbstractTable implements ScannableTable, SystemTableDataSourceTable
   {
     private final OverlordClient overlordClient;
     private final AuthorizerMapper authorizerMapper;
     private final AuthenticationResult authenticationResult;
+    private final boolean enableDruidEngineForSystemTables;
 
     public TasksTable(
         OverlordClient overlordClient,
         AuthorizerMapper authorizerMapper,
-        AuthenticationResult authenticationResult
+        AuthenticationResult authenticationResult,
+        boolean enableDruidEngineForSystemTables
     )
     {
       this.overlordClient = overlordClient;
       this.authorizerMapper = authorizerMapper;
       this.authenticationResult = authenticationResult;
+      this.enableDruidEngineForSystemTables = enableDruidEngineForSystemTables;
     }
 
     @Override
     public RelDataType getRowType(RelDataTypeFactory typeFactory)
     {
-      return RowSignatures.toRelDataType(TASKS_SIGNATURE, typeFactory);
+      return RowSignatures.toRelDataType(TaskTableDescriptor.ROW_SIGNATURE, typeFactory);
     }
 
     @Override
     public TableType getJdbcTableType()
     {
       return TableType.SYSTEM_TABLE;
+    }
+
+    @Nullable
+    @Override
+    public DruidTable asDataSourceTable()
+    {
+      return enableDruidEngineForSystemTables ? new TasksDataSourceTable() : null;
     }
 
     @Override
