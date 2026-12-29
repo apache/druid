@@ -27,6 +27,7 @@ import org.apache.druid.testing.junit.LoggerCaptureExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -236,6 +237,41 @@ public class ResourcePoolTest
       );
       pool.close();
     }
+  }
+
+  /**
+   * Uses the real cleaner to verify that an abandoned container can be garbage-collected, i.e. that nothing in the
+   * cleanup action keeps it reachable.
+   */
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  @Timeout(60)
+  public void testGarbageCollectionReturnsAbandonedResource(final ResourcePool.Implementation implementation)
+      throws InterruptedException
+  {
+    final ResourcePool<String, String> pool = createPool(implementation, 1, NEVER_EXPIRES, false);
+    takeAndAbandon(pool, "gc-return");
+
+    for (int i = 0; i < 6000 && pool.drainStats().get("gc-return").used() != 0; i++) {
+      System.gc();
+      @SuppressWarnings("unused")
+      final byte[] garbage = new byte[10_000_000];
+      Thread.sleep(10);
+    }
+
+    Assertions.assertEquals(0, pool.drainStats().get("gc-return").used());
+    final ResourceContainer<String> reused = pool.take("gc-return");
+    Assertions.assertEquals("gc-return#0", reused.get());
+    reused.returnResource();
+    pool.close();
+  }
+
+  /**
+   * Separate method so that no reference to the container stays on the test method's stack.
+   */
+  private static void takeAndAbandon(final ResourcePool<String, String> pool, final String key)
+  {
+    Assertions.assertNotNull(pool.take(key).get());
   }
 
   @ParameterizedTest
