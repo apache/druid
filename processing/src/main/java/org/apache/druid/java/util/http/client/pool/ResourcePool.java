@@ -27,7 +27,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.util.concurrent.RateLimiter;
-import org.apache.druid.java.util.common.Cleaners;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -35,7 +35,6 @@ import org.apache.druid.java.util.common.logger.Logger;
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.IOException;
-import java.lang.ref.Reference;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -116,78 +115,46 @@ public class ResourcePool<K, V> implements Closeable
     }
     holder.counters.taken.incrementAndGet();
 
-    final ResourceCleanup<K, V> cleanup = new ResourceCleanup<>(key, value, holder);
     return new ResourceContainer<>()
     {
-      private final Cleaners.Cleanable cleanable = Cleaners.register(this, cleanup);
+      private final AtomicBoolean returned = new AtomicBoolean(false);
 
       @Override
       public V get()
       {
-        try {
-          Preconditions.checkState(!cleanup.returned.get(), "Resource for key[%s] has been returned, cannot get().", key);
-          return value;
-        }
-        finally {
-          Reference.reachabilityFence(this);
-        }
+        Preconditions.checkState(!returned.get(), "Resource for key[%s] has been returned, cannot get().", key);
+        return value;
       }
 
       @Override
       public void returnResource()
       {
-        try {
-          cleanup.returnResource(false);
+        if (returned.getAndSet(true)) {
+          log.warn("Resource at key[%s] was returned multiple times?", key);
+        } else {
+          holder.counters.returned.incrementAndGet();
+          holder.giveBack(value);
         }
-        finally {
-          cleanable.clean();
-          Reference.reachabilityFence(this);
+      }
+
+      @SuppressForbidden(reason = "Object#finalize")
+      @SuppressWarnings("removal")
+      @Override
+      protected void finalize() throws Throwable
+      {
+        if (!returned.get()) {
+          log.warn(
+              StringUtils.format(
+                  "Resource[%s] at key[%s] was not returned before Container was finalized, potential resource leak.",
+                  value,
+                  key
+              )
+          );
+          returnResource();
         }
+        super.finalize();
       }
     };
-  }
-
-  /**
-   * Holds the return state without retaining the resource container registered with the cleaner.
-   */
-  private static class ResourceCleanup<K, V> implements Runnable
-  {
-    private final K key;
-    private final V value;
-    private final PooledResources<V> holder;
-    private final AtomicBoolean returned = new AtomicBoolean(false);
-
-    private ResourceCleanup(final K key, final V value, final PooledResources<V> holder)
-    {
-      this.key = key;
-      this.value = value;
-      this.holder = holder;
-    }
-
-    private void returnResource(final boolean leaked)
-    {
-      if (returned.getAndSet(true)) {
-        if (!leaked) {
-          log.warn("Resource at key[%s] was returned multiple times?", key);
-        }
-        return;
-      }
-      if (leaked) {
-        log.warn(
-            "Resource[%s] at key[%s] was not returned before Container was cleaned, potential resource leak.",
-            value,
-            key
-        );
-      }
-      holder.counters.returned.incrementAndGet();
-      holder.giveBack(value);
-    }
-
-    @Override
-    public void run()
-    {
-      returnResource(true);
-    }
   }
 
   @Override
