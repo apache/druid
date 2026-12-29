@@ -186,7 +186,13 @@ public class ResourcePool<K, V> implements Closeable
     @Override
     public void run()
     {
-      returnResource(true);
+      try {
+        returnResource(true);
+      }
+      // Exceptions must not be thrown in Cleaner.clean(), which calls this method
+      catch (Exception e) {
+        log.error(e, "Failed to return leaked resource at key[%s]", key);
+      }
     }
   }
 

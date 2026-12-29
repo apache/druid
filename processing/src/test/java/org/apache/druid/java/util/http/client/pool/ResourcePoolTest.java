@@ -34,6 +34,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -280,6 +281,31 @@ public class ResourcePoolTest
 
       Assertions.assertEquals(List.of("cleaner-close#0"), factory.closed());
       Assertions.assertThrows(IllegalStateException.class, resource::get);
+    }
+  }
+
+  @Test
+  public void testCleanerLogsFailedReturnInsteadOfThrowing()
+  {
+    final AtomicReference<Runnable> cleanup = new AtomicReference<>();
+    try (final MockedStatic<Cleaners> cleaners = captureCleanup(cleanup)) {
+      final ResourcePool<String, String> pool =
+          createPool(ResourcePool.Implementation.RETAINING, 1, NEVER_EXPIRES, false);
+      final ResourceContainer<String> resource = pool.take("cleaner-fail");
+      final Runnable action = cleanup.get();
+      pool.close();
+      factory.failClose("cleaner-fail#0", new ISE("close blew up"));
+
+      Assertions.assertDoesNotThrow(action::run);
+
+      Assertions.assertTrue(
+          logger.getLogEvents().stream().anyMatch(
+              event -> event.getMessage().getFormattedMessage()
+                            .equals("Failed to return leaked resource at key[cleaner-fail]")
+                       && event.getThrown() instanceof ISE
+          )
+      );
+      Reference.reachabilityFence(resource);
     }
   }
 
