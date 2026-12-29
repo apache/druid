@@ -965,6 +965,12 @@ public class GranularityTest
           new DateTime("2025-09-08T01:30", santiago),
           day.increment(new DateTime("2025-09-07T01:30", santiago))
       );
+      // Only the interval that ends at midnight is a bucket, the days no longer end at 01:00.
+      Assertions.assertTrue(day.isAligned(new Interval(gapDay, new DateTime("2025-09-08", santiago))));
+      Assertions.assertFalse(day.isAligned(new Interval(gapDay, new DateTime("2025-09-08T01", santiago))));
+      Assertions.assertFalse(
+          day.isAligned(new Interval(new DateTime("2025-09-08T01", santiago), new DateTime("2025-09-09T01", santiago)))
+      );
     }
 
     final PeriodGranularity twoDays = new PeriodGranularity(Period.days(2), gapDay, santiago);
