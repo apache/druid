@@ -61,9 +61,9 @@ class LookupListeningResource extends ListenerResource
 {
   private static final Logger LOG = new Logger(LookupListeningResource.class);
 
-  private static final TypeReference<LookupsState<Object>> LOOKUPS_STATE_GENERIC_REFERENCE =
+  private static final TypeReference<LookupsState<Object>> TYPE_REFERENCE_LOOKUPS_STATE =
       new TypeReference<>() {};
-  private static final TypeReference<LookupExtractorFactory> LOOKUP_EXTRACTOR_FACTORY_REFERENCE =
+  private static final TypeReference<LookupExtractorFactory> TYPE_REFERENCE_LOOKUP_EXTRACTOR_FACTORY =
       new TypeReference<>() {};
 
   @Inject
@@ -80,7 +80,7 @@ class LookupListeningResource extends ListenerResource
     super(
         jsonMapper,
         smileMapper,
-        new AbstractListenerHandler<LookupExtractorFactory>(LOOKUP_EXTRACTOR_FACTORY_REFERENCE)
+        new AbstractListenerHandler<LookupExtractorFactory>(TYPE_REFERENCE_LOOKUP_EXTRACTOR_FACTORY)
         {
           @Override
           public Response handleUpdates(InputStream inputStream, ObjectMapper mapper)
@@ -90,7 +90,7 @@ class LookupListeningResource extends ListenerResource
             final Map<String, LookupExtractorFactoryContainer> current;
             final Map<String, LookupExtractorFactoryContainer> toLoad;
             try {
-              stateGeneric = mapper.readValue(inputStream, LOOKUPS_STATE_GENERIC_REFERENCE);
+              stateGeneric = mapper.readValue(inputStream, TYPE_REFERENCE_LOOKUPS_STATE);
               current = LookupUtils.tryConvertObjectMapToLookupConfigMap(
                   stateGeneric.getCurrent(),
                   mapper

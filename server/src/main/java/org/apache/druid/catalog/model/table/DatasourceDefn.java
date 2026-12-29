@@ -312,14 +312,15 @@ public class DatasourceDefn extends TableDefn
 
   public static class ClusterKeysDefn extends ModelProperties.ListPropertyDefn<ClusterKeySpec>
   {
-    private static final TypeReference<List<ClusterKeySpec>> TYPE_REFERENCE = new TypeReference<>() {};
+    private static final TypeReference<List<ClusterKeySpec>> TYPE_REFERENCE_CLUSTER_KEY_SPEC_LIST =
+        new TypeReference<>() {};
 
     public ClusterKeysDefn()
     {
       super(
           CLUSTER_KEYS_PROPERTY,
           "ClusterKeySpec list",
-          TYPE_REFERENCE
+          TYPE_REFERENCE_CLUSTER_KEY_SPEC_LIST
       );
     }
 
