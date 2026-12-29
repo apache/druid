@@ -268,6 +268,7 @@ Note the following when `useArrowReader` is `true`:
 - No `inputFormat` is needed, since the reader works from Iceberg metadata.
 - The input source is not splittable, so the table is read by a single task even in a parallel ingestion. Keep `useArrowReader` set to `false` if you rely on parallel batch ingestion for throughput.
 - The Arrow reader does not support Iceberg V2 delete files. Ingestion fails with an error if the snapshot contains delete files; use the default (non-Arrow) reader for V2 tables with deletes.
+- The Arrow reader does not support tables with a name mapping (the `schema.name-mapping.default` table property), which Iceberg's `migrate`, `snapshot` and `add_files` procedures set. Ingestion fails with an error for these tables, because their imported data files have no field IDs and the Arrow reader would match columns by position. Use the default (non-Arrow) reader for these tables.
 
 ## Known limitations
 
