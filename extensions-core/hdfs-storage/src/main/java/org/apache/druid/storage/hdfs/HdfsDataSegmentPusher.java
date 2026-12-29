@@ -134,17 +134,25 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
     final int binaryVersion = SegmentUtils.getVersionFromDir(inDir);
     final CompressionUtils.Format format = getCompressionFormat(binaryVersion);
 
-    final String uniquePrefix = useUniquePath ? DataSegmentPusher.generateUniquePath() + "_" : "";
-    final String outIndexFilePath = StringUtils.format(
+    final String storageDirectory = fullyQualifiedStorageDirectory.get();
+
+    // Give each retry its own UUID so it cannot reuse an incomplete directory if cleanup failed.
+    final Supplier<String> outIndexFilePath = () -> StringUtils.format(
         "%s/%s/%d_%sindex%s",
-        fullyQualifiedStorageDirectory.get(),
+        storageDirectory,
         storageDir,
         segment.getShardSpec().getPartitionNum(),
-        uniquePrefix,
+        useUniquePath ? DataSegmentPusher.generateUniquePath() + "_" : "",
         format.getSuffix()
     );
 
-    return pushToFilePathWithRetry(inDir, segment.withBinaryVersion(binaryVersion), outIndexFilePath, format);
+    return pushToFilePathWithRetry(
+        inDir,
+        segment.withBinaryVersion(binaryVersion),
+        outIndexFilePath,
+        format,
+        useUniquePath
+    );
   }
 
   @Override
@@ -168,7 +176,13 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       );
     }
 
-    return pushToFilePathWithRetry(inDir, segment.withBinaryVersion(binaryVersion), outIndexFilePath, format);
+    return pushToFilePathWithRetry(
+        inDir,
+        segment.withBinaryVersion(binaryVersion),
+        () -> outIndexFilePath,
+        format,
+        false
+    );
   }
 
   /**
@@ -183,8 +197,9 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
   private DataSegment pushToFilePathWithRetry(
       File inDir,
       DataSegment segment,
-      String outIndexFilePath,
-      CompressionUtils.Format format
+      final Supplier<String> outIndexFilePath,
+      CompressionUtils.Format format,
+      final boolean useUniquePath
   ) throws IOException
   {
     // Retry any HDFS errors that occur, up to 5 times.
@@ -192,7 +207,7 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       final long startTime = System.currentTimeMillis();
 
       final DataSegment result = RetryUtils.retry(
-          () -> pushToFilePath(inDir, segment, outIndexFilePath, format),
+          () -> pushToFilePath(inDir, segment, outIndexFilePath.get(), format, useUniquePath),
           exception -> exception instanceof Exception,
           5
       );
@@ -224,7 +239,8 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       File inDir,
       DataSegment segment,
       String outIndexFilePath,
-      CompressionUtils.Format format
+      CompressionUtils.Format format,
+      final boolean useUniquePath
   ) throws IOException
   {
     log.debug(
@@ -232,8 +248,9 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         segment.getId(),
         outIndexFilePath
     );
-    // For NONE, tmpPath is a directory; for ZIP/LZ4, tmpPath is a compressed file.
-    final Path tmpPath = new Path(StringUtils.format(
+    final Path outIndexPath = new Path(outIndexFilePath);
+    // Replicas can race on shared paths. Only UUID paths can skip the rename, which costs a full copy on S3A.
+    final Path writePath = useUniquePath ? outIndexPath : new Path(StringUtils.format(
         "%s/%s/%s/%s_index%s",
         fullyQualifiedStorageDirectory.get(),
         segment.getDataSource(),
@@ -241,45 +258,50 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
         segment.getShardSpec().getPartitionNum(),
         format.getSuffix()
     ));
-    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(tmpPath, hadoopConfig)) {
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(writePath, hadoopConfig)) {
       final FileSystem fs = handle.get();
-
+      boolean success = false;
       final long size;
       final DataSegment dataSegment;
       try {
-        fs.mkdirs(tmpPath.getParent());
+        fs.mkdirs(writePath.getParent());
 
-        log.debug("Copying files from[%s] to [%s]", inDir, tmpPath);
+        log.debug("Copying files from[%s] to [%s]", inDir, writePath);
 
         if (format == CompressionUtils.Format.NONE) {
-          fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), tmpPath);
+          fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), writePath);
           size = FileUtils.getFileSize(inDir);
         } else {
-          try (FSDataOutputStream out = fs.create(tmpPath)) {
+          try (FSDataOutputStream out = fs.create(writePath)) {
             size = format.compressDirectory(inDir, out);
           }
         }
 
-        final Path outIndexPath = new Path(outIndexFilePath);
         dataSegment = segment.withLoadSpec(makeLoadSpec(outIndexPath.toUri()))
                              .withSize(size);
 
-        // Create parent if it does not exist, recreation is not an error.
-        fs.mkdirs(outIndexPath.getParent());
-        copyFilesWithChecks(fs, tmpPath, outIndexPath);
+        if (!useUniquePath) {
+          fs.mkdirs(outIndexPath.getParent());
+          copyFilesWithChecks(fs, writePath, outIndexPath);
+        }
+        success = true;
       }
       catch (IOException e) {
         log.error(e, "Failed to push segment[%s] to HDFS at location[%s]", segment.getId(), outIndexFilePath);
         throw e;
       }
       finally {
-        try {
-          if (fs.exists(tmpPath.getParent()) && !fs.delete(tmpPath.getParent(), true)) {
-            log.error("Failed to delete temp directory[%s]", tmpPath.getParent());
+        if (!useUniquePath || !success) {
+          // The parent of a unique segment is shared with other segments.
+          final Path cleanupPath = useUniquePath ? writePath : writePath.getParent();
+          try {
+            if (fs.exists(cleanupPath) && !fs.delete(cleanupPath, true)) {
+              log.error("Failed to delete path[%s]", cleanupPath);
+            }
           }
-        }
-        catch (IOException ex) {
-          log.error(ex, "Failed to delete temp directory[%s]", tmpPath.getParent());
+          catch (IOException ex) {
+            log.error(ex, "Failed to delete path[%s]", cleanupPath);
+          }
         }
       }
 
