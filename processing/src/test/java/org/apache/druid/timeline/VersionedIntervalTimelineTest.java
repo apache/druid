@@ -1693,4 +1693,46 @@ public class VersionedIntervalTimelineTest extends VersionedIntervalTimelineTest
         allObjects
     );
   }
+
+  @Test
+  public void testLookupNonFastIntervalSearchBoundaryCases()
+  {
+    // Empty timeline (startKey == null)
+    Assertions.assertTrue(timeline.lookup(Intervals.of("2020-01-01/2020-01-02")).isEmpty());
+
+    add("2020-01-02/2020-01-04", "1", makeNumbered("1", 0, 1));
+    add("2020-01-06/2020-01-08", "1", makeNumbered("1", 0, 2));
+    add("2020-01-10/2020-01-12", "1", makeNumbered("1", 0, 3));
+
+    // Before first interval (startKey == null, early break on first entry)
+    Assertions.assertTrue(timeline.lookup(Intervals.of("2020-01-01/2020-01-02")).isEmpty());
+
+    // Gap between intervals (startKey does not overlap, next entry >= query end)
+    Assertions.assertTrue(timeline.lookup(Intervals.of("2020-01-04/2020-01-06")).isEmpty());
+
+    // After last interval (startKey does not overlap, tailMap is empty)
+    Assertions.assertTrue(timeline.lookup(Intervals.of("2020-01-12/2020-01-15")).isEmpty());
+
+    // Partial overlap with floorKey (2020-01-02/2020-01-04) and next interval (2020-01-06/2020-01-08),
+    // stopping before 2020-01-10/2020-01-12
+    final List<OvershadowableInteger> overlapping = ImmutableList.copyOf(
+        VersionedIntervalTimeline.getAllObjects(timeline.lookup(Intervals.of("2020-01-03/2020-01-07")))
+    );
+    Assertions.assertEquals(
+        ImmutableList.of(
+            new OvershadowableInteger("1", 0, 1),
+            new OvershadowableInteger("1", 0, 2)
+        ),
+        overlapping
+    );
+
+    // Exact start match with floorKey
+    final List<OvershadowableInteger> exactStart = ImmutableList.copyOf(
+        VersionedIntervalTimeline.getAllObjects(timeline.lookup(Intervals.of("2020-01-06/2020-01-07")))
+    );
+    Assertions.assertEquals(
+        ImmutableList.of(new OvershadowableInteger("1", 0, 2)),
+        exactStart
+    );
+  }
 }
