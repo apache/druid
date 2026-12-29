@@ -19,7 +19,7 @@
 
 package org.apache.druid.testing.embedded.utils;
 
-import io.netty.util.SuppressForbidden;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.logger.Logger;
