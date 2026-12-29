@@ -46,6 +46,7 @@ import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.GenericRecord;
@@ -54,6 +55,8 @@ import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.mapping.MappingUtil;
+import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.types.Types;
 import org.joda.time.DateTime;
@@ -278,6 +281,28 @@ public class IcebergInputSourceArrowModeTest
     Assertions.assertEquals(2, rows.size());
     Assertions.assertEquals("Foo", rows.get(0).getDimension("name").get(0));
     Assertions.assertEquals("Bar", rows.get(1).getDimension("name").get(0));
+  }
+
+  @Test
+  public void testArrowReaderRejectsTablesWithNameMapping()
+  {
+    final Table table = testCatalog.retrieveTable(NAMESPACE, TABLENAME);
+    table.updateProperties()
+         .set(TableProperties.DEFAULT_NAME_MAPPING, NameMappingParser.toJson(MappingUtil.create(table.schema())))
+         .commit();
+
+    final IcebergInputSource src = arrowSource(null, null, null);
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec(null, null, DateTimes.utc(0L)),
+        DimensionsSpec.builder().build(),
+        ColumnsFilter.all()
+    );
+
+    final DruidException ex = Assertions.assertThrows(
+        DruidException.class,
+        () -> src.reader(inputRowSchema, null, FileUtils.createTempDir()).read()
+    );
+    Assertions.assertTrue(ex.getMessage().contains(TableProperties.DEFAULT_NAME_MAPPING), ex.getMessage());
   }
 
   @Test

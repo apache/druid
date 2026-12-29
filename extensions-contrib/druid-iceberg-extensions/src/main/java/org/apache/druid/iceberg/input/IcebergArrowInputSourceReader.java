@@ -36,6 +36,7 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.arrow.vectorized.ArrowReader;
 import org.apache.iceberg.arrow.vectorized.ColumnVector;
@@ -65,7 +66,8 @@ import java.util.stream.Collectors;
  *
  * Note: iceberg-arrow currently supports Parquet data files only. ORC and Avro files will throw
  * {@link UnsupportedOperationException} at read time. Delete-file snapshots are rejected because
- * iceberg-arrow does not apply equality or positional deletes.
+ * iceberg-arrow does not apply equality or positional deletes. Tables with a name mapping are rejected because
+ * iceberg-arrow does not apply it.
  */
 public class IcebergArrowInputSourceReader implements InputSourceReader
 {
@@ -115,6 +117,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
   @Override
   public CloseableIterator<InputRow> read(@Nullable final InputStats inputStats) throws IOException
   {
+    validateNoNameMapping(table);
     final TableScan scan = buildScan();
     validateNoDeleteFiles(scan);
     validateDecimalPrecision(scan);
@@ -155,6 +158,21 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
           tasks.close();
         }
       }
+    }
+  }
+
+  private static void validateNoNameMapping(final Table table)
+  {
+    if (table.properties().containsKey(TableProperties.DEFAULT_NAME_MAPPING)) {
+      throw DruidException.forPersona(DruidException.Persona.USER)
+                          .ofCategory(DruidException.Category.UNSUPPORTED)
+                          .build(
+                              "Arrow reader does not support table[%s] with a name mapping (table property[%s]), "
+                              + "because it would match columns by position in data files that have no field IDs. "
+                              + "Set useArrowReader to false for this table.",
+                              table.name(),
+                              TableProperties.DEFAULT_NAME_MAPPING
+                          );
     }
   }
 
