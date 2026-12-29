@@ -33,6 +33,9 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Comparators;
+import org.apache.druid.java.util.emitter.EmittingLogger;
+import org.apache.druid.java.util.emitter.core.Event;
+import org.apache.druid.java.util.emitter.service.AlertEvent;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.metadata.SegmentsMetadataManagerConfig;
@@ -44,6 +47,7 @@ import org.apache.druid.server.coordinator.CreateDataSegments;
 import org.apache.druid.server.coordinator.simulate.BlockingExecutorService;
 import org.apache.druid.server.coordinator.simulate.TestDruidLeaderSelector;
 import org.apache.druid.server.coordinator.simulate.WrappingScheduledExecutorService;
+import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.timeline.DataSegment;
 import org.joda.time.Duration;
 import org.joda.time.Interval;
@@ -109,7 +113,7 @@ public class UnusedSegmentsKillerTest
         (corePoolSize, nameFormat) -> new WrappingScheduledExecutorService(nameFormat, killExecutor, true),
         dataSegmentKiller,
         taskActionTestKit.getTaskLockbox(),
-        taskActionTestKit.getServiceEmitter()
+        emitter
     );
   }
 
@@ -361,6 +365,41 @@ public class UnusedSegmentsKillerTest
 
     // All jobs have been processed
     Assertions.assertFalse(killExecutor.hasPendingTasks());
+  }
+
+  @Test
+  public void test_run_startsQueuedJobs_ifResetMetricAndAlertFail()
+  {
+    final StubServiceEmitter failingEmitter = new StubServiceEmitter()
+    {
+      @Override
+      public void emit(Event event)
+      {
+        if (event instanceof AlertEvent
+            || (event instanceof ServiceMetricEvent
+                && UnusedSegmentsKiller.Metric.QUEUE_RESET_TIME.equals(((ServiceMetricEvent) event).getMetric()))) {
+          throw new ISE("Emitter is failing");
+        }
+        super.emit(event);
+      }
+    };
+    emitter = failingEmitter;
+    initKiller();
+    EmittingLogger.registerEmitter(failingEmitter);
+
+    try {
+      leaderSelector.becomeLeader();
+      storageCoordinator.commitSegments(Set.copyOf(WIKI_SEGMENTS_1X10D), null);
+      storageCoordinator.markAllSegmentsAsUnused(TestDataSource.WIKI);
+
+      killer.run();
+      finishQueuedKillJobs();
+
+      emitter.verifyEmitted(UnusedSegmentsKiller.Metric.PROCESSED_KILL_JOBS, 10);
+    }
+    finally {
+      EmittingLogger.registerEmitter(new NoopServiceEmitter());
+    }
   }
 
   @Test
