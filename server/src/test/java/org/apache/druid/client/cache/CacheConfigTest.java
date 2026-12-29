@@ -84,10 +84,10 @@ public class CacheConfigTest
   @Test
   public void testInjection1()
   {
-    properties.put(PROPERTY_PREFIX + ".numBackgroundThreads", "5");
-    properties.put(PROPERTY_PREFIX + ".populateCache", "true");
-    properties.put(PROPERTY_PREFIX + ".useCache", "true");
-    properties.put(PROPERTY_PREFIX + ".unCacheable", "[\"a\",\"b\"]");
+    properties.setProperty(PROPERTY_PREFIX + ".numBackgroundThreads", "5");
+    properties.setProperty(PROPERTY_PREFIX + ".populateCache", "true");
+    properties.setProperty(PROPERTY_PREFIX + ".useCache", "true");
+    properties.setProperty(PROPERTY_PREFIX + ".unCacheable", "[\"a\",\"b\"]");
 
     configProvider.inject(properties, configurator);
     CacheConfig config = configProvider.get();
@@ -101,9 +101,9 @@ public class CacheConfigTest
   @Test
   public void testInjection2()
   {
-    properties.put(PROPERTY_PREFIX + ".numBackgroundThreads", "99");
-    properties.put(PROPERTY_PREFIX + ".populateCache", "false");
-    properties.put(PROPERTY_PREFIX + ".useCache", "false");
+    properties.setProperty(PROPERTY_PREFIX + ".numBackgroundThreads", "99");
+    properties.setProperty(PROPERTY_PREFIX + ".populateCache", "false");
+    properties.setProperty(PROPERTY_PREFIX + ".useCache", "false");
 
     configProvider.inject(properties, configurator);
     CacheConfig config = configProvider.get();
@@ -117,7 +117,7 @@ public class CacheConfigTest
   public void testValidationError()
   {
     Assertions.assertThrows(ProvisionException.class, () -> {
-      properties.put(PROPERTY_PREFIX + ".numBackgroundThreads", "-1");
+      properties.setProperty(PROPERTY_PREFIX + ".numBackgroundThreads", "-1");
 
       configProvider.inject(properties, configurator);
       CacheConfig config = configProvider.get();
@@ -130,7 +130,7 @@ public class CacheConfigTest
   public void testValidationInsaneError()
   {
     Assertions.assertThrows(ProvisionException.class, () -> {
-      properties.put(PROPERTY_PREFIX + ".numBackgroundThreads", "BABBA YAGA");
+      properties.setProperty(PROPERTY_PREFIX + ".numBackgroundThreads", "BABBA YAGA");
       configProvider.inject(properties, configurator);
       CacheConfig config = configProvider.get();
       throw new IllegalStateException("Should have already failed");
@@ -140,7 +140,7 @@ public class CacheConfigTest
   @Test
   public void testTRUE()
   {
-    properties.put(PROPERTY_PREFIX + ".populateCache", "TRUE");
+    properties.setProperty(PROPERTY_PREFIX + ".populateCache", "TRUE");
     configProvider.inject(properties, configurator);
     CacheConfig config = configProvider.get();
     Assertions.assertTrue(config.isPopulateCache());
@@ -149,7 +149,7 @@ public class CacheConfigTest
   @Test
   public void testUppercaseFalse()
   {
-    properties.put(PROPERTY_PREFIX + ".populateCache", "FALSE");
+    properties.setProperty(PROPERTY_PREFIX + ".populateCache", "FALSE");
     configProvider.inject(properties, configurator);
     CacheConfig config = configProvider.get();
     Assertions.assertFalse(config.isPopulateCache());
@@ -160,7 +160,7 @@ public class CacheConfigTest
   public void testMixedCaseFalseIsRejected()
   {
     Assertions.assertThrows(ProvisionException.class, () -> {
-      properties.put(PROPERTY_PREFIX + ".populateCache", "FaLse");
+      properties.setProperty(PROPERTY_PREFIX + ".populateCache", "FaLse");
       configProvider.inject(properties, configurator);
       CacheConfig config = configProvider.get();
       throw new IllegalStateException("Should have already failed");
@@ -179,7 +179,7 @@ public class CacheConfigTest
     properties.clear();
     configProvider = JsonConfigProvider.of(PROPERTY_PREFIX, CacheConfig.class);
 
-    properties.put(PROPERTY_PREFIX + ".unCacheable", "[]");
+    properties.setProperty(PROPERTY_PREFIX + ".unCacheable", "[]");
     configProvider.inject(properties, configurator);
     CacheConfig config2 = configProvider.get();
     injector.injectMembers(config2);

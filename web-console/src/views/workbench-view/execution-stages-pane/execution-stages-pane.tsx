@@ -94,11 +94,18 @@ const formatRows = formatInteger;
 const formatRowRate = formatInteger;
 const formatFrames = formatInteger;
 
-const formatFileOfTotal = (files: number, totalFiles: number) =>
-  `(${formatInteger(files)} / ${formatInteger(totalFiles)})`;
+// Shows files being read, if any, next to files done: "(3 + 2) / 10" or "3 / 10".
+const formatFileOfTotal = (files: number, activeFiles: number, totalFiles: number) =>
+  activeFiles > 0
+    ? `(${formatInteger(files)} + ${formatInteger(activeFiles)}) / ${formatInteger(totalFiles)}`
+    : `${formatInteger(files)} / ${formatInteger(totalFiles)}`;
 
-const formatFileOfTotalForBrace = (files: number, totalFiles: number) =>
-  `(${formatInteger(files)} /GB ${formatInteger(totalFiles)})`;
+// Widest text formatFileOfTotal can produce for these counts, with some slack.
+const formatFileOfTotalForBrace = (activeFiles: number, totalFiles: number) =>
+  formatFileOfTotal(totalFiles, activeFiles > 0 ? totalFiles : 0, totalFiles).replace(
+    ' / ',
+    ' /GB ',
+  );
 
 function formatLoadTooltip(
   loadFiles: number,
@@ -204,7 +211,10 @@ export const ExecutionStagesPane = React.memo(function ExecutionStagesPane(
   const filesValues = filterMap(stages.stages, stage => {
     const inputFileCount = stages.getTotalInputForStage(stage, 'totalFiles');
     if (!inputFileCount) return;
-    return formatFileOfTotalForBrace(inputFileCount, inputFileCount);
+    return formatFileOfTotalForBrace(
+      stages.getTotalInputForStage(stage, 'activeFiles'),
+      inputFileCount,
+    );
   });
 
   function detailedStats(stage: StageDefinition) {
@@ -242,7 +252,7 @@ export const ExecutionStagesPane = React.memo(function ExecutionStagesPane(
       counterNames.flatMap(counterName =>
         wideCounters.map(wideCounter => wideCounter[counterName]!),
       ),
-      c => (c.totalFiles ? formatFileOfTotalForBrace(c.totalFiles, c.totalFiles) : undefined),
+      c => (c.totalFiles ? formatFileOfTotalForBrace(c.activeFiles, c.totalFiles) : undefined),
     );
     const firstNonInputIndex = counterNames.findIndex(cn => !cn.startsWith('input'));
 
@@ -335,7 +345,8 @@ export const ExecutionStagesPane = React.memo(function ExecutionStagesPane(
             accessor: (d: SimpleWideCounter) =>
               counterNames.reduce((acc, cn) => acc + (d[cn]?.rows || 0), 0),
             className: 'padded',
-            width: 300,
+            // Leave room for the input file counts, if any.
+            width: allBracesFiles.length ? 420 : 300,
             Cell({ original }: { original: SimpleWideCounter }) {
               return (
                 <>
@@ -380,7 +391,7 @@ export const ExecutionStagesPane = React.memo(function ExecutionStagesPane(
                               {' '}
                               &nbsp;{' '}
                               <BracedText
-                                text={formatFileOfTotal(c.files, c.totalFiles)}
+                                text={formatFileOfTotal(c.files, c.activeFiles, c.totalFiles)}
                                 braces={allBracesFiles}
                               />
                             </>
@@ -648,6 +659,7 @@ export const ExecutionStagesPane = React.memo(function ExecutionStagesPane(
             <BracedText
               text={formatFileOfTotal(
                 stages.getTotalCounterForStage(stage, inputCounter, 'files'),
+                stages.getTotalCounterForStage(stage, inputCounter, 'activeFiles'),
                 inputFileCount,
               )}
               braces={filesValues}
@@ -928,7 +940,8 @@ ${title} uncompressed size: ${formatBytesCompact(
           id: 'rows_processed',
           accessor: () => null,
           className: 'padded',
-          width: 200,
+          // Leave room for the input file counts, if any.
+          width: filesValues.length ? 320 : 200,
           Cell({ original }) {
             const stage = original;
             const { input, broadcast } = stage.definition;

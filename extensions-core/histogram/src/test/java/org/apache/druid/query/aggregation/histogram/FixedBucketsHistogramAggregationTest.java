@@ -19,10 +19,13 @@
 
 package org.apache.druid.query.aggregation.histogram;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRowSchema;
+import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.MapBasedRow;
+import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.DelimitedInputFormat;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.TimestampSpec;
@@ -30,13 +33,19 @@ import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.query.aggregation.AggregationTestHelper;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
+import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
 import org.apache.druid.query.groupby.GroupByQueryRunnerTest;
 import org.apache.druid.query.groupby.ResultRow;
+import org.apache.druid.segment.incremental.IncrementalIndex;
+import org.apache.druid.segment.incremental.IncrementalIndexSchema;
+import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -82,7 +91,9 @@ public class FixedBucketsHistogramAggregationTest extends InitializedNullHandlin
   @AfterEach
   public void teardown() throws IOException
   {
-    helper.close();
+    if (helper != null) {
+      helper.close();
+    }
   }
 
   @MethodSource("constructorFeeder")
@@ -172,5 +183,68 @@ public class FixedBucketsHistogramAggregationTest extends InitializedNullHandlin
     );
 
     return seq.toList().get(0).toMapBasedRow(query);
+  }
+
+  @Test
+  public void testFilteredIngestion() throws Exception
+  {
+    ApproximateHistogramDruidModule.registerSerde();
+    final AggregatorFactory filteredByDim = new FilteredAggregatorFactory(
+        new FixedBucketsHistogramAggregatorFactory(
+            "hist_dim",
+            "val",
+            10,
+            0,
+            100,
+            FixedBucketsHistogram.OutlierHandlingMode.OVERFLOW,
+            null
+        ),
+        new SelectorDimFilter("dim", "a", null),
+        "hist_dim"
+    );
+    final AggregatorFactory nestedFilteredBySameCol = new FilteredAggregatorFactory(
+        new FilteredAggregatorFactory(
+            new FixedBucketsHistogramAggregatorFactory(
+                "hist_same",
+                "val",
+                10,
+                0,
+                100,
+                FixedBucketsHistogram.OutlierHandlingMode.OVERFLOW,
+                null
+            ),
+            new SelectorDimFilter("val", "25", null)
+        ),
+        new SelectorDimFilter("dim", "a", null),
+        "hist_same"
+    );
+
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withDimensionsSpec(DimensionsSpec.EMPTY)
+                    .withMetrics(filteredByDim, nestedFilteredBySameCol)
+                    .withRollup(true)
+                    .build()
+            )
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      index.add(new MapBasedInputRow(0L, List.of(), ImmutableMap.of("dim", "a", "val", 25)));
+      index.add(new MapBasedInputRow(0L, List.of(), ImmutableMap.of("dim", "a", "val", 75)));
+      index.add(new MapBasedInputRow(0L, List.of(), ImmutableMap.of("dim", "b", "val", "not-a-number")));
+
+      final Row row = index.iterator().next();
+      final FixedBucketsHistogram histByDim = (FixedBucketsHistogram) row.getRaw("hist_dim");
+      Assertions.assertEquals(2L, histByDim.getCount());
+      Assertions.assertEquals(25.0, histByDim.getMin(), 0.0001);
+      Assertions.assertEquals(75.0, histByDim.getMax(), 0.0001);
+
+      final FixedBucketsHistogram histSameCol = (FixedBucketsHistogram) row.getRaw("hist_same");
+      Assertions.assertEquals(1L, histSameCol.getCount());
+      Assertions.assertEquals(25.0, histSameCol.getMin(), 0.0001);
+      Assertions.assertEquals(25.0, histSameCol.getMax(), 0.0001);
+    }
   }
 }

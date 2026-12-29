@@ -99,7 +99,7 @@ public class LookupListeningAnnouncerConfigTest
   {
     final String lookupTier = "some_tier";
     final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTier", lookupTier);
+    properties.setProperty(PROPERTY_BASE + ".lookupTier", lookupTier);
     final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
         PROPERTY_BASE,
         LookupListeningAnnouncerConfig.class
@@ -114,7 +114,7 @@ public class LookupListeningAnnouncerConfigTest
   {
     Assertions.assertThrows(NullPointerException.class, () -> {
       final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-      properties.put(PROPERTY_BASE + ".lookupTier", "");
+      properties.setProperty(PROPERTY_BASE + ".lookupTier", "");
       final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
           PROPERTY_BASE,
           LookupListeningAnnouncerConfig.class
@@ -129,7 +129,7 @@ public class LookupListeningAnnouncerConfigTest
   public void testDatasourceInjection()
   {
     final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
+    properties.setProperty(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
     final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
         PROPERTY_BASE,
         LookupListeningAnnouncerConfig.class
@@ -153,8 +153,8 @@ public class LookupListeningAnnouncerConfigTest
     Assertions.assertThrows(IllegalArgumentException.class, () -> {
       final String lookupTier = "some_tier";
       final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-      properties.put(PROPERTY_BASE + ".lookupTier", lookupTier);
-      properties.put(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
+      properties.setProperty(PROPERTY_BASE + ".lookupTier", lookupTier);
+      properties.setProperty(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
       final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
           PROPERTY_BASE,
           LookupListeningAnnouncerConfig.class
@@ -180,7 +180,7 @@ public class LookupListeningAnnouncerConfigTest
             new LookupModule()
         ));
     final JsonConfigurator configurator = injector.getBinding(JsonConfigurator.class).getProvider().get();
-    properties.put(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
+    properties.setProperty(PROPERTY_BASE + ".lookupTierIsDatasource", "true");
     final JsonConfigProvider<LookupListeningAnnouncerConfig> configProvider = JsonConfigProvider.of(
         PROPERTY_BASE,
         LookupListeningAnnouncerConfig.class

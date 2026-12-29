@@ -125,6 +125,54 @@ public class BytesCountingInputEntityTest
     Assertions.assertEquals(bufferSize, inputStats.getProcessedBytes());
   }
 
+  @Test
+  public void testOpenSeekableCountsLengthOfEntity() throws IOException
+  {
+    final byte[] bytes = new byte[100];
+    final SeekableInput seekableInput = new SeekableInput()
+    {
+      @Override
+      public long length()
+      {
+        return bytes.length;
+      }
+
+      @Override
+      public void readFully(long position, byte[] buf, int off, int len)
+      {
+        System.arraycopy(bytes, (int) position, buf, off, len);
+      }
+
+      @Override
+      public void close()
+      {
+      }
+    };
+    final BytesCountingInputEntity inputEntity = new BytesCountingInputEntity(
+        new ByteEntity(bytes)
+        {
+          @Override
+          public SeekableInput openSeekable()
+          {
+            return seekableInput;
+          }
+        },
+        inputStats
+    );
+
+    inputEntity.openSeekable().readFully(10, new byte[5], 0, 5);
+    Assertions.assertEquals(bytes.length, inputStats.getProcessedBytes());
+  }
+
+  @Test
+  public void testOpenSeekableUnsupported() throws IOException
+  {
+    final BytesCountingInputEntity inputEntity =
+        new BytesCountingInputEntity(new ByteEntity(new byte[100]), inputStats);
+    Assertions.assertNull(inputEntity.openSeekable());
+    Assertions.assertEquals(0, inputStats.getProcessedBytes());
+  }
+
   private void writeBytesToFile(File sourceFile, int numBytes) throws IOException
   {
     if (!sourceFile.exists()) {

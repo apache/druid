@@ -1,0 +1,85 @@
+# testUnionAllTablesSharedConstantGroupBy case-crc:94f17803
+# quidem testcase reason: IMPROVED_PLAN
+!set debug true
+!set defaultTimeout 300000
+!set maxScatterGatherBytes 9223372036854775807
+!set plannerStrategy DECOUPLED
+!set sqlCurrentTimestamp 2000-01-01T00:00:00Z
+!set sqlQueryId dummy
+!set outputformat mysql
+!use druidtest:///
+SELECT k, dim1, COUNT(*)
+FROM (SELECT 'x' AS k, dim1 FROM foo UNION ALL SELECT 'x' AS k, dim1 FROM numfoo)
+GROUP BY k, dim1
+;
++---+------+--------+
+| k | dim1 | EXPR$2 |
++---+------+--------+
+| x |      |      2 |
+| x | 1    |      2 |
+| x | 10.1 |      2 |
+| x | 2    |      2 |
+| x | abc  |      2 |
+| x | def  |      2 |
++---+------+--------+
+(6 rows)
+
+!ok
+LogicalProject(k=['x'], dim1=[$0], EXPR$2=[$1])
+  LogicalAggregate(group=[{0}], EXPR$2=[COUNT()])
+    LogicalUnion(all=[true])
+      LogicalProject(dim1=[$1])
+        LogicalTableScan(table=[[druid, foo]])
+      LogicalProject(dim1=[$1])
+        LogicalTableScan(table=[[druid, numfoo]])
+
+!logicalPlan
+DruidProject(k=['x'], dim1=[$0], EXPR$2=[$1], druid=[logical])
+  DruidAggregate(group=[{0}], EXPR$2=[COUNT()], druid=[logical])
+    DruidUnion(all=[true])
+      DruidProject(dim1=[$1], druid=[logical])
+        DruidTableScan(table=[[druid, foo]], druid=[logical])
+      DruidProject(dim1=[$1], druid=[logical])
+        DruidTableScan(table=[[druid, numfoo]], druid=[logical])
+
+!druidPlan
+{
+  "queryType" : "groupBy",
+  "dataSource" : {
+    "type" : "union",
+    "dataSources" : [ {
+      "type" : "table",
+      "name" : "foo"
+    }, {
+      "type" : "table",
+      "name" : "numfoo"
+    } ]
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "granularity" : {
+    "type" : "all"
+  },
+  "dimensions" : [ {
+    "type" : "default",
+    "dimension" : "dim1",
+    "outputName" : "d0",
+    "outputType" : "STRING"
+  } ],
+  "aggregations" : [ {
+    "type" : "count",
+    "name" : "a0"
+  } ],
+  "postAggregations" : [ {
+    "type" : "expression",
+    "name" : "p0",
+    "expression" : "'x'",
+    "outputType" : "STRING"
+  } ],
+  "limitSpec" : {
+    "type" : "NoopLimitSpec"
+  }
+}
+!nativePlan

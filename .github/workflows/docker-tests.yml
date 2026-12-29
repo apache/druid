@@ -26,6 +26,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Pull Docker Hub images through a mirror
+        # Covers the Dockerfile base images and the Testcontainers images, so a Docker Hub outage does not fail the job
+        run: ./.github/scripts/docker_hub_mirror
       - name: Set Docker image env var
         run: echo "DRUID_DIST_IMAGE_NAME=apache/druid:docker-tests" >> $GITHUB_ENV
       - name: Setup Java

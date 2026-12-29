@@ -25,12 +25,14 @@ import com.google.common.collect.ImmutableMap;
 import nl.jqno.equalsverifier.EqualsVerifier;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
+import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.DoubleDimensionSchema;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.jackson.AggregatorsModule;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.granularity.Granularities;
@@ -41,13 +43,22 @@ import org.apache.druid.math.expr.Parser;
 import org.apache.druid.query.aggregation.Aggregator;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.aggregation.cardinality.CardinalityAggregatorFactory;
+import org.apache.druid.query.aggregation.firstlast.first.StringFirstAggregatorFactory;
+import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
+import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.expression.TestExprMacroTable;
+import org.apache.druid.query.filter.ExpressionDimFilter;
+import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
+import org.apache.druid.segment.DimensionIndexer;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.TestColumnSelectorFactory;
 import org.apache.druid.segment.TestObjectColumnSelector;
+import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.virtual.ExpressionSelectors;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
@@ -811,5 +822,193 @@ public class OnheapIncrementalIndexTest extends InitializedNullHandlingTest
         .addColumnSelector("other", valueSelector)
         .addCapabilities("other", null);
     return new OnheapIncrementalIndex.CachingColumnSelectorFactory(delegate);
+  }
+
+  @Test
+  public void testFilteredComplexMetricsIngestion() throws Exception
+  {
+    AggregatorsModule.registerComplexMetricsAndSerde();
+    final AggregatorFactory huAgg = new FilteredAggregatorFactory(
+        new HyperUniquesAggregatorFactory("hu", "val", false, true),
+        new SelectorDimFilter("dim", "a", null),
+        "hu"
+    );
+    final AggregatorFactory stringFirstAgg = new FilteredAggregatorFactory(
+        new StringFirstAggregatorFactory("sf", "val", null, 1024),
+        new SelectorDimFilter("dim", "a", null),
+        "sf"
+    );
+    final AggregatorFactory cardinalityAgg = new FilteredAggregatorFactory(
+        new CardinalityAggregatorFactory("card", null, List.of(DefaultDimensionSpec.of("val")), false, true),
+        new SelectorDimFilter("dim", "a", null),
+        "card"
+    );
+    final AggregatorFactory nestedAgg = new FilteredAggregatorFactory(
+        new FilteredAggregatorFactory(
+            new HyperUniquesAggregatorFactory("hu_nested", "val", false, true),
+            new SelectorDimFilter("dim2", "y", null)
+        ),
+        new SelectorDimFilter("dim", "a", null),
+        "hu_nested"
+    );
+
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withQueryGranularity(Granularities.MINUTE)
+                    .withDimensionsSpec(DimensionsSpec.EMPTY)
+                    .withMetrics(huAgg, stringFirstAgg, cardinalityAgg, nestedAgg)
+                    .withRollup(true)
+                    .build()
+            )
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      index.add(new MapBasedInputRow(10L, List.of(), ImmutableMap.of("dim", "b", "dim2", "y", "val", "ignored")));
+      index.add(new MapBasedInputRow(20L, List.of(), ImmutableMap.of("dim", "a", "dim2", "n", "val", "v1")));
+      index.add(new MapBasedInputRow(30L, List.of(), ImmutableMap.of("dim", "a", "dim2", "y", "val", "v2")));
+
+      Assertions.assertEquals(1, index.numRows());
+      final Row row = index.iterator().next();
+      Assertions.assertEquals(2L, huAgg.finalizeComputation(row.getRaw("hu")));
+      Assertions.assertEquals("v1", stringFirstAgg.finalizeComputation(row.getRaw("sf")));
+      Assertions.assertEquals(2L, cardinalityAgg.finalizeComputation(row.getRaw("card")));
+      Assertions.assertEquals(1L, nestedAgg.finalizeComputation(row.getRaw("hu_nested")));
+    }
+  }
+
+  @Test
+  public void testFilteredComplexMetricSameColumnAsFilterAcrossRollupKeys() throws Exception
+  {
+    AggregatorsModule.registerComplexMetricsAndSerde();
+    final AggregatorFactory huSameCol = new FilteredAggregatorFactory(
+        new HyperUniquesAggregatorFactory("hu_same", "val", false, true),
+        new SelectorDimFilter("val", "a", null),
+        "hu_same"
+    );
+    final AggregatorFactory sfExprSameCol = new FilteredAggregatorFactory(
+        new StringFirstAggregatorFactory("sf_expr", "val", null, 1024),
+        new ExpressionDimFilter("val == 'a'", TestExprMacroTable.INSTANCE),
+        "sf_expr"
+    );
+    final AggregatorFactory huVirtualFilter = new FilteredAggregatorFactory(
+        new HyperUniquesAggregatorFactory("hu_vc", "val", false, true),
+        new SelectorDimFilter("v_val", "a_sfx", null),
+        "hu_vc"
+    );
+
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withDimensionsSpec(new DimensionsSpec(List.of(new StringDimensionSchema("key"))))
+                    .withVirtualColumns(
+                        VirtualColumns.create(
+                            new ExpressionVirtualColumn(
+                                "v_val",
+                                "concat(val, '_sfx')",
+                                ColumnType.STRING,
+                                TestExprMacroTable.INSTANCE
+                            )
+                        )
+                    )
+                    .withMetrics(huSameCol, sfExprSameCol, huVirtualFilter)
+                    .withRollup(true)
+                    .build()
+            )
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      index.add(new MapBasedInputRow(10L, List.of("key"), ImmutableMap.of("key", "k1", "val", "a")));
+      index.add(new MapBasedInputRow(20L, List.of("key"), ImmutableMap.of("key", "k2", "val", "b")));
+      index.add(new MapBasedInputRow(30L, List.of("key"), ImmutableMap.of("key", "k3", "val", "a")));
+
+      final Map<String, Row> rowsByKey = new LinkedHashMap<>();
+      for (final Row row : index) {
+        rowsByKey.put(row.getDimension("key").get(0), row);
+      }
+
+      Assertions.assertEquals(1L, huSameCol.finalizeComputation(rowsByKey.get("k1").getRaw("hu_same")));
+      Assertions.assertEquals("a", sfExprSameCol.finalizeComputation(rowsByKey.get("k1").getRaw("sf_expr")));
+      Assertions.assertEquals(1L, huVirtualFilter.finalizeComputation(rowsByKey.get("k1").getRaw("hu_vc")));
+
+      Assertions.assertEquals(0L, huSameCol.finalizeComputation(rowsByKey.get("k2").getRaw("hu_same")));
+      Assertions.assertNull(sfExprSameCol.finalizeComputation(rowsByKey.get("k2").getRaw("sf_expr")));
+      Assertions.assertEquals(0L, huVirtualFilter.finalizeComputation(rowsByKey.get("k2").getRaw("hu_vc")));
+
+      Assertions.assertEquals(1L, huSameCol.finalizeComputation(rowsByKey.get("k3").getRaw("hu_same")));
+      Assertions.assertEquals("a", sfExprSameCol.finalizeComputation(rowsByKey.get("k3").getRaw("sf_expr")));
+      Assertions.assertEquals(1L, huVirtualFilter.finalizeComputation(rowsByKey.get("k3").getRaw("hu_vc")));
+    }
+  }
+
+  @Test
+  public void testProjectionWithFilteredComplexMetric() throws Exception
+  {
+    AggregatorsModule.registerComplexMetricsAndSerde();
+    final AggregatorFactory baseFilteredHu = new FilteredAggregatorFactory(
+        new HyperUniquesAggregatorFactory("hu_base", "val", false, true),
+        new SelectorDimFilter("dim", "a", null),
+        "hu_base"
+    );
+    final AggregatorFactory projFilteredSf = new FilteredAggregatorFactory(
+        new StringFirstAggregatorFactory("sf_proj", "val", null, 1024),
+        new SelectorDimFilter("val", "v2", null),
+        "sf_proj"
+    );
+    final AggregateProjectionSpec projectionSpec =
+        AggregateProjectionSpec.builder("proj")
+                               .groupingColumns(new StringDimensionSchema("dim"))
+                               .aggregators(
+                                   baseFilteredHu.getCombiningFactory(),
+                                   projFilteredSf
+                               )
+                               .build();
+
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withDimensionsSpec(
+                        new DimensionsSpec(
+                            List.of(new StringDimensionSchema("dim"), new StringDimensionSchema("val"))
+                        )
+                    )
+                    .withMetrics(baseFilteredHu)
+                    .withProjections(List.of(projectionSpec))
+                    .withRollup(true)
+                    .build()
+            )
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      index.add(new MapBasedInputRow(10L, List.of("dim", "val"), ImmutableMap.of("dim", "a", "val", "v1")));
+      index.add(new MapBasedInputRow(20L, List.of("dim", "val"), ImmutableMap.of("dim", "a", "val", "v2")));
+      index.add(new MapBasedInputRow(30L, List.of("dim", "val"), ImmutableMap.of("dim", "b", "val", "v1")));
+
+      final IncrementalIndexRowSelector projection = index.getProjection("proj");
+      Assertions.assertNotNull(projection);
+      final int huOffset = projection.getMetric("hu_base").getIndex();
+      final int sfOffset = projection.getMetric("sf_proj").getIndex();
+      final IncrementalIndex.DimensionDesc dimDesc = projection.getDimension("dim");
+
+      final Map<String, Object> huByDim = new LinkedHashMap<>();
+      final Map<String, Object> sfByDim = new LinkedHashMap<>();
+      @SuppressWarnings("rawtypes")
+      final DimensionIndexer dimIndexer = dimDesc.getIndexer();
+      for (final IncrementalIndexRow row : projection.getFacts().keySet()) {
+        final String dim = String.valueOf(
+            dimIndexer.convertUnsortedEncodedKeyComponentToActualList(row.getDims()[dimDesc.getIndex()])
+        );
+        huByDim.put(dim, baseFilteredHu.finalizeComputation(projection.getMetricObjectValue(row.getRowIndex(), huOffset)));
+        sfByDim.put(dim, projFilteredSf.finalizeComputation(projection.getMetricObjectValue(row.getRowIndex(), sfOffset)));
+      }
+
+      Assertions.assertEquals(2L, huByDim.get("a"));
+      Assertions.assertEquals(0L, huByDim.get("b"));
+      Assertions.assertEquals("v2", sfByDim.get("a"));
+      Assertions.assertNull(sfByDim.get("b"));
+    }
   }
 }

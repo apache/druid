@@ -70,6 +70,7 @@ import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.server.broker.BrokerDynamicConfig;
 import org.apache.druid.server.broker.QueryConfigSnapshot;
+import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.security.Access;
 import org.apache.druid.server.security.Action;
@@ -108,6 +109,7 @@ public class QueryLifecycleTest
   private static final String DATASOURCE = "some_datasource";
   private static final String IDENTITY = "some_identity";
   private static final String AUTHORIZER = "some_authorizer";
+  private static final String AUTHENTICATOR = "some_authenticator";
 
   private static final Resource RESOURCE = new Resource(DATASOURCE, ResourceType.DATASOURCE);
 
@@ -171,12 +173,16 @@ public class QueryLifecycleTest
     runner = EasyMock.createMock(QueryRunner.class);
     metrics = EasyMock.createNiceMock(QueryMetrics.class);
     authenticationResult = EasyMock.createMock(AuthenticationResult.class);
+    EasyMock.expect(authenticationResult.getAuthenticatedBy()).andReturn(AUTHENTICATOR).anyTimes();
     authConfig = new AuthConfig();
     policyEnforcer = NoopPolicyEnforcer.instance();
 
     injector = Guice.createInjector(
         BoundFieldModule.of(this),
-        binder -> binder.bindScope(LazySingleton.class, Scopes.SINGLETON),
+        binder -> {
+          binder.bindScope(LazySingleton.class, Scopes.SINGLETON);
+          binder.bind(ServerConfig.class).toInstance(new ServerConfig());
+        },
         DruidBinders::systemTableDescriptorBinder
     );
   }
@@ -222,6 +228,58 @@ public class QueryLifecycleTest
 
     QueryLifecycle lifecycle = createLifecycle();
     lifecycle.runSimple(query, authenticationResult, AuthorizationResult.ALLOW_NO_RESTRICTION);
+  }
+
+  @Test
+  public void testRunSimple_registersRunningQuery()
+  {
+    final RunningQueryRegistry registry = new RunningQueryRegistry();
+    final QueryLifecycle lifecycle = new QueryLifecycle(
+        conglomerate,
+        texasRanger,
+        metricsFactory,
+        emitter,
+        requestLogger,
+        authzMapper,
+        authConfig,
+        policyEnforcer,
+        new QueryConfigSnapshot(QueryContext.empty(), null),
+        Map.of(),
+        registry,
+        System.currentTimeMillis(),
+        System.nanoTime()
+    );
+
+    EasyMock.expect(queryConfig.getContext()).andReturn(QueryContext.empty()).anyTimes();
+    EasyMock.expect(authenticationResult.getIdentity()).andReturn(IDENTITY).anyTimes();
+    EasyMock.expect(conglomerate.getToolChest(EasyMock.anyObject()))
+            .andReturn(toolChest)
+            .once();
+    EasyMock.expect(texasRanger.getQueryRunnerForIntervals(EasyMock.anyObject(), EasyMock.anyObject()))
+            .andReturn(runner)
+            .once();
+    EasyMock.expect(toolChest.makeMetrics(EasyMock.anyObject())).andReturn(metrics).once();
+    EasyMock.expect(runner.run(EasyMock.anyObject(), EasyMock.anyObject()))
+            .andAnswer(() -> {
+              // While the query is running, it is present in the registry.
+              final List<RunningQueryRegistry.Entry> runningQueries = registry.getAll();
+              Assertions.assertEquals(1, runningQueries.size());
+              Assertions.assertEquals(lifecycle.getQueryId(), runningQueries.get(0).getQueryId());
+              Assertions.assertEquals("timeseries", runningQueries.get(0).getQueryType());
+              Assertions.assertEquals(ImmutableList.of(DATASOURCE), runningQueries.get(0).getDatasources());
+              Assertions.assertEquals(IDENTITY, runningQueries.get(0).getIdentity());
+              return Sequences.empty();
+            })
+            .once();
+
+    replayAll();
+
+    lifecycle.runSimple(query, authenticationResult, AuthorizationResult.ALLOW_NO_RESTRICTION)
+             .getResults()
+             .toList();
+
+    // Once the query finishes, it is removed from the registry.
+    Assertions.assertTrue(registry.getAll().isEmpty());
   }
 
   @Test
@@ -920,6 +978,7 @@ public class QueryLifecycleTest
             BrokerDynamicConfig.builder().withQueryBlocklist(ImmutableList.of(rule)).build()
         ),
         Map.of(),
+        new RunningQueryRegistry(),
         System.currentTimeMillis(),
         System.nanoTime()
     );
@@ -973,6 +1032,7 @@ public class QueryLifecycleTest
             BrokerDynamicConfig.builder().withQueryBlocklist(ImmutableList.of(rule)).build()
         ),
         Map.of(),
+        new RunningQueryRegistry(),
         System.currentTimeMillis(),
         System.nanoTime()
     );
@@ -1242,6 +1302,7 @@ public class QueryLifecycleTest
         policyEnforcer,
         new QueryConfigSnapshot(QueryContext.empty(), BrokerDynamicConfig.builder().build()),
         Map.of("server_properties", descriptor),
+        new RunningQueryRegistry(),
         System.currentTimeMillis(),
         System.nanoTime()
     );

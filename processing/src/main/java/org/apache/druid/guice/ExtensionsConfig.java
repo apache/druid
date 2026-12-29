@@ -29,6 +29,8 @@ import java.util.LinkedHashSet;
 public class ExtensionsConfig
 {
   public static final String PROPERTY_BASE = "druid.extensions";
+  private static final String MODULES_FOR_EMBEDDED_TEST = "modulesForEmbeddedTest";
+  public static final String MODULES_FOR_EMBEDDED_TEST_PROPERTY = PROPERTY_BASE + "." + MODULES_FOR_EMBEDDED_TEST;
 
   @JsonProperty
   @NotNull
@@ -43,7 +45,7 @@ public class ExtensionsConfig
   @JsonProperty
   private LinkedHashSet<String> loadList;
 
-  @JsonProperty
+  @JsonProperty(MODULES_FOR_EMBEDDED_TEST)
   private LinkedHashSet<String> modulesForEmbeddedTest = null;
 
   public boolean searchCurrentClassloader()

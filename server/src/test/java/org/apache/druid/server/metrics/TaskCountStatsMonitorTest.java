@@ -19,7 +19,6 @@
 
 package org.apache.druid.server.metrics;
 
-import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
 import org.apache.druid.server.coordinator.stats.CoordinatorRunStats;
@@ -29,10 +28,10 @@ import org.apache.druid.server.coordinator.stats.RowKey;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
-import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public class TaskCountStatsMonitorTest
 {
@@ -47,46 +46,18 @@ public class TaskCountStatsMonitorTest
   @BeforeEach
   public void setUp()
   {
-    statsProvider = new TaskCountStatsProvider()
-    {
-      @Override
-      public Map<RowKey, Long> getSuccessfulTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 1L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getFailedTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 1L, TASK_METRIC_KEY2, 1L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getRunningTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 1L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getPendingTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 2L);
-      }
-
-      @Override
-      public Map<RowKey, Long> getWaitingTaskCount()
-      {
-        return ImmutableMap.of(TASK_METRIC_KEY1, 2L, TASK_METRIC_KEY2, 1L);
-      }
-
-      @Override
-      public CoordinatorRunStats getStats()
-      {
-        final CoordinatorRunStats stats = new CoordinatorRunStats();
-        stats.add(Stat.INFO_1, 10);
-        stats.addToSegmentStat(Stat.DEBUG_1, "hot", "wiki", 20);
-        return stats;
-      }
+    statsProvider = () -> {
+      final CoordinatorRunStats stats = new CoordinatorRunStats();
+      stats.add(Stat.SUCCESS, TASK_METRIC_KEY1, 1L);
+      stats.add(Stat.FAILED, TASK_METRIC_KEY1, 1L);
+      stats.add(Stat.FAILED, TASK_METRIC_KEY2, 1L);
+      stats.add(Stat.RUNNING, TASK_METRIC_KEY1, 1L);
+      stats.add(Stat.PENDING, TASK_METRIC_KEY1, 2L);
+      stats.add(Stat.WAITING, TASK_METRIC_KEY1, 2L);
+      stats.add(Stat.WAITING, TASK_METRIC_KEY2, 1L);
+      stats.add(Stat.INFO_1, 10);
+      stats.addToSegmentStat(Stat.DEBUG_1, "hot", "wiki", 20);
+      return stats;
     };
   }
 
@@ -118,15 +89,16 @@ public class TaskCountStatsMonitorTest
                                       .with(Dimension.TASK_TYPE, "index_kafka")
                                       .with(Dimension.SUPERVISOR_ID, "s1")
                                       .build();
-    final TaskCountStatsProvider provider = Mockito.mock(TaskCountStatsProvider.class);
-    Mockito.when(provider.getRunningTaskCount())
-           .thenReturn(ImmutableMap.of(streamingKey, 3L, TASK_METRIC_KEY2, 1L, RowKey.empty(), 1L));
+    final CoordinatorRunStats stats = new CoordinatorRunStats();
+    stats.add(Stat.RUNNING, streamingKey, 3L);
+    stats.add(Stat.RUNNING, TASK_METRIC_KEY2, 1L);
+    stats.add(Stat.RUNNING, RowKey.empty(), 1L);
 
     final StubServiceEmitter emitter = new StubServiceEmitter("service", "host");
-    new TaskCountStatsMonitor(provider).doMonitor(emitter);
+    new TaskCountStatsMonitor(() -> stats).doMonitor(emitter);
 
     Assertions.assertEquals(
-        List.of(
+        Set.of(
             Map.of("dataSource", "d1", "taskType", "index_kafka", "supervisorId", "s1"),
             Map.of("dataSource", "d1", "taskType", "kill"),
             Map.of()
@@ -134,12 +106,17 @@ public class TaskCountStatsMonitorTest
         emitter.getMetricEvents("task/running/count")
                .stream()
                .map(ServiceMetricEvent::getUserDims)
-               .toList()
+               .collect(Collectors.toSet())
     );
   }
 
   private static class Stat
   {
+    static final CoordinatorStat SUCCESS = CoordinatorStat.toDebugAndEmit("success", "task/success/count");
+    static final CoordinatorStat FAILED = CoordinatorStat.toDebugAndEmit("failed", "task/failed/count");
+    static final CoordinatorStat RUNNING = CoordinatorStat.toDebugAndEmit("running", "task/running/count");
+    static final CoordinatorStat PENDING = CoordinatorStat.toDebugAndEmit("pending", "task/pending/count");
+    static final CoordinatorStat WAITING = CoordinatorStat.toDebugAndEmit("waiting", "task/waiting/count");
     static final CoordinatorStat INFO_1 = CoordinatorStat.toLogAndEmit("i1", "info/1", CoordinatorStat.Level.INFO);
     static final CoordinatorStat DEBUG_1 = CoordinatorStat.toDebugAndEmit("d1", "debug/1");
   }

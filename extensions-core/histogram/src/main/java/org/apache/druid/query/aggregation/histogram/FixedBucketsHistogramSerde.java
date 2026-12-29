@@ -69,12 +69,20 @@ public class FixedBucketsHistogramSerde extends ComplexMetricSerde
         throw new UnsupportedOperationException("extractValue without an aggregator factory is not supported.");
       }
 
+      @Nullable
       @Override
       public FixedBucketsHistogram extractValue(InputRow inputRow, String metricName, AggregatorFactory agg)
       {
-        Object rawValue = inputRow.getRaw(metricName);
+        final Object rawValue = inputRow.getRaw(metricName);
+        if (rawValue instanceof FixedBucketsHistogram) {
+          return (FixedBucketsHistogram) rawValue;
+        }
+        if (rawValue == null && !(agg instanceof FixedBucketsHistogramAggregatorFactory)) {
+          // Passthrough aggregators do not have bucket settings for a missing value.
+          return null;
+        }
 
-        FixedBucketsHistogramAggregatorFactory aggregatorFactory = (FixedBucketsHistogramAggregatorFactory) agg;
+        final FixedBucketsHistogramAggregatorFactory aggregatorFactory = (FixedBucketsHistogramAggregatorFactory) agg;
 
         if (rawValue == null) {
           FixedBucketsHistogram fbh = new FixedBucketsHistogram(
@@ -94,8 +102,6 @@ public class FixedBucketsHistogramSerde extends ComplexMetricSerde
           );
           fbh.add(((Number) rawValue).doubleValue());
           return fbh;
-        } else if (rawValue instanceof FixedBucketsHistogram) {
-          return (FixedBucketsHistogram) rawValue;
         } else if (rawValue instanceof String) {
           Number numberAttempt;
           try {

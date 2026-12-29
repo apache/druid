@@ -26,9 +26,19 @@ import javax.script.ScriptContext;
 import javax.script.ScriptEngine;
 import javax.script.ScriptEngineManager;
 import javax.script.ScriptException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 
 public class JavaScriptUtil
 {
+  /**
+   * Compiles {@code function} and returns it as an implementation of {@code interfaceClass}.
+   * <p>
+   * The returned object is safe to call from several threads at once. The compiled function runs in a single GraalJS
+   * context, which different threads may use, but not at the same time: an overlapping call fails with
+   * "Multi threaded access requested by thread ... but is not allowed for language(s) js". Selector strategies are
+   * called concurrently, for example by the Jetty threads of the Router, so calls are serialized.
+   */
   public static <T> T compileSelectorFunction(Class<T> interfaceClass, String function)
   {
     final ScriptEngine engine = new ScriptEngineManager().getEngineByName("javascript");
@@ -36,10 +46,35 @@ public class JavaScriptUtil
     bindings.put("polyglot.js.nashorn-compat", true);
     try {
       ((Compilable) engine).compile("var apply = " + function).eval();
-      return ((Invocable) engine).getInterface(interfaceClass);
+      return synchronizedInterface(interfaceClass, ((Invocable) engine).getInterface(interfaceClass));
     }
     catch (ScriptException e) {
       throw new RuntimeException(e);
     }
+  }
+
+  /**
+   * Returns an implementation of {@code interfaceClass} that calls {@code delegate} while holding a lock, so that at
+   * most one thread at a time runs code in the script context behind {@code delegate}.
+   */
+  private static <T> T synchronizedInterface(Class<T> interfaceClass, T delegate)
+  {
+    final Object lock = new Object();
+    return interfaceClass.cast(
+        Proxy.newProxyInstance(
+            interfaceClass.getClassLoader(),
+            new Class<?>[]{interfaceClass},
+            (proxy, method, args) -> {
+              synchronized (lock) {
+                try {
+                  return method.invoke(delegate, args);
+                }
+                catch (InvocationTargetException e) {
+                  throw e.getCause();
+                }
+              }
+            }
+        )
+    );
   }
 }

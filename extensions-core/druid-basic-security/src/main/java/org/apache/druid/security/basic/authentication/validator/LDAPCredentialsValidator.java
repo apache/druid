@@ -122,31 +122,31 @@ public class LDAPCredentialsValidator implements CredentialsValidator
   Properties bindProperties(BasicAuthLDAPConfig ldapConfig)
   {
     Properties properties = commonProperties(ldapConfig);
-    properties.put(Context.SECURITY_PRINCIPAL, ldapConfig.getBindUser());
-    properties.put(Context.SECURITY_CREDENTIALS, ldapConfig.getBindPassword().getPassword());
+    properties.setProperty(Context.SECURITY_PRINCIPAL, ldapConfig.getBindUser());
+    properties.setProperty(Context.SECURITY_CREDENTIALS, ldapConfig.getBindPassword().getPassword());
     return properties;
   }
 
   Properties userProperties(BasicAuthLDAPConfig ldapConfig, LdapName userDn, char[] password)
   {
     Properties properties = commonProperties(ldapConfig);
-    properties.put(Context.SECURITY_PRINCIPAL, userDn.toString());
-    properties.put(Context.SECURITY_CREDENTIALS, String.valueOf(password));
+    properties.setProperty(Context.SECURITY_PRINCIPAL, userDn.toString());
+    properties.setProperty(Context.SECURITY_CREDENTIALS, String.valueOf(password));
     return properties;
   }
 
   Properties commonProperties(BasicAuthLDAPConfig ldapConfig)
   {
     Properties properties = new Properties();
-    properties.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.ldap.LdapCtxFactory");
-    properties.put(Context.PROVIDER_URL, ldapConfig.getUrl());
-    properties.put(Context.SECURITY_AUTHENTICATION, "simple");
+    properties.setProperty(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.ldap.LdapCtxFactory");
+    properties.setProperty(Context.PROVIDER_URL, ldapConfig.getUrl());
+    properties.setProperty(Context.SECURITY_AUTHENTICATION, "simple");
     if (StringUtils.toLowerCase(ldapConfig.getUrl()).startsWith("ldaps://")) {
-      properties.put(Context.SECURITY_PROTOCOL, "ssl");
-      properties.put("java.naming.ldap.factory.socket", BasicSecuritySSLSocketFactory.class.getName());
+      properties.setProperty(Context.SECURITY_PROTOCOL, "ssl");
+      properties.setProperty("java.naming.ldap.factory.socket", BasicSecuritySSLSocketFactory.class.getName());
     }
     if (null != overrideProperties) {
-      properties.putAll(overrideProperties);
+      overrideProperties.stringPropertyNames().forEach(propertyName -> properties.setProperty(propertyName, overrideProperties.getProperty(propertyName)));
     }
     return properties;
   }

@@ -47,6 +47,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  */
 public class EvalTest extends InitializedNullHandlingTest
 {
+  private static Expr.ObjectBinding bestEffortBindings(Map<String, ?> bindings)
+  {
+    return InputBindings.forMap(bindings, InputBindings.inspectorFromTypeMap(Map.of()));
+  }
 
   @BeforeAll
   public static void setupClass()
@@ -79,7 +83,7 @@ public class EvalTest extends InitializedNullHandlingTest
   @Test
   public void testDoubleEval()
   {
-    Expr.ObjectBinding bindings = InputBindings.forMap(ImmutableMap.of("x", 2.0d));
+    Expr.ObjectBinding bindings = bestEffortBindings(ImmutableMap.of("x", 2.0d));
     assertEquals(2.0, evalDouble("x", bindings), 0.0001);
     assertEquals(2.0, evalDouble("\"x\"", bindings), 0.0001);
     assertEquals(304.0, evalDouble("300 + \"x\" * 2", bindings), 0.0001);
@@ -133,7 +137,7 @@ public class EvalTest extends InitializedNullHandlingTest
   @Test
   public void testLongEval()
   {
-    Expr.ObjectBinding bindings = InputBindings.forMap(ImmutableMap.of("x", 9223372036854775807L));
+    Expr.ObjectBinding bindings = bestEffortBindings(ImmutableMap.of("x", 9223372036854775807L));
 
     assertEquals(9223372036854775807L, evalLong("x", bindings));
     assertEquals(9223372036854775807L, evalLong("\"x\"", bindings));
@@ -842,7 +846,7 @@ public class EvalTest extends InitializedNullHandlingTest
   @Test
   public void testBooleanReturn()
   {
-    Expr.ObjectBinding bindings = InputBindings.forMap(
+    Expr.ObjectBinding bindings = bestEffortBindings(
         ImmutableMap.of("x", 100L, "y", 100L, "z", 100D, "w", 100D)
     );
 
@@ -942,7 +946,7 @@ public class EvalTest extends InitializedNullHandlingTest
     bindingsMap.put("s2", "false");
     bindingsMap.put("b1", true);
     bindingsMap.put("b2", false);
-    Expr.ObjectBinding bindings = InputBindings.forMap(bindingsMap);
+    Expr.ObjectBinding bindings = bestEffortBindings(bindingsMap);
 
     assertEquals(1L, eval("s1 && s1", bindings).value());
     assertEquals(0L, eval("s1 && s2", bindings).value());

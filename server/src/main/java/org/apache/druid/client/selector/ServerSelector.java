@@ -60,7 +60,7 @@ public class ServerSelector implements Overshadowable<ServerSelector>
   private final AtomicReference<DataSegment> segment;
 
   /**
-   * First 128 bits of a SHA-1 of the segment's ID, computed once, so that result-level cache ETags can hash each
+   * First 128 bits of a SHA-256 of the segment's ID, computed once, so that result-level cache ETags can hash each
    * segment without reading or formatting its ID. A selector's segment ID never changes.
    */
   private final long segmentIdDigestHigh;
@@ -116,7 +116,7 @@ public class ServerSelector implements Overshadowable<ServerSelector>
    */
   private static byte[] computeSegmentIdDigest(final SegmentId id)
   {
-    final Hasher hasher = Hashing.sha1().newHasher();
+    final Hasher hasher = Hashing.sha256().newHasher();
     putString(hasher, id.getDataSource());
     hasher.putLong(id.getInterval().getStartMillis()).putLong(id.getInterval().getEndMillis());
     putString(hasher, id.getVersion());

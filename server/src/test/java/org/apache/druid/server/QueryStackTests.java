@@ -284,19 +284,6 @@ public class QueryStackTests
     );
   }
 
-  /**
-   * @deprecated The minTopNThreshold parameter is no longer used. Use query context to set minTopNThreshold.
-   */
-  @Deprecated
-  @SuppressWarnings("unused")
-  public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
-      final Closer closer,
-      final Integer minTopNThreshold
-  )
-  {
-    return createQueryRunnerFactoryConglomerate(closer);
-  }
-
   public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
       final Closer closer,
       final DruidProcessingConfig processingConfig
@@ -342,21 +329,6 @@ public class QueryStackTests
         groupByBuffers);
   }
 
-  /**
-   * @deprecated The minTopNThreshold parameter is no longer used. Use query context to set minTopNThreshold.
-   */
-  @Deprecated
-  @SuppressWarnings("unused")
-  public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
-      final Closer closer,
-      final DruidProcessingConfig processingConfig,
-      final Integer minTopNThreshold,
-      final ObjectMapper jsonMapper
-  )
-  {
-    return createQueryRunnerFactoryConglomerate(closer, processingConfig, jsonMapper);
-  }
-
   public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
       final DruidProcessingConfig processingConfig,
       final ObjectMapper jsonMapper,
@@ -378,21 +350,6 @@ public class QueryStackTests
     unionQueryLogic.initialize(conglomerate);
 
     return conglomerate;
-  }
-
-  /**
-   * @deprecated The minTopNThreshold parameter is no longer used. Use query context to set minTopNThreshold.
-   */
-  @Deprecated
-  @SuppressWarnings("unused")
-  public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
-      final DruidProcessingConfig processingConfig,
-      final Integer minTopNThreshold,
-      final ObjectMapper jsonMapper,
-      final TestBufferPool testBufferPool,
-      final TestGroupByBuffers groupByBuffers)
-  {
-    return createQueryRunnerFactoryConglomerate(processingConfig, jsonMapper, testBufferPool, groupByBuffers);
   }
 
   @SuppressWarnings("rawtypes")

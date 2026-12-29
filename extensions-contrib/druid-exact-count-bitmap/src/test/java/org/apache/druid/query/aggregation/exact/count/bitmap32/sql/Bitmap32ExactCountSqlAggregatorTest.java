@@ -29,11 +29,13 @@ import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountBuildAggregatorFactory;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountMergeAggregatorFactory;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountModule;
+import org.apache.druid.query.aggregation.exact.count.bitmap32.RoaringBitmap32Counter;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.groupby.GroupByQuery;
@@ -47,6 +49,7 @@ import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.sql.calcite.BaseCalciteQueryTest;
 import org.apache.druid.sql.calcite.SqlTestFrameworkConfig;
 import org.apache.druid.sql.calcite.TempDirProducer;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.DruidModuleCollection;
 import org.apache.druid.sql.calcite.util.SqlTestFramework.StandardComponentSupplier;
@@ -281,6 +284,55 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{6L} // m1 string inputs: "1.0"-"6.0" are 6 unique values
+        )
+    );
+  }
+
+  @Test
+  public void testExactCountOnBitmapExpression()
+  {
+    final RoaringBitmap32Counter counter = new RoaringBitmap32Counter();
+    counter.add(1);
+    counter.add(2);
+    counter.add(3);
+    final String base64 = StringUtils.encodeBase64String(counter.toByteBuffer().array());
+    final String base64Value = DruidExpression.stringLiteral(base64);
+
+    // The argument is a bitmap expression, not a direct column, so it is materialized as
+    // virtual column v0 for the merge aggregator. Every row contributes the same bitmap
+    // with values 1, 2 and 3, so the exact count is 3.
+    testQuery(
+        "SELECT BITMAP32_EXACT_COUNT(DECODE_BASE64_COMPLEX('Bitmap32ExactCountMerge', '"
+        + base64
+        + "')) FROM " + DATA_SOURCE,
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(DATA_SOURCE)
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      expressionVirtualColumn(
+                          "v0",
+                          StringUtils.format(
+                              "complex_decode_base64('Bitmap32ExactCountMerge',%s)",
+                              base64Value
+                          ),
+                          Bitmap32ExactCountMergeAggregatorFactory.TYPE
+                      )
+                  )
+                  .aggregators(
+                      ImmutableList.of(
+                          new Bitmap32ExactCountMergeAggregatorFactory(
+                              "a0",
+                              "v0"
+                          )
+                      )
+                  )
+                  .context(Collections.emptyMap())
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{3L}
         )
     );
   }

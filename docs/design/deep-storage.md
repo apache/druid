@@ -82,6 +82,32 @@ See [druid-hdfs-storage extension documentation](../development/extensions-core/
 
 For additional deep storage options, please see our [extensions list](../configuration/extensions.md).
 
+## Segment files in deep storage
+
+Druid pushes each segment to deep storage either as a single archive, such as `index.zip`, or as the raw files without
+any external compression. For v9 segments, this is controlled by the `druid.storage.compressionFormat` property for the
+built-in extensions listed in the table below. Writing segments as uncompressed files requires permission to delete
+objects under the segment path, so that a push can replace an earlier push of the same segment.
+
+A [v10 segment](segments.md#v10-segment-file) is already a single file, so the built-in extensions store it as one
+object named `druid.segment`, ignoring `druid.storage.compressionFormat`. A Historical in virtual storage mode can then
+read an uncompressed v10 segment by byte range instead of downloading it whole, loading only the parts that a query
+needs.
+
+|Deep storage|`druid.storage.compressionFormat` values|v9 default|v10 segments|Range reads of v10 segments|
+|------------|----------------------------------------|-------|------------|---------------------------|
+|Local|`none`, `zip`|`none`|Always uncompressed|Yes|
+|Amazon S3|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|Google Cloud Storage|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|Azure Blob Storage|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|HDFS|`lz4`, `none`, `zip`|`zip`|Always uncompressed|No|
+
+Changing `druid.storage.compressionFormat` only affects segments pushed from then on. To convert existing segments,
+reindex or compact them.
+
+For other deep storage extensions, consult their documentation to determine how they store the segments in deep storage,
+whether they offer control over compression, and whether they support partial range reads.
+
 ## Querying from deep storage
 
 Although not as performant as querying segments stored on disk for Historical processes, you can query from deep storage to access segments that you may not need frequently or with the extreme low latency Druid queries traditionally provide. You trade some performance for a total lower storage cost because you can access more of your data without the need to increase the number or capacity of your Historical processes.

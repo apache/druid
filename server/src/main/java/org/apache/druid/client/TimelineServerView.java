@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.Predicate;
 
 /**
  */
@@ -62,6 +63,15 @@ public interface TimelineServerView extends ServerView
    * Returns a snapshot of the current servers, their metadata, and their inventory.
    */
   List<ImmutableDruidServer> getDruidServers();
+
+  /**
+   * Returns a snapshot of the current servers whose metadata matches the filter, and their inventory.
+   * Implementations should filter before they snapshot, since a snapshot copies the segments that a server holds.
+   */
+  default List<ImmutableDruidServer> getDruidServers(final Predicate<DruidServerMetadata> filter)
+  {
+    return getDruidServers().stream().filter(server -> filter.test(server.getMetadata())).toList();
+  }
 
   <T> QueryRunner<T> getQueryRunner(DruidServer server);
 
