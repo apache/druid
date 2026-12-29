@@ -82,6 +82,11 @@ public class TaskActionReturnTypeReferenceTest
     for (final Map.Entry<Class<? extends TaskAction<?>>, JavaType> entry : expectedTypes.entrySet()) {
       final Class<? extends TaskAction<?>> actionClass = entry.getKey();
       final TaskAction<?> action = Mockito.mock(actionClass, Mockito.CALLS_REAL_METHODS);
+      Assertions.assertSame(
+          action.getReturnTypeReference(),
+          action.getReturnTypeReference(),
+          actionClass.getSimpleName()
+      );
       final JavaType resolvedType = typeFactory.constructType(action.getReturnTypeReference());
       Assertions.assertEquals(entry.getValue(), resolvedType, actionClass.getSimpleName());
     }

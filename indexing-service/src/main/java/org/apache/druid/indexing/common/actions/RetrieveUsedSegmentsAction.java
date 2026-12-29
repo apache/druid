@@ -67,9 +67,8 @@ import java.util.stream.Collectors;
  */
 public class RetrieveUsedSegmentsAction implements TaskAction<Collection<DataSegment>>
 {
-  private static final TypeReference<Collection<DataSegment>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
-
   private static final Logger log = new Logger(RetrieveUsedSegmentsAction.class);
+  private static final TypeReference<Collection<DataSegment>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
 
   private final String dataSource;
   private final List<Interval> intervals;

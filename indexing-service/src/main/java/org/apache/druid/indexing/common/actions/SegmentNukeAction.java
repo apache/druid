@@ -44,9 +44,8 @@ import java.util.stream.Collectors;
  */
 public class SegmentNukeAction implements TaskAction<Integer>
 {
-  private static final TypeReference<Integer> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
-
   private static final Logger log = new Logger(SegmentNukeAction.class);
+  private static final TypeReference<Integer> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
 
   private final Set<DataSegment> segments;
 

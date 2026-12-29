@@ -66,8 +66,6 @@ import java.util.stream.Collectors;
  */
 public class SegmentTransactionalReplaceAction implements TaskAction<SegmentPublishResult>
 {
-  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
-
   private static final Logger log = new Logger(SegmentTransactionalReplaceAction.class);
 
   /**
@@ -76,6 +74,8 @@ public class SegmentTransactionalReplaceAction implements TaskAction<SegmentPubl
    * pending segments, so the full mapping is reserved for DEBUG.
    */
   private static final int NOTIFIED_LOG_SAMPLE_SIZE = 10;
+
+  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
 
   /**
    * Set of segments to be inserted into metadata storage

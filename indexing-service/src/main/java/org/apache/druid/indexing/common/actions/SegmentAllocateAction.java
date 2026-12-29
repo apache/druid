@@ -73,14 +73,14 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class SegmentAllocateAction implements TaskAction<SegmentIdWithShardSpec>
 {
-  private static final TypeReference<SegmentIdWithShardSpec> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
-
   public static final String TYPE = "segmentAllocate";
 
   private static final Logger log = new Logger(SegmentAllocateAction.class);
 
   // Prevent spinning forever in situations where the segment list just won't stop changing.
   private static final int MAX_ATTEMPTS = 90;
+
+  private static final TypeReference<SegmentIdWithShardSpec> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
 
   private final String dataSource;
   private final DateTime timestamp;
