@@ -1082,6 +1082,38 @@ public class TaskQueueTest extends IngestionTestBase
     serviceEmitter.verifyEmitted("task/run/time", 1);
   }
 
+  @Timeout(20)
+  @Test
+  public void testTaskAddedDuringStorageSyncIsNotResubmittedAfterFailedStatusWrite()
+  {
+    setUpStatusPersistenceTest();
+    final Task task = NoopTask.create();
+    final CountDownLatch writeAttempted = new CountDownLatch(1);
+    when(statusPersistenceRunner.run(task)).thenReturn(Futures.immediateFuture(TaskStatus.success(task.getId())));
+    doAnswer(invocation -> {
+      writeAttempted.countDown();
+      throw new ISE("Metadata unavailable");
+    }).when(statusPersistenceStorage).setStatus(any());
+
+    doAnswer(invocation -> {
+      final Object snapshot = invocation.callRealMethod();
+      // the storage snapshot predates this submission and its failed completion write
+      taskQueue.add(task);
+      taskQueue.manageQueuedTasks();
+      Assertions.assertTrue(writeAttempted.await(5, TimeUnit.SECONDS), "Task completion did not reach storage");
+      return snapshot;
+    }).doCallRealMethod().when(statusPersistenceStorage).getActiveTaskInfos();
+
+    taskQueue.syncFromStorage();
+    Assertions.assertTrue(statusPersistenceStorage.getStatus(task.getId()).get().isRunnable());
+    doCallRealMethod().when(statusPersistenceStorage).setStatus(any());
+    taskQueue.syncFromStorage();
+    taskQueue.manageQueuedTasks();
+
+    verify(statusPersistenceRunner, times(1)).run(task);
+    Assertions.assertTrue(statusPersistenceStorage.getStatus(task.getId()).get().isSuccess());
+  }
+
   @AfterEach
   public void stopStatusPersistenceTestQueue()
   {

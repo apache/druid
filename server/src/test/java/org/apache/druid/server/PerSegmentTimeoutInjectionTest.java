@@ -192,6 +192,7 @@ public class PerSegmentTimeoutInjectionTest
         NoopPolicyEnforcer.instance(),
         new QueryConfigSnapshot(QueryContext.of(resolvedDefaultQueryContext), dynamicConfig),
         Map.of(),
+        new RunningQueryRegistry(),
         System.currentTimeMillis(),
         System.nanoTime()
     );

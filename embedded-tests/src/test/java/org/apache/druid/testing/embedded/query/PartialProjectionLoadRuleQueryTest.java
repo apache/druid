@@ -178,8 +178,6 @@ class PartialProjectionLoadRuleQueryTest extends EmbeddedClusterTestBase
         .addCommonProperty("druid.msq.dart.enabled", "true")
         // Clustered base-table + projection segments require the V10 segment format.
         .addCommonProperty("druid.indexer.task.buildV10", "true")
-        // Range reads over S3 — required for partial loading to be functional.
-        .addCommonProperty("druid.storage.zip", "false")
         .addCommonProperty("druid.monitoring.emissionPeriod", "PT1s")
         .addServer(coordinator)
         .addServer(overlord)

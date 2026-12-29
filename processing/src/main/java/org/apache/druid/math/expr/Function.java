@@ -608,7 +608,7 @@ public interface Function extends NamedFunction
       if (!lhsExpr.asArrayType().equals(rhsExpr.asArrayType())) {
         // try to cast if they types don't match
         ExprEval coerced = rhsExpr.castTo(arrayType);
-        ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), coerced.asArray()));
+        return ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), coerced.asArray()));
       }
 
       return ExprEval.ofArray(arrayType, merge(arrayType.getElementType(), lhsExpr.asArray(), rhsExpr.asArray()));
@@ -2880,13 +2880,23 @@ public interface Function extends NamedFunction
         return ExprEval.ofString(null);
       }
 
-      // Behaves like SubstringDimExtractionFn, not SQL SUBSTRING
-      final int index = args.get(1).eval(bindings).asInt();
-      final int length = args.get(2).eval(bindings).asInt();
+      // For non-negative indexes this behaves like SubstringDimExtractionFn, not SQL SUBSTRING
+      int index = args.get(1).eval(bindings).asInt();
+      int length = args.get(2).eval(bindings).asInt();
+
+      if (index < 0) {
+        // SQL SUBSTRING(x, 0, n) is planned as substring(x, -1, n). Like SQL, positions before the start of the
+        // string count toward the length.
+        if (length >= 0) {
+          length = (int) Math.max(0L, (long) index + length);
+        }
+        index = 0;
+      }
 
       if (index < arg.length()) {
         if (length >= 0) {
-          return ExprEval.ofString(arg.substring(index, Math.min(index + length, arg.length())));
+          // add as long: index + length can overflow an int, e.g. when length is Integer.MAX_VALUE
+          return ExprEval.ofString(arg.substring(index, (int) Math.min((long) index + length, arg.length())));
         } else {
           return ExprEval.ofString(arg.substring(index));
         }
@@ -3668,6 +3678,10 @@ public interface Function extends NamedFunction
     @Override
     ExprEval doApply(ExprEval arrayExpr, ExprEval scalarExpr)
     {
+      if (scalarExpr.isNumericNull()) {
+        return ExprEval.ofType(arrayExpr.elementType(), null);
+      }
+
       final Object[] array = arrayExpr.asArray();
       final int position = scalarExpr.asInt();
 

@@ -209,12 +209,18 @@ public abstract class AggregatorFactory implements Cacheable
   /**
    * A method that knows how to "deserialize" the object from whatever form it might have been put into
    * in order to transfer via JSON.
+   * <p>
+   * Framework callers (such as cache-reading and TopN deserialization paths) only pass {@code null} to factories
+   * whose intermediate values can be {@code null}; factories whose intermediate representation is always non-null
+   * (e.g. {@code StringFirstAggregatorFactory}, {@code StringLastAggregatorFactory}) will not receive {@code null}.
+   * Implementations whose intermediate values can be {@code null} should return {@code null} when given {@code null}.
    *
-   * @param object the object to deserialize
+   * @param object the object to deserialize, or {@code null} if the intermediate value is {@code null}
    *
-   * @return the deserialized object
+   * @return the deserialized object, or {@code null} if {@code object} is {@code null}
    */
-  public abstract Object deserialize(Object object);
+  @Nullable
+  public abstract Object deserialize(@Nullable Object object);
 
   /**
    * "Finalizes" the computation of an object.  Primarily useful for complex types that have a different mergeable

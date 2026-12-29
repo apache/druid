@@ -89,7 +89,6 @@ class EmbeddedMSQProjectionPartialDownloadsTest extends EmbeddedClusterTestBase
         .withEmbeddedDerbyAndZookeeper()
         .useLatchableEmitter()
         .useDefaultTimeoutForLatchableEmitter(20)
-        .addCommonProperty("druid.storage.zip", "false")
         .addCommonProperty("druid.indexer.task.buildV10", "true")
         .addCommonProperty("druid.monitoring.emissionPeriod", "PT1s")
         .addServer(coordinator)

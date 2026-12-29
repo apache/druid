@@ -81,18 +81,20 @@ public class S3DataSegmentPusher implements DataSegmentPusher
   @Override
   public DataSegment pushToPath(File indexFilesDir, DataSegment inSegment, String storageDirSuffix) throws IOException
   {
-    if (zip) {
+    final int binaryVersion = SegmentUtils.getVersionFromDir(indexFilesDir);
+    if (zip && SegmentUtils.supportsExternalCompression(binaryVersion)) {
       final String s3Path = S3Utils.constructSegmentPath(config.getBaseKey(), storageDirSuffix);
       log.debug("Copying segment[%s] to S3 at location[%s]", inSegment.getId(), s3Path);
-      return pushZip(indexFilesDir, inSegment, s3Path);
+      return pushZip(indexFilesDir, inSegment, binaryVersion, s3Path);
     } else {
       final String s3Path = S3Utils.constructSegmentBasePath(config.getBaseKey(), storageDirSuffix);
       log.debug("Copying segment[%s] files to S3 at location[%s]", inSegment.getId(), s3Path);
-      return pushNoZip(indexFilesDir, inSegment, s3Path);
+      return pushNoZip(indexFilesDir, inSegment, binaryVersion, s3Path);
     }
   }
 
-  private DataSegment pushZip(File indexFilesDir, DataSegment baseSegment, String s3Path) throws IOException
+  private DataSegment pushZip(File indexFilesDir, DataSegment baseSegment, int binaryVersion, String s3Path)
+      throws IOException
   {
     final File zipOutFile = Files.createTempFile("druid", "index.zip").toFile();
     try {
@@ -100,7 +102,7 @@ public class S3DataSegmentPusher implements DataSegmentPusher
 
       final DataSegment outSegment = baseSegment.withSize(indexSize)
                                                 .withLoadSpec(makeLoadSpec(config.getBucket(), s3Path))
-                                                .withBinaryVersion(SegmentUtils.getVersionFromDir(indexFilesDir));
+                                                .withBinaryVersion(binaryVersion);
 
       try {
         return S3Utils.retryS3Operation(
@@ -124,7 +126,8 @@ public class S3DataSegmentPusher implements DataSegmentPusher
     }
   }
 
-  private DataSegment pushNoZip(File indexFilesDir, DataSegment baseSegment, String s3Path) throws IOException
+  private DataSegment pushNoZip(File indexFilesDir, DataSegment baseSegment, int binaryVersion, String s3Path)
+      throws IOException
   {
     final File[] files = indexFilesDir.listFiles();
     if (files == null) {
@@ -163,7 +166,6 @@ public class S3DataSegmentPusher implements DataSegmentPusher
 
     deleteStaleObjects(s3Path, pushedKeys);
 
-    final int binaryVersion = SegmentUtils.getVersionFromDir(indexFilesDir);
     // V10 unzipped is rangeable: a single druid.segment with a range-readable header. V9 unzipped is a directory of
     // separate smoosh files the range-read path can't consume.
     final boolean rangeable = binaryVersion == IndexIO.V10_VERSION;

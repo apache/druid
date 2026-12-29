@@ -27,11 +27,23 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Driver;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Properties;
 
 public class BasicDataSourceExtTest
 {
+  @Test
+  public void testDriverConstructorExceptionRemainsSqlExceptionCause() throws Exception
+  {
+    try (final BasicDataSourceExt dataSource = new BasicDataSourceExt(new MetadataStorageConnectorConfig())) {
+      dataSource.setDriverClassName(ThrowingDriver.class.getName());
+
+      final SQLException exception = Assertions.assertThrows(SQLException.class, dataSource::createConnectionFactory);
+      Assertions.assertSame(ThrowingDriver.FAILURE, exception.getCause());
+    }
+  }
+
   @Test
   public void testCreateConnectionFactory() throws Exception
   {
@@ -68,21 +80,21 @@ public class BasicDataSourceExtTest
     ConnectionFactory connectionFactory = basicDataSourceExt.createConnectionFactory();
 
     Properties expectedProps = new Properties();
-    expectedProps.put("p1", "v1");
-    expectedProps.put("p2", "v2");
-    expectedProps.put("user", connectorConfig.getUser());
+    expectedProps.setProperty("p1", "v1");
+    expectedProps.setProperty("p2", "v2");
+    expectedProps.setProperty("user", connectorConfig.getUser());
 
 
     Assertions.assertNull(connectionFactory.createConnection());
     Assertions.assertEquals(connectorConfig.getConnectURI(), uriArg.getValue());
 
-    expectedProps.put("password", "pwd1");
+    expectedProps.setProperty("password", "pwd1");
     Assertions.assertEquals(expectedProps, propsArg.getValue());
 
     Assertions.assertNull(connectionFactory.createConnection());
     Assertions.assertEquals(connectorConfig.getConnectURI(), uriArg.getValue());
 
-    expectedProps.put("password", "pwd2");
+    expectedProps.setProperty("password", "pwd2");
     Assertions.assertEquals(expectedProps, propsArg.getValue());
   }
 
@@ -101,13 +113,23 @@ public class BasicDataSourceExtTest
     basicDataSourceExt.removeConnectionProperty("p2");
     basicDataSourceExt.removeConnectionProperty("p5");
 
-    expectedProps.put("p0", "");
-    expectedProps.put("p1", "v1");
-    expectedProps.put("p3", "v3");
-    expectedProps.put("p4", "v4");
+    expectedProps.setProperty("p0", "");
+    expectedProps.setProperty("p1", "v1");
+    expectedProps.setProperty("p3", "v3");
+    expectedProps.setProperty("p4", "v4");
 
     Assertions.assertEquals(expectedProps, basicDataSourceExt.getConnectionProperties());
 
 
+  }
+
+  public static class ThrowingDriver
+  {
+    private static final IllegalStateException FAILURE = new IllegalStateException("Driver constructor failed");
+
+    public ThrowingDriver()
+    {
+      throw FAILURE;
+    }
   }
 }

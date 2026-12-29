@@ -21,13 +21,14 @@ package org.apache.druid.query.lookup;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Module;
 import com.google.inject.name.Names;
 import org.apache.druid.guice.GuiceInjectors;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
@@ -104,8 +105,9 @@ public class TestKafkaExtractionCluster
 
     System.setProperty("druid.extensions.searchCurrentClassloader", "false");
 
-    injector = Initialization.makeInjectorWithModules(
+    injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             new Module()
             {
@@ -170,11 +172,11 @@ public class TestKafkaExtractionCluster
   private Properties makeProducerProperties()
   {
     final Properties kafkaProducerProperties = new Properties();
-    kafkaProducerProperties.putAll(KAFKA_PROPERTIES);
-    kafkaProducerProperties.put("bootstrap.servers", kafkaServer.getBootstrapServers());
-    kafkaProducerProperties.put("key.serializer", ByteArraySerializer.class.getName());
-    kafkaProducerProperties.put("value.serializer", ByteArraySerializer.class.getName());
-    kafkaProducerProperties.put("acks", "all");
+    KAFKA_PROPERTIES.forEach(kafkaProducerProperties::setProperty);
+    kafkaProducerProperties.setProperty("bootstrap.servers", kafkaServer.getBootstrapServers());
+    kafkaProducerProperties.setProperty("key.serializer", ByteArraySerializer.class.getName());
+    kafkaProducerProperties.setProperty("value.serializer", ByteArraySerializer.class.getName());
+    kafkaProducerProperties.setProperty("acks", "all");
     KAFKA_PROPERTIES.put("request.required.acks", "1");
     return kafkaProducerProperties;
   }

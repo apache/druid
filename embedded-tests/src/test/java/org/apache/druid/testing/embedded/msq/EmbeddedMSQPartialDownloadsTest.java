@@ -99,8 +99,7 @@ class EmbeddedMSQPartialDownloadsTest extends EmbeddedClusterTestBase
         .withEmbeddedDerbyAndZookeeper()
         .useLatchableEmitter()
         .useDefaultTimeoutForLatchableEmitter(20)
-        // Partial downloads require unzipped, V10 segments (range-readable via LocalLoadSpec's directory reader).
-        .addCommonProperty("druid.storage.zip", "false")
+        // Partial downloads require V10 segments
         .addCommonProperty("druid.indexer.task.buildV10", "true")
         .addCommonProperty("druid.monitoring.emissionPeriod", "PT1s")
         .addServer(coordinator)

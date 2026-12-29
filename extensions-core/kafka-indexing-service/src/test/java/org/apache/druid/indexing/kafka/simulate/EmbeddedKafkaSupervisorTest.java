@@ -67,7 +67,9 @@ public class EmbeddedKafkaSupervisorTest extends EmbeddedClusterTestBase
   private static final String COL_TIMESTAMP = "timestamp";
 
   private final EmbeddedBroker broker = new EmbeddedBroker();
-  private final EmbeddedIndexer indexer = new EmbeddedIndexer();
+  private final EmbeddedIndexer indexer = new EmbeddedIndexer()
+      .setServerMemory(200_000_000L) // 100 MB of configured heap per task slot
+      .addProperty("druid.worker.capacity", "2");
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
   private final EmbeddedHistorical historical = new EmbeddedHistorical();
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();

@@ -35,6 +35,7 @@ import org.apache.druid.segment.CursorFactory;
 import org.apache.druid.segment.IndexBuilder;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -168,6 +169,37 @@ public class RegexFilterTest extends BaseFilterTest
     }
     assertFilterMatches(new RegexDimFilter("dim2", "(?:a)", null), ImmutableList.of("0", "3"));
     assertFilterMatches(new RegexDimFilter("dim2", "(a|b)", null), ImmutableList.of("0", "3"));
+  }
+
+  @Test
+  public void testNestedStringField()
+  {
+    // nested.s0 values by row: "", "a", "b", null, "c", "a"
+    Assumptions.assumeTrue(canTestArrayColumns());
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^a\\z", null), ImmutableList.of("1", "5"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^\\z", null), ImmutableList.of("0"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^a", null), ImmutableList.of("1", "5"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^a$", null), ImmutableList.of("1", "5"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "b", null), ImmutableList.of("2"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "(?:c)", null), ImmutableList.of("4"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "[ab]", null), ImmutableList.of("1", "2", "5"));
+    assertFilterMatches(new RegexDimFilter("nested.s0", "zz", null), ImmutableList.of());
+    // not in the dictionary
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^aa\\z", null), ImmutableList.of());
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^bb", null), ImmutableList.of());
+    assertFilterMatches(new RegexDimFilter("nested.s0", "^d", null), ImmutableList.of());
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("nested.s0", "^a\\z", null)),
+        ImmutableList.of("0", "2", "4")
+    );
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("nested.s0", "^a", null)),
+        ImmutableList.of("0", "2", "4")
+    );
+    assertFilterMatches(
+        new NotDimFilter(new RegexDimFilter("nested.s0", "b", null)),
+        ImmutableList.of("0", "1", "4", "5")
+    );
   }
 
   @Test

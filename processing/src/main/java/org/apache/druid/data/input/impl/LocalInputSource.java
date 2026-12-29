@@ -215,10 +215,10 @@ public class LocalInputSource
     } else {
       final IOFileFilter fileFilter;
       if (files == null) {
-        fileFilter = new WildcardFileFilter(filter);
+        fileFilter = WildcardFileFilter.builder().setWildcards(filter).get();
       } else {
         fileFilter = new AndFileFilter(
-            new WildcardFileFilter(filter),
+            WildcardFileFilter.builder().setWildcards(filter).get(),
             new NotFileFilter(
                 new NameFileFilter(files.stream().map(File::getName).collect(Collectors.toList()), IOCase.SENSITIVE)
             )

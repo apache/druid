@@ -35,7 +35,7 @@ import org.apache.druid.server.lookup.namespace.cache.CacheScheduler;
 import org.apache.druid.server.lookup.namespace.cache.NamespaceExtractionCacheManager;
 import org.apache.druid.server.lookup.namespace.cache.OnHeapNamespaceExtractionCacheManager;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -72,9 +72,9 @@ public class NamespacedExtractorModuleTest
                     "file",
                     new LocalFileTimestampVersionFinder()
                 ),
-                JvmUtils.getRuntimeInfo()
+                new RuntimeInfo()
             ),
-            JdbcExtractionNamespace.class, new JdbcCacheGenerator(JvmUtils.getRuntimeInfo())
+            JdbcExtractionNamespace.class, new JdbcCacheGenerator(new RuntimeInfo())
         );
     lifecycle = new Lifecycle();
     lifecycle.start();
@@ -106,7 +106,7 @@ public class NamespacedExtractorModuleTest
     }
     final UriCacheGenerator factory = new UriCacheGenerator(
         ImmutableMap.of("file", new LocalFileTimestampVersionFinder()),
-        JvmUtils.getRuntimeInfo()
+        new RuntimeInfo()
     );
     final UriExtractionNamespace namespace = new UriExtractionNamespace(
         tmpFile.toURI(),

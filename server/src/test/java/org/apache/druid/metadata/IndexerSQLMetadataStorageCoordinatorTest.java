@@ -2281,6 +2281,25 @@ public class IndexerSQLMetadataStorageCoordinatorTest extends IndexerSqlMetadata
   }
 
   @Test
+  public void testRetrieveUnusedSegmentCount()
+  {
+    final String dataSource = defaultSegment.getDataSource();
+    final String otherDataSource = hugeTimeRangeSegment1.getDataSource();
+    coordinator.commitSegments(Set.of(defaultSegment, defaultSegment3), null);
+    coordinator.commitSegments(Set.of(hugeTimeRangeSegment1), null);
+    Assertions.assertEquals(0L, coordinator.retrieveUnusedSegmentCount(dataSource));
+
+    markAllSegmentsUnused(Set.of(defaultSegment), DateTimes.nowUtc());
+    Assertions.assertEquals(1L, coordinator.retrieveUnusedSegmentCount(dataSource));
+    Assertions.assertEquals(0L, coordinator.retrieveUnusedSegmentCount(otherDataSource));
+
+    markAllSegmentsUnused(Set.of(defaultSegment3, hugeTimeRangeSegment1), DateTimes.nowUtc());
+    Assertions.assertEquals(2L, coordinator.retrieveUnusedSegmentCount(dataSource));
+    Assertions.assertEquals(1L, coordinator.retrieveUnusedSegmentCount(otherDataSource));
+    Assertions.assertEquals(0L, coordinator.retrieveUnusedSegmentCount("unknownDataSource"));
+  }
+
+  @Test
   public void testRetrieveAllDatasourceNames()
   {
     coordinator.commitSegments(Set.of(defaultSegment), null);

@@ -28,6 +28,8 @@ import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.server.coordination.SegmentLoadDropHandler;
+import org.apache.druid.server.coordination.startup.HistoricalStartupCacheLoadStrategy;
+import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,12 +77,28 @@ public class SegmentStatsMonitorTest
   public void testLazyLoadOnStartThrowsException()
   {
     Assertions.assertThrows(IllegalStateException.class, () -> {
-      SegmentLoaderConfig segmentLoaderConfig = Mockito.mock(SegmentLoaderConfig.class);
-      Mockito.when(segmentLoaderConfig.isLazyLoadOnStart()).thenReturn(true);
+      final SegmentLoaderConfig segmentLoaderConfig = Mockito.mock(SegmentLoaderConfig.class);
+      Mockito.when(segmentLoaderConfig.getStartupCacheLoadStrategy())
+             .thenReturn(HistoricalStartupCacheLoadStrategy.Lazy.INSTANCE);
 
       //should throw an exception here
       new SegmentStatsMonitor(druidServerConfig, segmentLoadDropMgr, segmentLoaderConfig);
     });
+  }
+
+  /**
+   * Only loading every segment lazily is rejected; the `recent` strategy still loads recent segments eagerly.
+   */
+  @Test
+  public void testRecentIsAllowed()
+  {
+    final SegmentLoaderConfig segmentLoaderConfig = Mockito.mock(SegmentLoaderConfig.class);
+    Mockito.when(segmentLoaderConfig.getStartupCacheLoadStrategy())
+           .thenReturn(new HistoricalStartupCacheLoadStrategy.Recent(new Period("P7D")));
+
+    Assertions.assertDoesNotThrow(
+        () -> new SegmentStatsMonitor(druidServerConfig, segmentLoadDropMgr, segmentLoaderConfig)
+    );
   }
 
   @Test

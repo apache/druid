@@ -214,7 +214,7 @@ localhost"
         >
           <div
             class="ct-thead -header"
-            style="min-width: 1060px;"
+            style="min-width: 1180px;"
           >
             <div
               class="ct-tr"
@@ -267,7 +267,7 @@ localhost"
               <div
                 class="ct-th ct-resizable-header"
                 role="columnheader"
-                style="flex: 200 0 auto; width: 200px; max-width: 200px;"
+                style="flex: 320 0 auto; width: 320px; max-width: 320px;"
                 tabindex="-1"
               >
                 <div
@@ -353,7 +353,7 @@ localhost"
           </div>
           <div
             class="ct-tbody"
-            style="min-width: 1060px;"
+            style="min-width: 1180px;"
           >
             <div
               class="ct-tr-group"
@@ -443,7 +443,7 @@ localhost"
                 <div
                   class="ct-td padded"
                   role="gridcell"
-                  style="flex: 200 0 auto; width: 200px; max-width: 200px;"
+                  style="flex: 320 0 auto; width: 320px; max-width: 320px;"
                 >
                   <div
                     class="data-transfer"
@@ -472,12 +472,12 @@ localhost"
                       <span
                         class="brace-text"
                       >
-                        (0 /GB 0)
+                        0 /GB 0
                       </span>
                       <span
                         class="real-text"
                       >
-                        (1 / 1)
+                        1 / 1
                       </span>
                     </span>
                   </div>
@@ -631,7 +631,7 @@ Cluster by: __boost"
                 <div
                   class="ct-td padded"
                   role="gridcell"
-                  style="flex: 200 0 auto; width: 200px; max-width: 200px;"
+                  style="flex: 320 0 auto; width: 320px; max-width: 320px;"
                 >
                   <div
                     class="data-transfer"

@@ -19,13 +19,10 @@
 
 package org.apache.druid.query.aggregation.exact.count.bitmap64;
 
-import com.fasterxml.jackson.databind.util.ByteBufferBackedInputStream;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.segment.data.ObjectStrategy;
 
 import javax.annotation.Nullable;
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
-import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 
 public class Bitmap64ExactCountObjectStrategy implements ObjectStrategy<Bitmap64>
@@ -38,31 +35,43 @@ public class Bitmap64ExactCountObjectStrategy implements ObjectStrategy<Bitmap64
     return RoaringBitmap64Counter.class;
   }
 
+  /**
+   * Reads bytes written by Druid, such as the values of a segment, without validating them.
+   */
   @Nullable
   @Override
   public Bitmap64 fromByteBuffer(ByteBuffer buffer, int numBytes)
   {
-    final ByteBuffer readOnlyBuf = buffer.asReadOnlyBuffer();
+    return RoaringBitmap64Counter.fromStoredBytes(readOnlyView(buffer, numBytes));
+  }
 
-    if (readOnlyBuf.remaining() < numBytes) {
-      throw new BufferUnderflowException();
+  /**
+   * Reads bytes that can come from outside Druid, such as the input of {@code complex_decode_base64}.
+   * Unlike {@link #fromByteBuffer(ByteBuffer, int)}, the bytes are validated.
+   */
+  @Nullable
+  @Override
+  public Bitmap64 fromByteBufferSafe(ByteBuffer buffer, int numBytes)
+  {
+    return RoaringBitmap64Counter.fromExternalBytes(readOnlyView(buffer, numBytes));
+  }
+
+  /**
+   * A read-only view of the next numBytes bytes of the buffer. Does not modify the position, limit or order of the buffer.
+   */
+  private static ByteBuffer readOnlyView(final ByteBuffer buffer, final int numBytes)
+  {
+    if (buffer.remaining() < numBytes) {
+      throw new IAE(
+          "Cannot read a Bitmap64 exact count value of [%d] bytes, only [%d] bytes remain",
+          numBytes,
+          buffer.remaining()
+      );
     }
 
-    DataInputStream dataInputStream;
-    if (readOnlyBuf.hasArray()) {
-      // Use the underlying array directly without copying array.
-      dataInputStream = new DataInputStream(new ByteArrayInputStream(
-          readOnlyBuf.array(),
-          readOnlyBuf.arrayOffset() + readOnlyBuf.position(),
-          numBytes
-      ));
-    } else {
-      // Wrap ByteBuffer as DataInput to avoid copying underlying byte array.
-      ByteBuffer slice = readOnlyBuf.slice();
-      slice.limit(numBytes);
-      dataInputStream = new DataInputStream(new ByteBufferBackedInputStream(slice));
-    }
-    return RoaringBitmap64Counter.fromDataInput(dataInputStream);
+    final ByteBuffer bytes = buffer.asReadOnlyBuffer();
+    bytes.limit(bytes.position() + numBytes);
+    return bytes;
   }
 
   @Nullable
@@ -72,6 +81,8 @@ public class Bitmap64ExactCountObjectStrategy implements ObjectStrategy<Bitmap64
     if (val == null) {
       return new byte[0];
     }
+
+    // toByteBuffer returns a new copy of the bitmap in an array of its exact size, so it does not have to be copied again
     return val.toByteBuffer().array();
   }
 

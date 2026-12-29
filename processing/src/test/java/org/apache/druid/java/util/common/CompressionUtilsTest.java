@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Scanner;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -422,6 +423,25 @@ public class CompressionUtilsTest
         final InputStream inputStream = CompressionUtils.decompress(fileInputStream, zstdFile.getName())
     ) {
       assertGoodDataStream(inputStream);
+    }
+  }
+
+  @Test
+  public void testDecompressTruncatedMultiFrameZstdThrows() throws IOException
+  {
+    // Both frames fit in one read of the underlying stream, so the truncated second frame starts in buffered input.
+    final byte[] incompressible = new byte[1000];
+    ThreadLocalRandom.current().nextBytes(incompressible);
+    final ByteArrayOutputStream zstdBytes = new ByteArrayOutputStream();
+    for (byte[] frame : List.of(EXPECTED, incompressible)) {
+      try (OutputStream out = new ZstdCompressorOutputStream(zstdBytes)) {
+        out.write(frame);
+      }
+    }
+    final byte[] truncated = Arrays.copyOf(zstdBytes.toByteArray(), zstdBytes.size() - incompressible.length / 2);
+
+    try (InputStream in = CompressionUtils.decompress(new ByteArrayInputStream(truncated), "test.zst")) {
+      Assertions.assertThrows(IOException.class, () -> ByteStreams.copy(in, ByteStreams.nullOutputStream()));
     }
   }
 

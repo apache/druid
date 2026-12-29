@@ -21,6 +21,7 @@ package org.apache.druid.indexing.kafka.simulate;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.impl.CsvInputFormat;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
@@ -74,7 +75,10 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
   private static final int ROWS_PER_TENANT = 10;
 
   private final EmbeddedBroker broker = new EmbeddedBroker();
-  private final EmbeddedIndexer indexer = new EmbeddedIndexer();
+  // Allow both supervisors' ingestion tasks to run concurrently
+  private final EmbeddedIndexer indexer = new EmbeddedIndexer()
+      .setServerMemory(200_000_000L) // 100 MB of configured heap per task slot
+      .addProperty("druid.worker.capacity", "2");
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
   private final EmbeddedHistorical historical = new EmbeddedHistorical();
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();
@@ -811,16 +815,22 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
   )
   {
     final String sql = StringUtils.format(sqlTemplate, sqlArgs);
+    final String queryId = IdUtils.getRandomId();
 
     historical.latchableEmitter().flush();
-    Assertions.assertEquals(expectedCount, cluster.runSql(sqlTemplate, sqlArgs), "Wrong COUNT for: " + sql);
+    Assertions.assertEquals(
+        expectedCount,
+        cluster.runSql(sqlTemplate, Map.of(DruidMetrics.QUERY_ID, queryId), sqlArgs),
+        "Wrong COUNT for: " + sql
+    );
     historical.latchableEmitter().waitForEvent(
         m -> m.hasMetricName("query/time")
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+              .hasDimension(DruidMetrics.QUERY_ID, queryId)
     );
     Assertions.assertEquals(
         expectedAll,
-        scannedSegments(dataSource),
+        scannedSegments(dataSource, queryId),
         "Without partitioning every predicate must scan ALL segments (no pruning) for: " + sql
     );
 
@@ -842,19 +852,21 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
 
   private void assertScan(String expectedCount, Set<String> expectedScanned, String sqlTemplate, Object... sqlArgs)
   {
+    final String queryId = IdUtils.getRandomId();
     historical.latchableEmitter().flush();
     Assertions.assertEquals(
         expectedCount,
-        cluster.runSql(sqlTemplate, sqlArgs),
+        cluster.runSql(sqlTemplate, Map.of(DruidMetrics.QUERY_ID, queryId), sqlArgs),
         "Wrong COUNT for: " + StringUtils.format(sqlTemplate, sqlArgs)
     );
     historical.latchableEmitter().waitForEvent(
         m -> m.hasMetricName("query/time")
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+              .hasDimension(DruidMetrics.QUERY_ID, queryId)
     );
     Assertions.assertEquals(
         expectedScanned,
-        scannedSegments(dataSource),
+        scannedSegments(dataSource, queryId),
         "Wrong scanned-segment set for: " + StringUtils.format(sqlTemplate, sqlArgs)
     );
   }
@@ -871,21 +883,32 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
 
   private void assertFullPruneWithSentinel(String prunedSql, String sentinelSql, Set<String> sentinelExpected)
   {
+    final String prunedQueryId = IdUtils.getRandomId();
+    final String sentinelQueryId = IdUtils.getRandomId();
     historical.latchableEmitter().flush();
     // Pruned query must return 0 and (if pruning is correct) contact zero historical segments.
-    Assertions.assertEquals("0", cluster.runSql(prunedSql), "Full-prune query should return 0: " + prunedSql);
+    Assertions.assertEquals(
+        "0",
+        cluster.runSql(prunedSql, Map.of(DruidMetrics.QUERY_ID, prunedQueryId)),
+        "Full-prune query should return 0: " + prunedSql
+    );
     // Sentinel: scans a deterministic, non-empty historical set; its query/time fence transitively fences any
     // (erroneous) per-segment emit produced by the pruned query above (same historical, same emitter).
-    cluster.runSql(sentinelSql);
+    cluster.runSql(sentinelSql, Map.of(DruidMetrics.QUERY_ID, sentinelQueryId));
     historical.latchableEmitter().waitForEvent(
         m -> m.hasMetricName("query/time")
               .hasDimension(DruidMetrics.DATASOURCE, dataSource)
+              .hasDimension(DruidMetrics.QUERY_ID, sentinelQueryId)
     );
-    // If the pruned query wrongly scanned any segment, its id appears here as an EXTRA element → equality fails.
+    Assertions.assertEquals(
+        Set.of(),
+        scannedSegments(dataSource, prunedQueryId),
+        "Full-prune query must scan zero segments: " + prunedSql
+    );
     Assertions.assertEquals(
         sentinelExpected,
-        scannedSegments(dataSource),
-        "Full-prune query must scan zero segments; only the sentinel's segments may appear. pruned=" + prunedSql
+        scannedSegments(dataSource, sentinelQueryId),
+        "Wrong scanned-segment set for sentinel: " + sentinelSql
     );
   }
 
@@ -915,12 +938,13 @@ public class EmbeddedDimensionValueSetShardSpecTest extends EmbeddedClusterTestB
     return startToSegmentId;
   }
 
-  private Set<String> scannedSegments(String ds)
+  private Set<String> scannedSegments(final String ds, final String queryId)
   {
     return historical.latchableEmitter()
         .getMetricEvents("query/segment/time")
         .stream()
         .filter(e -> ds.equals(e.getUserDims().get(DruidMetrics.DATASOURCE)))
+        .filter(e -> queryId.equals(e.getUserDims().get(DruidMetrics.QUERY_ID)))
         .map(e -> (String) e.getUserDims().get("segment"))
         .collect(Collectors.toSet());
   }

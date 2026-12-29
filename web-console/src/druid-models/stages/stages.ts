@@ -185,6 +185,7 @@ export interface ChannelCounter {
   bytes?: NumberLike[];
   frames?: NumberLike[];
   files?: NumberLike[];
+  activeFiles?: NumberLike[];
   totalFiles?: NumberLike[];
   loadBytes?: NumberLike[];
   loadTime?: NumberLike[];
@@ -199,6 +200,7 @@ export type ChannelFields =
   | 'bytes'
   | 'frames'
   | 'files'
+  | 'activeFiles'
   | 'totalFiles'
   | 'loadBytes'
   | 'loadTime'
@@ -368,6 +370,7 @@ function zeroChannelFields(): Record<ChannelFields, number> {
     bytes: 0,
     frames: 0,
     files: 0,
+    activeFiles: 0,
     totalFiles: 0,
     loadBytes: 0,
     loadTime: 0,
@@ -379,6 +382,14 @@ function zeroChannelFields(): Record<ChannelFields, number> {
 }
 
 export type Counters = Record<string, Record<string, StageWorkerCounter>>;
+
+/**
+ * Progress split into work that is done and work that is under way, each as a fraction of the whole.
+ */
+export interface ProgressParts {
+  done: number;
+  active: number;
+}
 
 export class Stages {
   static readonly QUERY_START_FACTOR = 0.05;
@@ -469,43 +480,61 @@ export class Stages {
     return zeroDivide(progress, total);
   }
 
+  /**
+   * Progress of a stage, where input files that are being read count as progress.
+   */
   stageProgress(stage: StageDefinition): number {
+    const { done, active } = this.stageProgressParts(stage);
+    return done + active;
+  }
+
+  /**
+   * Progress of a stage, split into work that is done and work that is under way (input files being read).
+   */
+  stageProgressParts(stage: StageDefinition): ProgressParts {
     switch (stage.phase) {
-      case 'READING_INPUT':
-        return (
-          (this.stageHasShuffle(stage) ? READING_INPUT_WITH_SHUFFLE_WEIGHT : 1) *
-          this.readingInputPhaseProgress(stage)
-        );
+      case 'READING_INPUT': {
+        const weight = this.stageHasShuffle(stage) ? READING_INPUT_WITH_SHUFFLE_WEIGHT : 1;
+        const { done, active } = this.readingInputPhaseProgressParts(stage);
+        return { done: weight * done, active: weight * active };
+      }
 
       case 'POST_READING':
-        return (
-          READING_INPUT_WITH_SHUFFLE_WEIGHT + SHUFFLE_WEIGHT * this.postReadingPhaseProgress(stage)
-        );
+        return {
+          done:
+            READING_INPUT_WITH_SHUFFLE_WEIGHT +
+            SHUFFLE_WEIGHT * this.postReadingPhaseProgress(stage),
+          active: 0,
+        };
 
       case 'RESULTS_READY':
       case 'FINISHED':
-        return 1;
+        return { done: 1, active: 0 };
 
       default:
-        return 0;
+        return { done: 0, active: 0 };
     }
   }
 
-  readingInputPhaseProgress(stage: StageDefinition): number {
+  readingInputPhaseProgressParts(stage: StageDefinition): ProgressParts {
     const { stages } = this;
     const { input, broadcast } = stage.definition;
 
     const inputFileCount = this.getTotalInputForStage(stage, 'totalFiles');
     if (inputFileCount) {
-      // If we know how many files there are base the progress on how many files were read
-      return (
-        sum(input, (_, i) => this.getTotalCounterForStage(stage, `input${i}`, 'files')) /
-        inputFileCount
-      );
+      // If we know how many files there are base the progress on how many files were read, and are being read
+      return {
+        done:
+          sum(input, (_, i) => this.getTotalCounterForStage(stage, `input${i}`, 'files')) /
+          inputFileCount,
+        active:
+          sum(input, (_, i) => this.getTotalCounterForStage(stage, `input${i}`, 'activeFiles')) /
+          inputFileCount,
+      };
     } else {
       // Otherwise, base it on the stage input divided by the output of all non-broadcast input stages,
       // use the segment generation counter in the special case of a segmentGenerator stage
-      return zeroDivide(
+      const done = zeroDivide(
         Stages.stageType(stage) === 'segmentGenerator'
           ? this.getTotalSegmentGenerationProgressForStage(stage, 'rowsPushed')
           : sum(input, (inputSource, i) =>
@@ -519,6 +548,7 @@ export class Stages {
             : 0,
         ),
       );
+      return { done, active: 0 };
     }
   }
 
@@ -674,6 +704,7 @@ export class Stages {
               bytes: simpleSum(c.bytes || []),
               frames: simpleSum(c.frames || []),
               files: simpleSum(c.files || []),
+              activeFiles: simpleSum(c.activeFiles || []),
               totalFiles: simpleSum(c.totalFiles || []),
               loadBytes: simpleSum(c.loadBytes || []),
               loadTime: simpleSum(c.loadTime || []),
@@ -717,6 +748,7 @@ export class Stages {
             return (
               simpleSum(c.rows || []) === 0 &&
               simpleSum(c.files || []) === 0 &&
+              simpleSum(c.activeFiles || []) === 0 &&
               simpleSum(c.bytes || []) === 0 &&
               simpleSum(c.frames || []) === 0
             );
@@ -785,6 +817,7 @@ export class Stages {
           c.bytes += Number(channelCounter.bytes?.[i] || 0);
           c.frames += Number(channelCounter.frames?.[i] || 0);
           c.files += Number(channelCounter.files?.[i] || 0);
+          c.activeFiles += Number(channelCounter.activeFiles?.[i] || 0);
           c.totalFiles += Number(channelCounter.totalFiles?.[i] || 0);
           c.loadBytes += Number(channelCounter.loadBytes?.[i] || 0);
           c.loadTime += Number(channelCounter.loadTime?.[i] || 0);

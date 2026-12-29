@@ -41,8 +41,6 @@ public interface LoadQueuePeon
 
   Set<DataSegment> getSegmentsToDrop();
 
-  Set<DataSegment> getTimedOutSegments();
-
   void markSegmentToDrop(DataSegment segmentToLoad);
 
   void unmarkSegmentToDrop(DataSegment segmentToLoad);

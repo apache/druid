@@ -19,7 +19,7 @@
 
 package org.apache.druid.server.compaction;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import org.apache.druid.jackson.DefaultObjectMapper;
@@ -44,7 +44,7 @@ import java.util.List;
 
 public class DataSourceCompactibleSegmentIteratorTest
 {
-  private static final ObjectMapper MAPPER = new DefaultObjectMapper();
+  private static final JsonMapper MAPPER = new DefaultObjectMapper();
   private static final CompactionCandidateSearchPolicy POLICY = new NewestSegmentFirstPolicy(null);
   private static final IndexingStateFingerprintMapper FINGERPRINT_MAPPER =
       new DefaultIndexingStateFingerprintMapper(new NoopIndexingStateCache(), MAPPER);

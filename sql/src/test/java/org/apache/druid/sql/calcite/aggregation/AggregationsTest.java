@@ -34,6 +34,8 @@ import org.apache.druid.sql.calcite.util.CalciteTestBase;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 public class AggregationsTest extends CalciteTestBase
 {
   private static final RowSignature ROW_SIGNATURE = RowSignature.builder()
@@ -98,6 +100,20 @@ public class AggregationsTest extends CalciteTestBase
     Assertions.assertNotNull(expression);
     Assertions.assertTrue(expression.isDirectColumnAccess());
     Assertions.assertEquals("d", expression.getDirectColumn());
+  }
+
+  @Test
+  public void testGetComplexTypeOrDefault()
+  {
+    final ColumnType complexType = ColumnType.ofComplex("someSketch");
+    final RexNode complexInput =
+        rexBuilder.makeInputRef(RowSignatures.makeComplexType(typeFactory, complexType, true), 0);
+
+    Assertions.assertEquals(complexType, Aggregations.getComplexTypeOrDefault(complexInput, ColumnType.FLOAT));
+    for (final ColumnType defaultType : List.of(ColumnType.FLOAT, ColumnType.DOUBLE, ColumnType.LONG)) {
+      Assertions.assertEquals(defaultType, Aggregations.getComplexTypeOrDefault(makeInputRef("s"), defaultType));
+      Assertions.assertEquals(defaultType, Aggregations.getComplexTypeOrDefault(makeInputRef("d"), defaultType));
+    }
   }
 
   private DruidExpression toDruidExpression(final RexNode rexNode)

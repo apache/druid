@@ -141,7 +141,7 @@ import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NoneShardSpec;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.joda.time.DateTime;
 import org.joda.time.Hours;
@@ -607,7 +607,7 @@ public class TaskLifecycleTest extends InitializedNullHandlingTest
         null,
         "1",
         CentralizedDatasourceSchemaConfig.create(),
-        JvmUtils.getRuntimeInfo()
+        new RuntimeInfo()
     );
   }
 

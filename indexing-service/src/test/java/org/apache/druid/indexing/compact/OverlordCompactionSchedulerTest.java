@@ -20,7 +20,7 @@
 package org.apache.druid.indexing.compact;
 
 import com.fasterxml.jackson.databind.InjectableValues;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.util.concurrent.Futures;
 import org.apache.druid.client.broker.BrokerClient;
@@ -104,7 +104,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class OverlordCompactionSchedulerTest
 {
-  private static final ObjectMapper OBJECT_MAPPER;
+  private static final JsonMapper OBJECT_MAPPER;
 
   static {
     OBJECT_MAPPER = new DefaultObjectMapper();

@@ -85,6 +85,12 @@ public class RegexSearchQuerySpec implements SearchQuerySpec
   }
 
   @Override
+  public Pattern toPattern()
+  {
+    return compiled;
+  }
+
+  @Override
   public byte[] getCacheKey()
   {
     byte[] patternBytes = StringUtils.toUtf8(pattern);

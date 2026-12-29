@@ -33,10 +33,12 @@ import javax.annotation.Nullable;
  */
 public abstract class BasicStageProcessor implements StageProcessor<Long, Object>
 {
+  private static final TypeReference<Long> TYPE_REFERENCE_LONG = new TypeReference<>() {};
+
   @Override
   public TypeReference<Long> getResultTypeReference()
   {
-    return new TypeReference<>() {};
+    return TYPE_REFERENCE_LONG;
   }
 
   @Override

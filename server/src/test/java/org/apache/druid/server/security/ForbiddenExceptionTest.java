@@ -71,14 +71,18 @@ public class ForbiddenExceptionTest
   @Test
   public void testAccess()
   {
+    Assertions.assertTrue(Access.DENIED.getPolicy().isEmpty());
+
     Access access = Access.deny(null);
     Assertions.assertFalse(access.isAllowed());
-    Assertions.assertEquals("Allowed:false, Message:, Policy: null", access.toString());
+    Assertions.assertTrue(access.getPolicy().isEmpty());
+    Assertions.assertEquals("Allowed:false, Message:, Policy: Optional.empty", access.toString());
     Assertions.assertEquals(Access.DEFAULT_ERROR_MESSAGE, access.getMessage());
 
     access = Access.deny("oops");
     Assertions.assertFalse(access.isAllowed());
-    Assertions.assertEquals("Allowed:false, Message:oops, Policy: null", access.toString());
+    Assertions.assertTrue(access.getPolicy().isEmpty());
+    Assertions.assertEquals("Allowed:false, Message:oops, Policy: Optional.empty", access.toString());
     Assertions.assertEquals("Unauthorized, oops", access.getMessage());
 
     access = Access.allow();

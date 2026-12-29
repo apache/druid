@@ -24,6 +24,7 @@ import org.apache.druid.query.rowsandcols.column.Column;
 import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
 import org.apache.druid.query.rowsandcols.column.IntArrayColumn;
 import org.apache.druid.query.rowsandcols.column.ObjectArrayColumn;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.AbstractList;
@@ -102,5 +103,27 @@ public class RearrangedRowsAndColumnsTest extends RowsAndColumnsTestBase
                     new IntArrayColumn(new int[]{2, 4, 1, 3, 0})
                 )
             ));
+  }
+
+  /**
+   * With a start, row numbers count from the start, on both sides of a comparison.
+   */
+  @Test
+  public void testCompareRowsWithStart()
+  {
+    final RearrangedRowsAndColumns rac = new RearrangedRowsAndColumns(
+        new int[]{4, 2, 0, 3, 1},
+        2,
+        5,
+        MapOfColumnsRowsAndColumns.of("int", new IntArrayColumn(new int[]{2, 4, 1, 3, 0}))
+    );
+    final ColumnAccessor accessor = rac.findColumn("int").toAccessor();
+
+    // The rows are pointers 0, 3 and 1, which hold 2, 3 and 4.
+    Assertions.assertEquals(2, accessor.getInt(0));
+    Assertions.assertTrue(accessor.compareRows(0, 1) < 0);
+    Assertions.assertTrue(accessor.compareRows(1, 0) > 0);
+    Assertions.assertTrue(accessor.compareRows(2, 1) > 0);
+    Assertions.assertEquals(0, accessor.compareRows(2, 2));
   }
 }

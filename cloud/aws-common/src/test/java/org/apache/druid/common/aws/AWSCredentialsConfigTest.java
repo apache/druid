@@ -90,9 +90,9 @@ public class AWSCredentialsConfigTest
   public void testStringProperty()
   {
     final String filePath = "/path/to/credentials";
-    properties.put(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
-    properties.put(PROPERTY_PREFIX + ".accessKey", SOME_SECRET);
-    properties.put(PROPERTY_PREFIX + ".secretKey", SOME_SECRET);
+    properties.setProperty(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
+    properties.setProperty(PROPERTY_PREFIX + ".accessKey", SOME_SECRET);
+    properties.setProperty(PROPERTY_PREFIX + ".secretKey", SOME_SECRET);
 
     final Injector injector = createInjector();
     final AWSCredentialsConfig credentialsConfig = injector.getInstance(AWSCredentialsConfig.class);
@@ -106,9 +106,9 @@ public class AWSCredentialsConfigTest
   {
     final String filePath = "/path/to/credentials";
     final String someSecret = new ObjectMapper().writeValueAsString(new DefaultPasswordProvider(SOME_SECRET));
-    properties.put(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
-    properties.put(PROPERTY_PREFIX + ".accessKey", someSecret);
-    properties.put(PROPERTY_PREFIX + ".secretKey", someSecret);
+    properties.setProperty(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
+    properties.setProperty(PROPERTY_PREFIX + ".accessKey", someSecret);
+    properties.setProperty(PROPERTY_PREFIX + ".secretKey", someSecret);
 
     final Injector injector = createInjector();
     final AWSCredentialsConfig credentialsConfig = injector.getInstance(AWSCredentialsConfig.class);

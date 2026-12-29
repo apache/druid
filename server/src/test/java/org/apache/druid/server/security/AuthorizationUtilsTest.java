@@ -512,4 +512,35 @@ public class AuthorizationUtilsTest
     );
     Assertions.assertTrue(exception.getMessage().contains("Policy should only present when reading a table"));
   }
+
+  @Test
+  public void testIsSameUser_matchingIdentityAndAuthenticator()
+  {
+    final AuthenticationResult user = new AuthenticationResult("user", "authorizer", "authenticator", null);
+    Assertions.assertTrue(AuthorizationUtils.isSameUser(user, "user", "authenticator"));
+  }
+
+  @Test
+  public void testIsSameUser_differentIdentityOrAuthenticator()
+  {
+    final AuthenticationResult user = new AuthenticationResult("user", "authorizer", "authenticator", null);
+    Assertions.assertFalse(AuthorizationUtils.isSameUser(user, "otherUser", "authenticator"));
+    Assertions.assertFalse(AuthorizationUtils.isSameUser(user, "user", "otherAuthenticator"));
+    Assertions.assertFalse(AuthorizationUtils.isSameUser(user, null, null));
+  }
+
+  @Test
+  public void testIsSameUser_missingIdentityOrAuthenticator()
+  {
+    Assertions.assertFalse(
+        AuthorizationUtils.isSameUser(new AuthenticationResult("user", "authorizer", null, null), "user", null)
+    );
+    Assertions.assertFalse(
+        AuthorizationUtils.isSameUser(
+            new AuthenticationResult(null, "authorizer", "authenticator", null),
+            null,
+            "authenticator"
+        )
+    );
+  }
 }

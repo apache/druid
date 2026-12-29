@@ -59,6 +59,14 @@ public class URIsTest
   }
 
   @Test
+  public void testDefaultSchemeWithUriInQuery()
+  {
+    final String endpoint = "localhost:8080/path?source=s3://bucket/key";
+    Assertions.assertEquals(URI.create("https://" + endpoint), URIs.parse(endpoint, "https"));
+    Assertions.assertEquals(URI.create("s3+http://" + endpoint), URIs.parse("s3+http://" + endpoint, "https"));
+  }
+
+  @Test
   public void testSimpleUri()
   {
     final String strUri = "127.0.0.1:8000";

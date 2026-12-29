@@ -22,12 +22,15 @@ package org.apache.druid.inputsource.hdfs;
 import com.google.common.base.Predicate;
 import com.google.common.base.Suppliers;
 import org.apache.druid.data.input.RetryingInputEntity;
+import org.apache.druid.data.input.SeekableInput;
 import org.apache.druid.storage.hdfs.HdfsDataSegmentPuller;
 import org.apache.druid.storage.hdfs.HdfsFileSystemHandle;
+import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.fs.Path;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -79,6 +82,18 @@ public class HdfsInputEntity extends RetryingInputEntity
       handle.close();
       throw e;
     }
+  }
+
+  @Nullable
+  @Override
+  public SeekableInput openSeekable() throws IOException
+  {
+    if (CompressionUtils.Format.fromFileName(path.getName()) != null) {
+      // open() decompresses these, which random access can't.
+      return null;
+    }
+
+    return new HdfsSeekableInput(path, conf, getMaxRetries());
   }
 
   @Override

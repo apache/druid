@@ -66,7 +66,6 @@ public class LagBasedAutoScalerConfigTest
     Assertions.assertEquals(0.9, config.getTriggerScaleInFractionThreshold(), 0.00001);
     Assertions.assertEquals(1, config.getScaleInStep());
     Assertions.assertEquals(2, config.getScaleOutStep());
-    Assertions.assertEquals(600000, config.getMinTriggerScaleActionFrequencyMillis());
     // When minScaleUpDelay/minScaleDownDelay are not set, they fall back to minTriggerScaleActionFrequencyMillis
     Assertions.assertEquals(Duration.millis(600000), config.getMinScaleUpDelay());
     Assertions.assertEquals(Duration.millis(600000), config.getMinScaleDownDelay());
@@ -331,7 +330,6 @@ public class LagBasedAutoScalerConfigTest
         null,
         null
     );
-    Assertions.assertEquals(60000L, baseOnly.getMinTriggerScaleActionFrequencyMillis());
     Assertions.assertEquals(Duration.millis(60000), baseOnly.getMinScaleUpDelay());
     Assertions.assertEquals(Duration.millis(60000), baseOnly.getMinScaleDownDelay());
 
@@ -417,14 +415,12 @@ public class LagBasedAutoScalerConfigTest
   }
 
   @Test
-  @SuppressWarnings("deprecation")
   public void testScaleDelayFallbackViaSerde() throws Exception
   {
     // JSON with only minTriggerScaleActionFrequencyMillis (no Duration fields):
     // both getMinScaleUpDelay() and getMinScaleDownDelay() should fall back to it.
     String json = "{\"taskCountMax\":10,\"taskCountMin\":1,\"minTriggerScaleActionFrequencyMillis\":45000}";
     LagBasedAutoScalerConfig config = OBJECT_MAPPER.readValue(json, LagBasedAutoScalerConfig.class);
-    Assertions.assertEquals(45000L, config.getMinTriggerScaleActionFrequencyMillis());
     Assertions.assertEquals(Duration.millis(45000), config.getMinScaleUpDelay());
     Assertions.assertEquals(Duration.millis(45000), config.getMinScaleDownDelay());
 
@@ -439,7 +435,6 @@ public class LagBasedAutoScalerConfigTest
   }
 
   @Test
-  @SuppressWarnings("deprecation")
   public void testMinTriggerScaleActionFrequencyMillisSerdeCompat() throws Exception
   {
     final long defaultMinTriggerMillis = 600_000L;
@@ -451,9 +446,12 @@ public class LagBasedAutoScalerConfigTest
           "{\"taskCountMax\":10,\"taskCountMin\":1}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(defaultMinTriggerMillis, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.millis(defaultMinTriggerMillis), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.millis(defaultMinTriggerMillis), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          defaultMinTriggerMillis,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
 
@@ -464,9 +462,12 @@ public class LagBasedAutoScalerConfigTest
           "{\"taskCountMax\":10,\"taskCountMin\":1,\"minTriggerScaleActionFrequencyMillis\":900000}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(900_000L, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.millis(900_000), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.millis(900_000), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          900_000L,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
 
@@ -477,9 +478,12 @@ public class LagBasedAutoScalerConfigTest
           + "\"minScaleUpDelay\":\"PT2M\",\"minScaleDownDelay\":\"PT15M\"}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(defaultMinTriggerMillis, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.standardMinutes(15), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          defaultMinTriggerMillis,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
 
@@ -489,12 +493,15 @@ public class LagBasedAutoScalerConfigTest
       LagBasedAutoScalerConfig config = OBJECT_MAPPER.readValue(
           "{\"taskCountMax\":10,\"taskCountMin\":1,"
           + "\"minTriggerScaleActionFrequencyMillis\":900000,"
-          + "\"minScaleUpDelay\":\"PT2M\",\"minScaleDownDelay\":\"PT15M\"}",
+          + "\"minScaleUpDelay\":\"PT2M\",\"minScaleDownDelay\":\"PT20M\"}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(900_000L, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
-      Assertions.assertEquals(Duration.standardMinutes(15), config.getMinScaleDownDelay());
+      Assertions.assertEquals(Duration.standardMinutes(20), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          900_000L,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
 
@@ -506,9 +513,12 @@ public class LagBasedAutoScalerConfigTest
           + "\"minScaleUpDelay\":\"PT2M\"}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(900_000L, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.millis(900_000), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          900_000L,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
 
@@ -517,12 +527,15 @@ public class LagBasedAutoScalerConfigTest
       LagBasedAutoScalerConfig config = OBJECT_MAPPER.readValue(
           "{\"taskCountMax\":10,\"taskCountMin\":1,"
           + "\"minTriggerScaleActionFrequencyMillis\":900000,"
-          + "\"minScaleDownDelay\":\"PT15M\"}",
+          + "\"minScaleDownDelay\":\"PT20M\"}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(900_000L, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.millis(900_000), config.getMinScaleUpDelay());
-      Assertions.assertEquals(Duration.standardMinutes(15), config.getMinScaleDownDelay());
+      Assertions.assertEquals(Duration.standardMinutes(20), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          900_000L,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
 
@@ -533,16 +546,35 @@ public class LagBasedAutoScalerConfigTest
           "{\"taskCountMax\":10,\"taskCountMin\":1,\"minScaleUpDelay\":\"PT2M\"}",
           LagBasedAutoScalerConfig.class
       );
-      Assertions.assertEquals(defaultMinTriggerMillis, config.getMinTriggerScaleActionFrequencyMillis());
       Assertions.assertEquals(Duration.standardMinutes(2), config.getMinScaleUpDelay());
       Assertions.assertEquals(Duration.millis(defaultMinTriggerMillis), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          defaultMinTriggerMillis,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
+      assertRoundTrips(config);
+    }
+
+    // Mixed: deprecated field omitted, only minScaleDownDelay set. Up falls back to the
+    // deprecated field's default.
+    {
+      final LagBasedAutoScalerConfig config = OBJECT_MAPPER.readValue(
+          "{\"taskCountMax\":10,\"taskCountMin\":1,\"minScaleDownDelay\":\"PT20M\"}",
+          LagBasedAutoScalerConfig.class
+      );
+      Assertions.assertEquals(Duration.millis(defaultMinTriggerMillis), config.getMinScaleUpDelay());
+      Assertions.assertEquals(Duration.standardMinutes(20), config.getMinScaleDownDelay());
+      Assertions.assertEquals(
+          defaultMinTriggerMillis,
+          OBJECT_MAPPER.valueToTree(config).get("minTriggerScaleActionFrequencyMillis").longValue()
+      );
       assertRoundTrips(config);
     }
   }
 
-  private void assertRoundTrips(LagBasedAutoScalerConfig config) throws Exception
+  private void assertRoundTrips(final LagBasedAutoScalerConfig config) throws Exception
   {
-    LagBasedAutoScalerConfig roundTripped = OBJECT_MAPPER.readValue(
+    final LagBasedAutoScalerConfig roundTripped = OBJECT_MAPPER.readValue(
         OBJECT_MAPPER.writeValueAsString(config),
         LagBasedAutoScalerConfig.class
     );

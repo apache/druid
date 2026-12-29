@@ -19,7 +19,7 @@
 
 package org.apache.druid.indexing.seekablestream.supervisor;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -47,6 +47,7 @@ import org.apache.druid.metadata.TestSupervisorSpec;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.easymock.EasyMock;
+import org.joda.time.Duration;
 import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -81,7 +82,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
   private SeekableStreamSupervisor supervisor4;
 
   private SeekableStreamIndexTaskClientFactory indexTaskClientFactory;
-  private ObjectMapper mapper;
+  private JsonMapper mapper;
   private DruidMonitorSchedulerConfig monitorSchedulerConfig;
   private SupervisorStateManagerConfig supervisorStateManagerConfig;
 
@@ -178,7 +179,8 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     autoScalerConfig.put("taskCountMin", 1);
     autoScalerConfig.put("scaleInStep", 1);
     autoScalerConfig.put("scaleOutStep", 2);
-    autoScalerConfig.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfig.put("minScaleUpDelay", "PT20M");
+    autoScalerConfig.put("minScaleDownDelay", "PT20M");
 
     EasyMock.expect(ingestionSchema.getIOConfig()).andReturn(seekableStreamSupervisorIOConfig).anyTimes();
     EasyMock.expect(ingestionSchema.getDataSchema()).andReturn(dataSchema).anyTimes();
@@ -399,7 +401,8 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     Assertions.assertEquals(lagBasedAutoScalerConfig.getTaskCountMin(), 1);
     Assertions.assertEquals(lagBasedAutoScalerConfig.getScaleInStep(), 1);
     Assertions.assertEquals(lagBasedAutoScalerConfig.getScaleOutStep(), 2);
-    Assertions.assertEquals(lagBasedAutoScalerConfig.getMinTriggerScaleActionFrequencyMillis(), 600000);
+    Assertions.assertEquals(Duration.millis(600000), lagBasedAutoScalerConfig.getMinScaleUpDelay());
+    Assertions.assertEquals(Duration.millis(600000), lagBasedAutoScalerConfig.getMinScaleDownDelay());
   }
 
   @Test
@@ -1585,7 +1588,8 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     autoScalerConfig.put("taskCountMin", 1);
     autoScalerConfig.put("scaleInStep", 1);
     autoScalerConfig.put("scaleOutStep", 2);
-    autoScalerConfig.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfig.put("minScaleUpDelay", "PT20M");
+    autoScalerConfig.put("minScaleDownDelay", "PT20M");
     return autoScalerConfig;
   }
 
@@ -1605,7 +1609,8 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     autoScalerConfig.put("taskCountMin", 1);
     autoScalerConfig.put("scaleInStep", 1);
     autoScalerConfig.put("scaleOutStep", 2);
-    autoScalerConfig.put("minTriggerScaleActionFrequencyMillis", 1200000);
+    autoScalerConfig.put("minScaleUpDelay", "PT20M");
+    autoScalerConfig.put("minScaleDownDelay", "PT20M");
     return autoScalerConfig;
   }
 

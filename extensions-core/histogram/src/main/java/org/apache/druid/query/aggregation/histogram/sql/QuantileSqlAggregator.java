@@ -75,10 +75,11 @@ public class QuantileSqlAggregator implements SqlAggregator
       final boolean finalizeAggregations
   )
   {
+    final RexNode inputOperand = inputAccessor.getField(aggregateCall.getArgList().get(0));
     final DruidExpression input = Aggregations.toDruidExpressionForNumericAggregator(
         plannerContext,
         inputAccessor.getInputRowSignature(),
-        inputAccessor.getField(aggregateCall.getArgList().get(0))
+        inputOperand
     );
     if (input == null) {
       return null;
@@ -152,37 +153,31 @@ public class QuantileSqlAggregator implements SqlAggregator
     }
 
     // No existing match found. Create a new one.
+    final String fieldName;
+    final ColumnType fieldType;
     if (input.isDirectColumnAccess()) {
-      if (inputAccessor.getInputRowSignature()
-                       .getColumnType(input.getDirectColumn())
-                       .map(type -> type.is(ValueType.COMPLEX))
-                       .orElse(false)) {
-        aggregatorFactory = new ApproximateHistogramFoldingAggregatorFactory(
-            histogramName,
-            input.getDirectColumn(),
-            resolution,
-            numBuckets,
-            lowerLimit,
-            upperLimit,
-            false
-        );
-      } else {
-        aggregatorFactory = new ApproximateHistogramAggregatorFactory(
-            histogramName,
-            input.getDirectColumn(),
-            resolution,
-            numBuckets,
-            lowerLimit,
-            upperLimit,
-            false
-        );
-      }
+      fieldName = input.getDirectColumn();
+      fieldType = inputAccessor.getInputRowSignature().getColumnType(fieldName).orElse(null);
     } else {
-      final String virtualColumnName =
-          virtualColumnRegistry.getOrCreateVirtualColumnForExpression(input, ColumnType.FLOAT);
+      fieldType = Aggregations.getComplexTypeOrDefault(inputOperand, ColumnType.FLOAT);
+      fieldName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(input, fieldType);
+    }
+
+    // Merge the input if it is already a histogram, otherwise build a histogram from numbers.
+    if (fieldType != null && fieldType.is(ValueType.COMPLEX)) {
+      aggregatorFactory = new ApproximateHistogramFoldingAggregatorFactory(
+          histogramName,
+          fieldName,
+          resolution,
+          numBuckets,
+          lowerLimit,
+          upperLimit,
+          false
+      );
+    } else {
       aggregatorFactory = new ApproximateHistogramAggregatorFactory(
           histogramName,
-          virtualColumnName,
+          fieldName,
           resolution,
           numBuckets,
           lowerLimit,

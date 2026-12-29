@@ -326,8 +326,8 @@ You can implement filters. For example, you can add the following to the Scan qu
     "dimension": "dim2",
     "values": [
       "a",
-      "abc",
-      ]
+      "abc"
+    ]
   },
 ```
 
@@ -393,7 +393,7 @@ The example topN query unnests `dim3` into the column `unnest-dim3`. The query u
       "type": "expression",
       "name": "unnest-dim3",
       "expression": "\"dim3\""
-    },
+    }
   },
   "dimension": {
     "type": "default",
@@ -560,8 +560,8 @@ The following query returns the columns `dim45` and `m1`. The `dim45` column is 
       "name": "dim45",
       "expression": "array_concat(\"dim4\",\"dim5\")",
       "outputType": "ARRAY<STRING>"
-    },
-  }
+    }
+  },
   "intervals": {
     "type": "intervals",
     "intervals": [
@@ -605,19 +605,19 @@ The following Scan query unnests the column `dim3` into `d3` and a virtual colum
         "name": "nested_data"
       },
 
-"virtualColumn": {
+      "virtualColumn": {
         "type": "expression",
         "name": "d3",
         "expression": "\"dim3\"",
         "outputType": "STRING"
-      },
+      }
     },
     "virtualColumn": {
       "type": "expression",
       "name": "d45",
       "expression": "array(\"dim4\",\"dim5\")",
       "outputType": "ARRAY<STRING>"
-    },
+    }
   },
   "intervals": {
     "type": "intervals",

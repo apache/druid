@@ -175,6 +175,22 @@ public class AuthorizationUtils
   }
 
   /**
+   * Whether {@code authenticationResult} is the user with the given identity, as authenticated by the given
+   * authenticator. Never true when {@code authenticationResult} has no identity or no authenticator.
+   */
+  public static boolean isSameUser(
+      final AuthenticationResult authenticationResult,
+      @Nullable final String identity,
+      @Nullable final String authenticator
+  )
+  {
+    return authenticationResult.getIdentity() != null
+           && authenticationResult.getAuthenticatedBy() != null
+           && authenticationResult.getIdentity().equals(identity)
+           && authenticationResult.getAuthenticatedBy().equals(authenticator);
+  }
+
+  /**
    * Builds an AuditInfo for the given request by extracting the following from
    * it:
    * <ul>

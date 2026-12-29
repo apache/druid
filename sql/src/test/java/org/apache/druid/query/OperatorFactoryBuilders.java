@@ -26,6 +26,7 @@ import org.apache.druid.query.operator.ColumnWithDirection;
 import org.apache.druid.query.operator.ColumnWithDirection.Direction;
 import org.apache.druid.query.operator.NaivePartitioningOperatorFactory;
 import org.apache.druid.query.operator.NaiveSortOperatorFactory;
+import org.apache.druid.query.operator.NaiveTopNOperatorFactory;
 import org.apache.druid.query.operator.OffsetLimit;
 import org.apache.druid.query.operator.OperatorFactory;
 import org.apache.druid.query.operator.ScanOperatorFactory;
@@ -35,6 +36,8 @@ import org.apache.druid.query.operator.window.WindowFrame;
 import org.apache.druid.query.operator.window.WindowFramedAggregateProcessor;
 import org.apache.druid.query.operator.window.WindowOperatorFactory;
 import org.apache.druid.query.operator.window.ranking.WindowRankProcessor;
+import org.apache.druid.segment.VirtualColumn;
+import org.apache.druid.segment.VirtualColumns;
 
 import java.util.Arrays;
 import java.util.List;
@@ -52,10 +55,11 @@ public class OperatorFactoryBuilders
     private OffsetLimit offsetLimit;
     private DimFilter filter;
     private List<String> projectedColumns;
+    private VirtualColumns virtualColumns;
 
     public OperatorFactory build()
     {
-      return new ScanOperatorFactory(null, filter, offsetLimit, projectedColumns, null, null);
+      return new ScanOperatorFactory(null, filter, offsetLimit, projectedColumns, virtualColumns, null);
     }
 
     public ScanOperatorFactoryBuilder setOffsetLimit(long offset, long limit)
@@ -75,6 +79,12 @@ public class OperatorFactoryBuilders
       this.projectedColumns = Arrays.asList(columns);
       return this;
     }
+
+    public ScanOperatorFactoryBuilder setVirtualColumns(VirtualColumn... virtualColumns)
+    {
+      this.virtualColumns = VirtualColumns.create(virtualColumns);
+      return this;
+    }
   }
 
   public static OperatorFactory naiveSortOperator(ColumnWithDirection... colWithDirs)
@@ -85,6 +95,11 @@ public class OperatorFactoryBuilders
   public static OperatorFactory naiveSortOperator(String column, Direction direction)
   {
     return naiveSortOperator(new ColumnWithDirection(column, direction));
+  }
+
+  public static OperatorFactory naiveTopNOperator(String column, Direction direction, OffsetLimit offsetLimit)
+  {
+    return new NaiveTopNOperatorFactory(List.of(new ColumnWithDirection(column, direction)), offsetLimit);
   }
 
   public static OperatorFactory naivePartitionOperator(String... columns)

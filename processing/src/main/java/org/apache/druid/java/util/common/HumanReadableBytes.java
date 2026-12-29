@@ -219,7 +219,7 @@ public class HumanReadableBytes
         break;
 
       default:
-        if (!Character.isDigit(unit)) {
+        if (isBinaryByte || !Character.isDigit(unit)) {
           throw new IAE("Invalid format of number: %s", number);
         }
 

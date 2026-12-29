@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Injector;
 import com.google.inject.ProvisionException;
 import com.google.inject.name.Names;
@@ -27,10 +28,10 @@ import com.google.inject.util.Modules;
 import org.apache.druid.client.cache.CacheConfig;
 import org.apache.druid.client.cache.CachePopulator;
 import org.apache.druid.client.cache.CachePopulatorStats;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.query.BrokerParallelMergeConfig;
 import org.apache.druid.query.DruidProcessingConfig;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,7 +67,7 @@ public class BrokerProcessingModuleTest
   public void testIntermediateResultsPool()
   {
     DruidProcessingConfig druidProcessingConfig = injector.getInstance(DruidProcessingConfig.class);
-    target.getIntermediateResultsPool(druidProcessingConfig, JvmUtils.getRuntimeInfo());
+    target.getIntermediateResultsPool(druidProcessingConfig, new RuntimeInfo());
   }
 
 
@@ -74,7 +75,7 @@ public class BrokerProcessingModuleTest
   public void testMergeBufferPool()
   {
     DruidProcessingConfig druidProcessingConfig = injector.getInstance(DruidProcessingConfig.class);
-    target.getMergeBufferPool(druidProcessingConfig, JvmUtils.getRuntimeInfo());
+    target.getMergeBufferPool(druidProcessingConfig, new RuntimeInfo());
   }
 
   @Test
@@ -98,7 +99,7 @@ public class BrokerProcessingModuleTest
     // JDK 9 and above do not support checking for direct memory size
     // so this test only validates functionality for Java 8.
     try {
-      JvmUtils.getRuntimeInfo().getDirectMemorySizeBytes();
+      new RuntimeInfo().getDirectMemorySizeBytes();
     }
     catch (UnsupportedOperationException e) {
       Assumptions.assumeTrue(false, e::getMessage);
@@ -111,15 +112,16 @@ public class BrokerProcessingModuleTest
 
       DruidProcessingConfig processingBufferConfig = injector1.getInstance(DruidProcessingConfig.class);
       BrokerProcessingModule module = new BrokerProcessingModule();
-      module.getMergeBufferPool(processingBufferConfig, JvmUtils.getRuntimeInfo());
+      module.getMergeBufferPool(processingBufferConfig, new RuntimeInfo());
     });
   }
 
   private Injector makeInjector(Properties props)
   {
 
-    Injector injector = Initialization.makeInjectorWithModules(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             Modules.override(
                 (binder) -> {

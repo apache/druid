@@ -21,7 +21,10 @@ package org.apache.druid.client.cache;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.fppt.jedismock.RedisServer;
+import com.github.fppt.jedismock.operations.server.MockExecutor;
+import com.github.fppt.jedismock.server.ServiceOptions;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
 import com.google.inject.Inject;
@@ -31,18 +34,18 @@ import org.apache.druid.client.CacheUtil;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import redis.clients.jedis.JedisPool;
 
 import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache>
 {
@@ -50,8 +53,21 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   private static final byte[] HO = StringUtils.toUtf8("hooooooooooooooooooo");
 
   private RedisServer server;
+  private final AtomicInteger helloCount = new AtomicInteger();
   private final RedisCacheConfig cacheConfig = new RedisCacheConfig()
   {
+    @Override
+    public String getHost()
+    {
+      return server.getHost();
+    }
+
+    @Override
+    public int getPort()
+    {
+      return server.getBindPort();
+    }
+
     @Override
     public DurationConfig getTimeout()
     {
@@ -68,15 +84,30 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   @BeforeEach
   public void initializeCache() throws IOException
   {
-    server = RedisServer.newRedisServer().start();
-    JedisPool pool = new JedisPool(server.getHost(), server.getBindPort());
-    cache = new RedisStandaloneCache(pool, cacheConfig);
+    server = RedisServer.newRedisServer()
+                        .setOptions(ServiceOptions.withInterceptor((state, name, params) -> {
+                          if ("hello".equalsIgnoreCase(name)) {
+                            helloCount.incrementAndGet();
+                          }
+                          return MockExecutor.proceed(state, name, params);
+                        }))
+                        .start();
+    cache = (RedisStandaloneCache) RedisCacheFactory.create(cacheConfig);
   }
 
   @AfterEach
   public void closeCache() throws IOException
   {
+    cache.close();
     server.stop();
+  }
+
+  @Test
+  public void testDoesNotNegotiateProtocol()
+  {
+    put(cache, "a", HI, 1);
+    Assertions.assertEquals(1, get(cache, "a", HI));
+    Assertions.assertEquals(0, helloCount.get());
   }
 
   @Override
@@ -95,8 +126,9 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
     String json = "{ \"host\": \"localhost\", \"port\": 6379, \"expiration\": 3600}";
     final RedisCacheConfig config = new ObjectMapper().readValue(json, RedisCacheConfig.class);
 
-    Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test/redis");
               binder.bindConstant().annotatedWith(Names.named("servicePort")).to(0);
@@ -126,8 +158,9 @@ public class RedisStandaloneCacheTest extends CacheTestBase<RedisStandaloneCache
   {
     final String uuid = UUID.randomUUID().toString();
     System.setProperty(uuid + ".type", "redis");
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             binder -> {
               binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/test/redis");
               binder.bindConstant().annotatedWith(Names.named("servicePort")).to(0);

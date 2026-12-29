@@ -58,6 +58,8 @@ import java.io.IOException;
  */
 public abstract class BaseWorkerClientImpl implements WorkerClient
 {
+  private static final TypeReference<CounterSnapshotsTree> TYPE_REFERENCE_COUNTER_SNAPSHOTS_TREE =
+      new TypeReference<>() {};
   private static final Logger log = new Logger(BaseWorkerClientImpl.class);
 
   private final ObjectMapper objectMapper;
@@ -190,7 +192,7 @@ public abstract class BaseWorkerClientImpl implements WorkerClient
             newRequest(HttpMethod.GET, "/counters").header(HttpHeaders.ACCEPT, contentType),
             new BytesFullResponseHandler()
         ),
-        holder -> deserialize(holder, new TypeReference<>() {})
+        holder -> deserialize(holder, TYPE_REFERENCE_COUNTER_SNAPSHOTS_TREE)
     );
   }
 

@@ -26,7 +26,7 @@ import org.apache.druid.collections.spatial.search.RadiusBound;
 import org.apache.druid.collections.spatial.search.RectangularBound;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.DimensionsSpec;
-import org.apache.druid.data.input.impl.SpatialDimensionSchema;
+import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.Intervals;
@@ -156,13 +156,13 @@ public class SpatialFilterTest extends InitializedNullHandlingTest
                 .withMetrics(METRIC_AGGS)
                 .withDimensionsSpec(
                     DimensionsSpec.builder()
-                                  .setSpatialDimensions(
+                                  .setDimensions(
                                       Arrays.asList(
-                                          new SpatialDimensionSchema(
+                                          new NewSpatialDimensionSchema(
                                               "dim.geo",
                                               Arrays.asList("lat", "long")
                                           ),
-                                          new SpatialDimensionSchema(
+                                          new NewSpatialDimensionSchema(
                                               "spatialIsRad",
                                               Arrays.asList("lat2", "long2")
                                           )
@@ -319,13 +319,13 @@ public class SpatialFilterTest extends InitializedNullHandlingTest
                   .withMetrics(METRIC_AGGS)
                   .withDimensionsSpec(
                       DimensionsSpec.builder()
-                                    .setSpatialDimensions(
+                                    .setDimensions(
                                         Arrays.asList(
-                                            new SpatialDimensionSchema(
+                                            new NewSpatialDimensionSchema(
                                                 "dim.geo",
                                                 Arrays.asList("lat", "long")
                                             ),
-                                            new SpatialDimensionSchema(
+                                            new NewSpatialDimensionSchema(
                                                 "spatialIsRad",
                                                 Arrays.asList("lat2", "long2")
                                             )
@@ -345,13 +345,13 @@ public class SpatialFilterTest extends InitializedNullHandlingTest
                   .withMetrics(METRIC_AGGS)
                   .withDimensionsSpec(
                       DimensionsSpec.builder()
-                                    .setSpatialDimensions(
+                                    .setDimensions(
                                         Arrays.asList(
-                                            new SpatialDimensionSchema(
+                                            new NewSpatialDimensionSchema(
                                                 "dim.geo",
                                                 Arrays.asList("lat", "long")
                                             ),
-                                            new SpatialDimensionSchema(
+                                            new NewSpatialDimensionSchema(
                                                 "spatialIsRad",
                                                 Arrays.asList("lat2", "long2")
                                             )
@@ -371,13 +371,13 @@ public class SpatialFilterTest extends InitializedNullHandlingTest
                   .withMetrics(METRIC_AGGS)
                   .withDimensionsSpec(
                       DimensionsSpec.builder()
-                                    .setSpatialDimensions(
+                                    .setDimensions(
                                         Arrays.asList(
-                                            new SpatialDimensionSchema(
+                                            new NewSpatialDimensionSchema(
                                                 "dim.geo",
                                                 Arrays.asList("lat", "long")
                                             ),
-                                            new SpatialDimensionSchema(
+                                            new NewSpatialDimensionSchema(
                                                 "spatialIsRad",
                                                 Arrays.asList("lat2", "long2")
                                             )

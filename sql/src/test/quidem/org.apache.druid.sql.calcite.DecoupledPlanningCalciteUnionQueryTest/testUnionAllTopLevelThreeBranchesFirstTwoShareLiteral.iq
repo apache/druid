@@ -1,0 +1,193 @@
+# testUnionAllTopLevelThreeBranchesFirstTwoShareLiteral case-crc:b79e895c
+# quidem testcase reason: UNION_ALL_QUERY
+!set debug true
+!set defaultTimeout 300000
+!set maxScatterGatherBytes 9223372036854775807
+!set plannerStrategy DECOUPLED
+!set sqlCurrentTimestamp 2000-01-01T00:00:00Z
+!set sqlQueryId dummy
+!set outputformat mysql
+!use druidtest:///
+SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'abc'
+UNION ALL
+SELECT 'x' AS k, COUNT(*) AS n FROM foo WHERE dim1 = 'def'
+UNION ALL
+SELECT 'y' AS k, COUNT(*) AS n FROM foo WHERE dim1 = '1'
+;
++---+---+
+| k | n |
++---+---+
+| x | 1 |
+| x | 1 |
+| y | 1 |
++---+---+
+(3 rows)
+
+!ok
+LogicalUnion(all=[true])
+  LogicalProject(k=['x'], n=[$0])
+    LogicalAggregate(group=[{}], n=[COUNT()])
+      LogicalFilter(condition=[=($1, 'abc')])
+        LogicalTableScan(table=[[druid, foo]])
+  LogicalProject(k=['x'], n=[$0])
+    LogicalAggregate(group=[{}], n=[COUNT()])
+      LogicalFilter(condition=[=($1, 'def')])
+        LogicalTableScan(table=[[druid, foo]])
+  LogicalProject(k=['y'], n=[$0])
+    LogicalAggregate(group=[{}], n=[COUNT()])
+      LogicalFilter(condition=[=($1, '1')])
+        LogicalTableScan(table=[[druid, foo]])
+
+!logicalPlan
+DruidUnion(all=[true])
+  DruidProject(k=['x'], n=[$0], druid=[logical])
+    DruidAggregate(group=[{}], n=[COUNT()], druid=[logical])
+      DruidFilter(condition=[=($1, 'abc')])
+        DruidTableScan(table=[[druid, foo]], druid=[logical])
+  DruidProject(k=['x'], n=[$0], druid=[logical])
+    DruidAggregate(group=[{}], n=[COUNT()], druid=[logical])
+      DruidFilter(condition=[=($1, 'def')])
+        DruidTableScan(table=[[druid, foo]], druid=[logical])
+  DruidProject(k=['y'], n=[$0], druid=[logical])
+    DruidAggregate(group=[{}], n=[COUNT()], druid=[logical])
+      DruidFilter(condition=[=($1, '1')])
+        DruidTableScan(table=[[druid, foo]], druid=[logical])
+
+!druidPlan
+{
+  "queryType" : "scan",
+  "dataSource" : {
+    "type" : "query",
+    "query" : {
+      "queryType" : "union",
+      "queries" : [ {
+        "queryType" : "timeseries",
+        "dataSource" : {
+          "type" : "table",
+          "name" : "foo"
+        },
+        "intervals" : {
+          "type" : "intervals",
+          "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+        },
+        "filter" : {
+          "type" : "equals",
+          "column" : "dim1",
+          "matchValueType" : "STRING",
+          "matchValue" : "abc"
+        },
+        "granularity" : {
+          "type" : "all"
+        },
+        "aggregations" : [ {
+          "type" : "count",
+          "name" : "a0"
+        } ],
+        "postAggregations" : [ {
+          "type" : "expression",
+          "name" : "p0",
+          "expression" : "'x'",
+          "outputType" : "STRING"
+        } ],
+        "context" : {
+          "debug" : "true",
+          "defaultTimeout" : "300000",
+          "maxScatterGatherBytes" : "9223372036854775807",
+          "plannerStrategy" : "DECOUPLED",
+          "sqlCurrentTimestamp" : "2000-01-01T00:00:00Z",
+          "sqlQueryId" : "dummy",
+          "sqlStringifyArrays" : false
+        }
+      }, {
+        "queryType" : "timeseries",
+        "dataSource" : {
+          "type" : "table",
+          "name" : "foo"
+        },
+        "intervals" : {
+          "type" : "intervals",
+          "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+        },
+        "filter" : {
+          "type" : "equals",
+          "column" : "dim1",
+          "matchValueType" : "STRING",
+          "matchValue" : "def"
+        },
+        "granularity" : {
+          "type" : "all"
+        },
+        "aggregations" : [ {
+          "type" : "count",
+          "name" : "a0"
+        } ],
+        "postAggregations" : [ {
+          "type" : "expression",
+          "name" : "p0",
+          "expression" : "'x'",
+          "outputType" : "STRING"
+        } ],
+        "context" : {
+          "debug" : "true",
+          "defaultTimeout" : "300000",
+          "maxScatterGatherBytes" : "9223372036854775807",
+          "plannerStrategy" : "DECOUPLED",
+          "sqlCurrentTimestamp" : "2000-01-01T00:00:00Z",
+          "sqlQueryId" : "dummy",
+          "sqlStringifyArrays" : false
+        }
+      }, {
+        "queryType" : "timeseries",
+        "dataSource" : {
+          "type" : "table",
+          "name" : "foo"
+        },
+        "intervals" : {
+          "type" : "intervals",
+          "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+        },
+        "filter" : {
+          "type" : "equals",
+          "column" : "dim1",
+          "matchValueType" : "STRING",
+          "matchValue" : "1"
+        },
+        "granularity" : {
+          "type" : "all"
+        },
+        "aggregations" : [ {
+          "type" : "count",
+          "name" : "a0"
+        } ],
+        "postAggregations" : [ {
+          "type" : "expression",
+          "name" : "p0",
+          "expression" : "'y'",
+          "outputType" : "STRING"
+        } ],
+        "context" : {
+          "debug" : "true",
+          "defaultTimeout" : "300000",
+          "maxScatterGatherBytes" : "9223372036854775807",
+          "plannerStrategy" : "DECOUPLED",
+          "sqlCurrentTimestamp" : "2000-01-01T00:00:00Z",
+          "sqlQueryId" : "dummy",
+          "sqlStringifyArrays" : false
+        }
+      } ],
+      "context" : null
+    }
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "resultFormat" : "compactedList",
+  "columns" : [ "p0", "a0" ],
+  "columnTypes" : [ "STRING", "LONG" ],
+  "granularity" : {
+    "type" : "all"
+  },
+  "legacy" : false
+}
+!nativePlan

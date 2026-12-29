@@ -20,6 +20,7 @@
 package org.apache.druid.server.log;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -30,7 +31,7 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.guice.QueryableModule;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +51,7 @@ public class LoggingRequestLoggerProviderTest
   public void testDefaultConfigParsing()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "slf4j");
+    properties.setProperty(propertyPrefix + ".type", "slf4j");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final LoggingRequestLogger requestLogger = (LoggingRequestLogger) provider.get().get();
     Assertions.assertFalse(requestLogger.isSetContextMDC());
@@ -61,9 +62,9 @@ public class LoggingRequestLoggerProviderTest
   public void testConfigParsingFull()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "slf4j");
-    properties.put(propertyPrefix + ".setMDC", "true");
-    properties.put(propertyPrefix + ".setContextMDC", "true");
+    properties.setProperty(propertyPrefix + ".type", "slf4j");
+    properties.setProperty(propertyPrefix + ".setMDC", "true");
+    properties.setProperty(propertyPrefix + ".setContextMDC", "true");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final LoggingRequestLogger requestLogger = (LoggingRequestLogger) provider.get().get();
     Assertions.assertTrue(requestLogger.isSetContextMDC());
@@ -74,15 +75,16 @@ public class LoggingRequestLoggerProviderTest
   public void testNoopConfigParsing()
   {
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".type", "noop");
+    properties.setProperty(propertyPrefix + ".type", "noop");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     Assertions.assertInstanceOf(NoopRequestLogger.class, provider.get().get());
   }
 
   private Injector makeInjector()
   {
-    return Initialization.makeInjectorWithModules(
+    return ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.<Module>of(
             new QueryableModule()
             {

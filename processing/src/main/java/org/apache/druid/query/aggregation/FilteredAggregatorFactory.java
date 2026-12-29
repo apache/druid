@@ -84,10 +84,37 @@ public class FilteredAggregatorFactory extends AggregatorFactory
   @Override
   public Aggregator factorize(ColumnSelectorFactory columnSelectorFactory)
   {
-    final ValueMatcher valueMatcher = filterSupplier.get().makeMatcher(columnSelectorFactory);
-    return new FilteredAggregator(
-        valueMatcher,
-        delegate.factorize(columnSelectorFactory)
+    return factorize(columnSelectorFactory, columnSelectorFactory);
+  }
+
+  /**
+   * Creates an {@link Aggregator} using {@code filterSelectorFactory} to evaluate filters and
+   * {@code metricSelectorFactory} for the underlying aggregator.
+   */
+  public Aggregator factorize(
+      final ColumnSelectorFactory metricSelectorFactory,
+      final ColumnSelectorFactory filterSelectorFactory
+  )
+  {
+    final ValueMatcher valueMatcher = filterSupplier.get().makeMatcher(filterSelectorFactory);
+    final Aggregator delegateAggregator = delegate instanceof FilteredAggregatorFactory
+        ? ((FilteredAggregatorFactory) delegate).factorize(metricSelectorFactory, filterSelectorFactory)
+        : delegate.factorize(metricSelectorFactory);
+    return new FilteredAggregator(valueMatcher, delegateAggregator);
+  }
+
+  /**
+   * Creates an {@link AggregatorAndSize} using {@code filterSelectorFactory} to evaluate filters and
+   * {@code metricSelectorFactory} for the underlying aggregator.
+   */
+  public AggregatorAndSize factorizeWithSize(
+      final ColumnSelectorFactory metricSelectorFactory,
+      final ColumnSelectorFactory filterSelectorFactory
+  )
+  {
+    return new AggregatorAndSize(
+        factorize(metricSelectorFactory, filterSelectorFactory),
+        guessAggregatorHeapFootprint(0)
     );
   }
 

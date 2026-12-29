@@ -854,6 +854,7 @@ public class QueryResourceTest
                 NoopPolicyEnforcer.instance(),
                 new QueryConfigSnapshot(overrideConfig.getContext(), null),
                 Map.of(),
+                new RunningQueryRegistry(),
                 System.currentTimeMillis(),
                 System.nanoTime()
             )
@@ -1329,7 +1330,7 @@ public class QueryResourceTest
             if (resource.getName().equals("allow")) {
               return Access.allowWithRestriction(RowFilterPolicy.from(new NullFilter("col", null)));
             } else {
-              return new Access(false);
+              return Access.DENIED;
             }
           }
 
@@ -1503,9 +1504,9 @@ public class QueryResourceTest
                 cancelledCountDownLatch.countDown();
                 throw new QueryInterruptedException(e);
               }
-              return new Access(true);
+              return Access.OK;
             } else {
-              return new Access(true);
+              return Access.OK;
             }
           }
 
@@ -1611,10 +1612,10 @@ public class QueryResourceTest
               catch (InterruptedException e) {
                 throw new RuntimeException(e);
               }
-              return new Access(true);
+              return Access.OK;
             } else {
               // Deny access to cancel the query
-              return new Access(false);
+              return Access.DENIED;
             }
           }
 

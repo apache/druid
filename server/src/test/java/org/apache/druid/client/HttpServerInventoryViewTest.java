@@ -196,6 +196,33 @@ public class HttpServerInventoryViewTest
   }
 
   @Test
+  public void testServerKeepsDeepStoragePathCacheEntriesThatItsNodeAnnounced()
+  {
+    httpServerInventoryView.start();
+    druidNodeDiscovery.markNodeViewInitialized();
+    execHelper.finishInventoryInitialization();
+
+    final DiscoveryDruidNode sharing = druidNodeDiscovery.addNodeAndNotifyListeners(
+        "sharing",
+        new DataNodeService("tier", 10L << 30, null, ServerType.HISTORICAL, 0, true, true)
+    );
+    final DiscoveryDruidNode notSharing = druidNodeDiscovery.addNodeAndNotifyListeners("notSharing");
+
+    final DruidServer sharingServer =
+        httpServerInventoryView.getInventoryValue(sharing.toDruidServer().getName());
+    Assertions.assertTrue(sharingServer.getMetadata().isDeepStoragePathCacheEntries());
+    Assertions.assertTrue(sharingServer.toImmutableDruidServer().getMetadata().isDeepStoragePathCacheEntries());
+    Assertions.assertTrue(sharingServer.copyWithoutSegments().getMetadata().isDeepStoragePathCacheEntries());
+    Assertions.assertFalse(
+        httpServerInventoryView.getInventoryValue(notSharing.toDruidServer().getName())
+                               .getMetadata()
+                               .isDeepStoragePathCacheEntries()
+    );
+
+    httpServerInventoryView.stop();
+  }
+
+  @Test
   public void testRemoveNodeStopsSync()
   {
     httpServerInventoryView.start();
@@ -621,8 +648,18 @@ public class HttpServerInventoryViewTest
      */
     DiscoveryDruidNode addNodeAndNotifyListeners(String host)
     {
+      return addNodeAndNotifyListeners(
+          host,
+          new DataNodeService("tier", 10L << 30, null, ServerType.HISTORICAL, 0)
+      );
+    }
+
+    /**
+     * Creates and adds a new node that announces the given service, and notifies the listeners.
+     */
+    DiscoveryDruidNode addNodeAndNotifyListeners(String host, DataNodeService dataNodeService)
+    {
       final DruidNode druidNode = new DruidNode("druid/historical", host, false, 8080, null, true, false);
-      DataNodeService dataNodeService = new DataNodeService("tier", 10L << 30, null, ServerType.HISTORICAL, 0);
       final DiscoveryDruidNode discoveryDruidNode = new DiscoveryDruidNode(
           druidNode,
           NodeRole.HISTORICAL,

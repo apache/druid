@@ -53,6 +53,9 @@ public class DartSqlClientImpl implements DartSqlClient
   {
     try {
       URIBuilder builder = new URIBuilder("/queries");
+      // Ask for the Dart engine only, so that a peer running an older version does not have to deserialize the query
+      // info of engines it does not know about.
+      builder.addParameter("engine", DartSqlEngine.NAME);
       if (selfOnly) {
         builder.addParameter("selfOnly", null);
       }
@@ -78,6 +81,9 @@ public class DartSqlClientImpl implements DartSqlClient
   {
     try {
       URIBuilder builder = new URIBuilder(StringUtils.format("/queries/%s/reports", StringUtils.urlEncode(sqlQueryId)));
+      // Ask for the Dart engine only, so that a peer running an older version does not have to deserialize the query
+      // info of engines it does not know about.
+      builder.addParameter("engine", DartSqlEngine.NAME);
       if (selfOnly) {
         builder.addParameter("selfOnly", null);
       }

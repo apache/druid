@@ -108,7 +108,8 @@ public abstract class BaseDartQueryTest extends EmbeddedClusterTestBase
   }
 
   /**
-   * Polls the report API on the given Broker until a report is available.
+   * Polls the report API on the given Broker until a report is available. The query is registered before its
+   * controller starts, and until then the API returns its info with a null report.
    */
   protected GetQueryReportResponse waitForReport(final String sqlQueryId, final EmbeddedBroker broker)
   {
@@ -116,7 +117,7 @@ public abstract class BaseDartQueryTest extends EmbeddedClusterTestBase
     final long deadline = System.currentTimeMillis() + timeout;
     while (System.currentTimeMillis() < deadline) {
       final GetQueryReportResponse report = msqApis.getDartQueryReport(sqlQueryId, broker);
-      if (report != null) {
+      if (report != null && report.getReportMap() != null) {
         return report;
       }
       try {

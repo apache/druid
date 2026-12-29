@@ -24,6 +24,7 @@ import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.druid.error.InvalidSqlInput;
+import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
@@ -108,6 +109,26 @@ public class Aggregations
   {
     validateStringLiteralIsNumeric(rexNode);
     return toDruidExpressionWithStringColumnCast(plannerContext, rowSignature, rexNode);
+  }
+
+  /**
+   * Returns the type hint for a virtual column that is the input of an aggregator that accepts both numbers and a
+   * complex type, such as a sketch.
+   *
+   * The native type of an expression cannot always be inferred, for example if it reads a string column that may have
+   * multiple values. The virtual column then reports the type hint as its type, and aggregators use that type to decide
+   * whether to aggregate numbers or merge complex values. So the hint must be the complex type if the expression returns
+   * one.
+   *
+   * @param rexNode     aggregator input
+   * @param defaultType type hint for an input that is not complex, normally the numeric type that the aggregator reads
+   *
+   * @return the type of the expression if it is a complex type, otherwise {@code defaultType}
+   */
+  public static ColumnType getComplexTypeOrDefault(final RexNode rexNode, final ColumnType defaultType)
+  {
+    final ColumnType inputType = Calcites.getColumnTypeForRelDataType(rexNode.getType());
+    return inputType != null && inputType.is(ValueType.COMPLEX) ? inputType : defaultType;
   }
 
   @Nullable

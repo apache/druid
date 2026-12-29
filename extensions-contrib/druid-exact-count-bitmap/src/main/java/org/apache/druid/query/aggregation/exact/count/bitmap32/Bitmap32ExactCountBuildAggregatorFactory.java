@@ -26,10 +26,15 @@ import org.apache.druid.query.aggregation.Aggregator;
 import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
+import org.apache.druid.query.aggregation.VectorAggregator;
+import org.apache.druid.segment.ColumnInspector;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ValueType;
+import org.apache.druid.segment.vector.VectorColumnSelectorFactory;
+
+import javax.annotation.Nullable;
 
 public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCountAggregatorFactory
 {
@@ -59,15 +64,28 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
   @Override
   public Aggregator factorize(ColumnSelectorFactory metricFactory)
   {
-    validateNumericColumn(metricFactory);
+    validateNumericColumn(metricFactory.getColumnCapabilities(fieldName));
     return new Bitmap32ExactCountBuildAggregator(metricFactory.makeColumnValueSelector(fieldName));
   }
 
   @Override
   public BufferAggregator factorizeBuffered(ColumnSelectorFactory metricFactory)
   {
-    validateNumericColumn(metricFactory);
+    validateNumericColumn(metricFactory.getColumnCapabilities(fieldName));
     return new Bitmap32ExactCountBuildBufferAggregator(metricFactory.makeColumnValueSelector(fieldName));
+  }
+
+  @Override
+  public boolean canVectorize(ColumnInspector columnInspector)
+  {
+    return true;
+  }
+
+  @Override
+  public VectorAggregator factorizeVector(VectorColumnSelectorFactory selectorFactory)
+  {
+    validateNumericColumn(selectorFactory.getColumnCapabilities(fieldName));
+    return new Bitmap32ExactCountBuildVectorAggregator(selectorFactory.makeValueSelector(fieldName));
   }
 
   @Override
@@ -96,9 +114,8 @@ public class Bitmap32ExactCountBuildAggregatorFactory extends Bitmap32ExactCount
    *
    * @throws IllegalArgumentException if the column exists and is not numeric.
    */
-  private void validateNumericColumn(ColumnSelectorFactory metricFactory)
+  private void validateNumericColumn(@Nullable ColumnCapabilities capabilities)
   {
-    final ColumnCapabilities capabilities = metricFactory.getColumnCapabilities(fieldName);
     if (capabilities != null) {
       final ValueType valueType = capabilities.getType();
       if (!valueType.isNumeric()) {

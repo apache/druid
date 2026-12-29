@@ -30,7 +30,6 @@ import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.ExpressionParser;
-import org.apache.druid.sql.calcite.planner.PlannerContext;
 
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
@@ -224,20 +223,6 @@ public class VirtualColumnRegistry
                           .filter(this::isVirtualColumnDefined)
                           .map(this::getVirtualColumn)
                           .collect(Collectors.toList());
-  }
-
-  /**
-   * @deprecated use {@link #getOrCreateVirtualColumnForExpression(DruidExpression, ColumnType)} instead
-   */
-  @Deprecated
-  public VirtualColumn getOrCreateVirtualColumnForExpression(
-      PlannerContext plannerContext,
-      DruidExpression expression,
-      ColumnType valueType
-  )
-  {
-    final String name = getOrCreateVirtualColumnForExpression(expression, valueType);
-    return getVirtualColumn(name);
   }
 
   private static ExpressionAndTypeHint wrap(DruidExpression expression, ColumnType typeHint)

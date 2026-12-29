@@ -47,7 +47,7 @@ public class SegmentReference implements Closeable
   }
 
   private final SegmentDescriptor segmentDescriptor;
-  private final Optional<Segment> segmentReference;
+  private Optional<Segment> segmentReference;
   private final AtomicBoolean closed = new AtomicBoolean(false);
 
   public SegmentReference(
@@ -102,8 +102,14 @@ public class SegmentReference implements Closeable
       throw DruidException.defensive("Reference is closed, cannot close again");
     }
 
-    if (segmentReference.isPresent()) {
-      segmentReference.get().close();
+    try {
+      if (segmentReference.isPresent()) {
+        segmentReference.get().close();
+      }
+    }
+    finally {
+      // Let the segment be garbage collected once closed, even if this reference object is kept around.
+      segmentReference = Optional.empty();
     }
   }
 }

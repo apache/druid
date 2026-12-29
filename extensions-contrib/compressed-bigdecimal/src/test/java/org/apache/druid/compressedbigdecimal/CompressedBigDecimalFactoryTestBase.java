@@ -21,6 +21,7 @@ package org.apache.druid.compressedbigdecimal;
 
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.compressedbigdecimal.aggregator.CompressedBigDecimalAggregatorFactoryCreator;
 import org.apache.druid.query.aggregation.AggregateCombiner;
@@ -87,14 +88,14 @@ public abstract class CompressedBigDecimalFactoryTestBase
 
   protected <T> void testJsonSerializeHelper(Class<T> clazz, T aggregatorFactory) throws IOException
   {
-    ObjectMapper objectMapper = new ObjectMapper();
-
-    objectMapper.disable(
-        MapperFeature.AUTO_DETECT_CREATORS,
-        MapperFeature.AUTO_DETECT_FIELDS,
-        MapperFeature.AUTO_DETECT_GETTERS,
-        MapperFeature.AUTO_DETECT_IS_GETTERS
-    );
+    final ObjectMapper objectMapper = JsonMapper.builder()
+                                               .disable(
+                                                   MapperFeature.AUTO_DETECT_CREATORS,
+                                                   MapperFeature.AUTO_DETECT_FIELDS,
+                                                   MapperFeature.AUTO_DETECT_GETTERS,
+                                                   MapperFeature.AUTO_DETECT_IS_GETTERS
+                                               )
+                                               .build();
 
     String jsonString = objectMapper.writeValueAsString(aggregatorFactory);
     T deserializedAggregatorFactory = objectMapper.readValue(jsonString, clazz);

@@ -67,6 +67,7 @@ import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Interval;
 import org.joda.time.Period;
 
@@ -218,6 +219,7 @@ public class UnifiedIndexerAppenderatorsManager implements AppenderatorsManager
       String taskId,
       DataSchema schema,
       AppenderatorConfig config,
+      final RuntimeInfo runtimeInfo,
       TaskDirectory taskDirectory,
       SegmentGenerationMetrics metrics,
       DataSegmentPusher dataSegmentPusher,
@@ -239,6 +241,7 @@ public class UnifiedIndexerAppenderatorsManager implements AppenderatorsManager
           taskId,
           schema,
           rewriteAppenderatorConfigMemoryLimits(config),
+          runtimeInfo,
           metrics,
           dataSegmentPusher,
           objectMapper,

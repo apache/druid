@@ -20,6 +20,7 @@
 package org.apache.druid.testing.embedded.docker;
 
 import org.apache.druid.error.InvalidInput;
+import org.apache.druid.guice.ExtensionsConfig;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -56,6 +57,8 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
    */
   public static final String PROPERTY_TEST_IMAGE = "druid.testing.docker.image";
 
+  public static final DockerImageName COMPATIBILITY_IMAGE = DockerImageName.parse("apache/druid:35.0.1");
+
   private static final Logger log = new Logger(DruidContainerResource.class);
 
   /**
@@ -63,7 +66,7 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
    * interfere with the functioning of DruidContainer-based services.
    */
   private static final Set<String> FORBIDDEN_PROPERTIES = Set.of(
-      "druid.extensions.modulesForEmbeddedTests"
+      ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY
   );
 
   /**
@@ -193,7 +196,8 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
   private void setCommonProperties(DruidContainer container)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
     FORBIDDEN_PROPERTIES.forEach(commonProperties::remove);
 
     commonProperties.setProperty(

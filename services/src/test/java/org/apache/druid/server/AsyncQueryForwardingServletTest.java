@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.net.HostAndPort;
 import com.google.inject.Binder;
 import com.google.inject.Inject;
@@ -46,7 +47,7 @@ import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.granularity.Granularities;
@@ -92,6 +93,7 @@ import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.security.Authorizer;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.system.module.SystemTableModule;
+import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.sql.http.ResultFormat;
 import org.apache.druid.sql.http.SqlQuery;
 import org.easymock.EasyMock;
@@ -111,9 +113,13 @@ import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Server;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -145,6 +151,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 public class AsyncQueryForwardingServletTest extends BaseJettyTest
 {
@@ -173,8 +180,9 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
   @Override
   protected Injector setupInjector()
   {
-    return Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.<Module>of(
+    return ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.<Module>of(
             new Module()
             {
               @Override
@@ -418,6 +426,7 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
     );
     final GuiceContainer localQueryContainer = Mockito.mock(GuiceContainer.class);
     servlet.setLocalQueryContainer(localQueryContainer);
+    servlet.setSystemTableDataProviders(Map.of("server_properties", Mockito.mock(SystemTableDataProvider.class)));
     final HttpServletResponse response = Mockito.mock(HttpServletResponse.class);
 
     servlet.service(request, response);
@@ -428,24 +437,14 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
   }
 
   /**
-   * A query that the Router can't run by itself, such as a query on a subquery of a system table, goes to a Broker,
-   * which runs the subquery.
+   * A query that the Router can't run by itself goes to a Broker: a query on a subquery of a system table, which the
+   * Broker runs, or a query on a system table that the Router doesn't serve, such as {@code sys.segments}.
    */
-  @Test
-  public void testSystemTableSubqueryIsForwarded() throws Exception
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("forwardedSystemTableQueries")
+  public void testSystemTableQueryIsForwarded(final Query<?> query) throws Exception
   {
     final ObjectMapper objectMapper = TestHelper.makeJsonMapper();
-    final Query<?> query = Druids.newScanQueryBuilder()
-                                  .dataSource(
-                                      new QueryDataSource(
-                                          Druids.newScanQueryBuilder()
-                                                .dataSource(new SystemTableDataSource("server_properties"))
-                                                .eternityInterval()
-                                                .build()
-                                      )
-                                  )
-                                  .eternityInterval()
-                                  .build();
     final byte[] body = objectMapper.writeValueAsBytes(query);
     final ByteArrayInputStream input = new ByteArrayInputStream(body);
     final ServletInputStream requestInputStream = new ServletInputStream()
@@ -500,6 +499,7 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
     };
     final GuiceContainer localQueryContainer = Mockito.mock(GuiceContainer.class);
     servlet.setLocalQueryContainer(localQueryContainer);
+    servlet.setSystemTableDataProviders(Map.of("server_properties", Mockito.mock(SystemTableDataProvider.class)));
 
     final HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
     Mockito.when(request.getContentType()).thenReturn(MediaType.APPLICATION_JSON);
@@ -513,6 +513,37 @@ public class AsyncQueryForwardingServletTest extends BaseJettyTest
 
     Mockito.verifyNoInteractions(localQueryContainer);
     Assertions.assertEquals(1, proxyCalls.get());
+  }
+
+  private static Stream<Arguments> forwardedSystemTableQueries()
+  {
+    return Stream.of(
+        Arguments.of(
+            Named.of(
+                "subquery",
+                Druids.newScanQueryBuilder()
+                      .dataSource(
+                          new QueryDataSource(
+                              Druids.newScanQueryBuilder()
+                                    .dataSource(new SystemTableDataSource("server_properties"))
+                                    .eternityInterval()
+                                    .build()
+                          )
+                      )
+                      .eternityInterval()
+                      .build()
+            )
+        ),
+        Arguments.of(
+            Named.of(
+                "table not served by the Router",
+                Druids.newScanQueryBuilder()
+                      .dataSource(new SystemTableDataSource("segments"))
+                      .eternityInterval()
+                      .build()
+            )
+        )
+    );
   }
 
   private static Properties enableDruidEngineForSystemTablesProperties(final boolean enabled)

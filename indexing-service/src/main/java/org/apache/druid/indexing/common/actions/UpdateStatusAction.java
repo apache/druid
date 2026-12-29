@@ -34,14 +34,6 @@ public class UpdateStatusAction implements TaskAction<Void>
   private final String status;
   private final TaskStatus statusFull;
 
-  @Deprecated
-  public UpdateStatusAction(
-      String status
-  )
-  {
-    this(status, null);
-  }
-
   @JsonCreator
   public UpdateStatusAction(
       @JsonProperty("status") String status,

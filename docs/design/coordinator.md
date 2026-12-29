@@ -35,11 +35,14 @@ service over HTTP for the current set of segments it is serving. The Coordinator
 database containing information about "used" segments (that is, the segments that *should* be loaded in the cluster)
 and the loading rules.
 
-Before any unassigned segments are serviced by Historical services, the Historical services for each tier are first
-sorted in terms of capacity, with least capacity servers having the highest priority. Unassigned segments are always
-assigned to the services with least capacity to maintain a level of balance between services. The Coordinator sends
-segment load and drop requests to each Historical service over HTTP. Once this request is received, the Historical
-service loads the segment and begins servicing it.
+When assigning new segment replicas to a tier, the Coordinator tries eligible Historical services in round robin
+order by default. When [smart segment loading](../configuration/index.md#smart-segment-loading) is disabled,
+you can set `useRoundRobinSegmentAssignment` to `false` in the [Coordinator dynamic configuration](../configuration/index.md#dynamic-configuration)
+to order load candidates using the configured `druid.coordinator.balancer.strategy` instead.
+See [Coordinator operation](../configuration/index.md#coordinator-operation) for the available strategies.
+
+The Coordinator sends segment load and drop requests to each Historical service over HTTP. Once this request is
+received, the Historical service loads the segment and begins servicing it.
 
 ## Configuration
 
@@ -80,6 +83,8 @@ On each run, the Coordinator determines and cleans up unneeded eternity tombston
 ## Segment availability
 
 If a Historical service restarts or becomes unavailable for any reason, the Coordinator notices that a service has gone missing and treats all segments served by that service as being dropped. The segments are then reassigned to other Historical services in the cluster. However, each segment that is dropped is not immediately forgotten. Instead, there is a transitional data structure that stores all dropped segments with an associated lifetime. The lifetime represents a period of time in which the Coordinator will not reassign a dropped segment. Hence, if a Historical service becomes unavailable and available again within a short period of time, the Historical service will start up and serve segments from its cache without any of those segments being reassigned across the cluster.
+
+The Coordinator enforces a fixed timeout of 15 minutes on each segment load or drop request, measured from when the request is first sent to a Historical. If a request has not completed within 15 minutes, the Coordinator marks it as failed and removes it from the queue without cancelling work already in progress on the Historical. The segment may then be assigned again on a later Coordinator run; if the original Historical finishes loading it afterward, the Coordinator drops the resulting extra replica.
 
 ## Balancing segments in a tier
 

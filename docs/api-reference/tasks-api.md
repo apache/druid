@@ -49,7 +49,7 @@ The endpoint supports a set of optional query parameters to filter results.
 |---|---|---|
 |`state`|String|Filter list of tasks by task state, valid options are `running`, `complete`, `waiting`, and `pending`.|
 | `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. Use `_` as the delimiter for the interval string. Do not use `/`. For example, `2023-06-27_2023-06-28`.|
+| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. Applies to tasks in every state. The start of the interval is inclusive and the end is exclusive. If not set, complete tasks are limited to those created within [`druid.indexer.storage.recentlyFinishedThreshold`](../configuration/index.md#overlord-operations) (default 24 hours). Use `_` as the delimiter for the interval string. Do not use `/`. For example, `2023-06-27_2023-06-28`.|
 | `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
 | `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
 
@@ -191,14 +191,13 @@ Retrieves an array of completed tasks in the Druid cluster. This is functionally
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
+The endpoint supports the following optional query parameter.
 
 |Parameter|Type|Description|
 |---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
-| `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+| `n`|Integer|Maximum number of tasks to return.|
+
+To use other filters, use [`/druid/indexer/v1/tasks?state=complete`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -305,14 +304,13 @@ Retrieves an array of running task objects in the Druid cluster. It is functiona
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
+The endpoint supports the following optional query parameter.
 
 |Parameter|Type|Description|
 |---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
 | `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+
+To use other filters, use [`/druid/indexer/v1/tasks?state=running`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -394,14 +392,7 @@ Retrieves an array of waiting tasks in the Druid cluster. It is functionally equ
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
-
-|Parameter|Type|Description|
-|---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
-| `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+The endpoint doesn't support any query parameters. To filter the results, use [`/druid/indexer/v1/tasks?state=waiting`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -518,14 +509,7 @@ Retrieves an array of pending tasks in the Druid cluster. It is functionally equ
 
 #### Query parameters
 
-The endpoint supports a set of optional query parameters to filter results.
-
-|Parameter|Type|Description|
-|---|---|---|
-| `datasource`|String| Return tasks filtered by Druid datasource.|
-| `createdTimeInterval`|String (ISO-8601)| Return tasks created within the specified interval. The interval string should be delimited by `_` instead of `/`. For example, `2023-06-27_2023-06-28`.|
-| `max`|Integer|Maximum number of `complete` tasks to return. Only applies when `state` is set to `complete`.|
-| `type`|String|Filter tasks by task type. See [task documentation](../ingestion/tasks.md) for more details.|
+The endpoint doesn't support any query parameters. To filter the results, use [`/druid/indexer/v1/tasks?state=pending`](#get-an-array-of-tasks) instead.
 
 #### Responses
 
@@ -1491,6 +1475,88 @@ Host: http://ROUTER_IP:ROUTER_PORT
   ```json
   {
     "dataSource": "wikipedia_api"
+  }
+  ```
+
+</details>
+
+### Handoff streaming tasks on a worker early
+
+Queues early handoff for every streaming ingestion task running on one Middle Manager (`index_kafka`, `index_kinesis`, `index_rabbit`). `{host}` is `MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT`, the worker identity registered with the Overlord, the same value used by worker enable and disable. Compact, kill, and batch index tasks are skipped; they have no early-handoff path. To hand off a subset of task groups, use [handoff task groups for a supervisor early](supervisor-api.md#handoff-task-groups-for-a-supervisor-early).
+
+This is a best-effort API. It does not shut down the worker, kill tasks, or terminate supervisors. To move streaming work off this worker, [disable the Middle Manager](service-status-api.md#disable-middle-manager) first; otherwise the supervisor may assign the replacement tasks back to it. Handoff uses the same supervisor notice path as supervisor task-group handoff: pause, persist, publish, then wait for Historicals. Only task groups that have a running task on this worker are queued. Other groups of the same supervisor on other workers are left running. Replicas of a selected task group on another worker still publish, which is existing task-group handoff behavior.
+
+#### URL
+
+`POST` `/druid/indexer/v1/worker/MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT/handoff`
+
+#### Responses
+
+<Tabs>
+
+<TabItem value="80" label="202 ACCEPTED">
+
+<br/>
+
+*202 means notices were accepted, not that handoff finished. `taskGroups` is the set that was queued (empty if none). `skipped` lists seekable-stream task ids that were not queued. Reasons are `missing_taskGroupId`, `missing_supervisorId`, `supervisor_not_found`, and `handoff_unsupported`. Compact, kill, and batch tasks are omitted from `skipped`.*
+
+</TabItem>
+<TabItem value="82" label="404 NOT FOUND">
+
+<br/>
+
+*No worker is registered with that host.*
+
+</TabItem>
+<TabItem value="83" label="503 SERVICE UNAVAILABLE">
+
+<br/>
+
+*This Overlord is not the leader.*
+
+</TabItem>
+</Tabs>
+
+#### Sample request
+
+The following example hands off streaming tasks on worker `MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT`.
+
+<Tabs>
+
+<TabItem value="84" label="cURL">
+
+
+```shell
+curl --request POST "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/worker/MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT/handoff"
+```
+
+</TabItem>
+<TabItem value="85" label="HTTP">
+
+
+```HTTP
+POST /druid/indexer/v1/worker/MIDDLEMANAGER_IP:MIDDLEMANAGER_PORT/handoff HTTP/1.1
+Host: http://ROUTER_IP:ROUTER_PORT
+```
+
+</TabItem>
+</Tabs>
+
+#### Sample response
+
+<details>
+  <summary>202 Accepted</summary>
+
+  ```json
+  {
+    "host": "mm-0.druid.default.svc.cluster.local:8091",
+    "taskGroups": {
+      "wikipedia": [0, 2]
+    },
+    "skipped": [
+      { "id": "index_kafka_legacy_abc", "reason": "missing_taskGroupId" },
+      { "id": "index_kafka_manual_xyz", "reason": "missing_supervisorId" }
+    ]
   }
   ```
 

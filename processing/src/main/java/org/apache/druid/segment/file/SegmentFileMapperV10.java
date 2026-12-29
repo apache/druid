@@ -45,7 +45,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@link SegmentFileMapper} implementation for V10 segment files.
  * <p>
  * V10 file format:
- * | version (byte) | meta compression (byte) | meta length (int) | meta json | container 0 | ... | container n |
+ * | version (byte) | meta compression (byte) | meta length (int) | [compressed length (int)] | meta json | container 0 | ... | container n |
+ * <p>
+ * The compressed length is present only when the compression byte is not
+ * {@link org.apache.druid.segment.data.CompressionStrategy#NONE}; see {@link SegmentFileMetadataReader}.
  */
 public class SegmentFileMapperV10 implements SegmentFileMapper
 {

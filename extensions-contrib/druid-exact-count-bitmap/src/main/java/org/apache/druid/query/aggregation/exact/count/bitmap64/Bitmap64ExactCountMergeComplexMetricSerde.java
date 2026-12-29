@@ -39,9 +39,9 @@ public class Bitmap64ExactCountMergeComplexMetricSerde extends ComplexMetricSerd
   static RoaringBitmap64Counter deserializeRoaringBitmap64Counter(final Object object)
   {
     if (object instanceof String) {
-      return RoaringBitmap64Counter.fromBytes(decodeStringToByteArray((String) object));
+      return RoaringBitmap64Counter.fromExternalBytes(ByteBuffer.wrap(decodeStringToByteArray((String) object)));
     } else if (object instanceof byte[]) {
-      return RoaringBitmap64Counter.fromBytes((byte[]) object);
+      return RoaringBitmap64Counter.fromExternalBytes(ByteBuffer.wrap((byte[]) object));
     } else if (object instanceof RoaringBitmap64Counter) {
       return (RoaringBitmap64Counter) object;
     }

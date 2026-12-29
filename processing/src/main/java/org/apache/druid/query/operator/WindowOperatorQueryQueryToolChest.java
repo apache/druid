@@ -52,6 +52,8 @@ import java.util.function.Supplier;
 
 public class WindowOperatorQueryQueryToolChest extends QueryToolChest<RowsAndColumns, WindowOperatorQuery>
 {
+  private static final TypeReference<RowsAndColumns> TYPE_REFERENCE = new TypeReference<>() {};
+
   private final GenericQueryMetricsFactory queryMetricsFactory;
 
   @Inject
@@ -108,7 +110,7 @@ public class WindowOperatorQueryQueryToolChest extends QueryToolChest<RowsAndCol
   @Override
   public TypeReference<RowsAndColumns> getResultTypeReference()
   {
-    return new TypeReference<>() {};
+    return TYPE_REFERENCE;
   }
 
   @Override

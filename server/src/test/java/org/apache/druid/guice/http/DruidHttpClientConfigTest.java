@@ -19,6 +19,7 @@
 
 package org.apache.druid.guice.http;
 
+import com.fasterxml.jackson.databind.InjectableValues;
 import com.google.inject.ProvisionException;
 import jakarta.validation.Validation;
 import org.apache.druid.guice.JsonConfigProvider;
@@ -26,6 +27,7 @@ import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.http.client.HttpClientConfig.CompressionCodec;
 import org.apache.druid.java.util.http.client.pool.ResourcePool;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -159,7 +161,9 @@ public class DruidHttpClientConfigTest
   @Test
   public void testNullClientConnectTimeoutIsRejectedByValidation() throws Exception
   {
-    final DruidHttpClientConfig config = new DefaultObjectMapper().readValue(
+    final DruidHttpClientConfig config = new DefaultObjectMapper().setInjectableValues(
+        new InjectableValues.Std().addValue(RuntimeInfo.class, new RuntimeInfo())
+    ).readValue(
         "{\"clientConnectTimeout\":null}",
         DruidHttpClientConfig.class
     );
@@ -207,7 +211,9 @@ public class DruidHttpClientConfigTest
   {
     try (var factory = Validation.buildDefaultValidatorFactory()) {
       final JsonConfigurator configurator = new JsonConfigurator(
-          new DefaultObjectMapper(),
+          new DefaultObjectMapper().setInjectableValues(
+              new InjectableValues.Std().addValue(RuntimeInfo.class, new RuntimeInfo())
+          ),
           factory.getValidator()
       );
       final JsonConfigProvider<DruidHttpClientConfig> provider =

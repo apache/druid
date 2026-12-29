@@ -88,6 +88,7 @@ public class InputSourceProcessor
             dataSchema,
             inputSource,
             inputFormat,
+            partitionsSpec,
             AbstractBatchIndexTask.allowNonNullRowsStrictlyWithinInputIntervalsOf(granularitySpec),
             buildSegmentsMeters,
             parseExceptionHandler
