@@ -34,7 +34,7 @@ import java.util.TreeSet;
  * Immutable candidate filter for reading tasks from task storage.
  *
  * <p>For each {@link Column}, it may hold the string values the column must equal one of.
- * It also says whether active tasks, complete tasks, or both can match.
+ * It may also hold a range of created times, and says whether active tasks, complete tasks, or both can match.
  * Task storage may return a superset of the matching tasks, since the caller applies its whole filter to the
  * returned tasks.</p>
  */
@@ -86,16 +86,37 @@ public final class TaskStorageQueryFilter
   private final Map<Column, SortedSet<String>> columnValues;
   private final boolean includesActiveTasks;
   private final boolean includesCompleteTasks;
+  @Nullable
+  private final String minCreatedTime;
+  @Nullable
+  private final String maxCreatedTime;
 
   /**
-   * @param columnValues  for each restricted column, the values it must equal one of; an empty set allows no task
-   * @param statusValues  the task status values allowed, or null if status isn't restricted.
-   *                      {@code RUNNING} allows active tasks, and {@code SUCCESS} or {@code FAILED} allow complete
-   *                      tasks. Other values match no task, since a task's status is always one of these.
+   * A filter that doesn't restrict the created time.
    */
   public TaskStorageQueryFilter(
       final Map<Column, ? extends Set<String>> columnValues,
       @Nullable final Set<String> statusValues
+  )
+  {
+    this(columnValues, statusValues, null, null);
+  }
+
+  /**
+   * @param columnValues   for each restricted column, the values it must equal one of; an empty set allows no task
+   * @param statusValues   the task status values allowed, or null if status isn't restricted.
+   *                       {@code RUNNING} allows active tasks, and {@code SUCCESS} or {@code FAILED} allow complete
+   *                       tasks. Other values match no task, since a task's status is always one of these.
+   * @param minCreatedTime earliest created time allowed, or null if there is none.
+   *                       Task storage compares created times as text,
+   *                       so the bounds must have the form in which it stores them: {@code 2026-01-01T00:00:00.000Z}.
+   * @param maxCreatedTime latest created time allowed, or null if there is none
+   */
+  public TaskStorageQueryFilter(
+      final Map<Column, ? extends Set<String>> columnValues,
+      @Nullable final Set<String> statusValues,
+      @Nullable final String minCreatedTime,
+      @Nullable final String maxCreatedTime
   )
   {
     final Map<Column, SortedSet<String>> copy = new EnumMap<>(Column.class);
@@ -107,6 +128,8 @@ public final class TaskStorageQueryFilter
     this.includesCompleteTasks = statusValues == null
                                  || statusValues.contains(TaskState.SUCCESS.name())
                                  || statusValues.contains(TaskState.FAILED.name());
+    this.minCreatedTime = minCreatedTime;
+    this.maxCreatedTime = maxCreatedTime;
   }
 
   /**
@@ -126,6 +149,24 @@ public final class TaskStorageQueryFilter
   public boolean includesCompleteTasks()
   {
     return includesCompleteTasks;
+  }
+
+  /**
+   * Returns the earliest created time allowed, or null if there is none.
+   */
+  @Nullable
+  public String getMinCreatedTime()
+  {
+    return minCreatedTime;
+  }
+
+  /**
+   * Returns the latest created time allowed, or null if there is none.
+   */
+  @Nullable
+  public String getMaxCreatedTime()
+  {
+    return maxCreatedTime;
   }
 
   /**
@@ -150,13 +191,15 @@ public final class TaskStorageQueryFilter
     final TaskStorageQueryFilter that = (TaskStorageQueryFilter) o;
     return includesActiveTasks == that.includesActiveTasks
            && includesCompleteTasks == that.includesCompleteTasks
-           && columnValues.equals(that.columnValues);
+           && columnValues.equals(that.columnValues)
+           && Objects.equals(minCreatedTime, that.minCreatedTime)
+           && Objects.equals(maxCreatedTime, that.maxCreatedTime);
   }
 
   @Override
   public int hashCode()
   {
-    return Objects.hash(columnValues, includesActiveTasks, includesCompleteTasks);
+    return Objects.hash(columnValues, includesActiveTasks, includesCompleteTasks, minCreatedTime, maxCreatedTime);
   }
 
   @Override
@@ -166,6 +209,8 @@ public final class TaskStorageQueryFilter
            "columnValues=" + columnValues +
            ", includesActiveTasks=" + includesActiveTasks +
            ", includesCompleteTasks=" + includesCompleteTasks +
+           ", minCreatedTime=" + minCreatedTime +
+           ", maxCreatedTime=" + maxCreatedTime +
            '}';
   }
 }

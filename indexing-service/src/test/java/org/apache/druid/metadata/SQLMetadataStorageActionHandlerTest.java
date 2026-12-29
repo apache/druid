@@ -19,8 +19,10 @@
 
 package org.apache.druid.metadata;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Optional;
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.error.DruidException;
@@ -57,6 +59,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -550,12 +553,108 @@ public class SQLMetadataStorageActionHandlerTest
         new TaskStorageQueryFilter(Map.of(), Set.of(TaskState.RUNNING.name())),
         false
     );
+    // Both bounds are inclusive, and apply to active and complete tasks.
+    assertFilteredTaskIds(
+        Set.of("task-2", "task-legacy"),
+        new TaskStorageQueryFilter(Map.of(), null, "2014-01-15T00:00:00.000Z", "2014-01-20T00:00:00.000Z"),
+        false
+    );
+    // The bounds only narrow the lookup, which starts at 2014-01-01.
+    insertTask("task-old", "group-a", "noop", "datasource-a", "2013-12-31", TaskState.SUCCESS, true);
+    assertFilteredTaskIds(
+        Set.of("task-1"),
+        new TaskStorageQueryFilter(Map.of(), null, "2013-01-01T00:00:00.000Z", "2014-01-10T00:00:00.000Z"),
+        false
+    );
     // SUCCESS and FAILED share the completed-task lookup; the query's own filter distinguishes them.
     assertFilteredTaskIds(
         Set.of("task-2", "task-3"),
         new TaskStorageQueryFilter(Map.of(), Set.of(TaskState.SUCCESS.name())),
         false
     );
+  }
+
+  /**
+   * Each field is read from the columns that hold it, whether or not type and group ID come from the task payload.
+   */
+  @Test
+  public void testGetTaskRecordsReadsEachField()
+  {
+    insertStorageFilterTestTasks();
+    final TaskStorageQueryFilter filter = filter(Map.of(Column.ID, Set.of("task-3")));
+
+    // The stored type of this task differs from the one in its payload, which shows where it's read from.
+    for (final boolean mayHaveUnmigratedRows : new boolean[]{true, false}) {
+      Assertions.assertEquals(
+          List.of(
+              TaskRecord.fromStorage(
+                  "task-3",
+                  "group-a",
+                  mayHaveUnmigratedRows ? "noop" : "other",
+                  "datasource-a",
+                  "2014-01-30T00:00:00.000Z",
+                  false,
+                  TaskState.FAILED,
+                  0,
+                  TaskLocation.unknown(),
+                  null
+              )
+          ),
+          handler.getTaskRecords(
+              taskLookups(),
+              filter,
+              EnumSet.allOf(TaskRecord.Field.class),
+              mayHaveUnmigratedRows
+          )
+      );
+    }
+  }
+
+  /**
+   * The payloads are neither read nor parsed unless a field needs them, even before the task migration completes.
+   * Both payloads hold invalid JSON, so reading a field that needs one fails.
+   */
+  @Test
+  public void testGetTaskRecordsSkipsUnneededPayloads()
+  {
+    insertStorageFilterTestTasks();
+    handler.getConnector().retryWithHandle(
+        handle -> handle.createStatement(
+                            StringUtils.format("UPDATE %s SET payload = :json, status_payload = :json", entryTable)
+                        )
+                        .bind("json", StringUtils.toUtf8("invalid"))
+                        .execute()
+    );
+
+    final Set<TaskRecord.Field> fields =
+        Set.of(TaskRecord.Field.DATASOURCE, TaskRecord.Field.CREATED_TIME, TaskRecord.Field.RUNNER);
+    final Map<String, Boolean> activeByDataSourceAndTime = new HashMap<>();
+    for (final TaskRecord task : handler.getTaskRecords(taskLookups(), TaskStorageQueryFilter.NONE, fields, true)) {
+      activeByDataSourceAndTime.put(task.dataSource() + "/" + task.createdTime(), task.active());
+    }
+    Assertions.assertEquals(
+        Map.of(
+            "datasource-a/2014-01-10T00:00:00.000Z", true,
+            "datasource-b/2014-01-20T00:00:00.000Z", false,
+            "datasource-a/2014-01-30T00:00:00.000Z", false,
+            "datasource-a/2014-01-15T00:00:00.000Z", true
+        ),
+        activeByDataSourceAndTime
+    );
+
+    // The rows can be read without created_date too, although the query sorts by it.
+    Assertions.assertEquals(
+        4,
+        handler.getTaskRecords(taskLookups(), TaskStorageQueryFilter.NONE, Set.of(), true).size()
+    );
+
+    for (final TaskRecord.Field field : List.of(TaskRecord.Field.TYPE, TaskRecord.Field.STATUS)) {
+      final Exception e = Assertions.assertThrows(
+          Exception.class,
+          () -> handler.getTaskRecords(taskLookups(), TaskStorageQueryFilter.NONE, Set.of(field), true)
+      );
+      Assertions.assertInstanceOf(JsonProcessingException.class, Throwables.getRootCause(e));
+    }
   }
 
   /**
@@ -603,13 +702,13 @@ public class SQLMetadataStorageActionHandlerTest
   private void assertFilteredTaskIds(
       final Set<String> expectedTaskIds,
       final TaskStorageQueryFilter filter,
-      final boolean fetchPayload
+      final boolean mayHaveUnmigratedRows
   )
   {
     final Set<String> actualTaskIds = handler
-        .getTaskStatusListWithFilter(taskLookups(), filter, fetchPayload)
+        .getTaskRecords(taskLookups(), filter, EnumSet.allOf(TaskRecord.Field.class), mayHaveUnmigratedRows)
         .stream()
-        .map(taskStatus -> taskStatus.getTaskIdentifier().getId())
+        .map(TaskRecord::id)
         .collect(Collectors.toSet());
     Assertions.assertEquals(expectedTaskIds, actualTaskIds);
   }

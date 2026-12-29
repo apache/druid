@@ -42,6 +42,7 @@ import org.apache.druid.metadata.MetadataStorageConnector;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.ActiveTaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
+import org.apache.druid.metadata.TaskRecord;
 import org.apache.druid.metadata.TaskStorageQueryFilter;
 import org.joda.time.DateTime;
 
@@ -50,6 +51,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public class MetadataTaskStorage implements TaskStorage
@@ -240,9 +242,10 @@ public class MetadataTaskStorage implements TaskStorage
   }
 
   @Override
-  public List<TaskStatusPlus> getTaskStatusPlusListWithFilter(
+  public List<TaskRecord> getTaskRecords(
       final Map<TaskLookupType, TaskLookup> taskLookups,
-      final TaskStorageQueryFilter filter
+      final TaskStorageQueryFilter filter,
+      final Set<TaskRecord.Field> fields
   )
   {
     final Map<TaskLookupType, TaskLookup> processedTaskLookups =
@@ -251,10 +254,7 @@ public class MetadataTaskStorage implements TaskStorage
             DateTimes.nowUtc().minus(config.getRecentlyFinishedThreshold())
         );
 
-    return handler.getTaskStatusListWithFilter(processedTaskLookups, filter)
-                  .stream()
-                  .map(TaskStatusPlus::fromTaskIdentifierInfo)
-                  .collect(Collectors.toList());
+    return handler.getTaskRecords(processedTaskLookups, filter, fields);
   }
 
   @Override

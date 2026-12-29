@@ -25,6 +25,7 @@ import org.apache.druid.guice.annotations.ExtensionPoint;
 import org.apache.druid.indexer.TaskIdStatus;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
+import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
@@ -34,6 +35,7 @@ import javax.annotation.Nullable;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Handles metadata storage of {@link Task}, {@link TaskLock} and {@link TaskStatus} objects.
@@ -130,16 +132,21 @@ public interface MetadataStorageActionHandler
   );
 
   /**
-   * Returns the statuses of the tasks that may match the filter.
-   * Implementations that don't apply the filter may return a superset, since the caller applies its whole filter to the
-   * returned tasks.
+   * Returns the tasks that may match the filter, with at least the given fields.
+   * Implementations that don't apply the filter may return a superset, since the caller applies its whole filter to the returned tasks.
+   *
+   * @param fields fields to read, which must include those that the filter restricts
    */
-  default List<TaskIdStatus> getTaskStatusListWithFilter(
+  default List<TaskRecord> getTaskRecords(
       final Map<TaskLookupType, TaskLookup> taskLookups,
-      final TaskStorageQueryFilter filter
+      final TaskStorageQueryFilter filter,
+      final Set<TaskRecord.Field> fields
   )
   {
-    return getTaskStatusList(taskLookups, null);
+    return getTaskStatusList(taskLookups, null).stream()
+                                               .map(TaskStatusPlus::fromTaskIdentifierInfo)
+                                               .map(TaskRecord::fromTaskStatusPlus)
+                                               .toList();
   }
 
   default List<TaskInfo> getTaskInfos(

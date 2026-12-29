@@ -22,6 +22,7 @@ package org.apache.druid.testing.embedded.query.sys.task;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.druid.indexing.common.task.NoopTask;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.Request;
 import org.apache.druid.java.util.http.client.response.StatusResponseHandler;
@@ -129,6 +130,28 @@ public class NativeSysTasksQueryTest extends EmbeddedClusterTestBase
     Assertions.assertEquals(
         Set.of("native_sys_tasks_a_0", "native_sys_tasks_a_1"),
         taskIds(cluster.runSql(sql, nativeQueryContext()))
+    );
+  }
+
+  /**
+   * A range on {@code created_time} returns only the tasks created in it.
+   * The tasks were created one after another, those of {@code native_sys_b} last.
+   */
+  @Test
+  public void testCreatedTimeRange()
+  {
+    final String created = cluster.runSql(
+        "SELECT created_time FROM sys.tasks WHERE task_id = 'native_sys_tasks_b_0'",
+        nativeQueryContext()
+    );
+    Assertions.assertEquals(
+        Set.of("native_sys_tasks_b_0", "native_sys_tasks_b_1", "native_sys_tasks_b_2"),
+        taskIds(
+            cluster.runSql(
+                StringUtils.format("SELECT task_id FROM sys.tasks WHERE created_time >= '%s'", created),
+                nativeQueryContext()
+            )
+        )
     );
   }
 

@@ -45,23 +45,22 @@ final class SqlPredicateBuilder
   private final Map<String, Object> bindings = new LinkedHashMap<>();
 
   /**
-   * @param dataSource           datasource of the legacy task APIs, or null to read every datasource
-   * @param filter               candidate filter on the task table
-   * @param fetchPayload         whether the query reads group ID and type from the task payload.
-   *                             Rows written before the task migration have NULL in those columns, so they are then
-   *                             kept by the predicate.
-   *                             Without the payload, such rows are reported with NULL values, which no filter value
-   *                             matches.
+   * @param dataSource            datasource of the legacy task APIs, or null to read every datasource
+   * @param filter                candidate filter on the task table
+   * @param mayHaveUnmigratedRows whether rows written before the task migration may have NULL group ID and type.
+   *                              The task payload has their values, so the predicate then keeps those rows.
    */
   SqlPredicateBuilder(
       @Nullable final String dataSource,
       final TaskStorageQueryFilter filter,
-      final boolean fetchPayload
+      final boolean mayHaveUnmigratedRows
   )
   {
     if (dataSource != null) {
       appendStringValues("datasource", "legacy_datasource_filter", List.of(dataSource), false);
     }
+    appendCreatedTimeBound(">=", "task_filter_min_created_time", filter.getMinCreatedTime());
+    appendCreatedTimeBound("<=", "task_filter_max_created_time", filter.getMaxCreatedTime());
     // The caller applies its whole filter to the rows read from storage, so skipping a column returns more candidate
     // rows but cannot change the result.
     for (final Map.Entry<TaskStorageQueryFilter.Column, SortedSet<String>> entry : filter.getColumnValues().entrySet()) {
@@ -72,7 +71,7 @@ final class SqlPredicateBuilder
             column.getMetadataColumnName(),
             "task_filter_" + column.getMetadataColumnName(),
             List.copyOf(values),
-            fetchPayload && column.isNullInUnmigratedRows()
+            mayHaveUnmigratedRows && column.isNullInUnmigratedRows()
         );
       }
     }
@@ -90,6 +89,14 @@ final class SqlPredicateBuilder
       boundQuery = boundQuery.bind(binding.getKey(), binding.getValue());
     }
     return boundQuery;
+  }
+
+  private void appendCreatedTimeBound(final String operator, final String parameter, @Nullable final String bound)
+  {
+    if (bound != null) {
+      sql.append(" AND created_date ").append(operator).append(" :").append(parameter).append(' ');
+      bindings.put(parameter, bound);
+    }
   }
 
   private void appendStringValues(
