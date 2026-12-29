@@ -318,7 +318,7 @@ public class UnusedSegmentsKiller implements OverlordDuty
       emitMetric(Metric.QUEUE_RESET_TIME, resetDuration.millisElapsed(), null);
     }
     catch (Throwable t) {
-      log.makeAlert(t, "Error while resetting kill queue.");
+      log.makeAlert(t, "Error while resetting kill queue.").emit();
     }
   }
 
@@ -363,7 +363,7 @@ public class UnusedSegmentsKiller implements OverlordDuty
       currentTaskInfo.set(new TaskInfo(taskId, taskFuture));
     }
     catch (Throwable t) {
-      log.makeAlert(t, "Error while processing kill queue.");
+      log.makeAlert(t, "Error while processing kill queue.").emit();
       currentTaskInfo.set(null);
     }
   }
