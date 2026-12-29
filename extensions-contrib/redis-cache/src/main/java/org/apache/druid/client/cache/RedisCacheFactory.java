@@ -26,6 +26,7 @@ import redis.clients.jedis.ConnectionPoolConfig;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.JedisClientConfig;
+import redis.clients.jedis.MaintenanceNotificationsConfig;
 import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.RedisClusterClient;
 import redis.clients.jedis.SslOptions;
@@ -74,6 +75,7 @@ public class RedisCacheFactory
           .clientConfig(buildClientConfig(config, 0))
           .maxAttempts(config.getCluster().getMaxRedirection())
           .poolConfig(poolConfig)
+          .maintenanceNotifications(MaintenanceNotificationsConfig.DISABLED)
           .build();
 
       return new RedisClusterCache(cluster, config);
