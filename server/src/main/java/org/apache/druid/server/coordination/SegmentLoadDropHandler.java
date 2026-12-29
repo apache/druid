@@ -203,13 +203,17 @@ public class SegmentLoadDropHandler
         catch (Exception e) {
           // decides whether to clean up a failed load; a load request for a segment this server already serves is a
           // reload, not a new load, and we only want to discard the half-materialized state a failed *new* load leaves
-          // behind. However, if a pending drop was cancelled or an aborted load left the segment unannounced, the
-          // segment is not being served and must still be cleaned up.
+          // behind. However, if a drop arrived during this load, a pending drop was cancelled, or an aborted load left
+          // the segment unannounced, the segment is not being served and must still be cleaned up.
+          final boolean droppedDuringLoad;
           final boolean keepServing;
           synchronized (segmentDropLock) {
             final SegmentLoadState state = inFlightLoads.get(segment);
             final boolean announcedSinceStart = state != null && state.latestLoadAnnounced;
-            final boolean unannouncedByDrop = (currentDropLatch != null && !announcedSinceStart)
+            droppedDuringLoad = (state != null && state.dropGeneration != startDropGeneration)
+                || segmentDropLatches.containsKey(segment);
+            final boolean unannouncedByDrop = droppedDuringLoad
+                || (currentDropLatch != null && !announcedSinceStart)
                 || (state != null && state.dirtyUnannounced);
             keepServing = !unannouncedByDrop && segmentManager.isSegmentLoaded(segment);
           }
@@ -219,6 +223,8 @@ public class SegmentLoadDropHandler
                 "Failed to load segment[%s], but it is serving already; leaving it in place to be retried.",
                 segment.getId()
             );
+          } else if (droppedDuringLoad) {
+            cleanupDroppedLoad(segment);
           } else {
             removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
           }
