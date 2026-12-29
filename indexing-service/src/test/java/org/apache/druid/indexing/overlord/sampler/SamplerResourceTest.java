@@ -66,11 +66,11 @@ public class SamplerResourceTest
           final String username = authenticationResult.getIdentity();
           switch (resource.getType()) {
             case ResourceType.EXTERNAL:
-              return new Access(
-                  action == Action.READ && Users.INPUT_SOURCE_ALLOWED.equals(username)
-              );
+              return action == Action.READ && Users.INPUT_SOURCE_ALLOWED.equals(username)
+                     ? Access.OK
+                     : Access.DENIED;
             default:
-              return new Access(true);
+              return Access.OK;
           }
         }
 

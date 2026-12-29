@@ -102,7 +102,7 @@ query.
 
 The fixed buckets histogram aggregator builds a histogram on a numeric column, with evenly-sized buckets across a specified value range. Values outside of the range are handled based on a user-specified outlier handling mode.
 
-This histogram supports the min/max/quantiles post-aggregators but does not support the bucketing post-aggregators.
+This histogram supports the min/max/quantiles post-aggregators and the [fixed buckets histogram counts post-aggregator](#fixed-buckets-histogram-counts-post-aggregator), but does not support the bucketing post-aggregators.
 
 ### When to use
 
@@ -163,6 +163,8 @@ The histogram aggregator's output object has the following fields:
 - `max`: Max value seen by the histogram. This does not include outlier values.
 - `min`: Min value seen by the histogram. This does not include outlier values.
 - `histogram`: An array of longs with size `numBuckets`, containing the bucket counts
+
+By default, a query returns this object as a string that isn't valid JSON. To get the bucket counts as an array, use the [fixed buckets histogram counts post-aggregator](#fixed-buckets-histogram-counts-post-aggregator), or the [`FIXED_BUCKETS_HISTOGRAM_COUNTS` function](#sql-functions) in SQL.
 
 ### Ingesting existing histograms
 
@@ -312,4 +314,34 @@ Computes an array of quantiles based on the underlying approximate or fixed buck
 ```json
 { "type" : "quantiles", "name" : <output_name>, "fieldName" : <aggregator_name>,
   "probabilities" : [ <quantile>, <quantile>, ... ] }
+```
+
+### Fixed buckets histogram counts post-aggregator
+
+Returns the bucket counts of the underlying fixed buckets histogram aggregator as an array of longs with size `numBuckets`, ordered from the lowest bucket to the highest. The array doesn't include outlier counts or the count of null values. This post-aggregator is not supported for the approximate histogram.
+
+```json
+{ "type" : "fixedBucketsHistogramCounts", "name" : <output_name>, "fieldName" : <aggregator_name> }
+```
+
+## SQL functions
+
+You can use the following SQL functions with fixed buckets histograms:
+
+|Function|Notes|
+|--------|-----|
+|`APPROX_QUANTILE_FIXED_BUCKETS(expr, probability, numBuckets, lowerLimit, upperLimit, [outlierHandlingMode])`|Aggregation function that computes an approximate quantile. `expr` can be a numeric expression or a fixed buckets histogram column.|
+|`FIXED_BUCKETS_HISTOGRAM(expr, numBuckets, lowerLimit, upperLimit, [outlierHandlingMode])`|Aggregation function that builds a fixed buckets histogram, like the `fixedBucketsHistogram` aggregator. `expr` can be a numeric expression or a fixed buckets histogram column. `outlierHandlingMode` defaults to `'ignore'`. Returns the histogram as a Base64 string in the [serialization formats](#serialization-formats) described on this page.|
+|`FIXED_BUCKETS_HISTOGRAM_COUNTS(expr)`|Scalar function that returns the bucket counts of a fixed buckets histogram as an `ARRAY<BIGINT>`, like the [fixed buckets histogram counts post-aggregator](#fixed-buckets-histogram-counts-post-aggregator). `expr` must be a `FIXED_BUCKETS_HISTOGRAM` aggregation.|
+
+For example, the following query merges the histograms stored in the `latency_histogram` column for each `service`, and returns the count of values in each of the 100 buckets:
+
+```sql
+SELECT
+  "service",
+  FIXED_BUCKETS_HISTOGRAM_COUNTS(
+    FIXED_BUCKETS_HISTOGRAM("latency_histogram", 100, 0, 1000)
+  ) AS "latency_counts"
+FROM "requests"
+GROUP BY "service"
 ```

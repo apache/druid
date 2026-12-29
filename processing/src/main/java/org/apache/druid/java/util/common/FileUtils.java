@@ -22,8 +22,8 @@ package org.apache.druid.java.util.common;
 import com.google.common.base.Predicate;
 import com.google.common.collect.ImmutableList;
 import com.google.common.io.ByteSource;
-import io.netty.util.SuppressForbidden;
 import org.apache.commons.io.IOUtils;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.data.input.impl.prefetch.ObjectOpenFunction;
 
 import javax.annotation.Nullable;

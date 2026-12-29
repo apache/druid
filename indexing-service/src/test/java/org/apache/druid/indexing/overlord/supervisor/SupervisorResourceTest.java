@@ -21,6 +21,7 @@ package org.apache.druid.indexing.overlord.supervisor;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -82,7 +83,7 @@ import java.util.Set;
 @ExtendWith(EasyMockExtension.class)
 public class SupervisorResourceTest extends EasyMockSupport
 {
-  private static final ObjectMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
+  private static final JsonMapper OBJECT_MAPPER = TestHelper.makeJsonMapper();
   private static final TestSupervisorSpec SPEC1 = new TestSupervisorSpec(
       "id1",
       null,

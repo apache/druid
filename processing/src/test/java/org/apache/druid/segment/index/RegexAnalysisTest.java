@@ -186,6 +186,42 @@ public class RegexAnalysisTest
   }
 
   @Test
+  public void testContainsIgnoreCase()
+  {
+    final int flags = Pattern.LITERAL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    for (Pattern pattern : new Pattern[]{
+        Pattern.compile("aBc", flags),
+        Pattern.compile("aBc", flags | Pattern.DOTALL),
+        Pattern.compile("aBc", Pattern.LITERAL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS)
+    }) {
+      final RegexAnalysis analysis = RegexAnalysis.analyze(pattern);
+      Assertions.assertEquals("aBc", analysis.getContainsIgnoreCaseMatch(), pattern.toString());
+      Assertions.assertNull(analysis.getContainsMatch());
+      Assertions.assertNull(analysis.getExactMatch());
+      Assertions.assertNull(analysis.getRequiredPrefix());
+      Assertions.assertEquals(Collections.emptyList(), analysis.getRequiredLiterals());
+    }
+    Assertions.assertEquals("", RegexAnalysis.analyze(Pattern.compile("", flags)).getContainsIgnoreCaseMatch());
+    Assertions.assertEquals("é😀", RegexAnalysis.analyze(Pattern.compile("é😀", flags)).getContainsIgnoreCaseMatch());
+  }
+
+  @Test
+  public void testNotContainsIgnoreCase()
+  {
+    for (Pattern pattern : new Pattern[]{
+        Pattern.compile("abc"),
+        Pattern.compile("abc", Pattern.LITERAL),
+        Pattern.compile("abc", Pattern.LITERAL | Pattern.CASE_INSENSITIVE),
+        Pattern.compile("abc", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE),
+        Pattern.compile("(?iu)abc"),
+        Pattern.compile("abc", Pattern.LITERAL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.COMMENTS),
+        Pattern.compile("a\uD83D", Pattern.LITERAL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+    }) {
+      Assertions.assertNull(RegexAnalysis.analyze(pattern).getContainsIgnoreCaseMatch(), pattern.toString());
+    }
+  }
+
+  @Test
   public void testParseGroups()
   {
     final RegexAnalysis.Atom a = RegexAnalysis.Atom.of(RegexAnalysis.AtomKind.LITERAL, 'a');

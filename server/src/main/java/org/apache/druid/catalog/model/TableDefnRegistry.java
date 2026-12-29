@@ -59,73 +59,87 @@ import java.util.Map;
  */
 public class TableDefnRegistry
 {
-  // Temporary list of Druid-define table definitions. This should come from
-  // Guice later to allow extensions to define table types.
-  private static final List<TableDefn> BUILTIN_TABLE_DEFNS = Arrays.asList(
-      new DatasourceDefn(),
-      new ExternalTableDefn()
-  );
-  private static final List<InputSourceDefn> BUILTIN_INPUT_SOURCE_DEFNS = Arrays.asList(
-      new InlineInputSourceDefn(),
-      new HttpInputSourceDefn(),
-      new LocalInputSourceDefn()
-  );
-  private static final List<InputFormatDefn> BUILTIN_INPUT_FORMAT_DEFNS = Arrays.asList(
-      new InputFormats.CsvFormatDefn(),
-      new InputFormats.DelimitedFormatDefn(),
-      new InputFormats.JsonFormatDefn()
-  );
-
   private final Map<String, TableDefn> tableDefns;
   private final Map<String, InputSourceDefn> inputSourceDefns;
   private final Map<String, InputFormatDefn> inputFormatDefns;
   private final ObjectMapper jsonMapper;
 
+  /**
+   * Creates a registry which holds exactly the given definitions. Use {@link #builtinTableDefns()},
+   * {@link #builtinInputSourceDefns()} and {@link #builtinInputFormatDefns()} to include the built-in ones.
+   * Table and input source definitions are bound to this registry, so they must not be shared with another one.
+   */
   public TableDefnRegistry(
-      @Nullable final List<TableDefn> tableDefnExtns,
-      @Nullable final List<InputSourceDefn> inputSourceDefnExtns,
-      @Nullable final List<InputFormatDefn> inputFormatDefnExtns,
+      @Nullable final List<TableDefn> tableDefns,
+      @Nullable final List<InputSourceDefn> inputSourceDefns,
+      @Nullable final List<InputFormatDefn> inputFormatDefns,
       final ObjectMapper jsonMapper
   )
   {
     this.jsonMapper = jsonMapper;
-    final List<TableDefn> tableDefns = CatalogUtils.concatLists(tableDefnExtns, BUILTIN_TABLE_DEFNS);
-    final List<InputSourceDefn> inputSourceDefns = CatalogUtils.concatLists(inputSourceDefnExtns, BUILTIN_INPUT_SOURCE_DEFNS);
-    final List<InputFormatDefn> inputFormatDefns = CatalogUtils.concatLists(inputFormatDefnExtns, BUILTIN_INPUT_FORMAT_DEFNS);
 
     ImmutableMap.Builder<String, TableDefn> tableBuilder = ImmutableMap.builder();
-    for (TableDefn defn : tableDefns) {
+    for (TableDefn defn : nullToEmpty(tableDefns)) {
       tableBuilder.put(defn.typeValue(), defn);
     }
     this.tableDefns = tableBuilder.build();
 
     ImmutableMap.Builder<String, InputSourceDefn> sourceBuilder = ImmutableMap.builder();
-    for (InputSourceDefn defn : inputSourceDefns) {
+    for (InputSourceDefn defn : nullToEmpty(inputSourceDefns)) {
       sourceBuilder.put(defn.typeValue(), defn);
     }
     this.inputSourceDefns = sourceBuilder.build();
 
     ImmutableMap.Builder<String, InputFormatDefn> formatBuilder = ImmutableMap.builder();
-    for (InputFormatDefn defn : inputFormatDefns) {
+    for (InputFormatDefn defn : nullToEmpty(inputFormatDefns)) {
       formatBuilder.put(defn.typeValue(), defn);
     }
     this.inputFormatDefns = formatBuilder.build();
 
     // Initialize all items once the entire set of bindings is defined.
-    for (InputSourceDefn defn : inputSourceDefns) {
+    for (InputSourceDefn defn : this.inputSourceDefns.values()) {
       defn.bind(this);
     }
-    for (TableDefn defn : tableDefns) {
+    for (TableDefn defn : this.tableDefns.values()) {
       defn.bind(this);
     }
   }
 
+  /**
+   * Creates a registry which holds the built-in definitions.
+   */
   @Inject
   public TableDefnRegistry(
       @Json ObjectMapper jsonMapper
   )
   {
-    this(null, null, null, jsonMapper);
+    this(builtinTableDefns(), builtinInputSourceDefns(), builtinInputFormatDefns(), jsonMapper);
+  }
+
+  // Temporary list of Druid-defined table definitions. This should come from
+  // Guice later to allow extensions to define table types.
+  public static List<TableDefn> builtinTableDefns()
+  {
+    return Arrays.asList(new DatasourceDefn(), new ExternalTableDefn());
+  }
+
+  public static List<InputSourceDefn> builtinInputSourceDefns()
+  {
+    return Arrays.asList(new InlineInputSourceDefn(), new HttpInputSourceDefn(), new LocalInputSourceDefn());
+  }
+
+  public static List<InputFormatDefn> builtinInputFormatDefns()
+  {
+    return Arrays.asList(
+        new InputFormats.CsvFormatDefn(),
+        new InputFormats.DelimitedFormatDefn(),
+        new InputFormats.JsonFormatDefn()
+    );
+  }
+
+  private static <T> List<T> nullToEmpty(@Nullable List<T> list)
+  {
+    return list == null ? List.of() : list;
   }
 
   public TableDefn tableDefnFor(String type)

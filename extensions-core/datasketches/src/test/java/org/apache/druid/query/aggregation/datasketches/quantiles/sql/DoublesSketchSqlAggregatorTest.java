@@ -21,11 +21,15 @@ package org.apache.druid.query.aggregation.datasketches.quantiles.sql;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import org.apache.datasketches.quantiles.DoublesSketch;
+import org.apache.datasketches.quantiles.UpdateDoublesSketch;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.Intervals;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.InlineDataSource;
 import org.apache.druid.query.JoinAlgorithm;
 import org.apache.druid.query.JoinDataSource;
 import org.apache.druid.query.QueryContext;
@@ -56,6 +60,7 @@ import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
 import org.apache.druid.segment.join.JoinType;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
@@ -778,24 +783,29 @@ public class DoublesSketchSqlAggregatorTest extends BaseCalciteQueryTest
                 1.0d,
                 "[0.0,0.0,1.0]",
                 "\n"
-                  + "### Quantiles HeapUpdateDoublesSketch SUMMARY: \n"
-                  + "   Empty                        : false\n"
-                  + "   Memory, Capacity bytes       : false, \n"
-                  + "   Estimation Mode              : false\n"
-                  + "   K                            : 128\n"
-                  + "   N                            : 6\n"
-                  + "   Levels (Needed, Total, Valid): 0, 0, 0\n"
-                  + "   Level Bit Pattern            : 0\n"
-                  + "   BaseBufferCount              : 6\n"
-                  + "   Combined Buffer Capacity     : 8\n"
-                  + "   Retained Items               : 6\n"
-                  + "   Compact Storage Bytes        : 80\n"
-                  + "   Updatable Storage Bytes      : 96\n"
-                  + "   Normalized Rank Error        : 1.406%\n"
-                  + "   Normalized Rank Error (PMF)  : 1.711%\n"
-                  + "   Min Item                     : 1.000000e+00\n"
-                  + "   Max Item                     : 1.000000e+00\n"
+                  + "### Classic Quantiles HeapUpdateDoublesSketch SUMMARY: \n"
+                  + "    Empty                        : false\n"
+                  + "    Memory, Capacity bytes       : false, \n"
+                  + "    Estimation Mode              : false\n"
+                  + "    K                            : 128\n"
+                  + "    N                            : 6\n"
+                  + "    Levels (Needed, Total, Valid): 0, 0, 0\n"
+                  + "    Level Bit Pattern            : 0\n"
+                  + "    Base Buffer Count            : 6\n"
+                  + "    Combined Buffer Capacity     : 8\n"
+                  + "    Retained Items               : 6\n"
+                  + "    Preamble Bytes               : 16\n"
+                  + "    Compact Storage Bytes        : 80\n"
+                  + "    Updatable Storage Bytes      : 96\n"
+                  + "    Normalized Rank Error        : 1.406%\n"
+                  + "    Normalized Rank Error (PMF)  : 1.711%\n"
+                  + "    Min Item                     : 1.000000e+00\n"
+                  + "    Max Item                     : 1.000000e+00\n"
                   + "### END SKETCH SUMMARY\n"
+                  + "\n"
+                  + "### HeapUpdateDoublesSketch LEVELS ABOVE BASE BUF:\n"
+                  + "    <NONE>\n"
+                  + "### END LEVELS ABOVE BASE BUF\n"
             }
         )
     );
@@ -1262,6 +1272,85 @@ public class DoublesSketchSqlAggregatorTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testQuantileOnDecodedSketches()
+  {
+    final String sketch1 = makeBase64Sketch(1, 2, 3);
+    final String sketch2 = makeBase64Sketch(4, 5);
+
+    // The native type of the expression cannot be inferred, because the inline column may have multiple values. So the
+    // virtual column must have the type of the sketch, otherwise the sketches are read as numbers and ignored.
+    cannotVectorize();
+    testQuery(
+        StringUtils.format(
+            """
+                SELECT
+                  APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5),
+                  DS_GET_QUANTILE(DS_QUANTILES_SKETCH(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x)), 0.5)
+                FROM (VALUES ('%s'), ('%s')) AS t (x)""",
+            sketch1,
+            sketch2
+        ),
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(
+                      InlineDataSource.fromIterable(
+                          ImmutableList.of(new Object[]{sketch1}, new Object[]{sketch2}),
+                          RowSignature.builder().add("x", ColumnType.STRING).build()
+                      )
+                  )
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      expressionVirtualColumn(
+                          "v0",
+                          "complex_decode_base64('quantilesDoublesSketch',\"x\")",
+                          DoublesSketchModule.TYPE
+                      )
+                  )
+                  .aggregators(ImmutableList.of(
+                      new DoublesSketchAggregatorFactory("a0:agg", "v0", 128),
+                      new DoublesSketchAggregatorFactory("a1", "v0", 128, null, false)
+                  ))
+                  .postAggregators(
+                      new DoublesSketchToQuantilePostAggregator("a0", makeFieldAccessPostAgg("a0:agg"), 0.5f),
+                      new DoublesSketchToQuantilePostAggregator("p1", new FieldAccessPostAggregator("p0", "a1"), 0.5)
+                  )
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{3.0, 3.0}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupByQuantileOnDecodedSketches()
+  {
+    cannotVectorize();
+    testBuilder()
+        .sql(
+            StringUtils.format(
+                """
+                    SELECT y, APPROX_QUANTILE_DS(DECODE_BASE64_COMPLEX('quantilesDoublesSketch', x), 0.5)
+                    FROM (VALUES ('a', '%s'), ('a', '%s'), ('b', '%s'), ('c', CAST(NULL AS VARCHAR))) AS t (y, x)
+                    GROUP BY y""",
+                makeBase64Sketch(1, 2, 3),
+                makeBase64Sketch(4, 5),
+                makeBase64Sketch(7, 8, 9)
+            )
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"a", 3.0},
+                new Object[]{"b", 8.0},
+                new Object[]{"c", Double.NaN}
+            )
+        )
+        .run();
+  }
+
+  @Test
   public void testQuantileOnTimeColumn()
   {
     // timestamps are used as numbers of milliseconds
@@ -1327,6 +1416,15 @@ public class DoublesSketchSqlAggregatorTest extends BaseCalciteQueryTest
             }
         )
     );
+  }
+
+  private static String makeBase64Sketch(final double... values)
+  {
+    final UpdateDoublesSketch sketch = DoublesSketch.builder().setK(128).build();
+    for (final double value : values) {
+      sketch.update(value);
+    }
+    return StringUtils.encodeBase64String(sketch.toByteArray());
   }
 
   private static PostAggregator makeFieldAccessPostAgg(String name)

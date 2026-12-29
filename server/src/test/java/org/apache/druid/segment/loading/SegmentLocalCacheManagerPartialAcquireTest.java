@@ -553,10 +553,8 @@ class SegmentLocalCacheManagerPartialAcquireTest
       throws ExecutionException, InterruptedException, IOException
   {
     final StorageLocation loc = manager.getLocations().get(0);
-    final PartialSegmentBundleCacheEntryIdentifier baseBundleId = new PartialSegmentBundleCacheEntryIdentifier(
-        SEGMENT_ID,
-        Projections.BASE_TABLE_PROJECTION_NAME
-    );
+    final PartialSegmentBundleCacheEntryIdentifier baseBundleId =
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     final long initialHoldBytes = loc.getWeakStats().getHoldBytes();
 
     try (AcquireSegmentAction action = manager.acquireSegment(partialSegment, AcquireMode.PARTIAL)) {
@@ -619,10 +617,8 @@ class SegmentLocalCacheManagerPartialAcquireTest
 
     // Confirm a bundle entry was registered on the storage location for the base projection
     final StorageLocation loc = manager.getLocations().get(0);
-    final PartialSegmentBundleCacheEntryIdentifier baseBundleId = new PartialSegmentBundleCacheEntryIdentifier(
-        SEGMENT_ID,
-        Projections.BASE_TABLE_PROJECTION_NAME
-    );
+    final PartialSegmentBundleCacheEntryIdentifier baseBundleId =
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     Assertions.assertTrue(
         loc.isWeakReserved(baseBundleId),
         "base bundle should be registered with the storage location after the async cursor build"
@@ -667,13 +663,13 @@ class SegmentLocalCacheManagerPartialAcquireTest
       final StorageLocation loc = manager.getLocations().get(0);
       // the projection bundle mounted through the real acquire path...
       Assertions.assertTrue(
-          loc.isWeakReserved(new PartialSegmentBundleCacheEntryIdentifier(CLUSTERED_SEGMENT_ID, CLUSTERED_PROJECTION_BUNDLE)),
+          loc.isWeakReserved(bundleId(CLUSTERED_SEGMENT_ID, CLUSTERED_PROJECTION_BUNDLE)),
           "projection bundle must be registered after the projection-matched cursor build"
       );
       // ...and NO phantom __base bundle was created: a clustered segment with no shared columns has no base bundle.
       Assertions.assertFalse(
           loc.isWeakReserved(
-              new PartialSegmentBundleCacheEntryIdentifier(CLUSTERED_SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
+              bundleId(CLUSTERED_SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME)
           ),
           "no __base bundle should be mounted for a clustered segment with no shared columns"
       );
@@ -691,9 +687,9 @@ class SegmentLocalCacheManagerPartialAcquireTest
     // force-download every internal file so the returned segment supports sync makeCursorHolder.
     final StorageLocation loc = manager.getLocations().get(0);
     final PartialSegmentBundleCacheEntryIdentifier baseBundleId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     final PartialSegmentBundleCacheEntryIdentifier aggBundleId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
     try (AcquireSegmentAction action = manager.acquireSegment(partialSegment, AcquireMode.FULL)) {
       action.await();
       final AcquireSegmentResult result = action.release();
@@ -740,9 +736,9 @@ class SegmentLocalCacheManagerPartialAcquireTest
     // is what the sync cursor factory's isFullyDownloaded() expectation needs under SIEVE eviction pressure.
     final StorageLocation loc = manager.getLocations().get(0);
     final PartialSegmentBundleCacheEntryIdentifier baseBundleId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     final PartialSegmentBundleCacheEntryIdentifier aggBundleId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
 
     final AcquireSegmentAction action = manager.acquireSegment(partialSegment, AcquireMode.FULL);
     action.await();
@@ -850,9 +846,9 @@ class SegmentLocalCacheManagerPartialAcquireTest
     );
     final StorageLocation loc = plain.getLocations().get(0);
     final PartialSegmentBundleCacheEntryIdentifier baseBundleId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     final PartialSegmentBundleCacheEntryIdentifier aggBundleId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
     try {
       // Fully download + mount, then release the eager acquire so the bundles become unheld (resident but evictable) —
       // the state a previously-queried segment is in when the next query's acquireCachedSegment(FULL) finds it.
@@ -1375,5 +1371,10 @@ class SegmentLocalCacheManagerPartialAcquireTest
         return reader.readRange(filename, offset, length);
       };
     }
+  }
+
+  private static PartialSegmentBundleCacheEntryIdentifier bundleId(SegmentId segmentId, String bundleName)
+  {
+    return new PartialSegmentBundleCacheEntryIdentifier(new SegmentCacheEntryIdentifier(segmentId), bundleName);
   }
 }

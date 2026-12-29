@@ -108,6 +108,7 @@ public class QueryLifecycle
   private final PolicyEnforcer policyEnforcer;
   private final QueryConfigSnapshot configSnapshot;
   private final Map<String, SystemTableDescriptor> systemTableDescriptors;
+  private final RunningQueryRegistry runningQueryRegistry;
   private final long startMs;
   private final long startNs;
 
@@ -117,6 +118,19 @@ public class QueryLifecycle
 
   @MonotonicNonNull
   private Query<?> baseQuery;
+
+  /**
+   * SQL text of this query, when it came in through the SQL layer. Null for native queries.
+   */
+  @Nullable
+  private String sqlText;
+
+  /**
+   * Entry that this query registered in the running query registry, or null if it was not registered.
+   */
+  @Nullable
+  private RunningQueryRegistry.Entry runningQueryEntry;
+
   /**
    * Context keys as received, i.e. the candidate set for {@link AuthConfig#contextKeysToAuthorize}.
    */
@@ -134,6 +148,7 @@ public class QueryLifecycle
       final PolicyEnforcer policyEnforcer,
       final QueryConfigSnapshot configSnapshot,
       final Map<String, SystemTableDescriptor> systemTableDescriptors,
+      final RunningQueryRegistry runningQueryRegistry,
       final long startMs,
       final long startNs
   )
@@ -148,6 +163,7 @@ public class QueryLifecycle
     this.policyEnforcer = policyEnforcer;
     this.configSnapshot = configSnapshot;
     this.systemTableDescriptors = systemTableDescriptors;
+    this.runningQueryRegistry = runningQueryRegistry;
     this.startMs = startMs;
     this.startNs = startNs;
   }
@@ -186,6 +202,22 @@ public class QueryLifecycle
       @Nullable final Set<String> clientProvidedQueryContextKeys
   )
   {
+    return runSimple(query, authenticationResult, authorizationResult, clientProvidedQueryContextKeys, null);
+  }
+
+  /**
+   * As {@link #runSimple(Query, AuthenticationResult, AuthorizationResult, Set)}, but also takes the SQL text of the
+   * query, for the running query registry. See {@link RunningQueryRegistry}.
+   */
+  public <T> QueryResponse<T> runSimple(
+      final Query<T> query,
+      final AuthenticationResult authenticationResult,
+      final AuthorizationResult authorizationResult,
+      @Nullable final Set<String> clientProvidedQueryContextKeys,
+      @Nullable final String sqlText
+  )
+  {
+    this.sqlText = sqlText;
     initialize(query, clientProvidedQueryContextKeys);
 
     final Sequence<T> results;
@@ -522,6 +554,8 @@ public class QueryLifecycle
   {
     transition(State.AUTHORIZED, State.EXECUTING);
 
+    runningQueryEntry = runningQueryRegistry.register(baseQuery, sqlText, authenticationResult);
+
     final ResponseContext responseContext = DirectDruidClient.makeResponseContextForQuery();
 
     final SystemTableDataSource unservedSystemTable = findUnservedSystemTable(baseQuery.getDataSource());
@@ -559,6 +593,9 @@ public class QueryLifecycle
       // Never initialized, don't log or emit anything.
       return;
     }
+
+    runningQueryRegistry.unregister(runningQueryEntry);
+    runningQueryEntry = null;
 
     if (state == State.DONE) {
       log.warn("Tried to emit logs and metrics twice for query[%s]!", baseQuery.getId());

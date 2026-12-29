@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
@@ -72,14 +73,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class HdfsDataSegmentPusherTest
 {
-  static TestObjectMapper objectMapper;
+  static final ObjectMapper OBJECT_MAPPER;
 
   static {
-    objectMapper = new TestObjectMapper();
-    InjectableValues.Std injectableValues = new InjectableValues.Std();
-    injectableValues.addValue(ObjectMapper.class, objectMapper);
+    OBJECT_MAPPER = JsonMapper.builder()
+                             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                             .disable(
+                                 MapperFeature.AUTO_DETECT_GETTERS,
+                                 MapperFeature.AUTO_DETECT_FIELDS,
+                                 MapperFeature.AUTO_DETECT_IS_GETTERS,
+                                 MapperFeature.AUTO_DETECT_SETTERS
+                             )
+                             .disable(SerializationFeature.INDENT_OUTPUT, SerializationFeature.FAIL_ON_EMPTY_BEANS)
+                             .addModule(
+                                 new TestModule().registerSubtypes(new NamedType(NumberedShardSpec.class, "NumberedShardSpec"))
+                             )
+                             .addModule(new GranularityModule())
+                             .build();
+    final InjectableValues.Std injectableValues = new InjectableValues.Std();
+    injectableValues.addValue(ObjectMapper.class, OBJECT_MAPPER);
     injectableValues.addValue(PruneSpecsHolder.class, PruneSpecsHolder.DEFAULT);
-    objectMapper.setInjectableValues(injectableValues);
+    OBJECT_MAPPER.setInjectableValues(injectableValues);
   }
 
   @RegisterExtension
@@ -380,41 +394,24 @@ public class HdfsDataSegmentPusherTest
     }
   }
 
-  public static class TestObjectMapper extends ObjectMapper
+  public static class TestModule extends SimpleModule
   {
-    public TestObjectMapper()
+    TestModule()
     {
-      configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-      configure(MapperFeature.AUTO_DETECT_GETTERS, false);
-      configure(MapperFeature.AUTO_DETECT_FIELDS, false);
-      configure(MapperFeature.AUTO_DETECT_IS_GETTERS, false);
-      configure(MapperFeature.AUTO_DETECT_SETTERS, false);
-      configure(SerializationFeature.INDENT_OUTPUT, false);
-      configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
-      registerModule(new TestModule().registerSubtypes(new NamedType(NumberedShardSpec.class, "NumberedShardSpec")));
-      registerModule(new GranularityModule());
-    }
-
-    public static class TestModule extends SimpleModule
-    {
-      TestModule()
-      {
-        addSerializer(Interval.class, ToStringSerializer.instance);
-        addSerializer(NumberedShardSpec.class, ToStringSerializer.instance);
-        addDeserializer(
-            Interval.class,
-            new StdDeserializer<>(Interval.class)
+      addSerializer(Interval.class, ToStringSerializer.instance);
+      addSerializer(NumberedShardSpec.class, ToStringSerializer.instance);
+      addDeserializer(
+          Interval.class,
+          new StdDeserializer<>(Interval.class)
+          {
+            @Override
+            public Interval deserialize(JsonParser jsonParser, DeserializationContext deserializationContext)
+                throws IOException
             {
-              @Override
-              public Interval deserialize(JsonParser jsonParser, DeserializationContext deserializationContext)
-                  throws IOException
-              {
-                return Intervals.of(jsonParser.getText());
-              }
+              return Intervals.of(jsonParser.getText());
             }
-        );
-      }
-
+          }
+      );
     }
   }
 

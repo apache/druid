@@ -31,11 +31,11 @@ export interface CoordinatorDynamicConfig {
   killPendingSegmentsSkipList?: string[];
   maxSegmentsInNodeLoadingQueue?: number;
   millisToWaitBeforeDeleting?: number;
+  maxOvershadowedSegmentsToMarkUnusedPerRun?: number;
   replicantLifetime?: number;
   replicationThrottleLimit?: number;
   decommissioningNodes?: string[];
   pauseCoordination?: boolean;
-  replicateAfterLoadTimeout?: boolean;
   useRoundRobinSegmentAssignment?: boolean;
   smartSegmentLoading?: boolean;
   turboLoadingNodes?: string[];
@@ -244,17 +244,14 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
     ),
   },
   {
-    name: 'replicateAfterLoadTimeout',
-    type: 'boolean',
-    defaultValue: false,
+    name: 'maxOvershadowedSegmentsToMarkUnusedPerRun',
+    type: 'number',
+    defaultValue: 50000,
+    min: 1,
     info: (
       <>
-        Boolean flag for whether or not additional replication is needed for segments that have
-        failed to load due to the expiry of <Code>druid.coordinator.load.timeout</Code>. If this is
-        set to true, the coordinator will attempt to replicate the failed segment on a different
-        historical server. This helps improve the segment availability if there are a few slow
-        historicals in the cluster. However, the slow historical may still load the segment later
-        and the coordinator may issue drop requests if the segment is over-replicated.
+        The maximum number of overshadowed segments the Coordinator marks as unused in a single run.
+        Remaining overshadowed segments are marked as unused in subsequent runs.
       </>
     ),
   },
@@ -265,11 +262,17 @@ export const COORDINATOR_DYNAMIC_CONFIG_FIELDS: Field<CoordinatorDynamicConfig>[
     info: (
       <>
         <p>
-          List of Historical servers to place in turbo loading mode. These servers use a larger
-          thread-pool to load segments faster but at the cost of query performance. For servers
+          List of Historical servers to place in turbo loading mode. These servers use the bootstrap
+          thread pool to load segments, potentially at the cost of query performance. Turbo loading
+          increases load concurrency only when <Code>druid.segmentCache.numBootstrapThreads</Code>{' '}
+          is set higher than <Code>druid.segmentCache.numLoadingThreads</Code>. For servers
           specified in <Code>turboLoadingNodes</Code>,{' '}
           <Code>druid.coordinator.loadqueuepeon.http.batchSize</Code> is ignored and the coordinator
-          uses the value of the respective <Code>numLoadingThreads</Code> instead.
+          uses the value of the respective <Code>druid.segmentCache.numBootstrapThreads</Code> as
+          the batch size, matching the server&apos;s turbo loading thread count. If{' '}
+          <Code>druid.segmentCache.numBootstrapThreads</Code> is unset, both the turbo loading
+          thread count and the coordinator&apos;s batch size use{' '}
+          <Code>druid.segmentCache.numLoadingThreads</Code>.
         </p>
         <p>
           Please use this config with caution. All servers should eventually be removed from this

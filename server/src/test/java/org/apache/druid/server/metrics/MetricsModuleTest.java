@@ -38,7 +38,6 @@ import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.LoadScope;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
 import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.jackson.JacksonModule;
 import org.apache.druid.java.util.common.StringUtils;
@@ -70,8 +69,9 @@ public class MetricsModuleTest
   @Test
   public void testSimpleInjection()
   {
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(new Module()
         {
           @Override
@@ -96,8 +96,9 @@ public class MetricsModuleTest
     final String taskId = "some_taskid";
     final String taskType = "some_task_type";
     final String groupId = "some_groupid";
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(new Module()
         {
           @Override

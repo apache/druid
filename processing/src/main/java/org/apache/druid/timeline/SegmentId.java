@@ -38,8 +38,11 @@ import org.joda.time.Interval;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.stream.IntStream;
 
@@ -206,6 +209,34 @@ public final class SegmentId implements Comparable<SegmentId>
     }
     possibleParsings.add(of(dataSource, new Interval(start, end), version, 0));
     return possibleParsings;
+  }
+
+  /**
+   * Returns a predicate that accepts the ids whose {@link #toString()} is one of the given strings.
+   * It's much cheaper than formatting every id, because it formats only those whose datasource, version and partition
+   * number can match.
+   */
+  public static Predicate<SegmentId> createInFilter(final Set<String> segmentIds)
+  {
+    // Datasources and versions may contain the delimiter, so the strings are split at every delimiter.
+    final Set<String> expectedDatasources = new HashSet<>();
+    final Set<String> expectedVersionOrPartitions = new HashSet<>();
+    for (final String segmentId : segmentIds) {
+      for (int i = segmentId.indexOf(DELIMITER); i >= 0; i = segmentId.indexOf(DELIMITER, i + 1)) {
+        expectedDatasources.add(segmentId.substring(0, i));
+        expectedVersionOrPartitions.add(segmentId.substring(i + 1));
+      }
+    }
+
+    return id -> {
+      if (!expectedDatasources.contains(id.dataSource)) {
+        return false;
+      }
+
+      // toString() leaves out partition number 0.
+      final String suffix = id.partitionNum == 0 ? id.version : id.version + DELIMITER + id.partitionNum;
+      return expectedVersionOrPartitions.contains(suffix) && segmentIds.contains(id.toString());
+    };
   }
 
   /**

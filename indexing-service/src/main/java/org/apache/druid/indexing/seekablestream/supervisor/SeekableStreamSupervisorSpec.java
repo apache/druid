@@ -20,7 +20,7 @@
 package org.apache.druid.indexing.seekablestream.supervisor;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.annotations.SuppressFBWarnings;
@@ -74,7 +74,7 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
   protected final TaskMaster taskMaster;
   protected final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator;
   protected final SeekableStreamIndexTaskClientFactory indexTaskClientFactory;
-  protected final ObjectMapper mapper;
+  protected final JsonMapper mapper;
   protected final RowIngestionMetersFactory rowIngestionMetersFactory;
   private final SeekableStreamSupervisorIngestionSpec ingestionSchema;
   @Nullable
@@ -98,7 +98,7 @@ public abstract class SeekableStreamSupervisorSpec implements SupervisorSpec
       TaskMaster taskMaster,
       IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       SeekableStreamIndexTaskClientFactory indexTaskClientFactory,
-      @Json ObjectMapper mapper,
+      @Json JsonMapper mapper,
       ServiceEmitter emitter,
       DruidMonitorSchedulerConfig monitorSchedulerConfig,
       RowIngestionMetersFactory rowIngestionMetersFactory,

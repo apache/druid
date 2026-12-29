@@ -78,6 +78,7 @@ jobs:
       jdk: ${{ matrix.jdk }}
       key: "unit-tests-jdk${{ matrix.jdk }}-[${{ matrix.pattern }}]"
       execute: ${{ matrix.jdk == '25' || github.event_name == 'push' }}
+      docker_hub_mirror: true
 
   coverage-jacoco:
     needs: [unit-tests, quidem-tests]

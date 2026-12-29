@@ -305,6 +305,32 @@ public class IcebergArrowInputSourceReaderTest
   }
 
   @Test
+  public void testRowsFromOneScanShareDimensions() throws IOException
+  {
+    final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);
+    writeRows(table, row(1_000L, "alice", 1.0), row(2_000L, "bob", 2.0));
+    // Schemaless, so dimensions are derived from the scan columns instead of taken from the spec.
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("ts", "millis", null),
+        DimensionsSpec.EMPTY,
+        ColumnsFilter.all()
+    );
+
+    final IcebergArrowInputSourceReader reader = new IcebergArrowInputSourceReader(
+        table,
+        null,
+        null,
+        true,
+        inputRowSchema,
+        IcebergArrowInputSourceReader.DEFAULT_BATCH_SIZE
+    );
+
+    final List<InputRow> rows = readAll(reader);
+    Assertions.assertEquals(2, rows.size());
+    Assertions.assertSame(rows.get(0).getDimensions(), rows.get(1).getDimensions());
+  }
+
+  @Test
   public void testLargeBatch() throws IOException
   {
     final Table table = catalog.retrieveCatalog().createTable(tableId, SCHEMA);

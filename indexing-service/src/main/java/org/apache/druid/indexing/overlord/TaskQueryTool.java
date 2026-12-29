@@ -21,9 +21,10 @@ package org.apache.druid.indexing.overlord;
 
 import com.google.common.base.Optional;
 import com.google.common.base.Supplier;
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.inject.Inject;
+import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexer.TaskStatusPlus;
@@ -38,12 +39,13 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.metadata.LockFilterPolicy;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
-import org.joda.time.Duration;
+import org.apache.druid.metadata.TaskStorageQueryFilter;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -188,6 +190,16 @@ public class TaskQueryTool
     }
   }
 
+  /**
+   * Retrieves the statuses of tasks matching all of the given filters.
+   *
+   * @param createdTimeInterval ISO-8601 interval delimited by '_' instead of '/'. Only the tasks created within this
+   *                            interval (start inclusive, end exclusive) are returned, whatever their state. If null,
+   *                            active tasks are not filtered by created time, and complete tasks are limited to those
+   *                            created within the recently finished threshold of the {@link TaskStorage}.
+   *
+   * @throws org.apache.druid.error.DruidException if the start or end of the interval is not between years 0 and 9999
+   */
   public List<TaskStatusPlus> getTaskStatusPlusList(
       TaskStateLookup state,
       @Nullable String dataSource,
@@ -196,18 +208,103 @@ public class TaskQueryTool
       @Nullable String type
   )
   {
+    return getTaskStatusPlusList(
+        state,
+        createdTimeInterval,
+        maxCompletedTasks,
+        dataSource,
+        type,
+        null
+    );
+  }
+
+  public boolean supportsTaskStatusQueryFilter()
+  {
+    return storage.supportsTaskStatusQueryFilter();
+  }
+
+  public List<TaskStatusPlus> getTaskStatusPlusList(
+      final TaskStateLookup state,
+      final TaskStorageQueryFilter filter
+  )
+  {
+    final Optional<TaskRunner> taskRunner = taskMaster.getTaskRunner();
+    if (!taskRunner.isPresent()) {
+      throw notLeader();
+    }
+    final TaskRunner selectedTaskRunner = taskRunner.get();
+    final List<TaskStatusPlus> taskStatuses = getTaskStatusPlusListWithRunner(
+        state,
+        null,
+        null,
+        null,
+        null,
+        filter,
+        selectedTaskRunner
+    );
+    final Optional<TaskRunner> currentTaskRunner = taskMaster.getTaskRunner();
+    if (!taskMaster.isHalfOrFullLeader()
+        || !currentTaskRunner.isPresent()
+        || currentTaskRunner.get() != selectedTaskRunner) {
+      throw notLeader();
+    }
+    return taskStatuses;
+  }
+
+  /**
+   * The task runner exists only on the leader, and the task list mixes stored and running tasks, so a read that
+   * doesn't run entirely on the leader can't return a consistent list.
+   */
+  private static DruidException notLeader()
+  {
+    return DruidException.forPersona(DruidException.Persona.OPERATOR)
+                         .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
+                         .build("Overlord leadership changed while reading sys.tasks; retry the query");
+  }
+
+  private List<TaskStatusPlus> getTaskStatusPlusList(
+      final TaskStateLookup state,
+      @Nullable final String createdTimeInterval,
+      @Nullable final Integer maxCompletedTasks,
+      @Nullable final String dataSource,
+      @Nullable final String type,
+      @Nullable final TaskStorageQueryFilter filter
+  )
+  {
     Optional<TaskRunner> taskRunnerOptional = taskMaster.getTaskRunner();
     if (!taskRunnerOptional.isPresent()) {
       return Collections.emptyList();
     }
-    final TaskRunner taskRunner = taskRunnerOptional.get();
+    return getTaskStatusPlusListWithRunner(
+        state,
+        createdTimeInterval,
+        maxCompletedTasks,
+        dataSource,
+        type,
+        filter,
+        taskRunnerOptional.get()
+    );
+  }
 
-    final Duration createdTimeDuration;
-    if (createdTimeInterval != null) {
-      final Interval theInterval = Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
-      createdTimeDuration = theInterval.toDuration();
-    } else {
-      createdTimeDuration = null;
+  private List<TaskStatusPlus> getTaskStatusPlusListWithRunner(
+      final TaskStateLookup state,
+      @Nullable final String createdTimeInterval,
+      @Nullable final Integer maxCompletedTasks,
+      @Nullable final String dataSource,
+      @Nullable final String type,
+      @Nullable final TaskStorageQueryFilter filter,
+      final TaskRunner taskRunner
+  )
+  {
+
+    final Interval theInterval =
+        createdTimeInterval == null ? null : Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
+    if (theInterval != null && !Intervals.canCompareEndpointsAsStrings(theInterval)) {
+      // Created times are stored and compared as strings in the metadata store
+      throw InvalidInput.exception(
+          "Invalid createdTimeInterval[%s]. The start and end must be between years 0 and 9999.",
+          createdTimeInterval
+      );
     }
 
     // Ideally, snapshotting in taskStorage and taskRunner should be done atomically,
@@ -216,13 +313,27 @@ public class TaskQueryTool
     // This way, we can use the snapshot from taskStorage as the source of truth for the set of tasks to process
     // and use the snapshot from taskRunner as a reference for potential task state updates happened
     // after the first snapshotting.
-    Stream<TaskStatusPlus> taskStatusPlusStream = retrieveTaskStatusesFromMetadataStore(
+    final Map<TaskLookupType, TaskLookup> taskLookups = createTaskLookups(
         state,
-        dataSource,
-        createdTimeDuration,
+        theInterval,
         maxCompletedTasks,
-        type
+        filter
     );
+    Stream<TaskStatusPlus> taskStatusPlusStream = filter == null
+                                                  ? storage.getTaskStatusPlusList(taskLookups, dataSource).stream()
+                                                  : storage.getTaskStatusPlusListWithFilter(taskLookups, filter).stream();
+    if (type != null) {
+      taskStatusPlusStream = taskStatusPlusStream.filter(
+          statusPlus -> type.equals(statusPlus == null ? null : statusPlus.getType())
+      );
+    }
+    if (theInterval != null) {
+      // Complete tasks have already been filtered by the CompleteTaskLookup.
+      // The ActiveTaskLookup does not support any filter, so apply the interval to active tasks here.
+      taskStatusPlusStream = taskStatusPlusStream.filter(
+          statusPlus -> statusPlus.getStatusCode().isComplete() || theInterval.contains(statusPlus.getCreatedTime())
+      );
+    }
     final Map<String, ? extends TaskRunnerWorkItem> runnerWorkItems = getTaskRunnerWorkItems(
         taskRunner,
         state,
@@ -312,51 +423,47 @@ public class TaskQueryTool
     );
   }
 
-  private Stream<TaskStatusPlus> retrieveTaskStatusesFromMetadataStore(
-      TaskStateLookup state,
-      @Nullable String dataSource,
-      Duration createdTimeDuration,
-      @Nullable Integer maxCompletedTasks,
-      @Nullable String type
+  private static Map<TaskLookupType, TaskLookup> createTaskLookups(
+      final TaskStateLookup state,
+      @Nullable final Interval createdTimeInterval,
+      @Nullable final Integer maxCompletedTasks,
+      @Nullable final TaskStorageQueryFilter filter
   )
   {
-    final Map<TaskLookupType, TaskLookup> taskLookups;
+    final Map<TaskLookupType, TaskLookup> taskLookups = new EnumMap<>(TaskLookupType.class);
     switch (state) {
       case ALL:
-        taskLookups = ImmutableMap.of(
-            TaskLookupType.ACTIVE,
-            TaskLookup.ActiveTaskLookup.getInstance(),
+        taskLookups.put(TaskLookupType.ACTIVE, TaskLookup.ActiveTaskLookup.getInstance());
+        taskLookups.put(
             TaskLookupType.COMPLETE,
-            TaskLookup.CompleteTaskLookup.of(maxCompletedTasks, createdTimeDuration)
+            TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(maxCompletedTasks, createdTimeInterval)
         );
         break;
       case COMPLETE:
-        taskLookups = ImmutableMap.of(
+        taskLookups.put(
             TaskLookupType.COMPLETE,
-            TaskLookup.CompleteTaskLookup.of(maxCompletedTasks, createdTimeDuration)
+            TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(maxCompletedTasks, createdTimeInterval)
         );
         break;
       case WAITING:
       case PENDING:
       case RUNNING:
-        taskLookups = ImmutableMap.of(
-            TaskLookupType.ACTIVE,
-            TaskLookup.ActiveTaskLookup.getInstance()
-        );
+        taskLookups.put(TaskLookupType.ACTIVE, TaskLookup.ActiveTaskLookup.getInstance());
         break;
       default:
-        throw new IAE("Unknown state: [%s]", state);
+        throw DruidException.defensive("Unknown state: [%s]", state);
     }
 
-    final Stream<TaskStatusPlus> taskStatusPlusStream
-        = storage.getTaskStatusPlusList(taskLookups, dataSource).stream();
-    if (type != null) {
-      return taskStatusPlusStream.filter(
-          statusPlus -> type.equals(statusPlus == null ? null : statusPlus.getType())
-      );
-    } else {
-      return taskStatusPlusStream;
+    if (filter != null) {
+      if (!filter.includesActiveTasks()) {
+        taskLookups.remove(TaskLookupType.ACTIVE);
+      }
+      if (!filter.includesCompleteTasks()) {
+        taskLookups.remove(TaskLookupType.COMPLETE);
+      }
     }
+
+    return taskLookups;
   }
 
   private Map<String, ? extends TaskRunnerWorkItem> getTaskRunnerWorkItems(

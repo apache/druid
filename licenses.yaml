@@ -331,7 +331,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.23.1
 libraries:
   - com.fasterxml.jackson.core: jackson-core
   - com.fasterxml.jackson.core: jackson-databind
@@ -384,7 +384,7 @@ name: Jackson
 license_category: binary
 module: extensions-contrib/druid-deltalake-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.23.1
 libraries:
   - com.fasterxml.jackson.core: jackson-databind
 notice: |
@@ -1067,12 +1067,12 @@ name: Jackson 3
 license_category: binary
 module: extensions/druid-kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 3.2.3
-additional_license_statement: includes FastDoubleParser and Schubfach code under MIT, Boost Software License 1.0, and BSD-2-Clause licenses
+version: 3.3.1
+additional_license_statement: includes FastDoubleParser, jsoniter-scala, and xjb code under MIT, Boost Software License 1.0, BSD-2-Clause, and Apache 2.0 licenses
 license_file_path:
   - licenses/bin/jackson3-FastDoubleParser.LICENSE
   - licenses/bin/jackson3-FastDoubleParser-ThirdParty.LICENSE
-  - licenses/bin/jackson3-Schubfach.LICENSE
+  - licenses/bin/jackson3-jsoniter-scala.LICENSE
 libraries:
   - tools.jackson.core: jackson-core
   - tools.jackson.core: jackson-databind
@@ -1111,22 +1111,34 @@ notice: |
   See FastDoubleParser-LICENSE and also FastDoubleParser-ThirdParty-LICENSE for details of other source code
   included in FastDoubleParser and the licenses and copyrights that apply to that code.
 
-  ## Schubfach
+  ## jsoniter-scala
 
-  jackson-core bundles a copy of the Schubfach number writing code <https://github.com/c4f7fcce9cb06515/Schubfach>.
-  That code is available under an MIT license <https://github.com/c4f7fcce9cb06515/Schubfach/blob/master/todec/LICENSE>
+  jackson-core bundles a Java port of the float/double-to-decimal-string code from
+  jsoniter-scala <https://github.com/plokhotnyuk/jsoniter-scala> (its `JsonWriter`).
+  That code is available under an MIT license <https://github.com/plokhotnyuk/jsoniter-scala/blob/master/LICENSE>
   under the following copyright.
 
-  Copyright 2018-2020 Raffaello Giulietti
+  Copyright (c) 2017-2026 Andriy Plokhotnyuk, and respective contributors
 
-  See Schubfach-LICENSE.
+  See jsoniter-scala-LICENSE.
+
+  ## xjb
+
+  The jsoniter-scala code above implements the "xjb: Fast Float to String Algorithm" by
+  Xiang JunBo and Wang TieJun <https://github.com/xjb714/xjb>.
+  That reference implementation is available under the Apache License 2.0
+  <https://github.com/xjb714/xjb/blob/main/LICENSE> under the following copyright.
+
+  Copyright 2026 xjb714 and contributors
+
+  See xjb-LICENSE.
 ---
 
 name: Jackson
 license_category: binary
 module: extensions/druid-kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.23.1
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-properties
 notice: |
@@ -2903,7 +2915,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-kubernetes-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.23.1
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-cbor
 notice: |
@@ -2934,7 +2946,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-azure-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.23.1
 libraries:
   - com.fasterxml.jackson.datatype: jackson-datatype-jsr310
 notice: |
@@ -3219,7 +3231,7 @@ name: DataSketches
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 4.2.0
+version: 6.0.0
 libraries:
   - org.apache.datasketches: datasketches-java
 
@@ -3649,7 +3661,7 @@ name: JNI binding for Zstd
 license_category: binary
 module: java-core
 license_name: BSD-2-Clause License
-version: 1.5.7-17
+version: 1.6.0-2
 copyright: Luben Karavelov
 license_file_path: licenses/bin/zstd-jni.BSD2
 libraries:
@@ -3661,7 +3673,7 @@ name: Zstandard
 license_category: binary
 module: java-core
 license_name: BSD-3-Clause License
-version: 1.3.3
+version: 1.6.0
 copyright: Facebook, Inc.
 license_file_path: licenses/bin/zstandard.BSD3
 
@@ -7664,7 +7676,7 @@ libraries:
 ---
 
 name: Jackson Datatype JDK8
-version: 2.23.0
+version: 2.23.1
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0

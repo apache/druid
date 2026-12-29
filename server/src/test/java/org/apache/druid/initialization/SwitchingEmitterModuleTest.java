@@ -96,8 +96,8 @@ public class SwitchingEmitterModuleTest
             Properties props = new Properties();
             String defaultEmittersValue = "[\"" + DEFAULT_EMITTER_TYPE + "\"]";
             String emittersValue = "{\"" + FEED_1 + "\":[\"" + FEED_1_EMITTER_TYPE + "\"]}";
-            props.put("druid.emitter.switching.defaultEmitters", defaultEmittersValue);
-            props.put("druid.emitter.switching.emitters", emittersValue);
+            props.setProperty("druid.emitter.switching.defaultEmitters", defaultEmittersValue);
+            props.setProperty("druid.emitter.switching.emitters", emittersValue);
             binder.bind(Properties.class).toInstance(props);
             binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
             binder.bind(Emitter.class).annotatedWith(Names.named(DEFAULT_EMITTER_TYPE)).toInstance(defaultEmitter);

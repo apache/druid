@@ -24,6 +24,7 @@ import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.segment.IndexSpec;
 import org.apache.druid.segment.incremental.AppendableIndexSpec;
 import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
+import org.apache.druid.utils.RuntimeInfo;
 
 /**
  */
@@ -72,6 +73,11 @@ public interface TuningConfig
    */
   default long getMaxBytesInMemoryOrDefault()
   {
+    return getMaxBytesInMemoryOrDefault(new RuntimeInfo());
+  }
+
+  default long getMaxBytesInMemoryOrDefault(final RuntimeInfo runtimeInfo)
+  {
     // In the main tuningConfig class constructor, we set the maxBytes to 0 if null to avoid setting
     // maxBytes to max jvm memory of the process that starts first. Instead we set the default based on
     // the actual task node's jvm memory.
@@ -79,7 +85,7 @@ public interface TuningConfig
     if (maxBytesInMemory > 0) {
       return maxBytesInMemory;
     } else if (maxBytesInMemory == 0) {
-      return getAppendableIndexSpec().getDefaultMaxBytesInMemory();
+      return getAppendableIndexSpec().getDefaultMaxBytesInMemory(runtimeInfo);
     } else {
       return Long.MAX_VALUE;
     }

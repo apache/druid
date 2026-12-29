@@ -21,6 +21,7 @@ package org.apache.druid.query.aggregation.exact.count.bitmap32.sql;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.impl.DimensionsSpec;
@@ -28,11 +29,13 @@ import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountBuildAggregatorFactory;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountMergeAggregatorFactory;
 import org.apache.druid.query.aggregation.exact.count.bitmap32.Bitmap32ExactCountModule;
+import org.apache.druid.query.aggregation.exact.count.bitmap32.RoaringBitmap32Counter;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.groupby.GroupByQuery;
@@ -46,6 +49,7 @@ import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
 import org.apache.druid.sql.calcite.BaseCalciteQueryTest;
 import org.apache.druid.sql.calcite.SqlTestFrameworkConfig;
 import org.apache.druid.sql.calcite.TempDirProducer;
+import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.DruidModuleCollection;
 import org.apache.druid.sql.calcite.util.SqlTestFramework.StandardComponentSupplier;
@@ -185,7 +189,6 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   @Test
   public void testExactCountOnStringColumnTypeThrowsError()
   {
-    cannotVectorize();
     DruidException e = Assertions.assertThrows(
         DruidException.class,
         () -> testQuery(
@@ -205,7 +208,6 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   @Test
   public void testExactCountOnFloatingPointColumns()
   {
-    cannotVectorize();
     testQuery(
         "SELECT BITMAP32_EXACT_COUNT(dbl1), BITMAP32_EXACT_COUNT(f1) FROM " + DATA_SOURCE,
         ImmutableList.of(
@@ -261,7 +263,6 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   @Test
   public void testExactCountOnPreAggregatedColumn()
   {
-    cannotVectorize();
     String sql = "SELECT BITMAP32_EXACT_COUNT(unique_m1_values) FROM " + DATA_SOURCE;
     testQuery(
         sql,
@@ -288,9 +289,57 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testExactCountOnBitmapExpression()
+  {
+    final RoaringBitmap32Counter counter = new RoaringBitmap32Counter();
+    counter.add(1);
+    counter.add(2);
+    counter.add(3);
+    final String base64 = StringUtils.encodeBase64String(counter.toByteBuffer().array());
+    final String base64Value = DruidExpression.stringLiteral(base64);
+
+    // The argument is a bitmap expression, not a direct column, so it is materialized as
+    // virtual column v0 for the merge aggregator. Every row contributes the same bitmap
+    // with values 1, 2 and 3, so the exact count is 3.
+    testQuery(
+        "SELECT BITMAP32_EXACT_COUNT(DECODE_BASE64_COMPLEX('Bitmap32ExactCountMerge', '"
+        + base64
+        + "')) FROM " + DATA_SOURCE,
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(DATA_SOURCE)
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      expressionVirtualColumn(
+                          "v0",
+                          StringUtils.format(
+                              "complex_decode_base64('Bitmap32ExactCountMerge',%s)",
+                              base64Value
+                          ),
+                          Bitmap32ExactCountMergeAggregatorFactory.TYPE
+                      )
+                  )
+                  .aggregators(
+                      ImmutableList.of(
+                          new Bitmap32ExactCountMergeAggregatorFactory(
+                              "a0",
+                              "v0"
+                          )
+                      )
+                  )
+                  .context(Collections.emptyMap())
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{3L}
+        )
+    );
+  }
+
+  @Test
   public void testExactCountWithGroupBy()
   {
-    cannotVectorize();
     String sql = "SELECT __time, BITMAP32_EXACT_COUNT(l1) FROM " + DATA_SOURCE + " "
                  + "GROUP BY __time "
                  + "ORDER BY __time";
@@ -324,7 +373,6 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   @Test
   public void testExactCountOnPreAggregatedWithGroupBy()
   {
-    cannotVectorize();
     String sql = "SELECT __time, BITMAP32_EXACT_COUNT(unique_m1_values) FROM " + DATA_SOURCE + " "
                  + "GROUP BY __time "
                  + "ORDER BY __time";
@@ -363,7 +411,6 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
   @Test
   public void testExactCountOnRolledUpSegmentMergedFromPersists()
   {
-    cannotVectorize();
     testQuery(
         "SELECT dim, BITMAP32_EXACT_COUNT(unique_v) FROM " + ROLLUP_DATA_SOURCE + " GROUP BY dim",
         ImmutableList.of(
@@ -385,5 +432,91 @@ public class Bitmap32ExactCountSqlAggregatorTest extends BaseCalciteQueryTest
             new Object[]{"d", 4L}  // Integer.MAX_VALUE, Integer.MIN_VALUE, 0 and -1
         )
     );
+  }
+
+  /**
+   * The tests below cover vectorized paths that the tests above do not reach.
+   * Each runs in every vectorize mode, and with vectorize=force it fails if the query does not vectorize.
+   * The numfoo rows have l1 = 7, 325323, 0, null, null, null and dim1 = "", "10.1", "2", "1", "def", "abc".
+   * The tests use a vector size of 2, so the rows are read as the vectors [r0, r1], [r2, r3] and [r4, r5].
+   * <p>
+   * In the first test the [r2, r3] vector spans both years, so the 2001 bucket starts in the middle of a vector.
+   * Timeseries also initializes position 0 again for every bucket.
+   */
+  @Test
+  public void testExactCountOnTimeseriesWithMultipleBuckets()
+  {
+    testBuilder()
+        .sql(
+            "SELECT FLOOR(__time TO YEAR), BITMAP32_EXACT_COUNT(l1), BITMAP32_EXACT_COUNT(unique_m1_values) "
+            + "FROM " + DATA_SOURCE + " "
+            + "GROUP BY 1"
+        )
+        // 2000: l1 = 7, 325323, 0 and m1 = 1, 2, 3; 2001: l1 is null and m1 = 4, 5, 6
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{946684800000L, 3L, 3L},
+                new Object[]{978307200000L, 0L, 3L}
+            )
+        )
+        .run();
+  }
+
+  /**
+   * A filtered aggregator passes the matching rows of a vector to the aggregator.
+   * Only r3 has dim1 = '1', and its l1 is null, so the build count is 0.
+   * Reading the row at the index of the match instead, r2 with l1 = 0, would count 1.
+   * The two aggregators have different filters, so the filters are not moved to the query.
+   */
+  @Test
+  public void testExactCountWithFilter()
+  {
+    testBuilder()
+        .sql(
+            "SELECT "
+            + "BITMAP32_EXACT_COUNT(l1) FILTER (WHERE dim1 = '1'), "
+            + "BITMAP32_EXACT_COUNT(unique_m1_values) FILTER (WHERE l1 IS NOT NULL) "
+            + "FROM " + DATA_SOURCE
+        )
+        // m1 of rows with a non null l1: 1, 2, 3
+        .expectedResults(ImmutableList.of(new Object[]{0L, 3L}))
+        .run();
+  }
+
+  @Test
+  public void testExactCountOnExpression()
+  {
+    testBuilder()
+        .sql("SELECT BITMAP32_EXACT_COUNT(l1 + 1) FROM " + DATA_SOURCE)
+        // 8, 325324 and 1; null stays null and is not counted
+        .expectedResults(ImmutableList.of(new Object[]{3L}))
+        .run();
+  }
+
+  /**
+   * The smallest initial hash table holds only a couple of groups, so the six groups make it grow.
+   * Growth relocates every group into a new buffer, which the aggregator state must follow.
+   */
+  @Test
+  public void testExactCountGroupByWithHashTableGrowth()
+  {
+    testBuilder()
+        .sql(
+            "SELECT __time, BITMAP32_EXACT_COUNT(l1), BITMAP32_EXACT_COUNT(unique_m1_values) FROM " + DATA_SOURCE + " "
+            + "GROUP BY __time "
+            + "ORDER BY __time"
+        )
+        .queryContext(ImmutableMap.of("bufferGrouperInitialBuckets", 4))
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{946684800000L, 1L, 1L},
+                new Object[]{946771200000L, 1L, 1L},
+                new Object[]{946857600000L, 1L, 1L},
+                new Object[]{978307200000L, 0L, 1L},
+                new Object[]{978393600000L, 0L, 1L},
+                new Object[]{978480000000L, 0L, 1L}
+            )
+        )
+        .run();
   }
 }

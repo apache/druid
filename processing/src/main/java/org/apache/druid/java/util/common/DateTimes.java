@@ -21,7 +21,7 @@ package org.apache.druid.java.util.common;
 
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Ordering;
-import io.netty.util.SuppressForbidden;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.java.util.common.guava.Comparators;
 import org.joda.time.Chronology;
 import org.joda.time.DateTime;

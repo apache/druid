@@ -106,7 +106,9 @@ public class SubstringOperatorConversion implements SqlOperatorConversion
 
     return input.map(
         simpleExtraction -> {
+          // A negative index (SQL index below 1) is handled by the substring expression, not the extractionFn.
           if (adjustedIndexLiteral != null
+              && adjustedIndexLiteral >= 0
               && (lengthNode == null || lengthLiteral != null)
               && plannerContext.isUseExtractionFns()) {
             return simpleExtraction.cascade(new SubstringDimExtractionFn(adjustedIndexLiteral, lengthLiteral));

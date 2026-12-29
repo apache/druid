@@ -161,6 +161,20 @@ public class HeapMemorySegmentMetadataCache implements SegmentMetadataCache
   private ListenableFuture<Long> nextSyncFuture = null;
   @GuardedBy("cacheStateLock")
   private int consecutiveSyncFailures = 0;
+  /**
+   * Set at the start of every sync and cleared only after the snapshot has been
+   * published successfully. A sync that throws between cache mutation and
+   * {@link #markCacheSynced} would otherwise lose its "datasources to refresh"
+   * set, since that set is derived from a cache-vs-store diff; the mutated
+   * cache then matches the store on the next sync, the diff is empty, and the
+   * changed datasource never reaches the published {@link DataSourcesSnapshot}.
+   * Checking this flag at the start of the next sync forces a full rebuild in
+   * that case.
+   * <p>
+   * Only accessed on the single-threaded {@link #pollExecutor}, except for the
+   * synchronous {@link #performFirstSync()} path in {@link #start()}.
+   */
+  private final AtomicBoolean snapshotNeedsFullRebuild = new AtomicBoolean(false);
 
   private final ConcurrentHashMap<String, HeapMemoryDatasourceSegmentCache>
       datasourceToSegmentCache = new ConcurrentHashMap<>();
@@ -574,10 +588,18 @@ public class HeapMemorySegmentMetadataCache implements SegmentMetadataCache
       }
     }
 
+    // Assume this sync will fail until the snapshot is published. If it does,
+    // the next sync's refresh set is derived from a cache that has already been
+    // mutated past the failure point, so this flag forces a full rebuild to
+    // recover any datasource change that would otherwise be lost. The flag is
+    // cleared only after markCacheSynced returns.
+    final boolean forceFullRebuild = snapshotNeedsFullRebuild.getAndSet(true);
+
     final Map<String, DatasourceSegmentSummary> datasourceToSummary = new HashMap<>();
 
     // Datasources whose used-segment set changed this sync. Null forces a full
-    // snapshot rebuild (the first sync, which has no previous snapshot to reuse).
+    // snapshot rebuild (the first sync, which has no previous snapshot to reuse,
+    // or recovery after a sync that threw before publishing the snapshot).
     Set<String> datasourcesToRefresh = null;
 
     // Fetch all used segments if this is the first sync
@@ -585,7 +607,12 @@ public class HeapMemorySegmentMetadataCache implements SegmentMetadataCache
       retrieveAllUsedSegments(datasourceToSummary);
     } else {
       retrieveUsedSegmentIds(datasourceToSummary);
-      datasourcesToRefresh = updateSegmentIdsInCache(datasourceToSummary, syncStartTime.minus(SYNC_BUFFER_DURATION));
+      final Set<String> changed =
+          updateSegmentIdsInCache(datasourceToSummary, syncStartTime.minus(SYNC_BUFFER_DURATION));
+      // Preserve the full-rebuild signal (null) when recovering from a failed sync.
+      if (!forceFullRebuild) {
+        datasourcesToRefresh = changed;
+      }
       retrieveUsedSegmentPayloads(datasourceToSummary);
     }
 
@@ -603,6 +630,10 @@ public class HeapMemorySegmentMetadataCache implements SegmentMetadataCache
 
     markCacheSynced(syncStartTime, datasourcesToRefresh);
 
+    // The snapshot is now consistent with the cache; clear the dirty flag so
+    // the next sync can take the incremental path.
+    snapshotNeedsFullRebuild.set(false);
+
     syncFinishTime.set(DateTimes.nowUtc());
     return totalSyncDuration.millisElapsed();
   }
@@ -617,7 +648,8 @@ public class HeapMemorySegmentMetadataCache implements SegmentMetadataCache
    * identical to a full rebuild. A datasource is rebuilt if the metadata-store
    * diff changed it ({@code datasourcesToRefresh}) or a write-through transaction
    * mutated its cache since the last sync ({@code hasNewWrites}). Otherwise the
-   * whole snapshot is rebuilt (e.g. first sync, when there is no previous snapshot).
+   * whole snapshot is rebuilt from the current cache state (first sync, or
+   * recovery after a sync that threw before publishing the snapshot).
    *
    * @param datasourcesToRefresh Datasources changed by the metadata-store diff this
    *                             sync, or null to force a full rebuild.
@@ -627,9 +659,11 @@ public class HeapMemorySegmentMetadataCache implements SegmentMetadataCache
     final Stopwatch updateDuration = Stopwatch.createStarted();
 
     final DataSourcesSnapshot previousSnapshot = datasourcesSnapshot.get();
-    // updateSegmentIdsInCache never returns null, so datasourcesToRefresh is null
-    // only on the first sync which also has no previous snapshot to build on.
-    final boolean incremental = previousSnapshot != null;
+    // Incremental rebuild is only safe when both a previous snapshot exists
+    // and the per-datasource refresh set is intact. A null refresh set means
+    // either the first sync (no previous snapshot) or recovery from a failed
+    // sync; either way we rebuild the full snapshot from the current cache.
+    final boolean incremental = previousSnapshot != null && datasourcesToRefresh != null;
 
     final Set<String> cachedDatasources = Set.copyOf(datasourceToSegmentCache.keySet());
     // In incremental mode this holds only the datasources being rebuilt; in full

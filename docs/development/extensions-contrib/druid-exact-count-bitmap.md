@@ -167,6 +167,7 @@ You can also use the post-aggregator for further processing:
 
 - **Memory Usage**: While Roaring Bitmaps are efficient, storing exact unique values will generally consume more memory than approximate algorithms like HyperLogLog.
 - **Input Type**: This aggregator works with LONG (64-bit integer) columns. String or other data types must be converted to longs before using this aggregator. Both variants also accept FLOAT and DOUBLE columns, and read their values as longs, which drops the fractional part. For example, `1.1` and `1.9` are both counted as `1`, without an error. The same applies to the raw input of ingestion. Make sure that the input only contains integers.
+- **Serialized bitmaps as input**: MERGE can ingest bitmaps that were built outside Druid, as binary values or base64 strings. They must have the format that Druid stores, which is the standard Roaring format for `Bitmap32`, and the legacy format of the Java class `Roaring64NavigableMap` for `Bitmap64`. The portable 64-bit format, which the Roaring libraries of other languages write, is not supported. A value in another format, a damaged bitmap, a bitmap that is followed by other bytes, or an empty string fails the query or the ingestion with an error, which is not a parse exception that `maxParseExceptions` would skip. Use null for rows without a bitmap.
 - **Build vs Merge**: Always use BUILD for raw numeric data and MERGE for pre-aggregated data. Using BUILD on pre-aggregated data or MERGE on raw data will not work correctly.
 
 ## Example Use Cases

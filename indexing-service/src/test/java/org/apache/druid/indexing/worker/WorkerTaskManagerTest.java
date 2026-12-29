@@ -63,7 +63,7 @@ import org.apache.druid.segment.realtime.ChatHandlerProvider;
 import org.apache.druid.server.coordination.ChangeRequestHistory;
 import org.apache.druid.server.coordination.ChangeRequestsSnapshot;
 import org.apache.druid.server.security.AuthTestUtils;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -194,7 +194,7 @@ public class WorkerTaskManagerTest
                 null,
                 "1",
                 CentralizedDatasourceSchemaConfig.create(),
-                JvmUtils.getRuntimeInfo()
+                new RuntimeInfo()
             ),
             taskConfig,
             location

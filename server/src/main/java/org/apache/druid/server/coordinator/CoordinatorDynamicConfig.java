@@ -30,9 +30,9 @@ import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.server.coordinator.balancer.SegmentToMoveCalculator;
 import org.apache.druid.server.coordinator.duty.KillUnusedSegments;
+import org.apache.druid.server.coordinator.duty.MarkOvershadowedSegmentsAsUnused;
 import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.http.SegmentLoadingMode;
-import org.apache.druid.utils.JvmUtils;
 
 import javax.annotation.Nullable;
 import java.util.Collection;
@@ -56,6 +56,13 @@ public class CoordinatorDynamicConfig
   public static final String CONFIG_KEY = "coordinator.config";
 
   private final long markSegmentAsUnusedDelayMillis;
+
+  /**
+   * Maximum number of overshadowed segments that {@link MarkOvershadowedSegmentsAsUnused}
+   * submits to be marked as unused in a single run.
+   */
+  private final int maxOvershadowedSegmentsToMarkUnusedPerRun;
+
   private final int maxSegmentsToMove;
   private final int replicantLifetime;
   private final int replicationThrottleLimit;
@@ -105,14 +112,6 @@ public class CoordinatorDynamicConfig
   private final int maxSegmentsInNodeLoadingQueue;
   private final boolean pauseCoordination;
 
-  /**
-   * This decides whether additional replication is needed for segments that have failed to load due to a load timeout.
-   * When enabled, the coordinator will attempt to replicate the failed segment on a different historical server.
-   * The historical which failed to load the segment may still load the segment later. Therefore, enabling this setting
-   * works better if there are a few slow historicals in the cluster and segment availability needs to be sped up.
-   */
-  private final boolean replicateAfterLoadTimeout;
-
   @JsonCreator
   public CoordinatorDynamicConfig(
       // Keeping the legacy 'millisToWaitBeforeDeleting' property name for backward compatibility. When the project is
@@ -138,18 +137,28 @@ public class CoordinatorDynamicConfig
       @JsonProperty("maxSegmentsInNodeLoadingQueue") @Nullable Integer maxSegmentsInNodeLoadingQueue,
       @JsonProperty("decommissioningNodes") Object decommissioningNodes,
       @JsonProperty("pauseCoordination") boolean pauseCoordination,
-      @JsonProperty("replicateAfterLoadTimeout") boolean replicateAfterLoadTimeout,
       @JsonProperty("useRoundRobinSegmentAssignment") @Nullable Boolean useRoundRobinSegmentAssignment,
       @JsonProperty("smartSegmentLoading") @Nullable Boolean smartSegmentLoading,
       @JsonProperty("debugDimensions") @Nullable Map<String, String> debugDimensions,
       @JsonProperty("turboLoadingNodes") @Nullable Set<String> turboLoadingNodes,
       @JsonProperty("cloneServers") @Nullable Map<String, String> cloneServers,
       @JsonProperty("cloneSyncCriteria") @Nullable CloneSyncCriteria cloneSyncCriteria,
-      @JsonProperty("historicalTierAliases") @Nullable Map<String, Set<String>> historicalTierAliases
+      @JsonProperty("historicalTierAliases") @Nullable Map<String, Set<String>> historicalTierAliases,
+      @JsonProperty("maxOvershadowedSegmentsToMarkUnusedPerRun") @Nullable Integer maxOvershadowedSegmentsToMarkUnusedPerRun
   )
   {
     this.markSegmentAsUnusedDelayMillis =
         markSegmentAsUnusedDelayMillis;
+    if (null != maxOvershadowedSegmentsToMarkUnusedPerRun && maxOvershadowedSegmentsToMarkUnusedPerRun <= 0) {
+      throw InvalidInput.exception(
+          "maxOvershadowedSegmentsToMarkUnusedPerRun [%d] is invalid. It must be > 0.",
+          maxOvershadowedSegmentsToMarkUnusedPerRun
+      );
+    }
+    this.maxOvershadowedSegmentsToMarkUnusedPerRun = Builder.valueOrDefault(
+        maxOvershadowedSegmentsToMarkUnusedPerRun,
+        Defaults.MAX_OVERSHADOWED_SEGMENTS_TO_MARK_UNUSED_PER_RUN
+    );
     this.maxSegmentsToMove = maxSegmentsToMove;
     this.smartSegmentLoading = Builder.valueOrDefault(smartSegmentLoading, Defaults.SMART_SEGMENT_LOADING);
 
@@ -181,7 +190,6 @@ public class CoordinatorDynamicConfig
     this.decommissioningNodes = parseJsonStringOrArray(decommissioningNodes);
 
     this.pauseCoordination = pauseCoordination;
-    this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
 
     this.useRoundRobinSegmentAssignment = Builder.valueOrDefault(
         useRoundRobinSegmentAssignment,
@@ -281,6 +289,12 @@ public class CoordinatorDynamicConfig
   }
 
   @JsonProperty
+  public int getMaxOvershadowedSegmentsToMarkUnusedPerRun()
+  {
+    return maxOvershadowedSegmentsToMarkUnusedPerRun;
+  }
+
+  @JsonProperty
   public int getMaxSegmentsToMove()
   {
     return maxSegmentsToMove;
@@ -376,12 +390,6 @@ public class CoordinatorDynamicConfig
     return pauseCoordination;
   }
 
-  @JsonProperty
-  public boolean getReplicateAfterLoadTimeout()
-  {
-    return replicateAfterLoadTimeout;
-  }
-
   /**
    * Map from target Historical server to source Historical server which should be cloned by the target. The target
    * Historical does not participate in regular segment assignment or balancing. Instead, the Coordinator mirrors any
@@ -443,6 +451,7 @@ public class CoordinatorDynamicConfig
     return "CoordinatorDynamicConfig{" +
            "leadingTimeMillisBeforeCanMarkAsUnusedOvershadowedSegments="
            + markSegmentAsUnusedDelayMillis +
+           ", maxOvershadowedSegmentsToMarkUnusedPerRun=" + maxOvershadowedSegmentsToMarkUnusedPerRun +
            ", maxSegmentsToMove=" + maxSegmentsToMove +
            ", replicantLifetime=" + replicantLifetime +
            ", replicationThrottleLimit=" + replicationThrottleLimit +
@@ -454,7 +463,6 @@ public class CoordinatorDynamicConfig
            ", maxSegmentsInNodeLoadingQueue=" + maxSegmentsInNodeLoadingQueue +
            ", decommissioningNodes=" + decommissioningNodes +
            ", pauseCoordination=" + pauseCoordination +
-           ", replicateAfterLoadTimeout=" + replicateAfterLoadTimeout +
            ", turboLoadingNodes=" + turboLoadingNodes +
            ", cloneServers=" + cloneServers +
            ", cloneSyncCriteria=" + cloneSyncCriteria +
@@ -475,11 +483,11 @@ public class CoordinatorDynamicConfig
     CoordinatorDynamicConfig that = (CoordinatorDynamicConfig) o;
 
     return markSegmentAsUnusedDelayMillis == that.markSegmentAsUnusedDelayMillis
+           && maxOvershadowedSegmentsToMarkUnusedPerRun == that.maxOvershadowedSegmentsToMarkUnusedPerRun
            && maxSegmentsToMove == that.maxSegmentsToMove
            && balancerComputeThreads == that.balancerComputeThreads
            && replicantLifetime == that.replicantLifetime
            && replicationThrottleLimit == that.replicationThrottleLimit
-           && replicateAfterLoadTimeout == that.replicateAfterLoadTimeout
            && maxSegmentsInNodeLoadingQueue == that.maxSegmentsInNodeLoadingQueue
            && useRoundRobinSegmentAssignment == that.useRoundRobinSegmentAssignment
            && smartSegmentLoading == that.smartSegmentLoading
@@ -505,6 +513,7 @@ public class CoordinatorDynamicConfig
   {
     return Objects.hash(
         markSegmentAsUnusedDelayMillis,
+        maxOvershadowedSegmentsToMarkUnusedPerRun,
         maxSegmentsToMove,
         replicantLifetime,
         replicationThrottleLimit,
@@ -512,7 +521,6 @@ public class CoordinatorDynamicConfig
         maxSegmentsInNodeLoadingQueue,
         useRoundRobinSegmentAssignment,
         smartSegmentLoading,
-        replicateAfterLoadTimeout,
         specificDataSourcesToKillUnusedSegmentsIn,
         killTaskSlotRatio,
         maxKillTaskSlots,
@@ -539,7 +547,7 @@ public class CoordinatorDynamicConfig
   public static int getDefaultBalancerComputeThreads()
   {
     return Math.min(
-        Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() / 2),
+        Math.max(1, Runtime.getRuntime().availableProcessors() / 2),
         SegmentToMoveCalculator.MAX_BALANCER_THREADS
     );
   }
@@ -547,12 +555,12 @@ public class CoordinatorDynamicConfig
   private static class Defaults
   {
     static final long LEADING_MILLIS_BEFORE_MARK_UNUSED = TimeUnit.MINUTES.toMillis(15);
+    static final int MAX_OVERSHADOWED_SEGMENTS_TO_MARK_UNUSED_PER_RUN = 50_000;
     static final int MAX_SEGMENTS_TO_MOVE = 100;
     static final int REPLICANT_LIFETIME = 15;
     static final int REPLICATION_THROTTLE_LIMIT = 500;
     static final int MAX_SEGMENTS_IN_NODE_LOADING_QUEUE = 500;
     static final boolean PAUSE_COORDINATION = false;
-    static final boolean REPLICATE_AFTER_LOAD_TIMEOUT = false;
     static final boolean USE_ROUND_ROBIN_ASSIGNMENT = true;
     static final boolean SMART_SEGMENT_LOADING = true;
 
@@ -575,13 +583,13 @@ public class CoordinatorDynamicConfig
     private Object decommissioningNodes;
     private Map<String, String> debugDimensions;
     private Boolean pauseCoordination;
-    private Boolean replicateAfterLoadTimeout;
     private Boolean useRoundRobinSegmentAssignment;
     private Boolean smartSegmentLoading;
     private Set<String> turboLoadingNodes;
     private Map<String, String> cloneServers;
     private CloneSyncCriteria cloneSyncCriteria;
     private Map<String, Set<String>> historicalTierAliases;
+    private Integer maxOvershadowedSegmentsToMarkUnusedPerRun;
 
     public Builder()
     {
@@ -601,14 +609,14 @@ public class CoordinatorDynamicConfig
         @JsonProperty("maxSegmentsInNodeLoadingQueue") @Nullable Integer maxSegmentsInNodeLoadingQueue,
         @JsonProperty("decommissioningNodes") @Nullable Object decommissioningNodes,
         @JsonProperty("pauseCoordination") @Nullable Boolean pauseCoordination,
-        @JsonProperty("replicateAfterLoadTimeout") @Nullable Boolean replicateAfterLoadTimeout,
         @JsonProperty("useRoundRobinSegmentAssignment") @Nullable Boolean useRoundRobinSegmentAssignment,
         @JsonProperty("smartSegmentLoading") @Nullable Boolean smartSegmentLoading,
         @JsonProperty("debugDimensions") @Nullable Map<String, String> debugDimensions,
         @JsonProperty("turboLoadingNodes") @Nullable Set<String> turboLoadingNodes,
         @JsonProperty("cloneServers") @Nullable Map<String, String> cloneServers,
         @JsonProperty("cloneSyncCriteria") @Nullable CloneSyncCriteria cloneSyncCriteria,
-        @JsonProperty("historicalTierAliases") @Nullable Map<String, Set<String>> historicalTierAliases
+        @JsonProperty("historicalTierAliases") @Nullable Map<String, Set<String>> historicalTierAliases,
+        @JsonProperty("maxOvershadowedSegmentsToMarkUnusedPerRun") @Nullable Integer maxOvershadowedSegmentsToMarkUnusedPerRun
     )
     {
       this.markSegmentAsUnusedDelayMillis = markSegmentAsUnusedDelayMillis;
@@ -623,7 +631,6 @@ public class CoordinatorDynamicConfig
       this.maxSegmentsInNodeLoadingQueue = maxSegmentsInNodeLoadingQueue;
       this.decommissioningNodes = decommissioningNodes;
       this.pauseCoordination = pauseCoordination;
-      this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
       this.useRoundRobinSegmentAssignment = useRoundRobinSegmentAssignment;
       this.smartSegmentLoading = smartSegmentLoading;
       this.debugDimensions = debugDimensions;
@@ -631,11 +638,18 @@ public class CoordinatorDynamicConfig
       this.cloneServers = cloneServers;
       this.cloneSyncCriteria = cloneSyncCriteria;
       this.historicalTierAliases = historicalTierAliases;
+      this.maxOvershadowedSegmentsToMarkUnusedPerRun = maxOvershadowedSegmentsToMarkUnusedPerRun;
     }
 
     public Builder withMarkSegmentAsUnusedDelayMillis(long leadingTimeMillis)
     {
       this.markSegmentAsUnusedDelayMillis = leadingTimeMillis;
+      return this;
+    }
+
+    public Builder withMaxOvershadowedSegmentsToMarkUnusedPerRun(int maxOvershadowedSegmentsToMarkUnusedPerRun)
+    {
+      this.maxOvershadowedSegmentsToMarkUnusedPerRun = maxOvershadowedSegmentsToMarkUnusedPerRun;
       return this;
     }
 
@@ -711,12 +725,6 @@ public class CoordinatorDynamicConfig
       return this;
     }
 
-    public Builder withReplicateAfterLoadTimeout(boolean replicateAfterLoadTimeout)
-    {
-      this.replicateAfterLoadTimeout = replicateAfterLoadTimeout;
-      return this;
-    }
-
     public Builder withUseRoundRobinSegmentAssignment(boolean useRoundRobinSegmentAssignment)
     {
       this.useRoundRobinSegmentAssignment = useRoundRobinSegmentAssignment;
@@ -763,14 +771,17 @@ public class CoordinatorDynamicConfig
           valueOrDefault(maxSegmentsInNodeLoadingQueue, Defaults.MAX_SEGMENTS_IN_NODE_LOADING_QUEUE),
           decommissioningNodes,
           valueOrDefault(pauseCoordination, Defaults.PAUSE_COORDINATION),
-          valueOrDefault(replicateAfterLoadTimeout, Defaults.REPLICATE_AFTER_LOAD_TIMEOUT),
           valueOrDefault(useRoundRobinSegmentAssignment, Defaults.USE_ROUND_ROBIN_ASSIGNMENT),
           valueOrDefault(smartSegmentLoading, Defaults.SMART_SEGMENT_LOADING),
           debugDimensions,
           turboLoadingNodes,
           cloneServers,
           cloneSyncCriteria,
-          historicalTierAliases
+          historicalTierAliases,
+          valueOrDefault(
+              maxOvershadowedSegmentsToMarkUnusedPerRun,
+              Defaults.MAX_OVERSHADOWED_SEGMENTS_TO_MARK_UNUSED_PER_RUN
+          )
       );
     }
 
@@ -797,14 +808,17 @@ public class CoordinatorDynamicConfig
           valueOrDefault(maxSegmentsInNodeLoadingQueue, defaults.getMaxSegmentsInNodeLoadingQueue()),
           valueOrDefault(decommissioningNodes, defaults.getDecommissioningNodes()),
           valueOrDefault(pauseCoordination, defaults.getPauseCoordination()),
-          valueOrDefault(replicateAfterLoadTimeout, defaults.getReplicateAfterLoadTimeout()),
           valueOrDefault(useRoundRobinSegmentAssignment, defaults.isUseRoundRobinSegmentAssignment()),
           valueOrDefault(smartSegmentLoading, defaults.isSmartSegmentLoading()),
           valueOrDefault(debugDimensions, defaults.getDebugDimensions()),
           valueOrDefault(turboLoadingNodes, defaults.getTurboLoadingNodes()),
           valueOrDefault(cloneServers, defaults.getCloneServers()),
           valueOrDefault(cloneSyncCriteria, defaults.getCloneSyncCriteria()),
-          valueOrDefault(historicalTierAliases, defaults.getHistoricalTierAliases())
+          valueOrDefault(historicalTierAliases, defaults.getHistoricalTierAliases()),
+          valueOrDefault(
+              maxOvershadowedSegmentsToMarkUnusedPerRun,
+              defaults.getMaxOvershadowedSegmentsToMarkUnusedPerRun()
+          )
       );
     }
   }

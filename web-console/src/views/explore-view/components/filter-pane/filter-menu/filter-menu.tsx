@@ -328,7 +328,7 @@ export const FilterMenu = React.memo(function FilterMenu(props: FilterMenuProps)
                       if (newPattern.type === 'timeInterval' && timeBounds) {
                         newPattern = { ...newPattern, start: timeBounds[0], end: timeBounds[1] };
                       }
-                      setPattern(newPattern);
+                      setFilterPatternOrIssue(newPattern, undefined);
                     }}
                   >
                     {getPattenTypesForColumn(

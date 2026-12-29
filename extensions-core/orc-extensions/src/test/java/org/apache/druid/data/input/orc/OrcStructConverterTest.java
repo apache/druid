@@ -455,7 +455,7 @@ public class OrcStructConverterTest
   {
     final Object field = converter.convertRootField(orcStruct, fieldName);
     Assertions.assertNotNull(field);
-    Assertions.assertEquals(expectedValue, field);
+    assertValue(expectedValue, field);
 
 
     final int fieldIndex = orcStruct.getSchema().getFieldNames().indexOf(fieldName);
@@ -463,7 +463,16 @@ public class OrcStructConverterTest
     if (fieldDescription.getCategory().isPrimitive()) {
       final Object simple = converter.tryConvertPrimitive(orcStruct.getFieldValue(fieldIndex));
       Assertions.assertNotNull(simple);
-      Assertions.assertEquals(expectedValue, simple);
+      assertValue(expectedValue, simple);
+    }
+  }
+
+  private static void assertValue(Object expectedValue, Object actualValue)
+  {
+    if (expectedValue instanceof byte[]) {
+      Assertions.assertArrayEquals((byte[]) expectedValue, (byte[]) actualValue);
+    } else {
+      Assertions.assertEquals(expectedValue, actualValue);
     }
   }
 

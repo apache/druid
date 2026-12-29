@@ -65,6 +65,10 @@ import java.util.Set;
  * useful for producing sharded segments.</li>
  * <li>Tasks do not need to explicitly release locks; they are released upon task completion. Tasks may choose
  * to release locks early if they desire.</li>
+ * <li>Concurrent access: {@link #run(TaskToolbox)} is executed on a single worker thread, whereas
+ * {@link #stopGracefully(TaskConfig)} and {@link #getQueryRunner(Query)} may be invoked concurrently
+ * from other threads. Any state shared between {@link #run(TaskToolbox)} and those methods must be
+ * thread-safe.</li>
  * </ul>
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")

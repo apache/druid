@@ -172,7 +172,7 @@ public class K3sClusterWithOperatorResource extends K3sClusterResource
          TarArchiveInputStream tais = new TarArchiveInputStream(gis)) {
 
       TarArchiveEntry entry;
-      while ((entry = tais.getNextTarEntry()) != null) {
+      while ((entry = tais.getNextEntry()) != null) {
         if (entry.getName().equals(sourceEntryPath)) {
           File destFile = new File(destFolder, destFileName);
           try (FileOutputStream fos = new FileOutputStream(destFile)) {

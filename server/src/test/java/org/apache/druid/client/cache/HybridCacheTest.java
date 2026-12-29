@@ -20,6 +20,7 @@
 package org.apache.druid.client.cache;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import com.google.common.primitives.Ints;
 import com.google.inject.Binder;
@@ -30,7 +31,7 @@ import com.google.inject.name.Names;
 import org.apache.druid.guice.CacheModule;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.annotations.Global;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -53,8 +54,9 @@ public class HybridCacheTest
     System.setProperty(prefix + ".useL2", "false");
     System.setProperty(prefix + ".l2.hosts", "localhost:11711");
 
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.<Module>of(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.<Module>of(
             new Module()
             {
               @Override

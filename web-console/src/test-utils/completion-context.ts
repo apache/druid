@@ -17,6 +17,7 @@
  */
 
 import { CompletionContext } from '@codemirror/autocomplete';
+import { ensureSyntaxTree } from '@codemirror/language';
 import type { Extension } from '@codemirror/state';
 import { EditorState } from '@codemirror/state';
 
@@ -37,6 +38,9 @@ export function completionContextAt(
     doc: textWithCursor.slice(0, pos) + textWithCursor.slice(pos + 1),
     extensions: extension,
   });
+  // EditorState.create only parses with a small time budget, so on a busy runner the tree can stop before the
+  // cursor and completion specs become flaky. Force a full parse so specs do not depend on parse timing.
+  ensureSyntaxTree(state, state.doc.length, Infinity);
   const context = new CompletionContext(state, pos, true);
   return [context, matchCompletionWord(context)!];
 }

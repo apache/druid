@@ -145,6 +145,7 @@ There is only one possible resource name for the "STATE" config resource type, "
 |`/druid/indexer/v1/isLeader`|overlord|
 |`/druid/indexer/v1/action`|overlord|
 |`/druid/indexer/v1/workers`|overlord|
+|`/druid/indexer/v1/worker/{host}/handoff`|overlord|
 |`/druid/indexer/v1/scaling`|overlord|
 |`/druid/worker/v1/enabled`|middleManager|
 |`/druid/worker/v1/tasks`|middleManager|
@@ -179,7 +180,7 @@ Queries on the [system schema tables](../querying/sql-metadata-tables.md#system-
 - `server_segments`: The user requires STATE READ permissions. Druid filters segments according to DATASOURCE READ permissions.
 - `tasks`: Druid filters tasks according to DATASOURCE READ permissions.
 - `supervisors`: Druid filters supervisors according to DATASOURCE READ permissions.
-- `query_context_parameters`: No additional permissions are required. The `effective_value` and `effective_source` columns require CONFIG READ permissions; without them, they show null and `UNAUTHORIZED`.
+- `query_context_parameters`: No additional permissions are required. The `effective_value` and `effective_source` columns require CONFIG READ permissions; without them, both show `UNAUTHORIZED`.
 
 When `druid.auth.authorizeSystemTablesDirectly` is true, users also require  `SYSTEM_TABLE` authorization on a system schema table to query it.
 

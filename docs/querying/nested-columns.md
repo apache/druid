@@ -63,7 +63,7 @@ When pretty-printed, a sample row in `nested_example_data` looks like this:
             {"type":"secondary","number":"1-460-496-4884 x887"}
         ]
     },
-    "details"{"color":"plum","price":"40.00"}
+    "details":{"color":"plum","price":40.00}
 }
 ```
 

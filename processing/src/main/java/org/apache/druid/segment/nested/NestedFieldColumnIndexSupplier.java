@@ -50,6 +50,7 @@ import org.apache.druid.query.filter.DruidDoublePredicate;
 import org.apache.druid.query.filter.DruidLongPredicate;
 import org.apache.druid.query.filter.DruidObjectPredicate;
 import org.apache.druid.query.filter.DruidPredicateFactory;
+import org.apache.druid.query.monomorphicprocessing.RuntimeShapeInspector;
 import org.apache.druid.segment.IntListUtils;
 import org.apache.druid.segment.column.ColumnConfig;
 import org.apache.druid.segment.column.ColumnIndexSupplier;
@@ -60,10 +61,12 @@ import org.apache.druid.segment.data.FixedIndexed;
 import org.apache.druid.segment.data.FrontCodedIntArrayIndexed;
 import org.apache.druid.segment.data.GenericIndexed;
 import org.apache.druid.segment.data.Indexed;
+import org.apache.druid.segment.data.IndexedIterable;
 import org.apache.druid.segment.index.AllFalseBitmapColumnIndex;
 import org.apache.druid.segment.index.BitmapColumnIndex;
 import org.apache.druid.segment.index.DictionaryRangeScanningBitmapIndex;
 import org.apache.druid.segment.index.DictionaryScanningBitmapIndex;
+import org.apache.druid.segment.index.IndexedUtf8RegexMatchIndexes;
 import org.apache.druid.segment.index.SimpleBitmapColumnIndex;
 import org.apache.druid.segment.index.SimpleImmutableBitmapDelegatingIterableIndex;
 import org.apache.druid.segment.index.SimpleImmutableBitmapIndex;
@@ -74,6 +77,7 @@ import org.apache.druid.segment.index.semantic.DruidPredicateIndexes;
 import org.apache.druid.segment.index.semantic.LexicographicalRangeIndexes;
 import org.apache.druid.segment.index.semantic.NullValueIndex;
 import org.apache.druid.segment.index.semantic.NumericRangeIndexes;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.apache.druid.segment.index.semantic.StringValueSetIndexes;
 import org.apache.druid.segment.index.semantic.ValueIndexes;
 
@@ -171,6 +175,12 @@ public class NestedFieldColumnIndexSupplier<TStringDictionary extends Indexed<By
             return (T) new NestedStringLexicographicalRangeIndexes();
           } else if (clazz.equals(DruidPredicateIndexes.class)) {
             return (T) new NestedStringPredicateIndexes();
+          } else if (clazz.equals(RegexMatchIndexes.class)) {
+            return (T) new IndexedUtf8RegexMatchIndexes<>(
+                bitmapFactory,
+                new LocalStringDictionary(localDictionarySupplier.get(), globalStringDictionarySupplier.get()),
+                bitmaps
+            );
           }
           return null;
         case LONG:
@@ -1727,6 +1737,66 @@ public class NestedFieldColumnIndexSupplier<TStringDictionary extends Indexed<By
           return bitmap == null ? bitmapFactory.makeEmptyImmutableBitmap() : bitmap;
         }
       };
+    }
+  }
+
+  /**
+   * View of a single-type STRING field's local dictionary as UTF-8 values, indexed by local id.
+   */
+  private static final class LocalStringDictionary implements Indexed<ByteBuffer>
+  {
+    private final FixedIndexed<Integer> localDictionary;
+    private final Indexed<ByteBuffer> globalDictionary;
+
+    private LocalStringDictionary(FixedIndexed<Integer> localDictionary, Indexed<ByteBuffer> globalDictionary)
+    {
+      this.localDictionary = localDictionary;
+      this.globalDictionary = globalDictionary;
+    }
+
+    @Override
+    public int size()
+    {
+      return localDictionary.size();
+    }
+
+    @Nullable
+    @Override
+    public ByteBuffer get(int index)
+    {
+      return globalDictionary.get(localDictionary.get(index));
+    }
+
+    @Override
+    public int indexOf(@Nullable ByteBuffer value)
+    {
+      final int globalId = globalDictionary.indexOf(value);
+      if (globalId >= 0) {
+        return localDictionary.indexOf(globalId);
+      }
+      // the first local id whose global id is at or after the global insertion point is the local insertion point
+      final int localId = localDictionary.indexOf(-(globalId + 1));
+      return localId >= 0 ? -(localId + 1) : localId;
+    }
+
+    @Override
+    public boolean isSorted()
+    {
+      // local ids are sorted by global id, and the global string dictionary is sorted
+      return true;
+    }
+
+    @Override
+    public Iterator<ByteBuffer> iterator()
+    {
+      return IndexedIterable.create(this).iterator();
+    }
+
+    @Override
+    public void inspectRuntimeShape(RuntimeShapeInspector inspector)
+    {
+      inspector.visit("localDictionary", localDictionary);
+      inspector.visit("globalDictionary", globalDictionary);
     }
   }
 }

@@ -23,6 +23,7 @@ package org.apache.druid.math.expr;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Sets;
@@ -37,6 +38,7 @@ import org.apache.druid.math.expr.antlr.ExprLexer;
 import org.apache.druid.math.expr.antlr.ExprParser;
 
 import javax.annotation.Nullable;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,8 +59,13 @@ public class Parser
     for (Class clazz : Function.class.getClasses()) {
       if (!Modifier.isAbstract(clazz.getModifiers()) && Function.class.isAssignableFrom(clazz)) {
         try {
-          Function function = (Function) clazz.newInstance();
+          final Function function = (Function) clazz.getDeclaredConstructor().newInstance();
           functionMap.put(StringUtils.toLowerCase(function.name()), function);
+        }
+        catch (InvocationTargetException e) {
+          final Throwable cause = e.getCause();
+          Throwables.throwIfInstanceOf(cause, Error.class);
+          log.error(cause, "failed to instantiate %s.. ignoring", clazz.getName());
         }
         catch (Exception e) {
           log.error(e, "failed to instantiate %s.. ignoring", clazz.getName());
@@ -71,8 +78,13 @@ public class Parser
     for (Class clazz : ApplyFunction.class.getClasses()) {
       if (!Modifier.isAbstract(clazz.getModifiers()) && ApplyFunction.class.isAssignableFrom(clazz)) {
         try {
-          ApplyFunction function = (ApplyFunction) clazz.newInstance();
+          final ApplyFunction function = (ApplyFunction) clazz.getDeclaredConstructor().newInstance();
           applyFunctionMap.put(StringUtils.toLowerCase(function.name()), function);
+        }
+        catch (InvocationTargetException e) {
+          final Throwable cause = e.getCause();
+          Throwables.throwIfInstanceOf(cause, Error.class);
+          log.error(cause, "failed to instantiate %s.. ignoring", clazz.getName());
         }
         catch (Exception e) {
           log.error(e, "failed to instantiate %s.. ignoring", clazz.getName());

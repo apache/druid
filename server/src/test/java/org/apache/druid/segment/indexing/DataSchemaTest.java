@@ -53,8 +53,11 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.expression.TestExprMacroTable;
+import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.VirtualColumns;
+import org.apache.druid.segment.transform.ExpressionTransform;
 import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.assertj.core.api.AssertionsForClassTypes;
@@ -1214,5 +1217,37 @@ class DataSchemaTest extends InitializedNullHandlingTest
         () -> schema.withDimensionsSpec(DimensionsSpec.builder().build())
     );
     AssertionsForClassTypes.assertThat(t.getMessage()).contains("dimensionsSpec");
+  }
+
+  @Test
+  void testNonEmptyTransformSpecRoundTripOmitsType() throws IOException
+  {
+    final TransformSpec transformSpec = new TransformSpec(
+        new SelectorDimFilter("dimA", "foo", null),
+        ImmutableList.of(new ExpressionTransform("dimB", "concat(dimA, dimA)", TestExprMacroTable.INSTANCE))
+    );
+    final DataSchema schema = DataSchema.builder()
+                                        .withDataSource("datasource")
+                                        .withTimestamp(TIMESTAMP_SPEC)
+                                        .withDimensions(
+                                            new DimensionsSpec(
+                                                DimensionsSpec.getDefaultSchemas(List.of("dimA", "dimB"))
+                                            )
+                                        )
+                                        .withAggregators(new LongSumAggregatorFactory("metric1", "col1"))
+                                        .withGranularity(ARBITRARY_GRANULARITY)
+                                        .withTransform(transformSpec)
+                                        .build();
+
+    final String json = jsonMapper.writeValueAsString(schema);
+    final JsonNode transformNode = jsonMapper.readTree(json).get("transformSpec");
+    Assertions.assertNotNull(transformNode);
+    Assertions.assertFalse(transformNode.has("type"));
+    Assertions.assertEquals("foo", transformNode.get("filter").get("value").asText());
+    Assertions.assertEquals("dimB", transformNode.get("transforms").get(0).get("name").asText());
+
+    final DataSchema deserialized = jsonMapper.readValue(json, DataSchema.class);
+    Assertions.assertInstanceOf(TransformSpec.class, deserialized.getTransformSpec());
+    Assertions.assertEquals(schema, deserialized);
   }
 }

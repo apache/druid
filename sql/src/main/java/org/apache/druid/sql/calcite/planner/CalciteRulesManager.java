@@ -34,8 +34,10 @@ import org.apache.calcite.plan.hep.HepProgramBuilder;
 import org.apache.calcite.plan.volcano.AbstractConverter;
 import org.apache.calcite.plan.volcano.VolcanoPlanner;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.Aggregate;
 import org.apache.calcite.rel.core.RelFactories;
 import org.apache.calcite.rel.metadata.DefaultRelMetadataProvider;
+import org.apache.calcite.rel.rules.AggregateExpandDistinctAggregatesRule;
 import org.apache.calcite.rel.rules.AggregateProjectMergeRule;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.DateRangeRules;
@@ -178,11 +180,13 @@ public class CalciteRulesManager
    * 1) {@link CoreRules#UNION_MERGE} since it isn't very effective given how Druid unions currently operate, and is
    * potentially expensive in terms of planning time.
    * 2) {@link DateRangeRules#FILTER_INSTANCE} due to https://issues.apache.org/jira/browse/CALCITE-1601.
+   * 3) {@link CoreRules#UNION_PULL_UP_CONSTANTS} because it rewrites a Union into a Project over a Union and prunes
+   * the original Union (CALCITE-6586), which leaves plans that {@link org.apache.druid.sql.calcite.rel.DruidUnionRel}
+   * cannot plan and prevents {@link CoreRules#UNION_MERGE} from flattening unions in the decoupled planner.
    */
   private static final List<RelOptRule> ABSTRACT_RULES =
       ImmutableList.of(
           CoreRules.AGGREGATE_ANY_PULL_UP_CONSTANTS,
-          CoreRules.UNION_PULL_UP_CONSTANTS,
           PruneEmptyRules.UNION_INSTANCE,
           PruneEmptyRules.INTERSECT_INSTANCE,
           PruneEmptyRules.MINUS_INSTANCE,
@@ -540,6 +544,21 @@ public class CalciteRulesManager
         rules.add(CoreRules.AGGREGATE_EXPAND_DISTINCT_AGGREGATES);
       } else {
         rules.add(CoreRules.AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN);
+        // AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN bails out on aggregates with more than one
+        // grouping set and leaves the distinct call unexpanded. That prevents Druid conversion and
+        // surfaces as "Query could not be planned" for GROUPING SETS combined with exact
+        // COUNT(DISTINCT). When the engine supports GROUPING SETS, also install the grouping-sets
+        // aware expansion restricted to aggregates with more than one grouping set, so simple
+        // COUNT(DISTINCT) still takes the cheaper JOIN expansion. See apache/druid#13125.
+        if (plannerContext.featureAvailable(EngineFeature.GROUPING_SETS)) {
+          rules.add(AggregateExpandDistinctAggregatesRule.Config.DEFAULT
+              .withOperandSupplier(b -> b.operand(Aggregate.class)
+                  .predicate(a -> a.getGroupSets().size() > 1)
+                  .anyInputs())
+              .withDescription("AggregateExpandDistinctAggregatesRule:grouping-sets")
+              .as(AggregateExpandDistinctAggregatesRule.Config.class)
+              .toRule());
+        }
       }
     }
 

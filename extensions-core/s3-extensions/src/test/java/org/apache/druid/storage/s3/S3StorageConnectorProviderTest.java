@@ -148,7 +148,13 @@ public class S3StorageConnectorProviderTest
         new InjectableValues.Std()
             .addValue(
                 ServerSideEncryptingAmazonS3.class,
-                new ServerSideEncryptingAmazonS3(null, null, new NoopServerSideEncryption(), new S3TransferConfig())
+                new ServerSideEncryptingAmazonS3(
+                    null,
+                    null,
+                    new NoopServerSideEncryption(),
+                    new S3TransferConfig(),
+                    ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
+                )
             )
             .addValue(
                 S3UploadManager.class,

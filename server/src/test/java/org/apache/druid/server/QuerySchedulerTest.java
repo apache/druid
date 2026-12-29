@@ -588,10 +588,10 @@ public class QuerySchedulerTest
         QuerySchedulerProvider.class
     );
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".numThreads", "10");
-    properties.put(propertyPrefix + ".laning.strategy", "manual");
-    properties.put(propertyPrefix + ".laning.lanes.one", "1");
-    properties.put(propertyPrefix + ".laning.lanes.two", "2");
+    properties.setProperty(propertyPrefix + ".numThreads", "10");
+    properties.setProperty(propertyPrefix + ".laning.strategy", "manual");
+    properties.setProperty(propertyPrefix + ".laning.lanes.one", "1");
+    properties.setProperty(propertyPrefix + ".laning.lanes.two", "2");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final QueryScheduler scheduler = provider.get().get();
     Assertions.assertEquals(10, scheduler.getTotalAvailableCapacity());
@@ -610,11 +610,11 @@ public class QuerySchedulerTest
         QuerySchedulerProvider.class
     );
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".numThreads", "10");
-    properties.put(propertyPrefix + ".laning.strategy", "manual");
-    properties.put(propertyPrefix + ".laning.isLimitPercent", "true");
-    properties.put(propertyPrefix + ".laning.lanes.one", "1");
-    properties.put(propertyPrefix + ".laning.lanes.twenty", "20");
+    properties.setProperty(propertyPrefix + ".numThreads", "10");
+    properties.setProperty(propertyPrefix + ".laning.strategy", "manual");
+    properties.setProperty(propertyPrefix + ".laning.isLimitPercent", "true");
+    properties.setProperty(propertyPrefix + ".laning.lanes.one", "1");
+    properties.setProperty(propertyPrefix + ".laning.lanes.twenty", "20");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final QueryScheduler scheduler = provider.get().get();
     Assertions.assertEquals(10, scheduler.getTotalAvailableCapacity());

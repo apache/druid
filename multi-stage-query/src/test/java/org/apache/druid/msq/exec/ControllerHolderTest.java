@@ -28,13 +28,17 @@ import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.msq.dart.controller.ControllerThreadPool;
+import org.apache.druid.msq.dart.controller.DartControllerRegistry;
+import org.apache.druid.msq.dart.guice.DartControllerConfig;
 import org.apache.druid.msq.indexing.error.CancellationReason;
 import org.apache.druid.msq.indexing.error.MSQErrorReport;
 import org.apache.druid.msq.indexing.report.MSQStatusReport;
+import org.apache.druid.msq.indexing.report.MSQTaskReport;
 import org.apache.druid.msq.indexing.report.MSQTaskReportPayload;
 import org.apache.druid.msq.test.NoopQueryListener;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.server.security.AuthenticationResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -99,7 +103,7 @@ public class ControllerHolderTest
           wasInterrupted.set(true);
         }
         finally {
-          listener.onQueryComplete(makeSuccessReport());
+          complete(listener, makeSuccessReport());
           controllerFinished.countDown();
         }
       }
@@ -142,7 +146,7 @@ public class ControllerHolderTest
           // expected
         }
         finally {
-          listener.onQueryComplete(makeSuccessReport());
+          complete(listener, makeSuccessReport());
           controllerFinished.countDown();
         }
       }
@@ -184,7 +188,7 @@ public class ControllerHolderTest
           // expected
         }
         finally {
-          listener.onQueryComplete(makeSuccessReport());
+          complete(listener, makeSuccessReport());
           controllerFinished.countDown();
         }
       }
@@ -214,7 +218,7 @@ public class ControllerHolderTest
       @Override
       public void run(final QueryListener listener)
       {
-        listener.onQueryComplete(makeSuccessReport());
+        complete(listener, makeSuccessReport());
       }
     };
 
@@ -235,7 +239,7 @@ public class ControllerHolderTest
       public void run(final QueryListener listener)
       {
         controllerRan.set(true);
-        listener.onQueryComplete(makeSuccessReport());
+        complete(listener, makeSuccessReport());
       }
     };
 
@@ -270,7 +274,7 @@ public class ControllerHolderTest
           // expected
         }
         finally {
-          listener.onQueryComplete(makeSuccessReport());
+          complete(listener, makeSuccessReport());
           controllerFinished.countDown();
         }
       }
@@ -297,7 +301,7 @@ public class ControllerHolderTest
       @Override
       public void run(final QueryListener listener)
       {
-        listener.onQueryComplete(makeSuccessReport());
+        complete(listener, makeSuccessReport());
       }
     };
 
@@ -320,7 +324,7 @@ public class ControllerHolderTest
       @Override
       public void run(final QueryListener listener)
       {
-        listener.onQueryComplete(makeSuccessReport());
+        complete(listener, makeSuccessReport());
       }
     };
 
@@ -364,7 +368,7 @@ public class ControllerHolderTest
       @Override
       public void run(final QueryListener listener)
       {
-        listener.onQueryComplete(makeSuccessReport());
+        complete(listener, makeSuccessReport());
       }
     };
 
@@ -397,7 +401,7 @@ public class ControllerHolderTest
           // expected — canceled due to timeout
         }
         finally {
-          listener.onQueryComplete(makeSuccessReport());
+          complete(listener, makeSuccessReport());
         }
       }
     };
@@ -407,6 +411,160 @@ public class ControllerHolderTest
     future.get(30, TimeUnit.SECONDS);
 
     Assertions.assertEquals(ControllerHolder.State.CANCELED, holder.getState());
+  }
+
+  @Test
+  public void testCancelBeforeRunDoesNotBlockGetStateWhileListenerRuns() throws Exception
+  {
+    final CountDownLatch listenerCalled = new CountDownLatch(1);
+    final CountDownLatch releaseListener = new CountDownLatch(1);
+    final Controller controller = new TestController("test-query")
+    {
+      @Override
+      public void run(final QueryListener listener)
+      {
+        throw new AssertionError("Controller should not run after it is canceled");
+      }
+    };
+
+    final ControllerHolder holder = new ControllerHolder(controller, "sql-1", null, null, DateTimes.nowUtc());
+    holder.cancel(CancellationReason.USER_REQUEST, null);
+    final ListenableFuture<?> future = holder.runAsync(
+        makeBlockingListener(listenerCalled, releaseListener),
+        null,
+        controllerThreadPool
+    );
+
+    try {
+      Assertions.assertTrue(listenerCalled.await(10, TimeUnit.SECONDS));
+
+      // getState() is synchronized, so this would block if the listener were called under the holder's lock.
+      final ListenableFuture<ControllerHolder.State> stateFuture =
+          controllerThreadPool.getRunExecutorService().submit(holder::getState);
+      Assertions.assertEquals(ControllerHolder.State.CANCELED, stateFuture.get(10, TimeUnit.SECONDS));
+    }
+    finally {
+      releaseListener.countDown();
+      future.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  public void testCancelBeforeRunReportVisibleWhileListenerRuns() throws Exception
+  {
+    final CountDownLatch listenerCalled = new CountDownLatch(1);
+    final CountDownLatch releaseListener = new CountDownLatch(1);
+    final Controller controller = new TestController("test-query")
+    {
+      @Override
+      public void run(final QueryListener listener)
+      {
+        throw new AssertionError("Controller should not run after it is canceled");
+      }
+    };
+
+    final ControllerHolder holder = new ControllerHolder(controller, "sql-1", null, null, DateTimes.nowUtc());
+    holder.cancel(CancellationReason.USER_REQUEST, null);
+    final ListenableFuture<?> future = holder.runAsync(
+        makeBlockingListener(listenerCalled, releaseListener),
+        null,
+        controllerThreadPool
+    );
+
+    try {
+      Assertions.assertTrue(listenerCalled.await(10, TimeUnit.SECONDS));
+
+      // The controller never ran, so its own getReports() is null; the holder must supply the canceled report.
+      Assertions.assertNull(controller.getReports());
+      final TaskReport.ReportMap reports = holder.getReports();
+      Assertions.assertNotNull(reports);
+      final MSQTaskReport report = (MSQTaskReport) reports.get(MSQTaskReport.REPORT_KEY);
+      Assertions.assertEquals(TaskState.FAILED, report.getPayload().getStatus().getStatus());
+    }
+    finally {
+      releaseListener.countDown();
+      future.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  public void testFinalReportVisibleThroughRegistryWhileListenerRuns() throws Exception
+  {
+    final MSQTaskReportPayload finalPayload = makeSuccessReport();
+    final CountDownLatch listenerCalled = new CountDownLatch(1);
+    final CountDownLatch releaseListener = new CountDownLatch(1);
+    final DartControllerRegistry registry = new DartControllerRegistry(new DartControllerConfig());
+    final Controller controller = new TestController("test-query")
+    {
+      @Override
+      public void run(final QueryListener listener)
+      {
+        complete(listener, finalPayload);
+      }
+    };
+
+    final ControllerHolder holder = new ControllerHolder(
+        controller,
+        "sql-1",
+        "SELECT 1",
+        new AuthenticationResult("user", null, "authn", Map.of()),
+        DateTimes.nowUtc()
+    )
+    {
+      @Override
+      public String getControllerHost()
+      {
+        // TestController has no ControllerContext, which the default implementation needs.
+        return "localhost:8082";
+      }
+    };
+
+    final ListenableFuture<?> future = holder.runAsync(
+        makeBlockingListener(listenerCalled, releaseListener),
+        registry,
+        controllerThreadPool
+    );
+
+    try {
+      Assertions.assertTrue(listenerCalled.await(10, TimeUnit.SECONDS));
+
+      // The controller is still registered, so this reads through the holder rather than a retained report.
+      Assertions.assertSame(holder, registry.getController("test-query"));
+      Assertions.assertSame(
+          finalPayload,
+          registry.getQueryDetailsBySqlQueryId("sql-1").getReportMap().get(MSQTaskReport.REPORT_KEY).getPayload()
+      );
+
+      // State changes only after run() returns, so the query can still be canceled while the listener runs.
+      Assertions.assertEquals(ControllerHolder.State.RUNNING, holder.getState());
+    }
+    finally {
+      releaseListener.countDown();
+      future.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  /**
+   * Creates a listener whose {@link QueryListener#onQueryComplete} counts down {@code called}, then blocks until
+   * {@code release} is counted down. Callers must count down {@code release}, or the controller thread never exits.
+   */
+  private static QueryListener makeBlockingListener(final CountDownLatch called, final CountDownLatch release)
+  {
+    return new NoopQueryListener()
+    {
+      @Override
+      public void onQueryComplete(final MSQTaskReportPayload report)
+      {
+        called.countDown();
+        try {
+          release.await();
+        }
+        catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new RuntimeException(e);
+        }
+      }
+    };
   }
 
   private static MSQTaskReportPayload makeSuccessReport()
@@ -423,9 +581,21 @@ public class ControllerHolderTest
   {
     private final String queryId;
 
+    @Nullable
+    private volatile TaskReport.ReportMap finalReport;
+
     TestController(final String queryId)
     {
       this.queryId = queryId;
+    }
+
+    /**
+     * Publishes the final report and then notifies the listener, as {@link Controller#run} requires.
+     */
+    protected void complete(final QueryListener listener, final MSQTaskReportPayload report)
+    {
+      finalReport = TaskReport.buildTaskReports(new MSQTaskReport(queryId, report));
+      listener.onQueryComplete(report);
     }
 
     @Override
@@ -494,9 +664,9 @@ public class ControllerHolderTest
     }
 
     @Override
-    public TaskReport.ReportMap liveReports()
+    public TaskReport.ReportMap getReports()
     {
-      return new TaskReport.ReportMap();
+      return finalReport;
     }
 
     @Override

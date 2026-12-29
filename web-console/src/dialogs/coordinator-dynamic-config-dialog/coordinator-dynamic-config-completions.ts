@@ -30,6 +30,11 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
           'How long the Coordinator needs to be leader before marking overshadowed segments unused (default: 900000)',
       },
       {
+        value: 'maxOvershadowedSegmentsToMarkUnusedPerRun',
+        documentation:
+          'Maximum overshadowed segments marked as unused per Coordinator run (default: 50000)',
+      },
+      {
         value: 'smartSegmentLoading',
         documentation:
           'Enable smart segment loading mode for optimized performance (default: true)',
@@ -80,10 +85,6 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
       {
         value: 'pauseCoordination',
         documentation: 'Pause all coordination duties while keeping API available (default: false)',
-      },
-      {
-        value: 'replicateAfterLoadTimeout',
-        documentation: 'Replicate segments that failed to load due to timeout (default: false)',
       },
       {
         value: 'useRoundRobinSegmentAssignment',
@@ -144,13 +145,6 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
     ],
   },
   {
-    path: '$.replicateAfterLoadTimeout',
-    completions: [
-      { value: 'true', documentation: 'Enable replication after load timeout' },
-      { value: 'false', documentation: 'Disable replication after load timeout (default)' },
-    ],
-  },
-  {
     path: '$.useRoundRobinSegmentAssignment',
     completions: [
       { value: 'true', documentation: 'Use round robin assignment (default)' },
@@ -166,6 +160,14 @@ export const COORDINATOR_DYNAMIC_CONFIG_COMPLETIONS: JsonCompletionRule[] = [
       { value: '900000', documentation: '15 minutes (default)' },
       { value: '1800000', documentation: '30 minutes' },
       { value: '3600000', documentation: '1 hour' },
+    ],
+  },
+  {
+    path: '$.maxOvershadowedSegmentsToMarkUnusedPerRun',
+    completions: [
+      { value: '10000', documentation: '10,000 segments' },
+      { value: '50000', documentation: '50,000 segments (default)' },
+      { value: '100000', documentation: '100,000 segments' },
     ],
   },
   {

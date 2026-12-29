@@ -73,7 +73,7 @@ public abstract class SketchAggregatorFactory extends AggregatorFactory
     this.fieldName = Preconditions.checkNotNull(fieldName, "Must have a valid, non-null fieldName");
 
     this.size = size == null ? DEFAULT_MAX_SKETCH_SIZE : size;
-    Util.checkIfIntPowerOf2(this.size, "size");
+    Util.checkIfPowerOf2(this.size, "size");
 
     this.cacheId = cacheId;
   }
@@ -237,7 +237,7 @@ public abstract class SketchAggregatorFactory extends AggregatorFactory
       expectedEntries = maxEntries;
     } else {
       // rows is within int range since it's <= maxEntries, so casting is OK.
-      expectedEntries = Math.max(MIN_ENTRIES_PER_AGGREGATOR, Util.ceilingIntPowerOf2(Ints.checkedCast(rows)));
+      expectedEntries = Math.max(MIN_ENTRIES_PER_AGGREGATOR, Util.ceilingPowerOf2(Ints.checkedCast(rows)));
     }
 
     // 8 bytes per entry + largest possible preamble.

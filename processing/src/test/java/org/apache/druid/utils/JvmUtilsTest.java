@@ -31,13 +31,6 @@ import java.util.List;
 public class JvmUtilsTest
 {
   @Test
-  public void testGetMaxDirectMemory()
-  {
-    long maxMemory = JvmUtils.getRuntimeInfo().getDirectMemorySizeBytes();
-    Assertions.assertTrue((maxMemory > 0));
-  }
-
-  @Test
   public void testSystemClassPath()
   {
     ClassLoader testClassLoader = this.getClass().getClassLoader();

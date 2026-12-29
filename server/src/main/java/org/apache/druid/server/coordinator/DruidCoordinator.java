@@ -21,6 +21,7 @@ package org.apache.druid.server.coordinator;
 
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
 import com.google.inject.Inject;
@@ -83,6 +84,7 @@ import org.apache.druid.server.coordinator.duty.MetadataAction;
 import org.apache.druid.server.coordinator.duty.PrepareBalancerAndLoadQueues;
 import org.apache.druid.server.coordinator.duty.RunRules;
 import org.apache.druid.server.coordinator.duty.UnloadUnusedSegments;
+import org.apache.druid.server.coordinator.duty.UpdateQueryableSegmentIds;
 import org.apache.druid.server.coordinator.loading.LoadQueuePeon;
 import org.apache.druid.server.coordinator.loading.LoadQueueTaskMaster;
 import org.apache.druid.server.coordinator.loading.SegmentLoadQueueManager;
@@ -101,13 +103,11 @@ import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.joda.time.Duration;
-import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -121,6 +121,12 @@ import java.util.stream.Collectors;
 public class DruidCoordinator
 {
   private static final EmittingLogger log = new EmittingLogger(DruidCoordinator.class);
+
+  /**
+   * Maximum number of segments in a single request to the Overlord to mark segments as unused.
+   * This bounds the size of each metadata store transaction.
+   */
+  public static final int MARK_UNUSED_BATCH_SIZE = 5_000;
 
   private final Object lock = new Object();
   private final DruidCoordinatorConfig config;
@@ -592,7 +598,7 @@ public class DruidCoordinator
         new CollectSegmentStats(),
         new UnloadUnusedSegments(loadQueueManager),
         new MarkOvershadowedSegmentsAsUnused(deleteSegments),
-        new UpdateQueryableSegmentIds(),
+        new UpdateQueryableSegmentIds(segmentIds -> segmentIdsOvershadowingServedSegments = segmentIds),
         new MarkEternityTombstonesAsUnused(deleteSegments),
         new BalanceSegments(config.getCoordinatorPeriod()),
         new CloneHistoricals(loadQueueManager, cloneStatusManager),
@@ -671,11 +677,40 @@ public class DruidCoordinator
   }
 
   /**
-   * Makes an API call to Overlord to mark segments of a datasource as unused.
+   * Marks segments of a datasource as unused by making API calls to the Overlord,
+   * each with at most {@link #MARK_UNUSED_BATCH_SIZE} segments. Stops at the first
+   * batch that fails or updates no segments.
    *
-   * @return Number of segments updated.
+   * @return Total number of segments updated across all batches.
    */
   private int markSegmentsAsUnused(String datasource, Set<SegmentId> segmentIds)
+  {
+    int numSubmitted = 0;
+    int numUpdated = 0;
+    for (List<SegmentId> batch : Iterables.partition(segmentIds, MARK_UNUSED_BATCH_SIZE)) {
+      final int numUpdatedInBatch = markSegmentBatchAsUnused(datasource, batch);
+      numSubmitted += batch.size();
+      numUpdated += numUpdatedInBatch;
+
+      if (numUpdatedInBatch == 0) {
+        log.warn(
+            "No segments updated in batch of size[%d] for datasource[%s]."
+            + " Skipping remaining [%d] of [%d] segments to be marked as unused.",
+            batch.size(), datasource, segmentIds.size() - numSubmitted, segmentIds.size()
+        );
+        // Avoid piling requests onto an Overlord or metadata store that may already be struggling
+        break;
+      }
+    }
+    return numUpdated;
+  }
+
+  /**
+   * Makes a single API call to the Overlord to mark a batch of segments as unused.
+   *
+   * @return Number of segments updated, 0 if the request failed.
+   */
+  private int markSegmentBatchAsUnused(String datasource, List<SegmentId> segmentIds)
   {
     try {
       final Set<String> segmentIdsToUpdate
@@ -849,63 +884,6 @@ public class DruidCoordinator
       }
 
       return params;
-    }
-  }
-
-  /**
-   * Updates the IDs of the used segments that overshadow a segment which is
-   * still being served. The load status API skips these segments when the
-   * {@code queryableSegmentsOnly} parameter is set. This duty must run after
-   * {@link MarkOvershadowedSegmentsAsUnused} so that the overshadowed segments
-   * which are still being served have been determined.
-   */
-  private class UpdateQueryableSegmentIds implements CoordinatorDuty
-  {
-    @Override
-    public DruidCoordinatorRuntimeParams run(DruidCoordinatorRuntimeParams params)
-    {
-      segmentIdsOvershadowingServedSegments = findIdsOfSegmentsOvershadowing(
-          params.getDataSourcesSnapshot(),
-          params.getOvershadowedButServedSegments()
-      );
-      return params;
-    }
-
-    /**
-     * Returns the IDs of the used segments in the given snapshot that overshadow
-     * at least one of the given segments.
-     */
-    private Set<SegmentId> findIdsOfSegmentsOvershadowing(
-        DataSourcesSnapshot snapshot,
-        Set<DataSegment> segments
-    )
-    {
-      final Map<String, List<DataSegment>> dataSourceToSegments = segments
-          .stream()
-          .collect(Collectors.groupingBy(DataSegment::getDataSource));
-
-      final Set<SegmentId> overshadowingSegmentIds = new HashSet<>();
-      dataSourceToSegments.forEach((dataSource, dsSegments) -> {
-        final ImmutableDruidDataSource usedSegments = snapshot.getDataSource(dataSource);
-        if (usedSegments == null) {
-          return;
-        }
-
-        // Find the given segments that overlap each interval only once
-        final Map<Interval, List<DataSegment>> intervalToOverlappingSegments = new HashMap<>();
-        for (DataSegment candidate : usedSegments.getSegments()) {
-          final List<DataSegment> overlappingSegments = intervalToOverlappingSegments.computeIfAbsent(
-              candidate.getInterval(),
-              interval -> dsSegments.stream()
-                                    .filter(segment -> segment.getInterval().overlaps(interval))
-                                    .collect(Collectors.toList())
-          );
-          if (overlappingSegments.stream().anyMatch(candidate::overshadows)) {
-            overshadowingSegmentIds.add(candidate.getId());
-          }
-        }
-      });
-      return overshadowingSegmentIds;
     }
   }
 

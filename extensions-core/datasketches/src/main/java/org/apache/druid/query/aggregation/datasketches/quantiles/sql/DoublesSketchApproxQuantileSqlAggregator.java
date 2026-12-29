@@ -92,10 +92,11 @@ public class DoublesSketchApproxQuantileSqlAggregator implements SqlAggregator
       final boolean finalizeAggregations
   )
   {
+    final RexNode inputOperand = inputAccessor.getField(aggregateCall.getArgList().get(0));
     final DruidExpression input = Aggregations.toDruidExpressionForNumericAggregator(
         plannerContext,
         inputAccessor.getInputRowSignature(),
-        inputAccessor.getField(aggregateCall.getArgList().get(0))
+        inputOperand
     );
     if (input == null) {
       return null;
@@ -179,7 +180,7 @@ public class DoublesSketchApproxQuantileSqlAggregator implements SqlAggregator
     } else {
       String virtualColumnName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(
           input,
-          ColumnType.FLOAT
+          Aggregations.getComplexTypeOrDefault(inputOperand, ColumnType.FLOAT)
       );
       aggregatorFactory = new DoublesSketchAggregatorFactory(
           histogramName,

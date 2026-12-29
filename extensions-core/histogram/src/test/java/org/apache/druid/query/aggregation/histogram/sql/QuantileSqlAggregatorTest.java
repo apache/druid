@@ -22,13 +22,16 @@ package org.apache.druid.query.aggregation.histogram.sql;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.initialization.DruidModule;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.math.expr.ExprMacroTable;
 import org.apache.druid.query.Druids;
+import org.apache.druid.query.InlineDataSource;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
+import org.apache.druid.query.aggregation.histogram.ApproximateHistogram;
 import org.apache.druid.query.aggregation.histogram.ApproximateHistogramAggregatorFactory;
 import org.apache.druid.query.aggregation.histogram.ApproximateHistogramDruidModule;
 import org.apache.druid.query.aggregation.histogram.ApproximateHistogramFoldingAggregatorFactory;
@@ -43,6 +46,7 @@ import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.incremental.IncrementalIndexSchema;
 import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
@@ -271,6 +275,117 @@ public class QuantileSqlAggregatorTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{1.0, 3.0, 5.880000114440918, 5.940000057220459, 6.0, 4.994999885559082, 6.0}
+        )
+    );
+  }
+
+  @Test
+  public void testQuantileOnDecodedHistograms()
+  {
+    final String histogram1 = makeBase64Histogram(1, 2, 3);
+    final String histogram2 = makeBase64Histogram(4, 5);
+
+    // The native type of the expression cannot be inferred, because the inline column may have multiple values. So the
+    // virtual column must have the type of the histogram, otherwise the histograms are read as numbers and ignored.
+    cannotVectorize();
+    testQuery(
+        StringUtils.format(
+            """
+                SELECT
+                  APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.5),
+                  APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.99)
+                FROM (VALUES ('%s'), ('%s')) AS t (x)""",
+            histogram1,
+            histogram2
+        ),
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(
+                      InlineDataSource.fromIterable(
+                          ImmutableList.of(new Object[]{histogram1}, new Object[]{histogram2}),
+                          RowSignature.builder().add("x", ColumnType.STRING).build()
+                      )
+                  )
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      expressionVirtualColumn(
+                          "v0",
+                          "complex_decode_base64('approximateHistogram',\"x\")",
+                          ApproximateHistogramAggregatorFactory.TYPE
+                      )
+                  )
+                  .aggregators(
+                      new ApproximateHistogramFoldingAggregatorFactory("a0:agg", "v0", null, null, null, null, false)
+                  )
+                  .postAggregators(
+                      new QuantilePostAggregator("a0", "a0:agg", 0.5f),
+                      new QuantilePostAggregator("a1", "a0:agg", 0.99f)
+                  )
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{2.5, 4.949999809265137}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupByQuantileOnDecodedHistograms()
+  {
+    cannotVectorize();
+    testBuilder()
+        .sql(
+            StringUtils.format(
+                """
+                    SELECT y, APPROX_QUANTILE(DECODE_BASE64_COMPLEX('approximateHistogram', x), 0.5)
+                    FROM (VALUES ('a', '%s'), ('a', '%s'), ('b', '%s'), ('c', CAST(NULL AS VARCHAR))) AS t (y, x)
+                    GROUP BY y""",
+                makeBase64Histogram(1, 2, 3),
+                makeBase64Histogram(4, 5),
+                makeBase64Histogram(7, 8, 9)
+            )
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"a", 2.5},
+                new Object[]{"b", 7.5},
+                new Object[]{"c", Double.NaN}
+            )
+        )
+        .run();
+  }
+
+  @Test
+  public void testQuantileOnExpressionOverComplexColumn()
+  {
+    // The native type of this expression can be inferred, but histograms must be merged, not built from numbers.
+    testQuery(
+        "SELECT APPROX_QUANTILE(CASE WHEN dim1 <> 'abc' THEN hist_m1 END, 0.5) FROM foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      expressionVirtualColumn(
+                          "v0",
+                          "case_searched((\"dim1\" != 'abc'),\"hist_m1\",complex_decode_base64('approximateHistogram', null))",
+                          ApproximateHistogramAggregatorFactory.TYPE
+                      )
+                  )
+                  .aggregators(
+                      new ApproximateHistogramFoldingAggregatorFactory("a0:agg", "v0", null, null, null, null, false)
+                  )
+                  .postAggregators(
+                      new QuantilePostAggregator("a0", "a0:agg", 0.5f)
+                  )
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{2.5}
         )
     );
   }
@@ -659,5 +774,14 @@ public class QuantileSqlAggregatorTest extends BaseCalciteQueryTest
         )
         .expectedResults(ImmutableList.of(new Object[]{Double.NaN}))
         .run();
+  }
+
+  private static String makeBase64Histogram(final float... values)
+  {
+    final ApproximateHistogram histogram = new ApproximateHistogram();
+    for (final float value : values) {
+      histogram.offer(value);
+    }
+    return StringUtils.encodeBase64String(histogram.toBytes());
   }
 }

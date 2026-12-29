@@ -83,6 +83,13 @@ public class ControllerHolder
   @GuardedBy("this")
   private CancellationReason cancelReason;
 
+  /**
+   * Report for a query canceled before {@link Controller#run} was called. (In this case, the controller won't
+   * have a report.)
+   */
+  @Nullable
+  private volatile TaskReport.ReportMap canceledReport;
+
   public ControllerHolder(
       final Controller controller,
       final String sqlQueryId,
@@ -169,12 +176,12 @@ public class ControllerHolder
       Thread.currentThread().setName(makeThreadName());
 
       try {
-        final CaptureReportQueryListener reportListener = new CaptureReportQueryListener(listener);
+        TaskReport.ReportMap completeReport = null;
 
         try {
           if (transitionToRunning()) {
             try {
-              controller.run(reportListener);
+              controller.run(listener);
             }
             finally {
               synchronized (this) {
@@ -183,14 +190,22 @@ public class ControllerHolder
                 //noinspection ResultOfMethodCallIgnored
                 Thread.interrupted();
               }
+
+              // Final, since controller.run() calls onQueryComplete before it returns or throws.
+              completeReport = controller.getReports();
             }
 
-            updateStateOnQueryComplete(reportListener.getReport());
+            updateStateOnQueryComplete(completeReport);
           } else {
-            // Canceled before running.
+            // Canceled before running. Notify the listener outside the lock, so it does not block getState().
+            final MSQTaskReportPayload canceledReport;
             synchronized (this) {
-              reportListener.onQueryComplete(makeCanceledReport(cancelReason));
+              canceledReport = makeCanceledReport(cancelReason);
             }
+
+            completeReport = TaskReport.buildTaskReports(new MSQTaskReport(controller.queryId(), canceledReport));
+            this.canceledReport = completeReport;
+            listener.onQueryComplete(canceledReport);
           }
         }
         catch (Throwable e) {
@@ -203,20 +218,8 @@ public class ControllerHolder
           );
         }
         finally {
-          // Build report and then call "deregister".
-          final MSQTaskReport taskReport;
-
-          if (reportListener.hasReport()) {
-            taskReport = new MSQTaskReport(controller.queryId(), reportListener.getReport());
-          } else {
-            taskReport = null;
-          }
-
-          final TaskReport.ReportMap reportMap = new TaskReport.ReportMap();
-          reportMap.put(MSQTaskReport.REPORT_KEY, taskReport);
-
           if (controllerRegistry != null) {
-            controllerRegistry.deregister(this, reportMap);
+            controllerRegistry.deregister(this, completeReport);
           }
         }
       }
@@ -260,6 +263,16 @@ public class ControllerHolder
         }
       }
     }
+  }
+
+  /**
+   * Return the reports for this query.
+   */
+  @Nullable
+  public TaskReport.ReportMap getReports()
+  {
+    final TaskReport.ReportMap canceledReport = this.canceledReport;
+    return canceledReport != null ? canceledReport : controller.getReports();
   }
 
   /**
@@ -334,13 +347,17 @@ public class ControllerHolder
    * If {@link #state} is {@link State#RUNNING}, update it based on the outcome of a query.
    * Otherwise do nothing.
    */
-  private synchronized void updateStateOnQueryComplete(final MSQTaskReportPayload report)
+  private synchronized void updateStateOnQueryComplete(@Nullable final TaskReport.ReportMap reportMap)
   {
-    if (state != State.RUNNING) {
+    if (state != State.RUNNING
+        || reportMap == null
+        || !(reportMap.get(MSQTaskReport.REPORT_KEY) instanceof MSQTaskReport msqReport)
+        || msqReport.getPayload() == null
+        || msqReport.getPayload().getStatus() == null) {
       return;
     }
 
-    switch (report.getStatus().getStatus()) {
+    switch (msqReport.getPayload().getStatus().getStatus()) {
       case SUCCESS:
         state = State.SUCCESS;
         break;

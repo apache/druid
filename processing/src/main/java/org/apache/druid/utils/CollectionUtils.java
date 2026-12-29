@@ -21,7 +21,7 @@ package org.apache.druid.utils;
 
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Maps;
-import io.netty.util.SuppressForbidden;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.java.util.common.ISE;
 
 import javax.annotation.Nullable;

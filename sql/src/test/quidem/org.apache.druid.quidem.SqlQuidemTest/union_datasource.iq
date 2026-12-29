@@ -648,12 +648,26 @@ FROM (SELECT dim1, m1 FROM foo2 UNION ALL SELECT dim1, m1 FROM foo);
 }
 !nativePlan
 
-# Case 9: Multiple mismatching columns at once (m1 + dim3). The widened "dim3" is a string, which MAX rejects.
+# Case 9: Multiple mismatching columns at once (m1 + dim3). The widened "dim3" is a string, which MAX supports.
 SELECT dim1, SUM(m1), MAX(dim3), COUNT(*)
 FROM (SELECT dim1, m1, dim3 FROM foo UNION ALL SELECT dim1, m1, dim3 FROM foo2)
 GROUP BY 1;
-Aggregation [MAX] does not support type [STRING], column [v0]
-!error
++--------+--------+--------+--------+
+| dim1   | EXPR$1 | EXPR$2 | EXPR$3 |
++--------+--------+--------+--------+
+|        |    1.0 | [a, b] |      1 |
+| 1      |    4.0 |        |      1 |
+| 10.1   |    2.0 | [b, c] |      1 |
+| 2      |    3.0 | d      |      1 |
+| abc    |    6.0 |        |      1 |
+| def    |    5.0 |        |      1 |
+| druid  |    1.0 | 11     |      1 |
+| друид  |    1.0 | 12     |      1 |
+| דרואיד |    1.0 | 10     |      1 |
++--------+--------+--------+--------+
+(9 rows)
+
+!ok
 
 # Case 10: SELECT * union. full row, m1 FLOAT vs BIGINT, dim3 STRING vs LONG.
 SELECT dim2, SUM(m1), COUNT(*)

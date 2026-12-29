@@ -19,13 +19,14 @@
 
 package org.apache.druid.indexing.compact;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Optional;
 import com.google.common.base.Supplier;
 import com.google.inject.Inject;
 import org.apache.druid.client.DataSourcesSnapshot;
 import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.indexer.TaskLocation;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.actions.TaskActionClientFactory;
@@ -101,7 +102,7 @@ public class OverlordCompactionScheduler implements CompactionScheduler
   private final LocalOverlordClient overlordClient;
   private final BrokerClient brokerClient;
   private final ServiceEmitter emitter;
-  private final ObjectMapper objectMapper;
+  private final JsonMapper objectMapper;
   private final TaskMaster taskMaster;
 
   private final Supplier<DruidCompactionConfig> compactionConfigSupplier;
@@ -160,7 +161,7 @@ public class OverlordCompactionScheduler implements CompactionScheduler
       ScheduledExecutorFactory executorFactory,
       BrokerClient brokerClient,
       ServiceEmitter emitter,
-      ObjectMapper objectMapper,
+      @Json JsonMapper objectMapper,
       IndexingStateStorage indexingStateStorage,
       IndexingStateCache indexingStateCache
   )

@@ -1,5 +1,8 @@
 com.fasterxml.jackson.databind.ObjectMapper#reader(com.fasterxml.jackson.core.type.TypeReference) @ Use ObjectMapper#readerFor instead
 com.fasterxml.jackson.databind.ObjectMapper#reader(com.fasterxml.jackson.databind.JavaType) @ Use ObjectMapper#readerFor instead
+com.fasterxml.jackson.databind.ObjectMapper#configure(com.fasterxml.jackson.databind.MapperFeature,boolean) @ Use JsonMapper.builder() or JsonMapper.rebuild() instead
+com.fasterxml.jackson.databind.ObjectMapper#enable(com.fasterxml.jackson.databind.MapperFeature[]) @ Use JsonMapper.builder() or JsonMapper.rebuild() instead
+com.fasterxml.jackson.databind.ObjectMapper#disable(com.fasterxml.jackson.databind.MapperFeature[]) @ Use JsonMapper.builder() or JsonMapper.rebuild() instead
 com.fasterxml.jackson.databind.ObjectMapper#reader(java.lang.Class) @ Use ObjectMapper#readerFor instead
 com.fasterxml.jackson.databind.ObjectMapper#writeValue(com.fasterxml.jackson.core.JsonGenerator, java.lang.Object) @ Use JacksonUtils#writeObjectUsingSerializerProvider to allow SerializerProvider reuse
 com.fasterxml.jackson.databind.ObjectMapper#writerWithType(com.fasterxml.jackson.core.type.TypeReference) @ Use ObjectMapper#writeFor instead
@@ -31,6 +34,7 @@ com.google.common.collect.Sets#newTreeSet() @ Create java.util.TreeSet directly
 com.google.common.collect.Sets#newTreeSet(java.util.Comparator) @ Create java.util.TreeSet directly
 com.google.common.io.Files#createTempDir() @ Use org.apache.druid.java.util.common.FileUtils.createTempDir()
 com.google.common.io.Files#write(java.lang.CharSequence, java.io.File, java.nio.charset.Charset) @ Use com.google.common.io.Files.asCharSink(to, charset).write(from) instead.
+io.netty.util.SuppressForbidden @ Use org.apache.druid.annotations.SuppressForbidden instead
 java.io.File#mkdirs() @ Use org.apache.druid.java.util.common.FileUtils.mkdirp instead
 java.io.File#toURL() @ Use java.io.File#toURI() and java.net.URI#toURL() instead
 java.lang.Boolean#<init>(boolean) @ Use primitive boolean, Boolean.valueOf(boolean), or either of Boolean.TRUE / Boolean.FALSE instead.
@@ -39,6 +43,7 @@ java.lang.Byte#<init>(byte) @ Use primitive byte, or Byte.valueOf(byte) instead.
 java.lang.Byte#<init>(java.lang.String) @ Use parseByte(String) to convert a string to a byte primitive, or use valueOf(String) to convert a string to a Byte object.
 java.lang.Character#<init>(char) @ Use Character.valueOf(char) instead.
 java.lang.Class#getCanonicalName() @ Class.getCanonicalName can return null for anonymous types, use Class.getName instead.
+java.lang.Class#newInstance() @ Use getDeclaredConstructor().newInstance() and handle constructor failures wrapped in InvocationTargetException.
 java.lang.Double#<init>(double) @ Use primitive double, or Double.valueOf(double) instead.
 java.lang.Double#<init>(java.lang.String) @ Use parseDouble(String) to convert a string to a double primitive, or use valueOf(String) to convert a string to a Double object.
 java.lang.Float#<init>(double) @ Use primitive float, or Float.valueOf(float) instead.
@@ -64,6 +69,8 @@ java.nio.file.Files#createTempDirectory(java.lang.String,java.nio.file.attribute
 java.nio.file.Files#createTempDirectory(java.nio.file.Path,java.lang.String,java.nio.file.attribute.FileAttribute[]) @ Use org.apache.druid.java.util.common.FileUtils.createTempDirInLocation()
 java.util.HashMap#<init>(int) @ Use com.google.common.collect.Maps#newHashMapWithExpectedSize(int) instead
 java.util.HashMap#<init>(int, float) @ Use com.google.common.collect.Maps#newHashMapWithExpectedSize(int) instead
+java.util.Properties#put(java.lang.Object,java.lang.Object) @ Use Properties#setProperty instead
+java.util.Properties#putAll(java.util.Map) @ Use Properties#setProperty for each entry instead
 java.util.LinkedHashMap#<init>(int) @ Use org.apache.druid.utils.CollectionUtils#newLinkedHashMapWithExpectedSize(int) instead
 java.util.LinkedHashMap#<init>(int, float) @ Use org.apache.druid.utils.CollectionUtils#newLinkedHashMapWithExpectedSize(int) instead
 java.util.HashSet#<init>(int) @ Use com.google.collect.Sets#newHashSetWithExpectedSize(int) instead
@@ -108,6 +115,8 @@ org.apache.commons.io.FileUtils#deleteDirectory(java.io.File) @ Use org.apache.d
 org.apache.commons.io.FileUtils#forceMkdir(java.io.File) @ Use org.apache.druid.java.util.common.FileUtils.mkdirp instead
 org.apache.curator.shaded.** @ Use regular classes, not shaded versions
 org.apache.datasketches.memory.Memory#wrap(byte[], int, int, java.nio.ByteOrder) @ The implementation isn't correct in datasketches-memory-2.2.0. Please refer to https://github.com/apache/datasketches-memory/issues/178. Use wrap(byte[]) and modify the offset by the callers instead
+org.apache.druid.data.input.impl.SpatialDimensionSchema @ Use NewSpatialDimensionSchema instead; the legacy class is retained for compatibility.
+org.apache.druid.indexing.seekablestream.supervisor.autoscaler.AutoScalerConfig#getMinTriggerScaleActionFrequencyMillis() @ Use getMinScaleUpDelay() and getMinScaleDownDelay() instead; the legacy getter is retained for compatibility.
 org.apache.druid.testing.simulate.EmbeddedMiddleManager#<init>() @ Middle Managers should be used for local embedded tests only and not pushed as they are slower and launch tasks as child processes. Use EmbeddedIndexer instead.
 org.apache.hadoop.fs.FileSystem#isDirectory(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isDirectory() instead.
 org.apache.hadoop.fs.FileSystem#isFile(org.apache.hadoop.fs.Path) @ Use fileSystem.getFileStatus(path)#isPath instead.
@@ -131,3 +140,26 @@ org.powermock.** @ Use Mockito instead of Powermock for compatibility with newer
 
 org.junit.Assert#assertThat(java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
 org.junit.Assert#assertThat(java.lang.String,java.lang.Object,org.hamcrest.Matcher) @ Use org.hamcrest.MatcherAssert#assertThat instead
+
+org.apache.commons.io.filefilter.WildcardFileFilter#<init>(java.lang.String) @ Use WildcardFileFilter.builder().setWildcards(...).get() instead
+org.apache.commons.io.output.NullOutputStream#NULL_OUTPUT_STREAM @ Use NullOutputStream.INSTANCE instead
+it.unimi.dsi.fastutil.objects.Object2LongMap#get(java.lang.Object) @ Use getLong for a value or containsKey to check presence instead
+it.unimi.dsi.fastutil.objects.Object2IntMap#computeIntIfAbsent(java.lang.Object,java.util.function.ToIntFunction) @ Use computeIfAbsent instead
+it.unimi.dsi.fastutil.ints.IntIterator#next() @ Use nextInt instead
+org.roaringbitmap.buffer.ImmutableRoaringBitmap#flip(org.roaringbitmap.buffer.ImmutableRoaringBitmap,int,int) @ Use the long-range flip overload instead
+org.roaringbitmap.buffer.BufferFastAggregation#horizontal_or(java.util.Iterator) @ Use BufferFastAggregation.or instead
+net.jpountz.lz4.LZ4Factory#unsafeInstance() @ Use fastestInstance for factory selection and log the returned factory for diagnostics
+org.apache.commons.dbcp2.BasicDataSource#getMaxConnLifetimeMillis() @ Use getMaxConnDuration instead
+org.apache.commons.dbcp2.BasicDataSource#getDefaultQueryTimeout() @ Use getDefaultQueryTimeoutDuration instead
+org.apache.hadoop.security.authentication.util.KerberosUtil#getOidInstance(java.lang.String) @ Use the GSS_KRB5_MECH_OID, GSS_SPNEGO_MECH_OID, or NT_GSS_KRB5_PRINCIPAL_OID constants instead
+redis.clients.jedis.JedisCluster @ Use RedisClusterClient instead
+redis.clients.jedis.JedisPool @ Use RedisClient with a ConnectionPoolConfig instead
+redis.clients.jedis.JedisPoolConfig @ Use ConnectionPoolConfig instead
+redis.clients.jedis.DefaultJedisClientConfig$Builder#ssl(boolean) @ Use sslOptions to configure TLS instead
+redis.clients.jedis.UnifiedJedis#setex(byte[],long,byte[]) @ Use set with SetParams.ex instead
+redis.clients.jedis.Jedis#psetex(byte[],long,byte[]) @ Use set with SetParams.px instead
+org.apache.parquet.schema.OriginalType @ Use LogicalTypeAnnotation instead
+org.apache.parquet.schema.PrimitiveType#getDecimalMetadata() @ Use DecimalLogicalTypeAnnotation#getPrecision and getScale instead
+com.aliyun.oss.OSSClient#<init>(java.lang.String,java.lang.String,java.lang.String) @ Use the CredentialsProvider and ClientConfiguration constructor instead
+com.aliyun.oss.model.AccessControlList#getGrants() @ Use getCannedACL or verify ACL requests directly instead
+org.apache.commons.compress.archivers.tar.TarArchiveInputStream#getNextTarEntry() @ Use getNextEntry instead

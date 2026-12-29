@@ -22,6 +22,7 @@ package org.apache.druid.indexing.rabbitstream.supervisor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Objects;
 import org.apache.druid.common.utils.IdUtils;
@@ -98,7 +99,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
       final TaskMaster taskMaster,
       final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       final RabbitStreamIndexTaskClientFactory taskClientFactory,
-      final ObjectMapper mapper,
+      final JsonMapper mapper,
       final RabbitStreamSupervisorSpec spec,
       final RowIngestionMetersFactory rowIngestionMetersFactory)
   {

@@ -542,7 +542,11 @@ public class OnHeapAggregateProjection implements IncrementalIndexRowSelector
     for (int i = 0; i < aggregatorFactories.length; i++) {
       final AggregatorFactory agg = aggregatorFactories[i];
       // Creates aggregators to aggregate from input into output fields
-      AggregatorAndSize aggregatorAndSize = agg.factorizeWithSize(aggSelectors.get(agg.getName()));
+      final AggregatorAndSize aggregatorAndSize = IncrementalIndex.factorizeAggWithSize(
+          agg,
+          aggSelectors.get(agg.getName()),
+          virtualSelectorFactory
+      );
       aggs[i] = aggregatorAndSize.getAggregator();
       totalInitialSizeBytes += aggregatorAndSize.getInitialSizeBytes();
       totalInitialSizeBytes += aggReferenceSize;

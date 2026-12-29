@@ -85,7 +85,7 @@ public class S3IntermediateRoleConfigTest
   @Test
   public void testIntermediateAssumeRoleArnIsBoundFromProperties()
   {
-    properties.put(PROPERTY_PREFIX + ".intermediateAssumeRoleArn", INTERMEDIATE_ROLE_ARN);
+    properties.setProperty(PROPERTY_PREFIX + ".intermediateAssumeRoleArn", INTERMEDIATE_ROLE_ARN);
 
     final S3IntermediateRoleConfig config = createInjector().getInstance(S3IntermediateRoleConfig.class);
     Assertions.assertEquals(INTERMEDIATE_ROLE_ARN, config.getIntermediateAssumeRoleArn());
@@ -94,9 +94,9 @@ public class S3IntermediateRoleConfigTest
   @Test
   public void testSiblingPropertiesUnderTheSamePrefixAreIgnored()
   {
-    properties.put(PROPERTY_PREFIX + ".intermediateAssumeRoleArn", INTERMEDIATE_ROLE_ARN);
-    properties.put(PROPERTY_PREFIX + ".accessKey", "someAccessKey");
-    properties.put(PROPERTY_PREFIX + ".retryMode", "adaptive");
+    properties.setProperty(PROPERTY_PREFIX + ".intermediateAssumeRoleArn", INTERMEDIATE_ROLE_ARN);
+    properties.setProperty(PROPERTY_PREFIX + ".accessKey", "someAccessKey");
+    properties.setProperty(PROPERTY_PREFIX + ".retryMode", "adaptive");
 
     final S3IntermediateRoleConfig config = createInjector().getInstance(S3IntermediateRoleConfig.class);
     Assertions.assertEquals(INTERMEDIATE_ROLE_ARN, config.getIntermediateAssumeRoleArn());

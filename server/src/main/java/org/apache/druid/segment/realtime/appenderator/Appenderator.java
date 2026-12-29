@@ -24,6 +24,7 @@ import com.google.common.base.Supplier;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.data.input.Committer;
 import org.apache.druid.data.input.InputRow;
+import org.apache.druid.java.util.common.parsers.ParseException;
 import org.apache.druid.query.QuerySegmentWalker;
 
 import javax.annotation.Nullable;
@@ -242,12 +243,15 @@ public interface Appenderator extends QuerySegmentWalker
    * - {@link SegmentIdWithShardSpec} - identifier of segment to which rows are being added
    * - int - positive number indicating how many summarized rows exist in this segment so far and
    * - boolean - true if {@param allowIncrementalPersists} is set to false and persist is required; false otherwise
+   * - {@link ParseException} - parse exception from adding the row, if any
    */
   class AppenderatorAddResult
   {
     private final SegmentIdWithShardSpec segmentIdentifier;
     private final int numRowsInSegment;
     private final boolean isPersistRequired;
+    @Nullable
+    private final ParseException parseException;
 
     AppenderatorAddResult(
         SegmentIdWithShardSpec identifier,
@@ -255,9 +259,20 @@ public interface Appenderator extends QuerySegmentWalker
         boolean isPersistRequired
     )
     {
+      this(identifier, numRowsInSegment, isPersistRequired, null);
+    }
+
+    AppenderatorAddResult(
+        SegmentIdWithShardSpec identifier,
+        int numRowsInSegment,
+        boolean isPersistRequired,
+        @Nullable ParseException parseException
+    )
+    {
       this.segmentIdentifier = identifier;
       this.numRowsInSegment = numRowsInSegment;
       this.isPersistRequired = isPersistRequired;
+      this.parseException = parseException;
     }
 
     SegmentIdWithShardSpec getSegmentIdentifier()
@@ -274,6 +289,16 @@ public interface Appenderator extends QuerySegmentWalker
     boolean isPersistRequired()
     {
       return isPersistRequired;
+    }
+
+    /**
+     * Returns the parse exception from adding the row, if any. The row was added only if
+     * {@link ParseException#isFromPartiallyValidRow()}.
+     */
+    @Nullable
+    public ParseException getParseException()
+    {
+      return parseException;
     }
   }
 }

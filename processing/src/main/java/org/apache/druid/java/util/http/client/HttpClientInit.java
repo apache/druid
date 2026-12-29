@@ -44,6 +44,7 @@ import java.io.FileInputStream;
 import java.security.KeyStore;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  *
@@ -52,11 +53,23 @@ public class HttpClientInit
 {
   private static final Logger log = new Logger(HttpClientInit.class);
 
+  public static final String WORKER_THREAD_NAME_PREFIX = "HttpClient-Netty-Worker-";
+
+  /**
+   * The event loop groups that were created and are not terminated yet.
+   */
+  private static final AtomicInteger LIVE_EVENT_LOOP_GROUPS = new AtomicInteger();
+
   /**
    * {@link #defaultAcceptEncoding}, checking once whether the zstd native library can be loaded.
    */
   private static final Supplier<String> DEFAULT_ACCEPT_ENCODING =
       Suppliers.memoize(() -> defaultAcceptEncoding(isZstdAvailable()));
+
+  public static int liveEventLoopGroups()
+  {
+    return LIVE_EVENT_LOOP_GROUPS.get();
+  }
 
   public static HttpClient createClient(HttpClientConfig config, Lifecycle lifecycle)
   {
@@ -152,9 +165,11 @@ public class HttpClientInit
         workerPoolSize,
         new ThreadFactoryBuilder()
             .setDaemon(true)
-            .setNameFormat("HttpClient-Netty-Worker-%s")
+            .setNameFormat(WORKER_THREAD_NAME_PREFIX + "%s")
             .build()
     );
+    LIVE_EVENT_LOOP_GROUPS.incrementAndGet();
+    eventLoopGroup.terminationFuture().addListener(future -> LIVE_EVENT_LOOP_GROUPS.decrementAndGet());
 
     final Bootstrap bootstrap = new Bootstrap();
     bootstrap.group(eventLoopGroup)

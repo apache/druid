@@ -28,6 +28,7 @@ import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.JodaUtils;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
@@ -53,13 +54,28 @@ import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.query.SystemTableAccess;
 import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
+import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
+import org.apache.druid.query.extraction.UpperExtractionFn;
 import org.apache.druid.query.filter.AndDimFilter;
+import org.apache.druid.query.filter.BoundDimFilter;
 import org.apache.druid.query.filter.DimFilter;
+import org.apache.druid.query.filter.EqualityFilter;
+import org.apache.druid.query.filter.ExpressionDimFilter;
+import org.apache.druid.query.filter.InDimFilter;
+import org.apache.druid.query.filter.LikeDimFilter;
+import org.apache.druid.query.filter.NotDimFilter;
+import org.apache.druid.query.filter.NullFilter;
+import org.apache.druid.query.filter.OrDimFilter;
+import org.apache.druid.query.filter.RangeFilter;
 import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.query.filter.TypedInFilter;
+import org.apache.druid.query.ordering.StringComparators;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.scan.ScanResultValue;
+import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.query.union.UnionQuery;
 import org.apache.druid.segment.SegmentWrangler;
 import org.apache.druid.segment.VirtualColumns;
@@ -72,9 +88,12 @@ import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
+import org.apache.druid.server.system.table.QueryContextParametersTableDescriptor;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
+import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableRowGroup;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
 import org.joda.time.Duration;
 import org.junit.jupiter.api.Assertions;
@@ -159,9 +178,10 @@ public class SystemTableQueryClientTest
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
     final SystemTableNode node = new SystemTableNode(brokerNode);
     node.addNodeRole(brokerNode.getNodeRole());
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(List.of(node));
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(List.of(node));
 
-    final SystemTableDataProvider provider = filters -> List.<Object[]>of(new Object[]{"local"});
+    final SystemTableDataProvider provider = (filters, columns, maxRows) ->
+        SystemTableRowGroup.fromRows(List.<Object[]>of(new Object[]{"local"}), columns, maxRows);
     final SystemTableSegmentWrangler segmentWrangler = new SystemTableSegmentWrangler(
         Map.of(descriptor.getTableName(), provider),
         Map.of(descriptor.getTableName(), descriptor)
@@ -236,6 +256,252 @@ public class SystemTableQueryClientTest
         e.getMessage()
     );
     Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
+  }
+
+  /**
+   * Node scans filter rows before the Broker masks them, so an access that masks values can't gather rows, and no
+   * node is queried.
+   */
+  @Test
+  public void testMaskedSystemTableIsNotGathered()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    final DirectDruidClientFactory directClientFactory = Mockito.mock(DirectDruidClientFactory.class);
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        directClientFactory,
+        Mockito.mock(QueryScheduler.class),
+        Map.of(descriptor.getTableName(), descriptor),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, Map.of("value", "hidden"));
+    final ScanQuery query = Druids.ScanQueryBuilder
+        .copy(query(descriptor, Collections.emptyMap()))
+        .dataSource(
+            new SystemTableDataSource(descriptor.getTableName()).withScope(SystemTableDataSource.Scope.CLUSTER)
+                                                                .withAccess(maskingAccess)
+        )
+        .build();
+
+    final DruidException e = Assertions.assertThrows(DruidException.class, () -> client.resolve(query));
+    Assertions.assertEquals(DruidException.Category.DEFENSIVE, e.getCategory());
+    Assertions.assertEquals(
+        "System table[server_properties] masks values, so its rows can't be gathered from other services",
+        e.getMessage()
+    );
+    Mockito.verifyNoInteractions(nodeLocator, directClientFactory);
+  }
+
+  /**
+   * A local-only table whose access masks values is read on this Broker, so the guard against gathering masked tables
+   * doesn't reject it.
+   * SQL plans every system table with the cluster scope, so this is how every masked query on the Druid engine runs.
+   */
+  @Test
+  public void testMaskedLocalOnlySystemTableIsReadLocally() throws IOException
+  {
+    final QueryContextParametersTableDescriptor descriptor = new QueryContextParametersTableDescriptor();
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        Mockito.mock(DirectDruidClientFactory.class),
+        Mockito.mock(QueryScheduler.class),
+        Map.of(descriptor.getTableName(), descriptor),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess maskingAccess = new SystemTableAccess(null, Map.of("effective_source", "UNAUTHORIZED"));
+    final ScanQuery query = Druids.ScanQueryBuilder
+        .copy(query(descriptor, Collections.emptyMap()))
+        .dataSource(clusterTable(descriptor).withAccess(maskingAccess))
+        .build();
+
+    final SystemTableQueryClient.ResolvedQuery<ScanResultValue> resolved = client.resolve(query);
+    resolved.closer().close();
+
+    final SystemTableDataSource dataSource =
+        Assertions.assertInstanceOf(SystemTableDataSource.class, resolved.query().getDataSource());
+    Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, dataSource.getScope());
+    Assertions.assertSame(maskingAccess, dataSource.getAccess());
+    Mockito.verifyNoInteractions(nodeLocator);
+  }
+
+  /**
+   * In a join of a table that only the receiving Broker serves with one gathered from every service, only the
+   * gathered table's nodes are located, and the other table is read on this Broker with its own access.
+   */
+  @Test
+  public void testLocalOnlySystemTableInJoinIsNotGathered() throws IOException
+  {
+    final SystemTableDescriptor localOnly = new TestSystemTableDescriptor()
+    {
+      @Override
+      public String getTableName()
+      {
+        return "local";
+      }
+
+      @Override
+      public boolean isLocalOnly()
+      {
+        return true;
+      }
+    };
+    final SystemTableDescriptor gathered = new TestSystemTableDescriptor()
+    {
+      @Override
+      public boolean isEmptyDiscoveryAllowed()
+      {
+        return true;
+      }
+    };
+    final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
+    Mockito.when(nodeLocator.locate(Mockito.eq(gathered), Mockito.any())).thenReturn(List.of());
+    final SystemTableQueryClient client = newClient(
+        nodeLocator,
+        Mockito.mock(DirectDruidClientFactory.class),
+        Mockito.mock(QueryScheduler.class),
+        Map.of(localOnly.getTableName(), localOnly, gathered.getTableName(), gathered),
+        nonMatchingSelfNode()
+    );
+    final SystemTableAccess localAccess = new SystemTableAccess(row -> "allowed".equals(row[0]));
+    final DataSource join = JoinDataSource.create(
+        clusterTable(localOnly).withAccess(localAccess),
+        clusterTable(gathered),
+        "j.",
+        "value == \"j.value\"",
+        JoinType.INNER,
+        null,
+        ExprMacroTable.nil(),
+        null,
+        JoinAlgorithm.BROADCAST
+    );
+    final ScanQuery query = Druids.ScanQueryBuilder.copy(query(gathered, Collections.emptyMap()))
+                                                   .dataSource(join)
+                                                   .build();
+
+    final SystemTableQueryClient.ResolvedQuery<ScanResultValue> resolved = client.resolve(query);
+    resolved.closer().close();
+
+    final List<DataSource> children = resolved.query().getDataSource().getChildren();
+    final SystemTableDataSource left = Assertions.assertInstanceOf(SystemTableDataSource.class, children.get(0));
+    Assertions.assertEquals(SystemTableDataSource.Scope.LOCAL, left.getScope());
+    Assertions.assertSame(localAccess, left.getAccess());
+    Assertions.assertInstanceOf(InlineDataSource.class, children.get(1));
+    Mockito.verify(nodeLocator).locate(Mockito.eq(gathered), Mockito.any());
+    Mockito.verifyNoMoreInteractions(nodeLocator);
+  }
+
+  private static SystemTableDataSource clusterTable(final SystemTableDescriptor descriptor)
+  {
+    return new SystemTableDataSource(descriptor.getTableName())
+        .withScope(SystemTableDataSource.Scope.CLUSTER)
+        .withAccess(SystemTableAccess.ALL_ROWS);
+  }
+
+  /**
+   * Each node reads only the columns of the table that the query reads, here a column it selects and a column it
+   * filters on. The gathered rows hold every column of the table, in the table's order, with the others null.
+   */
+  @Test
+  public void testNodeScansReadOnlyQueriedColumns()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
+    final ScanQuery query = Druids.ScanQueryBuilder.copy(query(descriptor, Collections.emptyMap()))
+                                                   .columns("property")
+                                                   .filters(new SelectorDimFilter("service_name", "druid/broker", null))
+                                                   .build();
+    final AtomicReference<ScanQuery> nodeQuery = new AtomicReference<>();
+    final TestClient client = makeClient(
+        descriptor,
+        List.of(testNode()),
+        (queryPlus, responseContext) -> {
+          nodeQuery.set((ScanQuery) queryPlus.getQuery());
+          return Sequences.simple(
+              List.of(
+                  // The columns come back in another order than the table's: rows are filled in by column name.
+                  new ScanResultValue(
+                      null,
+                      List.of("property", "service_name"),
+                      List.of((Object) new Object[]{"druid.host", "druid/broker"})
+                  )
+              )
+          );
+        }
+    );
+
+    final List<ScanResultValue> results = runToList(client, query);
+
+    Assertions.assertEquals(List.of("service_name", "property"), nodeQuery.get().getColumns());
+    Assertions.assertArrayEquals(
+        new Object[]{null, "druid/broker", null, "druid.host", null, null},
+        (Object[]) ((List<?>) results.get(0).getEvents()).get(0)
+    );
+  }
+
+  /**
+   * Each node also reads the columns that the table's row authorizer reads, since the gathered rows are authorized on
+   * the Broker. A query that reads no column of the table, as COUNT(*) does, reads one column.
+   */
+  @Test
+  public void testNodeScansReadAuthorizationColumns()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor()
+    {
+      @Override
+      public Set<String> getAuthorizationColumns()
+      {
+        return Set.of("server");
+      }
+    };
+    final ScanQuery query = Druids.ScanQueryBuilder.copy(query(descriptor, Collections.emptyMap()))
+                                                   .columns("property")
+                                                   .build();
+    final ServerPropertiesTableDescriptor plainDescriptor = new ServerPropertiesTableDescriptor();
+    final ScanQuery countQuery = Druids.ScanQueryBuilder.copy(query(plainDescriptor, Collections.emptyMap()))
+                                                        .columns("__time")
+                                                        .build();
+
+    Assertions.assertEquals(List.of("server", "property"), captureNodeQuery(descriptor, query).getColumns());
+    Assertions.assertEquals(List.of("server"), captureNodeQuery(plainDescriptor, countQuery).getColumns());
+  }
+
+  /**
+   * An aggregation reads the columns of its aggregators, including the columns their filters read, so each node reads
+   * them too.
+   */
+  @Test
+  public void testNodeScansReadColumnsOfAggregations()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
+    final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                        .dataSource(new SystemTableDataSource(descriptor.getTableName()))
+                                        .intervals(List.of(Intervals.ETERNITY))
+                                        .aggregators(
+                                            new FilteredAggregatorFactory(
+                                                new CountAggregatorFactory("count"),
+                                                new SelectorDimFilter("node_roles", "[broker]", null)
+                                            )
+                                        )
+                                        .build();
+
+    Assertions.assertEquals(List.of("node_roles"), captureNodeQuery(descriptor, query).getColumns());
+  }
+
+  /**
+   * The columns that a join reads can't be attributed to one of its system tables, so each node reads every column.
+   */
+  @Test
+  public void testNodeScansOfJoinReadEveryColumn()
+  {
+    final ServerPropertiesTableDescriptor descriptor = new ServerPropertiesTableDescriptor();
+
+    final List<ScanQuery> nodeQueries = captureNodeQueries(descriptor, selfJoin(descriptor), null, List.of("property"));
+
+    Assertions.assertFalse(nodeQueries.isEmpty());
+    for (final ScanQuery nodeQuery : nodeQueries) {
+      Assertions.assertEquals(descriptor.getRowSignature().getColumnNames(), nodeQuery.getColumns());
+    }
   }
 
   /**
@@ -534,6 +800,55 @@ public class SystemTableQueryClientTest
   }
 
   /**
+   * A table with row-level authorization keeps conjuncts that could fail on a hidden row, such as an expression, off
+   * the node scans, which run before the caller's access is applied. The resolved query still applies them.
+   */
+  @Test
+  public void testRowAuthorizedTableKeepsUnsafeConjunctsOffNodeScans()
+  {
+    final SystemTableDescriptor descriptor = new SupervisorTableDescriptor();
+    final EqualityFilter dataSourceFilter = new EqualityFilter("datasource", ColumnType.STRING, "secret", null);
+    final ScanQuery nodeQuery = captureNodeQuery(
+        descriptor,
+        Druids.newScanQueryBuilder()
+              .dataSource(new SystemTableDataSource(descriptor.getTableName()))
+              .eternityInterval()
+              .filters(
+                  new AndDimFilter(
+                      dataSourceFilter,
+                      new ExpressionDimFilter("strlen(spec) > 100", ExprMacroTable.nil())
+                  )
+              )
+              .build()
+    );
+
+    Assertions.assertEquals(dataSourceFilter, nodeQuery.getFilter());
+  }
+
+  /**
+   * The node scans of a table with row-level authorization use the server's scatter-gather limit, since a lower limit
+   * set by the caller would fail with the bytes of rows the caller may not see.
+   */
+  @Test
+  public void testRowAuthorizedTableIgnoresCallerScatterGatherLimit()
+  {
+    final SystemTableDescriptor descriptor = new SupervisorTableDescriptor();
+    final ScanQuery nodeQuery = captureNodeQuery(
+        descriptor,
+        Druids.newScanQueryBuilder()
+              .dataSource(new SystemTableDataSource(descriptor.getTableName()))
+              .eternityInterval()
+              .context(QueryContext.ofMap(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, 1L))
+              .build()
+    );
+
+    Assertions.assertEquals(
+        new ServerConfig().getMaxScatterGatherBytes(),
+        nodeQuery.context().get(QueryContextParameters.MAX_SCATTER_GATHER_BYTES)
+    );
+  }
+
+  /**
    * A virtual column that replaces a column of the table must not reach the node scans: the gathered rows must hold the
    * table's own values, which are authorized on the Broker after they are gathered. Filters on such a column aren't
    * pushed down either.
@@ -816,6 +1131,91 @@ public class SystemTableQueryClientTest
     Assertions.assertSame(failure, thrown);
   }
 
+  /**
+   * Only filters that compare raw column values with literals can be pushed to node scans, since node scans read rows
+   * before they are authorized.
+   */
+  @Test
+  public void testFiltersOnRawValuesCanBePushedToNode()
+  {
+    final DimFilter pushable = new SelectorDimFilter("supervisor_id", "supervisor-a", null);
+
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(pushable));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new InDimFilter("supervisor_id", Set.of("supervisor-a", "supervisor-b"))
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new EqualityFilter("datasource", ColumnType.STRING, "wikipedia", null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new LikeDimFilter("supervisor_id", "supervisor-%", null, null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(bound(null)));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new TypedInFilter("supervisor_id", ColumnType.STRING, List.of("supervisor-a", "supervisor-b"), null, null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new RangeFilter("supervisor_id", ColumnType.STRING, "supervisor-a", "supervisor-c", null, null, null)
+    ));
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(new NullFilter("supervisor_id", null)));
+  }
+
+  /**
+   * Expressions and extraction functions run code on the row, which may fail or reveal a hidden row, so filters that
+   * use them can't be pushed to node scans.
+   */
+  @Test
+  public void testFiltersThatTransformValuesCannotBePushedToNode()
+  {
+    final DimFilter notPushable = new ExpressionDimFilter("strlen(spec) > 10", ExprMacroTable.nil());
+
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(notPushable));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(
+        new SelectorDimFilter("supervisor_id", "SUPERVISOR-A", new UpperExtractionFn(null))
+    ));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(
+        new LikeDimFilter("supervisor_id", "SUPERVISOR-%", null, new UpperExtractionFn(null))
+    ));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(bound(new UpperExtractionFn(null))));
+  }
+
+  /**
+   * NOT, OR and AND filters can be pushed to node scans only if all their children can.
+   * One child that can't be pushed, even under an OR that another child would satisfy, keeps the whole filter back.
+   */
+  @Test
+  public void testCompositeFiltersCanBePushedToNodeOnlyIfAllChildrenCan()
+  {
+    final DimFilter pushable = new SelectorDimFilter("supervisor_id", "supervisor-a", null);
+    final DimFilter notPushable = new ExpressionDimFilter("strlen(spec) > 10", ExprMacroTable.nil());
+
+    Assertions.assertTrue(SystemTableQueryClient.canPushToNode(
+        new AndDimFilter(new OrDimFilter(pushable, bound(null)), new NotDimFilter(pushable))
+    ));
+
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(new NotDimFilter(notPushable)));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(new OrDimFilter(pushable, notPushable)));
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(new AndDimFilter(pushable, notPushable)));
+    // The filter that can't be pushed is nested two levels deep.
+    Assertions.assertFalse(SystemTableQueryClient.canPushToNode(
+        new AndDimFilter(pushable, new OrDimFilter(pushable, new NotDimFilter(notPushable)))
+    ));
+  }
+
+  private static BoundDimFilter bound(@Nullable final UpperExtractionFn extractionFn)
+  {
+    return new BoundDimFilter(
+        "supervisor_id",
+        "supervisor-a",
+        "supervisor-z",
+        false,
+        true,
+        null,
+        extractionFn,
+        StringComparators.LEXICOGRAPHIC
+    );
+  }
+
   private static TestClient makeClient(
       final SystemTableDescriptor descriptor,
       final List<DiscoveryDruidNode> discoveryNodes,
@@ -835,7 +1235,7 @@ public class SystemTableQueryClientTest
   )
   {
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(
         discoveryNodes.stream().map(discoveryNode -> {
           final SystemTableNode systemTableNode = new SystemTableNode(discoveryNode);
           systemTableNode.addNodeRole(discoveryNode.getNodeRole());
@@ -886,7 +1286,7 @@ public class SystemTableQueryClientTest
   )
   {
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(
         discoveryNodes.stream().map(discoveryNode -> {
           final SystemTableNode systemTableNode = new SystemTableNode(discoveryNode);
           systemTableNode.addNodeRole(discoveryNode.getNodeRole());
@@ -1033,12 +1433,26 @@ public class SystemTableQueryClientTest
       @Nullable final DimFilter filter
   )
   {
+    return captureNodeQueries(descriptor, dataSource, filter, null);
+  }
+
+  /**
+   * Resolves a Scan of the given columns, or of every column if null, on the datasource, and returns the Scans sent
+   * to its only node.
+   */
+  private static List<ScanQuery> captureNodeQueries(
+      final SystemTableDescriptor descriptor,
+      final DataSource dataSource,
+      @Nullable final DimFilter filter,
+      @Nullable final List<String> columns
+  )
+  {
     final List<ScanQuery> nodeQueries = new ArrayList<>();
     final SystemTableNodeLocator nodeLocator = Mockito.mock(SystemTableNodeLocator.class);
     final DiscoveryDruidNode discoveryNode = testNode();
     final SystemTableNode systemTableNode = new SystemTableNode(discoveryNode);
     systemTableNode.addNodeRole(discoveryNode.getNodeRole());
-    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor))).thenReturn(List.of(systemTableNode));
+    Mockito.when(nodeLocator.locate(Mockito.eq(descriptor), Mockito.any())).thenReturn(List.of(systemTableNode));
     final DirectDruidClientFactory directClientFactory = Mockito.mock(DirectDruidClientFactory.class);
     Mockito.when(directClientFactory.makeDirectClient(ArgumentMatchers.any())).thenAnswer(ignored -> {
       @SuppressWarnings("unchecked")
@@ -1065,6 +1479,7 @@ public class SystemTableQueryClientTest
                                  .eternityInterval()
                                  .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
                                  .filters(filter)
+                                 .columns(columns)
                                  .build();
 
     client.createRunner(query)

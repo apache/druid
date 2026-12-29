@@ -60,7 +60,10 @@ import java.util.Map;
 public abstract class StreamIndexTestBase extends EmbeddedClusterTestBase
 {
   protected final EmbeddedOverlord overlord = new EmbeddedOverlord();
-  protected final EmbeddedIndexer indexer = new EmbeddedIndexer();
+  // Allow two concurrent ingestion tasks.
+  protected final EmbeddedIndexer indexer = new EmbeddedIndexer()
+      .setServerMemory(200_000_000L) // 100 MB of configured heap per task slot
+      .addProperty("druid.worker.capacity", "2");
   protected final EmbeddedBroker broker = new EmbeddedBroker();
   protected final EmbeddedHistorical historical = new EmbeddedHistorical();
   protected final EmbeddedCoordinator coordinator = new EmbeddedCoordinator();

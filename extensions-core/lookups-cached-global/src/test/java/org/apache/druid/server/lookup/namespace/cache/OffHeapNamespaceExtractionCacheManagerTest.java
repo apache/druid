@@ -20,6 +20,7 @@
 package org.apache.druid.server.lookup.namespace.cache;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -27,7 +28,7 @@ import com.google.inject.Module;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.lookup.namespace.NamespaceExtractionModule;
 import org.junit.jupiter.api.Assertions;
@@ -40,8 +41,9 @@ public class OffHeapNamespaceExtractionCacheManagerTest
   @Test
   public void testInjection()
   {
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             new Module()
             {
@@ -59,7 +61,7 @@ public class OffHeapNamespaceExtractionCacheManagerTest
     );
     final Properties properties = injector.getInstance(Properties.class);
     properties.clear();
-    properties.put(NamespaceExtractionModule.TYPE_PREFIX, "offHeap");
+    properties.setProperty(NamespaceExtractionModule.TYPE_PREFIX, "offHeap");
     final NamespaceExtractionCacheManager manager = injector.getInstance(NamespaceExtractionCacheManager.class);
     Assertions.assertEquals(OffHeapNamespaceExtractionCacheManager.class, manager.getClass());
   }

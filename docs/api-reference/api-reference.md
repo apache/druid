@@ -46,6 +46,7 @@ Druid version. Only enable it when clients are authorized to receive this inform
 * [Druid SQL queries](./sql-api.md) to submit SQL queries using the Druid SQL API.
 * [SQL-based ingestion](./sql-ingestion-api.md) to submit SQL-based batch ingestion requests.
 * [JSON querying](./json-querying-api.md) to submit JSON-based native queries.
+* [Sampler](./sampler-api.md) to preview how an ingestion spec parses input rows.
 * [Tasks](./tasks-api.md) to manage data ingestion operations.
 * [Supervisors](./supervisor-api.md) to manage supervisors for data ingestion lifecycle and data processing.
 * [Retention rules](./retention-rules-api.md) to define and manage data retention rules across datasources.

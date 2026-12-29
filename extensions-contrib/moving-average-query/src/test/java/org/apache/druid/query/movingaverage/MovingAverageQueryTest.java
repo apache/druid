@@ -48,7 +48,7 @@ import org.apache.druid.guice.QueryRunnerFactoryModule;
 import org.apache.druid.guice.QueryableModule;
 import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.guava.Accumulators;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
@@ -79,7 +79,6 @@ import org.apache.druid.server.scheduling.ManualQueryPrioritizationStrategy;
 import org.apache.druid.server.scheduling.NoQueryLaningStrategy;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.TimelineLookup;
-import org.apache.druid.utils.JvmUtils;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -177,7 +176,7 @@ public class MovingAverageQueryTest extends InitializedNullHandlingTest
 
     System.setProperty("druid.processing.buffer.sizeBytes", "655360");
     Injector baseInjector = GuiceInjectors.makeStartupInjector();
-    Injector injector = Initialization.makeInjectorWithModules(baseInjector, modules);
+    Injector injector = ServerInjectorBuilder.makeServerInjector(baseInjector, ImmutableSet.of(), modules);
 
     jsonMapper = injector.getInstance(ObjectMapper.class);
     conglomerate = injector.getInstance(QueryRunnerFactoryConglomerate.class);
@@ -396,7 +395,7 @@ public class MovingAverageQueryTest extends InitializedNullHandlingTest
         serverConfig,
         null,
         new CacheConfig(),
-        new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+        new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1),
         new SubqueryCountStatsProvider(),
         new DefaultGenericQueryMetricsFactory()
     );

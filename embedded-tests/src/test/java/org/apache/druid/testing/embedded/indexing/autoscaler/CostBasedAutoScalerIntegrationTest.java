@@ -76,6 +76,9 @@ public class CostBasedAutoScalerIntegrationTest extends StreamIndexTestBase
   @Override
   public EmbeddedDruidCluster createCluster()
   {
+    // Allow up to ten concurrent ingestion tasks
+    indexer.setServerMemory(1_000_000_000L) // 100 MB of configured heap per task slot
+           .addProperty("druid.worker.capacity", "10");
     // Emit supervisor lag metrics frequently so that tests can wait on them
     overlord.addProperty("druid.monitoring.emissionPeriod", "PT1s");
     return super
