@@ -223,7 +223,7 @@
   "compactTask/availableSlot/count" : { "dimensions" : [], "type" : "count" },
   "compactTask/cancelled/count" : { "dimensions" : ["dataSource"], "type" : "count" },
   "compact/createJobs/time" : { "dimensions" : ["dataSource"], "type" : "timer" },
-  "compact/createJobs/count" : { "dimensions" : ["dataSource"], "type" : "count" },
+  "compact/createJobs/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
   "compact/runScheduler/time" : { "dimensions" : [], "type" : "timer" },
 
   "segment/waitCompact/bytes" : { "dimensions" : ["dataSource"], "type" : "gauge" },
