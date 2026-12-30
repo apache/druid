@@ -104,6 +104,8 @@ import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.utils.CollectionUtils;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.joda.time.DateTime;
+import org.joda.time.Duration;
+import org.joda.time.Period;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletRequest;
@@ -264,11 +266,23 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   private volatile RecordSupplier<PartitionIdType, SequenceOffsetType, RecordType> recordSupplier;
 
   protected volatile boolean pauseRequested = false;
-  // Publish each reset as a unit so the ingestion loop sees the matching delay and stopwatch.
+  // Publish each reset as a unit so the ingestion loop sees the matching interval and stopwatch.
   private volatile CheckpointTimer checkpointTimer;
 
-  private record CheckpointTimer(long deadlineMillis, long delayMillis, Stopwatch stopwatch)
+  private record CheckpointTimer(DateTime expectedCheckpointTime, Duration checkpointInterval, Stopwatch stopwatch)
   {
+    static CheckpointTimer create(final DateTime now, final Period handoffPeriod, final Stopwatch stopwatch)
+    {
+      // A calendar month has no fixed duration. Resolve it at the start of this interval.
+      final Duration checkpointInterval = handoffPeriod.toDurationFrom(now);
+      return new CheckpointTimer(now.plus(checkpointInterval), checkpointInterval, stopwatch);
+    }
+
+    boolean isDue()
+    {
+      // Measure elapsed time so wall-clock adjustments cannot move the checkpoint.
+      return stopwatch.millisElapsed() > checkpointInterval.getMillis();
+    }
   }
 
   private final Lock sequencesLock = new ReentrantLock();
@@ -2235,16 +2249,13 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   @VisibleForTesting
   void resetNextCheckpointTime(final DateTime now, final Stopwatch stopwatch)
   {
-    // Resolve calendar periods once in UTC. Clock corrections after this point must not move the checkpoint.
-    final long deadlineMillis = now.plus(tuningConfig.getIntermediateHandoffPeriod()).getMillis();
-    checkpointTimer = new CheckpointTimer(deadlineMillis, deadlineMillis - now.getMillis(), stopwatch);
+    checkpointTimer = CheckpointTimer.create(now, tuningConfig.getIntermediateHandoffPeriod(), stopwatch);
   }
 
   @VisibleForTesting
   boolean isCheckpointDue()
   {
-    final CheckpointTimer timer = checkpointTimer;
-    return timer.stopwatch().millisElapsed() > timer.delayMillis();
+    return checkpointTimer.isDue();
   }
 
   @VisibleForTesting
@@ -2388,7 +2399,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   @VisibleForTesting
   public long getNextCheckpointTime()
   {
-    return checkpointTimer.deadlineMillis();
+    return checkpointTimer.expectedCheckpointTime().getMillis();
   }
 
   /**
