@@ -30,6 +30,7 @@ import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.server.initialization.HttpServerCompression;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.eclipse.jetty.http.UriCompliance;
+import org.joda.time.Period;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -65,6 +66,7 @@ public class ServerConfigTest
         defaultConfig.getMaxSubqueryBytes(),
         defaultConfig.isuseNestedForUnknownTypeInSubquery(),
         defaultConfig.getMaxQueryTimeout(),
+        1000L,
         defaultConfig.getMaxRequestHeaderSize(),
         defaultConfig.getGracefulShutdownTimeout(),
         defaultConfig.getUnannouncePropagationDelay(),
@@ -101,6 +103,27 @@ public class ServerConfigTest
     Assertions.assertEquals(UriCompliance.RFC3986, modifiedConfig2.getUriCompliance());
     Assertions.assertFalse(modifiedConfig2.isEnforceStrictSNIHostChecking());
     Assertions.assertEquals(512, modifiedConfig2.getHeaderCacheSize());
+    Assertions.assertEquals(1000L, modifiedConfig2.getMaxNodeWorkBudgetMs());
+  }
+
+  @Test
+  public void testNodeWorkBudgetCeiling()
+  {
+    final Properties properties = new Properties();
+    Assertions.assertEquals(0L, fromProperties(properties).getMaxNodeWorkBudgetMs());
+    properties.setProperty("druid.server.http.maxNodeWorkBudgetMs", "1000");
+    final ServerConfig configured = fromProperties(properties);
+    Assertions.assertEquals(1000L, configured.getMaxNodeWorkBudgetMs());
+    Assertions.assertEquals(
+        1000L,
+        configured.withGracefulShutdownTimeout(Period.seconds(10)).getMaxNodeWorkBudgetMs()
+    );
+    Assertions.assertEquals(
+        1000L,
+        configured.withUnannouncePropagationDelay(Period.seconds(5)).getMaxNodeWorkBudgetMs()
+    );
+    properties.setProperty("druid.server.http.maxNodeWorkBudgetMs", "-1");
+    Assertions.assertThrows(RuntimeException.class, () -> fromProperties(properties));
   }
 
   @Test

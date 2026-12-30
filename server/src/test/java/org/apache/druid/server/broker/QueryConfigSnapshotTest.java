@@ -53,4 +53,40 @@ class QueryConfigSnapshotTest
         snapshot.resolveContext(query, Set.of("key", "key2"))
     );
   }
+
+  @Test
+  void testClientCanOverrideNodeWorkDefaults()
+  {
+    final QueryConfigSnapshot snapshot = new QueryConfigSnapshot(
+        QueryContext.of(Map.of("nodeWorkBudgetMs", 1000, "nodeWorkBudgetMonitorOnly", false)),
+        null
+    );
+    for (final long requested : new long[]{0, 500, 2000}) {
+      final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                          .dataSource("foo")
+                                          .intervals("2000/2001")
+                                          .context(Map.of("nodeWorkBudgetMs", requested, "nodeWorkBudgetMonitorOnly", true))
+                                          .build();
+      final Map<String, Object> resolved = snapshot.resolveContext(query, query.getContext().keySet());
+      Assertions.assertEquals(requested, resolved.get("nodeWorkBudgetMs"));
+      Assertions.assertEquals(true, resolved.get("nodeWorkBudgetMonitorOnly"));
+    }
+  }
+
+  @Test
+  void testClientCanEnforceMonitorDefault()
+  {
+    final QueryConfigSnapshot snapshot = new QueryConfigSnapshot(
+        QueryContext.of(Map.of("nodeWorkBudgetMs", 1000)),
+        null
+    );
+    final TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                        .dataSource("foo")
+                                        .intervals("2000/2001")
+                                        .context(Map.of("nodeWorkBudgetMs", 500L, "nodeWorkBudgetMonitorOnly", false))
+                                        .build();
+    final Map<String, Object> resolved = snapshot.resolveContext(query, query.getContext().keySet());
+    Assertions.assertEquals(500L, resolved.get("nodeWorkBudgetMs"));
+    Assertions.assertEquals(false, resolved.get("nodeWorkBudgetMonitorOnly"));
+  }
 }

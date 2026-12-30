@@ -263,16 +263,20 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
                                       Closeable grouperReleaser = grouperHolder.increment()
                                   ) {
                                     try {
-                                      // Return false if resources were exhausted.
-                                      return input.run(queryPlusForRunners, responseContext)
-                                                  .accumulate(AggregateResult.ok(), accumulator);
+                                      // Raise resource errors inside the task so guards preserve their reason.
+                                      final AggregateResult result = input.run(queryPlusForRunners, responseContext)
+                                                                          .accumulate(AggregateResult.ok(), accumulator);
+                                      if (!result.isOk()) {
+                                        throw new ResourceLimitExceededException(result.getReason());
+                                      }
+                                      return result;
                                     }
                                     finally {
                                       // Clear worker references before releasing the grouper and its merge buffer.
                                       grouper.clearThreadLocalState();
                                     }
                                   }
-                                  catch (QueryInterruptedException | QueryTimeoutException e) {
+                                  catch (QueryInterruptedException | QueryTimeoutException | ResourceLimitExceededException e) {
                                     throw e;
                                   }
                                   catch (Exception e) {
@@ -385,13 +389,10 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
         throw new QueryTimeoutException();
       }
 
-      final List<AggregateResult> results = hasTimeout ? future.get(timeout, TimeUnit.MILLISECONDS) : future.get();
-
-      for (AggregateResult result : results) {
-        if (!result.isOk()) {
-          GuavaUtils.cancelAll(true, future, futures);
-          throw new ResourceLimitExceededException(result.getReason());
-        }
+      if (hasTimeout) {
+        future.get(timeout, TimeUnit.MILLISECONDS);
+      } else {
+        future.get();
       }
     }
     catch (InterruptedException | CancellationException e) {
@@ -411,6 +412,9 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
       // Nested per-segment future timeout
       if (cause instanceof TimeoutException) {
         throw new QueryTimeoutException(StringUtils.nonStrictFormat("Query timeout, cancelling pending results for query [%s]. Per-segment timeout exceeded.", query.getId()));
+      }
+      if (cause instanceof ResourceLimitExceededException) {
+        throw (ResourceLimitExceededException) cause;
       }
       if (cause instanceof DruidException) {
         throw (DruidException) cause;

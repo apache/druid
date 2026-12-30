@@ -190,6 +190,28 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 |**Engine**|Native|
 |**Since**|0.18.0|
 
+### `nodeWorkBudgetMonitorOnly`
+
+| | |
+|---|---|
+|**Description**|Emit node work metrics and log breaches without failing the query. Validate estimates in monitor mode before setting this to false. Client context overrides the Broker default for this setting. A positive Historical `druid.server.http.maxNodeWorkBudgetMs` always enforces its ceiling.|
+|**Type**|Boolean|
+|**Default**|`true`|
+|**Query**|JSON, SQL|
+|**Engine**|Native|
+|**Since**|40.0.0|
+
+### `nodeWorkBudgetMs`
+
+| | |
+|---|---|
+|**Description**|Summed elapsed segment-task budget per Historical native execution, in worker milliseconds. Zero disables the guard when no Historical ceiling is configured. Applies to topN, timeseries and groupBy. The budget excludes queue wait and segment loading. Running work is checked every 100 ms and at segment completion. After the first 16 started tasks finish and one worker second is observed, also reject if the estimated total exceeds 1.5 times the budget. Cancellation is cooperative and can overshoot the limit. Client context overrides Broker defaults. The explicit Historical `druid.server.http.maxNodeWorkBudgetMs` ceiling cannot be relaxed by client context.|
+|**Type**|Long in [0, 9223372036854775807]|
+|**Default**|`0`|
+|**Query**|JSON, SQL|
+|**Engine**|Native|
+|**Since**|40.0.0|
+
 ### `noProjections`
 
 | | |
