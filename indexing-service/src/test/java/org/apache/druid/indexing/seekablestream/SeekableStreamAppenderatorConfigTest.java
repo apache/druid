@@ -352,7 +352,7 @@ public class SeekableStreamAppenderatorConfigTest
           numMergeBuffers,
           null,
           null,
-          new DruidProcessingBufferConfig(HumanReadableBytes.valueOf(bufferSize), null, null),
+          new DruidProcessingBufferConfig(HumanReadableBytes.valueOf(bufferSize), null, null, null),
           null,
           null,
           new RuntimeInfo()

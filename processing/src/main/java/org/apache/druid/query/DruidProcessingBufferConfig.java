@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.HumanReadableBytes;
+import org.apache.druid.java.util.common.HumanReadableBytesRange;
 
 import javax.annotation.Nullable;
 
@@ -35,6 +36,15 @@ public class DruidProcessingBufferConfig
   @JsonProperty
   private final HumanReadableBytes sizeBytes;
 
+  /**
+   * Size of the buffers in the Broker's intermediate results pool, or null to use {@link #sizeBytes}.
+   * Only the Broker uses this.
+   */
+  @JsonProperty
+  @Nullable
+  @HumanReadableBytesRange(min = 1, max = Integer.MAX_VALUE)
+  private final HumanReadableBytes intermediateSizeBytes;
+
   @JsonProperty
   private final int poolCacheMaxCount;
 
@@ -44,11 +54,13 @@ public class DruidProcessingBufferConfig
   @JsonCreator
   public DruidProcessingBufferConfig(
       @JsonProperty("sizeBytes") @Nullable HumanReadableBytes sizeBytes,
+      @JsonProperty("intermediateSizeBytes") @Nullable HumanReadableBytes intermediateSizeBytes,
       @JsonProperty("poolCacheMaxCount") @Nullable Integer poolCacheMaxCount,
       @JsonProperty("poolCacheInitialCount") @Nullable Integer poolCacheInitialCount
   )
   {
     this.sizeBytes = Configs.valueOrDefault(sizeBytes, DEFAULT_PROCESSING_BUFFER_SIZE_BYTES);
+    this.intermediateSizeBytes = intermediateSizeBytes;
     this.poolCacheInitialCount = Configs.valueOrDefault(
         poolCacheInitialCount,
         DEFAULT_INITIAL_BUFFERS_FOR_INTERMEDIATE_POOL
@@ -58,12 +70,18 @@ public class DruidProcessingBufferConfig
 
   public DruidProcessingBufferConfig()
   {
-    this(null, null, null);
+    this(null, null, null, null);
   }
 
   public HumanReadableBytes getBufferSize()
   {
     return sizeBytes;
+  }
+
+  @Nullable
+  public HumanReadableBytes getIntermediateBufferSize()
+  {
+    return intermediateSizeBytes;
   }
 
   public int getPoolCacheMaxCount()

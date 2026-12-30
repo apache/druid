@@ -30,6 +30,7 @@ import org.apache.druid.collections.BlockingPool;
 import org.apache.druid.collections.DummyBlockingPool;
 import org.apache.druid.collections.DummyNonBlockingPool;
 import org.apache.druid.collections.NonBlockingPool;
+import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.guice.annotations.Global;
 import org.apache.druid.guice.annotations.Merging;
 import org.apache.druid.guice.annotations.Smile;
@@ -45,6 +46,7 @@ import org.apache.druid.query.groupby.GroupByResourcesReservationPool;
 import org.apache.druid.utils.RuntimeInfo;
 
 import java.nio.ByteBuffer;
+import java.util.Set;
 
 /**
  * This module fulfills the dependency injection of query processing and caching resources: buffer pools and
@@ -109,7 +111,7 @@ public class PeonProcessingModule implements Module
   )
   {
     if (task.getPeonProcessingModuleConfig().hasProcessingBuffers()) {
-      return DruidProcessingModule.createIntermediateResultsPool(config, runtimeInfo);
+      return DruidProcessingModule.createIntermediateResultsPool(config, runtimeInfo, Set.of(NodeRole.PEON));
     } else {
       return DummyNonBlockingPool.instance();
     }

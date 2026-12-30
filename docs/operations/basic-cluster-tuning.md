@@ -134,10 +134,15 @@ If caching is enabled on the Broker, the cache is stored on heap, sized by `drui
 
 #### Direct memory sizing
 
-On the Broker, the amount of direct memory needed depends on how many merge buffers (used for merging GroupBys) are configured. The Broker does not generally need processing threads or processing buffers, as query results are merged on-heap in the HTTP connection threads instead.
+On the Broker, the amount of direct memory needed depends on how many merge buffers (used for merging GroupBys) are configured, and how many queries the Broker runs itself at the same time.
+The Broker merges query results from data servers on-heap in the HTTP connection threads, without processing buffers.
+It does use processing buffers for the queries that it runs itself, such as those on inline data, lookups, and system tables that use the Druid engine.
 
 - `druid.processing.buffer.sizeBytes` can be set to 500MiB.
+- `druid.processing.buffer.intermediateSizeBytes` can be set to `64MiB`. It sets the size of the processing buffers. If not set, they have the same size as the merge buffers.
 - `druid.processing.numMergeBuffers`: set this to the same value as on Historicals or a bit higher
+
+See [Broker processing configuration](../configuration/index.md#processing-1) for more details.
 
 #### Connection pool sizing
 
@@ -173,7 +178,7 @@ If you need Broker HA, you can deploy 2 initially and then use the 1:15 ratio gu
 To estimate total memory usage of the Broker under these guidelines:
 
 - Heap: allocated heap size
-- Direct Memory: `(druid.processing.numMergeBuffers + 1) * druid.processing.buffer.sizeBytes`
+- Direct Memory: `druid.processing.buffer.sizeBytes * druid.processing.numMergeBuffers + N * druid.processing.buffer.intermediateSizeBytes`, where `N` is the number of concurrent queries that the Broker runs itself, and at least 1
 
 ### Middle Manager
 
@@ -322,7 +327,7 @@ The TopN and GroupBy queries use these buffers to store intermediate computed re
 
 If you plan to issue GroupBy queries, `druid.processing.numMergeBuffers` is an important configuration property.
 
-GroupBy queries use an additional pool of off-heap buffers for merging query results. These buffers have the same size as the processing buffers described above, set by the `druid.processing.buffer.sizeBytes` property.
+GroupBy queries use an additional pool of off-heap buffers for merging query results. These buffers have the same size as the processing buffers described above, set by the `druid.processing.buffer.sizeBytes` property. On the Broker, `druid.processing.buffer.intermediateSizeBytes` can set a different size for the processing buffers.
 
 Non-nested GroupBy queries require 1 merge buffer per query, while a nested GroupBy query requires 2 merge buffers (regardless of the depth of nesting).
 

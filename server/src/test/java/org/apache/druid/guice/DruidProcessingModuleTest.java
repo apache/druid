@@ -20,11 +20,15 @@
 package org.apache.druid.guice;
 
 import com.google.inject.ProvisionException;
+import org.apache.druid.discovery.NodeRole;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+
+import java.util.Set;
 
 
 public class DruidProcessingModuleTest
@@ -59,9 +63,44 @@ public class DruidProcessingModuleTest
               return Integer.MAX_VALUE;
             }
           },
-          new RuntimeInfo()
+          new RuntimeInfo(),
+          Set.of(NodeRole.HISTORICAL)
       );
     });
+  }
+
+  @Test
+  public void testAllocationFailureNamesServerAndSettings()
+  {
+    final DruidProcessingConfig config = new DruidProcessingConfig()
+    {
+      @Override
+      public int intermediateComputeSizeBytes()
+      {
+        return 1024;
+      }
+    };
+    final OutOfMemoryError oom = new OutOfMemoryError("Cannot reserve direct buffer memory");
+
+    final DruidException e =
+        DruidProcessingModule.processingBufferAllocationFailure(config, Set.of(NodeRole.HISTORICAL), oom);
+    Assertions.assertEquals(
+        "Not enough direct memory on historical to allocate a processing buffer of size[1,024]. "
+        + "Increase -XX:MaxDirectMemorySize, or reduce druid.processing.buffer.sizeBytes, "
+        + "druid.processing.numThreads, or druid.processing.numMergeBuffers. "
+        + "Cause: Cannot reserve direct buffer memory",
+        e.getMessage()
+    );
+    Assertions.assertEquals(DruidException.Persona.OPERATOR, e.getTargetPersona());
+    Assertions.assertEquals(DruidException.Category.CAPACITY_EXCEEDED, e.getCategory());
+    Assertions.assertSame(oom, e.getCause());
+
+    // Command line tools have no role.
+    Assertions.assertTrue(
+        DruidProcessingModule.processingBufferAllocationFailure(config, Set.of(), oom)
+                             .getMessage()
+                             .startsWith("Not enough direct memory on this process to allocate")
+    );
   }
 
   @Test
@@ -78,6 +117,6 @@ public class DruidProcessingModuleTest
 
     DruidProcessingModule module = new DruidProcessingModule();
     config.getNumInitalBuffersForIntermediatePool();
-    module.getIntermediateResultsPool(config, new RuntimeInfo());
+    module.getIntermediateResultsPool(config, new RuntimeInfo(), Set.of(NodeRole.HISTORICAL));
   }
 }

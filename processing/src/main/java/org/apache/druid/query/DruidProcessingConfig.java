@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JacksonInject;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.annotations.VisibleForTesting;
+import jakarta.validation.Valid;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.IAE;
@@ -48,6 +49,7 @@ public class DruidProcessingConfig implements ColumnConfig
   @JsonProperty
   private final String tmpDir;
   @JsonProperty
+  @Valid
   private final DruidProcessingBufferConfig buffer;
   @JsonProperty
   private final DruidProcessingIndexesConfig indexes;
@@ -178,6 +180,16 @@ public class DruidProcessingConfig implements ColumnConfig
   {
 
     return computedBufferSizeBytes.get();
+  }
+
+  /**
+   * Size of the buffers in the Broker's intermediate results pool.
+   * Unlike {@link #intermediateComputeSizeBytes()}, this doesn't affect the merge buffers.
+   */
+  public int getIntermediatePoolBufferSize()
+  {
+    final HumanReadableBytes configured = buffer.getIntermediateBufferSize();
+    return configured == null ? intermediateComputeSizeBytes() : configured.getBytesInInt();
   }
 
   public int poolCacheMaxCount()

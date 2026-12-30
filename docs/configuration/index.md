@@ -1924,12 +1924,13 @@ Druid broker can optionally retry queries internally for transient errors.
 
 ##### Processing
 
-The broker uses processing configs for nested groupBy queries.
+The Broker uses processing configs for nested groupBy queries, and for queries that it runs itself, such as those on inline data, lookups, and system tables that use the Druid engine.
 
 |Property|Description|Default|
 |--------|-----------|-------|
-|`druid.processing.buffer.sizeBytes`|This specifies a buffer size (less than 2GiB) for the storage of intermediate results. The computation engine in both the Historical and Realtime processes will use a scratch buffer of this size to do all of their intermediate computations off-heap. Larger values allow for more aggregations in a single pass over the data while smaller values can require more passes depending on the query that is being executed. [Human-readable format](human-readable-byte.md) is supported.|auto (max 1GiB)|
-|`druid.processing.buffer.poolCacheInitialCount`|initializes the number of buffers allocated on the intermediate results pool. Note that pool can create more buffers if necessary.|`0`|
+|`druid.processing.buffer.sizeBytes`|Size (less than 2GiB) of each merge buffer. The Broker uses merge buffers to merge the results of groupBy queries off-heap, and allocates all `druid.processing.numMergeBuffers` of them at startup. A larger buffer lets a query merge more groups before it has to spill to disk, or fail if spilling is disabled. This is also the size of each processing buffer, unless `druid.processing.buffer.intermediateSizeBytes` is set. [Human-readable format](human-readable-byte.md) is supported.|auto (max 1GiB)|
+|`druid.processing.buffer.intermediateSizeBytes`|Size (less than 2GiB) of each processing buffer, also called an intermediate buffer. The Broker uses processing buffers to aggregate rows off-heap in the queries that it runs itself, and allocates them when needed. This property does not affect merge buffers. A smaller buffer lets more queries run at the same time, but can require more passes for queries with many groups. It must be large enough to hold the aggregates of at least one group. Only the Broker uses this property. [Human-readable format](human-readable-byte.md) is supported.|`druid.processing.buffer.sizeBytes`|
+|`druid.processing.buffer.poolCacheInitialCount`|Number of processing buffers to allocate at startup. The pool can create more buffers if necessary.|`0`|
 |`druid.processing.buffer.poolCacheMaxCount`|processing buffer pool caches the buffers for later use, this is the maximum count cache will grow to. note that pool can create more buffers than it can cache if necessary.|`Integer.MAX_VALUE`|
 |`druid.processing.numMergeBuffers`|The number of direct memory buffers available for merging query results. The buffers are sized by `druid.processing.buffer.sizeBytes`. This property is effectively a concurrency limit for queries that require merging buffers. If you are using any queries that require merge buffers (currently, just groupBy) then you should have at least two of these.|`max(2, druid.processing.numThreads / 4)`|
 |`druid.processing.fifo`|If the processing queue should treat tasks of equal priority in a FIFO manner|`true`|
@@ -1942,10 +1943,14 @@ The broker uses processing configs for nested groupBy queries.
 |`druid.processing.merge.initialYieldNumRows`|Number of rows to yield per ForkJoinPool merge task, before forking off a new task to continue merging sequences.|16384|
 |`druid.processing.merge.smallBatchNumRows`|Size of result batches to operate on in ForkJoinPool merge tasks.|4096|
 
-The amount of direct memory needed by Druid is at least
-`druid.processing.buffer.sizeBytes * (druid.processing.numMergeBuffers + 1)`. You can
-ensure at least this amount of direct memory is available by providing `-XX:MaxDirectMemorySize=<VALUE>` at the command
-line.
+The amount of direct memory needed by the Broker is at least:
+
+`druid.processing.buffer.sizeBytes * druid.processing.numMergeBuffers + N * druid.processing.buffer.intermediateSizeBytes`
+
+`N` is the number of concurrent queries that the Broker runs itself, such as those on inline data, lookups, and system tables that use the Druid engine.
+Use at least 1 for `N`, because the Broker does not start without enough direct memory for one processing buffer.
+Set `-XX:MaxDirectMemorySize=<VALUE>` to at least this amount.
+To support a larger `N` with the same amount of direct memory, set `druid.processing.buffer.intermediateSizeBytes` to a small size such as `64MiB`.
 
 ##### Broker query configuration
 

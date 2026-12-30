@@ -19,11 +19,13 @@
 
 package org.apache.druid.offheap;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Supplier;
 import org.apache.druid.java.util.common.logger.Logger;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 public class OffheapBufferGenerator implements Supplier<ByteBuffer>
 {
@@ -31,12 +33,36 @@ public class OffheapBufferGenerator implements Supplier<ByteBuffer>
 
   private final String description;
   private final int computationBufferSize;
+  private final Function<OutOfMemoryError, RuntimeException> outOfMemoryHandler;
   private final AtomicLong count = new AtomicLong(0);
 
+  /**
+   * Creates a generator that throws the original {@link OutOfMemoryError} if a buffer can't be allocated.
+   */
   public OffheapBufferGenerator(String description, int computationBufferSize)
+  {
+    this(
+        description,
+        computationBufferSize,
+        e -> {
+          throw e;
+        }
+    );
+  }
+
+  /**
+   * @param outOfMemoryHandler returns the exception to throw if there isn't enough direct memory for a buffer.
+   *                           The JVM's error doesn't say what the memory was for, but the caller knows.
+   */
+  public OffheapBufferGenerator(
+      final String description,
+      final int computationBufferSize,
+      final Function<OutOfMemoryError, RuntimeException> outOfMemoryHandler
+  )
   {
     this.description = description;
     this.computationBufferSize = computationBufferSize;
+    this.outOfMemoryHandler = outOfMemoryHandler;
   }
 
   @Override
@@ -49,6 +75,17 @@ public class OffheapBufferGenerator implements Supplier<ByteBuffer>
         computationBufferSize
     );
 
-    return ByteBuffer.allocateDirect(computationBufferSize);
+    try {
+      return allocate(computationBufferSize);
+    }
+    catch (OutOfMemoryError e) {
+      throw outOfMemoryHandler.apply(e);
+    }
+  }
+
+  @VisibleForTesting
+  ByteBuffer allocate(final int size)
+  {
+    return ByteBuffer.allocateDirect(size);
   }
 }

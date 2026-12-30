@@ -29,6 +29,8 @@ import org.apache.druid.guice.StartupInjectorBuilder;
 import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Properties;
 
@@ -167,6 +169,46 @@ public class DruidProcessingConfigTest
     );
 
     Assertions.assertTrue(t.getMessage().contains("druid.processing.buffer.sizeBytes must be less than 2GiB"));
+  }
+
+  @Test
+  public void testIntermediatePoolBufferSizeDefaultsToSizeBytes()
+  {
+    final Properties props = new Properties();
+    props.setProperty("druid.processing.buffer.sizeBytes", "100MiB");
+    final DruidProcessingConfig config = makeInjector(NUM_PROCESSORS, DIRECT_SIZE, HEAP_SIZE, props)
+        .getInstance(DruidProcessingConfig.class);
+
+    Assertions.assertEquals(100 * 1024 * 1024, config.getIntermediatePoolBufferSize());
+  }
+
+  @Test
+  public void testIntermediatePoolBufferSizeOverride()
+  {
+    final Properties props = new Properties();
+    props.setProperty("druid.processing.buffer.sizeBytes", "100MiB");
+    props.setProperty("druid.processing.buffer.intermediateSizeBytes", "64KiB");
+    final DruidProcessingConfig config = makeInjector(NUM_PROCESSORS, DIRECT_SIZE, HEAP_SIZE, props)
+        .getInstance(DruidProcessingConfig.class);
+
+    Assertions.assertEquals(64 * 1024, config.getIntermediatePoolBufferSize());
+    Assertions.assertEquals(100 * 1024 * 1024, config.intermediateComputeSizeBytes());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0", "2GiB"})
+  public void testInvalidIntermediateSizeBytes(final String size)
+  {
+    final Properties props = new Properties();
+    props.setProperty("druid.processing.buffer.intermediateSizeBytes", size);
+    final Injector injector = makeInjector(NUM_PROCESSORS, DIRECT_SIZE, HEAP_SIZE, props);
+
+    ExceptionMatcher
+        .of(ProvisionException.class)
+        .expectMessageContains(
+            "druid.processing.buffer.intermediateSizeBytes - value must be in the range of [1, 2147483647]"
+        )
+        .assertThrowsAndMatches(() -> injector.getInstance(DruidProcessingConfig.class));
   }
 
   private static Injector makeInjector(int numProcessors, long directMemorySize, long heapSize)
