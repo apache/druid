@@ -115,6 +115,18 @@ public class HumanReadableBytesTest
   }
 
   @Test
+  public void testSignedByteLimits()
+  {
+    final String minimum = Long.toString(Long.MIN_VALUE);
+    Assertions.assertEquals(Long.MIN_VALUE, HumanReadableBytes.parse(minimum, true));
+    Assertions.assertEquals(Long.MIN_VALUE, HumanReadableBytes.parse("-8192 PiB", true));
+    Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse(minimum));
+    Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse("-9223372036854775809", true));
+    Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse("-8193 PiB", true));
+    Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse("8192 PiB", true));
+  }
+
+  @Test
   public void testNegativeWhenNotAllowed()
   {
     Assertions.assertThrows(IAE.class, () -> HumanReadableBytes.parse("-2K"));
@@ -471,6 +483,15 @@ public class HumanReadableBytesTest
     String serialized = mapper.writeValueAsString(bytes);
     HumanReadableBytes deserialized = mapper.readValue(serialized, HumanReadableBytes.class);
     Assertions.assertEquals(bytes, deserialized);
+  }
+
+  @Test
+  public void testGetIntLowerBound()
+  {
+    Assertions.assertEquals(Integer.MIN_VALUE, HumanReadableBytes.valueOf(Integer.MIN_VALUE).getBytesInInt());
+    final HumanReadableBytes tooSmall = HumanReadableBytes.valueOf((long) Integer.MIN_VALUE - 1);
+    Assertions.assertThrows(ISE.class, tooSmall::getBytesInInt);
+    Assertions.assertThrows(ISE.class, HumanReadableBytes.valueOf(Long.MIN_VALUE)::getBytesInInt);
   }
 
   @Test
