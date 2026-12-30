@@ -23,10 +23,15 @@ import io.prometheus.client.Gauge;
 import io.prometheus.client.Histogram;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.server.coordinator.stats.CoordinatorStat;
+import org.apache.druid.server.coordinator.stats.Stats;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class MetricsTest
@@ -189,4 +194,23 @@ public class MetricsTest
     );
   }
 
+  @Test
+  public void testDefaultMetricsContainAllEmittedCoordinatorStats() throws IllegalAccessException
+  {
+    final List<String> emittedMetrics = new ArrayList<>();
+    for (Class<?> statGroup : Stats.class.getDeclaredClasses()) {
+      for (Field field : statGroup.getFields()) {
+        if (field.get(null) instanceof CoordinatorStat stat && stat.shouldEmit()) {
+          emittedMetrics.add(stat.getMetricName());
+        }
+      }
+    }
+    Assertions.assertFalse(emittedMetrics.isEmpty());
+
+    final PrometheusEmitterConfig config = new PrometheusEmitterConfig(null, "test_9", null, null, null, true, true, null, null, null, null);
+    final Metrics metrics = new Metrics(config);
+    final List<String> unmappedMetrics =
+        emittedMetrics.stream().filter(metric -> metrics.getByName(metric, "coordinator") == null).toList();
+    Assertions.assertEquals(List.of(), unmappedMetrics);
+  }
 }
