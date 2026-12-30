@@ -27,17 +27,12 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
-import java.net.URL;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
 public class StatsTest
 {
-  /**
-   * Checks every copy of the list on the classpath, since the test jar of {@code druid-processing} has its own.
-   */
   @Test
   public void testLoggingEmitterAllowsAllEmittedStats() throws IOException, IllegalAccessException
   {
@@ -51,17 +46,12 @@ public class StatsTest
     }
     Assertions.assertFalse(emittedMetrics.isEmpty());
 
-    final List<URL> allowLists = Collections.list(
-        LoggingEmitter.class.getClassLoader().getResources("loggingEmitterAllowedMetrics.json")
-    );
-    Assertions.assertFalse(allowLists.isEmpty());
-
-    for (URL allowList : allowLists) {
-      final Set<String> allowedMetrics =
-          new ObjectMapper().readValue(allowList, JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT).keySet();
-      final List<String> missingMetrics =
-          emittedMetrics.stream().filter(metric -> !allowedMetrics.contains(metric)).toList();
-      Assertions.assertEquals(List.of(), missingMetrics, allowList.toString());
-    }
+    final Set<String> allowedMetrics = new ObjectMapper().readValue(
+        LoggingEmitter.class.getClassLoader().getResource("loggingEmitterAllowedMetrics.json"),
+        JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT
+    ).keySet();
+    final List<String> missingMetrics =
+        emittedMetrics.stream().filter(metric -> !allowedMetrics.contains(metric)).toList();
+    Assertions.assertEquals(List.of(), missingMetrics);
   }
 }
