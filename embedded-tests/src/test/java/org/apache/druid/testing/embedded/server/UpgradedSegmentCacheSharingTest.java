@@ -186,8 +186,14 @@ public class UpgradedSegmentCacheSharingTest extends EmbeddedClusterTestBase
   @Test
   public void test_historical_announcesThatSegmentsWithSameLoadSpecShareCacheEntry()
   {
-    final Collection<DiscoveryDruidNode> historicals =
-        coordinator.bindings().nodeDiscovery().getForNodeRole(NodeRole.HISTORICAL).getAllNodes();
+    final Collection<DiscoveryDruidNode> historicals = cluster
+        .callApi()
+        .waitForResult(
+            () -> coordinator.bindings().nodeDiscovery().getForNodeRole(NodeRole.HISTORICAL).getAllNodes(),
+            nodes -> nodes.size() == 1
+        )
+        .withTimeoutMillis(TIMEOUT_MILLIS)
+        .go();
     Assertions.assertEquals(1, historicals.size());
     Assertions.assertTrue(
         historicals.iterator().next().toDruidServer().getMetadata().isDeepStoragePathCacheEntries()
