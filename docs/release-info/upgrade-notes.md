@@ -26,6 +26,18 @@ The upgrade notes assume that you are upgrading from the Druid version that imme
 
 For the full release notes for a specific version, see the [releases page](https://github.com/apache/druid/releases).
 
+## 40.0.0
+
+### Upgrade notes
+
+#### ZooKeeper 3.9.7
+
+Druid upgrades its bundled ZooKeeper client from 3.8.8 to 3.9.7. You can continue using your existing supported ZooKeeper ensemble when upgrading Druid.
+
+ZooKeeper 3.9 enables FIPS mode by default. To use this default, migrate any ZooKeeper SASL `DIGEST-MD5` logins to Kerberos before upgrading Druid. If you already use Kerberos or configure digest ACL credentials with `druid.zk.service.user` and `druid.zk.service.pwd`, you can keep your current settings.
+
+[#20977](https://github.com/apache/druid/pull/20977)
+
 ## 39.0.0
 
 ### Upgrade notes

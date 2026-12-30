@@ -112,6 +112,7 @@ ETL
 emits
 Elasticsearch
 Enums
+FIPS
 FIRST_VALUE
 FlattenSpec
 Float.NEGATIVE_INFINITY
