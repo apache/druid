@@ -38,6 +38,8 @@ import org.joda.time.Interval;
  */
 public class SegmentLockAcquireAction implements TaskAction<LockResult>
 {
+  private static final TypeReference<LockResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final TaskLockType lockType;
   private final Interval interval;
   private final String version;
@@ -93,7 +95,7 @@ public class SegmentLockAcquireAction implements TaskAction<LockResult>
   @Override
   public TypeReference<LockResult> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

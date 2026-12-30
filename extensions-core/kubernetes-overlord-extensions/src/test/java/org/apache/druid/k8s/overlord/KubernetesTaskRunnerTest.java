@@ -27,6 +27,10 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.client.dsl.LogWatch;
+import io.netty.handler.codec.http.DefaultHttpResponse;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
 import org.apache.commons.io.IOUtils;
 import org.apache.druid.common.config.ConfigManager;
 import org.apache.druid.indexer.RunnerTaskState;
@@ -38,12 +42,15 @@ import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceEventBuilder;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.Request;
-import org.apache.druid.java.util.http.client.response.InputStreamResponseHandler;
+import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHandler;
+import org.apache.druid.java.util.http.client.response.InputStreamFullResponseHolder;
+import org.apache.druid.k8s.overlord.common.K8sTaskId;
 import org.apache.druid.k8s.overlord.common.K8sTestUtils;
 import org.apache.druid.k8s.overlord.common.KubernetesPeonClient;
 import org.apache.druid.k8s.overlord.execution.DefaultKubernetesTaskRunnerDynamicConfig;
 import org.apache.druid.k8s.overlord.execution.KubernetesTaskRunnerDynamicConfig;
 import org.apache.druid.k8s.overlord.taskadapter.TaskAdapter;
+import org.apache.druid.tasklogs.TaskLogs;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockExtension;
 import org.easymock.EasyMockSupport;
@@ -55,6 +62,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import javax.annotation.Nullable;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -63,8 +72,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -156,14 +167,47 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
         settableFuture
     );
 
+    expectCleanupOfCompletedJobs();
     replayAll();
 
-    runner.start();
+    try {
+      runner.start();
 
-    verifyAll();
+      verifyAll();
 
-    Assertions.assertNotNull(runner.tasks);
-    Assertions.assertEquals(1, runner.tasks.size());
+      Assertions.assertNotNull(runner.tasks);
+      Assertions.assertEquals(1, runner.tasks.size());
+    }
+    finally {
+      runner.stop();
+    }
+  }
+
+  @Test
+  public void test_stop_doesNotShutDownSharedExecutor()
+  {
+    final ThreadPoolExecutor sharedExecutor = new ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<>()
+    );
+    final KubernetesTaskRunner sharedExecutorRunner = new KubernetesTaskRunner(
+        taskAdapter,
+        config,
+        peonClient,
+        httpClient,
+        new TestPeonLifecycleFactory(kubernetesPeonLifecycle),
+        emitter,
+        sharedExecutor,
+        configManager
+    );
+
+    sharedExecutorRunner.stop();
+
+    Assertions.assertFalse(sharedExecutor.isShutdown());
+    sharedExecutor.shutdownNow();
   }
 
   @Test
@@ -215,14 +259,20 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
         settableFuture
     );
 
+    expectCleanupOfCompletedJobs();
     replayAll();
 
-    runner.start();
+    try {
+      runner.start();
 
-    verifyAll();
+      verifyAll();
 
-    Assertions.assertNotNull(runner.tasks);
-    Assertions.assertEquals(1, runner.tasks.size());
+      Assertions.assertNotNull(runner.tasks);
+      Assertions.assertEquals(1, runner.tasks.size());
+    }
+    finally {
+      runner.stop();
+    }
   }
 
   @Test
@@ -254,14 +304,32 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
     EasyMock.expect(peonClient.getPeonJobs()).andReturn(ImmutableList.of(job));
     EasyMock.expect(taskAdapter.toTask(job)).andThrow(new IOException());
 
+    expectCleanupOfCompletedJobs();
     replayAll();
 
-    runner.start();
+    try {
+      runner.start();
 
-    verifyAll();
+      verifyAll();
 
-    Assertions.assertNotNull(runner.tasks);
-    Assertions.assertEquals(0, runner.tasks.size());
+      Assertions.assertNotNull(runner.tasks);
+      Assertions.assertEquals(0, runner.tasks.size());
+    }
+    finally {
+      runner.stop();
+    }
+  }
+
+  /**
+   * {@link KubernetesTaskRunner#start()} schedules the cleanup of completed peon jobs on a background executor with
+   * an initial delay of 1 ms. Whether the first cleanup runs before {@link #verifyAll()} depends on thread scheduling,
+   * so the call must be allowed any number of times to keep the tests deterministic.
+   */
+  private void expectCleanupOfCompletedJobs()
+  {
+    EasyMock.expect(peonClient.deleteCompletedPeonJobsOlderThan(EasyMock.anyLong(), EasyMock.eq(TimeUnit.MILLISECONDS)))
+            .andReturn(0)
+            .anyTimes();
   }
 
   @Test
@@ -444,6 +512,105 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
   }
 
   @Test
+  public void test_shutdown_whileWaitingForCapacity_doesNotLaunchJob() throws Exception
+  {
+    final CountDownLatch capacityFreed = new CountDownLatch(1);
+    final ThreadPoolExecutor sharedExecutor = newExecutorAtCapacity(capacityFreed);
+    final KubernetesTaskRunner runner = newRunnerWithRealPeonLifecycles(sharedExecutor, null);
+
+    final K8sTaskId k8sTaskId = new K8sTaskId(config.getK8sTaskPodNamePrefix(), task);
+    EasyMock.expect(peonClient.getPeonLogWatcher(k8sTaskId)).andReturn(Optional.absent());
+    EasyMock.expect(peonClient.deletePeonJob(k8sTaskId)).andReturn(false);
+    replayAll();
+
+    try {
+      final ListenableFuture<TaskStatus> future = runner.run(task);
+      Assertions.assertEquals(RunnerTaskState.PENDING, runner.getRunnerTaskState(task.getId()));
+
+      runner.shutdown(task.getId(), "killed");
+      capacityFreed.countDown();
+
+      Assertions.assertTrue(future.get(10, TimeUnit.SECONDS).isFailure());
+      verifyAll();
+
+      runner.shutdown(task.getId(), "killed");
+      Assertions.assertTrue(runner.tasks.isEmpty());
+    }
+    finally {
+      runner.stop();
+      sharedExecutor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void test_shutdown_whileWaitingForCapacity_deletesRestoredJobAndSavesLogs() throws Exception
+  {
+    final TaskLogs taskLogs = createMock(TaskLogs.class);
+    final LogWatch logWatch = createMock(LogWatch.class);
+    final CountDownLatch capacityFreed = new CountDownLatch(1);
+    final ThreadPoolExecutor sharedExecutor = newExecutorAtCapacity(capacityFreed);
+    final KubernetesTaskRunner runner = newRunnerWithRealPeonLifecycles(sharedExecutor, taskLogs);
+
+    final K8sTaskId k8sTaskId = new K8sTaskId(config.getK8sTaskPodNamePrefix(), task);
+    EasyMock.expect(peonClient.getPeonLogWatcher(k8sTaskId)).andReturn(Optional.of(logWatch));
+    EasyMock.expect(peonClient.deletePeonJob(k8sTaskId)).andReturn(true);
+    EasyMock.expect(logWatch.getOutput()).andReturn(IOUtils.toInputStream("", StandardCharsets.UTF_8));
+    taskLogs.pushTaskLog(EasyMock.eq(task.getId()), EasyMock.anyObject(File.class));
+    logWatch.close();
+    replayAll();
+
+    try {
+      final KubernetesWorkItem workItem = runner.joinAsync(task);
+
+      runner.shutdown(task.getId(), "killed");
+      capacityFreed.countDown();
+
+      Assertions.assertTrue(workItem.getResult().get(10, TimeUnit.SECONDS).isFailure());
+      verifyAll();
+    }
+    finally {
+      runner.stop();
+      sharedExecutor.shutdownNow();
+    }
+  }
+
+  /**
+   * Returns a single-thread executor whose only thread stays busy until {@code capacityFreed} counts down.
+   */
+  private static ThreadPoolExecutor newExecutorAtCapacity(CountDownLatch capacityFreed)
+  {
+    final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<>()
+    );
+    executor.submit(() -> {
+      capacityFreed.await();
+      return null;
+    });
+    return executor;
+  }
+
+  private KubernetesTaskRunner newRunnerWithRealPeonLifecycles(
+      ThreadPoolExecutor sharedExecutor,
+      @Nullable TaskLogs taskLogs
+  )
+  {
+    return new KubernetesTaskRunner(
+        taskAdapter,
+        config,
+        peonClient,
+        httpClient,
+        new KubernetesPeonLifecycleFactory(peonClient, taskLogs, null, 1000L, null),
+        emitter,
+        sharedExecutor,
+        configManager
+    );
+  }
+
+  @Test
   public void test_shutdown_withoutExistingTask()
   {
     runner.shutdown(task.getId(), "");
@@ -558,7 +725,7 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
   @Test
   public void test_streamTaskReports_withExistingTask() throws Exception
   {
-    KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
+    final KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
       @Override
       public TaskLocation getLocation()
       {
@@ -570,12 +737,12 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
 
     EasyMock.expect(httpClient.go(
         EasyMock.anyObject(Request.class),
-        EasyMock.anyObject(InputStreamResponseHandler.class))
-    ).andReturn(Futures.immediateFuture(IOUtils.toInputStream("{}", StandardCharsets.UTF_8)));
+        EasyMock.anyObject(InputStreamFullResponseHandler.class))
+    ).andReturn(Futures.immediateFuture(taskReportResponse(HttpResponseStatus.OK, "{}")));
 
     replayAll();
 
-    Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
+    final Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
 
     verifyAll();
 
@@ -584,33 +751,9 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
   }
 
   @Test
-  public void test_streamTaskReports_withoutExistingTask_returnsEmptyOptional() throws Exception
+  public void test_streamTaskReports_whenTaskReportsUnavailable_returnsEmptyOptional() throws Exception
   {
-    Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
-    Assertions.assertFalse(maybeInputStream.isPresent());
-  }
-
-  @Test
-  public void test_streamTaskReports_withUnknownTaskLocation_returnsEmptyOptional() throws Exception
-  {
-    KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
-      @Override
-      public TaskLocation getLocation()
-      {
-        return TaskLocation.unknown();
-      }
-    };
-
-    runner.tasks.put(task.getId(), workItem);
-
-    Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
-    Assertions.assertFalse(maybeInputStream.isPresent());
-  }
-
-  @Test
-  public void test_streamTaskReports_whenInterruptedExceptionThrown_throwsRuntimeException()
-  {
-    KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
+    final KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
       @Override
       public TaskLocation getLocation()
       {
@@ -620,7 +763,58 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
 
     runner.tasks.put(task.getId(), workItem);
 
-    ListenableFuture<InputStream> future = new ListenableFuture<>()
+    EasyMock.expect(httpClient.go(
+        EasyMock.anyObject(Request.class),
+        EasyMock.anyObject(InputStreamFullResponseHandler.class))
+    ).andReturn(Futures.immediateFuture(taskReportResponse(HttpResponseStatus.SERVICE_UNAVAILABLE, "error")));
+
+    replayAll();
+
+    final Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
+
+    verifyAll();
+
+    Assertions.assertFalse(maybeInputStream.isPresent());
+  }
+
+  @Test
+  public void test_streamTaskReports_withoutExistingTask_returnsEmptyOptional() throws Exception
+  {
+    final Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
+    Assertions.assertFalse(maybeInputStream.isPresent());
+  }
+
+  @Test
+  public void test_streamTaskReports_withUnknownTaskLocation_returnsEmptyOptional() throws Exception
+  {
+    final KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
+      @Override
+      public TaskLocation getLocation()
+      {
+        return TaskLocation.unknown();
+      }
+    };
+
+    runner.tasks.put(task.getId(), workItem);
+
+    final Optional<InputStream> maybeInputStream = runner.streamTaskReports(task.getId());
+    Assertions.assertFalse(maybeInputStream.isPresent());
+  }
+
+  @Test
+  public void test_streamTaskReports_whenInterruptedExceptionThrown_throwsRuntimeException()
+  {
+    final KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
+      @Override
+      public TaskLocation getLocation()
+      {
+        return TaskLocation.create("host", 0, 1, false);
+      }
+    };
+
+    runner.tasks.put(task.getId(), workItem);
+
+    final ListenableFuture<InputStreamFullResponseHolder> future = new ListenableFuture<>()
     {
       @Override
       public void addListener(Runnable runnable, Executor executor)
@@ -646,13 +840,13 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
       }
 
       @Override
-      public InputStream get() throws InterruptedException
+      public InputStreamFullResponseHolder get() throws InterruptedException
       {
         throw new InterruptedException();
       }
 
       @Override
-      public InputStream get(long timeout, TimeUnit unit) throws InterruptedException
+      public InputStreamFullResponseHolder get(long timeout, TimeUnit unit) throws InterruptedException
       {
         throw new InterruptedException();
       }
@@ -660,12 +854,12 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
 
     EasyMock.expect(httpClient.go(
         EasyMock.anyObject(Request.class),
-        EasyMock.anyObject(InputStreamResponseHandler.class))
+        EasyMock.anyObject(InputStreamFullResponseHandler.class))
     ).andReturn(future);
 
     replayAll();
 
-    Exception e = Assertions.assertThrows(RuntimeException.class, () -> runner.streamTaskReports(task.getId()));
+    final Exception e = Assertions.assertThrows(RuntimeException.class, () -> runner.streamTaskReports(task.getId()));
     Assertions.assertTrue(e.getCause() instanceof InterruptedException);
 
     verifyAll();
@@ -674,7 +868,7 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
   @Test
   public void test_streamTaskReports_whenExecutionExceptionThrown_throwsRuntimeException()
   {
-    KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
+    final KubernetesWorkItem workItem = new KubernetesWorkItem(task, null, kubernetesPeonLifecycle) {
       @Override
       public TaskLocation getLocation()
       {
@@ -686,7 +880,7 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
 
     EasyMock.expect(httpClient.go(
         EasyMock.anyObject(Request.class),
-        EasyMock.anyObject(InputStreamResponseHandler.class))
+        EasyMock.anyObject(InputStreamFullResponseHandler.class))
     ).andReturn(Futures.immediateFailedFuture(new Exception()));
 
     replayAll();
@@ -857,5 +1051,18 @@ public class KubernetesTaskRunnerTest extends EasyMockSupport
     Assertions.assertEquals(1, executor.getCorePoolSize());
     Assertions.assertEquals(1, executor.getMaximumPoolSize());
     Assertions.assertEquals(1, runner.getTotalCapacity());
+  }
+
+  private static InputStreamFullResponseHolder taskReportResponse(
+      final HttpResponseStatus status,
+      final String content
+  )
+  {
+    final InputStreamFullResponseHolder response = new InputStreamFullResponseHolder(
+        new DefaultHttpResponse(HttpVersion.HTTP_1_1, status)
+    );
+    response.addChunk(content.getBytes(StandardCharsets.UTF_8));
+    response.done();
+    return response;
   }
 }

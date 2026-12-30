@@ -24,13 +24,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.druid.client.BootstrapSegmentsResponse;
 import org.apache.druid.client.ImmutableSegmentLoadInfo;
 import org.apache.druid.client.JsonParserIterator;
+import org.apache.druid.collections.ResourceHolder;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.jackson.JacksonUtils;
-import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.http.client.response.BytesFullResponseHandler;
 import org.apache.druid.java.util.http.client.response.BytesFullResponseHolder;
 import org.apache.druid.java.util.http.client.response.InputStreamResponseHandler;
@@ -51,7 +52,7 @@ import org.apache.druid.server.coordinator.CoordinatorDynamicConfig;
 import org.apache.druid.server.coordinator.rules.Rule;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentStatusInCluster;
-import org.jboss.netty.handler.codec.http.HttpMethod;
+import org.apache.druid.utils.CloseableUtils;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
@@ -59,6 +60,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -66,6 +68,17 @@ import java.util.concurrent.ExecutionException;
 
 public class CoordinatorClientImpl implements CoordinatorClient
 {
+  private static final TypeReference<Iterable<ImmutableSegmentLoadInfo>> TYPE_REFERENCE_SEGMENT_LOAD_INFO_ITERABLE =
+      new TypeReference<>() {};
+  private static final TypeReference<List<DataSegment>> TYPE_REFERENCE_DATA_SEGMENT_LIST =
+      new TypeReference<>() {};
+  private static final TypeReference<List<DataSourceInformation>> TYPE_REFERENCE_DATA_SOURCE_INFORMATION_LIST =
+      new TypeReference<>() {};
+  private static final TypeReference<Set<String>> TYPE_REFERENCE_STRING_SET =
+      new TypeReference<>() {};
+  private static final TypeReference<Map<String, List<Rule>>> TYPE_REFERENCE_RULES_MAP =
+      new TypeReference<>() {};
+
   private final ServiceClient client;
   private final ObjectMapper jsonMapper;
 
@@ -137,7 +150,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
           holder -> JacksonUtils.readValue(
               jsonMapper,
               holder.getContent(),
-              new TypeReference<>() {}
+              TYPE_REFERENCE_SEGMENT_LOAD_INFO_ITERABLE
           )
       );
       FutureUtils.getUnchecked(segments, true).forEach(retVal::add);
@@ -160,7 +173,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
                 .jsonContent(jsonMapper, intervals),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_DATA_SEGMENT_LIST)
     );
   }
 
@@ -174,7 +187,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
                 .jsonContent(jsonMapper, dataSources),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_DATA_SOURCE_INFORMATION_LIST)
     );
   }
 
@@ -215,7 +228,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
             new RequestBuilder(HttpMethod.GET, path),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_STRING_SET)
     );
   }
 
@@ -270,7 +283,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
         ),
         HttpResponseException.class,
         e -> {
-          if (e != null && e.getResponse().getStatus().getCode() == 404) {
+          if (e != null && e.getResponse().getStatus().code() == 404) {
             return BrokerDynamicConfig.builder().build();
           }
           throw new RuntimeException(e);
@@ -321,7 +334,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
   }
 
   @Override
-  public ListenableFuture<CloseableIterator<SegmentStatusInCluster>> fetchAllUsedSegmentsWithOvershadowedStatus(
+  public ListenableFuture<ResourceHolder<Iterator<SegmentStatusInCluster>>> fetchAllUsedSegmentsWithOvershadowedStatus(
       @Nullable Set<String> watchedDataSources,
       boolean includeRealtimeSegments
   )
@@ -346,11 +359,25 @@ public class CoordinatorClientImpl implements CoordinatorClient
             new InputStreamResponseHandler()
         ),
         inputStream -> {
-          return new JsonParserIterator<>(
+          final JsonParserIterator<SegmentStatusInCluster> segments = new JsonParserIterator<>(
               jsonMapper.getTypeFactory().constructType(SegmentStatusInCluster.class),
               Futures.immediateFuture(inputStream),
               jsonMapper
           );
+          return new ResourceHolder<Iterator<SegmentStatusInCluster>>()
+          {
+            @Override
+            public Iterator<SegmentStatusInCluster> get()
+            {
+              return segments;
+            }
+
+            @Override
+            public void close()
+            {
+              CloseableUtils.closeAndWrapExceptions(() -> CloseableUtils.closeAll(segments, inputStream));
+            }
+          };
         }
     );
   }
@@ -364,7 +391,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
             new RequestBuilder(HttpMethod.GET, path),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_RULES_MAP)
     );
   }
 
@@ -403,7 +430,7 @@ public class CoordinatorClientImpl implements CoordinatorClient
     Map<String, Object> lookupNameToGenericConfig = JacksonUtils.readValue(
         jsonMapper,
         holder.getContent(),
-        new TypeReference<>() {}
+        JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT
     );
     return LookupUtils.tryConvertObjectMapToLookupConfigMap(
         lookupNameToGenericConfig,

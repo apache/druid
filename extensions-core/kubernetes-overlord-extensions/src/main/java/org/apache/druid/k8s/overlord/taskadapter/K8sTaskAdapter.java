@@ -47,7 +47,6 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InternalServerError;
 import org.apache.druid.indexing.common.config.TaskConfig;
 import org.apache.druid.indexing.common.task.Task;
-import org.apache.druid.indexing.overlord.ForkingTaskRunner;
 import org.apache.druid.indexing.overlord.QuotableWhiteSpaceSplitter;
 import org.apache.druid.indexing.overlord.config.ForkingTaskRunnerConfig;
 import org.apache.druid.java.util.common.HumanReadableBytes;
@@ -59,7 +58,6 @@ import org.apache.druid.k8s.overlord.common.K8sTaskId;
 import org.apache.druid.k8s.overlord.common.KubernetesClientApi;
 import org.apache.druid.k8s.overlord.common.PeonCommandContext;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
 import org.apache.druid.tasklogs.TaskLogs;
 
 import java.io.IOException;
@@ -90,9 +88,10 @@ public abstract class K8sTaskAdapter implements TaskAdapter
   private static final EmittingLogger log = new EmittingLogger(K8sTaskAdapter.class);
 
   protected final KubernetesClientApi client;
+  protected final KubernetesClientApi podSourceClient;
+  protected final String podSourceNamespace;
   protected final KubernetesTaskRunnerConfig taskRunnerConfig;
   protected final TaskConfig taskConfig;
-  protected final StartupLoggingConfig startupLoggingConfig;
   protected final DruidNode node;
   protected final ObjectMapper mapper;
   protected final TaskLogs taskLogs;
@@ -101,16 +100,30 @@ public abstract class K8sTaskAdapter implements TaskAdapter
       KubernetesClientApi client,
       KubernetesTaskRunnerConfig taskRunnerConfig,
       TaskConfig taskConfig,
-      StartupLoggingConfig startupLoggingConfig,
+      DruidNode node,
+      ObjectMapper mapper,
+      TaskLogs taskLogs
+  )
+  {
+    this(client, taskRunnerConfig.getNamespace(), client, taskRunnerConfig, taskConfig, node, mapper, taskLogs);
+  }
+
+  public K8sTaskAdapter(
+      KubernetesClientApi podSourceClient,
+      String podSourceNamespace,
+      KubernetesClientApi client,
+      KubernetesTaskRunnerConfig taskRunnerConfig,
+      TaskConfig taskConfig,
       DruidNode node,
       ObjectMapper mapper,
       TaskLogs taskLogs
   )
   {
     this.client = client;
+    this.podSourceClient = podSourceClient;
+    this.podSourceNamespace = podSourceNamespace;
     this.taskRunnerConfig = taskRunnerConfig;
     this.taskConfig = taskConfig;
-    this.startupLoggingConfig = startupLoggingConfig;
     this.node = node;
     this.mapper = mapper;
     this.taskLogs = taskLogs;
@@ -119,18 +132,49 @@ public abstract class K8sTaskAdapter implements TaskAdapter
   @Override
   public Job fromTask(Task task) throws IOException
   {
-    String myPodName = System.getenv("HOSTNAME");
-    Pod pod = client.executeRequest(client -> client.pods().inNamespace(taskRunnerConfig.getNamespace()).withName(myPodName).get());
+    String myPodName = getCurrentPodName();
+    Pod pod = podSourceClient.executeRequest(
+        client -> client.pods().inNamespace(podSourceNamespace).withName(myPodName).get()
+    );
+    if (pod == null) {
+      throw InternalServerError.exception(
+          "Could not load Overlord pod [%s] from namespace [%s] while creating Kubernetes job for task [%s]."
+          + " Check that the Overlord Kubernetes client can get its own pod, or use pod adapter [%s].",
+          myPodName,
+          podSourceNamespace,
+          task.getId(),
+          PodTemplateTaskAdapter.TYPE
+      );
+    }
     PeonCommandContext context = new PeonCommandContext(
         generateCommand(task),
         javaOpts(task),
         taskConfig.getTaskDir(task.getId()),
         taskRunnerConfig.getCpuCoreInMicro(),
-        node.isEnableTlsPort()
+        node.isEnableTlsPort(),
+        task.getId()
     );
     PodSpec podSpec = pod.getSpec();
     massageSpec(podSpec, taskRunnerConfig.getPrimaryContainerName());
     return createJobFromPodSpec(podSpec, task, context);
+  }
+
+  @VisibleForTesting
+  protected String getCurrentPodName()
+  {
+    return System.getenv("HOSTNAME");
+  }
+
+  @VisibleForTesting
+  public KubernetesClientApi getPodSourceClient()
+  {
+    return podSourceClient;
+  }
+
+  @VisibleForTesting
+  public String getPodSourceNamespace()
+  {
+    return podSourceNamespace;
   }
 
   @Override
@@ -280,6 +324,17 @@ public abstract class K8sTaskAdapter implements TaskAdapter
                 "metadata.name"
             )).build()).build()
     );
+
+    // Pass the task id through the environment rather than as a command argument: the command is flattened into a
+    // single "sh -c" string, which would split task ids containing spaces. peon.sh forwards it to CliPeon as --taskId.
+    if (context.getTaskId() != null) {
+      envVars.add(
+          new EnvVarBuilder()
+              .withName(DruidK8sConstants.TASK_ID_ENV)
+              .withValue(context.getTaskId())
+              .build()
+      );
+    }
 
     if (taskContents.length() < DruidK8sConstants.MAX_ENV_VARIABLE_KBS) {
       envVars.add(
@@ -448,7 +503,7 @@ public abstract class K8sTaskAdapter implements TaskAdapter
     // If the task type is queryable, we need to load broadcast segments on the peon, used for
     // join queries. This is replaced by --loadBroadcastDatasourceMode option, but is preserved here
     // for backwards compatibility and can be removed in a future release.
-    if (task.supportsQueries()) {
+    if (task.getBroadcastDatasourceLoadingSpec().getMode().needsBroadcastSegments()) {
       command.add("--loadBroadcastSegments");
       command.add("true");
     }
@@ -456,11 +511,9 @@ public abstract class K8sTaskAdapter implements TaskAdapter
     command.add("--loadBroadcastDatasourceMode");
     command.add(task.getBroadcastDatasourceLoadingSpec().getMode().toString());
 
-    command.add("--taskId");
-    command.add(task.getId());
     log.info(
         "Peon Command for K8s job: %s",
-        ForkingTaskRunner.getMaskedCommand(startupLoggingConfig.getMaskProperties(), command)
+        String.join(" ", command)
     );
     return command;
   }
@@ -499,4 +552,3 @@ public abstract class K8sTaskAdapter implements TaskAdapter
     return compressedTaskPayload.length() > DruidK8sConstants.MAX_ENV_VARIABLE_KBS;
   }
 }
-

@@ -24,14 +24,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.smile.SmileFactory;
 import com.fasterxml.jackson.jaxrs.smile.SmileMediaTypes;
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
+import com.sun.jersey.guice.spi.container.servlet.GuiceContainer;
 import org.apache.calcite.avatica.remote.ProtobufTranslation;
 import org.apache.calcite.avatica.remote.ProtobufTranslationImpl;
 import org.apache.calcite.avatica.remote.Service;
 import org.apache.commons.io.IOUtils;
 import org.apache.druid.client.selector.Server;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.guice.http.DruidHttpClientConfig;
@@ -40,15 +41,18 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.jackson.JacksonUtils;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
-import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.GenericQueryMetricsFactory;
 import org.apache.druid.query.Query;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.QueryToolChestWarehouse;
+import org.apache.druid.query.SystemTableDataSource;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.initialization.jetty.HttpException;
+import org.apache.druid.server.initialization.jetty.ResponseIdentityHeaderHandler;
 import org.apache.druid.server.initialization.jetty.StandardResponseHeaderFilterHolder;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.metrics.QueryCountStatsProvider;
@@ -59,6 +63,8 @@ import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.Authenticator;
 import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.security.AuthorizationUtils;
+import org.apache.druid.server.system.module.SystemTableModule;
+import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.sql.http.SqlQuery;
 import org.apache.druid.sql.http.SqlResource;
 import org.eclipse.jetty.client.BytesRequestContent;
@@ -67,19 +73,26 @@ import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.Response;
 import org.eclipse.jetty.client.Result;
 import org.eclipse.jetty.ee8.proxy.AsyncProxyServlet;
+import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 
 import javax.annotation.Nullable;
+import javax.servlet.ReadListener;
 import javax.servlet.ServletException;
+import javax.servlet.ServletInputStream;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletRequestWrapper;
 import javax.servlet.http.HttpServletResponse;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response.Status;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.HashMap;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -144,7 +157,11 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
   private final ProtobufTranslation protobufTranslation;
   private final ServerConfig serverConfig;
 
+  private GuiceContainer localQueryContainer;
+
   private final boolean routeSqlByStrategy;
+  private final boolean enableDruidEngineForSystemTables;
+  private Set<String> servedSystemTables = Set.of();
 
   private HttpClient broadcastClient;
 
@@ -178,7 +195,24 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
     this.routeSqlByStrategy = Boolean.parseBoolean(
         properties.getProperty(PROPERTY_SQL_ENABLE, PROPERTY_SQL_ENABLE_DEFAULT)
     );
+    this.enableDruidEngineForSystemTables = SystemTableModule.isEnabled(properties);
     this.serverConfig = serverConfig;
+  }
+
+  @Inject(optional = true)
+  public void setLocalQueryContainer(final GuiceContainer localQueryContainer)
+  {
+    this.localQueryContainer = localQueryContainer;
+  }
+
+  /**
+   * Sets the system tables that the Router serves, which are bound only when
+   * {@link SystemTableModule#ENABLE_DRUID_ENGINE_FOR_SYSTEM_TABLES_PROPERTY} is on.
+   */
+  @Inject(optional = true)
+  public void setSystemTableDataProviders(final Map<String, SystemTableDataProvider> dataProviders)
+  {
+    this.servedSystemTables = Set.copyOf(dataProviders.keySet());
   }
 
   @Override
@@ -246,6 +280,10 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       byte[] requestBytes = objectMapper.writeValueAsBytes(requestMap);
       request.setAttribute(AVATICA_QUERY_ATTRIBUTE, requestBytes);
       LOG.debug("Forwarding JDBC connection [%s] to broker [%s]", connectionId, targetServer.getHost());
+    } else if (HttpMethod.DELETE.is(method) && isNativeQueryEndpoint && isLocalSystemTableCancellation(request)) {
+      // The query being cancelled runs on this Router.
+      dispatchLocally(new NodeLocalRequest(request), response);
+      return;
     } else if (HttpMethod.DELETE.is(method)) {
       // query cancellation request
       targetServer = hostFinder.pickDefaultServer();
@@ -256,6 +294,11 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       try {
         Query inputQuery = objectMapper.readValue(request.getInputStream(), Query.class);
         if (inputQuery != null) {
+          if (isLocalSystemTableQuery(inputQuery)) {
+            // The servlet has read the request body, so pass the query on as a new body.
+            dispatchLocally(new CachedBodyRequest(request, objectMapper.writeValueAsBytes(inputQuery)), response);
+            return;
+          }
           targetServer = hostFinder.pickServer(inputQuery);
           if (inputQuery.getId() == null) {
             inputQuery = inputQuery.withId(UUID.randomUUID().toString());
@@ -307,6 +350,44 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
   }
 
   /**
+   * Serves the request with the Router's own native query resource, rather than forwarding it to a Broker.
+   */
+  private void dispatchLocally(final HttpServletRequest request, final HttpServletResponse response)
+      throws ServletException, IOException
+  {
+    if (localQueryContainer == null) {
+      throw DruidException.defensive("Router local query container is not available");
+    }
+    localQueryContainer.service(request, response);
+  }
+
+  /**
+   * Whether the Router runs the query itself. Native queries on a system table read the rows of the service that
+   * receives them, so the Router answers them with its own rows, unless
+   * {@link SystemTableModule#ENABLE_DRUID_ENGINE_FOR_SYSTEM_TABLES_PROPERTY} is off. As on the Coordinator, Overlord
+   * and Middle Manager, the Router's local resource accepts only Scan queries, and rejects other query types on a
+   * system table. A system table that the Router doesn't serve, such as {@code sys.segments}, which only Brokers serve,
+   * and queries that read a system table through another datasource, such as a subquery or a join, are forwarded to a
+   * Broker like any other.
+   */
+  private boolean isLocalSystemTableQuery(final Query<?> query)
+  {
+    return enableDruidEngineForSystemTables
+           && query.getDataSource() instanceof SystemTableDataSource systemTable
+           && servedSystemTables.contains(systemTable.getTable());
+  }
+
+  /**
+   * Whether the request cancels a node query that a Broker sent to this Router while gathering the rows of a system
+   * table. Such queries run on the Router, so they are cancelled here rather than on the Brokers.
+   */
+  private boolean isLocalSystemTableCancellation(final HttpServletRequest request)
+  {
+    return enableDruidEngineForSystemTables
+           && request.getRequestURI().startsWith("/druid/v2/" + SystemTableDataSource.NODE_QUERY_ID_PREFIX);
+  }
+
+  /**
    * Rebuilds the {@link SqlQuery} object with sqlQueryId and queryId context parameters if not present
    *
    * @param sqlQuery the original SqlQuery
@@ -314,13 +395,23 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
    */
   private SqlQuery buildSqlQueryWithId(SqlQuery sqlQuery)
   {
-    Map<String, Object> context = new HashMap<>(sqlQuery.getContext());
-    String sqlQueryId = (String) context.getOrDefault(BaseQuery.SQL_QUERY_ID, UUID.randomUUID().toString());
+    final QueryContext queryContext = sqlQuery.queryContext();
+    final String sqlQueryId = queryContext.getOrDefault(
+        QueryContextParameters.SQL_QUERY_ID,
+        UUID.randomUUID().toString()
+    );
     // set queryId to sqlQueryId if not overridden
-    String queryId = (String) context.getOrDefault(BaseQuery.QUERY_ID, sqlQueryId);
-    context.put(BaseQuery.SQL_QUERY_ID, sqlQueryId);
-    context.put(BaseQuery.QUERY_ID, queryId);
-    return sqlQuery.withOverridenContext(context);
+    final String queryId = queryContext.getOrDefault(QueryContextParameters.QUERY_ID, sqlQueryId);
+    return sqlQuery.withOverridenContext(
+        queryContext.override(
+            QueryContext.ofMap(
+                QueryContextParameters.SQL_QUERY_ID,
+                sqlQueryId,
+                QueryContextParameters.QUERY_ID,
+                queryId
+            )
+        ).asMap()
+    );
   }
 
   /**
@@ -387,7 +478,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
     final String errorMessage = exceptionToReport.getMessage() == null
                                 ? "no error message" : exceptionToReport.getMessage();
 
-    AuthenticationResult authenticationResult = AuthorizationUtils.authenticationResultFromRequest(request);
+    final AuthenticationResult authenticationResult = AuthorizationUtils.authenticationResultFromRequest(request);
 
     if (isNativeQuery) {
       requestLogger.logNativeQuery(
@@ -395,7 +486,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
               null,
               DateTimes.nowUtc(),
               request.getRemoteAddr(),
-              new QueryStats(ImmutableMap.of("success", false, "exception", errorMessage, "identity", authenticationResult.getIdentity()))
+              buildRequestLogQueryStats(false, httpStatusCode, authenticationResult.getIdentity(), null, errorMessage)
           )
       );
     } else {
@@ -405,7 +496,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
               null,
               DateTimes.nowUtc(),
               request.getRemoteAddr(),
-              new QueryStats(ImmutableMap.of("success", false, "exception", errorMessage, "identity", authenticationResult.getIdentity()))
+              buildRequestLogQueryStats(false, httpStatusCode, authenticationResult.getIdentity(), null, errorMessage)
           )
       );
     }
@@ -419,6 +510,38 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
     );
   }
 
+  /**
+   * Builds the {@link QueryStats} recorded in router request logs. Success paths pass {@code queryTimeMs};
+   * failure paths pass {@code exceptionMessage}. Exactly one of the two is non-null at every call site.
+   */
+  private static QueryStats buildRequestLogQueryStats(
+      boolean success,
+      int statusCode,
+      String identity,
+      @Nullable Long queryTimeMs,
+      @Nullable String exceptionMessage
+  )
+  {
+    if (exceptionMessage != null) {
+      return new QueryStats(
+          Map.of(
+              "success", success,
+              DruidMetrics.STATUS_CODE, statusCode,
+              "exception", exceptionMessage,
+              "identity", identity
+          )
+      );
+    }
+    return new QueryStats(
+        Map.of(
+            "query/time", queryTimeMs,
+            "success", success,
+            DruidMetrics.STATUS_CODE, statusCode,
+            "identity", identity
+        )
+    );
+  }
+
   protected void doService(
       HttpServletRequest request,
       HttpServletResponse response
@@ -428,6 +551,108 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
     super.service(request, response);
   }
 
+  private static class NodeLocalRequest extends HttpServletRequestWrapper
+  {
+    NodeLocalRequest(final HttpServletRequest request)
+    {
+      super(request);
+    }
+
+    @Override
+    public String getServletPath()
+    {
+      return "";
+    }
+
+    @Override
+    public String getPathInfo()
+    {
+      return getRequestURI();
+    }
+  }
+
+  private static class CachedBodyRequest extends NodeLocalRequest
+  {
+    private final byte[] body;
+
+    CachedBodyRequest(final HttpServletRequest request, final byte[] body)
+    {
+      super(request);
+      this.body = body;
+    }
+
+    @Override
+    public int getContentLength()
+    {
+      return body.length;
+    }
+
+    @Override
+    public long getContentLengthLong()
+    {
+      return body.length;
+    }
+
+    @Override
+    public String getHeader(final String name)
+    {
+      if (HttpHeader.CONTENT_LENGTH.asString().equalsIgnoreCase(name)) {
+        return String.valueOf(body.length);
+      }
+      return super.getHeader(name);
+    }
+
+    @Override
+    public Enumeration<String> getHeaders(final String name)
+    {
+      if (HttpHeader.CONTENT_LENGTH.asString().equalsIgnoreCase(name)) {
+        return Collections.enumeration(Collections.singleton(String.valueOf(body.length)));
+      }
+      return super.getHeaders(name);
+    }
+
+    @Override
+    public int getIntHeader(final String name)
+    {
+      if (HttpHeader.CONTENT_LENGTH.asString().equalsIgnoreCase(name)) {
+        return body.length;
+      }
+      return super.getIntHeader(name);
+    }
+
+    @Override
+    public ServletInputStream getInputStream()
+    {
+      final ByteArrayInputStream input = new ByteArrayInputStream(body);
+      return new ServletInputStream()
+      {
+        @Override
+        public boolean isFinished()
+        {
+          return input.available() == 0;
+        }
+
+        @Override
+        public boolean isReady()
+        {
+          return true;
+        }
+
+        @Override
+        public void setReadListener(final ReadListener readListener)
+        {
+          // Synchronous in-memory request body.
+        }
+
+        @Override
+        public int read()
+        {
+          return input.read();
+        }
+      };
+    }
+  }
+
   @Override
   protected void sendProxyRequest(
       HttpServletRequest clientRequest,
@@ -435,8 +660,8 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       Request proxyRequest
   )
   {
-    proxyRequest.timeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
-    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.timeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
+    proxyRequest.idleTimeout(httpClientConfig.getReadTimeout().toMillis(), TimeUnit.MILLISECONDS);
 
     byte[] avaticaQuery = (byte[]) clientRequest.getAttribute(AVATICA_QUERY_ATTRIBUTE);
     if (avaticaQuery != null) {
@@ -547,7 +772,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
   {
     HttpClient client = super.createHttpClient();
     // override timeout set in ProxyServlet.createHttpClient
-    setTimeout(httpClientConfig.getReadTimeout().getMillis());
+    setTimeout(httpClientConfig.getReadTimeout().toMillis());
     return client;
   }
 
@@ -596,8 +821,53 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       Response serverResponse
   )
   {
+    // Response context is JSON rather than a comma-separated header value, so copy it verbatim instead of allowing
+    // Jetty's generic proxy header handling to parse it as a list.
+    final HttpField responseContext = serverResponse.getHeaders().getField(QueryResource.HEADER_RESPONSE_CONTEXT);
+    if (responseContext != null) {
+      proxyResponse.setHeader(responseContext.getName(), responseContext.getValue());
+    }
+    // When response identity headers are enabled, the outer response handler initially adds the Router identity.
+    // An upstream response must replace it with the upstream identity, or with no identity when the upstream does not
+    // provide a complete header triple.
+    ResponseIdentityHeaderHandler.rememberLocalIdentity(clientRequest, proxyResponse);
+    ResponseIdentityHeaderHandler.clearRouterIdentity(proxyResponse);
     StandardResponseHeaderFilterHolder.deduplicateHeadersInProxyServlet(proxyResponse, serverResponse);
     super.onServerResponseHeaders(clientRequest, proxyResponse, serverResponse);
+  }
+
+  @Override
+  protected void onProxyResponseFailure(
+      final HttpServletRequest clientRequest,
+      final HttpServletResponse proxyResponse,
+      final Response serverResponse,
+      final Throwable failure
+  )
+  {
+    // The error is generated by this Router, so replace any previously forwarded upstream identity with its own.
+    ResponseIdentityHeaderHandler.restoreLocalIdentity(clientRequest, proxyResponse);
+    super.onProxyResponseFailure(clientRequest, proxyResponse, serverResponse, failure);
+  }
+
+  @Override
+  protected HttpField filterServerResponseHeader(
+      HttpServletRequest clientRequest,
+      Response serverResponse,
+      HttpField field
+  )
+  {
+    if (QueryResource.HEADER_RESPONSE_CONTEXT.equalsIgnoreCase(field.getName())) {
+      return null;
+    }
+    // Identity headers must be forwarded as a triple and only when this Router has the feature enabled.
+    if (!ResponseIdentityHeaderHandler.shouldProxyIdentityHeader(
+        serverConfig.isEnableResponseIdentityHeaders(),
+        serverResponse,
+        field
+    )) {
+      return null;
+    }
+    return super.filterServerResponseHeader(clientRequest, serverResponse, field);
   }
 
   @VisibleForTesting
@@ -750,8 +1020,9 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       if (isJDBC) {
         sqlQueryId = result.getResponse().getHeaders().get(SqlResource.SQL_QUERY_ID_RESPONSE_HEADER);
       } else if (sqlQuery != null) {
-        sqlQueryId = (String) sqlQuery.getContext().getOrDefault(BaseQuery.SQL_QUERY_ID, null);
-        queryId = (String) sqlQuery.getContext().getOrDefault(BaseQuery.QUERY_ID, null);
+        final QueryContext sqlQueryContext = sqlQuery.queryContext();
+        sqlQueryId = sqlQueryContext.get(QueryContextParameters.SQL_QUERY_ID);
+        queryId = sqlQueryContext.get(QueryContextParameters.QUERY_ID);
       } else if (query != null) {
         queryId = query.getId();
       }
@@ -770,7 +1041,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
         failedQueryCount.incrementAndGet();
       }
 
-      AuthenticationResult authenticationResult = AuthorizationUtils.authenticationResultFromRequest(req);
+      final AuthenticationResult authenticationResult = AuthorizationUtils.authenticationResultFromRequest(req);
 
       // As router is simply a proxy, we don't make an effort to construct the error code from the exception ourselves.
       // We rely on broker to set this for us if the error occurs downstream.
@@ -788,15 +1059,12 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
                     sqlQuery.getContext(),
                     DateTimes.nowUtc(),
                     req.getRemoteAddr(),
-                    new QueryStats(
-                        ImmutableMap.of(
-                            "query/time",
-                            TimeUnit.NANOSECONDS.toMillis(requestTimeNs),
-                            "success",
-                            success,
-                            "identity",
-                            authenticationResult.getIdentity()
-                        )
+                    buildRequestLogQueryStats(
+                        success,
+                        statusCode,
+                        authenticationResult.getIdentity(),
+                        TimeUnit.NANOSECONDS.toMillis(requestTimeNs),
+                        null
                     )
                 )
             );
@@ -815,15 +1083,12 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
                 query,
                 DateTimes.nowUtc(),
                 req.getRemoteAddr(),
-                new QueryStats(
-                    ImmutableMap.of(
-                        "query/time",
-                        TimeUnit.NANOSECONDS.toMillis(requestTimeNs),
-                        "success",
-                        success,
-                        "identity",
-                        authenticationResult.getIdentity()
-                    )
+                buildRequestLogQueryStats(
+                    success,
+                    statusCode,
+                    authenticationResult.getIdentity(),
+                    TimeUnit.NANOSECONDS.toMillis(requestTimeNs),
+                    null
                 )
             )
         );
@@ -845,8 +1110,9 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       if (isJDBC) {
         sqlQueryId = response.getHeaders().get(SqlResource.SQL_QUERY_ID_RESPONSE_HEADER);
       } else if (sqlQuery != null) {
-        sqlQueryId = (String) sqlQuery.getContext().getOrDefault(BaseQuery.SQL_QUERY_ID, null);
-        queryId = (String) sqlQuery.getContext().getOrDefault(BaseQuery.QUERY_ID, null);
+        final QueryContext sqlQueryContext = sqlQuery.queryContext();
+        sqlQueryId = sqlQueryContext.get(QueryContextParameters.SQL_QUERY_ID);
+        queryId = sqlQueryContext.get(QueryContextParameters.QUERY_ID);
       } else if (query != null) {
         queryId = query.getId();
       }
@@ -863,7 +1129,7 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
       // We rely on broker to set this for us if the error occurs downstream. 
       // Otherwise, if there's a router/client error, we log this as an unknown error.
       final int statusCode = determineStatusCode(false, response.getStatus());
-      AuthenticationResult authenticationResult = AuthorizationUtils.authenticationResultFromRequest(req);
+      final AuthenticationResult authenticationResult = AuthorizationUtils.authenticationResultFromRequest(req);
       emitQueryTime(requestTimeNs, false, sqlQueryId, queryId, statusCode, authenticationResult);
 
       //noinspection VariableNotUsedInsideIf
@@ -877,15 +1143,12 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
                     sqlQuery.getContext(),
                     DateTimes.nowUtc(),
                     req.getRemoteAddr(),
-                    new QueryStats(
-                        ImmutableMap.of(
-                            "success",
-                            false,
-                            "exception",
-                            errorMessage == null ? "no message" : errorMessage,
-                            "identity",
-                            authenticationResult.getIdentity()
-                        )
+                    buildRequestLogQueryStats(
+                        false,
+                        statusCode,
+                        authenticationResult.getIdentity(),
+                        null,
+                        errorMessage == null ? "no message" : errorMessage
                     )
                 )
             );
@@ -909,15 +1172,12 @@ public class AsyncQueryForwardingServlet extends AsyncProxyServlet implements Qu
                 query,
                 DateTimes.nowUtc(),
                 req.getRemoteAddr(),
-                new QueryStats(
-                    ImmutableMap.of(
-                        "success",
-                        false,
-                        "exception",
-                        errorMessage == null ? "no message" : errorMessage,
-                        "identity",
-                        authenticationResult.getIdentity()
-                    )
+                buildRequestLogQueryStats(
+                    false,
+                    statusCode,
+                    authenticationResult.getIdentity(),
+                    null,
+                    errorMessage == null ? "no message" : errorMessage
                 )
             )
         );

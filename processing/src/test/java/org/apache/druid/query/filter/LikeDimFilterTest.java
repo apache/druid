@@ -20,38 +20,45 @@
 package org.apache.druid.query.filter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.ImmutableRangeSet;
+import com.google.common.collect.Range;
 import com.google.common.collect.Sets;
 import nl.jqno.equalsverifier.EqualsVerifier;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.extraction.SubstringDimExtractionFn;
 import org.apache.druid.segment.column.ColumnIndexSupplier;
 import org.apache.druid.segment.index.BitmapColumnIndex;
 import org.apache.druid.segment.index.semantic.LexicographicalRangeIndexes;
+import org.apache.druid.segment.index.semantic.RegexMatchIndexes;
 import org.apache.druid.segment.index.semantic.StringValueSetIndexes;
 import org.apache.druid.testing.InitializedNullHandlingTest;
-import org.junit.Assert;
-import org.junit.Rule;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
-import org.mockito.junit.MockitoJUnit;
-import org.mockito.junit.MockitoRule;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.STRICT_STUBS)
 public class LikeDimFilterTest extends InitializedNullHandlingTest
 {
-  @Rule
-  public MockitoRule mockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
-
   @Test
   public void testSerde() throws IOException
   {
     final ObjectMapper objectMapper = new DefaultObjectMapper();
     final DimFilter filter = new LikeDimFilter("foo", "bar%", "@", new SubstringDimExtractionFn(1, 2));
     final DimFilter filter2 = objectMapper.readValue(objectMapper.writeValueAsString(filter), DimFilter.class);
-    Assert.assertEquals(filter, filter2);
+    Assertions.assertEquals(filter, filter2);
   }
 
   @Test
@@ -60,8 +67,8 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     final DimFilter filter = new LikeDimFilter("foo", "bar%", "@", new SubstringDimExtractionFn(1, 2));
     final DimFilter filter2 = new LikeDimFilter("foo", "bar%", "@", new SubstringDimExtractionFn(1, 2));
     final DimFilter filter3 = new LikeDimFilter("foo", "bar%", null, new SubstringDimExtractionFn(1, 2));
-    Assert.assertArrayEquals(filter.getCacheKey(), filter2.getCacheKey());
-    Assert.assertFalse(Arrays.equals(filter.getCacheKey(), filter3.getCacheKey()));
+    Assertions.assertArrayEquals(filter.getCacheKey(), filter2.getCacheKey());
+    Assertions.assertFalse(Arrays.equals(filter.getCacheKey(), filter3.getCacheKey()));
   }
 
   @Test
@@ -70,17 +77,17 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     final DimFilter filter = new LikeDimFilter("foo", "bar%", "@", new SubstringDimExtractionFn(1, 2));
     final DimFilter filter2 = new LikeDimFilter("foo", "bar%", "@", new SubstringDimExtractionFn(1, 2));
     final DimFilter filter3 = new LikeDimFilter("foo", "bar%", null, new SubstringDimExtractionFn(1, 2));
-    Assert.assertEquals(filter, filter2);
-    Assert.assertNotEquals(filter, filter3);
-    Assert.assertEquals(filter.hashCode(), filter2.hashCode());
-    Assert.assertNotEquals(filter.hashCode(), filter3.hashCode());
+    Assertions.assertEquals(filter, filter2);
+    Assertions.assertNotEquals(filter, filter3);
+    Assertions.assertEquals(filter.hashCode(), filter2.hashCode());
+    Assertions.assertNotEquals(filter.hashCode(), filter3.hashCode());
   }
 
   @Test
   public void testGetRequiredColumns()
   {
     final DimFilter filter = new LikeDimFilter("foo", "bar%", "@", new SubstringDimExtractionFn(1, 2));
-    Assert.assertEquals(filter.getRequiredColumns(), Sets.newHashSet("foo"));
+    Assertions.assertEquals(filter.getRequiredColumns(), Sets.newHashSet("foo"));
   }
 
   @Test
@@ -98,16 +105,36 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     EqualsVerifier.forClass(LikeDimFilter.LikeMatcher.class)
                   .usingGetClass()
                   .withNonnullFields("suffixMatch", "prefix", "pattern")
-                  .withIgnoredFields("likePattern")
+                  .withIgnoredFields("likePattern", "parts")
                   .verify();
   }
 
   @Test
-  public void testPrefixMatchUsesRangeIndex()
+  public void testPrefixMatchUsesRegexMatchIndex()
   {
-    // An implementation test.
-    // This test confirms that "like" filters with prefix matchers use index-range lookups without matcher predicates.
+    final Filter likeFilter = new LikeDimFilter("dim0", "f%", null, null, null).toFilter();
 
+    final ColumnIndexSelector indexSelector = Mockito.mock(ColumnIndexSelector.class);
+    final ColumnIndexSupplier indexSupplier = Mockito.mock(ColumnIndexSupplier.class);
+    final RegexMatchIndexes regexIndexes = Mockito.mock(RegexMatchIndexes.class);
+    final BitmapColumnIndex bitmapColumnIndex = Mockito.mock(BitmapColumnIndex.class);
+
+    Mockito.when(indexSelector.getIndexSupplier("dim0")).thenReturn(indexSupplier);
+    Mockito.when(indexSupplier.as(RegexMatchIndexes.class)).thenReturn(regexIndexes);
+    Mockito.when(
+        regexIndexes.forPattern(
+            ArgumentMatchers.argThat(p -> p.matcher("foo").find() && !p.matcher("xfoo").find()),
+            ArgumentMatchers.notNull()
+        )
+    ).thenReturn(bitmapColumnIndex);
+
+    final BitmapColumnIndex retVal = likeFilter.getBitmapColumnIndex(indexSelector);
+    Assertions.assertSame(bitmapColumnIndex, retVal, "likeFilter returns the intended bitmapColumnIndex");
+  }
+
+  @Test
+  public void testPrefixMatchUsesRangeIndexWithoutRegexMatchIndexes()
+  {
     final Filter likeFilter = new LikeDimFilter("dim0", "f%", null, null, null).toFilter();
 
     final ColumnIndexSelector indexSelector = Mockito.mock(ColumnIndexSelector.class);
@@ -116,6 +143,7 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     final BitmapColumnIndex bitmapColumnIndex = Mockito.mock(BitmapColumnIndex.class);
 
     Mockito.when(indexSelector.getIndexSupplier("dim0")).thenReturn(indexSupplier);
+    Mockito.when(indexSupplier.as(RegexMatchIndexes.class)).thenReturn(null);
     Mockito.when(indexSupplier.as(LexicographicalRangeIndexes.class)).thenReturn(rangeIndex);
     Mockito.when(
         // Verify that likeFilter uses forRange without a matcher predicate; it's unnecessary and slows things down
@@ -123,7 +151,7 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     ).thenReturn(bitmapColumnIndex);
 
     final BitmapColumnIndex retVal = likeFilter.getBitmapColumnIndex(indexSelector);
-    Assert.assertSame("likeFilter returns the intended bitmapColumnIndex", bitmapColumnIndex, retVal);
+    Assertions.assertSame(bitmapColumnIndex, retVal, "likeFilter returns the intended bitmapColumnIndex");
   }
 
   @Test
@@ -144,31 +172,82 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     Mockito.when(valueIndex.forValue("f")).thenReturn(bitmapColumnIndex);
 
     final BitmapColumnIndex retVal = likeFilter.getBitmapColumnIndex(indexSelector);
-    Assert.assertSame("likeFilter returns the intended bitmapColumnIndex", bitmapColumnIndex, retVal);
+    Assertions.assertSame(bitmapColumnIndex, retVal, "likeFilter returns the intended bitmapColumnIndex");
   }
 
   @Test
   public void testPatternCompilation()
   {
-    assertCompilation("", ":[^$]");
-    assertCompilation("a", "a:[^a$]");
-    assertCompilation("abc", "abc:[^abc$]");
-    assertCompilation("a%", "a:[^a]");
-    assertCompilation("%a", ":[a$]");
-    assertCompilation("%a%", ":[a]");
-    assertCompilation("%_a", ":[.a$]");
-    assertCompilation("_%a", ":[^., a$]");
-    assertCompilation("_%_a", ":[^., .a$]");
-    assertCompilation("abc%", "abc:[^abc]");
-    assertCompilation("a%b", "a:[^a, b$]");
-    assertCompilation("abc%x", "abc:[^abc, x$]");
-    assertCompilation("abc%xyz", "abc:[^abc, xyz$]");
-    assertCompilation("____", ":[^....$]");
-    assertCompilation("%%%%", ":[]");
-    assertCompilation("%_%_%%__", ":[., ., ..$]");
-    assertCompilation("%_%a_%bc%_d_", ":[., a., bc, .d.$]");
-    assertCompilation("%1 _ 5%6", ":[1 . 5, 6$]");
-    assertCompilation("\\%_%a_\\%b\\\\c\\___%_%_d_w%x_y_z", "%:[^\\u0025., a.\\u0025b\\u005Cc_.., ., .d.w, x.y.z$]");
+    assertCompilation("", ":^\\z");
+    assertCompilation("a", "a:^a\\z");
+    assertCompilation("abc", "abc:^abc\\z");
+    assertCompilation("a%", "a:^a");
+    assertCompilation("%a", ":a\\z");
+    assertCompilation("%a%", ":a");
+    assertCompilation("%_a", ":.a\\z");
+    assertCompilation("_%a", ":^..*a\\z");
+    assertCompilation("_%_a", ":^..*.a\\z");
+    assertCompilation("abc%", "abc:^abc");
+    assertCompilation("a%b", "a:^a.*b\\z");
+    assertCompilation("abc%x", "abc:^abc.*x\\z");
+    assertCompilation("abc%xyz", "abc:^abc.*xyz\\z");
+    assertCompilation("____", ":^....\\z");
+    assertCompilation("%%%%", ":");
+    assertCompilation("%a%b%", ":^(?>.*?a)(?>.*?b)");
+    assertCompilation("%a%b", ":^(?>.*?a).*b\\z");
+    assertCompilation("a%b%c", "a:^a(?>.*?b).*c\\z");
+    assertCompilation("%_%_%%__", ":^(?>.*?.)(?>.*?.).*..\\z");
+    assertCompilation("%_%a_%bc%_d_", ":^(?>.*?.)(?>.*?a.)(?>.*?bc).*.d.\\z");
+    assertCompilation("%1 _ 5%6", ":^(?>.*?1 . 5).*6\\z");
+    assertCompilation("é%", "é:^\\x{e9}");
+    assertCompilation("%😀%", ":\\x{1f600}");
+    assertCompilation(
+        "\\%_%a_\\%b\\\\c\\___%_%_d_w%x_y_z",
+        "%:^\\x{25}.(?>.*?a.\\x{25}b\\x{5c}c_..)(?>.*?.)(?>.*?.d.w).*x.y.z\\z"
+    );
+  }
+
+  @Test
+  public void testPatternSupplementaryCharacters()
+  {
+    assertMatch("%😀%", "a😀b", DruidPredicateMatch.TRUE);
+    assertMatch("😀%", "😀b", DruidPredicateMatch.TRUE);
+    assertMatch("_", "😀", DruidPredicateMatch.TRUE);
+    assertMatch("a_c", "a😀c", DruidPredicateMatch.TRUE);
+    assertMatch("%😀", "a😁", DruidPredicateMatch.FALSE);
+  }
+
+  @Test
+  public void testPatternAgreesWithMatches()
+  {
+    final List<String> patterns = Arrays.asList(
+        "", "%", "%%", "a", "a%", "%a", "%a%", "a%b", "a%b%c", "%a%b", "%a%b%", "a%%b", "_", "_%", "%_", "a_%_b",
+        "%a_b%", "ab%ab%ab", "%aa%aa", "\\%%\\_", "é%😀", "%😀_"
+    );
+    final List<String> values = Arrays.asList(
+        "", "a", "b", "ab", "abc", "acb", "aab", "abab", "ababab", "aaaa", "a\nb", "ab\n", "\nab", "a\r\nb",
+        "%_", "x%_y", "é😀", "éx😀", "a😀b"
+    );
+    for (final String likePattern : patterns) {
+      final LikeDimFilter.LikeMatcher matcher = LikeDimFilter.LikeMatcher.from(likePattern, '\\');
+      for (final String value : values) {
+        Assertions.assertEquals(
+            DruidPredicateMatch.of(matcher.getPattern().matcher(value).find()),
+            matcher.matches(value),
+            likePattern + " matches " + value
+        );
+      }
+    }
+  }
+
+  @Test
+  @Timeout(10)
+  public void testPatternDoesNotBacktrackCatastrophically()
+  {
+    final String value = StringUtils.repeat("a", 100_000);
+    assertMatch("%a%b", value, DruidPredicateMatch.FALSE);
+    assertMatch("%a%a%a%b%", value, DruidPredicateMatch.FALSE);
+    assertMatch("a%a%b", value, DruidPredicateMatch.FALSE);
   }
 
   @Test
@@ -322,15 +401,159 @@ public class LikeDimFilterTest extends InitializedNullHandlingTest
     assertMatch("1 _ 5%6", "1 2 3 1 4 5 6", DruidPredicateMatch.FALSE);
   }
 
+  @Test
+  public void testPatternEndAnchorDoesNotMatchTrailingLineTerminator()
+  {
+    for (final String terminator : Arrays.asList("\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029")) {
+      final DruidPredicateMatch oneCharacter = DruidPredicateMatch.of(terminator.length() == 1);
+      assertMatch("abc", "abc" + terminator, DruidPredicateMatch.FALSE);
+      assertMatch("%abc", "xabc" + terminator, DruidPredicateMatch.FALSE);
+      assertMatch("a%c", "abc" + terminator, DruidPredicateMatch.FALSE);
+      assertMatch("", terminator, DruidPredicateMatch.FALSE);
+      assertMatch("abc_", "abc" + terminator, oneCharacter);
+      assertMatch("abc%", "abc" + terminator, DruidPredicateMatch.TRUE);
+    }
+    assertMatch("%b%", "a\nb\nc", DruidPredicateMatch.TRUE);
+    assertMatch("a%c", "a\nb\nc", DruidPredicateMatch.TRUE);
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_literalPattern()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "bar", null, null);
+    Assertions.assertEquals(
+        ImmutableRangeSet.of(Range.singleton("bar")),
+        filter.getDimensionRangeSet("foo")
+    );
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_prefixPattern()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "bar%", null, null);
+    Assertions.assertEquals(
+        ImmutableRangeSet.of(Range.closedOpen("bar", "bas")),
+        filter.getDimensionRangeSet("foo")
+    );
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_midPatternWildcard_returnsNull()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "bar%baz", null, null);
+    Assertions.assertNull(filter.getDimensionRangeSet("foo"));
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_suffixPattern_returnsNull()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "%bar", null, null);
+    Assertions.assertNull(filter.getDimensionRangeSet("foo"));
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_singleWildcard_returnsAll()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "%", null, null);
+    Assertions.assertEquals(
+        ImmutableRangeSet.of(Range.all()),
+        filter.getDimensionRangeSet("foo")
+    );
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_otherDimension_returnsNull()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "bar%", null, null);
+    Assertions.assertNull(filter.getDimensionRangeSet("other"));
+  }
+
+  @Test
+  public void testGetDimensionRangeSet_withExtractionFn_returnsNull()
+  {
+    final LikeDimFilter filter = new LikeDimFilter("foo", "bar%", null, new SubstringDimExtractionFn(0, 3));
+    Assertions.assertNull(filter.getDimensionRangeSet("foo"));
+  }
+
+  @Test
+  public void testPrefixRange_singleLowercaseChar()
+  {
+    Assertions.assertEquals(Range.closedOpen("foo", "fop"), LikeDimFilter.prefixRange("foo"));
+  }
+
+  @Test
+  public void testPrefixRange_uppercaseCarryStaysWithinAscii()
+  {
+    Assertions.assertEquals(Range.closedOpen("foZ", "fo["), LikeDimFilter.prefixRange("foZ"));
+  }
+
+  @Test
+  public void testPrefixRange_trailingMaxValue_carriesPastIt()
+  {
+    Assertions.assertEquals(
+        Range.closedOpen("foo￿", "fop"),
+        LikeDimFilter.prefixRange("foo￿")
+    );
+  }
+
+  @Test
+  public void testPrefixRange_allMaxValue_fallsBackToAtLeast()
+  {
+    Assertions.assertEquals(Range.atLeast("￿￿"), LikeDimFilter.prefixRange("￿￿"));
+  }
+
+  @Test
+  public void testPrefixRange_empty_throws()
+  {
+    Assertions.assertThrows(DruidException.class, () -> LikeDimFilter.prefixRange(""));
+  }
+
+  @Test
+  public void testPrefixRange_enclosesAllPrefixedStrings()
+  {
+    final Range<String> range = LikeDimFilter.prefixRange("foo");
+    Assertions.assertTrue(range.contains("foo"));
+    Assertions.assertTrue(range.contains("foo0"));
+    Assertions.assertTrue(range.contains("foobar"));
+    Assertions.assertTrue(range.contains("foozzz"));
+    Assertions.assertFalse(range.contains("fo"));
+    Assertions.assertFalse(range.contains("fop"));
+    Assertions.assertFalse(range.contains("fox"));
+  }
+
+  @Test
+  public void testLexicographicSuccessor_basic()
+  {
+    Assertions.assertEquals("fop", LikeDimFilter.lexicographicSuccessor("foo"));
+  }
+
+  @Test
+  public void testLexicographicSuccessor_empty_returnsNullChar()
+  {
+    Assertions.assertEquals("\u0000", LikeDimFilter.lexicographicSuccessor(""));
+  }
+
+  @Test
+  public void testLexicographicSuccessor_singleMaxValue_returnsNull()
+  {
+    Assertions.assertNull(LikeDimFilter.lexicographicSuccessor("￿"));
+  }
+
+  @Test
+  public void testLexicographicSuccessor_trailingMaxValues_truncatedAndCarried()
+  {
+    Assertions.assertEquals("fop", LikeDimFilter.lexicographicSuccessor("foo￿￿"));
+  }
+
   private void assertCompilation(String pattern, String expected)
   {
     LikeDimFilter.LikeMatcher matcher = LikeDimFilter.LikeMatcher.from(pattern, '\\');
-    Assert.assertEquals(pattern + " => " + expected, matcher.describeCompilation());
+    Assertions.assertEquals(pattern + " => " + expected, matcher.describeCompilation());
   }
 
   private void assertMatch(String pattern, String value, DruidPredicateMatch expected)
   {
     LikeDimFilter.LikeMatcher matcher = LikeDimFilter.LikeMatcher.from(pattern, '\\');
-    Assert.assertEquals(matcher + " matches " + value, expected, matcher.matches(value));
+    Assertions.assertEquals(expected, matcher.matches(value), matcher + " matches " + value);
   }
 }

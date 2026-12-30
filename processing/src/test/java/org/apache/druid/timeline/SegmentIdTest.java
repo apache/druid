@@ -228,4 +228,43 @@ public class SegmentIdTest
     Assertions.assertEquals(2, possibleParsings.size());
     Assertions.assertEquals(expected, ImmutableSet.copyOf(possibleParsings));
   }
+
+  /**
+   * The filter accepts exactly the ids it's given, even ones that are ambiguous to parse: datasources and versions
+   * contain the delimiter or a timestamp, and some ids differ only in their interval or partition number.
+   */
+  @Test
+  public void testCreateInFilter()
+  {
+    final Interval interval = Intervals.of("2000/2001");
+    final Interval otherInterval = Intervals.of("2001/2002");
+    final List<SegmentId> ids = List.of(
+        SegmentId.of("foo", interval, "v1", 0),
+        SegmentId.of("foo", otherInterval, "v1", 0),
+        SegmentId.of("foo", interval, "v1", 2),
+        SegmentId.of("foo", interval, "v1", 12),
+        SegmentId.of("foo", interval, "v1_a", 0),
+        SegmentId.of("foo", interval, "v1_a", 2),
+        SegmentId.of("foo", interval, "2020-01-01T00:00:00.000Z", 0),
+        SegmentId.of("foo_bar", interval, "v1", 0),
+        SegmentId.of("foo_2000-01-01T00:00:00.000Z", otherInterval, "v1", 0),
+        SegmentId.of("foo", Intervals.ETERNITY, "v1", 0)
+    );
+    for (final SegmentId id : ids) {
+      Assertions.assertEquals(List.of(id), filterIds(ids, Set.of(id.toString())));
+    }
+
+    final String first = ids.get(0).toString();
+    Assertions.assertEquals(
+        List.of(ids.get(0), ids.get(8)),
+        filterIds(ids, Set.of(first, ids.get(8).toString()))
+    );
+    Assertions.assertEquals(List.of(), filterIds(ids, Set.of(first + "_1", "foo")));
+    Assertions.assertEquals(List.of(), filterIds(ids, Set.of()));
+  }
+
+  private static List<SegmentId> filterIds(final List<SegmentId> ids, final Set<String> segmentIds)
+  {
+    return ids.stream().filter(SegmentId.createInFilter(segmentIds)).toList();
+  }
 }

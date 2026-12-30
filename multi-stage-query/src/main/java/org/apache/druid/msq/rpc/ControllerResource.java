@@ -199,8 +199,8 @@ public class ControllerResource
   }
 
   /**
-   * See {@link org.apache.druid.indexing.overlord.RemoteTaskRunner#streamTaskReports} for the client-side code that
-   * calls this API.
+   * See {@link org.apache.druid.indexing.overlord.hrtr.HttpRemoteTaskRunner#streamTaskReports} for the client-side code
+   * that calls this API.
    */
   @GET
   @Path("/liveReports")
@@ -208,7 +208,7 @@ public class ControllerResource
   public Response httpGetLiveReports(@Context final HttpServletRequest req)
   {
     MSQResourceUtils.authorizeAdminRequest(permissionMapper, authorizerMapper, req);
-    final TaskReport.ReportMap reports = controller.liveReports();
+    final TaskReport.ReportMap reports = controller.getReports();
     if (reports == null) {
       return Response.status(Response.Status.NOT_FOUND).build();
     }

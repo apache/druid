@@ -58,9 +58,8 @@ public class MergeIntIteratorTest
   {
     Assertions.assertFalse(it.hasNext());
     try {
-      //noinspection deprecation
-      it.next();
-      Assertions.fail("expected NoSuchElementException on it.next() after it.hasNext() = false");
+      it.nextInt();
+      Assertions.fail("expected NoSuchElementException on it.nextInt() after it.hasNext() = false");
     }
     catch (NoSuchElementException ignore) {
       // expected

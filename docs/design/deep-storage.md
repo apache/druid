@@ -23,7 +23,7 @@ title: "Deep storage"
   -->
 
 
-Deep storage is where segments are stored.  It is a storage mechanism that Apache Druid does not provide.  This deep storage infrastructure defines the level of durability of your data. As long as Druid processes can see this storage infrastructure and get at the segments stored on it, you will not lose data no matter how many Druid nodes you lose.  If segments disappear from this storage layer, then you will lose whatever data those segments represented.
+Deep storage is where segments are stored.  It is a storage mechanism that Apache&circledR; Druid does not provide.  This deep storage infrastructure defines the level of durability of your data. As long as Druid processes can see this storage infrastructure and get at the segments stored on it, you will not lose data no matter how many Druid nodes you lose.  If segments disappear from this storage layer, then you will lose whatever data those segments represented.
 
 In addition to being the backing store for segments, you can use [query from deep storage](#querying-from-deep-storage) and run queries against segments stored primarily in deep storage. The [load rules](../operations/rule-configuration.md#load-rules) you configure determine whether segments exist primarily in deep storage or in a combination of deep storage and Historical processes.
 
@@ -49,7 +49,8 @@ The following configurations in `common.runtime.properties` apply to local stora
 |--------|---------------|-----------|-------|
 |`druid.storage.type`|`local`||Must be set.|
 |`druid.storage.storageDirectory`|any local directory|Directory for storing segments. Must be different from `druid.segmentCache.locations` and `druid.segmentCache.infoDir`.|`/tmp/druid/localStorage`|
-|`druid.storage.zip`|`true`, `false`|Whether segments in `druid.storage.storageDirectory` are written as directories (`false`) or zip files (`true`).|`false`|
+|`druid.storage.compressionFormat`|`none`, `zip`|The compression format applied to segments in `druid.storage.storageDirectory`. Supported values for local storage are `none` (store segment files directly as a directory without creating an archive) and `zip` (ZIP-compressed segment archive).|`none`|
+|`druid.storage.zip`|`true`, `false`|Deprecated. Use `druid.storage.compressionFormat` instead. Whether segments in `druid.storage.storageDirectory` are written as directories (`false`) or zip files (`true`).|`false`|
 
 For example:
 
@@ -80,6 +81,32 @@ See [druid-hdfs-storage extension documentation](../development/extensions-core/
 ### Additional options
 
 For additional deep storage options, please see our [extensions list](../configuration/extensions.md).
+
+## Segment files in deep storage
+
+Druid pushes each segment to deep storage either as a single archive, such as `index.zip`, or as the raw files without
+any external compression. For v9 segments, this is controlled by the `druid.storage.compressionFormat` property for the
+built-in extensions listed in the table below. Writing segments as uncompressed files requires permission to delete
+objects under the segment path, so that a push can replace an earlier push of the same segment.
+
+A [v10 segment](segments.md#v10-segment-file) is already a single file, so the built-in extensions store it as one
+object named `druid.segment`, ignoring `druid.storage.compressionFormat`. A Historical in virtual storage mode can then
+read an uncompressed v10 segment by byte range instead of downloading it whole, loading only the parts that a query
+needs.
+
+|Deep storage|`druid.storage.compressionFormat` values|v9 default|v10 segments|Range reads of v10 segments|
+|------------|----------------------------------------|-------|------------|---------------------------|
+|Local|`none`, `zip`|`none`|Always uncompressed|Yes|
+|Amazon S3|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|Google Cloud Storage|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|Azure Blob Storage|`none`, `zip`|`zip`|Always uncompressed|Yes|
+|HDFS|`lz4`, `none`, `zip`|`zip`|Always uncompressed|No|
+
+Changing `druid.storage.compressionFormat` only affects segments pushed from then on. To convert existing segments,
+reindex or compact them.
+
+For other deep storage extensions, consult their documentation to determine how they store the segments in deep storage,
+whether they offer control over compression, and whether they support partial range reads.
 
 ## Querying from deep storage
 

@@ -19,8 +19,8 @@
 
 package org.apache.druid.sql.calcite.rule;
 
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.rules.SubstitutionRule;
 import org.apache.calcite.rex.RexBuilder;
@@ -30,16 +30,23 @@ import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.druid.sql.calcite.expression.builtin.QueryLookupOperatorConversion;
+import org.immutables.value.Value;
 
 /**
  * Rule that rewrites {@code COALESCE(LOOKUP(x, 'lookupName'), 'missingValue')} to
  * {@code LOOKUP(x, 'lookupName', 'missingValue')}.
  */
-public class CoalesceLookupRule extends RelOptRule implements SubstitutionRule
+@Value.Enclosing
+public class CoalesceLookupRule extends RelRule<CoalesceLookupRule.Config> implements SubstitutionRule
 {
   public CoalesceLookupRule()
   {
-    super(operand(RelNode.class, any()));
+    this(ImmutableCoalesceLookupRule.Config.builder().build());
+  }
+
+  protected CoalesceLookupRule(final Config config)
+  {
+    super(config);
   }
 
   @Override
@@ -90,6 +97,24 @@ public class CoalesceLookupRule extends RelOptRule implements SubstitutionRule
       }
 
       return super.visitCall(call);
+    }
+  }
+
+  /** Rule configuration. */
+  @Value.Immutable
+  public interface Config extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(RelNode.class).anyInputs();
+    }
+
+    @Override
+    default CoalesceLookupRule toRule()
+    {
+      return new CoalesceLookupRule(this);
     }
   }
 }

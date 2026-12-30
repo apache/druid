@@ -40,9 +40,10 @@ module.exports={
     "disableHeaderTitle": true
   },
   "onBrokenLinks": "log",
-  "onBrokenMarkdownLinks": "throw",
   markdown: {
-    mermaid: true,
+    hooks: {
+      onBrokenMarkdownLinks: "throw"
+    }
   },
   "presets": [
     [
@@ -73,8 +74,7 @@ module.exports={
         "redirects": Redirects
       }
     ],
-    "docusaurus-lunr-search",
-    "@docusaurus/theme-mermaid"
+    "docusaurus-lunr-search"
   ],
   "themeConfig": {
     colorMode: {
@@ -160,5 +160,10 @@ module.exports={
         "src": "img/favicon.png"
       }
     },
-  }
+  },
+  future: {
+    v4: {
+      fasterByDefault: true,
+      removeLegacyPostBuildHeadAttribute: true
+    }}    
 }

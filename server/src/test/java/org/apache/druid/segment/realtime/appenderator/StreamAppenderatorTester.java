@@ -39,8 +39,8 @@ import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.core.NoopEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.math.expr.ExprMacroTable;
-import org.apache.druid.query.DefaultGenericQueryMetricsFactory;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
+import org.apache.druid.query.EmittingQueryMetrics;
 import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.QueryRunnerTestHelper;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -53,6 +53,7 @@ import org.apache.druid.query.scan.ScanQueryConfig;
 import org.apache.druid.query.scan.ScanQueryEngine;
 import org.apache.druid.query.scan.ScanQueryQueryToolChest;
 import org.apache.druid.query.scan.ScanQueryRunnerFactory;
+import org.apache.druid.query.timeseries.EmittingTimeseriesQueryMetrics;
 import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.query.timeseries.TimeseriesQueryEngine;
 import org.apache.druid.query.timeseries.TimeseriesQueryQueryToolChest;
@@ -61,7 +62,9 @@ import org.apache.druid.segment.IndexIO;
 import org.apache.druid.segment.IndexMerger;
 import org.apache.druid.segment.IndexMergerV9;
 import org.apache.druid.segment.IndexSpec;
+import org.apache.druid.segment.ProgressIndicator;
 import org.apache.druid.segment.column.ColumnConfig;
+import org.apache.druid.segment.incremental.IncrementalIndex;
 import org.apache.druid.segment.incremental.ParseExceptionHandler;
 import org.apache.druid.segment.incremental.RowIngestionMeters;
 import org.apache.druid.segment.incremental.SimpleRowIngestionMeters;
@@ -72,11 +75,14 @@ import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
+import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
 import org.apache.druid.server.coordination.NoopDataSegmentAnnouncer;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.partition.LinearShardSpec;
+import org.joda.time.Interval;
 
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
@@ -114,7 +120,9 @@ public class StreamAppenderatorTester implements AutoCloseable
       final PolicyEnforcer policyEnforcer,
       final boolean releaseLocksOnHandoff,
       final TaskIntervalUnlocker taskIntervalUnlocker,
-      final SegmentGenerationMetrics segmentGenerationMetrics
+      final SegmentGenerationMetrics segmentGenerationMetrics,
+      final Runnable beforePersist,
+      final int numPersistThreads
   )
   {
     objectMapper = new DefaultObjectMapper();
@@ -150,7 +158,14 @@ public class StreamAppenderatorTester implements AutoCloseable
         IndexMerger.UNLIMITED_MAX_COLUMNS_TO_MERGE,
         basePersistDirectory,
         releaseLocksOnHandoff
-    );
+    )
+    {
+      @Override
+      public int getNumPersistThreads()
+      {
+        return numPersistThreads;
+      }
+    };
 
     metrics = segmentGenerationMetrics == null ? new SegmentGenerationMetrics() : segmentGenerationMetrics;
     queryExecutor = Execs.singleThreaded("queryExecutor(%d)");
@@ -166,7 +181,22 @@ public class StreamAppenderatorTester implements AutoCloseable
         objectMapper,
         indexIO,
         OffHeapMemorySegmentWriteOutMediumFactory.instance()
-    );
+    )
+    {
+      @Override
+      public File persist(
+          IncrementalIndex index,
+          Interval dataInterval,
+          File outDir,
+          IndexSpec indexSpec,
+          ProgressIndicator progress,
+          @Nullable SegmentWriteOutMediumFactory segmentWriteOutMediumFactory
+      ) throws IOException
+      {
+        beforePersist.run();
+        return super.persist(index, dataInterval, outDir, indexSpec, progress, segmentWriteOutMediumFactory);
+      }
+    };
 
     emitter = serviceEmitter == null ? new ServiceEmitter(
         "test",
@@ -209,12 +239,12 @@ public class StreamAppenderatorTester implements AutoCloseable
           indexMerger,
           DefaultQueryRunnerFactoryConglomerate.buildFromQueryRunnerFactories(ImmutableMap.of(
               TimeseriesQuery.class, new TimeseriesQueryRunnerFactory(
-                  new TimeseriesQueryQueryToolChest(),
+                  new TimeseriesQueryQueryToolChest(new EmittingTimeseriesQueryMetrics.Factory()),
                   new TimeseriesQueryEngine(),
                   QueryRunnerTestHelper.NOOP_QUERYWATCHER
               ),
               ScanQuery.class, new ScanQueryRunnerFactory(
-                  new ScanQueryQueryToolChest(DefaultGenericQueryMetricsFactory.instance()),
+                  new ScanQueryQueryToolChest(new EmittingQueryMetrics.Factory()),
                   new ScanQueryEngine(),
                   new ScanQueryConfig()
               )
@@ -232,14 +262,9 @@ public class StreamAppenderatorTester implements AutoCloseable
           taskIntervalUnlocker
       );
     } else {
-      SegmentLoaderConfig segmentLoaderConfig = new SegmentLoaderConfig()
-      {
-        @Override
-        public int getDropSegmentDelayMillis()
-        {
-          return delayInMilli;
-        }
-      };
+      SegmentLoaderConfig segmentLoaderConfig = SegmentLoaderConfig.builder()
+                                                                   .dropSegmentDelayMillis(delayInMilli)
+                                                                   .build();
       appenderator = Appenderators.createRealtime(
           segmentLoaderConfig,
           schema.getDataSource(),
@@ -252,12 +277,12 @@ public class StreamAppenderatorTester implements AutoCloseable
           indexMerger,
           DefaultQueryRunnerFactoryConglomerate.buildFromQueryRunnerFactories(ImmutableMap.of(
               TimeseriesQuery.class, new TimeseriesQueryRunnerFactory(
-                  new TimeseriesQueryQueryToolChest(),
+                  new TimeseriesQueryQueryToolChest(new EmittingTimeseriesQueryMetrics.Factory()),
                   new TimeseriesQueryEngine(),
                   QueryRunnerTestHelper.NOOP_QUERYWATCHER
               ),
               ScanQuery.class, new ScanQueryRunnerFactory(
-                  new ScanQueryQueryToolChest(DefaultGenericQueryMetricsFactory.instance()),
+                  new ScanQueryQueryToolChest(new EmittingQueryMetrics.Factory()),
                   new ScanQueryEngine(),
                   new ScanQueryConfig()
               )
@@ -340,6 +365,8 @@ public class StreamAppenderatorTester implements AutoCloseable
     private boolean releaseLocksOnHandoff;
     private TaskIntervalUnlocker taskIntervalUnlocker = interval -> {};
     private SegmentGenerationMetrics segmentGenerationMetrics;
+    private Runnable beforePersist = () -> {};
+    private int numPersistThreads = AppenderatorConfig.DEFAULT_NUM_PERSIST_THREADS;
 
     public Builder maxRowsInMemory(final int maxRowsInMemory)
     {
@@ -413,6 +440,22 @@ public class StreamAppenderatorTester implements AutoCloseable
       return this;
     }
 
+    /**
+     * Runs the hook on the persist thread before each in-memory index is written to disk. The hook may block to hold
+     * a persist in flight.
+     */
+    public Builder beforePersist(final Runnable beforePersist)
+    {
+      this.beforePersist = beforePersist;
+      return this;
+    }
+
+    public Builder numPersistThreads(final int numPersistThreads)
+    {
+      this.numPersistThreads = numPersistThreads;
+      return this;
+    }
+
     public StreamAppenderatorTester build()
     {
       return new StreamAppenderatorTester(
@@ -429,7 +472,9 @@ public class StreamAppenderatorTester implements AutoCloseable
           policyEnforcer,
           releaseLocksOnHandoff,
           taskIntervalUnlocker,
-          segmentGenerationMetrics
+          segmentGenerationMetrics,
+          beforePersist,
+          numPersistThreads
       );
     }
 
@@ -452,7 +497,9 @@ public class StreamAppenderatorTester implements AutoCloseable
           policyEnforcer,
           releaseLocksOnHandoff,
           taskIntervalUnlocker,
-          segmentGenerationMetrics
+          segmentGenerationMetrics,
+          beforePersist,
+          numPersistThreads
       );
     }
   }

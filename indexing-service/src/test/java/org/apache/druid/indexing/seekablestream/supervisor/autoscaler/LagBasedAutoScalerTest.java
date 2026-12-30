@@ -22,10 +22,10 @@ package org.apache.druid.indexing.seekablestream.supervisor.autoscaler;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorSpec;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisor;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisorIOConfig;
-import org.apache.druid.java.util.emitter.service.ServiceEmitter;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.joda.time.Duration;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
@@ -42,15 +42,13 @@ public class LagBasedAutoScalerTest
   private SupervisorSpec mockSpec;
   private SeekableStreamSupervisor mockSupervisor;
   private SeekableStreamSupervisorIOConfig mockIoConfig;
-  private ServiceEmitter mockEmitter;
   private LagBasedAutoScalerConfig config;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     mockSpec = Mockito.mock(SupervisorSpec.class);
     mockSupervisor = Mockito.mock(SeekableStreamSupervisor.class);
-    mockEmitter = Mockito.mock(ServiceEmitter.class);
     mockIoConfig = Mockito.mock(SeekableStreamSupervisorIOConfig.class);
 
     when(mockSpec.getId()).thenReturn("test-supervisor");
@@ -73,9 +71,9 @@ public class LagBasedAutoScalerTest
         1,          // scaleInStep
         4,
         true,       // enableTaskAutoScaler
-        6_000_000L, // minTriggerScaleActionFrequencyMillis
-        null,       // minScaleUpDelay
-        null,       // minScaleDownDelay
+        null,       // minTriggerScaleActionFrequencyMillis
+        Duration.millis(6_000_000L), // minScaleUpDelay
+        Duration.millis(6_000_000L), // minScaleDownDelay
         null,       // lagAggregate
         null        // stopTaskCountRatio
     );
@@ -90,30 +88,38 @@ public class LagBasedAutoScalerTest
     when(mockIoConfig.getTaskCount()).thenReturn(50);
     when(mockSupervisor.getPartitionCount()).thenReturn(PARTITION_COUNT);
 
-    Assert.assertEquals(54, createAutoScaler().computeDesiredTaskCount(createLagSamples(2_000_001L)));
+    Assertions.assertEquals(54, createAutoScaler().computeDesiredTaskCount(createLagSamples(2_000_001L)));
   }
 
   @Test
-  public void testReturnsTaskCountMinWhenConfiguredTaskCountIsBelowMin()
+  public void testReturnsUnclampedScaleOutStepEvenWhenCurrentIsBelowMin()
   {
+    // Scaler no longer clamps to taskCountMin; it just steps the current count up by scaleOutStep.
+    // The supervisor is responsible for clamping below-min results up to taskCountMin.
     when(mockIoConfig.getTaskCount()).thenReturn(1);
     when(mockSupervisor.getPartitionCount()).thenReturn(PARTITION_COUNT);
 
-    Assert.assertEquals(50, createAutoScaler().computeDesiredTaskCount(createLagSamples(2_000_001L)));
+    // current (1) + scaleOutStep (4) = 5 — below configured taskCountMin (50); not clamped here.
+    Assertions.assertEquals(5, createAutoScaler().computeDesiredTaskCount(createLagSamples(2_000_001L)));
   }
 
   @Test
-  public void testReturnsTaskCountMaxWhenConfiguredTaskCountIsAboveMax()
+  public void testReturnsUnclampedScaleInStepEvenWhenCurrentIsAboveMax()
   {
+    // Scaler no longer clamps to taskCountMax; it just steps the current count down by scaleInStep.
+    // The supervisor is responsible for clamping above-max results down to taskCountMax.
     when(mockIoConfig.getTaskCount()).thenReturn(101);
     when(mockSupervisor.getPartitionCount()).thenReturn(PARTITION_COUNT);
 
-    Assert.assertEquals(100, createAutoScaler().computeDesiredTaskCount(createLagSamples(299_999L)));
+    // current (101) - scaleInStep (1) = 100 — above configured taskCountMax (100) is still not
+    // clamped here. (In this particular case the result happens to equal taskCountMax; we just
+    // want the scaler's raw computation.)
+    Assertions.assertEquals(100, createAutoScaler().computeDesiredTaskCount(createLagSamples(299_999L)));
   }
 
   private LagBasedAutoScaler createAutoScaler()
   {
-    return new LagBasedAutoScaler(mockSupervisor, config, mockSpec, mockEmitter);
+    return new LagBasedAutoScaler(mockSupervisor, config, mockSpec);
   }
 
   private List<Long> createLagSamples(long lag)

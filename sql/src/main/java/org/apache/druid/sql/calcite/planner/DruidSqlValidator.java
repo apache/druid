@@ -30,25 +30,28 @@ import org.apache.calcite.runtime.CalciteContextException;
 import org.apache.calcite.runtime.CalciteException;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlCall;
+import org.apache.calcite.sql.SqlCharStringLiteral;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlInsert;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
+import org.apache.calcite.sql.SqlNumericLiteral;
+import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.SqlOperatorTable;
-import org.apache.calcite.sql.SqlOverOperator;
 import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.SqlSelectKeyword;
+import org.apache.calcite.sql.SqlSyntax;
 import org.apache.calcite.sql.SqlUpdate;
 import org.apache.calcite.sql.SqlUtil;
 import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.SqlWith;
+import org.apache.calcite.sql.fun.SqlLibraryOperators;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
-import org.apache.calcite.sql.util.SqlBasicVisitor;
-import org.apache.calcite.sql.util.SqlVisitor;
 import org.apache.calcite.sql.validate.IdentifierNamespace;
 import org.apache.calcite.sql.validate.SelectNamespace;
 import org.apache.calcite.sql.validate.SqlNonNullableAccessors;
@@ -56,6 +59,7 @@ import org.apache.calcite.sql.validate.SqlValidatorException;
 import org.apache.calcite.sql.validate.SqlValidatorNamespace;
 import org.apache.calcite.sql.validate.SqlValidatorScope;
 import org.apache.calcite.sql.validate.SqlValidatorTable;
+import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Static;
 import org.apache.calcite.util.Util;
@@ -66,19 +70,24 @@ import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.Types;
 import org.apache.druid.segment.column.ValueType;
+import org.apache.druid.segment.nested.NestedPathArrayElement;
+import org.apache.druid.segment.nested.NestedPathField;
+import org.apache.druid.segment.nested.NestedPathFinder;
+import org.apache.druid.segment.nested.NestedPathPart;
 import org.apache.druid.sql.calcite.aggregation.NativelySupportsDistinct;
 import org.apache.druid.sql.calcite.expression.builtin.ScalarInArrayOperatorConversion;
 import org.apache.druid.sql.calcite.parser.DruidSqlIngest;
-import org.apache.druid.sql.calcite.parser.DruidSqlInsert;
 import org.apache.druid.sql.calcite.parser.DruidSqlParserUtils;
 import org.apache.druid.sql.calcite.parser.ExternalDestinationSqlIdentifier;
 import org.apache.druid.sql.calcite.run.EngineFeature;
 import org.apache.druid.sql.calcite.table.DatasourceTable;
 import org.apache.druid.sql.calcite.table.RowSignatures;
 import org.apache.druid.utils.CollectionUtils;
+import org.apache.druid.utils.SimilarNames;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.util.ArrayList;
@@ -86,8 +95,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Predicate;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Druid extended SQL validator. (At present, it doesn't actually
@@ -96,9 +107,11 @@ import java.util.regex.Pattern;
 public class DruidSqlValidator extends BaseDruidSqlValidator
 {
   private static final Pattern UNNAMED_COLUMN_PATTERN = Pattern.compile("^EXPR\\$\\d+$", Pattern.CASE_INSENSITIVE);
-
-  // Copied here from MSQE since that extension is not visible here.
-  public static final String CTX_ROWS_PER_SEGMENT = "msqRowsPerSegment";
+  /**
+   * @deprecated Use {@link QueryContextParameters#ROWS_PER_SEGMENT} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
+  public static final String CTX_ROWS_PER_SEGMENT = "rowsPerSegment";
 
   private final PlannerContext plannerContext;
 
@@ -152,15 +165,6 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
           "Framing of NTILE is not supported.",
           call
       );
-    }
-
-    if (call.getKind() == SqlKind.FIRST_VALUE || call.getKind() == SqlKind.LAST_VALUE) {
-      if (!isUnboundedOrCurrent(lowerBound) || !isUnboundedOrCurrent(upperBound)) {
-        throw buildCalciteContextException(
-            "Framing of FIRST_VALUE/LAST_VALUE is only allowed with UNBOUNDED or CURRENT ROW.",
-            call
-        );
-      }
     }
 
     if (!targetWindow.isRows() &&
@@ -220,8 +224,8 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
       // during conversion, however, we've just worked out the granularity, so we
       // do it here instead.
       try {
-        plannerContext.queryContextMap().put(
-            DruidSqlInsert.SQL_INSERT_SEGMENT_GRANULARITY,
+        plannerContext.setQueryContextParameter(
+            QueryContextParameters.SQL_INSERT_SEGMENT_GRANULARITY,
             plannerContext.getPlannerToolbox().jsonMapper().writeValueAsString(effectiveGranularity)
         );
       }
@@ -242,8 +246,7 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
     // know names and we match by name.) Thus, we'd have to validate (to know names and types)
     // to get the target types, but we need the target types to validate. Catch-22. So, we punt.
     final SqlValidatorScope scope;
-    if (source instanceof SqlSelect) {
-      final SqlSelect sqlSelect = (SqlSelect) source;
+    if (source instanceof SqlSelect sqlSelect) {
       validateSelect(sqlSelect, unknownType);
       scope = null;
     } else {
@@ -275,10 +278,10 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
     setValidatedNodeType(insert, targetType);
 
     // Segment size
-    if (tableMetadata != null && !plannerContext.queryContextMap().containsKey(CTX_ROWS_PER_SEGMENT)) {
+    if (tableMetadata != null && !plannerContext.queryContext().has(QueryContextParameters.ROWS_PER_SEGMENT)) {
       final Integer targetSegmentRows = tableMetadata.targetSegmentRows();
       if (targetSegmentRows != null) {
-        plannerContext.queryContextMap().put(CTX_ROWS_PER_SEGMENT, targetSegmentRows);
+        plannerContext.setQueryContextParameter(QueryContextParameters.ROWS_PER_SEGMENT, targetSegmentRows);
       }
     }
   }
@@ -534,21 +537,12 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
       return sourceType;
     }
 
-    // disable sealed mode validation if catalog validation is disabled.
-    final boolean isStrict = tableMetadata.isSealed();
     final List<Map.Entry<String, RelDataType>> fields = new ArrayList<>();
     for (RelDataTypeField sourceField : sourceFields) {
       final String colName = sourceField.getName();
-      final DatasourceFacade.ColumnFacade definedCol = tableMetadata.column(colName);
+      final DatasourceFacade.ColumnFacade definedCol =
+          tableMetadata.insertColumn(colName, insert.getTargetTable().toString());
       if (definedCol == null) {
-        if (isStrict) {
-          throw InvalidSqlInput.exception(
-              "Column [%s] is not defined in the target table [%s] strict schema",
-              colName,
-              insert.getTargetTable()
-          );
-        }
-
         // Table is not strict: add a new column based on the SELECT column.
         fields.add(Pair.of(colName, sourceField.getType()));
         continue;
@@ -813,6 +807,49 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
     super.validateCall(call, scope);
   }
 
+  /**
+   * Replaces Calcite's "No match found for function signature" error for a function name that no operator has with
+   * an error that says the function is unknown and suggests up to three functions with similar names. When an
+   * operator with the name exists, the arguments are wrong rather than the name, so Calcite's error is kept.
+   */
+  @Override
+  public CalciteException handleUnresolvedFunction(
+      SqlCall call,
+      SqlOperator unresolvedFunction,
+      List<RelDataType> argTypes,
+      @Nullable List<String> argNames
+  )
+  {
+    final List<SqlOperator> overloads = new ArrayList<>();
+    getOperatorTable().lookupOperatorOverloads(
+        unresolvedFunction.getNameAsId(),
+        null,
+        SqlSyntax.FUNCTION,
+        overloads,
+        getCatalogReader().nameMatcher()
+    );
+    if (!overloads.isEmpty()) {
+      return super.handleUnresolvedFunction(call, unresolvedFunction, argTypes, argNames);
+    }
+
+    final String name = unresolvedFunction.getName();
+    final Set<String> functionNames =
+        getOperatorTable().getOperatorList()
+                          .stream()
+                          .filter(operator -> DruidOperatorTable.isFunctionSyntax(operator.getSyntax()))
+                          .map(SqlOperator::getName)
+                          .collect(Collectors.toCollection(TreeSet::new));
+    final List<String> suggestions = SimilarNames.find(name, functionNames, 3, '_');
+    final String message = suggestions.isEmpty()
+                           ? StringUtils.format("Unknown function [%s].", name)
+                           : StringUtils.format(
+                               "Unknown function [%s]. Did you mean [%s]?",
+                               name,
+                               String.join(", ", suggestions)
+                           );
+    throw buildCalciteContextException(message, call);
+  }
+
   @Override
   protected void validateWindowClause(SqlSelect select)
   {
@@ -844,7 +881,51 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
       }
     }
 
-    return super.performUnconditionalRewrites(node, underFrom);
+    if (node instanceof SqlSelect) {
+      aliasSelectItems((SqlSelect) node);
+    }
+
+    final SqlNode toRewrite;
+    if (node != null && node.getKind() == SqlKind.COLON) {
+      // Rewrite "x:path" to JSON_VALUE.
+      toRewrite = rewriteColonToJsonValue((SqlCall) node);
+    } else if (node instanceof SqlCall call && SqlLibraryOperators.INFIX_CAST.equals(call.getOperator())) {
+      // Rewrite "x::TYPE" to standard CAST.
+      toRewrite = SqlStdOperatorTable.CAST.createCall(call.getParserPosition(), call.getOperandList());
+    } else {
+      toRewrite = node;
+    }
+
+    return super.performUnconditionalRewrites(toRewrite, underFrom);
+  }
+
+  /**
+   * Wraps select items in "AS" when {@link #deriveSelectItemAlias} has a better name for them. This must run
+   * before other rewrites, since it looks at the syntax the user wrote.
+   */
+  private static void aliasSelectItems(final SqlSelect select)
+  {
+    final SqlNodeList selectList = select.getSelectList();
+    final List<String> aliases = new ArrayList<>(selectList.size());
+    final List<String> names = new ArrayList<>(selectList.size());
+    for (int i = 0; i < selectList.size(); i++) {
+      final SqlNode item = selectList.get(i);
+      if (item instanceof SqlIdentifier && ((SqlIdentifier) item).isStar()) {
+        // Keep all defaults, since we can't tell which names the star expands to.
+        return;
+      }
+      final String alias = deriveSelectItemAlias(item);
+      aliases.add(alias);
+      // Use the ordinal, so unnamed items reserve the "EXPR$i" names that Calcite will generate for them.
+      names.add(alias != null ? alias : SqlValidatorUtil.alias(item, i));
+    }
+    for (int i = 0; i < selectList.size(); i++) {
+      final String alias = aliases.get(i);
+      // Skip duplicate names, since we can't have two output columns with the same name and different types.
+      if (alias != null && Collections.frequency(names, alias) == 1) {
+        selectList.set(i, SqlValidatorUtil.addAlias(selectList.get(i), alias));
+      }
+    }
   }
 
   /**
@@ -904,6 +985,83 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
     );
   }
 
+  /**
+   * Returns a preferred name for a select item. We use this so "x::TYPE" can be automatically named "x", and so
+   * "x:a.b" can be named "b".
+   */
+  @Nullable
+  private static String deriveSelectItemAlias(final SqlNode item)
+  {
+    if (item.getKind() == SqlKind.COLON) {
+      final NestedPathPart lastPart = Util.last(getColonPathParts((SqlCall) item));
+      if (lastPart instanceof NestedPathField && !lastPart.getPartIdentifier().isEmpty()) {
+        return lastPart.getPartIdentifier();
+      }
+    } else if (item.getKind() == SqlKind.CAST) {
+      final SqlCall cast = (SqlCall) item;
+
+      // This rule is only for infix cast (x::TYPE), not regular CAST.
+      if (SqlLibraryOperators.INFIX_CAST.equals(cast.getOperator())) {
+        final SqlNode operand = cast.operand(0);
+        if (operand instanceof SqlIdentifier identifier && !identifier.isStar()) {
+          return Util.last(identifier.names);
+        } else {
+          return deriveSelectItemAlias(operand);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Rewrites "x:a.b[0]" to "JSON_VALUE(x, '$.a.b[0]')". The parser only produces {@link SqlKind#COLON} when
+   * {@link DruidConformance#isColonFieldAccessAllowed()}.
+   *
+   * @param call call to {@link SqlKind#COLON}, whose second operand is a {@link SqlNodeList} of path segments
+   */
+  private static SqlCall rewriteColonToJsonValue(final SqlCall call)
+  {
+    return SqlStdOperatorTable.JSON_VALUE.createCall(
+        call.getParserPosition(),
+        call.operand(0),
+        SqlLiteral.createCharString(
+            NestedPathFinder.toNormalizedJsonPath(getColonPathParts(call)),
+            call.operand(1).getParserPosition()
+        )
+    );
+  }
+
+  /**
+   * Returns the path of a {@link SqlKind#COLON} call, whose second operand is a {@link SqlNodeList} of identifiers,
+   * string literals, and integer literals.
+   */
+  private static List<NestedPathPart> getColonPathParts(final SqlCall call)
+  {
+    final List<NestedPathPart> pathParts = new ArrayList<>();
+    for (final SqlNode segment : (SqlNodeList) call.operand(1)) {
+      if (segment instanceof SqlIdentifier) {
+        pathParts.add(new NestedPathField(((SqlIdentifier) segment).getSimple()));
+      } else if (segment instanceof SqlNumericLiteral) {
+        pathParts.add(new NestedPathArrayElement(((SqlNumericLiteral) segment).intValue(true)));
+      } else {
+        // The parser accepts any string literal in brackets, including binary strings like X'61'.
+        final SqlLiteral literal = SqlLiteral.unchain(segment);
+        if (!(literal instanceof SqlCharStringLiteral)) {
+          throw buildCalciteContextException(
+              StringUtils.format(
+                  "Invalid path element [%s] after ':'. Use a character string like ['x'] or an integer like [0].",
+                  segment
+              ),
+              segment
+          );
+        }
+        pathParts.add(new NestedPathField(literal.getValueAs(String.class)));
+      }
+    }
+    return pathParts;
+  }
+
   private SqlNode getSqlNodeFor(SqlInsert insert, int idx)
   {
     SqlNode src = insert.getSource();
@@ -923,52 +1081,4 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
            && call.getFunctionQuantifier() != null
            && call.getFunctionQuantifier().getValue() == SqlSelectKeyword.DISTINCT;
   }
-
-  @Override
-  protected void validateHavingClause(SqlSelect select)
-  {
-    super.validateHavingClause(select);
-    SqlNode having = select.getHaving();
-    if (containsOver(having)) {
-      throw buildCalciteContextException("Window functions are not allowed in HAVING", having);
-    }
-  }
-
-  private boolean containsOver(SqlNode having)
-  {
-    if (having == null) {
-      return false;
-    }
-    final Predicate<SqlCall> callPredicate = call -> call.getOperator() instanceof SqlOverOperator;
-    return containsCall(having, callPredicate);
-  }
-
-  // copy of SqlUtil#containsCall
-  /** Returns whether an AST tree contains a call that matches a given
-   * predicate. */
-  private static boolean containsCall(SqlNode node,
-      Predicate<SqlCall> callPredicate)
-  {
-    try {
-      SqlVisitor<Void> visitor =
-          new SqlBasicVisitor<>()
-          {
-            @Override
-            public Void visit(SqlCall call)
-            {
-              if (callPredicate.test(call)) {
-                throw new Util.FoundOne(call);
-              }
-              return super.visit(call);
-            }
-          };
-      node.accept(visitor);
-      return false;
-    }
-    catch (Util.FoundOne e) {
-      Util.swallow(e, null);
-      return true;
-    }
-  }
-
 }

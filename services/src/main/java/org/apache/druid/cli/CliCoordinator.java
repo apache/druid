@@ -49,10 +49,12 @@ import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.guice.MetadataConfigModule;
 import org.apache.druid.guice.MetadataManagerModule;
-import org.apache.druid.guice.QueryableModule;
+import org.apache.druid.guice.NativeQueryEngineModule;
+import org.apache.druid.guice.RegexEngineModule;
 import org.apache.druid.guice.SegmentSchemaCacheModule;
 import org.apache.druid.guice.SupervisorCleanupModule;
 import org.apache.druid.guice.annotations.EscalatedGlobal;
+import org.apache.druid.guice.annotations.Global;
 import org.apache.druid.guice.http.JettyHttpClientModule;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
@@ -68,9 +70,14 @@ import org.apache.druid.metadata.MetadataStorageProvider;
 import org.apache.druid.msq.guice.MSQDurableStorageModule;
 import org.apache.druid.msq.guice.MSQExternalDataSourceModule;
 import org.apache.druid.msq.guice.MSQIndexingModule;
+import org.apache.druid.query.DefaultQueryConfig;
+import org.apache.druid.query.QueryConfigProvider;
+import org.apache.druid.query.context.QueryContextConfig;
 import org.apache.druid.query.lookup.LookupSerdeModule;
 import org.apache.druid.segment.metadata.CoordinatorSegmentMetadataCache;
 import org.apache.druid.segment.metadata.SegmentMetadataCacheConfig;
+import org.apache.druid.segment.metadata.SegmentMetadataQuerySegmentWalker;
+import org.apache.druid.server.QuerySchedulerProvider;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
 import org.apache.druid.server.coordinator.CloneStatusManager;
 import org.apache.druid.server.coordinator.CoordinatorConfigManager;
@@ -105,11 +112,14 @@ import org.apache.druid.server.http.RulesResource;
 import org.apache.druid.server.http.SelfDiscoveryResource;
 import org.apache.druid.server.http.ServersResource;
 import org.apache.druid.server.http.TiersResource;
+import org.apache.druid.server.initialization.ServerConfig;
+import org.apache.druid.server.initialization.jetty.JettyBindings;
 import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
 import org.apache.druid.server.lookup.cache.LookupCoordinatorManager;
 import org.apache.druid.server.lookup.cache.LookupCoordinatorManagerConfig;
 import org.apache.druid.server.metrics.ServiceStatusMonitor;
 import org.apache.druid.server.router.TieredBrokerConfig;
+import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.eclipse.jetty.server.Server;
 import org.joda.time.Duration;
@@ -174,9 +184,43 @@ public class CliCoordinator extends ServerRunnable
 
     if (isSegmentSchemaCacheEnabled) {
       validateCentralizedDatasourceSchemaConfig(properties);
+      modules.add(
+          NativeQueryEngineModule.builder()
+                                 .scanOnly()
+                                 .enableSystemTableQuery(properties)
+                                 .withQuerySegmentWalker(SegmentMetadataQuerySegmentWalker.class)
+                                 // Segment metadata queries historically use Coordinator-specific scheduler and
+                                 // default-query configuration prefixes. Override the generic native-engine bindings
+                                 // here to preserve that behavior without coupling it to SegmentSchemaCacheModule.
+                                 .withOverrideModule(
+                                     new Module()
+                                     {
+                                       @Override
+                                       public void configure(final Binder binder)
+                                       {
+                                         JsonConfigProvider.bind(
+                                             binder,
+                                             "druid.coordinator.query.scheduler",
+                                             QuerySchedulerProvider.class,
+                                             Global.class
+                                         );
+                                         JsonConfigProvider.bind(
+                                             binder,
+                                             "druid.coordinator.query.default",
+                                             DefaultQueryConfig.class
+                                         );
+                                         binder.bind(QueryConfigProvider.class).to(DefaultQueryConfig.class);
+                                       }
+                                     }
+                                 )
+                                 .build()
+      );
       modules.add(new SegmentSchemaCacheModule());
-      modules.add(new QueryableModule());
+    } else if (SystemTableModule.isEnabled(properties)) {
+      modules.add(NativeQueryEngineModule.builder().scanOnly().enableSystemTableQuery(true).build());
     }
+    // The native query engine's QueryToolChestModule binds QueryContextConfig itself.
+    final boolean nativeQueryEngineInstalled = isSegmentSchemaCacheEnabled || SystemTableModule.isEnabled(properties);
 
     modules.add(
         new Module()
@@ -194,6 +238,10 @@ public class CliCoordinator extends ServerRunnable
 
             JsonConfigProvider.bind(binder, "druid.manager.lookups", LookupCoordinatorManagerConfig.class);
             JsonConfigProvider.bind(binder, "druid.coordinator", CoordinatorRunConfig.class);
+            if (!nativeQueryEngineInstalled) {
+              // Checks the queryContext of Broker dynamic configuration updates
+              JsonConfigProvider.bind(binder, "druid.query.context", QueryContextConfig.class);
+            }
             JsonConfigProvider.bind(binder, "druid.coordinator.kill", CoordinatorKillConfigs.class);
             JsonConfigProvider.bind(binder, "druid.coordinator.period", CoordinatorPeriodConfig.class);
             JsonConfigProvider.bind(binder, "druid.coordinator.loadqueuepeon.http", HttpLoadQueuePeonConfig.class);
@@ -230,6 +278,24 @@ public class CliCoordinator extends ServerRunnable
 
             binder.bind(JettyServerInitializer.class)
                   .to(CoordinatorJettyServerInitializer.class);
+
+            // QoS filtering to prevent heavy coordinator API requests from starving health check endpoints.
+            // Set druid.coordinator.server.maxConcurrentRequests=-1 to disable.
+            final int serverHttpNumThreads = ServerConfig.getNumThreadsFromProperties(properties);
+            final int maxConcurrentRequests = properties.containsKey("druid.coordinator.server.maxConcurrentRequests")
+                    ? Integer.parseInt(properties.getProperty("druid.coordinator.server.maxConcurrentRequests"))
+                    : ServerConfig.getDefaultMaxConcurrentRequests(serverHttpNumThreads);
+            if (maxConcurrentRequests > 0) {
+              log.info("Coordinator QoS filtering enabled. Max concurrent requests: [%d]", maxConcurrentRequests);
+              JettyBindings.addQosFilter(
+                  binder,
+                  new String[]{"/druid/coordinator/v1/*", "/druid-internal/*"},
+                  maxConcurrentRequests,
+                  new String[]{"/druid/coordinator/v1/isLeader", "/druid/coordinator/v1/leader"}
+              );
+            } else {
+              log.info("Coordinator QoS filtering disabled.");
+            }
 
             Jerseys.addResource(binder, CoordinatorResource.class);
             Jerseys.addResource(binder, CoordinatorCompactionResource.class);
@@ -310,6 +376,7 @@ public class CliCoordinator extends ServerRunnable
       modules.add(new MSQIndexingModule());
       modules.add(new MSQDurableStorageModule());
       modules.add(new MSQExternalDataSourceModule());
+      modules.add(new RegexEngineModule());
     }
 
     return modules;
@@ -323,6 +390,8 @@ public class CliCoordinator extends ServerRunnable
 
   private static class CoordinatorCustomDutyGroupsProvider implements Provider<CoordinatorCustomDutyGroups>
   {
+    private static final TypeReference<List<String>> TYPE_REFERENCE_LIST_STRING = new TypeReference<>() {};
+
     private Properties props;
     private JsonConfigurator configurator;
     private ObjectMapper jsonMapper;
@@ -344,13 +413,16 @@ public class CliCoordinator extends ServerRunnable
           return new CoordinatorCustomDutyGroups(coordinatorCustomDutyGroups);
         }
         List<String> coordinatorCustomDutyGroupNames = jsonMapper.readValue(props.getProperty(
-            "druid.coordinator.dutyGroups"), new TypeReference<>() {});
+            "druid.coordinator.dutyGroups"), TYPE_REFERENCE_LIST_STRING);
         for (String coordinatorCustomDutyGroupName : coordinatorCustomDutyGroupNames) {
           String dutyListProperty = StringUtils.format("druid.coordinator.%s.duties", coordinatorCustomDutyGroupName);
           if (Strings.isNullOrEmpty(props.getProperty(dutyListProperty))) {
             throw new IAE("Coordinator custom duty group given without any duty for group %s", coordinatorCustomDutyGroupName);
           }
-          List<String> dutyForGroup = jsonMapper.readValue(props.getProperty(dutyListProperty), new TypeReference<>() {});
+          List<String> dutyForGroup = jsonMapper.readValue(
+              props.getProperty(dutyListProperty),
+              TYPE_REFERENCE_LIST_STRING
+          );
           List<CoordinatorCustomDuty> coordinatorCustomDuties = new ArrayList<>();
           for (String dutyName : dutyForGroup) {
             final String dutyPropertyBase = StringUtils.format(
@@ -368,7 +440,7 @@ public class CliCoordinator extends ServerRunnable
             if (adjustedProps.containsKey(typeProperty)) {
               throw new IAE("'type' property [%s] is reserved.", typeProperty);
             } else {
-              adjustedProps.put(typeProperty, dutyName);
+              adjustedProps.setProperty(typeProperty, dutyName);
             }
             coordinatorCustomDutyProvider.inject(adjustedProps, configurator);
             CoordinatorCustomDuty coordinatorCustomDuty = coordinatorCustomDutyProvider.get();

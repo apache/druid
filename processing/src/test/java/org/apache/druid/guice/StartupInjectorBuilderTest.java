@@ -105,7 +105,7 @@ public class StartupInjectorBuilderTest
   public void testExplicitProperties()
   {
     Properties props = new Properties();
-    props.put("foo", "bar");
+    props.setProperty("foo", "bar");
     Injector injector = new StartupInjectorBuilder()
         .forTests()
         .withProperties(props)
@@ -120,8 +120,8 @@ public class StartupInjectorBuilderTest
   public void testExtensionsOption()
   {
     Properties props = new Properties();
-    props.put(ExtensionsConfig.PROPERTY_BASE + ".directory", "bogus");
-    props.put(ModulesConfig.PROPERTY_BASE + ".excludeList", "[\"excluded\"]");
+    props.setProperty(ExtensionsConfig.PROPERTY_BASE + ".directory", "bogus");
+    props.setProperty(ModulesConfig.PROPERTY_BASE + ".excludeList", "[\"excluded\"]");
     Injector injector = new StartupInjectorBuilder()
         .withExtensions()
         .withProperties(props)
@@ -138,7 +138,7 @@ public class StartupInjectorBuilderTest
   public void testValidator()
   {
     final Properties propsDefaultValueMode = new Properties();
-    propsDefaultValueMode.put(StartupInjectorBuilder.NULL_HANDLING_CONFIG_STRING, "true");
+    propsDefaultValueMode.setProperty(StartupInjectorBuilder.NULL_HANDLING_CONFIG_STRING, "true");
 
     Throwable t = Assertions.assertThrows(
         ISE.class,
@@ -155,7 +155,7 @@ public class StartupInjectorBuilderTest
     );
 
     final Properties propsNo3vl = new Properties();
-    propsNo3vl.put(StartupInjectorBuilder.THREE_VALUE_LOGIC_CONFIG_STRING, "false");
+    propsNo3vl.setProperty(StartupInjectorBuilder.THREE_VALUE_LOGIC_CONFIG_STRING, "false");
     t = Assertions.assertThrows(
         ISE.class,
         () -> new StartupInjectorBuilder().withExtensions()
@@ -171,7 +171,7 @@ public class StartupInjectorBuilderTest
     );
 
     final Properties propsNonStrictBooleans = new Properties();
-    propsNonStrictBooleans.put(ExpressionProcessingConfig.NULL_HANDLING_LEGACY_LOGICAL_OPS_STRING, "false");
+    propsNonStrictBooleans.setProperty(ExpressionProcessingConfig.NULL_HANDLING_LEGACY_LOGICAL_OPS_STRING, "false");
 
     t = Assertions.assertThrows(
         ISE.class,
@@ -186,6 +186,61 @@ public class StartupInjectorBuilderTest
         ),
         t.getMessage()
     );
+  }
+
+  @Test
+  public void testValidator_rejectsNonHttpServerViewType()
+  {
+    final Properties props = new Properties();
+    props.setProperty(StartupInjectorBuilder.SERVERVIEW_TYPE_CONFIG_STRING, "batch");
+
+    final StartupInjectorBuilder builder = new StartupInjectorBuilder().withExtensions().withProperties(props);
+
+    Throwable t = Assertions.assertThrows(ISE.class, builder::build);
+    Assertions.assertEquals(
+        "Invalid value[batch] for property[druid.serverview.type]. Only [http] is supported;"
+        + " the ZooKeeper-based 'batch' server view has been removed. Remove this property or"
+        + " set it to 'http'. See the Druid upgrade notes for details.",
+        t.getMessage()
+    );
+  }
+
+  @Test
+  public void testValidator_acceptsHttpServerViewType()
+  {
+    final Properties props = new Properties();
+    props.setProperty(StartupInjectorBuilder.SERVERVIEW_TYPE_CONFIG_STRING, "http");
+
+    // Should not throw
+    new StartupInjectorBuilder().withExtensions().withProperties(props).build();
+  }
+
+  @Test
+  public void testValidator_rejectsRemoteIndexerRunnerType()
+  {
+    final Properties props = new Properties();
+    props.setProperty(StartupInjectorBuilder.INDEXER_RUNNER_TYPE_CONFIG_STRING, "remote");
+
+    final StartupInjectorBuilder builder = new StartupInjectorBuilder().withExtensions().withProperties(props);
+
+    Throwable t = Assertions.assertThrows(ISE.class, builder::build);
+    Assertions.assertEquals(
+        "Invalid value[remote] for property[druid.indexer.runner.type]. The ZooKeeper-based"
+        + " 'remote' task runner has been removed. Remove this property to use the default"
+        + " 'httpRemote' runner (or set it to 'local' for single-process testing). See the"
+        + " Druid upgrade notes for details.",
+        t.getMessage()
+    );
+  }
+
+  @Test
+  public void testValidator_acceptsHttpRemoteIndexerRunnerType()
+  {
+    final Properties props = new Properties();
+    props.setProperty(StartupInjectorBuilder.INDEXER_RUNNER_TYPE_CONFIG_STRING, "httpRemote");
+
+    // Should not throw
+    new StartupInjectorBuilder().withExtensions().withProperties(props).build();
   }
 
   @Test

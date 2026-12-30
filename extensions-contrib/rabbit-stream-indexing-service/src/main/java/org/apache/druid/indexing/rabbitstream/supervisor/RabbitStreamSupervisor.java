@@ -22,6 +22,7 @@ package org.apache.druid.indexing.rabbitstream.supervisor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Objects;
 import org.apache.druid.common.utils.IdUtils;
@@ -98,7 +99,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
       final TaskMaster taskMaster,
       final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       final RabbitStreamIndexTaskClientFactory taskClientFactory,
-      final ObjectMapper mapper,
+      final JsonMapper mapper,
       final RabbitStreamSupervisorSpec spec,
       final RowIngestionMetersFactory rowIngestionMetersFactory)
   {
@@ -119,12 +120,12 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   @Override
   protected RecordSupplier<String, Long, ByteEntity> setupRecordSupplier()
   {
-    RabbitStreamIndexTaskTuningConfig taskTuningConfig = spec.getTuningConfig();
+    final RabbitStreamIndexTaskTuningConfig taskTuningConfig = spec.getSpec().getTuningConfig();
 
     return new RabbitStreamRecordSupplier(
-      spec.getIoConfig().getConsumerProperties(),
+      spec.getSpec().getIOConfig().getConsumerProperties(),
       sortingMapper,
-      spec.getIoConfig().getUri(),
+      spec.getSpec().getIOConfig().getUri(),
       taskTuningConfig.getRecordBufferSizeOrDefault(Runtime.getRuntime().maxMemory()),
       taskTuningConfig.getRecordBufferOfferTimeout(),
       taskTuningConfig.getMaxRecordsPerPollOrDefault()      
@@ -134,7 +135,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   @Override
   protected int getTaskGroupIdForPartition(String partitionId)
   {
-    return partitionId.hashCode() % spec.getIoConfig().getTaskCount();
+    return partitionId.hashCode() % spec.getSpec().getIOConfig().getTaskCount();
   }
 
   @Override
@@ -159,11 +160,11 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
       int numPartitions,
       boolean includeOffsets)
   {
-    RabbitStreamSupervisorIOConfig ioConfig = spec.getIoConfig();
+    final RabbitStreamSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
     Map<String, Long> partitionLag = getRecordLagPerPartitionInLatestSequences(getHighestCurrentOffsets());
     return new RabbitStreamSupervisorReportPayload(
         spec.getId(),
-        spec.getDataSchema().getDataSource(),
+        spec.getSpec().getDataSchema().getDataSource(),
         ioConfig.getStream(),
         numPartitions,
         ioConfig.getReplicas(),
@@ -203,7 +204,8 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
         maximumMessageTime,
         ioConfig.getInputFormat(),
         rabbitConfig.getUri(),
-        ioConfig.getTaskDuration().getStandardMinutes()
+        ioConfig.getTaskDuration().getStandardMinutes(),
+        rabbitConfig.getBoundedStreamConfig()  // Pass through bounded config
     );
   }
 
@@ -230,7 +232,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
           taskId,
           spec.getId(),
           new TaskResource(baseSequenceName, 1),
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           (RabbitStreamIndexTaskTuningConfig) taskTuningConfig,
           (RabbitStreamIndexTaskIOConfig) taskIoConfig,
           context,
@@ -321,7 +323,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   }
 
   @Override
-  protected RabbitStreamDataSourceMetadata createDataSourceMetaDataForReset(String topic, Map<String, Long> map)
+  public RabbitStreamDataSourceMetadata createDataSourceMetaDataForReset(String topic, Map<String, Long> map)
   {
     return new RabbitStreamDataSourceMetadata(new SeekableStreamEndSequenceNumbers<>(topic, map));
   }
@@ -363,6 +365,39 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   }
 
   @Override
+  protected boolean isEndOffsetExclusive()
+  {
+    return true;
+  }
+
+  @Override
+  protected boolean isOffsetAtOrBeyond(Long current, Long target)
+  {
+    // RabbitMQ uses Long sequence numbers (delivery tags)
+    return current >= target;
+  }
+
+  @Override
+  protected String createPartitionIdFromString(String partitionIdString)
+  {
+    // RabbitMQ uses String as partition ID, so just return the string as-is
+    return partitionIdString;
+  }
+
+  @Override
+  protected Long createSequenceOffsetFromObject(Object offsetObj)
+  {
+    // RabbitMQ uses Long as sequence offset
+    if (offsetObj instanceof Number) {
+      return ((Number) offsetObj).longValue();
+    }
+    if (offsetObj instanceof String) {
+      return Long.parseLong((String) offsetObj);
+    }
+    throw new IllegalArgumentException("Cannot convert " + offsetObj.getClass() + " to Long offset");
+  }
+
+  @Override
   public LagStats computeLagStats()
   {
     Map<String, Long> partitionRecordLag = getPartitionRecordLag();
@@ -374,7 +409,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   }
 
   @Override
-  protected void updatePartitionLagFromStream()
+  public void updatePartitionLagFromStream()
   {
     getRecordSupplierLock().lock();
 
@@ -401,7 +436,7 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   }
 
   @Override
-  protected Map<String, Long> getLatestSequencesFromStream()
+  public Map<String, Long> getLatestSequencesFromStream()
   {
     return latestSequenceFromStream != null ? latestSequenceFromStream : new HashMap<>();
   }
@@ -416,12 +451,12 @@ public class RabbitStreamSupervisor extends SeekableStreamSupervisor<String, Lon
   @VisibleForTesting
   public RabbitStreamSupervisorIOConfig getIoConfig()
   {
-    return spec.getIoConfig();
+    return spec.getSpec().getIOConfig();
   }
 
   @VisibleForTesting
   public RabbitStreamSupervisorTuningConfig getTuningConfig()
   {
-    return spec.getTuningConfig();
+    return spec.getSpec().getTuningConfig();
   }
 }

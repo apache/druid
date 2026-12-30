@@ -30,7 +30,6 @@ import com.google.inject.Provides;
 import com.google.inject.name.Names;
 import org.apache.druid.client.DruidServer;
 import org.apache.druid.client.DruidServerConfig;
-import org.apache.druid.curator.ZkEnablementConfig;
 import org.apache.druid.discovery.DataNodeService;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.discovery.WorkerNodeService;
@@ -41,15 +40,11 @@ import org.apache.druid.guice.IndexingServiceModuleHelper;
 import org.apache.druid.guice.IndexingServiceTaskLogsModule;
 import org.apache.druid.guice.IndexingServiceTuningConfigModule;
 import org.apache.druid.guice.Jerseys;
-import org.apache.druid.guice.JoinableFactoryModule;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
-import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.guice.QueryRunnerFactoryModule;
-import org.apache.druid.guice.QueryableModule;
-import org.apache.druid.guice.QueryablePeonModule;
-import org.apache.druid.guice.SegmentWranglerModule;
+import org.apache.druid.guice.NativeQueryEngineModule;
+import org.apache.druid.guice.RegexEngineModule;
 import org.apache.druid.guice.ServerTypeConfig;
 import org.apache.druid.guice.annotations.AttemptId;
 import org.apache.druid.guice.annotations.Parent;
@@ -69,16 +64,13 @@ import org.apache.druid.msq.guice.IndexerMemoryManagementModule;
 import org.apache.druid.msq.guice.MSQDurableStorageModule;
 import org.apache.druid.msq.guice.MSQExternalDataSourceModule;
 import org.apache.druid.msq.guice.MSQIndexingModule;
-import org.apache.druid.query.QuerySegmentWalker;
 import org.apache.druid.query.lookup.LookupModule;
 import org.apache.druid.segment.realtime.appenderator.AppenderatorsManager;
 import org.apache.druid.segment.realtime.appenderator.UnifiedIndexerAppenderatorsManager;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.ResponseContextConfig;
 import org.apache.druid.server.SegmentManager;
 import org.apache.druid.server.coordination.SegmentCacheBootstrapper;
 import org.apache.druid.server.coordination.ServerType;
-import org.apache.druid.server.coordination.ZkCoordinator;
 import org.apache.druid.server.http.HistoricalResource;
 import org.apache.druid.server.http.SegmentListerResource;
 import org.apache.druid.server.http.SelfDiscoveryResource;
@@ -104,7 +96,6 @@ public class CliIndexer extends ServerRunnable
   private static final Logger log = new Logger(CliIndexer.class);
 
   private Properties properties;
-  private boolean isZkEnabled = true;
 
   public CliIndexer()
   {
@@ -115,7 +106,6 @@ public class CliIndexer extends ServerRunnable
   public void configure(Properties properties)
   {
     this.properties = properties;
-    isZkEnabled = ZkEnablementConfig.isEnabled(properties);
   }
 
   @Override
@@ -129,10 +119,10 @@ public class CliIndexer extends ServerRunnable
   {
     return ImmutableList.of(
         new DruidProcessingModule(),
-        new QueryableModule(),
-        new QueryRunnerFactoryModule(),
-        new SegmentWranglerModule(),
-        new JoinableFactoryModule(),
+        NativeQueryEngineModule.builder()
+                               .enableSystemTableQuery(getProperties())
+                               .withQuerySegmentWalker(ThreadingTaskRunner.class)
+                               .build(),
         new IndexerServiceModule(),
         new Module()
         {
@@ -144,7 +134,6 @@ public class CliIndexer extends ServerRunnable
             binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/indexer");
             binder.bindConstant().annotatedWith(Names.named("servicePort")).to(8091);
             binder.bindConstant().annotatedWith(Names.named("tlsServicePort")).to(8291);
-            binder.bind(ResponseContextConfig.class).toInstance(ResponseContextConfig.newConfig(true));
             // needed for the CliPeon, not needed for indexer, but have to bind annotation.
             binder.bindConstant().annotatedWith(AttemptId.class).to("");
 
@@ -159,7 +148,6 @@ public class CliIndexer extends ServerRunnable
             binder.bind(TaskReportFileWriter.class).toInstance(new MultipleFileTaskReportFileWriter());
 
             binder.bind(TaskRunner.class).to(ThreadingTaskRunner.class);
-            binder.bind(QuerySegmentWalker.class).to(ThreadingTaskRunner.class);
             binder.bind(ThreadingTaskRunner.class).in(LazySingleton.class);
             binder.bind(IndexerTaskCountStatsProvider.class).to(WorkerTaskManager.class);
 
@@ -168,7 +156,7 @@ public class CliIndexer extends ServerRunnable
             CliPeon.bindPeonDataSegmentHandlers(binder);
             CliPeon.bindRealtimeCache(binder);
             CliPeon.bindCoordinatorHandoffNotifer(binder);
-            binder.install(CliMiddleManager.makeWorkerManagementModule(isZkEnabled));
+            binder.install(CliMiddleManager.makeWorkerManagementModule());
 
             binder.bind(AppenderatorsManager.class)
                   .to(UnifiedIndexerAppenderatorsManager.class)
@@ -182,12 +170,8 @@ public class CliIndexer extends ServerRunnable
             LifecycleModule.register(binder, Server.class, RemoteChatHandler.class);
 
             binder.bind(SegmentManager.class).in(LazySingleton.class);
-            binder.bind(ZkCoordinator.class).in(ManageLifecycle.class);
             Jerseys.addResource(binder, HistoricalResource.class);
 
-            if (isZkEnabled) {
-              LifecycleModule.register(binder, ZkCoordinator.class);
-            }
             LifecycleModule.register(binder, SegmentCacheBootstrapper.class);
 
             bindAnnouncer(
@@ -246,13 +230,13 @@ public class CliIndexer extends ServerRunnable
         new IndexingServiceTaskLogsModule(properties),
         new IndexingServiceTuningConfigModule(),
         new InputSourceModule(),
-        new QueryablePeonModule(),
         new CliIndexerServerModule(properties),
         new LookupModule(),
         new MSQIndexingModule(),
         new MSQDurableStorageModule(),
         new MSQExternalDataSourceModule(),
-        new IndexerMemoryManagementModule()
+        new IndexerMemoryManagementModule(),
+        new RegexEngineModule()
     );
   }
 }

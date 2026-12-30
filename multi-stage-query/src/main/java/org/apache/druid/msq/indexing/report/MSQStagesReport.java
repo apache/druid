@@ -224,11 +224,15 @@ public class MSQStagesReport
       return startTime;
     }
 
+    /**
+     * Returns the stage's runtime in milliseconds, or null if the stage has not started.
+     */
+    @Nullable
     @JsonProperty
-    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    public long getDuration()
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Long getDuration()
     {
-      return duration;
+      return startTime == null ? null : duration;
     }
 
     @Override

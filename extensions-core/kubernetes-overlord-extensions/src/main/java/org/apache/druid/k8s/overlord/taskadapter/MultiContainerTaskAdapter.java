@@ -42,7 +42,6 @@ import org.apache.druid.k8s.overlord.common.K8sTaskId;
 import org.apache.druid.k8s.overlord.common.KubernetesClientApi;
 import org.apache.druid.k8s.overlord.common.PeonCommandContext;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
 import org.apache.druid.tasklogs.TaskLogs;
 
 import java.io.IOException;
@@ -58,13 +57,35 @@ public class MultiContainerTaskAdapter extends K8sTaskAdapter
       KubernetesClientApi client,
       KubernetesTaskRunnerConfig taskRunnerConfig,
       TaskConfig taskConfig,
-      StartupLoggingConfig startupLoggingConfig,
       DruidNode druidNode,
       ObjectMapper mapper,
       TaskLogs taskLogs
   )
   {
-    super(client, taskRunnerConfig, taskConfig, startupLoggingConfig, druidNode, mapper, taskLogs);
+    super(client, taskRunnerConfig, taskConfig, druidNode, mapper, taskLogs);
+  }
+
+  public MultiContainerTaskAdapter(
+      KubernetesClientApi podSourceClient,
+      String podSourceNamespace,
+      KubernetesClientApi client,
+      KubernetesTaskRunnerConfig taskRunnerConfig,
+      TaskConfig taskConfig,
+      DruidNode druidNode,
+      ObjectMapper mapper,
+      TaskLogs taskLogs
+  )
+  {
+    super(
+        podSourceClient,
+        podSourceNamespace,
+        client,
+        taskRunnerConfig,
+        taskConfig,
+        druidNode,
+        mapper,
+        taskLogs
+    );
   }
 
   @Override

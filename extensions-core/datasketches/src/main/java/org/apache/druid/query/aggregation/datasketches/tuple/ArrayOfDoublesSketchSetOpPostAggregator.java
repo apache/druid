@@ -61,7 +61,7 @@ public class ArrayOfDoublesSketchSetOpPostAggregator extends ArrayOfDoublesSketc
     this.operation = ArrayOfDoublesSketchOperations.Operation.valueOf(operation);
     this.nominalEntries = nominalEntries == null ? ThetaUtil.DEFAULT_NOMINAL_ENTRIES : nominalEntries;
     this.numberOfValues = numberOfValues == null ? 1 : numberOfValues;
-    Util.checkIfIntPowerOf2(this.nominalEntries, "size");
+    Util.checkIfPowerOf2(this.nominalEntries, "size");
 
     if (fields.size() <= 1) {
       throw new IAE("Illegal number of fields[%d], must be > 1", fields.size());

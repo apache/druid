@@ -31,6 +31,7 @@ import io.fabric8.kubernetes.api.model.ContainerBuilder;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
@@ -56,12 +57,12 @@ import org.apache.druid.k8s.overlord.KubernetesTaskRunnerStaticConfig;
 import org.apache.druid.k8s.overlord.common.DruidK8sConstants;
 import org.apache.druid.k8s.overlord.common.K8sTaskId;
 import org.apache.druid.k8s.overlord.common.K8sTestUtils;
+import org.apache.druid.k8s.overlord.common.KubernetesClientApi;
 import org.apache.druid.k8s.overlord.common.KubernetesExecutor;
 import org.apache.druid.k8s.overlord.common.KubernetesResourceNotFoundException;
 import org.apache.druid.k8s.overlord.common.PeonCommandContext;
 import org.apache.druid.k8s.overlord.common.TestKubernetesClient;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
 import org.apache.druid.tasklogs.NoopTaskLogs;
 import org.apache.druid.tasklogs.TaskLogs;
 import org.junit.jupiter.api.Assertions;
@@ -73,7 +74,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -84,7 +84,6 @@ class K8sTaskAdapterTest
 {
   private KubernetesClient client;
 
-  private final StartupLoggingConfig startupLoggingConfig;
   private final TaskConfig taskConfig;
   private final DruidNode node;
   private final ObjectMapper jsonMapper;
@@ -108,7 +107,6 @@ class K8sTaskAdapterTest
         true,
         false
     );
-    startupLoggingConfig = new StartupLoggingConfig();
     taskConfig = new TaskConfigBuilder().setBaseDir("src/test/resources").build();
     taskLogs = new NoopTaskLogs();
   }
@@ -144,7 +142,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -167,6 +164,88 @@ class K8sTaskAdapterTest
   }
 
   @Test
+  void testFromTaskUsesOverlordPodSourceClient() throws IOException
+  {
+    final Pod pod = new PodBuilder()
+        .withNewMetadata()
+        .withName("overlord-pod")
+        .withNamespace("overlord-namespace")
+        .endMetadata()
+        .withSpec(K8sTestUtils.getDummyPodSpec())
+        .build();
+    client.pods().inNamespace("overlord-namespace").resource(pod).create();
+    final KubernetesClientApi podSourceClient = new TestKubernetesClient(client, "overlord-namespace");
+    final KubernetesClientApi targetClient = new TestKubernetesClient(client, "remote-task-namespace")
+    {
+      @Override
+      public <T> T executeRequest(KubernetesExecutor<T> executor)
+      {
+        throw new AssertionError("fromTask should not read the Overlord pod from the target cluster client");
+      }
+    };
+    final KubernetesTaskRunnerStaticConfig config = KubernetesTaskRunnerConfig.builder()
+                                                                              .withNamespace("remote-task-namespace")
+                                                                              .build();
+    final K8sTaskAdapter adapter = new SingleContainerTaskAdapter(
+        podSourceClient,
+        "overlord-namespace",
+        targetClient,
+        config,
+        taskConfig,
+        node,
+        jsonMapper,
+        taskLogs
+    )
+    {
+      @Override
+      protected String getCurrentPodName()
+      {
+        return "overlord-pod";
+      }
+    };
+
+    final Job job = adapter.fromTask(K8sTestUtils.getTask());
+
+    Assertions.assertNotNull(job);
+    Assertions.assertNotNull(job.getSpec().getTemplate().getSpec());
+  }
+
+  @Test
+  void testFromTaskWithMissingOverlordPodFailsWithActionableMessage()
+  {
+    final KubernetesClientApi podSourceClient = new TestKubernetesClient(client, "overlord-namespace")
+    {
+      @SuppressWarnings("unchecked")
+      @Override
+      public <T> T executeRequest(KubernetesExecutor<T> executor)
+      {
+        return null;
+      }
+    };
+    final KubernetesTaskRunnerStaticConfig config = KubernetesTaskRunnerConfig.builder()
+                                                                              .withNamespace("remote-task-namespace")
+                                                                              .build();
+    final K8sTaskAdapter adapter = new SingleContainerTaskAdapter(
+        podSourceClient,
+        "overlord-namespace",
+        new TestKubernetesClient(client, "remote-task-namespace"),
+        config,
+        taskConfig,
+        node,
+        jsonMapper,
+        taskLogs
+    );
+
+    final DruidException exception = Assertions.assertThrows(
+        DruidException.class,
+        () -> adapter.fromTask(K8sTestUtils.getTask())
+    );
+    Assertions.assertTrue(exception.getMessage().contains("Could not load Overlord pod"));
+    Assertions.assertTrue(exception.getMessage().contains("overlord-namespace"));
+    Assertions.assertTrue(exception.getMessage().contains("customTemplateAdapter"));
+  }
+
+  @Test
   public void serializingAndDeserializingATask() throws IOException
   {
     // given a task create a k8s job
@@ -178,7 +257,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -232,41 +310,39 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
     );
+    // task id contains a space, as it does for datasources whose name contains a space
     Task task = new NoopTask(
+        "noop_my ds_id",
         "id",
-        "id",
-        "datasource",
+        "my ds",
         0,
         0,
         ImmutableMap.of("context", RandomStringUtils.randomAlphanumeric((int) DruidK8sConstants.MAX_ENV_VARIABLE_KBS * 20))
     );
     Job job = adapter.fromTask(task);
+    final Container mainContainer = job.getSpec().getTemplate().getSpec().getContainers().get(0);
     // TASK_JSON should not be set in env variables
     Assertions.assertFalse(
-        job.getSpec()
-            .getTemplate()
-            .getSpec()
-            .getContainers()
-            .get(0).getEnv()
-            .stream().anyMatch(env -> env.getName().equals(DruidK8sConstants.TASK_JSON_ENV))
+        mainContainer.getEnv()
+                     .stream().anyMatch(env -> env.getName().equals(DruidK8sConstants.TASK_JSON_ENV))
     );
 
-    // --taskId <TASK_ID> should be passed to the peon command args
-    Assertions.assertTrue(
-        Arrays.stream(job.getSpec()
-            .getTemplate()
-            .getSpec()
-            .getContainers()
-            .get(0)
-            .getArgs()
-            .get(0).split(" ")).collect(Collectors.toSet())
-            .containsAll(ImmutableList.of("--taskId", task.getId()))
+    // TASK_ID should be passed through env, so that peon.sh can pass it to CliPeon as a single --taskId argument
+    Assertions.assertEquals(
+        Collections.singletonList(task.getId()),
+        mainContainer.getEnv()
+                     .stream()
+                     .filter(env -> env.getName().equals(DruidK8sConstants.TASK_ID_ENV))
+                     .map(EnvVar::getValue)
+                     .collect(Collectors.toList())
     );
+
+    // --taskId should not be in the "sh -c" command string, where a task id containing a space would be split
+    Assertions.assertFalse(mainContainer.getArgs().get(0).contains("--taskId"));
   }
 
   @Test
@@ -285,7 +361,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         mockTestLogs
@@ -310,7 +385,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -332,7 +406,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -354,7 +427,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -461,7 +533,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -485,7 +556,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -503,7 +573,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -536,7 +605,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -586,7 +654,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs
@@ -641,7 +708,6 @@ class K8sTaskAdapterTest
         testClient,
         config,
         taskConfig,
-        startupLoggingConfig,
         node,
         jsonMapper,
         taskLogs

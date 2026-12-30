@@ -20,20 +20,24 @@
 package org.apache.druid.server.initialization;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Module;
 import com.google.inject.multibindings.Multibinder;
+import io.netty.handler.codec.http.HttpMethod;
 import org.apache.commons.io.IOUtils;
+import org.apache.druid.common.utils.SocketUtil;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.Jerseys;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.java.util.http.client.HttpClientConfig;
 import org.apache.druid.java.util.http.client.HttpClientInit;
@@ -45,13 +49,11 @@ import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
 import org.apache.druid.server.initialization.jetty.ServletFilterHolder;
 import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.server.security.AuthorizerMapper;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.eclipse.jetty.server.Server;
-import org.jboss.netty.handler.codec.http.HttpMethod;
-import org.joda.time.Duration;
-import org.junit.Assert;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
@@ -75,6 +77,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
+import java.time.Duration;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
@@ -83,8 +86,8 @@ import java.util.zip.GZIPOutputStream;
 
 public class JettyCertRenewTest extends BaseJettyTest
 {
-  @Rule
-  public TemporaryFolder folder = new TemporaryFolder();
+  @RegisterExtension
+  public final TemporaryFolderExtension folder = TemporaryFolderExtension.testCaseScoped();
 
   private Injector injector;
 
@@ -135,11 +138,16 @@ public class JettyCertRenewTest extends BaseJettyTest
       throw new RuntimeException(e);
     }
 
-    final int ephemeralPort = ThreadLocalRandom.current().nextInt(49152, 65535);
+    // Pick ports that are actually bindable rather than guessing a random one: with reused forks and
+    // many concurrent test shards a blind random port frequently collides (BindException). Verify the
+    // plaintext and TLS ports independently since both are enabled below.
+    final int ephemeralPort = SocketUtil.findOpenPortFrom(ThreadLocalRandom.current().nextInt(49152, 60000));
+    final int tlsEphemeralPort = SocketUtil.findOpenPortFrom(ephemeralPort + 1);
 
     latchedRequestState = new LatchedRequestStateHolder();
-    injector = Initialization.makeInjectorWithModules(
+    injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.<Module>of(
             new Module()
             {
@@ -149,7 +157,7 @@ public class JettyCertRenewTest extends BaseJettyTest
                 JsonConfigProvider.bindInstance(
                     binder,
                     Key.get(DruidNode.class, Self.class),
-                    new DruidNode("test", "localhost", false, ephemeralPort, ephemeralPort + 1, true, true)
+                    new DruidNode("test", "localhost", false, ephemeralPort, tlsEphemeralPort, true, true)
                 );
                 binder.bind(TLSServerConfig.class).toInstance(tlsConfig);
                 binder.bind(JettyServerInitializer.class).to(JettyServerInit.class).in(LazySingleton.class);
@@ -220,10 +228,10 @@ public class JettyCertRenewTest extends BaseJettyTest
     Certificate[] certificatesBefore = getCertificates();
     for (Certificate certificate : certificatesBefore) {
       X509Certificate real = (X509Certificate) certificate;
-      Assert.assertEquals(dateFormat.parse("Fri Mar 29 11:00:40 UTC 2030").toInstant(), real.getNotAfter().toInstant());
+      Assertions.assertEquals(dateFormat.parse("Fri Mar 29 11:00:40 UTC 2030").toInstant(), real.getNotAfter().toInstant());
     }
 
-    Assert.assertEquals(DEFAULT_RESPONSE_CONTENT, getResponseWithProperTrustStore());
+    Assertions.assertEquals(DEFAULT_RESPONSE_CONTENT, getResponseWithProperTrustStore());
 
     // Replace the server and trustore keystores, wait for 3s and perform all the tests.
     File keyStore = new File(JettyCertRenewTest.class.getClassLoader().getResource("server-new.jks").getFile());
@@ -236,10 +244,10 @@ public class JettyCertRenewTest extends BaseJettyTest
     Certificate[] certificatesAfter = getCertificates();
     for (Certificate certificate : certificatesAfter) {
       X509Certificate real = (X509Certificate) certificate;
-      Assert.assertEquals(dateFormat.parse("Thu Aug 19 13:38:51 UTC 2032").toInstant(), real.getNotAfter().toInstant());
+      Assertions.assertEquals(dateFormat.parse("Thu Aug 19 13:38:51 UTC 2032").toInstant(), real.getNotAfter().toInstant());
     }
 
-    Assert.assertEquals(DEFAULT_RESPONSE_CONTENT, getResponseWithProperTrustStore());
+    Assertions.assertEquals(DEFAULT_RESPONSE_CONTENT, getResponseWithProperTrustStore());
   }
 
   private static class AcceptAllForTestX509TrustManager implements X509TrustManager
@@ -275,7 +283,7 @@ public class JettyCertRenewTest extends BaseJettyTest
 
   private Certificate[] getCertificates() throws Exception
   {
-    URL url = new URL("https://localhost:" + tlsPort + "/default/");
+    final URL url = URIs.toURL("https://localhost:" + tlsPort + "/default/");
 
     SSLContext sslCtx = SSLContext.getInstance("TLS");
     sslCtx.init(null, new TrustManager[]{new AcceptAllForTestX509TrustManager()}, null);
@@ -312,7 +320,7 @@ public class JettyCertRenewTest extends BaseJettyTest
     try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(out)) {
       gzipOutputStream.write(text.getBytes(Charset.defaultCharset()));
     }
-    Request request = new Request(HttpMethod.GET, new URL("https://localhost:" + tlsPort + "/default/"));
+    final Request request = new Request(HttpMethod.GET, URIs.toURL("https://localhost:" + tlsPort + "/default/"));
     request.setHeader("Content-Encoding", "gzip");
     request.setContent(MediaType.TEXT_PLAIN, out.toByteArray());
 

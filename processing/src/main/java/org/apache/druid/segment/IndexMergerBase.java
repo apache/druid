@@ -507,8 +507,13 @@ public abstract class IndexMergerBase implements IndexMerger
       final Map<String, ColumnFormat> columnFormats = Maps.newLinkedHashMapWithExpectedSize(dimensions.size()
                                                                                             + metrics.size());
 
-      for (String dimension : dimensions) {
-        final ColumnFormat dimensionFormat = projectionAdapters.get(0).getFormat(dimension);
+      // formats depend on each input's rows (such as whether a string column has multiple values), so merge them
+      // across all inputs
+      final List<ColumnFormat> dimensionFormats = new ArrayList<>(dimensions.size());
+      mergeFormat(projectionAdapters, dimensions, new HashMap<>(), dimensionFormats);
+      for (int i = 0; i < dimensions.size(); i++) {
+        final String dimension = dimensions.get(i);
+        final ColumnFormat dimensionFormat = dimensionFormats.get(i);
         columnFormats.put(dimension, dimensionFormat);
         DimensionHandler handler = dimensionFormat.getColumnHandler(dimension);
         DimensionMergerV9 merger = handler.makeMerger(
@@ -630,7 +635,7 @@ public abstract class IndexMergerBase implements IndexMerger
 
       final String section2 = "build projection[" + projectionSchema.getName() + "] inverted index and columns";
       progress.startSection(section2);
-      segmentFileBuilder.startFileGroup(projectionSchema.getName());
+      segmentFileBuilder.startFileBundle(projectionSchema.getName());
       if (projectionSchema.getTimeColumnName() != null) {
         makeTimeColumn(
             segmentFileBuilder,
@@ -776,10 +781,19 @@ public abstract class IndexMergerBase implements IndexMerger
       rowNumConversions.add(IntBuffer.wrap(arr));
     }
 
+    long minTime = Long.MAX_VALUE;
+    long maxTime = Long.MIN_VALUE;
     long time = System.currentTimeMillis();
     while (timeAndDimsIterator.moveToNext()) {
       progress.progress();
       TimeAndDimsPointer timeAndDims = timeAndDimsIterator.getPointer();
+      final long timestamp = timeAndDims.timestampSelector.getLong();
+      if (timestamp < minTime) {
+        minTime = timestamp;
+      }
+      if (timestamp > maxTime) {
+        maxTime = timestamp;
+      }
       timeWriter.serialize(timeAndDims.timestampSelector);
 
       for (int metricIndex = 0; metricIndex < timeAndDims.getNumMetrics(); metricIndex++) {
@@ -837,7 +851,12 @@ public abstract class IndexMergerBase implements IndexMerger
     }
     log.debug("completed walk through of %,d rows in %,d millis.", rowCount, System.currentTimeMillis() - startTime);
     progress.stopSection(section);
-    return new IndexMergeResult(rowNumConversions, rowCount);
+    return new IndexMergeResult(
+        rowNumConversions,
+        rowCount,
+        rowCount == 0 ? null : minTime,
+        rowCount == 0 ? null : maxTime
+    );
   }
 
   protected GenericColumnSerializer setupTimeWriter(
@@ -1165,11 +1184,30 @@ public abstract class IndexMergerBase implements IndexMerger
     @Nullable
     protected final List<IntBuffer> rowNumConversions;
     protected final int rowCount;
+    /**
+     * Minimum {@code __time} value across all rows walked during the merge, or {@code null} if {@link #rowCount} is
+     * zero.
+     */
+    @Nullable
+    protected final Long minTime;
+    /**
+     * Maximum {@code __time} value across all rows walked during the merge, or {@code null} if {@link #rowCount} is
+     * zero.
+     */
+    @Nullable
+    protected final Long maxTime;
 
-    private IndexMergeResult(@Nullable List<IntBuffer> rowNumConversions, int rowCount)
+    private IndexMergeResult(
+        @Nullable List<IntBuffer> rowNumConversions,
+        int rowCount,
+        @Nullable Long minTime,
+        @Nullable Long maxTime
+    )
     {
       this.rowNumConversions = rowNumConversions;
       this.rowCount = rowCount;
+      this.minTime = minTime;
+      this.maxTime = maxTime;
     }
   }
 

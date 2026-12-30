@@ -19,8 +19,20 @@
 
 package org.apache.druid.jackson;
 
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.deser.DeserializationProblemHandler;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.util.LinkedNode;
+import com.fasterxml.jackson.dataformat.smile.SmileFactory;
+import com.google.inject.Guice;
+import com.google.inject.Injector;
+import com.google.inject.Key;
+import org.apache.druid.guice.DruidSecondaryModule;
+import org.apache.druid.guice.StartupInjectorBuilder;
+import org.apache.druid.guice.annotations.Json;
+import org.apache.druid.java.util.common.DateTimes;
+import org.joda.time.DateTime;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +40,37 @@ import java.util.Properties;
 
 public class JacksonModuleTest
 {
+  @Test
+  public void testJsonMapperBindingsShareInstance()
+  {
+    final Injector injector = new StartupInjectorBuilder().withEmptyProperties().build();
+    final JsonMapper mapper = injector.getInstance(Key.get(JsonMapper.class, Json.class));
+
+    Assertions.assertSame(mapper, injector.getInstance(Key.get(ObjectMapper.class, Json.class)));
+    Assertions.assertSame(mapper, injector.getInstance(ObjectMapper.class));
+
+    final Injector mainInjector = Guice.createInjector(injector.getInstance(DruidSecondaryModule.class));
+    Assertions.assertSame(mapper, mainInjector.getInstance(Key.get(JsonMapper.class, Json.class)));
+    Assertions.assertSame(mapper, mainInjector.getInstance(Key.get(ObjectMapper.class, Json.class)));
+    Assertions.assertSame(mapper, mainInjector.getInstance(ObjectMapper.class));
+  }
+
+  @Test
+  public void testRebuildSmileMapper() throws Exception
+  {
+    final DefaultObjectMapper mapper = (DefaultObjectMapper) new JacksonModule().smileMapper(new Properties());
+    final JsonMapper rebuilt = mapper.rebuild().enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build();
+    final DateTime time = DateTimes.of("2026-12-13T00:00:00Z");
+
+    Assertions.assertNotSame(mapper, rebuilt);
+    Assertions.assertInstanceOf(DefaultObjectMapper.class, rebuilt);
+    Assertions.assertInstanceOf(SmileFactory.class, rebuilt.getFactory());
+    Assertions.assertFalse(mapper.isEnabled(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY));
+    Assertions.assertTrue(rebuilt.isEnabled(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY));
+    Assertions.assertArrayEquals(mapper.writeValueAsBytes(time), rebuilt.writeValueAsBytes(time));
+    Assertions.assertEquals(time, rebuilt.readValue(rebuilt.writeValueAsBytes(time), DateTime.class));
+  }
+
   @Test
   public void testNullServiceNameInProperties()
   {

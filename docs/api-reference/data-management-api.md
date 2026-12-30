@@ -26,7 +26,7 @@ sidebar_label: Data management
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-This topic describes the data management API endpoints for Apache Druid.
+This topic describes the data management API endpoints for Apache&circledR; Druid.
 This includes information on how to mark segments as used or unused and delete them from Druid.
 
 In this topic, `http://ROUTER_IP:ROUTER_PORT` is a placeholder for your Router service address and port.
@@ -34,7 +34,6 @@ Replace it with the information for your deployment.
 For example, use `http://localhost:8888` for quickstart deployments.
 
 :::info
-- Coordinator APIs for data management are now deprecated. Use new APIs served by the Overlord instead.
 - Do not use these APIs while an indexing task or kill task is in progress for the same datasource and interval.
 :::
 
@@ -556,8 +555,6 @@ Accept: application/json, text/plain
 The DELETE endpoint sends a [kill task](../ingestion/tasks.md) for a given interval and datasource. The interval value is an ISO 8601 string delimited by `_`. This request permanently deletes all metadata for unused segments and removes them from deep storage.
 
 Note that this endpoint returns an HTTP `200 OK` response code even if the datasource doesn't exist.
-
-This endpoint supersedes the deprecated endpoint: `DELETE /druid/coordinator/v1/datasources/{datasource}?kill=true&interval={interval}`
 
 #### URL
 

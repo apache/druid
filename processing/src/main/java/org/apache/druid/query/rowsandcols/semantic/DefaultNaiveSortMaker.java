@@ -20,6 +20,7 @@
 package org.apache.druid.query.rowsandcols.semantic;
 
 import it.unimi.dsi.fastutil.Arrays;
+import it.unimi.dsi.fastutil.ints.IntComparator;
 import org.apache.druid.query.operator.ColumnWithDirection;
 import org.apache.druid.query.rowsandcols.ConcatRowsAndColumns;
 import org.apache.druid.query.rowsandcols.EmptyRowsAndColumns;
@@ -30,6 +31,7 @@ import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.List;
 
 public class DefaultNaiveSortMaker implements NaiveSortMaker
 {
@@ -48,6 +50,37 @@ public class DefaultNaiveSortMaker implements NaiveSortMaker
     final NaiveSorter retVal = new DefaultNaiveSorter(ordering);
     retVal.moreData(rac);
     return retVal;
+  }
+
+  /**
+   * Returns a comparator of the rows of the given data, by the values of the given sort columns.
+   * Rows that are equal on every sort column compare as equal, so the comparator alone doesn't make a sort stable.
+   */
+  public static IntComparator makeRowComparator(final RowsAndColumns rac, final List<ColumnWithDirection> ordering)
+  {
+    int index = 0;
+    final int[] direction = new int[ordering.size()];
+    final ColumnAccessor[] accessors = new ColumnAccessor[ordering.size()];
+    for (final ColumnWithDirection orderByColumnSpec : ordering) {
+      final Column col = rac.findColumn(orderByColumnSpec.getColumn());
+      // A column that doesn't exist is null in every row, so it doesn't change the order.
+      if (col != null) {
+        accessors[index] = col.toAccessor();
+        direction[index] = orderByColumnSpec.getDirection().getDirectionInt();
+        ++index;
+      }
+    }
+
+    final int numColsToCompare = index;
+    return (row1, row2) -> {
+      for (int i = 0; i < numColsToCompare; ++i) {
+        final int val = accessors[i].compareRows(row1, row2);
+        if (val != 0) {
+          return val * direction[i];
+        }
+      }
+      return 0;
+    };
   }
 
   private static class DefaultNaiveSorter implements NaiveSorter
@@ -90,35 +123,13 @@ public class DefaultNaiveSortMaker implements NaiveSortMaker
         sortedPointers[i] = i;
       }
 
-      int index = 0;
-      int[] direction = new int[ordering.size()];
-      ColumnAccessor[] accessors = new ColumnAccessor[ordering.size()];
-      for (ColumnWithDirection orderByColumnSpec : ordering) {
-        final Column col = rac.findColumn(orderByColumnSpec.getColumn());
-        // Null columns are all the same value: null.  Therefore, it is already sorted, so just ignore
-        if (col != null) {
-          accessors[index] = col.toAccessor();
-          direction[index] = orderByColumnSpec.getDirection().getDirectionInt();
-          ++index;
-        }
-      }
-
-      final int numColsToCompare = index;
+      final IntComparator rowComparator = makeRowComparator(rac, ordering);
 
       // Use stable sort, so peer rows retain original order.
       Arrays.mergeSort(
           0,
           rac.numRows(),
-          (k1, k2) -> {
-            for (int i = 0; i < numColsToCompare; ++i) {
-              final ColumnAccessor accessy = accessors[i];
-              int val = accessy.compareRows(sortedPointers[k1], sortedPointers[k2]);
-              if (val != 0) {
-                return val * direction[i];
-              }
-            }
-            return 0;
-          },
+          (k1, k2) -> rowComparator.compare(sortedPointers[k1], sortedPointers[k2]),
           (a, b) -> {
             int bufPos = sortedPointers[a];
             sortedPointers[a] = sortedPointers[b];

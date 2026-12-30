@@ -33,6 +33,7 @@ import org.apache.druid.indexing.seekablestream.common.OrderedPartitionableRecor
 import org.apache.druid.indexing.seekablestream.common.OrderedSequenceNumber;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.indexing.seekablestream.common.StreamPartition;
+import org.apache.druid.indexing.seekablestream.supervisor.BoundedStreamConfig;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 
@@ -50,6 +51,10 @@ public class KinesisIndexTaskRunner extends SeekableStreamIndexTaskRunner<String
 {
   private static final EmittingLogger log = new EmittingLogger(KinesisIndexTaskRunner.class);
   private static final long POLL_TIMEOUT = 100;
+  private static final TypeReference<List<SequenceMetadata<String, String>>>
+      TYPE_REFERENCE_SEQUENCE_METADATA_LIST = new TypeReference<>() {};
+  private static final TypeReference<TreeMap<Integer, Map<String, String>>>
+      TYPE_REFERENCE_CHECKPOINTS = new TypeReference<>() {};
 
   private final KinesisIndexTask task;
 
@@ -97,7 +102,9 @@ public class KinesisIndexTaskRunner extends SeekableStreamIndexTaskRunner<String
       SeekableStreamSequenceNumbers<String, String> partitions
   )
   {
-    return new KinesisDataSourceMetadata(partitions);
+    // Include bounded config if this is a bounded task
+    BoundedStreamConfig boundedConfig = task.getIOConfig().getBoundedStreamConfig();
+    return new KinesisDataSourceMetadata(partitions, boundedConfig);
   }
 
   @Override
@@ -171,7 +178,7 @@ public class KinesisIndexTaskRunner extends SeekableStreamIndexTaskRunner<String
   @Override
   public TypeReference<List<SequenceMetadata<String, String>>> getSequenceMetadataTypeReference()
   {
-    return new TypeReference<>() {};
+    return TYPE_REFERENCE_SEQUENCE_METADATA_LIST;
   }
 
   @Nullable
@@ -185,7 +192,7 @@ public class KinesisIndexTaskRunner extends SeekableStreamIndexTaskRunner<String
       log.debug("Got checkpoints from task context[%s]", checkpointsString);
       return toolbox.getJsonMapper().readValue(
           checkpointsString,
-          new TypeReference<>() {}
+          TYPE_REFERENCE_CHECKPOINTS
       );
     } else {
       return null;

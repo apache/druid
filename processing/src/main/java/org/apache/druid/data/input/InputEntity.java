@@ -63,13 +63,35 @@ public interface InputEntity
   URI getUri();
 
   /**
-   * Opens an {@link InputStream} on the input entity directly.
+   * Opens an {@link InputStream} on the input entity, decompressing the raw bytes if the entity is compressed.
    * This is the basic way to read the given entity.
    * This method may be called multiple times to re-read the data from the entity.
    *
    * @see #fetch
    */
-  InputStream open() throws IOException;
+  default InputStream open() throws IOException
+  {
+    // Implementations that decompress must override this method.
+    return openRaw();
+  }
+
+  /**
+   * Opens an {@link InputStream} on the raw bytes of the input entity, without any decompression.
+   */
+  InputStream openRaw() throws IOException;
+
+  /**
+   * Opens the input entity for random access, for readers that need only parts of it.
+   * It must provide the same bytes as {@link #open()}.
+   *
+   * Returns null if that isn't supported, which includes entities that {@link #open()} decompresses.
+   * Callers must then use {@link #open()} or {@link #fetch} instead.
+   */
+  @Nullable
+  default SeekableInput openSeekable() throws IOException
+  {
+    return null;
+  }
 
   /**
    * Fetches the input entity into the local storage.

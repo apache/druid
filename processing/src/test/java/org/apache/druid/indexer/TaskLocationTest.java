@@ -22,11 +22,11 @@ package org.apache.druid.indexer;
 
 import com.google.common.net.HostAndPort;
 import nl.jqno.equalsverifier.EqualsVerifier;
+import org.apache.druid.java.util.common.URIs;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.net.MalformedURLException;
-import java.net.URL;
 
 public class TaskLocationTest
 {
@@ -34,9 +34,9 @@ public class TaskLocationTest
   @SuppressWarnings("HttpUrlsUsage")
   public void testMakeURL() throws MalformedURLException
   {
-    Assertions.assertEquals(new URL("http://abc:80/foo"), new TaskLocation("abc", 80, 0, null).makeURL("/foo"));
-    Assertions.assertEquals(new URL("http://abc:80/foo"), new TaskLocation("abc", 80, -1, null).makeURL("/foo"));
-    Assertions.assertEquals(new URL("https://abc:443/foo"), new TaskLocation("abc", 80, 443, null).makeURL("/foo"));
+    Assertions.assertEquals(URIs.toURL("http://abc:80/foo"), new TaskLocation("abc", 80, 0, null).makeURL("/foo"));
+    Assertions.assertEquals(URIs.toURL("http://abc:80/foo"), new TaskLocation("abc", 80, -1, null).makeURL("/foo"));
+    Assertions.assertEquals(URIs.toURL("https://abc:443/foo"), new TaskLocation("abc", 80, 443, null).makeURL("/foo"));
     Assertions.assertThrows(
         IllegalArgumentException.class,
         () -> new TaskLocation("abc", 80, 443, null).makeURL("foo"),

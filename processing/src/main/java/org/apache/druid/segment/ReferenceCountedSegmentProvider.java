@@ -87,15 +87,42 @@ public class ReferenceCountedSegmentProvider extends ReferenceCountingCloseableO
   }
 
   /**
-   * Base type to mark {@link Segment} returned by {@link ReferenceCountedObjectProvider<Segment>} as 'leaf' segments,
-   * to distinguish from other transformations which can be done on top of this segment, such as by
-   * {@link SegmentMapFunction}
+   * Like {@link #acquireReference()}, but the returned reference reports {@code segmentId} from
+   * {@link Segment#getId()} instead of the id of the base segment. This is for callers that hand out one underlying
+   * {@link Segment} under more than one {@link SegmentId}, where each reference has to carry the id it was asked for.
+   * Everything else, including {@link Segment#getDataInterval()}, is that of the base segment.
    */
-  public abstract static class LeafReference implements Segment
+  public Optional<Segment> acquireReferenceAs(SegmentId segmentId)
+  {
+    final Optional<Closeable> reference = incrementReferenceAndDecrementOnceCloseable();
+    return reference.map(closeable -> {
+      final ReferenceClosingSegment segment = new ReferenceClosingSegment(closeable);
+      return segmentId.equals(segment.getId()) ? segment : new SegmentIdMappedReference(segment, segmentId);
+    });
+  }
+
+  /**
+   * Marker interface for {@link Segment} types returned by {@link ReferenceCountedObjectProvider<Segment>}, used to
+   * distinguish 'leaf' segments (segments held by a refcount, eligible to be wrapped by transformations like
+   * {@link SegmentMapFunction} or {@link RestrictedSegment}) from arbitrary {@link Segment} implementations.
+   * <p>
+   * Most implementations should extend {@link BaseLeafReference} to inherit the standard delegating implementations
+   * of {@link Segment#getId}, {@link Segment#getDataInterval}, etc. A {@link Segment} that already provides its own
+   * delegation (e.g. {@link PartialQueryableIndexSegment}) can implement this interface directly as a pure marker.
+   */
+  public interface LeafReference extends Segment
+  {
+  }
+
+  /**
+   * Convenient base for {@link LeafReference} implementations that wrap a {@link Segment} and delegate the standard
+   * accessors to it. Subclasses implement {@link Segment#as} and {@link Segment#close}.
+   */
+  public abstract static class BaseLeafReference implements LeafReference
   {
     protected final Segment baseSegment;
 
-    public LeafReference(Segment baseSegment)
+    public BaseLeafReference(Segment baseSegment)
     {
       this.baseSegment = baseSegment;
     }
@@ -138,7 +165,7 @@ public class ReferenceCountedSegmentProvider extends ReferenceCountingCloseableO
    * Wraps a {@link Segment} and decrements reference to this segment of {@link ReferenceCountedSegmentProvider} on
    * close (instead of closing the segment itself which is managed through the provider)
    */
-  public final class ReferenceClosingSegment extends LeafReference
+  public final class ReferenceClosingSegment extends BaseLeafReference
   {
     private final Closeable referenceCloseable;
     private final AtomicBoolean isClosed = new AtomicBoolean(false);
@@ -178,7 +205,7 @@ public class ReferenceCountedSegmentProvider extends ReferenceCountingCloseableO
     }
   }
 
-  public static final class UnmanagedReference extends LeafReference
+  public static final class UnmanagedReference extends BaseLeafReference
   {
     public UnmanagedReference(Segment delegate)
     {
@@ -199,7 +226,7 @@ public class ReferenceCountedSegmentProvider extends ReferenceCountingCloseableO
     }
   }
 
-  public static final class CloseableWrappedReference extends LeafReference
+  public static final class CloseableWrappedReference extends BaseLeafReference
   {
     private final Closeable closeable;
 
@@ -220,6 +247,54 @@ public class ReferenceCountedSegmentProvider extends ReferenceCountingCloseableO
     public void close() throws IOException
     {
       CloseableUtils.closeAll(baseSegment, closeable);
+    }
+  }
+
+  /**
+   * A {@link LeafReference} that reports a different {@link SegmentId} than the reference it wraps. The data, and so
+   * {@link Segment#getDataInterval()} and everything available through {@link Segment#as}, is that of the wrapped
+   * reference. Closing this closes the wrapped reference. Created with {@link #acquireReferenceAs}.
+   */
+  public static final class SegmentIdMappedReference extends BaseLeafReference
+  {
+    private final SegmentId segmentId;
+
+    private SegmentIdMappedReference(LeafReference delegate, SegmentId segmentId)
+    {
+      super(delegate);
+      this.segmentId = segmentId;
+    }
+
+    @Override
+    public SegmentId getId()
+    {
+      return segmentId;
+    }
+
+    @Override
+    public String getDebugString()
+    {
+      return baseSegment.getDebugString() + " as " + segmentId;
+    }
+
+    @Override
+    public void validateOrElseThrow(PolicyEnforcer policyEnforcer)
+    {
+      // validate as the segment this reference was handed out as, so a failure names the id the caller asked for
+      policyEnforcer.validateOrElseThrow(this, null);
+    }
+
+    @Nullable
+    @Override
+    public <T> T as(@Nonnull Class<T> clazz)
+    {
+      return baseSegment.as(clazz);
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+      baseSegment.close();
     }
   }
 }

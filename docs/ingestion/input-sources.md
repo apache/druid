@@ -23,7 +23,7 @@ sidebar_label: "Input sources"
   ~ under the License.
   -->
 
-The input source defines where your index task reads data for Apache Druid native batch ingestion. Only the native parallel task and simple task support the input source.
+The input source defines where your index task reads data for Apache&circledR; Druid native batch ingestion. Only the native parallel task and simple task support the input source.
 
 For general information on native batch indexing and parallel task indexing, see [Native batch ingestion](./native-batch.md).
 
@@ -212,7 +212,7 @@ Properties Object:
 
 :::info
 
-If `accessKeyId` and `secretAccessKey` are not given, the default [S3 credentials provider chain](../development/extensions-core/s3.md#s3-authentication-methods) is used.
+If `accessKeyId` and `secretAccessKey` are not given, the default [S3 credentials provider chain](../development/extensions-core/s3.md#s3-authentication-methods) is used. If the Druid process sets `druid.s3.intermediateAssumeRoleArn`, the resolved credentials assume that role before assuming `assumeRoleArn`.
 
 :::
 
@@ -490,6 +490,8 @@ The `objects` property is:
 To use the HDFS input source, load the extension [`druid-hdfs-storage`](../development/extensions-core/hdfs.md) in your `common.runtime.properties` file.
 :::
 
+In SQL-based ingestion, you can also read from HDFS with the [`HDFS` table function](../multi-stage-query/reference.md#hdfs-function).
+
 The HDFS input source is to support reading files directly
 from HDFS storage. File paths can be specified as an HDFS URI string or a list
 of HDFS URI strings. The HDFS input source is splittable and can be used by the [parallel task](./native-batch.md),
@@ -564,7 +566,7 @@ Sample specs:
 |Property|Description|Default|Required|
 |--------|-----------|-------|---------|
 |type|Set the value to `hdfs`.|None|yes|
-|paths|HDFS paths. Can be either a JSON array or comma-separated string of paths. Wildcards like `*` are supported in these paths. Empty files located under one of the given paths will be skipped.|None|yes|
+|paths|HDFS paths. Can be either a JSON array or comma-separated string of paths. Wildcards like `*` are supported in these paths.<br /><br />Empty files located under one of the given paths will be skipped. Hidden files and directories whose names start with `_` or `.` are automatically excluded.<br /><br />When a path points to a directory, only the immediate files in that directory are listed; subdirectories are not traversed. To ingest files from nested directories, use glob patterns such as `hdfs://namenode_host/data/**/*.json`.|None|yes|
 |systemFields|JSON array of system fields to return as part of input rows. Possible values: `__file_uri` (URI) and `__file_path` (path component of URI).|None|no|
 
 You can also ingest from other storage using the HDFS input source if the HDFS client supports that storage.

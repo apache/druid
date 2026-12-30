@@ -48,6 +48,7 @@ import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.java.util.http.client.HttpClient;
+import org.apache.druid.segment.loading.PartialLoadSpec;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.coordination.ChangeRequestHttpSyncer;
 import org.apache.druid.server.coordination.ChangeRequestsSnapshot;
@@ -57,16 +58,21 @@ import org.apache.druid.server.coordination.SegmentChangeRequestDrop;
 import org.apache.druid.server.coordination.SegmentChangeRequestLoad;
 import org.apache.druid.server.coordination.SegmentSchemasChangeRequest;
 import org.apache.druid.server.coordination.ServerType;
+import org.apache.druid.server.coordinator.loading.PartialLoadProfile;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.SegmentId;
 import org.joda.time.Duration;
 
+import javax.annotation.Nullable;
+
 import java.net.MalformedURLException;
-import java.net.URL;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -92,6 +98,12 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
   private final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider;
 
   private final LifecycleLock lifecycleLock = new LifecycleLock();
+
+  // Guarded by the `servers` monitor, together with serverAdded()/stop(), so that no new
+  // DruidServerHolder can be started once shutdown has begun: either serverAdded() runs
+  // first and the holder is included in stop()'s snapshot, or it runs after and observes
+  // shuttingDown=true and skips starting a new holder.
+  private boolean shuttingDown = false;
 
   private final ConcurrentMap<ServerCallback, Executor> serverCallbacks = new ConcurrentHashMap<>();
   private final ConcurrentMap<SegmentCallback, Executor> segmentCallbacks = new ConcurrentHashMap<>();
@@ -212,14 +224,17 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
                   );
                 }
                 return new DruidServer(
-                    druidNode.getHostAndPortToUse(),
-                    druidNode.getHostAndPort(),
-                    druidNode.getHostAndTlsPort(),
-                    dataNodeService.getMaxSize(),
-                    dataNodeService.getStorageSize(),
-                    dataNodeService.getServerType(),
-                    dataNodeService.getTier(),
-                    dataNodeService.getPriority()
+                    new DruidServerMetadata(
+                        druidNode.getHostAndPortToUse(),
+                        druidNode.getHostAndPort(),
+                        druidNode.getHostAndTlsPort(),
+                        dataNodeService.getMaxSize(),
+                        dataNodeService.getStorageSize(),
+                        dataNodeService.getServerType(),
+                        dataNodeService.getTier(),
+                        dataNodeService.getPriority(),
+                        dataNodeService.isDeepStoragePathCacheEntries()
+                    )
                 );
               }
             }
@@ -257,6 +272,28 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
       }
 
       log.info("Stopping executor[%s].", execNamePrefix);
+
+      // Flip shuttingDown and snapshot the current holders under the same `servers` monitor
+      // that serverAdded() uses, so no new holder can be started after this point.
+      final Collection<DruidServerHolder> serverHoldersSnapshot;
+      synchronized (servers) {
+        shuttingDown = true;
+        serverHoldersSnapshot = ImmutableSet.copyOf(servers.values());
+        servers.clear();
+      }
+
+      // Stop each per-server syncer before shutting down the executor below, so that no new
+      // sync requests are issued into the shutdown window. Any syncer already in-flight may
+      // still have a pending HTTP callback land on the executor after this; that case is
+      // handled defensively inside ChangeRequestHttpSyncer itself.
+      for (DruidServerHolder serverHolder : serverHoldersSnapshot) {
+        try {
+          serverHolder.stop();
+        }
+        catch (Exception e) {
+          log.warn(e, "Failed to cleanly stop server[%s] during shutdown.", serverHolder.druidServer.getName());
+        }
+      }
 
       if (inventorySyncExecutor != null) {
         inventorySyncExecutor.shutdownNow();
@@ -418,6 +455,10 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
   void serverAdded(DruidServer server)
   {
     synchronized (servers) {
+      if (shuttingDown) {
+        log.info("Ignoring server[%s] added during shutdown.", server.getName());
+        return;
+      }
       DruidServerHolder existing = servers.get(server.getName());
       if (existing == null) {
         log.info("Server[%s] appeared.", server.getName());
@@ -545,7 +586,7 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
             smileMapper,
             httpClient,
             inventorySyncExecutor,
-            new URL(druidServer.getScheme(), hostAndPort.getHost(), hostAndPort.getPort(), "/"),
+            new URI(druidServer.getScheme(), null, hostAndPort.getHost(), hostAndPort.getPort(), "/", null, null).toURL(),
             "/druid-internal/v1/segments",
             SEGMENT_LIST_RESP_TYPE_REF,
             config.getServerTimeout(),
@@ -553,7 +594,7 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
             createSyncListener()
         );
       }
-      catch (MalformedURLException ex) {
+      catch (MalformedURLException | URISyntaxException ex) {
         throw new IAE(ex, "Failed to construct server URL.");
       }
     }
@@ -565,8 +606,9 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
 
     void stop()
     {
-      syncer.stop();
-      stopped.set(true);
+      if (stopped.compareAndSet(false, true)) {
+        syncer.stop();
+      }
     }
 
     boolean isStopped()
@@ -590,12 +632,12 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
           druidServer.iterateAllSegments().forEach(segment -> toRemove.put(segment.getId(), segment));
 
           for (DataSegmentChangeRequest request : changes) {
-            if (request instanceof SegmentChangeRequestLoad) {
-              DataSegment segment = ((SegmentChangeRequestLoad) request).getSegment();
+            if (request instanceof SegmentChangeRequestLoad loadRequest) {
+              DataSegment segment = loadRequest.getSegment();
               toRemove.remove(segment.getId());
-              addSegment(segment, true);
-            } else if (request instanceof SegmentSchemasChangeRequest) {
-              runSegmentCallbacks(input -> input.segmentSchemasAnnounced(((SegmentSchemasChangeRequest) request).getSegmentSchemas()));
+              addSegment(segment, partialLoadProfileFor(loadRequest), true);
+            } else if (request instanceof SegmentSchemasChangeRequest changeRequest) {
+              runSegmentCallbacks(input -> input.segmentSchemasAnnounced((changeRequest).getSegmentSchemas()));
             } else {
               log.error(
                   "Server[%s] gave a non-load dataSegmentChangeRequest[%s]., Ignored.",
@@ -615,7 +657,8 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
         {
           for (DataSegmentChangeRequest request : changes) {
             if (request instanceof SegmentChangeRequestLoad) {
-              addSegment(((SegmentChangeRequestLoad) request).getSegment(), false);
+              SegmentChangeRequestLoad loadRequest = (SegmentChangeRequestLoad) request;
+              addSegment(loadRequest.getSegment(), partialLoadProfileFor(loadRequest), false);
             } else if (request instanceof SegmentChangeRequestDrop) {
               removeSegment(((SegmentChangeRequestDrop) request).getSegment(), false);
             } else if (request instanceof SegmentSchemasChangeRequest) {
@@ -632,12 +675,12 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
       };
     }
 
-    private void addSegment(DataSegment segment, boolean fullSync)
+    private void addSegment(DataSegment segment, @Nullable PartialLoadProfile profile, boolean fullSync)
     {
       if (finalPredicate.apply(Pair.of(druidServer.getMetadata(), segment))) {
         if (druidServer.getSegment(segment.getId()) == null) {
           DataSegment theSegment = DataSegmentInterner.intern(segment);
-          druidServer.addDataSegment(theSegment);
+          druidServer.addDataSegment(theSegment, profile);
           runSegmentCallbacks(
               new Function<>()
               {
@@ -648,6 +691,12 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
                 }
               }
           );
+        } else if (!Objects.equals(druidServer.getPartialLoadProfile(segment.getId()), profile)) {
+          // Already present, but the per-server partial-load profile changed (e.g. the historical re-announced after
+          // an additive reload swapped the wrapper / fingerprint). Update the inventory state in place; the segment
+          // is still on this server, only the profile metadata changed, so don't fire segmentAdded/segmentRemoved
+          // callbacks
+          druidServer.updateDataSegmentProfile(segment, profile);
         } else if (!fullSync) {
           // duplicates can happen when doing a full sync from a 'reset', so only warn for dupes on delta changes
           log.warn(
@@ -657,6 +706,32 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
           );
         }
       }
+    }
+
+    /**
+     * Builds a {@link PartialLoadProfile} from a load announcement when the historical populated the partial-load
+     * wire fields ({@code fingerprint} + {@code loadedBytes}). Returns {@code null} for plain full-load
+     * announcements, or defensively when a fingerprint/loadedBytes pair arrives without a partial-load wrapper on
+     * the segment's load spec (a wire-form contract violation from the historical).
+     */
+    @Nullable
+    private static PartialLoadProfile partialLoadProfileFor(SegmentChangeRequestLoad loadRequest)
+    {
+      final String fingerprint = loadRequest.getFingerprint();
+      final Long loadedBytes = loadRequest.getLoadedBytes();
+      if (fingerprint == null || loadedBytes == null) {
+        return null;
+      }
+      final DataSegment segment = loadRequest.getSegment();
+      final Map<String, Object> loadSpec = segment.getLoadSpec();
+      if (!PartialLoadSpec.detectPartialLoadSpec(loadSpec)) {
+        // fingerprint/loadedBytes on the wire without a partial-load wrapper on the segment; shouldn't happen
+        // (SegmentChangeRequestLoad.forAnnouncement only stamps them when the loadSpec is partial or a
+        // DataSegmentAndLoadProfile carries the profile). Fall back to null so the inventory treats this as a
+        // plain load rather than materializing a nonsense profile.
+        return null;
+      }
+      return PartialLoadProfile.forLoaded(loadSpec, fingerprint, loadedBytes);
     }
 
     private void removeSegment(final DataSegment segment, boolean fullSync)

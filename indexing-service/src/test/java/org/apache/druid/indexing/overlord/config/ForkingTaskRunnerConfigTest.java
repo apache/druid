@@ -22,6 +22,7 @@ package org.apache.druid.indexing.overlord.config;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -31,10 +32,10 @@ import com.google.inject.name.Names;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.IndexingServiceModuleHelper;
 import org.apache.druid.guice.JsonConfigurator;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.jackson.DefaultObjectMapper;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Properties;
@@ -42,8 +43,9 @@ import java.util.Properties;
 public class ForkingTaskRunnerConfigTest
 {
   private static final ObjectMapper MAPPER = new DefaultObjectMapper();
-  private static final Injector INJECTOR = Initialization.makeInjectorWithModules(
+  private static final Injector INJECTOR = ServerInjectorBuilder.makeServerInjector(
       GuiceInjectors.makeStartupInjector(),
+      ImmutableSet.of(),
       ImmutableList.<Module>of(
           new Module()
           {
@@ -67,15 +69,15 @@ public class ForkingTaskRunnerConfigTest
         "not found",
         ForkingTaskRunnerConfig.class
     );
-    Assert.assertEquals("", forkingTaskRunnerConfig.getJavaOpts());
-    Assert.assertEquals(ImmutableList.of(), forkingTaskRunnerConfig.getJavaOptsArray());
+    Assertions.assertEquals("", forkingTaskRunnerConfig.getJavaOpts());
+    Assertions.assertEquals(ImmutableList.of(), forkingTaskRunnerConfig.getJavaOptsArray());
   }
 
   @Test
   public void testSimpleStringJavaOpts()
   {
     final String javaOpts = "some string";
-    Assert.assertEquals(
+    Assertions.assertEquals(
         javaOpts,
         buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_PROPERTY, javaOpts).getJavaOpts()
     );
@@ -98,7 +100,7 @@ public class ForkingTaskRunnerConfigTest
                             + "            \"\\\"\\\"\",\n"
                             + "            \"AndMaybeEmptyQuotes\",\n"
                             + "            \"keep me around\"";
-    Assert.assertEquals(
+    Assertions.assertEquals(
         javaOpts,
         buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_PROPERTY, javaOpts).getJavaOpts()
     );
@@ -108,7 +110,7 @@ public class ForkingTaskRunnerConfigTest
   public void testSimpleJavaOptArray() throws JsonProcessingException
   {
     final List<String> javaOpts = ImmutableList.of("option1", "option \"2\"");
-    Assert.assertEquals(
+    Assertions.assertEquals(
         javaOpts,
         buildFromProperties(
             ForkingTaskRunnerConfig.JAVA_OPTS_ARRAY_PROPERTY,
@@ -136,7 +138,7 @@ public class ForkingTaskRunnerConfigTest
         "AndMaybeEmptyQuotes",
         "keep me around"
     );
-    Assert.assertEquals(
+    Assertions.assertEquals(
         javaOpts,
         buildFromProperties(
             ForkingTaskRunnerConfig.JAVA_OPTS_ARRAY_PROPERTY,
@@ -149,7 +151,7 @@ public class ForkingTaskRunnerConfigTest
   public void testPorts() throws JsonProcessingException
   {
     final List<Integer> ports = ImmutableList.of(1024, 1025);
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ports,
         buildFromProperties(
             IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX + ".ports",
@@ -158,40 +160,55 @@ public class ForkingTaskRunnerConfigTest
     );
   }
 
-  @Test(expected = ProvisionException.class)
+  @Test
   public void testExceptionalPorts()
   {
-    buildFromProperties(IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX + ".ports", "not an Integer");
+    Assertions.assertThrows(
+        ProvisionException.class,
+        () -> buildFromProperties(IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX + ".ports", "not an Integer")
+    );
   }
 
-  @Test(expected = ProvisionException.class)
+  @Test
   public void testExceptionalPorts2()
   {
-    buildFromProperties(IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX + ".ports", "1024"); // not an array
+    Assertions.assertThrows(
+        ProvisionException.class,
+        () -> buildFromProperties(IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX + ".ports", "1024")
+    ); // not an array
   }
 
-  @Test(expected = ProvisionException.class)
+  @Test
   public void testExceptionalJavaOptArray()
   {
-    buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_ARRAY_PROPERTY, "not an array");
+    Assertions.assertThrows(
+        ProvisionException.class,
+        () -> buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_ARRAY_PROPERTY, "not an array")
+    );
   }
 
-  @Test(expected = ProvisionException.class)
+  @Test
   public void testExceptionalJavaOpt()
   {
-    buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_PROPERTY, "[\"not a string\"]");
+    Assertions.assertThrows(
+        ProvisionException.class,
+        () -> buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_PROPERTY, "[\"not a string\"]")
+    );
   }
 
-  @Test(expected = ProvisionException.class)
+  @Test
   public void testExceptionalJavaOpt2()
   {
-    buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_PROPERTY, "{\"not a string\":\"someVal\"}");
+    Assertions.assertThrows(
+        ProvisionException.class,
+        () -> buildFromProperties(ForkingTaskRunnerConfig.JAVA_OPTS_PROPERTY, "{\"not a string\":\"someVal\"}")
+    );
   }
 
   private ForkingTaskRunnerConfig buildFromProperties(String key, String value)
   {
     final Properties properties = new Properties();
-    properties.put(key, value);
+    properties.setProperty(key, value);
     return CONFIGURATOR.configurate(
         properties,
         IndexingServiceModuleHelper.INDEXER_RUNNER_PROPERTY_PREFIX,

@@ -32,9 +32,11 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientTimeoutException;
 import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import org.apache.druid.guice.ExtensionsConfig;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
@@ -43,9 +45,12 @@ import org.apache.druid.testing.embedded.TestcontainerResource;
 import org.apache.druid.testing.embedded.docker.DruidContainerResource;
 import org.apache.druid.testing.embedded.indexing.Resources;
 import org.apache.druid.testing.embedded.utils.ITRetryUtil;
+import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.k3s.K3sContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
+
+import javax.annotation.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -71,6 +76,20 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
 
   private static final String K3S_IMAGE_NAME = "rancher/k3s:v1.35.0-k3s1";
 
+  /**
+   * Registry config for the containerd inside K3s, which does not read the host Docker daemon's registry mirrors.
+   * Pulls Docker Hub images, such as the K3s system images (pause, CoreDNS, local-path-provisioner), through
+   * mirror.gcr.io and falls back to Docker Hub, so a Docker Hub outage does not keep the cluster's pods from
+   * starting. Image names are unchanged. The Druid image is imported with {@code ctr} and never pulled.
+   */
+  private static final String REGISTRIES_YAML = """
+      mirrors:
+        docker.io:
+          endpoint:
+            - "https://mirror.gcr.io"
+      """;
+  private static final String REGISTRIES_YAML_PATH = "/etc/rancher/k3s/registries.yaml";
+
   public static final String DRUID_NAMESPACE = "druid";
   private static final String NAMESPACE_MANIFEST = "manifests/druid-namespace.yaml";
   private static final String DEFAULT_SERVICE_MANIFEST = "manifests/druid-service.yaml";
@@ -84,6 +103,7 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private final List<K3sDruidService> services = new ArrayList<>();
 
   private KubernetesClient client;
+  private K3sPodDiagnostics podDiagnostics;
   private String druidImageName;
   private String druidManifestTemplate = DEFAULT_SERVICE_MANIFEST;
 
@@ -136,6 +156,7 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   {
     Objects.requireNonNull(druidImageName, "No Druid image specified");
     final K3sContainer container = new K3sContainer(DockerImageName.parse(K3S_IMAGE_NAME));
+    container.withCopyToContainer(Transferable.of(REGISTRIES_YAML), REGISTRIES_YAML_PATH);
 
     final List<String> portBindings = new ArrayList<>();
     for (K3sDruidService service : services) {
@@ -158,7 +179,7 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   @Override
   public void onStarted(EmbeddedDruidCluster cluster)
   {
-    initKubernetesClient();
+    initKubernetesClient(cluster);
     loadLocalDockerImageIntoContainer(druidImageName, cluster.getTestFolder());
     manifestFiles.forEach(this::applyManifest);
     initializeDruidServices(cluster);
@@ -180,7 +201,13 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
 
   protected void waitUntilServicesAreHealthy()
   {
-    services.forEach(this::waitUntilServiceIsHealthy);
+    try {
+      services.forEach(this::waitUntilServiceIsHealthy);
+    }
+    catch (Exception e) {
+      dumpPodLogs(DRUID_NAMESPACE);
+      throw e;
+    }
   }
 
   protected List<K3sDruidService> getServices()
@@ -191,24 +218,50 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private void createConfigMapForCommonProperties(EmbeddedDruidCluster cluster)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
-    commonProperties.remove("druid.extensions.modulesForEmbeddedTests");
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
+    commonProperties.remove(ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY);
     applyConfigMap(
         newConfigMap(COMMON_CONFIG_MAP, commonProperties, "common.runtime.properties")
     );
   }
 
-  private void initKubernetesClient()
+  private void initKubernetesClient(EmbeddedDruidCluster cluster)
   {
     client = new KubernetesClientBuilder()
         .withConfig(Config.fromKubeconfig(getContainer().getKubeConfigYaml()))
         .build();
     closer.register(client);
+    final File podLogDir = new File(new File("druid-container-logs", cluster.getTestClassName()), "k3s-pods");
+    podDiagnostics = new K3sPodDiagnostics(client, podLogDir);
   }
 
-  protected void waitUntilPodsAreReady(String namespace)
+  protected void waitUntilPodsAreReady(final String namespace)
   {
-    client.pods().inNamespace(namespace).resources().forEach(this::waitUntilPodIsReady);
+    if (DRUID_NAMESPACE.equals(namespace) && !services.isEmpty()) {
+      try {
+        ITRetryUtil.retryUntil(
+            () -> client.pods().inNamespace(namespace).list().getItems().size() >= services.size(),
+            true,
+            1_000L,
+            60,
+            StringUtils.format("All [%d] service pods created in namespace [%s]", services.size(), namespace)
+        );
+      }
+      catch (Exception e) {
+        log.warn(e, "Did not observe [%d] pods in namespace [%s]", services.size(), namespace);
+      }
+    }
+    client.pods().inNamespace(namespace).resources().forEach(pod -> waitUntilPodIsReady(pod, namespace));
+  }
+
+  /**
+   * Exposes the fabric8 {@link KubernetesClient} for tests that need to interact
+   * with the cluster directly (e.g. discover task-launched peon pods).
+   */
+  public KubernetesClient getKubernetesClient()
+  {
+    return client;
   }
 
   @Override
@@ -330,9 +383,9 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   }
 
   /**
-   * Waits for the given pod to be ready.
+   * Waits for the given pod to be ready in the given namespace.
    */
-  private void waitUntilPodIsReady(PodResource pod)
+  private void waitUntilPodIsReady(final PodResource pod, @Nullable final String defaultNamespace)
   {
     try {
       pod.waitUntilCondition(
@@ -346,8 +399,13 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
       );
     }
     catch (KubernetesClientTimeoutException e) {
-      throw new ISE("Timed out waiting for pod[%s] to be ready", pod.get().getMetadata().getName());
+      throw podDiagnostics.onReadyTimeout(pod, defaultNamespace);
     }
+  }
+
+  public void dumpPodLogs(final String namespace)
+  {
+    podDiagnostics.dumpPodLogs(namespace);
   }
 
   /**
@@ -357,7 +415,7 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   {
     final URL url;
     try {
-      url = new URL(service.getHealthCheckUrl());
+      url = URIs.toURL(service.getHealthCheckUrl());
     }
     catch (Exception e) {
       throw new ISE(e, "Could not construct URL for service[%s]", service.getName());

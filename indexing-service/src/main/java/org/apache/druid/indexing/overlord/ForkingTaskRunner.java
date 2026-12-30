@@ -27,7 +27,6 @@ import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Sets;
 import com.google.common.io.ByteSink;
 import com.google.common.io.ByteStreams;
 import com.google.common.io.FileWriteMode;
@@ -53,6 +52,7 @@ import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.io.Closer;
@@ -61,13 +61,14 @@ import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.server.log.StartupLoggingConfig;
 import org.apache.druid.server.metrics.MetricsModule;
 import org.apache.druid.server.metrics.MonitorsConfig;
 import org.apache.druid.server.metrics.WorkerTaskCountStatsProvider;
+import org.apache.druid.server.security.SensitiveProperties;
 import org.apache.druid.tasklogs.TaskLogPusher;
 import org.apache.druid.tasklogs.TaskLogStreamer;
 import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 
@@ -81,14 +82,15 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 /**
  * Runs tasks in separate processes using the "internal peon" verb.
@@ -99,7 +101,9 @@ public class ForkingTaskRunner
 {
   private static final EmittingLogger LOGGER = new EmittingLogger(ForkingTaskRunner.class);
   private static final String CHILD_PROPERTY_PREFIX = "druid.indexer.fork.property.";
+  private static final TypeReference<List<String>> JAVA_OPTS_ARRAY_TYPE_REFERENCE = new TypeReference<>() {};
 
+  private static final String RUN_JAVA_COMMAND = "bin/run-java";
   /**
    * Properties to add on Java 11+. When updating this list, update all four:
    *  1) ForkingTaskRunner#STRONG_ENCAPSULATION_PROPERTIES (here) -->
@@ -115,7 +119,8 @@ public class ForkingTaskRunner
       "--add-opens=java.base/jdk.internal.ref=ALL-UNNAMED",
       "--add-opens=java.base/java.io=ALL-UNNAMED",
       "--add-opens=java.base/java.lang=ALL-UNNAMED",
-      "--add-opens=jdk.management/com.sun.management.internal=ALL-UNNAMED"
+      "--add-opens=jdk.management/com.sun.management.internal=ALL-UNNAMED",
+      "--add-modules=jdk.incubator.vector"
   );
 
   private final ForkingTaskRunnerConfig config;
@@ -124,8 +129,9 @@ public class ForkingTaskRunner
   private final DruidNode node;
   private final ListeningExecutorService exec;
   private final PortFinder portFinder;
-  private final StartupLoggingConfig startupLoggingConfig;
+  private final SensitiveProperties sensitiveProperties;
   private final WorkerConfig workerConfig;
+  private final RuntimeInfo runtimeInfo;
 
   private volatile int numProcessorsPerTask = -1;
   private volatile boolean stopping = false;
@@ -144,8 +150,9 @@ public class ForkingTaskRunner
       TaskLogPusher taskLogPusher,
       ObjectMapper jsonMapper,
       @Self DruidNode node,
-      StartupLoggingConfig startupLoggingConfig,
-      TaskStorageDirTracker dirTracker
+      SensitiveProperties sensitiveProperties,
+      TaskStorageDirTracker dirTracker,
+      final RuntimeInfo runtimeInfo
   )
   {
     super(jsonMapper, taskConfig, dirTracker);
@@ -154,8 +161,9 @@ public class ForkingTaskRunner
     this.taskLogPusher = taskLogPusher;
     this.node = node;
     this.portFinder = new PortFinder(config.getStartPort(), config.getEndPort(), config.getPorts());
-    this.startupLoggingConfig = startupLoggingConfig;
+    this.sensitiveProperties = sensitiveProperties;
     this.workerConfig = workerConfig;
+    this.runtimeInfo = runtimeInfo;
     this.exec = MoreExecutors.listeningDecorator(
         Execs.multiThreaded(workerConfig.getCapacity(), "forking-task-runner-%d")
     );
@@ -244,7 +252,7 @@ public class ForkingTaskRunner
                           taskClasspath = config.getClasspath();
                         }
 
-                        command.add(config.getJavaCommand());
+                        command.add(getJavaCommand());
 
                         if (JvmUtils.majorVersion() >= 11) {
                           command.addAll(STRONG_ENCAPSULATION_PROPERTIES);
@@ -275,7 +283,7 @@ public class ForkingTaskRunner
                         try {
                           List<String> taskJavaOptsArray = jsonMapper.convertValue(
                               task.getContextValue(ForkingTaskRunnerConfig.JAVA_OPTS_ARRAY_PROPERTY),
-                              new TypeReference<>() {}
+                              JAVA_OPTS_ARRAY_TYPE_REFERENCE
                           );
                           if (taskJavaOptsArray != null) {
                             command.addAll(taskJavaOptsArray);
@@ -351,6 +359,8 @@ public class ForkingTaskRunner
 
                         command.addSystemProperty("druid.host", childHost);
                         command.addSystemProperty("druid.plaintextPort", childPort);
+                        // Forked peons listen on their own port; never let them advertise an inherited one.
+                        command.addSystemProperty("druid.advertisedPlaintextPort", -1);
                         command.addSystemProperty("druid.tlsPort", tlsChildPort);
 
                         // Let tasks know where they are running on.
@@ -389,7 +399,7 @@ public class ForkingTaskRunner
                         // If the task type is queryable, we need to load broadcast segments on the peon, used for
                         // join queries. This is replaced by --loadBroadcastDatasourceMode option, but is preserved here
                         // for backwards compatibility and can be removed in a future release.
-                        if (task.supportsQueries()) {
+                        if (task.getBroadcastDatasourceLoadingSpec().getMode().needsBroadcastSegments()) {
                           command.add("--loadBroadcastSegments");
                           command.add("true");
                         }
@@ -403,7 +413,7 @@ public class ForkingTaskRunner
 
                         LOGGER.info(
                             "Running command[%s]",
-                            getMaskedCommand(startupLoggingConfig.getMaskProperties(), command.getCommandList())
+                            getMaskedCommand(sensitiveProperties, command.getCommandList())
                         );
                         taskWorkItem.processHolder = runTaskProcess(command.getCommandList(), logFile, taskLocation);
 
@@ -411,10 +421,10 @@ public class ForkingTaskRunner
                         processHolder.registerWithCloser(closer);
                       }
 
-                      TaskRunnerUtils.notifyLocationChanged(listeners, task.getId(), taskLocation);
+                      TaskRunnerUtils.notifyLocationChanged(listeners, task, taskLocation);
                       TaskRunnerUtils.notifyStatusChanged(
                           listeners,
-                          task.getId(),
+                          task,
                           TaskStatus.running(task.getId())
                       );
 
@@ -442,7 +452,7 @@ public class ForkingTaskRunner
                       } else {
                         failedTaskCount.incrementAndGet();
                       }
-                      TaskRunnerUtils.notifyStatusChanged(listeners, task.getId(), status);
+                      TaskRunnerUtils.notifyStatusChanged(listeners, task, status);
                       return status;
                     }
                     catch (Throwable t) {
@@ -503,6 +513,33 @@ public class ForkingTaskRunner
       saveRunningTasks();
       return tasks.get(task.getId()).getResult();
     }
+  }
+
+  private String getJavaCommand()
+  {
+    return getJavaCommand(config.getJavaCommand(), new File("."));
+  }
+
+  /**
+   * Resolves the command used to launch the peon JVM, in order of precedence:
+   * <ol>
+   *   <li>the operator-specified {@code druid.indexer.runner.javaCommand}, if set;</li>
+   *   <li>the bundled {@link #RUN_JAVA_COMMAND} script if present in {@code workingDir}, so that
+   *   {@code DRUID_JAVA_HOME} / {@code JAVA_HOME} are honored;</li>
+   *   <li>otherwise plain {@code java} on the {@code PATH}.</li>
+   * </ol>
+   * The existence check against {@code workingDir} is reliable because peons inherit this process's working
+   * directory.
+   */
+  public static String getJavaCommand(@Nullable String configuredJavaCommand, File workingDir)
+  {
+    if (configuredJavaCommand != null) {
+      return configuredJavaCommand;
+    }
+    if (new File(workingDir, RUN_JAVA_COMMAND).exists()) {
+      return RUN_JAVA_COMMAND;
+    }
+    return ForkingTaskRunnerConfig.DEFAULT_JAVA_COMMAND;
   }
 
   @VisibleForTesting
@@ -623,6 +660,17 @@ public class ForkingTaskRunner
   }
 
   @Override
+  public TaskLocation getTaskLocation(String taskId)
+  {
+    final ForkingTaskRunnerWorkItem workItem = tasks.get(taskId);
+    if (workItem == null) {
+      return TaskLocation.unknown();
+    } else {
+      return workItem.getLocation();
+    }
+  }
+
+  @Override
   public Collection<TaskRunnerWorkItem> getRunningTasks()
   {
     synchronized (tasks) {
@@ -666,6 +714,20 @@ public class ForkingTaskRunner
         return RunnerTaskState.NONE;
       }
     }
+  }
+
+  @Override
+  protected void notifyLocationChanged(
+      ForkingTaskRunnerWorkItem item,
+      TaskRunnerListener listener,
+      Executor executor
+  )
+  {
+    TaskRunnerUtils.notifyLocationChanged(
+        List.of(Pair.of(listener, executor)),
+        item.getTask(),
+        item.getLocation()
+    );
   }
 
   @Override
@@ -716,21 +778,19 @@ public class ForkingTaskRunner
     }
   }
 
-  public static String getMaskedCommand(List<String> maskedProperties, List<String> command)
+  /**
+   * Joins the command with spaces, replacing the value of each {@code name=value} argument whose name is sensitive
+   * with {@code <masked>}.
+   */
+  public static String getMaskedCommand(SensitiveProperties sensitiveProperties, List<String> command)
   {
-    final Set<String> maskedPropertiesSet = Sets.newHashSet(maskedProperties);
-    final Iterator<String> maskedIterator = command.stream().map(element -> {
-      String[] splits = element.split("=", 2);
-      if (splits.length == 2) {
-        for (String masked : maskedPropertiesSet) {
-          if (splits[0].contains(masked)) {
-            return StringUtils.format("%s=%s", splits[0], "<masked>");
-          }
-        }
+    return command.stream().map(element -> {
+      final String[] splits = element.split("=", 2);
+      if (splits.length == 2 && sensitiveProperties.isSensitive(splits[0])) {
+        return StringUtils.format("%s=%s", splits[0], "<masked>");
       }
       return element;
-    }).iterator();
-    return Joiner.on(" ").join(maskedIterator);
+    }).collect(Collectors.joining(" "));
   }
 
   @Override
@@ -821,7 +881,7 @@ public class ForkingTaskRunner
     // This prevents various automatically-sized thread pools from being unreasonably large (we don't want each
     // task to size its pools as if it is the only thing on the entire machine).
 
-    final int availableProcessors = JvmUtils.getRuntimeInfo().getAvailableProcessors();
+    final int availableProcessors = runtimeInfo.getAvailableProcessors();
     numProcessorsPerTask = Math.max(
         1,
         IntMath.divide(availableProcessors, workerConfig.getCapacity(), RoundingMode.CEILING)
@@ -844,6 +904,7 @@ public class ForkingTaskRunner
       this.task = task;
     }
 
+    @Override
     public Task getTask()
     {
       return task;
@@ -905,7 +966,7 @@ public class ForkingTaskRunner
       FileUtils.mkdirp(attemptDir);
     }
     catch (IOException e) {
-      throw new ISE("Error creating directory", e);
+      throw new ISE(e, "Error creating directory[%s]", attemptDir);
     }
     int maxAttempt =
         Arrays.stream(attemptDir.listFiles(File::isDirectory))
@@ -917,7 +978,7 @@ public class ForkingTaskRunner
       FileUtils.mkdirp(attempt);
     }
     catch (IOException e) {
-      throw new ISE("Error creating directory", e);
+      throw new ISE(e, "Error creating directory[%s]", attempt);
     }
     return maxAttempt + 1;
   }
@@ -967,4 +1028,3 @@ public class ForkingTaskRunner
 
   }
 }
-

@@ -28,9 +28,11 @@ import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlSetOption;
 import org.apache.calcite.sql.SqlUtil;
 import org.apache.calcite.sql.dialect.CalciteSqlDialect;
+import org.apache.calcite.sql.parser.SqlAbstractParserImpl;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.parser.SqlParserPos;
+import org.apache.calcite.sql.parser.SqlParserUtil;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.NlsString;
 import org.apache.calcite.util.SourceStringReader;
@@ -47,6 +49,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -73,21 +76,20 @@ public class DruidSqlParser
 
   public static StatementAndSetContext parse(final String sql, final boolean allowSetStatements)
   {
+    final SqlParser parser = SqlParser.create(new SourceStringReader(sql), PARSER_CONFIG);
     try {
-      SqlParser parser = SqlParser.create(new SourceStringReader(sql), PARSER_CONFIG);
       SqlNode sqlNode = parser.parseStmtList();
       return processStatementList(sqlNode, allowSetStatements);
     }
     catch (SqlParseException e) {
-      throw translateParseException(e);
+      throw translateParseException(e, parser.getMetadata(), sql);
     }
   }
 
   /**
    * If an {@link SqlNode} is a {@link SqlNodeList}, it must consist of 0 or more {@link SqlSetOption} followed by a
-   * single {@link SqlNode} which is NOT a {@link SqlSetOption}. All {@link SqlSetOption} will be converted into a
-   * context parameters {@link Map} and added to the {@link PlannerContext} with
-   * {@link PlannerContext#addAllToQueryContext(Map)}. The final {@link SqlNode} of the {@link SqlNodeList} is returned
+   * single {@link SqlNode} which is NOT a {@link SqlSetOption}. All {@link SqlSetOption} will be converted into a context parameters {@link Map}.
+   * The final {@link SqlNode} of the {@link SqlNodeList} is returned
    * by this method as the {@link SqlNode} which should actually be validated and executed, and will have access to the
    * modified query context through the {@link PlannerContext}. {@link SqlSetOption} override any existing query
    * context parameter values.
@@ -97,9 +99,8 @@ public class DruidSqlParser
       final boolean allowSetStatements
   )
   {
-    if (root instanceof SqlNodeList) {
+    if (root instanceof SqlNodeList nodeList) {
       final Map<String, Object> setContext = new LinkedHashMap<>();
-      final SqlNodeList nodeList = (SqlNodeList) root;
       if (!allowSetStatements && nodeList.size() > 1) {
         throw InvalidSqlInput.exception("SQL query string must contain only a single statement");
       }
@@ -107,8 +108,7 @@ public class DruidSqlParser
       // convert 0 or more SET statements into a Map of stuff to add to the query context
       for (int i = 0; i < nodeList.size(); i++) {
         SqlNode sqlNode = nodeList.get(i);
-        if (sqlNode instanceof SqlSetOption) {
-          final SqlSetOption sqlSetOption = (SqlSetOption) sqlNode;
+        if (sqlNode instanceof SqlSetOption sqlSetOption) {
           if (!(sqlSetOption.getValue() instanceof SqlLiteral)) {
             throw InvalidSqlInput.exception(
                 "Assigned value must be a literal for SET statement[%s]",
@@ -147,6 +147,17 @@ public class DruidSqlParser
   @Nullable
   static Object sqlLiteralToContextValue(final SqlLiteral literal)
   {
+    return sqlLiteralToJavaValue(literal, "SET");
+  }
+
+  /**
+   * Coerces a SQL literal to a plain Java value, as used for query context entries and catalog table properties.
+   *
+   * @param what the clause the literal came from, named in the error message if its type has no Java equivalent
+   */
+  @Nullable
+  public static Object sqlLiteralToJavaValue(final SqlLiteral literal, final String what)
+  {
     if (SqlUtil.isNullLiteral(literal, false)) {
       return null;
     } else if (SqlTypeName.CHAR_TYPES.contains(literal.getTypeName())) {
@@ -169,14 +180,18 @@ public class DruidSqlParser
     } else if (literal.getTypeName() == SqlTypeName.TIMESTAMP) {
       return Calcites.CALCITE_TIMESTAMP_PARSER.parse(literal.getValue().toString()).toString();
     } else {
-      throw InvalidSqlInput.exception("Unsupported type for SET[%s]", literal.getTypeName());
+      throw InvalidSqlInput.exception("Unsupported type for %s[%s]", what, literal.getTypeName());
     }
   }
 
   /**
    * Constructs a user-friendly {@link DruidException} from a Calcite {@link SqlParseException}.
    */
-  private static DruidException translateParseException(SqlParseException e)
+  private static DruidException translateParseException(
+      SqlParseException e,
+      SqlAbstractParserImpl.Metadata parserMetadata,
+      String sql
+  )
   {
     final Throwable cause = e.getCause();
     if (cause instanceof DruidException) {
@@ -198,9 +213,32 @@ public class DruidSqlParser
                              .withContext("sourceType", "sql");
       } else {
         final String theUnexpectedToken = getUnexpectedTokenString(parseException);
-
+        final String firstUnexpectedToken = getUnexpectedTokenString(parseException, 1);
         final String[] tokenDictionary = e.getTokenImages();
         final int[][] expectedTokenSequences = e.getExpectedTokenSequences();
+
+        if (parserMetadata != null
+            && isIdentifierExpected(tokenDictionary, expectedTokenSequences)
+            && !isKeywordExpected(firstUnexpectedToken, tokenDictionary, expectedTokenSequences)
+            && !isFunctionCall(sql, failurePosition, parseException.currentToken.next.image)
+            && parserMetadata.isReservedWord(firstUnexpectedToken.toUpperCase(Locale.ROOT))) {
+          return InvalidSqlInput
+              .exception(
+                  e,
+                  "Token [%s] (line [%s], column [%s]) is a reserved keyword. "
+                  + "To use it as an identifier, quote it as [\"%s\"]",
+                  firstUnexpectedToken,
+                  failurePosition.getLineNum(),
+                  failurePosition.getColumnNum(),
+                  firstUnexpectedToken
+              )
+              .withContext("line", failurePosition.getLineNum())
+              .withContext("column", failurePosition.getColumnNum())
+              .withContext("endLine", failurePosition.getEndLineNum())
+              .withContext("endColumn", failurePosition.getEndColumnNum())
+              .withContext("token", firstUnexpectedToken);
+        }
+
         final ArrayList<String> expectedTokens = new ArrayList<>(expectedTokenSequences.length);
         for (int[] expectedTokenSequence : expectedTokenSequences) {
           String[] strings = new String[expectedTokenSequence.length];
@@ -232,6 +270,57 @@ public class DruidSqlParser
     return InvalidSqlInput.exception(e.getMessage());
   }
 
+  private static boolean isIdentifierExpected(String[] tokenDictionary, int[][] expectedTokenSequences)
+  {
+    for (int[] expectedTokenSequence : expectedTokenSequences) {
+      if (expectedTokenSequence.length > 0) {
+        final String token = tokenDictionary[expectedTokenSequence[0]];
+        if ("<IDENTIFIER>".equals(token)
+            || "<QUOTED_IDENTIFIER>".equals(token)
+            || "<BACK_QUOTED_IDENTIFIER>".equals(token)
+            || "<BRACKET_QUOTED_IDENTIFIER>".equals(token)
+            || "<UNICODE_QUOTED_IDENTIFIER>".equals(token)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isKeywordExpected(
+      String unexpectedToken,
+      String[] tokenDictionary,
+      int[][] expectedTokenSequences
+  )
+  {
+    for (int[] expectedTokenSequence : expectedTokenSequences) {
+      if (expectedTokenSequence.length > 0
+          && unexpectedToken.equalsIgnoreCase(
+              SqlParserUtil.getTokenVal(tokenDictionary[expectedTokenSequence[0]])
+          )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isFunctionCall(String sql, SqlParserPos failurePosition, String token)
+  {
+    int tokenEndOffset = 0;
+    for (int line = 1; line < failurePosition.getLineNum(); line++) {
+      tokenEndOffset = sql.indexOf('\n', tokenEndOffset) + 1;
+      if (tokenEndOffset == 0) {
+        return false;
+      }
+    }
+
+    tokenEndOffset += failurePosition.getColumnNum() - 1 + token.length();
+    while (tokenEndOffset < sql.length() && Character.isWhitespace(sql.charAt(tokenEndOffset))) {
+      tokenEndOffset++;
+    }
+    return tokenEndOffset < sql.length() && sql.charAt(tokenEndOffset) == '(';
+  }
+
   /**
    * Grabs the unexpected token string.  This code is borrowed with minimal adjustments from
    * {@link ParseException#getMessage()}.  It is possible that if that code changes, we need to also
@@ -249,6 +338,12 @@ public class DruidSqlParser
         maxSize = ints.length;
       }
     }
+
+    return getUnexpectedTokenString(parseException, maxSize);
+  }
+
+  private static String getUnexpectedTokenString(ParseException parseException, int maxSize)
+  {
 
     StringBuilder bob = new StringBuilder();
     Token tok = parseException.currentToken.next;

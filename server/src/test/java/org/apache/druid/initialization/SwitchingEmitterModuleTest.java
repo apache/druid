@@ -27,6 +27,8 @@ import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Module;
 import com.google.inject.name.Names;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.apache.druid.guice.DruidGuiceExtensions;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.jackson.JacksonModule;
@@ -34,11 +36,9 @@ import org.apache.druid.java.util.emitter.core.Emitter;
 import org.apache.druid.server.emitter.SwitchingEmitterConfig;
 import org.apache.druid.server.emitter.SwitchingEmitterModule;
 import org.easymock.EasyMock;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
-import javax.validation.Validation;
-import javax.validation.Validator;
 import java.util.Properties;
 
 public class SwitchingEmitterModuleTest
@@ -50,7 +50,7 @@ public class SwitchingEmitterModuleTest
   private Emitter defaultEmitter;
   private Emitter feed1Emitter;
 
-  @Before
+  @BeforeEach
   public void setup()
   {
     defaultEmitter = EasyMock.createMock(Emitter.class);
@@ -96,8 +96,8 @@ public class SwitchingEmitterModuleTest
             Properties props = new Properties();
             String defaultEmittersValue = "[\"" + DEFAULT_EMITTER_TYPE + "\"]";
             String emittersValue = "{\"" + FEED_1 + "\":[\"" + FEED_1_EMITTER_TYPE + "\"]}";
-            props.put("druid.emitter.switching.defaultEmitters", defaultEmittersValue);
-            props.put("druid.emitter.switching.emitters", emittersValue);
+            props.setProperty("druid.emitter.switching.defaultEmitters", defaultEmittersValue);
+            props.setProperty("druid.emitter.switching.emitters", emittersValue);
             binder.bind(Properties.class).toInstance(props);
             binder.bind(Validator.class).toInstance(Validation.buildDefaultValidatorFactory().getValidator());
             binder.bind(Emitter.class).annotatedWith(Names.named(DEFAULT_EMITTER_TYPE)).toInstance(defaultEmitter);

@@ -24,10 +24,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableRangeSet;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Range;
 import com.google.common.collect.RangeSet;
-import com.google.common.io.BaseEncoding;
 import com.google.common.primitives.Chars;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.extraction.ExtractionFn;
 import org.apache.druid.segment.filter.LikeFilter;
@@ -154,6 +156,20 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
   @Override
   public RangeSet<String> getDimensionRangeSet(String dimension)
   {
+    if (!this.dimension.equals(dimension) || extractionFn != null) {
+      return null;
+    }
+    final LikeDimFilter.LikeMatcher.SuffixMatch suffixMatch = likeMatcher.getSuffixMatch();
+    final String prefix = likeMatcher.getPrefix();
+    if (suffixMatch == LikeMatcher.SuffixMatch.MATCH_EMPTY) {
+      // The full pattern was a literal (no wildcards); LIKE acts as equality on `prefix`.
+      return ImmutableRangeSet.of(Range.singleton(prefix));
+    }
+    if (suffixMatch == LikeMatcher.SuffixMatch.MATCH_ANY) {
+      // LIKE 'prefix%' matches every string starting with `prefix`; bare LIKE '%' matches everything
+      return ImmutableRangeSet.of(prefix.isEmpty() ? Range.all() : prefixRange(prefix));
+    }
+    // mid-string wildcards aren't expressible as a single Range.
     return null;
   }
 
@@ -197,6 +213,42 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
     return builder.appendFilterTuning(filterTuning).build();
   }
 
+  /**
+   * Range covering every string that starts with {@code prefix}
+   */
+  public static Range<String> prefixRange(String prefix)
+  {
+    if (prefix.isEmpty()) {
+      throw DruidException.defensive("prefix is empty; use Range.all() explicitly for the match-everything case");
+    }
+    final String successor = lexicographicSuccessor(prefix);
+    return successor == null ? Range.atLeast(prefix) : Range.closedOpen(prefix, successor);
+  }
+
+  /**
+   * Smallest string strictly greater than {@code s} in lexicographic (UTF-16) order: increment the last
+   * non-{@link Character#MAX_VALUE} char and truncate everything after it. Returns {@code null} when {@code s}
+   * is a non-empty run of {@code MAX_VALUE} chars and the carry would overflow.
+   */
+  @Nullable
+  @VisibleForTesting
+  static String lexicographicSuccessor(String s)
+  {
+    if (s.isEmpty()) {
+      return "\u0000";
+    }
+    final char[] chars = s.toCharArray();
+    int i = chars.length - 1;
+    while (i >= 0 && chars[i] == Character.MAX_VALUE) {
+      i--;
+    }
+    if (i < 0) {
+      return null;
+    }
+    chars[i]++;
+    return new String(chars, 0, i + 1);
+  }
+
   public static class LikeMatcher
   {
     public enum SuffixMatch
@@ -215,8 +267,12 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
     // Prefix that matching strings are known to start with. May be empty.
     private final String prefix;
 
-    // Regex patterns that describes matching strings.
-    private final List<Pattern> pattern;
+    // Under Matcher#find(), matches exactly the strings that match likePattern.
+    private final Pattern pattern;
+
+    // Equivalent to pattern, as one regex per segment between '%' wildcards. Values are matched with these rather than
+    // with pattern because Java's regex engine searches quickly for literal text only at the start of a regex.
+    private final List<Pattern> parts;
 
     private final String likePattern;
 
@@ -224,13 +280,15 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
         final String likePattern,
         final SuffixMatch suffixMatch,
         final String prefix,
-        final List<Pattern> pattern
+        final Pattern pattern,
+        final List<Pattern> parts
     )
     {
       this.likePattern = likePattern;
       this.suffixMatch = Preconditions.checkNotNull(suffixMatch, "suffixMatch");
       this.prefix = prefix;
       this.pattern = Preconditions.checkNotNull(pattern, "pattern");
+      this.parts = Preconditions.checkNotNull(parts, "parts");
     }
 
     public static LikeMatcher from(
@@ -239,15 +297,16 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
     )
     {
       final StringBuilder prefix = new StringBuilder();
-      // Splits the input on % to leave only eagerly-matchable sub-patterns. This is to avoid catastrophic backtracking:
-      // https://www.rexegg.com/regex-explosive-quantifiers.html#remote
-      final List<Pattern> pattern = new ArrayList<>();
-      final StringBuilder regex = new StringBuilder("^");
+      // regex for each segment between unescaped '%' wildcards
+      final List<String> segments = new ArrayList<>();
+      final StringBuilder segment = new StringBuilder();
       boolean escaping = false;
       boolean inPrefix = true;
       SuffixMatch suffixMatch = SuffixMatch.MATCH_EMPTY;
-      for (int i = 0; i < likePattern.length(); i++) {
-        final char c = likePattern.charAt(i);
+      int i = 0;
+      while (i < likePattern.length()) {
+        final int c = likePattern.codePointAt(i);
+        i += Character.charCount(c);
         if (escapeChar != null && c == escapeChar && !escaping) {
           escaping = true;
         } else if (c == '%' && !escaping) {
@@ -255,49 +314,109 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
           if (suffixMatch == SuffixMatch.MATCH_EMPTY) {
             suffixMatch = SuffixMatch.MATCH_ANY;
           }
-          if (regex.length() > 0) {
-            if (regex.length() > 1 || regex.charAt(0) != '^') {
-              pattern.add(Pattern.compile(regex.toString(), Pattern.DOTALL));
-            }
-            regex.setLength(0);
-          }
+          segments.add(segment.toString());
+          segment.setLength(0);
         } else if (c == '_' && !escaping) {
           inPrefix = false;
           suffixMatch = SuffixMatch.MATCH_PATTERN;
-          regex.append('.');
+          segment.append('.');
         } else {
           if (inPrefix) {
-            prefix.append(c);
+            prefix.appendCodePoint(c);
           } else {
             suffixMatch = SuffixMatch.MATCH_PATTERN;
           }
-          addPatternCharacter(regex, c);
+          addPatternCharacter(segment, c);
           escaping = false;
         }
       }
+      segments.add(segment.toString());
 
-      if (likePattern.isEmpty()) {
-        pattern.add(Pattern.compile("^$"));
-      } else if (regex.length() > 0) {
-        regex.append('$');
-        pattern.add(Pattern.compile(regex.toString(), Pattern.DOTALL));
-      }
-
-      return new LikeMatcher(likePattern, suffixMatch, prefix.toString(), pattern);
+      return new LikeMatcher(
+          likePattern,
+          suffixMatch,
+          prefix.toString(),
+          Pattern.compile(toRegex(segments), Pattern.DOTALL),
+          toParts(segments)
+      );
     }
 
-    private static void addPatternCharacter(final StringBuilder patternBuilder, final char c)
+    /**
+     * Joins the segment regexes into one regex that, under {@link Matcher#find()} with {@link Pattern#DOTALL}, matches
+     * exactly the strings the LIKE pattern matches.
+     */
+    private static String toRegex(final List<String> segments)
     {
-      if (DEFINITELY_FINE.matcher(String.valueOf(c)).matches()) {
-        patternBuilder.append(c);
+      final String first = segments.get(0);
+      if (segments.size() == 1) {
+        // \z, here and in toParts, because $ also matches before a final line terminator
+        return "^" + first + "\\z";
+      }
+      final String last = segments.get(segments.size() - 1);
+      final List<String> middles = new ArrayList<>();
+      for (final String middle : segments.subList(1, segments.size() - 1)) {
+        if (!middle.isEmpty()) {
+          middles.add(middle);
+        }
+      }
+      if (first.isEmpty() && last.isEmpty() && middles.size() <= 1) {
+        // %middle% is a plain contains, and % matches everything
+        return middles.isEmpty() ? "" : middles.get(0);
+      }
+      if (first.isEmpty() && middles.isEmpty()) {
+        return last + "\\z";
+      }
+      final StringBuilder regex = new StringBuilder("^").append(first);
+      for (final String middle : middles) {
+        // A middle segment's earliest match leaves the most room for the rest of the pattern, so the atomic group,
+        // which stops backtracking into it, loses no match and keeps non-matching values from backtracking
+        // catastrophically.
+        regex.append("(?>.*?").append(middle).append(')');
+      }
+      if (!last.isEmpty()) {
+        regex.append(".*").append(last).append("\\z");
+      }
+      return regex.toString();
+    }
+
+    /**
+     * Builds the regexes that {@link #matches(String, List)} finds in order, which together match exactly the strings
+     * the LIKE pattern matches.
+     */
+    private static List<Pattern> toParts(final List<String> segments)
+    {
+      final String first = segments.get(0);
+      if (segments.size() == 1) {
+        return List.of(Pattern.compile("^" + first + "\\z", Pattern.DOTALL));
+      }
+      final List<Pattern> parts = new ArrayList<>();
+      if (!first.isEmpty()) {
+        parts.add(Pattern.compile("^" + first, Pattern.DOTALL));
+      }
+      for (final String middle : segments.subList(1, segments.size() - 1)) {
+        if (!middle.isEmpty()) {
+          parts.add(Pattern.compile(middle, Pattern.DOTALL));
+        }
+      }
+      final String last = segments.get(segments.size() - 1);
+      if (!last.isEmpty()) {
+        parts.add(Pattern.compile(last + "\\z", Pattern.DOTALL));
+      }
+      return parts;
+    }
+
+    private static void addPatternCharacter(final StringBuilder patternBuilder, final int codePoint)
+    {
+      if (codePoint < 128 && DEFINITELY_FINE.matcher(String.valueOf((char) codePoint)).matches()) {
+        patternBuilder.append((char) codePoint);
       } else {
-        patternBuilder.append("\\u").append(BaseEncoding.base16().encode(Chars.toByteArray(c)));
+        patternBuilder.append("\\x{").append(Integer.toHexString(codePoint)).append('}');
       }
     }
 
     public DruidPredicateMatch matches(@Nullable final String s)
     {
-      return matches(s, pattern);
+      return matches(s, parts);
     }
 
     private static DruidPredicateMatch matches(@Nullable final String s, List<Pattern> pattern)
@@ -307,7 +426,7 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
       }
 
       if (pattern.size() == 1) {
-        // Most common case is a single pattern: a% => ^a, %z => z$, %m% => m
+        // Most common case is a single pattern: a% => ^a, %z => z\z, %m% => m
         return DruidPredicateMatch.of(pattern.get(0).matcher(s).find());
       }
 
@@ -324,6 +443,15 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
       }
 
       return DruidPredicateMatch.TRUE;
+    }
+
+    /**
+     * Returns a regex that, under {@link Matcher#find()}, matches exactly the strings that match this LIKE pattern.
+     * {@link Matcher#matches()} is not equivalent.
+     */
+    public Pattern getPattern()
+    {
+      return pattern;
     }
 
     /**
@@ -344,7 +472,7 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
 
     public DruidPredicateFactory predicateFactory(final ExtractionFn extractionFn)
     {
-      return new PatternDruidPredicateFactory(extractionFn, pattern);
+      return new PatternDruidPredicateFactory(extractionFn, parts);
     }
 
     public String getPrefix()
@@ -360,7 +488,7 @@ public class LikeDimFilter extends AbstractOptimizableDimFilter implements DimFi
     @VisibleForTesting
     String describeCompilation()
     {
-      return likePattern + " => " + prefix + ":" + pattern;
+      return likePattern + " => " + prefix + ":" + pattern.pattern();
     }
 
     @VisibleForTesting

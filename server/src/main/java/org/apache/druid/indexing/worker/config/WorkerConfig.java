@@ -19,13 +19,15 @@
 
 package org.apache.druid.indexing.worker.config;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import org.apache.druid.server.DruidNode;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 
-import javax.validation.constraints.Min;
-import javax.validation.constraints.NotNull;
 import java.util.List;
 
 /**
@@ -42,7 +44,7 @@ public class WorkerConfig
 
   @JsonProperty
   @Min(1)
-  private int capacity = Math.max(1, JvmUtils.getRuntimeInfo().getAvailableProcessors() - 1);
+  private int capacity;
 
   @JsonProperty
   private long baseTaskDirSize = Long.MAX_VALUE;
@@ -63,13 +65,31 @@ public class WorkerConfig
   private Period intermediaryPartitionTimeout = new Period("PT5M");
 
   @JsonProperty
-  private long globalIngestionHeapLimitBytes = Runtime.getRuntime().maxMemory() / 6;
+  private long globalIngestionHeapLimitBytes;
 
   @JsonProperty
-  private int numConcurrentMerges = Math.max(1, capacity / 2);
+  private int numConcurrentMerges;
 
   @JsonProperty
   private boolean startAlwaysEnabled = false;
+
+  @JsonProperty
+  private boolean useSeparateTaskLogFiles = true;
+
+  public WorkerConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public WorkerConfig(
+      @JacksonInject final RuntimeInfo runtimeInfo
+  )
+  {
+    capacity = Math.max(1, runtimeInfo.getAvailableProcessors() - 1);
+    numConcurrentMerges = Math.max(1, capacity / 2);
+    globalIngestionHeapLimitBytes = runtimeInfo.getMaxHeapSizeBytes() / 6;
+  }
 
   public String getIp()
   {
@@ -138,6 +158,16 @@ public class WorkerConfig
     return startAlwaysEnabled;
   }
 
+  /**
+   * Whether {@link org.apache.druid.indexing.overlord.ThreadingTaskRunner} routes each task's log output to a
+   * separate file via Log4j thread context. When {@code false}, task logs are written only to the indexer process
+   * log, and per-task log files are not created or pushed to the {@link org.apache.druid.tasklogs.TaskLogPusher}.
+   */
+  public boolean isUseSeparateTaskLogFiles()
+  {
+    return useSeparateTaskLogFiles;
+  }
+
   public Builder cloneBuilder()
   {
     return new Builder(this);
@@ -157,6 +187,7 @@ public class WorkerConfig
     private long globalIngestionHeapLimitBytes;
     private int numConcurrentMerges;
     private boolean startAlwaysEnabled;
+    private boolean useSeparateTaskLogFiles;
 
     private Builder(WorkerConfig input)
     {
@@ -172,6 +203,7 @@ public class WorkerConfig
       this.globalIngestionHeapLimitBytes = input.globalIngestionHeapLimitBytes;
       this.numConcurrentMerges = input.numConcurrentMerges;
       this.startAlwaysEnabled = input.startAlwaysEnabled;
+      this.useSeparateTaskLogFiles = input.useSeparateTaskLogFiles;
     }
 
     public Builder setIp(String ip)
@@ -246,6 +278,12 @@ public class WorkerConfig
       return this;
     }
 
+    public Builder setUseSeparateTaskLogFiles(boolean useSeparateTaskLogFiles)
+    {
+      this.useSeparateTaskLogFiles = useSeparateTaskLogFiles;
+      return this;
+    }
+
     public WorkerConfig build()
     {
       final WorkerConfig retVal = new WorkerConfig();
@@ -261,6 +299,7 @@ public class WorkerConfig
       retVal.globalIngestionHeapLimitBytes = this.globalIngestionHeapLimitBytes;
       retVal.numConcurrentMerges = this.numConcurrentMerges;
       retVal.startAlwaysEnabled = this.startAlwaysEnabled;
+      retVal.useSeparateTaskLogFiles = this.useSeparateTaskLogFiles;
       return retVal;
     }
   }

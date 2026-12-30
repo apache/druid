@@ -22,6 +22,7 @@ package org.apache.druid.indexing.seekablestream.supervisor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Function;
 import com.google.common.base.Joiner;
@@ -32,13 +33,16 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import com.google.common.util.concurrent.AsyncFunction;
+import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.ListeningScheduledExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
+import com.google.common.util.concurrent.SettableFuture;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import jakarta.validation.constraints.NotNull;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.druid.common.guava.FutureUtils;
@@ -48,7 +52,9 @@ import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexer.TaskLocation;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
+import org.apache.druid.indexing.common.SegmentUpgradeMetrics;
 import org.apache.druid.indexing.common.TaskInfoProvider;
+import org.apache.druid.indexing.common.task.IndexTaskUtils;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.DataSourceMetadata;
 import org.apache.druid.indexing.overlord.IndexerMetadataStorageCoordinator;
@@ -107,7 +113,6 @@ import org.joda.time.Duration;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import javax.validation.constraints.NotNull;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -116,6 +121,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -126,6 +132,7 @@ import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
@@ -207,6 +214,10 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     // task groups have nothing but closed partitions in their assignments.
     final ImmutableMap<PartitionIdType, SequenceOffsetType> unfilteredStartingSequencesForSequenceName;
 
+    // End sequences for bounded mode - null for streaming mode
+    @Nullable
+    final ImmutableMap<PartitionIdType, SequenceOffsetType> endSequences;
+
     final ConcurrentHashMap<String, TaskData> tasks = new ConcurrentHashMap<>();
     final ConcurrentHashMap<String, Integer> taskIdToServerPriority = new ConcurrentHashMap<>();
     final DateTime minimumMessageTime;
@@ -217,6 +228,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     DateTime completionTimeout; // is set after signalTasksToFinish(); if not done by timeout, take corrective action
 
     boolean handoffEarly = false; // set by SupervisorManager.stopTaskGroupEarly
+
+    final AtomicBoolean completed = new AtomicBoolean(false);
+    final List<Runnable> completionListeners = new ArrayList<>();
 
     TaskGroup(
         int groupId,
@@ -231,6 +245,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           groupId,
           startingSequences,
           unfilteredStartingSequencesForSequenceName,
+          null, // endSequences - null for streaming mode
           minimumMessageTime,
           maximumMessageTime,
           exclusiveStartSequenceNumberPartitions,
@@ -240,8 +255,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               : unfilteredStartingSequencesForSequenceName,
               minimumMessageTime,
               maximumMessageTime,
-              spec.getDataSchema(),
-              taskTuningConfig
+              spec.getSpec().getDataSchema(),
+              taskTuningConfig,
+              exclusiveStartSequenceNumberPartitions
           )
       );
     }
@@ -250,6 +266,38 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         int groupId,
         ImmutableMap<PartitionIdType, SequenceOffsetType> startingSequences,
         @Nullable ImmutableMap<PartitionIdType, SequenceOffsetType> unfilteredStartingSequencesForSequenceName,
+        @Nullable ImmutableMap<PartitionIdType, SequenceOffsetType> endSequences,
+        @Nullable DateTime minimumMessageTime,
+        @Nullable DateTime maximumMessageTime,
+        @Nullable Set<PartitionIdType> exclusiveStartSequenceNumberPartitions
+    )
+    {
+      this(
+          groupId,
+          startingSequences,
+          unfilteredStartingSequencesForSequenceName,
+          endSequences,
+          minimumMessageTime,
+          maximumMessageTime,
+          exclusiveStartSequenceNumberPartitions,
+          generateSequenceName(
+              unfilteredStartingSequencesForSequenceName == null
+              ? startingSequences
+              : unfilteredStartingSequencesForSequenceName,
+              minimumMessageTime,
+              maximumMessageTime,
+              spec.getSpec().getDataSchema(),
+              taskTuningConfig,
+              exclusiveStartSequenceNumberPartitions
+          )
+      );
+    }
+
+    TaskGroup(
+        int groupId,
+        ImmutableMap<PartitionIdType, SequenceOffsetType> startingSequences,
+        @Nullable ImmutableMap<PartitionIdType, SequenceOffsetType> unfilteredStartingSequencesForSequenceName,
+        @Nullable ImmutableMap<PartitionIdType, SequenceOffsetType> endSequences,
         DateTime minimumMessageTime,
         DateTime maximumMessageTime,
         Set<PartitionIdType> exclusiveStartSequenceNumberPartitions,
@@ -261,6 +309,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       this.unfilteredStartingSequencesForSequenceName = unfilteredStartingSequencesForSequenceName == null
                                                         ? startingSequences
                                                         : unfilteredStartingSequencesForSequenceName;
+      this.endSequences = endSequences;
       this.minimumMessageTime = minimumMessageTime;
       this.maximumMessageTime = maximumMessageTime;
       this.checkpointSequences.put(0, startingSequences);
@@ -318,6 +367,33 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       return baseSequenceName;
     }
 
+    /**
+     * Called when this TaskGroup is removed from {@link #pendingCompletionTaskGroups}.
+     */
+    public void onCompleted()
+    {
+      if (completed.compareAndSet(false, true)) {
+        runCompletionListeners();
+      }
+    }
+
+    private synchronized void addCompletionListener(Runnable runnable)
+    {
+      if (completed.get()) {
+        runnable.run();
+      } else {
+        completionListeners.add(runnable);
+      }
+    }
+
+    private synchronized void runCompletionListeners()
+    {
+      for (Runnable runnable : completionListeners) {
+        runnable.run();
+      }
+      completionListeners.clear();
+    }
+
     @Override
     public String toString()
     {
@@ -342,6 +418,37 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
              ", startTime=" + startTime +
              ", checkpointSequences=" + currentSequences +
              '}';
+    }
+  }
+
+  /**
+   * Represents a task that waits until all prior task groups that were publishing
+   * to overlapping partitions have completed.
+   */
+  private class TaskWaitingToPublish
+  {
+    final CountDownLatch latch;
+    final SettableFuture<Boolean> readyToPublish = SettableFuture.create();
+    final ConcurrentHashMap<TaskGroup, Set<PartitionIdType>> blockingTaskGroups;
+
+    TaskWaitingToPublish(String taskId, Map<TaskGroup, Set<PartitionIdType>> blockingTaskGroups)
+    {
+      this.latch = new CountDownLatch(blockingTaskGroups.size());
+      this.blockingTaskGroups = new ConcurrentHashMap<>(blockingTaskGroups);
+
+      tasksWaitingToPublish.put(taskId, this);
+
+      for (TaskGroup group : blockingTaskGroups.keySet()) {
+        group.addCompletionListener(() -> {
+          latch.countDown();
+          this.blockingTaskGroups.remove(group);
+
+          if (latch.getCount() == 0) {
+            readyToPublish.set(true);
+            tasksWaitingToPublish.remove(taskId);
+          }
+        });
+      }
     }
   }
 
@@ -452,23 +559,30 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
-  // change taskCount without resubmitting.
+  /**
+   * Notice to scale up or down the number of tasks as dictated by the auto-scaler.
+   * Scaling takes effect only if there is no task currently pending completion
+   * and the respective scaling cooldown has elapsed. But these restrictions do
+   * not apply if task rollover (i.e. task restart after completion of taskDuration)
+   * is already in progress.
+   */
   private class DynamicAllocationTasksNotice implements Notice
   {
-    Callable<Integer> computeDesiredTaskCount;
-    ServiceEmitter emitter;
-    Runnable onSuccessfulScale;
+    final Callable<Integer> computeDesiredTaskCount;
+    final Runnable onSuccessfulScale;
+    final boolean isRolloverInProgress;
+
     private static final String TYPE = "dynamic_allocation_tasks_notice";
 
     DynamicAllocationTasksNotice(
         Callable<Integer> computeDesiredTaskCount,
         Runnable onSuccessfulScale,
-        ServiceEmitter emitter
+        boolean isRolloverInProgress
     )
     {
       this.computeDesiredTaskCount = computeDesiredTaskCount;
       this.onSuccessfulScale = onSuccessfulScale;
-      this.emitter = emitter;
+      this.isRolloverInProgress = isRolloverInProgress;
     }
 
     /**
@@ -484,69 +598,94 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           long nowTime = System.currentTimeMillis();
           if (spec.isSuspended()) {
             log.info(
-                "Skipping DynamicAllocationTasksNotice execution because [%s] supervisor is suspended",
+                "Skipping DynamicAllocationTasksNotice execution because supervisor[%s] is suspended",
                 supervisorId
             );
             return;
           }
           if (SupervisorStateManager.BasicState.IDLE == getState()) {
             log.info(
-                "Skipping DynamicAllocationTasksNotice execution because [%s] supervisor is idle",
+                "Skipping DynamicAllocationTasksNotice execution because supervisor[%s] is idle",
                 supervisorId
             );
             return;
           }
-          log.debug("PendingCompletionTaskGroups is [%s] for supervisor[%s] for dataSource[%s]", pendingCompletionTaskGroups,
-                    supervisorId,
-                    dataSource
+          log.debug(
+              "PendingCompletionTaskGroups is [%s] for supervisor[%s] for dataSource[%s]",
+              pendingCompletionTaskGroups, supervisorId, dataSource
           );
           final int desiredTaskCount = computeDesiredTaskCount.call();
           final int currentTaskCount = getCurrentTaskCount();
 
           if (desiredTaskCount <= 0) {
+            log.warn(
+                "Auto-scaler returned invalid taskCount[%d] for supervisor[%s], dataSource[%s]; skipping scale.",
+                desiredTaskCount,
+                supervisorId,
+                dataSource
+            );
+            emitRequiredTaskCountMetric(desiredTaskCount, "Auto-scaler failed to compute a task count");
             return;
           }
 
-          ServiceMetricEvent.Builder event = ServiceMetricEvent.builder()
-                                                               .setDimension(DruidMetrics.SUPERVISOR_ID, supervisorId)
-                                                               .setDimension(DruidMetrics.DATASOURCE, dataSource)
-                                                               .setDimension(DruidMetrics.STREAM, getIoConfig().getStream());
+          final int partitionCount = getPartitionCount();
+          final int rawMin = autoScalerConfig.getTaskCountMin();
+          final int rawMax = autoScalerConfig.getTaskCountMax();
+          final int taskCountMin = partitionCount > 0 ? Math.min(rawMin, partitionCount) : rawMin;
+          final int taskCountMax = partitionCount > 0 ? Math.min(rawMax, partitionCount) : rawMax;
+          final int clampedTaskCount = Math.min(taskCountMax, Math.max(taskCountMin, desiredTaskCount));
 
-          // 1) This should already be handled by the auto-scaler implementation, but make sure we catch/record these for auditability
-          if (desiredTaskCount == currentTaskCount) {
-            log.warn(
-                "Skipping scaling for supervisor[%s] for dataSource[%s]: already at desired task count [%d]",
+          if (clampedTaskCount == currentTaskCount) {
+            // Don't emit on the steady-state no-op.
+            if (desiredTaskCount == currentTaskCount) {
+              log.debug(
+                  "No scale action for supervisor[%s] for dataSource[%s]: scaler wants [%d], current [%d].",
+                  supervisorId,
+                  dataSource,
+                  desiredTaskCount,
+                  currentTaskCount
+              );
+              return;
+            }
+
+            final String skipReason;
+            if (desiredTaskCount > taskCountMax) {
+              skipReason = "Already at max task count";
+            } else {
+              skipReason = "Already at min task count";
+            }
+            log.info(
+                "Skipping scaling for supervisor[%s] for dataSource[%s]: [%s] (scaler wants [%d], current [%d], bounds [%d,%d])",
                 supervisorId,
                 dataSource,
-                desiredTaskCount
+                skipReason,
+                desiredTaskCount,
+                currentTaskCount,
+                taskCountMin,
+                taskCountMax
             );
-            emitter.emit(event.setDimension(AUTOSCALER_SKIP_REASON_DIMENSION, "desired capacity reached")
-                             .setMetric(AUTOSCALER_REQUIRED_TASKS_METRIC, desiredTaskCount));
+            emitRequiredTaskCountMetric(desiredTaskCount, skipReason);
             return;
           }
 
-          // 2) Make sure we wait for any pending completion tasks to finish.
+          // Make sure we wait for any pending completion tasks to finish.
           // At this point there could be 3 generations of tasks: pending completion tasks (old generation), running tasks (current generation), and (after our scale) pending tasks (new generation).
           // We want to avoid killing any old generation tasks preemptively, as that might cause the current generation tasks' offsets to become invalid.
           for (CopyOnWriteArrayList<TaskGroup> list : pendingCompletionTaskGroups.values()) {
             // There are expected to be pending tasks if this scaling is happening on task rollover
-            if (!list.isEmpty() && !isScalingTasksOnRollover.get()) {
+            if (!list.isEmpty() && !isRolloverInProgress) {
               log.info(
                   "Skipping DynamicAllocationTasksNotice execution for supervisor[%s] for datasource[%s] because following tasks are pending [%s]",
                   supervisorId,
                   dataSource,
                   list
               );
-              emitter.emit(event.setDimension(
-                                    AUTOSCALER_SKIP_REASON_DIMENSION,
-                                    "There are tasks pending completion"
-                                )
-                                .setMetric(AUTOSCALER_REQUIRED_TASKS_METRIC, desiredTaskCount));
+              emitRequiredTaskCountMetric(desiredTaskCount, "There are tasks pending completion");
               return;
             }
           }
 
-          // 3) Make sure we are not breaching any scaling cooldown limits.
+          // Make sure we are not breaching any scaling cooldown limits.
           // Scaling operations are disruptive — scale-down in particular can leave the supervisor
           // under-resourced while it recovers from lag induced by the scale event, so callers may
           // configure a longer cooldown for scale-down than for scale-up. Both directions are measured against the same
@@ -555,38 +694,37 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           final ScaleDirection scaleDirection;
           final long cooldownMillis;
 
-          if (desiredTaskCount > currentTaskCount) {
+          if (clampedTaskCount > currentTaskCount) {
             scaleDirection = ScaleDirection.SCALE_UP;
             cooldownMillis = autoScalerConfig.getMinScaleUpDelay().getMillis();
-          } else { // desiredTaskCount < currentTaskCount
+          } else { // clampedTaskCount < currentTaskCount
             scaleDirection = ScaleDirection.SCALE_DOWN;
             cooldownMillis = autoScalerConfig.getMinScaleDownDelay().getMillis();
           }
 
-          if (nowTime - dynamicTriggerLastScaleRunTime < cooldownMillis) {
+          // Ignore scaling cooldown on task rollover. Since tasks are being
+          // restarted anyway, we might as well consider changing the taskCount.
+          if (!isRolloverInProgress && (nowTime - dynamicTriggerLastScaleRunTime) < cooldownMillis) {
             log.info(
-                "DynamicAllocationTasksNotice submitted again in [%d]ms, [%s] cooldown is [%d]ms for supervisor[%s] for dataSource[%s], skipping it! desired task count is [%d], current task count is [%d]",
+                "DynamicAllocationTasksNotice submitted again in [%d]ms, [%s] cooldown is [%d]ms for supervisor[%s] for dataSource[%s], skipping it! scaler wants [%d] (clamped [%d]), current task count is [%d]",
                 nowTime - dynamicTriggerLastScaleRunTime,
                 scaleDirection,
                 cooldownMillis,
                 supervisorId,
                 dataSource,
                 desiredTaskCount,
+                clampedTaskCount,
                 currentTaskCount
             );
 
-            emitter.emit(event.setDimension(
-                                  AUTOSCALER_SKIP_REASON_DIMENSION,
-                                  "Scale cooldown not elapsed yet"
-                              )
-                              .setMetric(AUTOSCALER_REQUIRED_TASKS_METRIC, desiredTaskCount));
+            emitRequiredTaskCountMetric(desiredTaskCount, "Scale cooldown not elapsed yet");
             return;
           }
 
-          // At this point, we can reasonably attempt a scaling action, so emit our required task count
-          emitter.emit(event.setMetric(AUTOSCALER_REQUIRED_TASKS_METRIC, desiredTaskCount));
+          // Emit the scaler's unclamped preferred count so operators see what it wants.
+          emitRequiredTaskCountMetric(desiredTaskCount, null);
 
-          boolean allocationSuccess = changeTaskCount(desiredTaskCount);
+          boolean allocationSuccess = changeTaskCount(clampedTaskCount);
           if (allocationSuccess) {
             onSuccessfulScale.run();
             dynamicTriggerLastScaleRunTime = nowTime;
@@ -596,6 +734,20 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           log.warn(ex, "Error parsing DynamicAllocationTasksNotice");
         }
       }
+    }
+
+    private void emitRequiredTaskCountMetric(int desiredTaskCount, @Nullable String skipReason)
+    {
+      final ServiceMetricEvent.Builder event = ServiceMetricEvent
+          .builder()
+          .setDimension(DruidMetrics.SUPERVISOR_ID, supervisorId)
+          .setDimension(DruidMetrics.DATASOURCE, dataSource)
+          .setDimension(DruidMetrics.STREAM, getIoConfig().getStream());
+      if (skipReason != null) {
+        event.setDimension(AUTOSCALER_SKIP_REASON_DIMENSION, skipReason);
+      }
+      event.setMetric(AUTOSCALER_REQUIRED_TASKS_METRIC, desiredTaskCount);
+      emitter.emit(event);
     }
 
     @Override
@@ -635,7 +787,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   {
     final int currentActiveTaskCount = getCurrentTaskCount();
 
-    if (desiredActiveTaskCount < 0 || desiredActiveTaskCount == currentActiveTaskCount) {
+    if (desiredActiveTaskCount <= 0 || desiredActiveTaskCount == currentActiveTaskCount) {
       return false;
     } else {
       log.info(
@@ -836,6 +988,54 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
+  /**
+   * Early-handoffs actively-reading groups that currently contain any of {@code taskIds}.
+   * Publishing leftovers live only in {@link #pendingCompletionTaskGroups} and are ignored, so a reused
+   * group id after rollover is not targeted by leftover task ids from the previous generation.
+   */
+  private class HandoffTasksNotice implements Notice
+  {
+    private final Set<String> taskIds;
+    private static final String TYPE = "handoff_task_group_notice";
+
+    HandoffTasksNotice(@Nonnull final Set<String> taskIds)
+    {
+      this.taskIds = taskIds;
+    }
+
+    @Override
+    public void handle()
+    {
+      boolean matched = false;
+      for (TaskGroup taskGroup : activelyReadingTaskGroups.values()) {
+        if (Collections.disjoint(taskGroup.taskIds(), taskIds)) {
+          continue;
+        }
+        log.info(
+            "Task group [%d] for supervisor [%s] will handoff early (matched task ids %s).",
+            taskGroup.groupId,
+            supervisorId,
+            taskIds
+        );
+        taskGroup.setHandoffEarly();
+        matched = true;
+      }
+      if (!matched) {
+        log.info(
+            "Tried to stop tasks %s for supervisor [%s] that weren't actively reading.",
+            taskIds,
+            supervisorId
+        );
+      }
+    }
+
+    @Override
+    public String getType()
+    {
+      return TYPE;
+    }
+  }
+
   protected class CheckpointNotice implements Notice
   {
     private final int taskGroupId;
@@ -932,6 +1132,12 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   // Map<{group id}, List<{pending completion task groups}>>
   private final ConcurrentHashMap<Integer, CopyOnWriteArrayList<TaskGroup>> pendingCompletionTaskGroups = new ConcurrentHashMap<>();
 
+  /**
+   * Tasks waiting on other task groups to finish publishing to overlapping partitions.
+   * Map from taskId to {@link TaskWaitingToPublish}.
+   */
+  private final ConcurrentHashMap<String, TaskWaitingToPublish> tasksWaitingToPublish = new ConcurrentHashMap<>();
+
   // We keep two separate maps for tracking the current state of partition->task group mappings [partitionGroups] and partition->offset
   // mappings [partitionOffsets]. The starting offset for a new partition in [partitionOffsets] is initially set to getNotSetMarker(). When a new task group
   // is created and is assigned partitions, if the offset for an assigned partition in [partitionOffsets] is getNotSetMarker() it will take the starting
@@ -1012,7 +1218,6 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    * Wired by {@link SupervisorManager} after supervisor creation.
    */
   private volatile SupervisorTaskAutoScaler taskAutoScaler;
-  private final AtomicBoolean isScalingTasksOnRollover = new AtomicBoolean(false);
 
   // snapshots latest sequences from the stream to be verified in the next run cycle of inactive stream check
   private final Map<PartitionIdType, SequenceOffsetType> previousSequencesFromStream = new HashMap<>();
@@ -1025,7 +1230,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       final TaskMaster taskMaster,
       final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       final SeekableStreamIndexTaskClientFactory<PartitionIdType, SequenceOffsetType> taskClientFactory,
-      final ObjectMapper mapper,
+      final JsonMapper mapper,
       final SeekableStreamSupervisorSpec spec,
       final RowIngestionMetersFactory rowIngestionMetersFactory,
       final boolean useExclusiveStartingSequence
@@ -1035,15 +1240,17 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     this.taskStorage = taskStorage;
     this.taskMaster = taskMaster;
     this.indexerMetadataStorageCoordinator = indexerMetadataStorageCoordinator;
-    this.sortingMapper = mapper.copy().configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
+    this.sortingMapper = mapper.rebuild()
+        .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+        .build();
     this.spec = spec;
     this.emitter = spec.getEmitter();
     this.rowIngestionMetersFactory = rowIngestionMetersFactory;
     this.useExclusiveStartingSequence = useExclusiveStartingSequence;
-    this.dataSource = spec.getDataSchema().getDataSource();
-    this.ioConfig = spec.getIoConfig();
+    this.dataSource = spec.getSpec().getDataSchema().getDataSource();
+    this.ioConfig = spec.getSpec().getIOConfig();
     this.autoScalerConfig = ioConfig.getAutoScalerConfig();
-    this.tuningConfig = spec.getTuningConfig();
+    this.tuningConfig = spec.getSpec().getTuningConfig();
     this.taskTuningConfig = this.tuningConfig.convertToTaskTuningConfig();
     this.supervisorId = spec.getId();
     this.exec = Execs.singleThreaded(StringUtils.encodeForFormat(supervisorTag));
@@ -1069,7 +1276,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       log.info("Running Task autoscaler for supervisor[%s] for datasource[%s]", supervisorId, dataSource);
     }
 
-    IdleConfig specIdleConfig = spec.getIoConfig().getIdleConfig();
+    final IdleConfig specIdleConfig = spec.getSpec().getIOConfig().getIdleConfig();
     if (specIdleConfig != null) {
       if (specIdleConfig.getInactiveAfterMillis() != null) {
         idleConfig = specIdleConfig;
@@ -1287,9 +1494,15 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     });
   }
 
+  protected void validatePartitionReset(@Nullable DataSourceMetadata metadata)
+  {
+    // Stream implementations may restrict which partitions can be reset.
+  }
+
   @Override
   public void reset(@Nullable final DataSourceMetadata dataSourceMetadata)
   {
+    validatePartitionReset(dataSourceMetadata);
     log.info("Posting ResetNotice with datasource metadata [%s]", dataSourceMetadata);
     addNotice(new ResetNotice(dataSourceMetadata));
   }
@@ -1304,6 +1517,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   @Override
   public void resetOffsets(@Nonnull DataSourceMetadata resetDataSourceMetadata)
   {
+    validatePartitionReset(resetDataSourceMetadata);
     if (resetDataSourceMetadata == null) {
       throw InvalidInput.exception("Reset dataSourceMetadata is required for resetOffsets.");
     }
@@ -1341,26 +1555,100 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     addNotice(new ResetOffsetsNotice(resetDataSourceMetadata));
   }
 
-  public void registerNewVersionOfPendingSegment(
+  /**
+   * Notifies every running task in the matching task group(s) of an upgraded pending segment.
+   *
+   * @return the number of tasks notified
+   */
+  public int registerNewVersionOfPendingSegment(
       PendingSegmentRecord pendingSegmentRecord
   )
   {
+    final String taskAllocatorId = pendingSegmentRecord.getTaskAllocatorId();
+    int notifiedTasks = 0;
+
     for (TaskGroup taskGroup : activelyReadingTaskGroups.values()) {
-      if (taskGroup.baseSequenceName.equals(pendingSegmentRecord.getTaskAllocatorId())) {
+      if (taskGroup.baseSequenceName.equals(taskAllocatorId)) {
         for (String taskId : taskGroup.taskIds()) {
-          taskClient.registerNewVersionOfPendingSegmentAsync(taskId, pendingSegmentRecord);
+          notifyTaskOfUpgradedPendingSegment(taskId, pendingSegmentRecord);
+          notifiedTasks++;
         }
       }
     }
     for (List<TaskGroup> taskGroupList : pendingCompletionTaskGroups.values()) {
       for (TaskGroup taskGroup : taskGroupList) {
-        if (taskGroup.baseSequenceName.equals(pendingSegmentRecord.getTaskAllocatorId())) {
+        if (taskGroup.baseSequenceName.equals(taskAllocatorId)) {
           for (String taskId : taskGroup.taskIds()) {
-            taskClient.registerNewVersionOfPendingSegmentAsync(taskId, pendingSegmentRecord);
+            notifyTaskOfUpgradedPendingSegment(taskId, pendingSegmentRecord);
+            notifiedTasks++;
           }
         }
       }
     }
+
+    if (notifiedTasks == 0) {
+      // No running task matched: the segment will not be re-announced until handoff.
+      // This may happen if there are multiple supervisors for the same datasource
+      // or due to race conditions while events such as changing the state of a TaskGroup
+      // from actively reading to pending completion, etc.
+      // This is a potential silent-loss window where data will not be queryable until handoff.
+      log.info(
+              "Could not find any task matching taskAllocatorId[%s] in supervisor[%s] for upgraded pending segment[%s]"
+                      + " (upgradedFrom[%s]); it will not be re-announced until handoff.",
+              taskAllocatorId,
+              supervisorId,
+              pendingSegmentRecord.getId(),
+              pendingSegmentRecord.getUpgradedFromSegmentId()
+      );
+      emitter.emit(
+          IndexTaskUtils.setPendingSegmentDimensions(getMetricBuilder(), pendingSegmentRecord)
+                        .setMetric(SegmentUpgradeMetrics.UNMATCHED, 1)
+      );
+    }
+    return notifiedTasks;
+  }
+
+  /**
+   * Sends an upgraded pending segment to a single task, emitting {@link SegmentUpgradeMetrics#NOTIFIED} for the
+   * notification attempt and {@link SegmentUpgradeMetrics#SEND_FAILED} if the request fails to reach the task. Both
+   * are per-task (keyed by {@code taskId}), so {@code notified} can be reconciled against the per-task
+   * {@code announced}, {@code skipped} and {@code sendFailed} outcomes.
+   */
+  private void notifyTaskOfUpgradedPendingSegment(String taskId, PendingSegmentRecord pendingSegmentRecord)
+  {
+    emitter.emit(
+        IndexTaskUtils.setPendingSegmentDimensions(getMetricBuilder(), pendingSegmentRecord)
+                      .setDimension(DruidMetrics.TASK_ID, taskId)
+                      .setMetric(SegmentUpgradeMetrics.NOTIFIED, 1)
+    );
+    Futures.addCallback(
+        taskClient.registerNewVersionOfPendingSegmentAsync(taskId, pendingSegmentRecord),
+        new FutureCallback<>()
+        {
+          @Override
+          public void onSuccess(Boolean result)
+          {
+            // The request reached the task; what the task does with it (announce or skip) is reported by the task's
+            // own announced/skipped metrics, so there is nothing to record here.
+          }
+
+          @Override
+          public void onFailure(Throwable t)
+          {
+            log.warn(
+                t,
+                "Failed to register upgraded pending segment[%s] on task[%s] of supervisor[%s].",
+                pendingSegmentRecord.getId(), taskId, supervisorId
+            );
+            emitter.emit(
+                IndexTaskUtils.setPendingSegmentDimensions(getMetricBuilder(), pendingSegmentRecord)
+                              .setDimension(DruidMetrics.TASK_ID, taskId)
+                              .setMetric(SegmentUpgradeMetrics.SEND_FAILED, 1)
+            );
+          }
+        },
+        MoreExecutors.directExecutor()
+    );
   }
 
   public ReentrantLock getRecordSupplierLock()
@@ -1385,6 +1673,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
       try {
         recordSupplier = setupRecordSupplier();
+
+        // Initialize bounded partitions BEFORE first run
+        if (ioConfig.isBounded()) {
+          initializeBoundedPartitionGroups();
+        }
 
         exec.submit(
             () -> {
@@ -1454,23 +1747,26 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
-  public Runnable buildDynamicAllocationTask(
+  /**
+   * Submits a {@link DynamicAllocationTasksNotice} to the notice queue of this supervisor.
+   * The {@code scaleAction} is invoked later on the notice thread and must not block.
+   */
+  public void submitScalingNotice(
       Callable<Integer> scaleAction,
-      Runnable onSuccessfulScale,
-      ServiceEmitter emitter
+      Runnable onSuccessfulScale
   )
   {
-    return () -> addNotice(new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, emitter));
+    addNotice(new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, false));
   }
 
   @VisibleForTesting
   void handleDynamicAllocationTasksNotice(
       Callable<Integer> scaleAction,
       Runnable onSuccessfulScale,
-      ServiceEmitter emitter
+      boolean isRolloverInProgress
   )
   {
-    new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, emitter).handle();
+    new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, isRolloverInProgress).handle();
   }
 
   private Runnable buildRunTask()
@@ -1501,7 +1797,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       boolean includeOffsets
   )
   {
-    int numPartitions = partitionGroups.values().stream().mapToInt(Set::size).sum();
+    final int numPartitions = getKnownPartitionCount();
 
     final SeekableStreamSupervisorReportPayload<PartitionIdType, SequenceOffsetType> payload = createReportPayload(
         numPartitions,
@@ -1768,9 +2064,6 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       }
     }
 
-    SeekableStreamIndexTaskTuningConfig ss = spec.getSpec().getTuningConfig().convertToTaskTuningConfig();
-    SeekableStreamSupervisorIOConfig oo = spec.getSpec().getIOConfig();
-
     // store a limited number of parse exceptions, keeping the most recent ones
     int parseErrorLimit = spec.getSpec().getTuningConfig().convertToTaskTuningConfig().getMaxSavedParseExceptions() *
                           spec.getSpec().getIOConfig().getTaskCount();
@@ -1856,6 +2149,10 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   public void runInternal()
   {
     try {
+      if (isBoundedWorkComplete()) {
+        handleBoundedCompletion();
+        return;
+      }
       possiblyRegisterListener();
 
       stateManager.maybeSetState(SeekableStreamSupervisorStateManager.SeekableStreamState.CONNECTING_TO_STREAM);
@@ -1942,13 +2239,13 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
             }
 
             @Override
-            public void locationChanged(final String taskId, final TaskLocation newLocation)
+            public void locationChanged(final Task task, final TaskLocation newLocation)
             {
               // do nothing
             }
 
             @Override
-            public void statusChanged(String taskId, TaskStatus status)
+            public void statusChanged(Task task, TaskStatus status)
             {
               addNotice(new RunNotice());
             }
@@ -1978,6 +2275,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   @VisibleForTesting
   public void resetInternal(DataSourceMetadata dataSourceMetadata)
   {
+    validatePartitionReset(dataSourceMetadata);
     if (dataSourceMetadata == null) {
       // Reset everything
       boolean result = indexerMetadataStorageCoordinator.deleteDataSourceMetadata(supervisorId);
@@ -1990,6 +2288,10 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       activelyReadingTaskGroups.clear();
       partitionGroups.clear();
       partitionOffsets.clear();
+      if (ioConfig.isBounded()) {
+        initializeBoundedPartitionGroups();
+        stateManager.maybeSetState(SupervisorStateManager.BasicState.RUNNING);
+      }
     } else {
       if (!checkSourceMetadataMatch(dataSourceMetadata)) {
         throw new IAE(
@@ -2093,12 +2395,13 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   /**
    * Reset offsets with the data source metadata. If checkpoints exist, the resulting stored offsets will be a union of
    * existing checkpointed offsets and provided offsets; any checkpointed offsets not specified in the metadata will be
-   * preserved as-is. If checkpoints don't exist, the provided reset datasource metdadata will be inserted into
+   * preserved as-is. If checkpoints don't exist, the provided reset datasource metadata will be inserted into
    * the metadata storage. Once the offsets are reset, any active tasks serving the partition offsets will be restarted.
-   * @param dataSourceMetadata Required reset data source metdata. Assumed that the metadata is validated.
+   * @param dataSourceMetadata Required reset data source metadata. Assumed that the metadata is validated.
    */
   public void resetOffsetsInternal(@Nonnull final DataSourceMetadata dataSourceMetadata)
   {
+    validatePartitionReset(dataSourceMetadata);
     log.info("Reset offsets for supervisor[%s] for dataSource[%s] with metadata[%s]", supervisorId, dataSource, dataSourceMetadata);
 
     @SuppressWarnings("unchecked")
@@ -2108,7 +2411,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     final boolean metadataUpdateSuccess;
     final DataSourceMetadata metadata = indexerMetadataStorageCoordinator.retrieveDataSourceMetadata(supervisorId);
     if (metadata == null) {
-      log.info("Checkpointed metadata in null for supervisor[%s] for dataSource[%s] - inserting metadata[%s]", supervisorId, dataSource, resetMetadata);
+      log.info("Checkpointed metadata is null for supervisor[%s] for dataSource[%s] - inserting metadata[%s]", supervisorId, dataSource, resetMetadata);
       metadataUpdateSuccess = indexerMetadataStorageCoordinator.insertDataSourceMetadata(supervisorId, resetMetadata);
     } else {
       if (!checkSourceMetadataMatch(metadata)) {
@@ -2165,10 +2468,23 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
             StringUtils.format(reasonFormat, args)
         );
       } else {
+        unblockPublishAsNotReady(id);
         taskQueue.get().shutdown(id, reasonFormat, args);
       }
     } else {
       log.error("Failed to get task queue because I'm not the leader!");
+    }
+  }
+
+  /**
+   * Completes the pending publish wait of the given task, if any, with a "not ready"
+   * response so that a task which is being stopped or killed does not commit its offsets.
+   */
+  private void unblockPublishAsNotReady(String taskId)
+  {
+    final TaskWaitingToPublish waitingTask = tasksWaitingToPublish.remove(taskId);
+    if (waitingTask != null) {
+      waitingTask.readyToPublish.set(false);
     }
   }
 
@@ -2184,6 +2500,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
             StringUtils.format(reasonFormat, args)
         );
       } else {
+        unblockPublishAsNotReady(id);
         taskQueue.get().shutdownWithSuccess(id, reasonFormat, args);
       }
     } else {
@@ -2198,6 +2515,112 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         killTask(taskId, reasonFormat, args);
       }
     }
+  }
+
+  /**
+   * Resets the offsets of the given partitions so that they are re-read from metadata storage, and kills the actively
+   * reading task groups that would otherwise not re-read them from the committed offsets:
+   * <ul>
+   *   <li>Task groups reading any of these partitions from an offset other than the committed offset. These task
+   *   groups started from the end offsets of a task group that did not publish its segments. After a scale action,
+   *   they are not necessarily the task groups with the same groupId as that task group, since the partitions in
+   *   each task group depend on the taskCount.</li>
+   *   <li>Task groups that are assigned any of these partitions but are not reading them, such as a closed Kinesis
+   *   shard whose end offset was never published. Otherwise, the partition would not be re-read until the task group
+   *   rolls over.</li>
+   * </ul>
+   * The other partitions of a killed task group are not reset, since {@link #partitionOffsets} still holds the offsets
+   * that the task group started from, which may be the end offsets of a task group that has not published yet.
+   */
+  private void resetPartitionsAndKillReadingTaskGroups(Set<PartitionIdType> partitions, Set<Integer> failedGroupIds)
+  {
+    for (PartitionIdType partitionId : partitions) {
+      partitionOffsets.put(partitionId, getNotSetMarker());
+    }
+
+    final Map<PartitionIdType, SequenceOffsetType> committedOffsets = getOffsetsFromMetadataStorage();
+    final Iterator<TaskGroup> iTaskGroups = activelyReadingTaskGroups.values().iterator();
+    while (iTaskGroups.hasNext()) {
+      final TaskGroup taskGroup = iTaskGroups.next();
+      final Set<PartitionIdType> assignedPartitions = partitionGroups.getOrDefault(taskGroup.groupId, Set.of());
+      final Set<PartitionIdType> partitionsToReread = partitions.stream().filter(partitionId -> {
+        final SequenceOffsetType startingOffset = taskGroup.startingSequences.get(partitionId);
+        return startingOffset == null
+               ? assignedPartitions.contains(partitionId)
+               : !startingOffset.equals(committedOffsets.get(partitionId));
+      }).collect(Collectors.toSet());
+      if (!partitionsToReread.isEmpty()) {
+        log.info(
+            "Killing actively reading taskGroup[%d] with partitions%s so that partitions%s are re-read from"
+            + " the committed offsets.",
+            taskGroup.groupId,
+            taskGroup.startingSequences.keySet(),
+            partitionsToReread
+        );
+        killTasksInGroup(
+            taskGroup,
+            "Earlier taskGroups%s did not publish segments for overlapping partitions%s",
+            failedGroupIds,
+            partitionsToReread
+        );
+        iTaskGroups.remove();
+      }
+    }
+  }
+
+  /**
+   * Stops the pending completion task groups that started reading a partition of any of the given failed task groups
+   * from a later offset. These are the task groups that {@link #isTaskReadyToPublishSegments} makes wait for a failed
+   * task group to publish, so they cannot publish either. After a scale action, they are not necessarily in the same
+   * list of {@link #pendingCompletionTaskGroups} as the failed task group, since the partitions in each task group
+   * depend on the taskCount.
+   * <p>
+   * The stopped task groups are added to {@code failedGroups} and {@code toRemove}, so that the task groups that
+   * started after them are stopped as well.
+   */
+  private void stopPendingCompletionTaskGroupsStartedAfter(
+      List<TaskGroup> failedGroups,
+      Set<TaskGroup> toRemove,
+      List<ListenableFuture<Void>> futures
+  )
+  {
+    // failedGroups grows as the task groups that started after a failed task group are stopped
+    for (int i = 0; i < failedGroups.size(); i++) {
+      final TaskGroup failedGroup = failedGroups.get(i);
+      for (List<TaskGroup> taskGroupList : pendingCompletionTaskGroups.values()) {
+        for (TaskGroup group : taskGroupList) {
+          if (toRemove.contains(group)) {
+            continue;
+          }
+          final Set<PartitionIdType> overlappingPartitions = getPartitionsStartedAfter(group, failedGroup);
+          if (!overlappingPartitions.isEmpty()) {
+            futures.add(
+                stopTasksInGroup(
+                    group,
+                    "earlier taskGroup[%d] did not publish segments for overlapping partitions%s",
+                    failedGroup.groupId,
+                    overlappingPartitions
+                )
+            );
+            failedGroups.add(group);
+            toRemove.add(group);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns the partitions of the other task group that the given task group started reading from a later offset.
+   * If there are any, the given task group can only publish its segments after the other task group has published its
+   * segments. This is the same condition as in {@link #getOlderTaskGroupsPublishingToPartitions}.
+   */
+  private Set<PartitionIdType> getPartitionsStartedAfter(TaskGroup taskGroup, TaskGroup otherTaskGroup)
+  {
+    return otherTaskGroup.startingSequences.entrySet().stream().filter(entry -> {
+      final SequenceOffsetType startingOffset = taskGroup.startingSequences.get(entry.getKey());
+      return startingOffset != null && !isOffsetAtOrBeyond(entry.getValue(), startingOffset);
+    }).map(Map.Entry::getKey).collect(Collectors.toSet());
   }
 
   private void killTaskGroupForPartitions(Set<PartitionIdType> partitions, String reasonFormat, Object... args)
@@ -2226,6 +2649,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   public void handoffTaskGroupsEarly(List<Integer> taskGroupIds)
   {
     addNotice(new HandoffTaskGroupsNotice(taskGroupIds));
+  }
+
+  public void handoffTasksEarly(Set<String> taskIds)
+  {
+    addNotice(new HandoffTasksNotice(taskIds));
   }
 
   private void discoverTasks() throws ExecutionException, InterruptedException
@@ -2298,6 +2726,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                   getStatusAndPossiblyEndOffsets(taskId),
                   new Function<>()
                   {
+                    @Nullable
                     @Override
                     public Boolean apply(Pair<SeekableStreamIndexTaskRunner.Status, Map<PartitionIdType, SequenceOffsetType>> pair)
                     {
@@ -2318,7 +2747,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                                                          taskId,
                                                          seekableStreamIndexTask.getIOConfig()
                                                                                 .getStartSequenceNumbers()
-                                                                                .getPartitionSequenceNumberMap()
+                                                                                .getPartitionSequenceNumberMap(),
+                                                         seekableStreamIndexTask.getIOConfig()
+                                                                                .getStartSequenceNumbers()
+                                                                                .getExclusivePartitions(),
+                                                         seekableStreamIndexTask.getIOConfig().getBaseSequenceName()
                                                      ));
 
                           // update partitionGroups with the publishing task's sequences (if they are greater than what is
@@ -2387,6 +2820,17 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                                   log.info("Creating a new task group for taskGroupId[%d]", taskGroupId);
                                   // We reassign the task's original base sequence name (from the existing task) to the
                                   // task group so that the replica segment allocations are the same.
+
+                                  // Extract end sequences from task IOConfig if present (for bounded mode)
+                                  ImmutableMap<PartitionIdType, SequenceOffsetType> endSequences = null;
+                                  if (seekableStreamIndexTask.getIOConfig().getEndSequenceNumbers() != null) {
+                                    endSequences = ImmutableMap.copyOf(
+                                        seekableStreamIndexTask.getIOConfig()
+                                                               .getEndSequenceNumbers()
+                                                               .getPartitionSequenceNumberMap()
+                                    );
+                                  }
+
                                   return new TaskGroup(
                                       taskGroupId,
                                       ImmutableMap.copyOf(
@@ -2395,6 +2839,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                                                                  .getPartitionSequenceNumberMap()
                                       ),
                                       null,
+                                      endSequences,
                                       seekableStreamIndexTask.getIOConfig().getMinimumMessageTime(),
                                       seekableStreamIndexTask.getIOConfig().getMaximumMessageTime(),
                                       seekableStreamIndexTask.getIOConfig()
@@ -2688,7 +3133,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
             // OR if there is an older publishing task for another groupId, use the first sequenceId of this task
             // since the offsets persisted in metadata store might still be behind the checkpoints of this task
-            || (isAnotherTaskGroupPublishingToPartitions(taskId, Set.copyOf(taskGroup.startingSequences.keySet()))
+            || (isOlderTaskGroupPublishingToPartitions(taskId, Map.copyOf(taskGroup.startingSequences))
                 && earliestConsistentSequenceId.compareAndSet(-1, taskCheckpoints.firstKey()))
         ) {
           final SortedMap<Integer, Map<PartitionIdType, SequenceOffsetType>> latestCheckpoints = new TreeMap<>(
@@ -2751,53 +3196,127 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   }
 
   /**
-   * Checks if there is a Task distinct from the given {@code taskId} or its replicas
-   * publishing to any of the given partitions. If this method returns true, it
-   * indicates that the current task would need to wait for the other tasks to
+   * Checks if there is an older task group (which does not contain {@code taskId})
+   * publishing to any of the given partitions. If this method returns a non-empty map,it
+   * indicates that the current task would need to wait for the older tasks to
    * finish publishing before it can publish its own offsets.
+   *
+   * @return Map containing the conflicting TaskGroups that are publishing to
+   * overlapping partitions.
    */
-  public boolean isAnotherTaskGroupPublishingToPartitions(String taskId, Set<Object> partitions)
+  private Map<TaskGroup, Set<PartitionIdType>> getOlderTaskGroupsPublishingToPartitions(
+      String taskId,
+      Map<PartitionIdType, SequenceOffsetType> taskStartOffsets
+  )
   {
     // Identify all the partitions that are being published by other taskGroups
-    final Map<PartitionIdType, Set<TaskGroup>> partitionIdToPublishingGroups = new HashMap<>();
+    final Map<PartitionIdType, Map<TaskGroup, SequenceOffsetType>> partitionIdToPublishingGroups = new HashMap<>();
     pendingCompletionTaskGroups.values().stream().flatMap(Collection::stream).forEach(group -> {
       // Do not consider this taskId or its replicas
       if (group.taskIds().contains(taskId)) {
         return;
       }
-      for (PartitionIdType partitionId : group.startingSequences.keySet()) {
-        partitionIdToPublishingGroups.computeIfAbsent(partitionId, p -> new HashSet<>()).add(group);
-      }
+      group.startingSequences.forEach(
+          (partitionId, offset) -> partitionIdToPublishingGroups
+              .computeIfAbsent(partitionId, p -> new HashMap<>()).put(group, offset)
+      );
     });
 
     if (partitionIdToPublishingGroups.isEmpty()) {
-      return false;
+      return Map.of();
     }
 
     // Check if any of the partitions of this taskId are being published by other taskGroups
-    for (Object partition : partitions) {
-      @SuppressWarnings("unchecked")
-      final PartitionIdType partitionId = (PartitionIdType) partition;
+    final Map<TaskGroup, Set<PartitionIdType>> blockingTaskGroups = new HashMap<>();
+    taskStartOffsets.forEach((partitionId, taskOffset) -> {
       if (partitionIdToPublishingGroups.containsKey(partitionId)) {
-        log.info(
-            "Task[%s] needs to wait before publishing as other taskGroups[%s] are currently publishing to partition[%s].",
-            taskId,
-            partitionIdToPublishingGroups.get(partitionId),
-            partitionId
-        );
-        return true;
+        partitionIdToPublishingGroups.get(partitionId).forEach((taskGroup, pendingGroupOffset) -> {
+          // Consider only task groups which are reading from offsets
+          // strictly smaller than the candidate taskId
+          if (!isOffsetAtOrBeyond(pendingGroupOffset, taskOffset)) {
+            blockingTaskGroups.computeIfAbsent(taskGroup, _ -> new HashSet<>())
+                              .add(partitionId);
+          }
+        });
       }
-    }
+    });
 
-    return false;
+    return blockingTaskGroups;
   }
 
+  private boolean isOlderTaskGroupPublishingToPartitions(
+      String taskId,
+      Map<PartitionIdType, SequenceOffsetType> taskStartOffsets
+  )
+  {
+    return !getOlderTaskGroupsPublishingToPartitions(taskId, taskStartOffsets).isEmpty();
+  }
+
+  /**
+   * Checks if there is a Task distinct from the given {@code taskId} or its replicas
+   * publishing to any of the given partitions.
+   *
+   * @return A future that completes when the current task is ready to publish
+   * its segments since all previous tasks that were reading from an overlapping
+   * set of partitions have already published their offsets.
+   */
+  public ListenableFuture<Boolean> isTaskReadyToPublishSegments(String taskId, DataSourceMetadata startMetadata)
+  {
+    if (!(startMetadata instanceof SeekableStreamDataSourceMetadata<?, ?> streamStartMetadata)) {
+      throw InvalidInput.exception(
+          "Start metadata[%s] of type[%s] is not valid streaming metadata",
+          startMetadata, startMetadata == null ? null : startMetadata.getClass()
+      );
+    }
+
+    @SuppressWarnings("unchecked")
+    final Map<PartitionIdType, SequenceOffsetType> taskStartOffsets =
+        (Map<PartitionIdType, SequenceOffsetType>) streamStartMetadata
+            .getSeekableStreamSequenceNumbers()
+            .getPartitionSequenceNumberMap();
+
+    final Map<TaskGroup, Set<PartitionIdType>> blockingTaskGroups =
+        getOlderTaskGroupsPublishingToPartitions(taskId, taskStartOffsets);
+
+    // No tasks writing to overlapping partitions, task may proceed with publish
+    if (blockingTaskGroups.isEmpty()) {
+      return Futures.immediateFuture(true);
+    } else {
+      final TaskWaitingToPublish waitingTask = new TaskWaitingToPublish(taskId, blockingTaskGroups);
+
+      log.info(
+          "Task[%s] needs to wait before publishing as [%d] other taskGroups are"
+          + " currently publishing to partitions[%s].",
+          taskId,
+          blockingTaskGroups.size(),
+          blockingTaskGroups.values().stream().flatMap(Collection::stream).collect(Collectors.toSet())
+      );
+      return waitingTask.readyToPublish;
+    }
+  }
 
   @VisibleForTesting
   protected void addDiscoveredTaskToPendingCompletionTaskGroups(
       int groupId,
       String taskId,
       Map<PartitionIdType, SequenceOffsetType> startingPartitions
+  )
+  {
+    addDiscoveredTaskToPendingCompletionTaskGroups(
+        groupId,
+        taskId,
+        startingPartitions,
+        Collections.emptySet(),
+        generateSequenceName(startingPartitions, null, null, spec.getSpec().getDataSchema(), taskTuningConfig)
+    );
+  }
+
+  protected void addDiscoveredTaskToPendingCompletionTaskGroups(
+      int groupId,
+      String taskId,
+      Map<PartitionIdType, SequenceOffsetType> startingPartitions,
+      Set<PartitionIdType> exclusiveStartSequenceNumberPartitions,
+      String baseSequenceName
   )
   {
     final CopyOnWriteArrayList<TaskGroup> taskGroupList = pendingCompletionTaskGroups.compute(
@@ -2811,7 +3330,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
           boolean isTaskGroupPresent = false;
           for (TaskGroup taskGroup : val) {
-            if (taskGroup.startingSequences.equals(startingPartitions)) {
+            if (taskGroup.startingSequences.equals(startingPartitions)
+                && taskGroup.exclusiveStartSequenceNumberPartitions.equals(exclusiveStartSequenceNumberPartitions)
+                && taskGroup.baseSequenceName.equals(baseSequenceName)) {
               isTaskGroupPresent = true;
               break;
             }
@@ -2819,6 +3340,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
           if (!isTaskGroupPresent) {
             log.info("Creating new pending completion task group[%s] for discovered task[%s].", groupId, taskId);
 
+            // Keep the task's original sequence name, including for tasks created before the naming change.
             // reading the minimumMessageTime & maximumMessageTime from the publishing task and setting it here is not necessary as this task cannot
             // change to a state where it will read any more events.
             // This is a discovered task, so it would not have been assigned closed partitions initially.
@@ -2828,7 +3350,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                 null,
                 null,
                 null,
-                null
+                null,
+                exclusiveStartSequenceNumberPartitions,
+                baseSequenceName
             );
 
             newTaskGroup.tasks.put(taskId, new TaskData());
@@ -2841,7 +3365,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     );
 
     for (TaskGroup taskGroup : taskGroupList) {
-      if (taskGroup.startingSequences.equals(startingPartitions)) {
+      if (taskGroup.startingSequences.equals(startingPartitions)
+          && taskGroup.exclusiveStartSequenceNumberPartitions.equals(exclusiveStartSequenceNumberPartitions)
+          && taskGroup.baseSequenceName.equals(baseSequenceName)) {
         if (taskGroup.tasks.putIfAbsent(taskId, new TaskData()) == null) {
           log.info(
               "Added discovered task[%s] to taskGroup[%s] with pending completion tasks[%s].",
@@ -2895,6 +3421,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
   private ListenableFuture<Void> stopTask(final String id, final boolean publish)
   {
+    if (!publish) {
+      unblockPublishAsNotReady(id);
+    }
     return Futures.transform(
         taskClient.stopAsync(id, publish), new Function<>()
         {
@@ -2911,6 +3440,12 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         },
         MoreExecutors.directExecutor()
     );
+  }
+
+  /** Whether a task's partitions match what its group now owns; if not, the task is replaced. Default: always true. */
+  protected boolean isTaskPartitionSetCurrent(int taskGroupId, Set<PartitionIdType> taskPartitions)
+  {
+    return true;
   }
 
   /**
@@ -2942,26 +3477,35 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     SeekableStreamIndexTask<PartitionIdType, SequenceOffsetType, RecordType> task =
         (SeekableStreamIndexTask<PartitionIdType, SequenceOffsetType, RecordType>) genericTask;
 
+    if (!isTaskPartitionSetCurrent(
+        taskGroupId,
+        task.getIOConfig().getStartSequenceNumbers().getPartitionSequenceNumberMap().keySet()
+    )) {
+      return false;
+    }
+
     // We recompute the sequence name hash for the supervisor's own configuration and compare this to the hash created
     // by rehashing the task's sequence name using the most up-to-date class definitions of tuning config and
     // data schema. Recomputing both ensures that forwards-compatible tasks won't be killed (which would occur
     // if the hash generated using the old class definitions was used).
-    String taskSequenceName = generateSequenceName(
+    final String taskSequenceName = generateSequenceName(
         task.getIOConfig().getStartSequenceNumbers().getPartitionSequenceNumberMap(),
         task.getIOConfig().getMinimumMessageTime(),
         task.getIOConfig().getMaximumMessageTime(),
         task.getDataSchema(),
-        task.getTuningConfig()
+        task.getTuningConfig(),
+        task.getIOConfig().getStartSequenceNumbers().getExclusivePartitions()
     );
 
     if (activelyReadingTaskGroups.get(taskGroupId) != null) {
-      TaskGroup taskGroup = activelyReadingTaskGroups.get(taskGroupId);
+      final TaskGroup taskGroup = activelyReadingTaskGroups.get(taskGroupId);
       return generateSequenceName(
           taskGroup.startingSequences,
           taskGroup.minimumMessageTime,
           taskGroup.maximumMessageTime,
-          spec.getDataSchema(),
-          taskTuningConfig
+          spec.getSpec().getDataSchema(),
+          taskTuningConfig,
+          taskGroup.exclusiveStartSequenceNumberPartitions
       ).equals(taskSequenceName);
     } else {
       return generateSequenceName(
@@ -2970,8 +3514,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               .getPartitionSequenceNumberMap(),
           task.getIOConfig().getMinimumMessageTime(),
           task.getIOConfig().getMaximumMessageTime(),
-          spec.getDataSchema(),
-          taskTuningConfig
+          spec.getSpec().getDataSchema(),
+          taskTuningConfig,
+          task.getIOConfig().getStartSequenceNumbers().getExclusivePartitions()
       ).equals(taskSequenceName);
     }
   }
@@ -3014,6 +3559,36 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     return Joiner.on("_").join(baseTaskName(), supervisorId, hashCode);
   }
 
+  protected String generateSequenceName(
+      Map<PartitionIdType, SequenceOffsetType> startPartitions,
+      DateTime minimumMessageTime,
+      DateTime maximumMessageTime,
+      DataSchema dataSchema,
+      SeekableStreamIndexTaskTuningConfig tuningConfig,
+      @Nullable Set<PartitionIdType> exclusiveStartSequenceNumberPartitions
+  )
+  {
+    final String sequenceName = generateSequenceName(
+        startPartitions,
+        minimumMessageTime,
+        maximumMessageTime,
+        dataSchema,
+        tuningConfig
+    );
+    if (exclusiveStartSequenceNumberPartitions == null || exclusiveStartSequenceNumberPartitions.isEmpty()) {
+      return sequenceName;
+    }
+
+    // An inclusive and an exclusive start at the same offset must not reuse the same pending segment allocation.
+    final List<String> sortedExclusivePartitions = exclusiveStartSequenceNumberPartitions.stream()
+                                                                                         .map(Object::toString)
+                                                                                         .sorted()
+                                                                                         .collect(Collectors.toList());
+    final String exclusivePartitions = String.join(",", sortedExclusivePartitions);
+    final String hashCode = DigestUtils.sha1Hex(sequenceName + exclusivePartitions).substring(0, 15);
+    return Joiner.on("_").join(baseTaskName(), supervisorId, hashCode);
+  }
+
   protected abstract String baseTaskName();
 
   protected boolean supportsPartitionExpiration()
@@ -3021,6 +3596,21 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     return false;
   }
 
+  /**
+   * The number of partitions as last fetched from the underlying stream.
+   * This method differs from {@link #getPartitionCount()} as it does not
+   * refetch the current partition count from the stream, thus avoiding the
+   * need for locks or a network call.
+   */
+  public int getKnownPartitionCount()
+  {
+    return partitionIds.size();
+  }
+
+  /**
+   * Fetches the current partition count from the underlying stream using the
+   * {@link #recordSupplier}.
+   */
   public int getPartitionCount()
   {
     recordSupplierLock.lock();
@@ -3034,6 +3624,13 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
   private boolean updatePartitionDataFromStream()
   {
+    // In bounded mode, partitionGroups is already initialized from config
+    // Skip partition discovery to prevent recreating tasks
+    if (ioConfig.isBounded()) {
+      log.debug("Bounded mode: skipping partition discovery from stream");
+      return true;
+    }
+
     List<PartitionIdType> previousPartitionIds = new ArrayList<>(partitionIds);
     Set<PartitionIdType> partitionIdsFromSupplier;
     recordSupplierLock.lock();
@@ -3059,7 +3656,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
 
     log.debug("Found [%d] partitions for stream[%s]", partitionIdsFromSupplier.size(), ioConfig.getStream());
 
-    final int configuredTaskCount = spec.getIoConfig().getTaskCount();
+    final int configuredTaskCount = spec.getSpec().getIOConfig().getTaskCount();
     if (configuredTaskCount > partitionIdsFromSupplier.size()) {
       log.warn(
           "Configured task count[%s] for supervisor[%s] is greater than the number of partitions[%d].",
@@ -3205,9 +3802,62 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   /**
    * gets mapping of partitions in stream to their latest offsets.
    */
-  protected Map<PartitionIdType, SequenceOffsetType> getLatestSequencesFromStream()
+  public Map<PartitionIdType, SequenceOffsetType> getLatestSequencesFromStream()
   {
     return new HashMap<>();
+  }
+
+  /**
+   * Converts a map with string keys from BoundedStreamConfig to a properly typed map.
+   * The BoundedStreamConfig uses {@code Map<?, ?>} which Jackson deserializes as {@code Map<String, Object>}.
+   * This method converts string keys to partition IDs and offset values to the appropriate types.
+   *
+   * @param rawMap the raw map from BoundedStreamConfig
+   * @return a map with properly typed partition IDs and sequence offsets
+   */
+  private Map<PartitionIdType, SequenceOffsetType> convertBoundedConfigMap(Map<?, ?> rawMap)
+  {
+    Map<PartitionIdType, SequenceOffsetType> result = new HashMap<>();
+    for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+      PartitionIdType partition = createPartitionIdFromString(entry.getKey().toString());
+      SequenceOffsetType offset = createSequenceOffsetFromObject(entry.getValue());
+      result.put(partition, offset);
+    }
+    return result;
+  }
+
+  /**
+   * Initialize partitionGroups from bounded config instead of from stream discovery.
+   * This prevents the supervisor from trying to recreate tasks as they complete.
+   * Only called when in bounded mode during supervisor startup.
+   */
+  private void initializeBoundedPartitionGroups()
+  {
+    if (!ioConfig.isBounded()) {
+      return;
+    }
+
+    BoundedStreamConfig boundedConfig = ioConfig.getBoundedStreamConfig();
+    Map<PartitionIdType, SequenceOffsetType> configuredPartitions =
+        convertBoundedConfigMap(boundedConfig.getStartSequenceNumbers());
+
+    for (PartitionIdType partition : configuredPartitions.keySet()) {
+      int taskGroupId = getTaskGroupIdForPartition(partition);
+
+      partitionGroups.computeIfAbsent(taskGroupId, k -> new HashSet<>()).add(partition);
+      partitionIds.add(partition);
+      partitionOffsets.put(partition, getNotSetMarker());
+
+      log.info("Bounded mode: initialized partition[%s] in taskGroup[%d]", partition, taskGroupId);
+    }
+
+    assignRecordSupplierToPartitionIds();
+
+    log.info(
+        "Bounded mode: initialized [%d] partitions in [%d] task groups",
+        configuredPartitions.size(),
+        partitionGroups.size()
+    );
   }
 
   private void assignRecordSupplierToPartitionIds()
@@ -3652,17 +4302,15 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
             "Updating taskCount for supervisor[%s] from [%d] to [%d] during rollover.",
             supervisorId, currentTaskCount, rolloverTaskCount
         );
-        isScalingTasksOnRollover.set(true);
-        try {
-          new DynamicAllocationTasksNotice(
-              () -> rolloverTaskCount,
-              () -> {},
-              emitter
-          ).handle();
-        }
-        finally {
-          isScalingTasksOnRollover.set(false);
-        }
+        handleDynamicAllocationTasksNotice(
+            () -> rolloverTaskCount,
+            () -> {},
+            true
+        );
+      } else if (rolloverTaskCount != SupervisorTaskAutoScaler.CANNOT_COMPUTE) {
+        // Reset last scale time even if taskCount is not being changed.
+        // Otherwise, we might have a scaling event right after the task rollover.
+        dynamicTriggerLastScaleRunTime = System.currentTimeMillis();
       }
     }
   }
@@ -3862,29 +4510,18 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       throws ExecutionException, InterruptedException
   {
     List<ListenableFuture<Void>> futures = new ArrayList<>();
+    // Groups in all the lists that will not publish their segments
+    final List<TaskGroup> failedGroups = new ArrayList<>();
+    // Groups in all the lists that are no longer pending completion
+    final Set<TaskGroup> toRemove = new LinkedHashSet<>();
 
     for (Entry<Integer, CopyOnWriteArrayList<TaskGroup>> pendingGroupList : pendingCompletionTaskGroups.entrySet()) {
 
-      boolean stopTasksInTaskGroup = false;
       Integer groupId = pendingGroupList.getKey();
       CopyOnWriteArrayList<TaskGroup> taskGroupList = pendingGroupList.getValue();
-      List<TaskGroup> toRemove = new ArrayList<>();
 
       for (TaskGroup group : taskGroupList) {
         boolean foundSuccess = false, entireTaskGroupFailed = false;
-
-        if (stopTasksInTaskGroup) {
-          // One of the earlier groups that was handling the same partition set timed out before the segments were
-          // published so stop any additional groups handling the same partition set that are pending completion.
-          futures.add(
-              stopTasksInGroup(
-                  group,
-                  "one of earlier groups that was handling the same partition set timed out before publishing segments"
-              )
-          );
-          toRemove.add(group);
-          continue;
-        }
 
         Iterator<Entry<String, TaskData>> iTask = group.tasks.entrySet().iterator();
         while (iTask.hasNext()) {
@@ -3932,32 +4569,41 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
             ).emit();
           }
 
-          // reset partitions sequences for this task group so that they will be re-read from metadata storage
-          for (PartitionIdType partitionId : group.startingSequences.keySet()) {
-            partitionOffsets.put(partitionId, getNotSetMarker());
-          }
-
           // kill all the tasks in this pending completion group
           killTasksInGroup(
               group,
-              "No task in pending completion taskGroup[%d] succeeded before completion timeout elapsed",
+              "No successful task in taskGroup[%d] within completion timeout",
               groupId
           );
-          // set a flag so the other pending completion groups for this set of partitions will also stop
-          stopTasksInTaskGroup = true;
-
-          // kill all the tasks in the currently reading task group and remove the bad task group
-          killTasksInGroup(
-              activelyReadingTaskGroups.remove(groupId),
-              "No task in the corresponding pending completion taskGroup[%d] succeeded before completion timeout elapsed",
-              groupId
-          );
+          // record the group so the pending completion groups that started after it will also stop
+          failedGroups.add(group);
           toRemove.add(group);
         }
       }
+    }
 
+    if (!failedGroups.isEmpty()) {
+      // Stop the pending completion groups that wait for a failed group to publish. This must happen before
+      // onCompleted(), which would otherwise let their tasks publish from the unpublished end offsets of the failed
+      // group.
+      stopPendingCompletionTaskGroupsStartedAfter(failedGroups, toRemove, futures);
+
+      // reset partitions sequences for the failed and stopped groups so that they will be re-read from metadata
+      // storage, and kill the actively reading task groups that started from their unpublished end offsets. This
+      // must also happen before onCompleted(), which would otherwise let the tasks of those task groups publish.
+      final Set<PartitionIdType> failedPartitions = new HashSet<>();
+      final Set<Integer> failedGroupIds = new TreeSet<>();
+      for (TaskGroup group : failedGroups) {
+        failedPartitions.addAll(group.startingSequences.keySet());
+        failedGroupIds.add(group.groupId);
+      }
+      resetPartitionsAndKillReadingTaskGroups(failedPartitions, failedGroupIds);
+    }
+
+    for (CopyOnWriteArrayList<TaskGroup> taskGroupList : pendingCompletionTaskGroups.values()) {
       taskGroupList.removeAll(toRemove);
     }
+    toRemove.forEach(TaskGroup::onCompleted);
 
     // Ignore return value; just await.
     coalesceAndAwait(futures);
@@ -3973,6 +4619,12 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       Entry<Integer, TaskGroup> taskGroupEntry = iTaskGroups.next();
       Integer groupId = taskGroupEntry.getKey();
       TaskGroup taskGroup = taskGroupEntry.getValue();
+
+      if (!isTaskPartitionSetCurrent(groupId, taskGroup.startingSequences.keySet())) {
+        futures.add(stopTasksInGroup(taskGroup, "Task group partition selection has changed"));
+        iTaskGroups.remove();
+        continue;
+      }
 
       // Iterate the list of known tasks in this group and:
       //   1) Kill any tasks which are not "current" (have the partitions, starting sequences, and minimumMessageTime
@@ -4099,8 +4751,24 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     );
 
     // check that there is a current task group for each group of partitions in [partitionGroups]
+    // Fetch metadata offsets once and collect all stale partitions across all groups before committing
+    // any state changes. New TaskGroups are staged locally and only written to activelyReadingTaskGroups
+    // if no reset is required, keeping state consistent: either all new groups are committed or none are.
+    final Map<PartitionIdType, SequenceOffsetType> metadataOffsets = getOffsetsFromMetadataStorage();
+    final Map<PartitionIdType, SequenceOffsetType> partitionsToReset = new HashMap<>();
+    final Map<Integer, TaskGroup> newTaskGroups = new HashMap<>();
     for (Integer groupId : partitionGroups.keySet()) {
       if (!activelyReadingTaskGroups.containsKey(groupId)) {
+
+        // In bounded mode, check if task group has completed before recreating
+        if (ioConfig.isBounded() && hasTaskGroupReachedBoundedEnd(groupId)) {
+          log.debug(
+              "Bounded taskGroup[%d] has reached end offsets, skipping recreation",
+              groupId
+          );
+          continue; // Skip creating new task group
+        }
+
         log.info("Creating new taskGroup[%d] for partitions[%s].", groupId, partitionGroups.get(groupId));
         final DateTime minimumMessageTime;
         if (ioConfig.getLateMessageRejectionStartDateTime().isPresent()) {
@@ -4118,7 +4786,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
                                             : null;
 
         final Map<PartitionIdType, OrderedSequenceNumber<SequenceOffsetType>> unfilteredStartingOffsets =
-            generateStartingSequencesForPartitionGroup(groupId);
+            generateStartingSequencesForPartitionGroup(groupId, metadataOffsets, partitionsToReset);
 
         final Map<PartitionIdType, OrderedSequenceNumber<SequenceOffsetType>> startingOffsets;
         if (supportsPartitionExpiration()) {
@@ -4167,19 +4835,47 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
               .collect(Collectors.toSet());
         }
 
-        log.info("Initializing taskGroup[%d] with startingOffsets[%s].", groupId, simpleStartingOffsets);
-        activelyReadingTaskGroups.put(
+        // NEW: Extract end offsets for bounded mode
+        ImmutableMap<PartitionIdType, SequenceOffsetType> endOffsets = null;
+        if (ioConfig.isBounded()) {
+          endOffsets = ImmutableMap.copyOf(getEndOffsetsForGroup(groupId));
+        }
+
+        log.info(
+            "Initializing taskGroup[%d] with startingOffsets[%s] and endOffsets[%s]",
+            groupId,
+            simpleStartingOffsets,
+            endOffsets
+        );
+        newTaskGroups.put(
             groupId,
             new TaskGroup(
                 groupId,
                 simpleStartingOffsets,
                 simpleUnfilteredStartingOffsets,
+                endOffsets,
                 minimumMessageTime,
                 maximumMessageTime,
                 exclusiveStartSequenceNumberPartitions
             )
         );
       }
+    }
+
+    // If any partitions need a reset, issue a single batch reset.
+    if (!partitionsToReset.isEmpty()) {
+      resetInternal(createDataSourceMetaDataForReset(ioConfig.getStream(), partitionsToReset));
+      throw new StreamException(
+          new ISE(
+              "Previous sequenceNumbers %s are no longer available - automatically resetting sequences",
+              partitionsToReset
+          )
+      );
+    }
+
+    for (Entry<Integer, TaskGroup> entry : newTaskGroups.entrySet()) {
+      log.info("Initializing taskGroup[%d] with startingOffsets[%s].", entry.getKey(), entry.getValue().startingSequences);
+      activelyReadingTaskGroups.put(entry.getKey(), entry.getValue());
     }
 
     // iterate through all the current task groups and make sure each one has the desired number of replica tasks
@@ -4196,6 +4892,19 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       }
 
       if (ioConfig.getReplicas() > taskGroup.tasks.size()) {
+        // In bounded mode, do not top up replicas for a task group that has already reached its end offsets.
+        // Otherwise, as completed replicas exit, this loop keeps recreating replacement replicas whose start
+        // offsets are already at the bounded end, producing an endless churn of tasks that complete instantly.
+        // This mirrors the completion guard on the task-group recreation path in this method. The bounded-end
+        // check (a metadata-store lookup) is intentionally kept inside this branch so it only runs when a top-up
+        // would otherwise happen, not for every active group on every run.
+        if (ioConfig.isBounded() && hasTaskGroupReachedBoundedEnd(groupId)) {
+          log.info(
+              "Bounded taskGroup[%d] has reached end offsets, skipping replica top-up",
+              groupId
+          );
+          continue;
+        }
         log.info(
             "Number of tasks[%d] does not match configured numReplicas[%d] in taskGroup[%d], creating more tasks.",
             taskGroup.tasks.size(), ioConfig.getReplicas(), groupId
@@ -4233,12 +4942,27 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     return notices.size();
   }
 
+  /**
+   * Builds the starting sequence map for one partition group.
+   *
+   * <p>Stale partitions (whose stored offsets are no longer available) are added to
+   * {@code partitionsToReset} instead of the result map. The caller is responsible for
+   * issuing the single batch reset after all groups have been processed.
+   *
+   * @param metadataOffsets pre-fetched metadata offsets shared across all groups in this run
+   * @param partitionsToReset accumulator for partitions that need to be reset; mutated in-place
+   */
   private Map<PartitionIdType, OrderedSequenceNumber<SequenceOffsetType>> generateStartingSequencesForPartitionGroup(
-      int groupId
+      int groupId,
+      Map<PartitionIdType, SequenceOffsetType> metadataOffsets,
+      Map<PartitionIdType, SequenceOffsetType> partitionsToReset
   )
   {
+    // Existing logic for both streaming and bounded mode
     ImmutableMap.Builder<PartitionIdType, OrderedSequenceNumber<SequenceOffsetType>> builder = ImmutableMap.builder();
-    final Map<PartitionIdType, SequenceOffsetType> metadataOffsets = getOffsetsFromMetadataStorage();
+    final DataSourceMetadata dataSourceMetadata = retrieveDataSourceMetadata();
+    final BoundedStreamConfig metadataBoundedConfig = getBoundedConfigFromMetadata(dataSourceMetadata);
+
     for (PartitionIdType partitionId : partitionGroups.get(groupId)) {
       SequenceOffsetType sequence = partitionOffsets.get(partitionId);
 
@@ -4252,7 +4976,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         // get the sequence from metadata storage (if available) or Kafka/Kinesis (otherwise)
         OrderedSequenceNumber<SequenceOffsetType> offsetFromStorage = getOffsetFromStorageForPartition(
             partitionId,
-            metadataOffsets
+            metadataOffsets,
+            metadataBoundedConfig,
+            partitionsToReset
         );
 
         if (offsetFromStorage != null) {
@@ -4264,32 +4990,62 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   }
 
   /**
+   * Extracts BoundedStreamConfig from DataSourceMetadata if available.
+   */
+  @Nullable
+  private BoundedStreamConfig getBoundedConfigFromMetadata(@Nullable DataSourceMetadata metadata)
+  {
+    if (metadata instanceof SeekableStreamDataSourceMetadata) {
+      return ((SeekableStreamDataSourceMetadata<?, ?>) metadata).getBoundedStreamConfig();
+    }
+    return null;
+  }
+
+  /**
    * Queries the dataSource metadata table to see if there is a previous ending sequence for this partition. If it
    * doesn't find any data, it will retrieve the latest or earliest Kafka/Kinesis sequence depending on the
    * {@link SeekableStreamSupervisorIOConfig#useEarliestSequenceNumber}.
+   *
+   * When {@code resetOffsetAutomatically} is enabled and the stored offset is no longer available, the partition is
+   * added to {@code partitionsToReset} and {@code null} is returned. The caller is responsible for performing the
+   * batch reset after iterating all partitions.
    */
+  @Nullable
   private OrderedSequenceNumber<SequenceOffsetType> getOffsetFromStorageForPartition(
       PartitionIdType partition,
-      final Map<PartitionIdType, SequenceOffsetType> metadataOffsets
+      final Map<PartitionIdType, SequenceOffsetType> metadataOffsets,
+      @Nullable final BoundedStreamConfig metadataBoundedConfig,
+      final Map<PartitionIdType, SequenceOffsetType> partitionsToReset
   )
   {
     SequenceOffsetType sequence = metadataOffsets.get(partition);
     if (sequence != null) {
+      // In bounded mode, check if the metadata's bounded config matches the current supervisor's config
+      if (ioConfig.isBounded()) {
+        BoundedStreamConfig currentBoundedConfig = ioConfig.getBoundedStreamConfig();
+
+        // If configs don't match (or metadata has no config), throw exception
+        if (!currentBoundedConfig.equals(metadataBoundedConfig)) {
+          throw DruidException.forPersona(DruidException.Persona.ADMIN)
+                              .ofCategory(DruidException.Category.INVALID_INPUT)
+                              .build(
+                                  "Bounded supervisor detected existing metadata from a different run. "
+                                  + "Metadata bounded config [%s] does not match current config [%s]. "
+                                  + "To start a new bounded ingestion, either: "
+                                  + "(1) use the supervisor reset API to clear existing metadata, or "
+                                  + "(2) use a different supervisor ID.",
+                                  metadataBoundedConfig,
+                                  currentBoundedConfig
+                              );
+        }
+      }
+
       log.debug("Getting sequence [%s] from metadata storage for partition [%s]", sequence, partition);
       if (!taskTuningConfig.isSkipSequenceNumberAvailabilityCheck()) {
         if (!checkOffsetAvailability(partition, sequence)) {
           if (taskTuningConfig.isResetOffsetAutomatically()) {
-            resetInternal(
-                createDataSourceMetaDataForReset(ioConfig.getStream(), ImmutableMap.of(partition, sequence))
-            );
-            throw new StreamException(
-                new ISE(
-                    "Previous sequenceNumber [%s] is no longer available for partition [%s] - automatically resetting"
-                    + " sequence",
-                    sequence,
-                    partition
-                )
-            );
+            partitionsToReset.put(partition, sequence);
+            return null;
           } else {
             throw new StreamException(
                 new ISE(
@@ -4304,6 +5060,23 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       }
       return makeSequenceNumber(sequence, useExclusiveStartSequenceNumberForNonFirstSequence());
     } else {
+      // NEW: In bounded mode, if no checkpoint exists (task failed before first checkpoint),
+      // fall back to bounded start offset
+      if (ioConfig.isBounded()) {
+        BoundedStreamConfig boundedConfig = ioConfig.getBoundedStreamConfig();
+        Map<PartitionIdType, SequenceOffsetType> startOffsets =
+            convertBoundedConfigMap(boundedConfig.getStartSequenceNumbers());
+        SequenceOffsetType startOffset = startOffsets.get(partition);
+        if (startOffset != null) {
+          log.info(
+              "Bounded mode: no checkpoint found for partition[%s], using configured start offset[%s]",
+              partition,
+              startOffset
+          );
+          return makeSequenceNumber(startOffset, false);
+        }
+      }
+
       boolean useEarliestSequenceNumber = ioConfig.isUseEarliestSequenceNumber();
       if (subsequentlyDiscoveredPartitions.contains(partition)) {
         log.info(
@@ -4322,7 +5095,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
-  protected Map<PartitionIdType, SequenceOffsetType> getOffsetsFromMetadataStorage()
+  public Map<PartitionIdType, SequenceOffsetType> getOffsetsFromMetadataStorage()
   {
     final DataSourceMetadata dataSourceMetadata = retrieveDataSourceMetadata();
     if (dataSourceMetadata instanceof SeekableStreamDataSourceMetadata
@@ -4345,6 +5118,177 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
 
     return Collections.emptyMap();
+  }
+
+  /**
+   * Check if all partitions in a task group have reached their bounded end offsets.
+   * Used to determine if the task group completed successfully vs failed midway.
+   *
+   * @param groupId The task group ID to check
+   * @return true if all partitions in the group have reached their end offsets, false otherwise
+   */
+  private boolean hasTaskGroupReachedBoundedEnd(int groupId)
+  {
+    Set<PartitionIdType> partitionsInGroup = partitionGroups.get(groupId);
+    if (partitionsInGroup == null || partitionsInGroup.isEmpty()) {
+      return false;
+    }
+    BoundedStreamConfig boundedConfig = ioConfig.getBoundedStreamConfig();
+    Map<PartitionIdType, SequenceOffsetType> startOffsets =
+        convertBoundedConfigMap(boundedConfig.getStartSequenceNumbers());
+    Map<PartitionIdType, SequenceOffsetType> endOffsets =
+        convertBoundedConfigMap(boundedConfig.getEndSequenceNumbers());
+
+    // Check if all partitions have empty ranges.
+    // Reversed ranges (start > end) return false so createNewTasks() runs and the task IO config
+    // rejects the invalid range with a clear error, making the supervisor UNHEALTHY.
+    // For exclusive end offsets (Kafka): start == end is a legitimate empty range.
+    // For inclusive end offsets (Kinesis): start == end is one record, not empty.
+    boolean allPartitionsEmptyRange = true;
+    for (PartitionIdType partition : partitionsInGroup) {
+      SequenceOffsetType start = startOffsets.get(partition);
+      SequenceOffsetType end = endOffsets.get(partition);
+
+      boolean startBeyondEnd = isOffsetAtOrBeyond(start, end) && !start.equals(end);
+      if (startBeyondEnd) {
+        return false;
+      }
+
+      boolean isEmpty = isEndOffsetExclusive() && start.equals(end);
+      if (!isEmpty) {
+        allPartitionsEmptyRange = false;
+        break;
+      }
+    }
+
+    if (allPartitionsEmptyRange) {
+      log.warn(
+          "TaskGroup[%d] has empty range for all partitions (start == end). "
+          + "No work to do, marking as complete. Start: %s, End: %s",
+          groupId,
+          startOffsets,
+          endOffsets
+      );
+      return true;
+    }
+
+    // Offsets from a prior bounded run with a different config must not count as completion evidence.
+    BoundedStreamConfig metadataBoundedConfig = getBoundedConfigFromMetadata(retrieveDataSourceMetadata());
+    if (!boundedConfig.equals(metadataBoundedConfig)) {
+      return false;
+    }
+    Map<PartitionIdType, SequenceOffsetType> currentOffsets = getOffsetsFromMetadataStorage();
+
+    log.info(
+        "Bounded mode: checking completion for taskGroup[%d]. Current offsets from metadata: %s, End offsets: %s",
+        groupId,
+        currentOffsets,
+        endOffsets
+    );
+
+    if (currentOffsets == null || currentOffsets.isEmpty()) {
+      log.debug("No checkpointed offsets found, taskGroup[%d] has not completed", groupId);
+      return false; // No progress yet, task hasn't completed
+    }
+
+    // Check if ALL partitions in this group have reached their end offsets
+    for (PartitionIdType partition : partitionsInGroup) {
+      SequenceOffsetType endOffset = endOffsets.get(partition);
+      SequenceOffsetType currentOffset = currentOffsets.get(partition);
+
+      if (currentOffset == null) {
+        log.debug(
+            "Partition[%s] in taskGroup[%d] has no checkpointed offset, not complete",
+            partition,
+            groupId
+        );
+        return false; // Partition hasn't started processing
+      }
+
+      if (!isOffsetAtOrBeyond(currentOffset, endOffset)) {
+        log.debug(
+            "Partition[%s] in taskGroup[%d] at offset[%s], has not reached end[%s]",
+            partition,
+            groupId,
+            currentOffset,
+            endOffset
+        );
+        return false; // This partition hasn't reached its end
+      }
+    }
+
+    log.info(
+        "All partitions in taskGroup[%d] have reached their end offsets",
+        groupId
+    );
+    return true; // All partitions have reached their end offsets
+  }
+
+  /**
+   * Get end offsets for all partitions in a task group from bounded config.
+   */
+  private Map<PartitionIdType, SequenceOffsetType> getEndOffsetsForGroup(int groupId)
+  {
+    BoundedStreamConfig boundedConfig = ioConfig.getBoundedStreamConfig();
+    Map<PartitionIdType, SequenceOffsetType> endOffsets =
+        convertBoundedConfigMap(boundedConfig.getEndSequenceNumbers());
+    Set<PartitionIdType> partitionsInGroup = partitionGroups.get(groupId);
+
+    if (partitionsInGroup == null) {
+      return Collections.emptyMap();
+    }
+
+    return partitionsInGroup.stream()
+        .filter(endOffsets::containsKey)
+        .collect(Collectors.toMap(
+            p -> p,
+            endOffsets::get
+        ));
+  }
+
+  /**
+   * For bounded supervisors, we determine completion by checking if new tasks would be created.
+   * In {@link #createNewTasks()}, bounded mode checks {@link #hasTaskGroupReachedBoundedEnd(int)} before creating tasks.
+   * If that returns true (offsets reached), no new tasks are created.
+   * So completion is: no active tasks, no pending tasks, and {@link #createNewTasks()} chose not to create any.
+   *
+   * @return true if all bounded work is complete, false otherwise
+   */
+  private boolean isBoundedWorkComplete()
+  {
+    if (!ioConfig.isBounded()) {
+      return false;
+    }
+
+    // Check if task groups are empty (no tasks active or pending)
+    boolean noActiveTasks = activelyReadingTaskGroups.isEmpty();
+    boolean noPendingTasks = pendingCompletionTaskGroups.values().stream().allMatch(List::isEmpty);
+
+    if (!noActiveTasks || !noPendingTasks) {
+      return false;
+    }
+    // If hasTaskGroupReachedBoundedEnd() returns false for any group, createNewTasks()
+    // will create tasks next iteration, so we're not complete.
+    for (Integer groupId : partitionGroups.keySet()) {
+      if (!hasTaskGroupReachedBoundedEnd(groupId)) {
+        log.debug("TaskGroup[%d] has not reached bounded end, tasks will be recreated", groupId);
+        return false;
+      }
+    }
+
+    log.info("All bounded tasks completed for supervisor[%s]", supervisorId);
+    return true;
+  }
+
+  /**
+   * Handle bounded processing completion by shutting down the supervisor.
+   * At this point, all task groups are already empty (verified by isBoundedWorkComplete),
+   * so we just need to mark the supervisor as completed.
+   */
+  private void handleBoundedCompletion()
+  {
+    log.info("Bounded processing complete for supervisor[%s]. Marking as COMPLETED.", supervisorId);
+    stateManager.maybeSetState(SupervisorStateManager.BasicState.COMPLETED);
   }
 
   protected DataSourceMetadata retrieveDataSourceMetadata()
@@ -4382,9 +5326,18 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     TaskGroup group = activelyReadingTaskGroups.get(groupId);
     Map<PartitionIdType, SequenceOffsetType> startPartitions = group.startingSequences;
     Map<PartitionIdType, SequenceOffsetType> endPartitions = new HashMap<>();
-    for (PartitionIdType partition : startPartitions.keySet()) {
-      endPartitions.put(partition, getEndOfPartitionMarker());
+
+    if (group.endSequences != null && !group.endSequences.isEmpty()) {
+      // Bounded mode: use explicit end offsets from task group
+      endPartitions.putAll(group.endSequences);
+      log.info("Creating bounded tasks for taskGroup[%d] with endOffsets: %s", groupId, group.endSequences);
+    } else {
+      // Streaming mode: use exclusive end (effectively no end)
+      for (PartitionIdType partition : startPartitions.keySet()) {
+        endPartitions.put(partition, getEndOfPartitionMarker());
+      }
     }
+
     Set<PartitionIdType> exclusiveStartSequenceNumberPartitions = activelyReadingTaskGroups
         .get(groupId)
         .exclusiveStartSequenceNumberPartitions;
@@ -4417,14 +5370,6 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     );
 
     for (SeekableStreamIndexTask indexTask : taskList) {
-      final String taskId = indexTask.getId();
-      final Integer serverPriority = indexTask.getServerPriority();
-
-      if (serverPriority != null) {
-        log.info("Adding serverPriority[%d] for task[%s] and groupId[%s]", serverPriority, taskId, groupId);
-        group.taskIdToServerPriority.put(taskId, serverPriority);
-      }
-
       Optional<TaskQueue> taskQueue = taskMaster.getTaskQueue();
       if (taskQueue.isPresent()) {
         try {
@@ -4537,7 +5482,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     coalesceAndAwait(futures);
   }
 
-  protected abstract void updatePartitionLagFromStream();
+  public abstract void updatePartitionLagFromStream();
 
   /**
    * Gets 'lag' of currently processed offset behind latest offset as a measure of difference between offsets.
@@ -4635,9 +5580,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
         (SeekableStreamDataSourceMetadata<PartitionIdType, SequenceOffsetType>) checkpointMetadata;
 
     Preconditions.checkArgument(
-        spec.getIoConfig().getStream().equals(seekableMetadata.getSeekableStreamSequenceNumbers().getStream()),
+        spec.getSpec().getIOConfig().getStream().equals(seekableMetadata.getSeekableStreamSequenceNumbers().getStream()),
         "Supervisor stream [%s] and stream in checkpoint [%s] does not match",
-        spec.getIoConfig().getStream(),
+        spec.getSpec().getIOConfig().getStream(),
         seekableMetadata.getSeekableStreamSequenceNumbers().getStream()
     );
     Preconditions.checkArgument(
@@ -4742,6 +5687,25 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   ) throws JsonProcessingException;
 
   /**
+   * Converts a string representation of a partition ID to the typed partition ID.
+   * Used for deserializing bounded stream config where partition keys come as strings.
+   *
+   * @param partitionIdString string representation of partition ID
+   * @return typed partition ID
+   */
+  protected abstract PartitionIdType createPartitionIdFromString(String partitionIdString);
+
+  /**
+   * Converts an object (typically Number) to the typed sequence offset.
+   * Used for deserializing bounded stream config where offset values may come as Integer, Long, String, etc.
+   * Jackson may deserialize numeric values as Integer if they fit, but implementations like Kafka need Long.
+   *
+   * @param offsetObj the offset object from deserialization
+   * @return typed sequence offset
+   */
+  protected abstract SequenceOffsetType createSequenceOffsetFromObject(Object offsetObj);
+
+  /**
    * calculates the taskgroup id that the given partition belongs to.
    * different between Kafka/Kinesis since Kinesis uses String as partition id
    *
@@ -4775,7 +5739,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    * @param map    partitionId -> sequence
    * @return specific instance of datasource metadata
    */
-  protected abstract SeekableStreamDataSourceMetadata<PartitionIdType, SequenceOffsetType> createDataSourceMetaDataForReset(
+  public abstract SeekableStreamDataSourceMetadata<PartitionIdType, SequenceOffsetType> createDataSourceMetaDataForReset(
       String stream,
       Map<PartitionIdType, SequenceOffsetType> map
   );
@@ -4797,8 +5761,8 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    */
   protected void scheduleReporting(ScheduledExecutorService reportingExec)
   {
-    SeekableStreamSupervisorIOConfig ioConfig = spec.getIoConfig();
-    SeekableStreamSupervisorTuningConfig tuningConfig = spec.getTuningConfig();
+    final SeekableStreamSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
+    final SeekableStreamSupervisorTuningConfig tuningConfig = spec.getSpec().getTuningConfig();
     // Lag is collected with fixed delay instead of fixed rate as lag collection can involve calling external
     // services and with fixed delay, a cooling buffer is guaranteed between successive calls
     ScheduledExecutors.scheduleWithFixedDelay(
@@ -4874,11 +5838,11 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     StreamPartition<PartitionIdType> streamPartition = StreamPartition.of(ioConfig.getStream(), partition);
     OrderedSequenceNumber<SequenceOffsetType> sequenceNumber = makeSequenceNumber(offsetFromMetadata);
     recordSupplierLock.lock();
-    if (!recordSupplier.getAssignment().contains(streamPartition)) {
-      // this shouldn't happen, but in case it does...
-      throw new IllegalStateException("Record supplier does not match current known partitions");
-    }
     try {
+      if (!recordSupplier.getAssignment().contains(streamPartition)) {
+        // this shouldn't happen, but in case it does...
+        throw new IllegalStateException("Record supplier does not match current known partitions");
+      }
       return recordSupplier.isOffsetAvailable(streamPartition, sequenceNumber);
     }
     finally {
@@ -5066,7 +6030,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
    */
   protected LagStats aggregatePartitionLags(Map<PartitionIdType, Long> partitionLags)
   {
-    return spec.getIoConfig().getLagAggregator().aggregate(partitionLags);
+    return spec.getSpec().getIOConfig().getLagAggregator().aggregate(partitionLags);
   }
 
   /**
@@ -5099,9 +6063,25 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   protected abstract boolean isShardExpirationMarker(SequenceOffsetType seqNum);
 
   /**
+   * Compares if current offset has reached or exceeded the target offset.
+   * Used to determine if a bounded task group has completed successfully.
+   *
+   * @param current Current offset from metadata storage
+   * @param target Target end offset from bounded config
+   * @return true if current >= target
+   */
+  protected abstract boolean isOffsetAtOrBeyond(SequenceOffsetType current, SequenceOffsetType target);
+
+  /**
    * Returns true if the start sequence number should be exclusive for the non-first sequences for the whole partition.
    * For example, in Kinesis, the start offsets are inclusive for the first sequence, but exclusive for following
    * sequences. In Kafka, start offsets are always inclusive.
    */
   protected abstract boolean useExclusiveStartSequenceNumberForNonFirstSequence();
+
+  /**
+   * Returns true if end offsets are exclusive (like Kafka), false if inclusive (like Kinesis).
+   * Used for bounded mode to correctly detect empty ranges: start == end is empty only if exclusive.
+   */
+  protected abstract boolean isEndOffsetExclusive();
 }

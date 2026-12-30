@@ -26,9 +26,10 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.MapUtils;
 import org.apache.druid.segment.loading.SegmentLoadingException;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.NoneShardSpec;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.regions.Region;
@@ -38,6 +39,7 @@ import software.amazon.awssdk.services.s3.model.CopyObjectResponse;
 import software.amazon.awssdk.services.s3.model.GetBucketAclResponse;
 import software.amazon.awssdk.services.s3.model.Grant;
 import software.amazon.awssdk.services.s3.model.Grantee;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.Owner;
@@ -56,22 +58,19 @@ import java.util.Set;
 
 public class S3DataSegmentMoverTest
 {
-  private static final DataSegment SOURCE_SEGMENT = new DataSegment(
-      "test",
-      Intervals.of("2013-01-01/2013-01-02"),
-      "1",
-      ImmutableMap.of(
-          "key",
-          "baseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
-          "bucket",
-          "main"
-      ),
-      ImmutableList.of("dim1", "dim1"),
-      ImmutableList.of("metric1", "metric2"),
-      NoneShardSpec.instance(),
-      0,
-      1
-  );
+  private static final DataSegment SOURCE_SEGMENT = DataSegment.builder(SegmentId.of("test", Intervals.of("2013-01-01/2013-01-02"), "1", 0))
+                                                               .loadSpec(ImmutableMap.of(
+                                                                       "key",
+                                                                       "baseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
+                                                                       "bucket",
+                                                                       "main"
+                                                                   ))
+                                                               .dimensions(ImmutableList.of("dim1", "dim1"))
+                                                               .metrics(ImmutableList.of("metric1", "metric2"))
+                                                               .shardSpec(NoneShardSpec.instance())
+                                                               .binaryVersion(0)
+                                                               .size(1)
+                                                               .build();
 
   @Test
   public void testMove() throws Exception
@@ -93,12 +92,33 @@ public class S3DataSegmentMoverTest
     );
 
     Map<String, Object> targetLoadSpec = movedSegment.getLoadSpec();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "targetBaseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
         MapUtils.getString(targetLoadSpec, "key")
     );
-    Assert.assertEquals("archive", MapUtils.getString(targetLoadSpec, "bucket"));
-    Assert.assertTrue(mockS3Client.didMove());
+    Assertions.assertEquals("archive", MapUtils.getString(targetLoadSpec, "bucket"));
+    Assertions.assertTrue(mockS3Client.didMove());
+  }
+
+  @Test
+  public void testMoveFromMultiRegionAccessPointIsRejected()
+  {
+    final String mrap = "arn:aws:s3::123456789012:accesspoint/abcdef0123456.mrap";
+    final MockAmazonS3Client mockS3Client = new MockAmazonS3Client();
+    final S3DataSegmentMover mover = new S3DataSegmentMover(
+        Suppliers.ofInstance(mockS3Client),
+        new S3DataSegmentPusherConfig()
+    );
+
+    final SegmentLoadingException e = Assertions.assertThrows(
+        SegmentLoadingException.class,
+        () -> mover.move(
+            SOURCE_SEGMENT.withLoadSpec(ImmutableMap.of("key", "baseKey/index.zip", "bucket", mrap)),
+            ImmutableMap.of("baseKey", "targetBaseKey", "bucket", "archive")
+        )
+    );
+    Assertions.assertTrue(e.getMessage().contains("only as a CopyObject destination"));
+    Assertions.assertFalse(mockS3Client.didMove());
   }
 
   @Test
@@ -122,15 +142,54 @@ public class S3DataSegmentMoverTest
 
     Map<String, Object> targetLoadSpec = movedSegment.getLoadSpec();
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         "targetBaseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
         MapUtils.getString(targetLoadSpec, "key")
     );
-    Assert.assertEquals("archive", MapUtils.getString(targetLoadSpec, "bucket"));
-    Assert.assertFalse(mockS3Client.didMove());
+    Assertions.assertEquals("archive", MapUtils.getString(targetLoadSpec, "bucket"));
+    Assertions.assertFalse(mockS3Client.didMove());
   }
 
-  @Test(expected = SegmentLoadingException.class)
+  @Test
+  public void testMoveNoopWhenHeadReturnsGeneric404() throws Exception
+  {
+    final MockAmazonS3Client mockS3Client = new MockAmazonS3Client()
+    {
+      @Override
+      public HeadObjectResponse getObjectMetadata(String bucketName, String key)
+      {
+        if (doesObjectExist(bucketName, key)) {
+          return HeadObjectResponse.builder().storageClass(StorageClass.STANDARD).build();
+        }
+        throw (S3Exception) S3Exception.builder().statusCode(404).build();
+      }
+    };
+    final S3DataSegmentMover mover = new S3DataSegmentMover(
+        Suppliers.ofInstance(mockS3Client),
+        new S3DataSegmentPusherConfig()
+    );
+
+    mockS3Client.putObject(
+        "archive",
+        "targetBaseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip"
+    );
+
+    final DataSegment movedSegment = mover.move(
+        SOURCE_SEGMENT,
+        ImmutableMap.of("baseKey", "targetBaseKey", "bucket", "archive")
+    );
+
+    final Map<String, Object> targetLoadSpec = movedSegment.getLoadSpec();
+
+    Assertions.assertEquals(
+        "targetBaseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
+        MapUtils.getString(targetLoadSpec, "key")
+    );
+    Assertions.assertEquals("archive", MapUtils.getString(targetLoadSpec, "bucket"));
+    Assertions.assertFalse(mockS3Client.didMove());
+  }
+
+  @Test
   public void testMoveException() throws Exception
   {
     MockAmazonS3Client mockS3Client = new MockAmazonS3Client();
@@ -139,9 +198,12 @@ public class S3DataSegmentMoverTest
         new S3DataSegmentPusherConfig()
     );
 
-    mover.move(
-        SOURCE_SEGMENT,
-        ImmutableMap.of("baseKey", "targetBaseKey", "bucket", "archive")
+    Assertions.assertThrows(
+        SegmentLoadingException.class,
+        () -> mover.move(
+            SOURCE_SEGMENT,
+            ImmutableMap.of("baseKey", "targetBaseKey", "bucket", "archive")
+        )
     );
   }
 
@@ -153,25 +215,22 @@ public class S3DataSegmentMoverTest
         Suppliers.ofInstance(mockS3Client),
         new S3DataSegmentPusherConfig()
     );
-    mover.move(new DataSegment(
-        "test",
-        Intervals.of("2013-01-01/2013-01-02"),
-        "1",
-        ImmutableMap.of(
-            "key",
-            "baseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
-            "bucket",
-            "DOES NOT EXIST"
-        ),
-        ImmutableList.of("dim1", "dim1"),
-        ImmutableList.of("metric1", "metric2"),
-        NoneShardSpec.instance(),
-        0,
-        1
-    ), ImmutableMap.of("bucket", "DOES NOT EXIST", "baseKey", "baseKey"));
+    mover.move(DataSegment.builder(SegmentId.of("test", Intervals.of("2013-01-01/2013-01-02"), "1", 0))
+                          .loadSpec(ImmutableMap.of(
+                                  "key",
+                                  "baseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
+                                  "bucket",
+                                  "DOES NOT EXIST"
+                              ))
+                          .dimensions(ImmutableList.of("dim1", "dim1"))
+                          .metrics(ImmutableList.of("metric1", "metric2"))
+                          .shardSpec(NoneShardSpec.instance())
+                          .binaryVersion(0)
+                          .size(1)
+                          .build(), ImmutableMap.of("bucket", "DOES NOT EXIST", "baseKey", "baseKey"));
   }
 
-  @Test(expected = SegmentLoadingException.class)
+  @Test
   public void testFailsToMoveMissing() throws Exception
   {
     MockAmazonS3Client mockS3Client = new MockAmazonS3Client();
@@ -179,22 +238,22 @@ public class S3DataSegmentMoverTest
         Suppliers.ofInstance(mockS3Client),
         new S3DataSegmentPusherConfig()
     );
-    mover.move(new DataSegment(
-        "test",
-        Intervals.of("2013-01-01/2013-01-02"),
-        "1",
-        ImmutableMap.of(
-            "key",
-            "baseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
-            "bucket",
-            "DOES NOT EXIST"
-        ),
-        ImmutableList.of("dim1", "dim1"),
-        ImmutableList.of("metric1", "metric2"),
-        NoneShardSpec.instance(),
-        0,
-        1
-    ), ImmutableMap.of("bucket", "DOES NOT EXIST", "baseKey", "baseKey2"));
+    Assertions.assertThrows(
+        SegmentLoadingException.class,
+        () -> mover.move(DataSegment.builder(SegmentId.of("test", Intervals.of("2013-01-01/2013-01-02"), "1", 0))
+                                    .loadSpec(ImmutableMap.of(
+                                            "key",
+                                            "baseKey/test/2013-01-01T00:00:00.000Z_2013-01-02T00:00:00.000Z/1/0/index.zip",
+                                            "bucket",
+                                            "DOES NOT EXIST"
+                                        ))
+                                    .dimensions(ImmutableList.of("dim1", "dim1"))
+                                    .metrics(ImmutableList.of("metric1", "metric2"))
+                                    .shardSpec(NoneShardSpec.instance())
+                                    .binaryVersion(0)
+                                    .size(1)
+                                    .build(), ImmutableMap.of("bucket", "DOES NOT EXIST", "baseKey", "baseKey2"))
+    );
   }
 
   private static class MockAmazonS3Client extends ServerSideEncryptingAmazonS3
@@ -205,7 +264,13 @@ public class S3DataSegmentMoverTest
 
     private MockAmazonS3Client()
     {
-      super(createMockS3Client(), null, new NoopServerSideEncryption(), new S3TransferConfig());
+      super(
+          createMockS3Client(),
+          null,
+          new NoopServerSideEncryption(),
+          new S3TransferConfig(),
+          ServerSideEncryptingAmazonS3.S3ClientOrigin.DEFAULT
+      );
     }
 
     private static S3Client createMockS3Client()
@@ -248,6 +313,18 @@ public class S3DataSegmentMoverTest
     {
       Set<String> objects = storage.get(bucketName);
       return (objects != null && objects.contains(objectKey));
+    }
+
+    @Override
+    public HeadObjectResponse getObjectMetadata(String bucketName, String key)
+    {
+      if (doesObjectExist(bucketName, key)) {
+        return HeadObjectResponse.builder().storageClass(StorageClass.STANDARD).build();
+      }
+      throw (S3Exception) S3Exception.builder()
+          .awsErrorDetails(AwsErrorDetails.builder().errorCode("NoSuchKey").build())
+          .statusCode(404)
+          .build();
     }
 
     @Override

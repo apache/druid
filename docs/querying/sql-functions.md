@@ -24,11 +24,11 @@ sidebar_label: "All functions"
   -->
 
 :::info
- Apache Druid supports two query languages: Druid SQL and [native queries](querying.md).
+ Apache&circledR; Druid supports two query languages: Druid SQL and [native queries](querying.md).
  This document describes the SQL language.
 :::
 
-This page provides a reference of Apache Druid&circledR; SQL functions in alphabetical order. For more details on a function, refer to the following:
+This page provides a reference of Apache&circledR; Druid SQL functions in alphabetical order. For more details on a function, refer to the following:
 * [Aggregation functions](sql-aggregations.md)
 * [Array functions](sql-array-functions.md)
 * [JSON functions](sql-json-functions.md)
@@ -1495,7 +1495,7 @@ Returns the following:
 
 Converts a value into the specified data type.
 
-* **Syntax:** `CAST(value AS TYPE)`
+* **Syntax:** `CAST(value AS TYPE)` or `value::TYPE`
 * **Function type:** Scalar, other
 
 <details>
@@ -1519,6 +1519,31 @@ Returns the following:
 </details>
 
 [Learn more](sql-scalar.md#other-scalar-functions)
+
+## CBRT
+
+Calculates the cube root of `expr`.
+
+* **Syntax:** `CBRT(expr)`
+* **Function type:** Scalar, numeric
+
+<details>
+<summary>Example</summary>
+
+The following example calculates the cube root of 27.
+
+```sql
+SELECT CBRT(27) AS "cube_root"
+```
+Returns the following:
+
+| `cube_root` |
+| -- |
+| `3` |
+
+</details>
+
+[Learn more](sql-scalar.md#numeric-functions)
 
 ## CEIL
 
@@ -1706,6 +1731,30 @@ Returns the following:
 | `cosine` |  
 | -- |
 | `0.5000000000000001` |
+</details>
+
+[Learn more](sql-scalar.md#numeric-functions)
+
+## COSH
+
+Calculates the hyperbolic cosine of `expr`.
+
+* **Syntax:** `COSH(expr)`
+* **Function type:** Scalar, numeric
+
+<details>
+<summary>Example</summary>
+
+The following example calculates the hyperbolic cosine of `1`.
+
+```sql
+SELECT COSH(1) AS "hyperbolic_cosine"
+```
+Returns the following:
+
+| `hyperbolic_cosine` |
+| -- |
+| `1.5430806348152437` |
 </details>
 
 [Learn more](sql-scalar.md#numeric-functions)
@@ -2220,24 +2269,41 @@ Returns the following:
 <td>
 
 ```
-### Quantiles DirectCompactDoublesSketch SUMMARY: 
-   Empty                        : false
-   Memory, Capacity bytes       : true, 6128
-   Estimation Mode              : true
-   K                            : 128
-   N                            : 566,138
-   Levels (Needed, Total, Valid): 12, 12, 5
-   Level Bit Pattern            : 100010100011
-   BaseBufferCount              : 122
-   Combined Buffer Capacity     : 762
-   Retained Items               : 762
-   Compact Storage Bytes        : 6,128
-   Updatable Storage Bytes      : 14,368
-   Normalized Rank Error        : 1.406%
-   Normalized Rank Error (PMF)  : 1.711%
-   Min Item                     : 2.400000e+01
-   Max Item                     : 4.962000e+03
+### Classic Quantiles DirectCompactDoublesSketch SUMMARY: 
+    Empty                        : false
+    Memory, Capacity bytes       : true, 6128
+    Estimation Mode              : true
+    K                            : 128
+    N                            : 566,138
+    Levels (Needed, Total, Valid): 12, 12, 5
+    Level Bit Pattern            : 100010100011
+    Base Buffer Count            : 122
+    Combined Buffer Capacity     : 762
+    Retained Items               : 762
+    Preamble Bytes               : 16
+    Compact Storage Bytes        : 6,128
+    Updatable Storage Bytes      : 14,368
+    Normalized Rank Error        : 1.406%
+    Normalized Rank Error (PMF)  : 1.711%
+    Min Item                     : 2.400000e+01
+    Max Item                     : 4.962000e+03
 ### END SKETCH SUMMARY
+
+### DirectCompactDoublesSketch LEVELS ABOVE BASE BUF:
+    Level |  Valid |  Weight
+        0        T         2
+        1        T         4
+        2        F         8
+        3        F        16
+        4        F        32
+        5        T        64
+        6        F       128
+        7        T       256
+        8        F       512
+        9        F      1024
+       10        F      2048
+       11        T      4096
+### END LEVELS ABOVE BASE BUF
 ```
 
 </td>
@@ -2700,6 +2766,52 @@ Returns the following:
 
 [Learn more](sql-window-functions.md#window-function-reference)
 
+## FIXED_BUCKETS_HISTOGRAM
+
+Builds a fixed buckets histogram on a fixed buckets histogram column or a regular numeric column. See [Fixed buckets histogram](../development/extensions-core/approximate-histograms.md#fixed-buckets-histogram) for a description of parameters.
+
+* **Syntax:** `FIXED_BUCKETS_HISTOGRAM(expr, numBuckets, lowerLimit, upperLimit, [outlierHandlingMode])`
+* **Function type:** Aggregation
+
+<details>
+<summary>Example</summary>
+
+The following example builds a histogram on the `Distance` column from the `flight-carriers` datasource. The histogram has 10 buckets, a lower limit of zero, an upper limit of 2500, and ignores outlier values. The function returns the histogram as a Base64 string. To get the count of values in each bucket instead, see [`FIXED_BUCKETS_HISTOGRAM_COUNTS`](#fixed_buckets_histogram_counts).
+
+```sql
+SELECT FIXED_BUCKETS_HISTOGRAM("Distance", 10, 0, 2500, 'ignore') AS "histogram"
+FROM "flight-carriers"
+```
+
+</details>
+
+[Learn more](sql-aggregations.md)
+
+## FIXED_BUCKETS_HISTOGRAM_COUNTS
+
+Returns the bucket counts of a fixed buckets histogram as an array, ordered from the lowest bucket to the highest. The array doesn't include outlier values.
+
+* **Syntax:** `FIXED_BUCKETS_HISTOGRAM_COUNTS(expr)`
+* **Function type:** Scalar, sketch
+
+<details>
+<summary>Example</summary>
+
+The following example counts the values of the `Distance` column from the `flight-carriers` datasource that fall into each of five buckets between 0 and 2500.
+
+```sql
+SELECT FIXED_BUCKETS_HISTOGRAM_COUNTS(
+  FIXED_BUCKETS_HISTOGRAM("Distance", 5, 0, 2500)
+) AS "distance_counts"
+FROM "flight-carriers"
+```
+
+Returns an array with one count for each bucket. In this example, the first element is the number of flights with a distance of at least 0 and less than 500.
+
+</details>
+
+[Learn more](sql-scalar.md#fixed-buckets-histogram-functions)
+
 ## FLOOR
 
 ### Date and time
@@ -3053,6 +3165,30 @@ Returns the following:
 
 [Learn more](sql-scalar.md#numeric-functions)
 
+## HYPOT
+
+Calculates `sqrt(x*x + y*y)` without intermediate overflow or underflow.
+
+* **Syntax:** `HYPOT(x, y)`
+* **Function type:** Scalar, numeric
+
+<details>
+<summary>Example</summary>
+
+The following example computes the length of the hypotenuse of a right triangle with legs `3` and `4`.
+
+```sql
+SELECT HYPOT(3, 4) AS "hypotenuse"
+```
+Returns the following:
+
+| `hypotenuse` |
+| -- |
+| `5` |
+</details>
+
+[Learn more](sql-scalar.md#numeric-functions)
+
 ## ICONTAINS_STRING
 
 Returns true if `str` is a substring of `expr`, case-insensitive. Otherwise, returns false.
@@ -3402,6 +3538,7 @@ Extracts a primitive value from an expression at a specified path.
 If you include `RETURNING` and specify a SQL type (such as `VARCHAR`, `BIGINT`, `DOUBLE`) the function plans the query using the suggested type.
 If `RETURNING` isn't included, the function attempts to infer the type based on the context.
 If the function can't infer the type, it defaults to `VARCHAR`.  Primitive arrays can also be returned, but only if `RETURNING` is specified as an `ARRAY` type, e.g. `RETURNING VARCHAR ARRAY`.
+You can also write `expr:path` as shorthand for `JSON_VALUE(expr, '$.path')`, such as `geo_ip:city`.
 
 * **Syntax:** `JSON_VALUE(expr, path [RETURNING sqlType])`
 * **Function type:** JSON
@@ -5214,6 +5351,30 @@ Returns the following:
 
 [Learn more](sql-scalar.md#numeric-functions)
 
+## SINH
+
+Calculates the hyperbolic sine of `expr`.
+
+* **Syntax:** `SINH(expr)`
+* **Function type:** Scalar, numeric
+
+<details>
+<summary>Example</summary>
+
+The following example calculates the hyperbolic sine of `1`.
+
+```sql
+SELECT SINH(1) AS "hyperbolic_sine"
+```
+Returns the following:
+
+| `hyperbolic_sine` |
+| -- |
+| `1.1752011936438014` |
+</details>
+
+[Learn more](sql-scalar.md#numeric-functions)
+
 ## SQRT
 
 Calculates the square root of a numeric expression.
@@ -5449,7 +5610,7 @@ Alias for [`SUBSTRING`](#substring).
 
 ## SUBSTRING
 
-Returns a substring of the expression starting at a given one-based index. If `length` is omitted, extracts characters to the end of the string, otherwise returns a substring of `length` characters.
+Returns a substring of the expression starting at a given one-based index. If `length` is omitted, extracts characters to the end of the string, otherwise returns a substring of `length` characters. An `index` below 1 is treated as a position before the start of the string, so those positions count toward `length`. For example, `SUBSTRING('abc', 0, 3)` returns `ab`, not `abc`.
 
 * **Syntax:** `SUBSTRING(expr, index[, length])`
 * **Function type:** Scalar, string
@@ -5525,6 +5686,30 @@ Returns the following:
 | `tangent` |  
 | -- |
 | `1.7320508075688767` |
+</details>
+
+[Learn more](sql-scalar.md#numeric-functions)
+
+## TANH
+
+Calculates the hyperbolic tangent of `expr`.
+
+* **Syntax:** `TANH(expr)`
+* **Function type:** Scalar, numeric
+
+<details>
+<summary>Example</summary>
+
+The following example calculates the hyperbolic tangent of `1`.
+
+```sql
+SELECT TANH(1) AS "hyperbolic_tangent"
+```
+Returns the following:
+
+| `hyperbolic_tangent` |
+| -- |
+| `0.7615941559557649` |
 </details>
 
 [Learn more](sql-scalar.md#numeric-functions)

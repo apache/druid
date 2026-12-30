@@ -20,9 +20,7 @@
 package org.apache.druid.sql.calcite;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.inject.Module;
 import org.apache.druid.error.DruidException;
-import org.apache.druid.guice.DruidInjectorBuilder;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
@@ -52,7 +50,7 @@ import java.util.Set;
  * Usage:
  *
  * <pre>
- * @ComponentSuppliers( {  RealSupplier1.class, RealSupplier2.class } )
+ * &#64;ComponentSuppliers( {  RealSupplier1.class, RealSupplier2.class } )
  * public class SomeSupplier extends MultiComponentSupplier {
  * }
  * </pre>
@@ -145,12 +143,6 @@ public abstract class MultiComponentSupplier implements QueryComponentSupplier
 
   @Override
   public PlannerComponentSupplier getPlannerComponentSupplier()
-  {
-    throw unsupportedException();
-  }
-
-  @Override
-  public void configureGuice(DruidInjectorBuilder injectorBuilder, List<Module> overrideModules)
   {
     throw unsupportedException();
   }

@@ -19,7 +19,16 @@
 import { max, sum } from 'd3-array';
 
 import { AutoForm } from '../../components';
-import { countBy, deleteKeys, filterMap, groupByAsMap, oneOf, zeroDivide } from '../../utils';
+import type { NumberLike } from '../../utils';
+import {
+  countBy,
+  deleteKeys,
+  filterMap,
+  groupByAsMap,
+  isNumberLike,
+  oneOf,
+  zeroDivide,
+} from '../../utils';
 import type { InputFormat } from '../input-format/input-format';
 import type { InputSource } from '../input-source/input-source';
 
@@ -31,8 +40,8 @@ const READING_INPUT_WITH_SHUFFLE_WEIGHT = 1 - SHUFFLE_WEIGHT;
 
 export type InOut = 'in' | 'out';
 
-function simpleSum(xs: number[]) {
-  return sum(xs);
+function simpleSum(xs: NumberLike[]): number {
+  return sum(xs, x => Number(x));
 }
 
 function aggregateThings<T>(
@@ -155,7 +164,7 @@ export type ChannelCounterName = `input${number}` | 'output' | 'shuffle';
 export type CounterName = keyof StageWorkerCounter;
 
 function tallyWarningCount(warningCounter: WarningCounter): number {
-  return sum(Object.values(warningCounter), v => (typeof v === 'number' ? v : 0));
+  return sum(Object.values(warningCounter), v => (isNumberLike(v) ? Number(v) : 0));
 }
 
 function sumByKey(objs: Record<string, number>[]): Record<string, number> {
@@ -172,17 +181,18 @@ function sumByKey(objs: Record<string, number>[]): Record<string, number> {
 
 export interface ChannelCounter {
   type: 'channel';
-  rows?: number[];
-  bytes?: number[];
-  frames?: number[];
-  files?: number[];
-  totalFiles?: number[];
-  loadBytes?: number[];
-  loadTime?: number[];
-  loadWait?: number[];
-  loadFiles?: number[];
-  queries?: number[];
-  totalQueries?: number[];
+  rows?: NumberLike[];
+  bytes?: NumberLike[];
+  frames?: NumberLike[];
+  files?: NumberLike[];
+  activeFiles?: NumberLike[];
+  totalFiles?: NumberLike[];
+  loadBytes?: NumberLike[];
+  loadTime?: NumberLike[];
+  loadWait?: NumberLike[];
+  loadFiles?: NumberLike[];
+  queries?: NumberLike[];
+  totalQueries?: NumberLike[];
 }
 
 export type ChannelFields =
@@ -190,6 +200,7 @@ export type ChannelFields =
   | 'bytes'
   | 'frames'
   | 'files'
+  | 'activeFiles'
   | 'totalFiles'
   | 'loadBytes'
   | 'loadTime'
@@ -236,17 +247,14 @@ export function aggregateSortProgressCounters(
 
 export interface SegmentGenerationProgressCounter {
   type: 'segmentGenerationProgress';
-  rowsProcessed: number;
-  rowsPersisted: number;
-  rowsMerged: number;
-  rowsPushed: number;
+  rowsProcessed: NumberLike;
+  rowsPersisted: NumberLike;
+  rowsMerged: NumberLike;
+  rowsPushed: NumberLike;
 }
 
 export type SegmentGenerationProgressFields =
-  | 'rowsProcessed'
-  | 'rowsPersisted'
-  | 'rowsMerged'
-  | 'rowsPushed';
+  'rowsProcessed' | 'rowsPersisted' | 'rowsMerged' | 'rowsPushed';
 
 export interface WarningCounter {
   type: 'warnings';
@@ -298,11 +306,22 @@ export interface CpusCounter {
 
 export interface CpuCounter {
   type: 'cpu';
-  cpu: number;
-  wall: number;
+  cpu: NumberLike;
+  wall: NumberLike;
 }
 
 export interface StorageCounter {
+  type: 'storage';
+  localBytesMax?: NumberLike;
+  localBytesReserved: NumberLike;
+  localFilesWritten: NumberLike;
+  localBytesWritten: NumberLike;
+  durableFileCount: NumberLike;
+  durableBytesWritten: NumberLike;
+}
+
+// normalizeStorageCounter() has coerced these, so they are safe to do arithmetic on
+export interface NormalizedStorageCounter {
   type: 'storage';
   localBytesMax?: number;
   localBytesReserved: number;
@@ -312,7 +331,9 @@ export interface StorageCounter {
   durableBytesWritten: number;
 }
 
-function normalizeStorageCounter(s: StorageCounter | undefined): StorageCounter | undefined {
+function normalizeStorageCounter(
+  s: StorageCounter | undefined,
+): NormalizedStorageCounter | undefined {
   if (!s) return;
   return {
     type: 'storage',
@@ -340,7 +361,7 @@ export interface SimpleWideCounter {
   shuffle?: Record<ChannelFields, number>;
   segmentGenerationProgress?: SegmentGenerationProgressCounter;
   cpu?: CpusCounter;
-  storage?: StorageCounter;
+  storage?: NormalizedStorageCounter;
 }
 
 function zeroChannelFields(): Record<ChannelFields, number> {
@@ -349,6 +370,7 @@ function zeroChannelFields(): Record<ChannelFields, number> {
     bytes: 0,
     frames: 0,
     files: 0,
+    activeFiles: 0,
     totalFiles: 0,
     loadBytes: 0,
     loadTime: 0,
@@ -360,6 +382,14 @@ function zeroChannelFields(): Record<ChannelFields, number> {
 }
 
 export type Counters = Record<string, Record<string, StageWorkerCounter>>;
+
+/**
+ * Progress split into work that is done and work that is under way, each as a fraction of the whole.
+ */
+export interface ProgressParts {
+  done: number;
+  active: number;
+}
 
 export class Stages {
   static readonly QUERY_START_FACTOR = 0.05;
@@ -450,43 +480,61 @@ export class Stages {
     return zeroDivide(progress, total);
   }
 
+  /**
+   * Progress of a stage, where input files that are being read count as progress.
+   */
   stageProgress(stage: StageDefinition): number {
+    const { done, active } = this.stageProgressParts(stage);
+    return done + active;
+  }
+
+  /**
+   * Progress of a stage, split into work that is done and work that is under way (input files being read).
+   */
+  stageProgressParts(stage: StageDefinition): ProgressParts {
     switch (stage.phase) {
-      case 'READING_INPUT':
-        return (
-          (this.stageHasShuffle(stage) ? READING_INPUT_WITH_SHUFFLE_WEIGHT : 1) *
-          this.readingInputPhaseProgress(stage)
-        );
+      case 'READING_INPUT': {
+        const weight = this.stageHasShuffle(stage) ? READING_INPUT_WITH_SHUFFLE_WEIGHT : 1;
+        const { done, active } = this.readingInputPhaseProgressParts(stage);
+        return { done: weight * done, active: weight * active };
+      }
 
       case 'POST_READING':
-        return (
-          READING_INPUT_WITH_SHUFFLE_WEIGHT + SHUFFLE_WEIGHT * this.postReadingPhaseProgress(stage)
-        );
+        return {
+          done:
+            READING_INPUT_WITH_SHUFFLE_WEIGHT +
+            SHUFFLE_WEIGHT * this.postReadingPhaseProgress(stage),
+          active: 0,
+        };
 
       case 'RESULTS_READY':
       case 'FINISHED':
-        return 1;
+        return { done: 1, active: 0 };
 
       default:
-        return 0;
+        return { done: 0, active: 0 };
     }
   }
 
-  readingInputPhaseProgress(stage: StageDefinition): number {
+  readingInputPhaseProgressParts(stage: StageDefinition): ProgressParts {
     const { stages } = this;
     const { input, broadcast } = stage.definition;
 
     const inputFileCount = this.getTotalInputForStage(stage, 'totalFiles');
     if (inputFileCount) {
-      // If we know how many files there are base the progress on how many files were read
-      return (
-        sum(input, (_, i) => this.getTotalCounterForStage(stage, `input${i}`, 'files')) /
-        inputFileCount
-      );
+      // If we know how many files there are base the progress on how many files were read, and are being read
+      return {
+        done:
+          sum(input, (_, i) => this.getTotalCounterForStage(stage, `input${i}`, 'files')) /
+          inputFileCount,
+        active:
+          sum(input, (_, i) => this.getTotalCounterForStage(stage, `input${i}`, 'activeFiles')) /
+          inputFileCount,
+      };
     } else {
       // Otherwise, base it on the stage input divided by the output of all non-broadcast input stages,
       // use the segment generation counter in the special case of a segmentGenerator stage
-      return zeroDivide(
+      const done = zeroDivide(
         Stages.stageType(stage) === 'segmentGenerator'
           ? this.getTotalSegmentGenerationProgressForStage(stage, 'rowsPushed')
           : sum(input, (inputSource, i) =>
@@ -500,6 +548,7 @@ export class Stages {
             : 0,
         ),
       );
+      return { done, active: 0 };
     }
   }
 
@@ -585,7 +634,7 @@ export class Stages {
     return sum(this.getCountersForStage(stage), c => {
       const counter = c[counterName];
       if (counter?.type !== 'channel') return 0;
-      return sum(counter[field] || []);
+      return simpleSum(counter[field] || []);
     });
   }
 
@@ -608,7 +657,7 @@ export class Stages {
     if (!counters) return 0;
     return zeroDivide(
       sum(this.getCountersForStage(stage), c => {
-        const rowsToSort = c.output ? sum(c.output.rows || []) : 0;
+        const rowsToSort = c.output ? simpleSum(c.output.rows || []) : 0;
         const progressDigest = c.sortProgress?.progressDigest || 0;
         return Math.floor(rowsToSort * progressDigest);
       }),
@@ -622,7 +671,9 @@ export class Stages {
   ): number {
     const { counters } = this;
     if (!counters) return 0;
-    return sum(this.getCountersForStage(stage), c => c.segmentGenerationProgress?.[field] || 0);
+    return sum(this.getCountersForStage(stage), c =>
+      Number(c.segmentGenerationProgress?.[field] || 0),
+    );
   }
 
   getChannelCounterNamesForStage(stage: StageDefinition): ChannelCounterName[] {
@@ -649,17 +700,18 @@ export class Stages {
         const c = stageCounters[channel];
         newWideCounter[channel] = c
           ? {
-              rows: sum(c.rows || []),
-              bytes: sum(c.bytes || []),
-              frames: sum(c.frames || []),
-              files: sum(c.files || []),
-              totalFiles: sum(c.totalFiles || []),
-              loadBytes: sum(c.loadBytes || []),
-              loadTime: sum(c.loadTime || []),
-              loadWait: sum(c.loadWait || []),
-              loadFiles: sum(c.loadFiles || []),
-              queries: sum(c.queries || []),
-              totalQueries: sum(c.totalQueries || []),
+              rows: simpleSum(c.rows || []),
+              bytes: simpleSum(c.bytes || []),
+              frames: simpleSum(c.frames || []),
+              files: simpleSum(c.files || []),
+              activeFiles: simpleSum(c.activeFiles || []),
+              totalFiles: simpleSum(c.totalFiles || []),
+              loadBytes: simpleSum(c.loadBytes || []),
+              loadTime: simpleSum(c.loadTime || []),
+              loadWait: simpleSum(c.loadWait || []),
+              loadFiles: simpleSum(c.loadFiles || []),
+              queries: simpleSum(c.queries || []),
+              totalQueries: simpleSum(c.totalQueries || []),
             }
           : zeroChannelFields();
       }
@@ -684,7 +736,7 @@ export class Stages {
         // Check if the worker has any wall time recorded
         const { cpu } = stageCounters;
         if (cpu) {
-          const totalWall = sum(CPUS_COUNTER_FIELDS, field => cpu[field]?.wall || 0);
+          const totalWall = sum(CPUS_COUNTER_FIELDS, field => Number(cpu[field]?.wall || 0));
           if (totalWall > 0) return 0;
         }
 
@@ -694,10 +746,11 @@ export class Stages {
             const c = stageCounters[channel];
             if (!c) return true;
             return (
-              sum(c.rows || []) === 0 &&
-              sum(c.files || []) === 0 &&
-              sum(c.bytes || []) === 0 &&
-              sum(c.frames || []) === 0
+              simpleSum(c.rows || []) === 0 &&
+              simpleSum(c.files || []) === 0 &&
+              simpleSum(c.activeFiles || []) === 0 &&
+              simpleSum(c.bytes || []) === 0 &&
+              simpleSum(c.frames || []) === 0
             );
           }),
         );
@@ -760,15 +813,16 @@ export class Stages {
 
         for (let i = 0; i < n; i++) {
           const c = simpleCounters[i][counterName]!; // This must be defined as we initialized all the counters above
-          c.rows += channelCounter.rows?.[i] || 0;
-          c.bytes += channelCounter.bytes?.[i] || 0;
-          c.frames += channelCounter.frames?.[i] || 0;
-          c.files += channelCounter.files?.[i] || 0;
-          c.totalFiles += channelCounter.totalFiles?.[i] || 0;
-          c.loadBytes += channelCounter.loadBytes?.[i] || 0;
-          c.loadTime += channelCounter.loadTime?.[i] || 0;
-          c.loadWait += channelCounter.loadWait?.[i] || 0;
-          c.loadFiles += channelCounter.loadFiles?.[i] || 0;
+          c.rows += Number(channelCounter.rows?.[i] || 0);
+          c.bytes += Number(channelCounter.bytes?.[i] || 0);
+          c.frames += Number(channelCounter.frames?.[i] || 0);
+          c.files += Number(channelCounter.files?.[i] || 0);
+          c.activeFiles += Number(channelCounter.activeFiles?.[i] || 0);
+          c.totalFiles += Number(channelCounter.totalFiles?.[i] || 0);
+          c.loadBytes += Number(channelCounter.loadBytes?.[i] || 0);
+          c.loadTime += Number(channelCounter.loadTime?.[i] || 0);
+          c.loadWait += Number(channelCounter.loadWait?.[i] || 0);
+          c.loadFiles += Number(channelCounter.loadFiles?.[i] || 0);
         }
       }
     }

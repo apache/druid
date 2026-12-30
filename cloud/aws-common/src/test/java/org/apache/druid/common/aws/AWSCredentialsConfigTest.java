@@ -24,17 +24,17 @@ import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.inject.Scopes;
 import com.google.inject.name.Names;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.metadata.DefaultPasswordProvider;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
-import javax.validation.Validation;
-import javax.validation.Validator;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -44,13 +44,13 @@ public class AWSCredentialsConfigTest
   private static final String SOME_SECRET = "someSecret";
   private final Properties properties = new Properties();
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     cleanProperties();
   }
 
-  @After
+  @AfterEach
   public void tearDown()
   {
     cleanProperties();
@@ -82,23 +82,23 @@ public class AWSCredentialsConfigTest
   {
     final Injector injector = createInjector();
     final AWSCredentialsConfig credentialsConfig = injector.getInstance(AWSCredentialsConfig.class);
-    Assert.assertEquals("", credentialsConfig.getAccessKey().getPassword());
-    Assert.assertEquals("", credentialsConfig.getSecretKey().getPassword());
+    Assertions.assertEquals("", credentialsConfig.getAccessKey().getPassword());
+    Assertions.assertEquals("", credentialsConfig.getSecretKey().getPassword());
   }
 
   @Test
   public void testStringProperty()
   {
     final String filePath = "/path/to/credentials";
-    properties.put(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
-    properties.put(PROPERTY_PREFIX + ".accessKey", SOME_SECRET);
-    properties.put(PROPERTY_PREFIX + ".secretKey", SOME_SECRET);
+    properties.setProperty(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
+    properties.setProperty(PROPERTY_PREFIX + ".accessKey", SOME_SECRET);
+    properties.setProperty(PROPERTY_PREFIX + ".secretKey", SOME_SECRET);
 
     final Injector injector = createInjector();
     final AWSCredentialsConfig credentialsConfig = injector.getInstance(AWSCredentialsConfig.class);
-    Assert.assertEquals(filePath, credentialsConfig.getFileSessionCredentials());
-    Assert.assertEquals(SOME_SECRET, credentialsConfig.getAccessKey().getPassword());
-    Assert.assertEquals(SOME_SECRET, credentialsConfig.getSecretKey().getPassword());
+    Assertions.assertEquals(filePath, credentialsConfig.getFileSessionCredentials());
+    Assertions.assertEquals(SOME_SECRET, credentialsConfig.getAccessKey().getPassword());
+    Assertions.assertEquals(SOME_SECRET, credentialsConfig.getSecretKey().getPassword());
   }
 
   @Test
@@ -106,14 +106,14 @@ public class AWSCredentialsConfigTest
   {
     final String filePath = "/path/to/credentials";
     final String someSecret = new ObjectMapper().writeValueAsString(new DefaultPasswordProvider(SOME_SECRET));
-    properties.put(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
-    properties.put(PROPERTY_PREFIX + ".accessKey", someSecret);
-    properties.put(PROPERTY_PREFIX + ".secretKey", someSecret);
+    properties.setProperty(PROPERTY_PREFIX + ".fileSessionCredentials", filePath);
+    properties.setProperty(PROPERTY_PREFIX + ".accessKey", someSecret);
+    properties.setProperty(PROPERTY_PREFIX + ".secretKey", someSecret);
 
     final Injector injector = createInjector();
     final AWSCredentialsConfig credentialsConfig = injector.getInstance(AWSCredentialsConfig.class);
-    Assert.assertEquals(filePath, credentialsConfig.getFileSessionCredentials());
-    Assert.assertEquals(SOME_SECRET, credentialsConfig.getAccessKey().getPassword());
-    Assert.assertEquals(SOME_SECRET, credentialsConfig.getSecretKey().getPassword());
+    Assertions.assertEquals(filePath, credentialsConfig.getFileSessionCredentials());
+    Assertions.assertEquals(SOME_SECRET, credentialsConfig.getAccessKey().getPassword());
+    Assertions.assertEquals(SOME_SECRET, credentialsConfig.getSecretKey().getPassword());
   }
 }

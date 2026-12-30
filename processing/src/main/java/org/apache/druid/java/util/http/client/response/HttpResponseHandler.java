@@ -19,8 +19,8 @@
 
 package org.apache.druid.java.util.http.client.response;
 
-import org.jboss.netty.handler.codec.http.HttpChunk;
-import org.jboss.netty.handler.codec.http.HttpResponse;
+import io.netty.handler.codec.http.HttpContent;
+import io.netty.handler.codec.http.HttpResponse;
 
 /**
  * A handler for an HTTP request.
@@ -49,7 +49,18 @@ import org.jboss.netty.handler.codec.http.HttpResponse;
 public interface HttpResponseHandler<IntermediateType, FinalType>
 {
   /**
-   * Handles the initial HttpResponse object that comes back from Netty.
+   * Hands over the {@link TrafficCop} of the request before any response arrives. Aborting it ends the request also
+   * while the response is pending. The same TrafficCop goes to {@link #handleResponse} later. A handler that wraps
+   * another handler must pass this call on.
+   */
+  default void requestStarted(TrafficCop trafficCop)
+  {
+  }
+
+  /**
+   * Handles the initial HttpResponse object that comes back from Netty. Note that in Netty 4 the initial
+   * {@link HttpResponse} carries no body content; the body arrives as a stream of {@link HttpContent}
+   * objects via {@link #handleChunk}, terminated by an {@link io.netty.handler.codec.http.LastHttpContent}.
    *
    * @param response   response from Netty
    * @param trafficCop flow controller, allows resuming suspended reads
@@ -59,7 +70,7 @@ public interface HttpResponseHandler<IntermediateType, FinalType>
   ClientResponse<IntermediateType> handleResponse(HttpResponse response, TrafficCop trafficCop);
 
   /**
-   * Called for chunked responses, indicating another HttpChunk has arrived.
+   * Called for each non-last {@link HttpContent} chunk delivered by Netty.
    *
    * @param clientResponse last response returned by the prior handleResponse() or handleChunk()
    * @param chunk          the new chunk of data
@@ -69,7 +80,7 @@ public interface HttpResponseHandler<IntermediateType, FinalType>
    */
   ClientResponse<IntermediateType> handleChunk(
       ClientResponse<IntermediateType> clientResponse,
-      HttpChunk chunk,
+      HttpContent chunk,
       long chunkNum
   );
 
@@ -85,6 +96,10 @@ public interface HttpResponseHandler<IntermediateType, FinalType>
 
   void exceptionCaught(ClientResponse<IntermediateType> clientResponse, Throwable e);
 
+  /**
+   * Flow control over the connection carrying one request. Once its response has completed, calls have no effect:
+   * the connection may already be carrying the response of another request.
+   */
   interface TrafficCop
   {
     /**
@@ -98,5 +113,13 @@ public interface HttpResponseHandler<IntermediateType, FinalType>
      * @return time that backpressure was applied (channel was closed for reads)
      */
     long resume(long chunkNum);
+
+    /**
+     * Closes the underlying connection, abandoning the request and any remaining response.
+     *
+     * Intended for callers that decide they no longer need the rest of the response (for example, because the
+     * consumer of the resulting stream has been closed early)
+     */
+    void abort();
   }
 }

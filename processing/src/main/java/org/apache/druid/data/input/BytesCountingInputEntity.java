@@ -22,6 +22,7 @@ package org.apache.druid.data.input;
 import com.google.common.base.Predicate;
 import com.google.common.io.CountingInputStream;
 import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.utils.CloseableUtils;
 
 import javax.annotation.Nullable;
 import java.io.File;
@@ -57,9 +58,38 @@ public class BytesCountingInputEntity implements InputEntity
     return new BytesCountingInputStream(baseInputEntity.open(), inputStats);
   }
 
+  @Override
+  public InputStream openRaw() throws IOException
+  {
+    return new BytesCountingInputStream(baseInputEntity.openRaw(), inputStats);
+  }
+
   public InputEntity getBaseInputEntity()
   {
     return baseInputEntity;
+  }
+
+  /**
+   * Counts the length of the entity rather than the bytes that are read, so that processed bytes are the same
+   * as with {@link #fetch}.
+   */
+  @Nullable
+  @Override
+  public SeekableInput openSeekable() throws IOException
+  {
+    final SeekableInput seekableInput = baseInputEntity.openSeekable();
+    if (seekableInput == null) {
+      return null;
+    }
+
+    try {
+      inputStats.incrementProcessedBytes(seekableInput.length());
+    }
+    catch (Throwable t) {
+      throw CloseableUtils.closeAndWrapInCatch(t, seekableInput);
+    }
+
+    return seekableInput;
   }
 
   @Override

@@ -22,6 +22,7 @@ package org.apache.druid.query.groupby;
 import org.apache.druid.collections.BlockingPool;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Merging;
+import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryResourceId;
 
 import javax.annotation.Nullable;
@@ -56,7 +57,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * ASSUMPTIONS
  * There's an attempt to link various places where the merge buffers are acquired ({@link org.apache.druid.query.QueryToolChest#mergeResults})
- * and merge buffers are utilized ({@link org.apache.druid.query.QueryToolChest#mergeResults} and {@link GroupByQueryRunnerFactory.GroupByQueryRunner#mergeRunners}).
+ * and merge buffers are utilized ({@link org.apache.druid.query.QueryToolChest#mergeResults} and
+ * {@link GroupByQueryRunnerFactory#mergeRunners(QueryProcessingPool, Iterable)}).
  * However, Druid's code doesn't provide any explicit contract between the arguments of these methods, and input to {@code mergeResults} can be any runner,
  * and it should function the same. While this provides flexibility and reusability to the methods, this also necessitates that there are some assumptions
  * that the code makes implicitly, to know what type of runner is passed to mergeResults - so that the mergeResults can allocate

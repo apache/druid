@@ -383,7 +383,7 @@ The segments created with the segment locking have the _same_ major version and 
  The segment locking has been deprecated. It could have unknown bugs which potentially lead to incorrect query results.
 :::
 
-To enable segment locking, you may need to set `forceTimeChunkLock` to `false` in the [task context](#context).
+To enable segment locking, you may need to set `forceTimeChunkLock` to `false` in the [task context](#context-parameters).
 Once `forceTimeChunkLock` is unset, the task will choose a proper lock type to use automatically.
 Please note that segment lock is not always available. The most common use case where time chunk lock is enforced is
 when an overwriting task changes the segment granularity.
@@ -439,7 +439,7 @@ Task actions are overlord actions performed by tasks during their lifecycle. Som
 - `lockAcquire`: acquires a time-chunk lock on an interval for the task
 - `lockRelease`: releases a lock acquired by the task on an interval
 - `segmentTransactionalInsert`: publishes new segments created by a task and optionally overwrites and/or drops existing segments in a single transaction
-- `segmentAllocate`: allocates pending segments to a task to write rows
+- `segmentAllocate`: allocates [pending segments](../design/storage.md#indexing-and-handoff) to a task to write rows
 
 ### Batching `segmentAllocate` actions
 
@@ -466,9 +466,10 @@ The following parameters apply to all task types.
 |Property|Description|Default|
 |--------|-------|-----------|
 |`forceTimeChunkLock`|_Setting this to false is still experimental._<br/> Force to use time chunk lock. When `true`, this parameter overrides the overlord runtime property `druid.indexer.tasklock.forceTimeChunkLock` [configuration for the overlord](../configuration/index.md#overlord-operations). If neither this parameter nor the runtime property is `true`, each task automatically chooses a lock type to use. See [Locking](#locking) for more details.|`true`|
-|`priority`|Task priority|Depends on the task type. See [Priority](#priority) for more details.|
+|`priority`|Task priority|Depends on the task type. See [Priority](#lock-priority) for more details.|
 |`storeCompactionState`|Enables the task to store the compaction state of created segments in the metadata store. When `true`, the segments created by the task fill `lastCompactionState` in the segment metadata. This parameter is set automatically on compaction tasks. |`true` for compaction tasks, `false` for other task types|
 |`storeEmptyColumns`|Enables the task to store empty columns during ingestion. When `true`, Druid stores every column specified in the [`dimensionsSpec`](ingestion-spec.md#dimensionsspec). When `false`, Druid SQL queries referencing empty columns will fail. If you intend to leave `storeEmptyColumns` disabled, you should either ingest dummy data for empty columns or else not query on empty columns.<br/><br/>When set in the task context, `storeEmptyColumns` overrides the system property [`druid.indexer.task.storeEmptyColumns`](../configuration/index.md#additional-peon-configuration).|`true`|
+|`buildV10`|Whether this task writes segments in the [v10 segment format](../design/segments.md#v10-segment-file) instead of v9. When set in the task context, `buildV10` overrides the system property [`druid.indexer.task.buildV10`](../configuration/index.md#additional-peon-configuration). For SQL-based ingestion, set it in the [query context](../querying/query-context-reference.md#buildv10) and it is passed on to the worker tasks. Deep storage stores v10 segments uncompressed regardless of `druid.storage.compressionFormat`.|The value of `druid.indexer.task.buildV10`, which defaults to `false`|
 |`taskLockTimeout`|Task lock timeout in milliseconds. For more details, see [Locking](#locking).<br/><br/>When a task acquires a lock, it sends a request via HTTP and awaits until it receives a response containing the lock acquisition result. As a result, an HTTP timeout error can occur if `taskLockTimeout` is greater than `druid.server.http.maxIdleTime` of Overlords.|300000|
 |`useLineageBasedSegmentAllocation`|Enables the new lineage-based segment allocation protocol for the native Parallel task with dynamic partitioning. This option should be off during the replacing rolling upgrade from one of the Druid versions between 0.19 and 0.21 to Druid 0.22 or higher. Once the upgrade is done, it must be set to `true` to ensure data correctness.|`false` in 0.21 or earlier, `true` in 0.22 or later|
 |`lookupLoadingMode`|Controls the lookup loading behavior in tasks. This property supports three values: `ALL` mode loads all the lookups, `NONE` mode does not load any lookups and `ONLY_REQUIRED` mode loads the lookups specified with context key `lookupsToLoad`. This property must not be specified for `MSQ` and `kill` tasks as the task engine enforces `ONLY_REQUIRED` mode for `MSQWorkerTask` and `NONE` mode for `MSQControllerTask` and `kill` tasks.|`ALL`|

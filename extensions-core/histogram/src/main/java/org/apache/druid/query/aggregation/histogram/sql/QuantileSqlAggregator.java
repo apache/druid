@@ -43,6 +43,7 @@ import org.apache.druid.sql.calcite.aggregation.Aggregations;
 import org.apache.druid.sql.calcite.aggregation.SqlAggregator;
 import org.apache.druid.sql.calcite.expression.DefaultOperandTypeChecker;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
+import org.apache.druid.sql.calcite.expression.OperandType;
 import org.apache.druid.sql.calcite.parser.DruidSqlParserUtils;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.InputAccessor;
@@ -74,10 +75,11 @@ public class QuantileSqlAggregator implements SqlAggregator
       final boolean finalizeAggregations
   )
   {
+    final RexNode inputOperand = inputAccessor.getField(aggregateCall.getArgList().get(0));
     final DruidExpression input = Aggregations.toDruidExpressionForNumericAggregator(
         plannerContext,
         inputAccessor.getInputRowSignature(),
-        inputAccessor.getField(aggregateCall.getArgList().get(0))
+        inputOperand
     );
     if (input == null) {
       return null;
@@ -151,37 +153,31 @@ public class QuantileSqlAggregator implements SqlAggregator
     }
 
     // No existing match found. Create a new one.
+    final String fieldName;
+    final ColumnType fieldType;
     if (input.isDirectColumnAccess()) {
-      if (inputAccessor.getInputRowSignature()
-                       .getColumnType(input.getDirectColumn())
-                       .map(type -> type.is(ValueType.COMPLEX))
-                       .orElse(false)) {
-        aggregatorFactory = new ApproximateHistogramFoldingAggregatorFactory(
-            histogramName,
-            input.getDirectColumn(),
-            resolution,
-            numBuckets,
-            lowerLimit,
-            upperLimit,
-            false
-        );
-      } else {
-        aggregatorFactory = new ApproximateHistogramAggregatorFactory(
-            histogramName,
-            input.getDirectColumn(),
-            resolution,
-            numBuckets,
-            lowerLimit,
-            upperLimit,
-            false
-        );
-      }
+      fieldName = input.getDirectColumn();
+      fieldType = inputAccessor.getInputRowSignature().getColumnType(fieldName).orElse(null);
     } else {
-      final String virtualColumnName =
-          virtualColumnRegistry.getOrCreateVirtualColumnForExpression(input, ColumnType.FLOAT);
+      fieldType = Aggregations.getComplexTypeOrDefault(inputOperand, ColumnType.FLOAT);
+      fieldName = virtualColumnRegistry.getOrCreateVirtualColumnForExpression(input, fieldType);
+    }
+
+    // Merge the input if it is already a histogram, otherwise build a histogram from numbers.
+    if (fieldType != null && fieldType.is(ValueType.COMPLEX)) {
+      aggregatorFactory = new ApproximateHistogramFoldingAggregatorFactory(
+          histogramName,
+          fieldName,
+          resolution,
+          numBuckets,
+          lowerLimit,
+          upperLimit,
+          false
+      );
+    } else {
       aggregatorFactory = new ApproximateHistogramAggregatorFactory(
           histogramName,
-          virtualColumnName,
+          fieldName,
           resolution,
           numBuckets,
           lowerLimit,
@@ -211,7 +207,14 @@ public class QuantileSqlAggregator implements SqlAggregator
           DefaultOperandTypeChecker
               .builder()
               .operandNames("column", "probability", "resolution")
-              .operandTypes(SqlTypeFamily.ANY, SqlTypeFamily.NUMERIC, SqlTypeFamily.EXACT_NUMERIC)
+              .operandTypes(
+                  OperandType.numeric()
+                             .orComplex(ApproximateHistogramAggregatorFactory.TYPE)
+                             .coerceStrings()
+                             .nullable(),
+                  OperandType.of(SqlTypeFamily.NUMERIC),
+                  OperandType.of(SqlTypeFamily.EXACT_NUMERIC)
+              )
               .requiredOperandCount(2)
               .literalOperands(1, 2)
               .build(),

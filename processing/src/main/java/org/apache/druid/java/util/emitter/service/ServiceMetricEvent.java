@@ -31,6 +31,7 @@ import org.apache.druid.java.util.emitter.core.EventMap;
 import org.joda.time.DateTime;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -187,6 +188,25 @@ public class ServiceMetricEvent implements Event
     public Object getDimension(String dim)
     {
       return userDims.get(dim);
+    }
+
+    /**
+     * Returns a read-only view of the dimensions set on this builder.
+     */
+    public Map<String, Object> getDimensions()
+    {
+      return Collections.unmodifiableMap(userDims);
+    }
+
+    /**
+     * Removes a previously set dimension, if present, and returns this builder. Useful when a single
+     * builder is reused to emit multiple metrics and a dimension set for one metric must not leak into
+     * the others. Removing an absent dimension is a no-op.
+     */
+    public Builder removeDimension(String dim)
+    {
+      userDims.remove(dim);
+      return this;
     }
 
     public Builder setMetric(String metric, Number value)

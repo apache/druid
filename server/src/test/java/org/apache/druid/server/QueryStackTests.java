@@ -53,7 +53,7 @@ import org.apache.druid.query.expression.LookupEnabledTestExprMacroTable;
 import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.groupby.GroupByQueryConfig;
 import org.apache.druid.query.groupby.GroupByQueryRunnerFactory;
-import org.apache.druid.query.groupby.GroupByQueryRunnerTest;
+import org.apache.druid.query.groupby.GroupByQueryRunnerTestHelper;
 import org.apache.druid.query.groupby.TestGroupByBuffers;
 import org.apache.druid.query.lookup.LookupExtractorFactoryContainerProvider;
 import org.apache.druid.query.metadata.SegmentMetadataQueryConfig;
@@ -103,11 +103,13 @@ import org.apache.druid.sql.calcite.util.CacheTestHelperModule;
 import org.apache.druid.sql.calcite.util.CacheTestHelperModule.ResultCacheMode;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
-import org.apache.druid.utils.JvmUtils;
-import org.junit.Assert;
-import org.junit.rules.ExternalResource;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.extension.AfterAllCallback;
+import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.ExtensionContext;
 
 import javax.annotation.Nullable;
+
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
@@ -118,20 +120,20 @@ import java.util.Set;
  */
 public class QueryStackTests
 {
-  public static class Junit4ConglomerateRule extends ExternalResource
+  public static class ConglomerateExtension implements BeforeAllCallback, AfterAllCallback
   {
     private Closer closer;
     private QueryRunnerFactoryConglomerate conglomerate;
 
     @Override
-    protected void before()
+    public void beforeAll(ExtensionContext context)
     {
       closer = Closer.create();
       conglomerate = QueryStackTests.createQueryRunnerFactoryConglomerate(closer);
     }
 
     @Override
-    protected void after()
+    public void afterAll(ExtensionContext context)
     {
       try {
         closer.close();
@@ -187,7 +189,7 @@ public class QueryStackTests
         serverConfig,
         injector.getInstance(Cache.class),
         injector.getInstance(CacheConfig.class),
-        new SubqueryGuardrailHelper(null, JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(), 1),
+        new SubqueryGuardrailHelper(null, Runtime.getRuntime().maxMemory(), 1),
         new SubqueryCountStatsProvider(),
         new DefaultGenericQueryMetricsFactory()
     );
@@ -282,19 +284,6 @@ public class QueryStackTests
     );
   }
 
-  /**
-   * @deprecated The minTopNThreshold parameter is no longer used. Use query context to set minTopNThreshold.
-   */
-  @Deprecated
-  @SuppressWarnings("unused")
-  public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
-      final Closer closer,
-      final Integer minTopNThreshold
-  )
-  {
-    return createQueryRunnerFactoryConglomerate(closer);
-  }
-
   public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
       final Closer closer,
       final DruidProcessingConfig processingConfig
@@ -312,7 +301,7 @@ public class QueryStackTests
     final TestBufferPool testBufferPool = TestBufferPool.offHeap(COMPUTE_BUFFER_SIZE, Integer.MAX_VALUE);
     closer.register(() -> {
       // Verify that all objects have been returned to the pool.
-      Assert.assertEquals(0, testBufferPool.getOutstandingObjectCount());
+      Assertions.assertEquals(0, testBufferPool.getOutstandingObjectCount());
     });
     return testBufferPool;
   }
@@ -340,21 +329,6 @@ public class QueryStackTests
         groupByBuffers);
   }
 
-  /**
-   * @deprecated The minTopNThreshold parameter is no longer used. Use query context to set minTopNThreshold.
-   */
-  @Deprecated
-  @SuppressWarnings("unused")
-  public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
-      final Closer closer,
-      final DruidProcessingConfig processingConfig,
-      final Integer minTopNThreshold,
-      final ObjectMapper jsonMapper
-  )
-  {
-    return createQueryRunnerFactoryConglomerate(closer, processingConfig, jsonMapper);
-  }
-
   public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
       final DruidProcessingConfig processingConfig,
       final ObjectMapper jsonMapper,
@@ -378,21 +352,6 @@ public class QueryStackTests
     return conglomerate;
   }
 
-  /**
-   * @deprecated The minTopNThreshold parameter is no longer used. Use query context to set minTopNThreshold.
-   */
-  @Deprecated
-  @SuppressWarnings("unused")
-  public static QueryRunnerFactoryConglomerate createQueryRunnerFactoryConglomerate(
-      final DruidProcessingConfig processingConfig,
-      final Integer minTopNThreshold,
-      final ObjectMapper jsonMapper,
-      final TestBufferPool testBufferPool,
-      final TestGroupByBuffers groupByBuffers)
-  {
-    return createQueryRunnerFactoryConglomerate(processingConfig, jsonMapper, testBufferPool, groupByBuffers);
-  }
-
   @SuppressWarnings("rawtypes")
   public static ImmutableMap<Class<? extends Query>, QueryRunnerFactory> makeDefaultQueryRunnerFactories(
       final DruidProcessingConfig processingConfig,
@@ -400,7 +359,7 @@ public class QueryStackTests
       final TestBufferPool testBufferPool,
       final TestGroupByBuffers groupByBuffers)
   {
-    final GroupByQueryRunnerFactory groupByQueryRunnerFactory = GroupByQueryRunnerTest.makeQueryRunnerFactory(
+    final GroupByQueryRunnerFactory groupByQueryRunnerFactory = GroupByQueryRunnerTestHelper.makeQueryRunnerFactory(
         jsonMapper,
         new GroupByQueryConfig()
         {

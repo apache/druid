@@ -21,14 +21,11 @@ package org.apache.druid.storage.aliyun;
 
 import com.aliyun.oss.ClientException;
 import com.aliyun.oss.OSS;
-import com.aliyun.oss.model.AccessControlList;
 import com.aliyun.oss.model.DeleteObjectsRequest;
 import com.aliyun.oss.model.GetObjectRequest;
-import com.aliyun.oss.model.Grant;
 import com.aliyun.oss.model.OSSObject;
 import com.aliyun.oss.model.OSSObjectSummary;
 import com.aliyun.oss.model.ObjectMetadata;
-import com.aliyun.oss.model.Owner;
 import com.aliyun.oss.model.PutObjectRequest;
 import com.aliyun.oss.model.PutObjectResult;
 import com.google.common.base.Optional;
@@ -36,15 +33,15 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.common.utils.CurrentTimeMillisSupplier;
 import org.apache.druid.java.util.common.StringUtils;
+import org.easymock.Capture;
 import org.easymock.EasyMock;
-import org.easymock.EasyMockRunner;
+import org.easymock.EasyMockExtension;
 import org.easymock.EasyMockSupport;
 import org.easymock.Mock;
-import org.junit.Assert;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.annotation.Nonnull;
 import java.io.BufferedReader;
@@ -55,12 +52,10 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.stream.Collectors;
 
-@RunWith(EasyMockRunner.class)
+@ExtendWith(EasyMockExtension.class)
 public class OssTaskLogsTest extends EasyMockSupport
 {
 
@@ -85,19 +80,35 @@ public class OssTaskLogsTest extends EasyMockSupport
   @Mock
   private OSS ossClient;
 
-  @Rule
-  public final TemporaryFolder tempFolder = new TemporaryFolder();
+  @TempDir
+  public File tempFolder;
 
   @Test
   public void testTaskLogsPushWithAclDisabled() throws Exception
   {
-    String ownerId = "test_owner";
-    String ownerDisplayName = "test_owner";
+    final Capture<PutObjectRequest> upload = EasyMock.newCapture();
+    EasyMock.expect(ossClient.putObject(EasyMock.capture(upload))).andReturn(new PutObjectResult()).once();
+    EasyMock.replay(ossClient);
 
-    List<Grant> grantList = testPushInternal(true, ownerId, ownerDisplayName);
+    final OssTaskLogsConfig config = new OssTaskLogsConfig();
+    config.setDisableAcl(true);
+    config.setBucket(TEST_BUCKET);
+    config.setPrefix(TEST_PREFIX);
+    final File logFile = new File(tempFolder, "test_log_file");
+    Assertions.assertTrue(logFile.createNewFile());
+    final OssTaskLogs taskLogs = new OssTaskLogs(
+        ossClient,
+        config,
+        new OssInputDataConfig(),
+        new CurrentTimeMillisSupplier()
+    );
+    taskLogs.pushTaskLog(KEY_1, logFile);
 
-    Assert.assertNotNull("Grant list should not be null", grantList);
-    Assert.assertEquals("Grant list should be empty as ACL is disabled", 0, grantList.size());
+    Assertions.assertEquals(TEST_BUCKET, upload.getValue().getBucketName());
+    Assertions.assertEquals(TEST_PREFIX + "/" + KEY_1 + "/log", upload.getValue().getKey());
+    Assertions.assertSame(logFile, upload.getValue().getFile());
+    // Only the upload was expected: looking up or changing an ACL must fail this test.
+    EasyMock.verify(ossClient);
   }
 
   @Test
@@ -192,7 +203,7 @@ public class OssTaskLogsTest extends EasyMockSupport
       ioExceptionThrown = true;
     }
 
-    Assert.assertTrue(ioExceptionThrown);
+    Assertions.assertTrue(ioExceptionThrown);
 
     EasyMock.verify(ossClient, timeSupplier);
   }
@@ -279,7 +290,7 @@ public class OssTaskLogsTest extends EasyMockSupport
       ioExceptionThrown = true;
     }
 
-    Assert.assertTrue(ioExceptionThrown);
+    Assertions.assertTrue(ioExceptionThrown);
 
     EasyMock.verify(ossClient, timeSupplier);
   }
@@ -300,12 +311,13 @@ public class OssTaskLogsTest extends EasyMockSupport
 
     OssTaskLogs ossTaskLogs = getOssTaskLogs();
     Optional<InputStream> inputStreamOptional = ossTaskLogs.streamTaskLog(KEY_1, 0);
-    String taskLogs = new BufferedReader(
-        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))
-        .lines()
-        .collect(Collectors.joining("\n"));
+    final String taskLogs;
+    try (final BufferedReader reader = new BufferedReader(
+        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))) {
+      taskLogs = reader.lines().collect(Collectors.joining("\n"));
+    }
 
-    Assert.assertEquals(LOG_CONTENTS, taskLogs);
+    Assertions.assertEquals(LOG_CONTENTS, taskLogs);
   }
 
   @Test
@@ -324,12 +336,13 @@ public class OssTaskLogsTest extends EasyMockSupport
 
     OssTaskLogs ossTaskLogs = getOssTaskLogs();
     Optional<InputStream> inputStreamOptional = ossTaskLogs.streamTaskLog(KEY_1, 1);
-    String taskLogs = new BufferedReader(
-        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))
-        .lines()
-        .collect(Collectors.joining("\n"));
+    final String taskLogs;
+    try (final BufferedReader reader = new BufferedReader(
+        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))) {
+      taskLogs = reader.lines().collect(Collectors.joining("\n"));
+    }
 
-    Assert.assertEquals(LOG_CONTENTS.substring(1), taskLogs);
+    Assertions.assertEquals(LOG_CONTENTS.substring(1), taskLogs);
   }
 
   @Test
@@ -347,13 +360,15 @@ public class OssTaskLogsTest extends EasyMockSupport
     EasyMock.replay(ossClient);
 
     OssTaskLogs ossTaskLogs = getOssTaskLogs();
-    Optional<InputStream> inputStreamOptional = ossTaskLogs.streamTaskLog(KEY_1, -1 * (LOG_CONTENTS.length() - 1));
-    String taskLogs = new BufferedReader(
-        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))
-        .lines()
-        .collect(Collectors.joining("\n"));
+    final Optional<InputStream> inputStreamOptional =
+        ossTaskLogs.streamTaskLog(KEY_1, 1L - LOG_CONTENTS.length());
+    final String taskLogs;
+    try (final BufferedReader reader = new BufferedReader(
+        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))) {
+      taskLogs = reader.lines().collect(Collectors.joining("\n"));
+    }
 
-    Assert.assertEquals(LOG_CONTENTS.substring(1), taskLogs);
+    Assertions.assertEquals(LOG_CONTENTS.substring(1), taskLogs);
   }
 
 
@@ -373,12 +388,13 @@ public class OssTaskLogsTest extends EasyMockSupport
 
     OssTaskLogs ossTaskLogs = getOssTaskLogs();
     Optional<InputStream> inputStreamOptional = ossTaskLogs.streamTaskReports(KEY_1);
-    String report = new BufferedReader(
-        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))
-        .lines()
-        .collect(Collectors.joining("\n"));
+    final String report;
+    try (final BufferedReader reader = new BufferedReader(
+        new InputStreamReader(inputStreamOptional.get(), StandardCharsets.UTF_8))) {
+      report = reader.lines().collect(Collectors.joining("\n"));
+    }
 
-    Assert.assertEquals(REPORT_CONTENTS, report);
+    Assertions.assertEquals(REPORT_CONTENTS, report);
   }
 
   @Nonnull
@@ -391,39 +407,5 @@ public class OssTaskLogsTest extends EasyMockSupport
     inputDataConfig.setMaxListingLength(MAX_KEYS);
     OssTaskLogs taskLogs = new OssTaskLogs(ossClient, config, inputDataConfig, timeSupplier);
     return taskLogs;
-  }
-
-  private List<Grant> testPushInternal(boolean disableAcl, String ownerId, String ownerDisplayName) throws Exception
-  {
-    EasyMock.expect(ossClient.putObject(EasyMock.anyObject()))
-            .andReturn(new PutObjectResult())
-            .once();
-
-    AccessControlList aclExpected = new AccessControlList();
-    aclExpected.setOwner(new Owner(ownerId, ownerDisplayName));
-
-    EasyMock.expect(ossClient.getBucketAcl(TEST_BUCKET))
-            .andReturn(aclExpected)
-            .once();
-
-    EasyMock.expect(ossClient.putObject(EasyMock.anyObject(PutObjectRequest.class)))
-            .andReturn(new PutObjectResult())
-            .once();
-
-    EasyMock.replay(ossClient);
-
-    OssTaskLogsConfig config = new OssTaskLogsConfig();
-    config.setDisableAcl(disableAcl);
-    config.setBucket(TEST_BUCKET);
-    CurrentTimeMillisSupplier timeSupplier = new CurrentTimeMillisSupplier();
-    OssInputDataConfig inputDataConfig = new OssInputDataConfig();
-    OssTaskLogs taskLogs = new OssTaskLogs(ossClient, config, inputDataConfig, timeSupplier);
-
-    String taskId = "index_test-datasource_2019-06-18T13:30:28.887Z";
-    File logFile = tempFolder.newFile("test_log_file");
-
-    taskLogs.pushTaskLog(taskId, logFile);
-
-    return new ArrayList<>(aclExpected.getGrants());
   }
 }

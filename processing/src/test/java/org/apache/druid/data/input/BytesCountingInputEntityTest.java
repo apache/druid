@@ -22,24 +22,23 @@ package org.apache.druid.data.input;
 import org.apache.druid.data.input.impl.ByteEntity;
 import org.apache.druid.data.input.impl.FileEntity;
 import org.apache.druid.data.input.impl.InputStatsImpl;
-import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.testing.TemporaryFolderExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.Arrays;
 
 public class BytesCountingInputEntityTest
 {
-  @TempDir
-  private Path tempDir;
+  @RegisterExtension
+  public final TemporaryFolderExtension temporaryFolder = TemporaryFolderExtension.testCaseScoped();
 
   private InputStats inputStats;
 
@@ -53,11 +52,11 @@ public class BytesCountingInputEntityTest
   public void testFetch() throws IOException
   {
     final int fileSize = 200;
-    final File sourceFile = tempDir.resolve("testWithFileEntity").toFile();
+    final File sourceFile = temporaryFolder.newFile("testWithFileEntity");
     writeBytesToFile(sourceFile, fileSize);
 
     final BytesCountingInputEntity inputEntity = new BytesCountingInputEntity(new FileEntity(sourceFile), inputStats);
-    inputEntity.fetch(FileUtils.createTempDirInLocation(tempDir, "fetch1"), new byte[50]);
+    inputEntity.fetch(temporaryFolder.newFolder(), new byte[50]);
     Assertions.assertEquals(fileSize, inputStats.getProcessedBytes());
   }
 
@@ -65,7 +64,7 @@ public class BytesCountingInputEntityTest
   public void testFetchFromPartiallyReadFile() throws IOException
   {
     final int fileSize = 200;
-    final File sourceFile = tempDir.resolve("testWithFileEntity2").toFile();
+    final File sourceFile = temporaryFolder.newFile("testWithFileEntity2");
     writeBytesToFile(sourceFile, fileSize);
 
     final int bufferSize = 50;
@@ -77,14 +76,14 @@ public class BytesCountingInputEntityTest
     Assertions.assertEquals(bufferSize, inputStats.getProcessedBytes());
 
     // Read the whole file again
-    inputEntity.fetch(FileUtils.createTempDirInLocation(tempDir, "fetch2"), intermediateBuffer);
+    inputEntity.fetch(temporaryFolder.newFolder(), intermediateBuffer);
     Assertions.assertEquals(fileSize + bufferSize, inputStats.getProcessedBytes());
   }
 
   @Test
   public void testFetchFromDirectory() throws IOException
   {
-    final File sourceDir = FileUtils.createTempDirInLocation(tempDir, "testWithDirectory");
+    final File sourceDir = temporaryFolder.newFolder("testWithDirectory");
 
     final int fileSize1 = 100;
     final File sourceFile1 = new File(sourceDir, "file1");
@@ -95,7 +94,7 @@ public class BytesCountingInputEntityTest
     writeBytesToFile(sourceFile2, fileSize2);
 
     final BytesCountingInputEntity inputEntity = new BytesCountingInputEntity(new FileEntity(sourceDir), inputStats);
-    inputEntity.fetch(FileUtils.createTempDirInLocation(tempDir, "fetch3"), new byte[1000]);
+    inputEntity.fetch(temporaryFolder.newFolder(), new byte[1000]);
     Assertions.assertEquals(fileSize1 + fileSize2, inputStats.getProcessedBytes());
   }
 
@@ -124,6 +123,54 @@ public class BytesCountingInputEntityTest
     );
     inputEntity.open().read(new byte[bufferSize]);
     Assertions.assertEquals(bufferSize, inputStats.getProcessedBytes());
+  }
+
+  @Test
+  public void testOpenSeekableCountsLengthOfEntity() throws IOException
+  {
+    final byte[] bytes = new byte[100];
+    final SeekableInput seekableInput = new SeekableInput()
+    {
+      @Override
+      public long length()
+      {
+        return bytes.length;
+      }
+
+      @Override
+      public void readFully(long position, byte[] buf, int off, int len)
+      {
+        System.arraycopy(bytes, (int) position, buf, off, len);
+      }
+
+      @Override
+      public void close()
+      {
+      }
+    };
+    final BytesCountingInputEntity inputEntity = new BytesCountingInputEntity(
+        new ByteEntity(bytes)
+        {
+          @Override
+          public SeekableInput openSeekable()
+          {
+            return seekableInput;
+          }
+        },
+        inputStats
+    );
+
+    inputEntity.openSeekable().readFully(10, new byte[5], 0, 5);
+    Assertions.assertEquals(bytes.length, inputStats.getProcessedBytes());
+  }
+
+  @Test
+  public void testOpenSeekableUnsupported() throws IOException
+  {
+    final BytesCountingInputEntity inputEntity =
+        new BytesCountingInputEntity(new ByteEntity(new byte[100]), inputStats);
+    Assertions.assertNull(inputEntity.openSeekable());
+    Assertions.assertEquals(0, inputStats.getProcessedBytes());
   }
 
   private void writeBytesToFile(File sourceFile, int numBytes) throws IOException

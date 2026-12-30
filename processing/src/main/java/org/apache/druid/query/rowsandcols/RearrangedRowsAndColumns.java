@@ -158,7 +158,7 @@ public class RearrangedRowsAndColumns implements RowsAndColumns
             @Override
             public int compareRows(int lhsRowNum, int rhsRowNum)
             {
-              return accessor.compareRows(pointers[lhsRowNum], pointers[start + rhsRowNum]);
+              return accessor.compareRows(pointers[start + lhsRowNum], pointers[start + rhsRowNum]);
             }
           }
       );

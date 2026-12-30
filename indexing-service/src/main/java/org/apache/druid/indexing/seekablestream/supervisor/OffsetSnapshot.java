@@ -20,7 +20,9 @@
 package org.apache.druid.indexing.seekablestream.supervisor;
 
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Maps;
+import com.google.common.collect.Sets;
 
 import javax.annotation.Nullable;
 import java.util.Map;
@@ -85,5 +87,23 @@ public final class OffsetSnapshot<PartitionIdType, SequenceOffsetType>
   public ImmutableMap<PartitionIdType, SequenceOffsetType> getLatestOffsetsFromStream()
   {
     return latestOffsetsFromStream;
+  }
+
+  /**
+   * Partitions which have an ingested offset (from tasks or the metadata store)
+   * but are not present in {@link #getLatestOffsetsFromStream()}.
+   */
+  public ImmutableSet<PartitionIdType> getMissingStreamPartitions()
+  {
+    return ImmutableSet.copyOf(Sets.difference(highestIngestedOffsets.keySet(), latestOffsetsFromStream.keySet()));
+  }
+
+  /**
+   * Partitions present in {@link #getLatestOffsetsFromStream()} which do not have
+   * an ingested offset (from tasks or the metadata store).
+   */
+  public ImmutableSet<PartitionIdType> getMissingTaskPartitions()
+  {
+    return ImmutableSet.copyOf(Sets.difference(latestOffsetsFromStream.keySet(), highestIngestedOffsets.keySet()));
   }
 }

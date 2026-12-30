@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -51,6 +52,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -69,6 +72,8 @@ import java.util.stream.Collectors;
 public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
 {
   private final List<SpillingGrouper<KeyType>> groupers;
+  // Preserve each worker's buffer assignment across tasks, without keeping query state on idle pooled workers.
+  private final ConcurrentMap<Thread, SpillingGrouper<KeyType>> threadGroupers = new ConcurrentHashMap<>();
   private final ThreadLocal<SpillingGrouper<KeyType>> threadLocalGrouper;
   private final AtomicInteger threadNumber = new AtomicInteger();
   private volatile boolean spilling = false;
@@ -95,6 +100,7 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
   @Nullable
   private final ParallelCombiner<KeyType> parallelCombiner;
   private final boolean mergeThreadLocal;
+  private final long minSpillFileSize;
   private final GroupByStatsProvider.PerQueryStats perQueryStats;
 
   private volatile boolean initialized = false;
@@ -141,6 +147,7 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
         groupByQueryConfig.getIntermediateCombineDegree(),
         groupByQueryConfig.getNumParallelCombineThreads(),
         groupByQueryConfig.isMergeThreadLocal(),
+        groupByQueryConfig.getMinSpillFileSize(),
         perQueryStats
     );
   }
@@ -167,6 +174,7 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
       final int intermediateCombineDegree,
       final int numParallelCombineThreads,
       final boolean mergeThreadLocal,
+      final long minSpillFileSize,
       final GroupByStatsProvider.PerQueryStats perQueryStats
   )
   {
@@ -179,7 +187,7 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
     );
 
     this.groupers = new ArrayList<>(concurrencyHint);
-    this.threadLocalGrouper = ThreadLocal.withInitial(() -> groupers.get(threadNumber.getAndIncrement()));
+    this.threadLocalGrouper = ThreadLocal.withInitial(this::getThreadGrouper);
 
     this.bufferSupplier = bufferSupplier;
     this.columnSelectorFactory = columnSelectorFactory;
@@ -217,6 +225,7 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
     }
 
     this.mergeThreadLocal = mergeThreadLocal;
+    this.minSpillFileSize = minSpillFileSize;
     this.perQueryStats = perQueryStats;
   }
 
@@ -245,6 +254,7 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
                 limitSpec,
                 sortHasNonGroupingFields,
                 sliceSize,
+                minSpillFileSize,
                 perQueryStats
             );
             grouper.init();
@@ -319,6 +329,22 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
         return tlGrouper.aggregate(key, keyHash);
       }
     }
+  }
+
+  @Override
+  public void clearThreadLocalState()
+  {
+    threadLocalGrouper.remove();
+  }
+
+  private SpillingGrouper<KeyType> getThreadGrouper()
+  {
+    final Thread thread = Thread.currentThread();
+    final SpillingGrouper<KeyType> grouper = threadGroupers.get(thread);
+    if (grouper != null) {
+      return grouper;
+    }
+    return threadGroupers.computeIfAbsent(thread, ignored -> groupers.get(threadNumber.getAndIncrement()));
   }
 
   @Override
@@ -452,7 +478,9 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
     }
     catch (ExecutionException e) {
       GuavaUtils.cancelAll(true, future, futures);
-      throw new RuntimeException(e.getCause());
+      Throwable cause = e.getCause();
+      Throwables.throwIfUnchecked(cause);
+      throw new RuntimeException(cause);
     }
   }
 
@@ -496,7 +524,12 @@ public class ConcurrentGrouper<KeyType> implements Grouper<KeyType>
   {
     if (!closed) {
       closed = true;
-      groupers.forEach(SpillingGrouper::close);
+      try {
+        groupers.forEach(SpillingGrouper::close);
+      }
+      finally {
+        threadGroupers.clear();
+      }
     }
   }
 

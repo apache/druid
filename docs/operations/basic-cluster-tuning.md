@@ -23,7 +23,7 @@ title: "Basic cluster tuning"
   -->
 
 
-This document provides basic guidelines for configuration properties and cluster architecture considerations related to performance tuning of an Apache Druid deployment.
+This document provides basic guidelines for configuration properties and cluster architecture considerations related to performance tuning of an Apache&circledR; Druid deployment.
 
 Please note that this document provides general guidelines and rules-of-thumb: these are not absolute, universal rules for cluster tuning, and this introductory guide is not an exhaustive description of all Druid tuning properties, which are described in the [configuration reference](../configuration/index.md).
 
@@ -304,9 +304,7 @@ The Router has light resource requirements, as it proxies requests to Brokers wi
 
 You can assign it 256MiB heap as a starting point, growing it if needed.
 
-<a name="processing-threads-buffers"></a>
-
-## Guidelines for processing threads and buffers
+## Guidelines for processing threads and buffers {/* #processing-threads-buffers */}
 
 ### Processing threads
 
@@ -349,9 +347,7 @@ Druid can emit metrics that help you right-size merge buffers and related GroupB
 
 - `groupBy/maxMergeDictionarySize`: peak on-heap merge dictionary size in bytes for any single GroupBy query. If this approaches `druid.query.groupBy.maxMergingDictionarySize`, queries may spill to disk if `druid.query.groupBy.maxOnDiskStorage` is configured or fail. If this happens, consider increasing the dictionary size limit.
 
-<a name="connection-pool"></a>
-
-## Connection pool guidelines
+## Connection pool guidelines {/* #connection-pool */}
 
 Each Druid process has a configuration property for the number of HTTP connection handling threads, `druid.server.http.numThreads`.
 

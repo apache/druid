@@ -71,12 +71,13 @@ public class Bitmap64ExactCountPostAggregator implements PostAggregator
     return ArithmeticPostAggregator.DEFAULT_COMPARATOR;
   }
 
+  @Nullable
   @Override
   @JsonProperty
   public Object compute(Map<String, Object> combinedAggregators)
   {
     Object value = combinedAggregators.get(fieldName);
-    return ((Bitmap64) value).getCardinality();
+    return value == null ? null : ((Bitmap64) value).getCardinality();
   }
 
   @Override

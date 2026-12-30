@@ -25,7 +25,6 @@ import com.fasterxml.jackson.dataformat.smile.SmileFactory;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.MapBasedInputRow;
@@ -46,7 +45,9 @@ import org.apache.druid.query.BySegmentQueryRunner;
 import org.apache.druid.query.DirectQueryProcessingPool;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.FinalizeResultsQueryRunner;
+import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.Query;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
@@ -54,6 +55,7 @@ import org.apache.druid.query.QueryToolChest;
 import org.apache.druid.query.QueryWatcher;
 import org.apache.druid.query.TestBufferPool;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.groupby.orderby.DefaultLimitSpec;
@@ -75,10 +77,10 @@ import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.segment.writeout.OffHeapMemorySegmentWriteOutMediumFactory;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.SegmentId;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -143,7 +145,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
         .build();
   }
 
-  @Before
+  @BeforeEach
   public void setup() throws Exception
   {
     tmpDir = FileUtils.createTempDir();
@@ -266,8 +268,8 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
 
     resourceCloser.register(() -> {
       // Verify that all objects have been returned to the pools.
-      Assert.assertEquals(0, mergePool.getOutstandingObjectCount());
-      Assert.assertEquals(0, tooSmallMergePool.getOutstandingObjectCount());
+      Assertions.assertEquals(0, mergePool.getOutstandingObjectCount());
+      Assertions.assertEquals(0, tooSmallMergePool.getOutstandingObjectCount());
     });
 
     final GroupByQueryConfig config = new GroupByQueryConfig()
@@ -369,7 +371,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
     );
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception
   {
     for (IncrementalIndex incrementalIndex : incrementalIndices) {
@@ -486,10 +488,10 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
         "metA", 150L
     );
 
-    Assert.assertEquals(3, results.size());
-    Assert.assertEquals(expectedRow0, results.get(0));
-    Assert.assertEquals(expectedRow1, results.get(1));
-    Assert.assertEquals(expectedRow2, results.get(2));
+    Assertions.assertEquals(3, results.size());
+    Assertions.assertEquals(expectedRow0, results.get(0));
+    Assertions.assertEquals(expectedRow1, results.get(1));
+    Assertions.assertEquals(expectedRow2, results.get(2));
   }
 
   @Test
@@ -500,7 +502,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
     QueryToolChest<ResultRow, GroupByQuery> toolChest = groupByFactory.getToolchest();
     QueryRunner<ResultRow> theRunner = new FinalizeResultsQueryRunner<ResultRow>(
         (queryPlus, responseContext) -> toolChest.mergeResults(
-            groupByFactory.mergeRunners(executorService, getRunner1())
+            groupByFactory.mergeRunners(new ForwardingQueryProcessingPool(executorService), getRunner1())
         ).run(GroupByQueryRunnerTestHelper.populateResourceId(queryPlus), responseContext),
         (QueryToolChest) toolChest
     );
@@ -508,7 +510,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
     QueryToolChest<ResultRow, GroupByQuery> tooSmalltoolChest = tooSmallGroupByFactory.getToolchest();
     QueryRunner<ResultRow> theRunner2 = new FinalizeResultsQueryRunner<ResultRow>(
         (queryPlus, responseContext) -> tooSmalltoolChest.mergeResults(
-            tooSmallGroupByFactory.mergeRunners(executorService, getRunner2())
+            tooSmallGroupByFactory.mergeRunners(new ForwardingQueryProcessingPool(executorService), getRunner2())
         ).run(GroupByQueryRunnerTestHelper.populateResourceId(queryPlus), responseContext),
         (QueryToolChest) tooSmalltoolChest
     );
@@ -554,12 +556,7 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
             )
         )
         .setGranularity(Granularities.ALL)
-        .setContext(
-            ImmutableMap.of(
-                GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN,
-                true
-            )
-        )
+        .setContext(QueryContext.ofMap(QueryContextParameters.FORCE_LIMIT_PUSH_DOWN, true))
         .build();
 
     Sequence<ResultRow> queryResult = theRunner3.run(
@@ -587,10 +584,10 @@ public class GroupByLimitPushDownInsufficientBufferTest extends InitializedNullH
         "metA", 190L
     );
 
-    Assert.assertEquals(3, results.size());
-    Assert.assertEquals(expectedRow0, results.get(0));
-    Assert.assertEquals(expectedRow1, results.get(1));
-    Assert.assertEquals(expectedRow2, results.get(2));
+    Assertions.assertEquals(3, results.size());
+    Assertions.assertEquals(expectedRow0, results.get(0));
+    Assertions.assertEquals(expectedRow1, results.get(1));
+    Assertions.assertEquals(expectedRow2, results.get(2));
   }
 
   private List<QueryRunner<ResultRow>> getRunner1()

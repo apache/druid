@@ -147,7 +147,8 @@ public final class Closer implements Closeable
   {
     Preconditions.checkNotNull(e);
     thrown = e;
-    Throwables.propagateIfPossible(e, IOException.class);
+    Throwables.throwIfInstanceOf(e, IOException.class);
+    Throwables.throwIfUnchecked(e);
     throw new RuntimeException(e);
   }
 
@@ -179,7 +180,8 @@ public final class Closer implements Closeable
     }
 
     if (thrown == null && throwable != null) {
-      Throwables.propagateIfPossible(throwable, IOException.class);
+      Throwables.throwIfInstanceOf(throwable, IOException.class);
+      Throwables.throwIfUnchecked(throwable);
       throw new AssertionError(throwable); // not possible
     }
   }

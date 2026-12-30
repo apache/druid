@@ -40,6 +40,7 @@ import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.logger.Logger;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +52,8 @@ import java.util.Map;
 public class DefaultK8sApiClient implements K8sApiClient
 {
   private static final Logger LOGGER = new Logger(DefaultK8sApiClient.class);
+  private static final TypeReference<Watch.Response<V1Pod>> WATCH_POD_RESPONSE_TYPE_REFERENCE =
+      new TypeReference<>() {};
 
   private final ApiClient realK8sClient;
   private final CoreV1Api coreV1Api;
@@ -184,9 +187,7 @@ public class DefaultK8sApiClient implements K8sApiClient
                   true,
                   null
               ),
-              new TypeReference<Watch.Response<V1Pod>>()
-              {
-              }.getType()
+              WATCH_POD_RESPONSE_TYPE_REFERENCE.getType()
           );
 
       return new WatchResult()
@@ -194,7 +195,7 @@ public class DefaultK8sApiClient implements K8sApiClient
         private Watch.Response<DiscoveryDruidNodeAndResourceVersion> obj;
 
         @Override
-        public boolean hasNext() throws SocketTimeoutException
+        public boolean hasNext() throws IOException
         {
           try {
             while (watch.hasNext()) {
@@ -263,8 +264,14 @@ public class DefaultK8sApiClient implements K8sApiClient
                 return true;
               } else if (item != null && item.type != null && item.type.equals(WatchResult.BOOKMARK)) {
                 // Events with type BOOKMARK will only contain resourceVersion and no metadata. See
-                // Kubernetes API documentation for details.
-                LOGGER.debug("BOOKMARK event fired, no nothing, only update resourceVersion");
+                // Kubernetes API documentation for details. Build a response carrying just the
+                //updated resourceVersion; otherwise obj would still hold the previous event (or
+                // null on the first event), corrupting the caller's resourceVersion tracking.
+                LOGGER.debug("BOOKMARK event fired, only updating resourceVersion");
+                obj = new Watch.Response<>(
+                        WatchResult.BOOKMARK,
+                        new DiscoveryDruidNodeAndResourceVersion(
+                                item.object.getMetadata().getResourceVersion(), null));
                 return true;
               } else {
                 LOGGER.error("WTH! item or item.type is NULL");
@@ -274,9 +281,11 @@ public class DefaultK8sApiClient implements K8sApiClient
           catch (RuntimeException ex) {
             if (ex.getCause() instanceof SocketTimeoutException) {
               throw (SocketTimeoutException) ex.getCause();
-            } else {
-              throw ex;
             }
+            if (ex.getCause() instanceof IOException && !(ex.getCause() instanceof InterruptedIOException)) {
+              throw new ChannelResetException(ex.getCause());
+            }
+            throw ex;
           }
 
           return false;

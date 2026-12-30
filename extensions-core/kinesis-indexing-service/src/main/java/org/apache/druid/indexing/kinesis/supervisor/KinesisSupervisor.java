@@ -22,6 +22,7 @@ package org.apache.druid.indexing.kinesis.supervisor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.common.base.Objects;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.common.aws.AWSCredentialsConfig;
@@ -94,7 +95,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
       final TaskMaster taskMaster,
       final IndexerMetadataStorageCoordinator indexerMetadataStorageCoordinator,
       final KinesisIndexTaskClientFactory taskClientFactory,
-      final ObjectMapper mapper,
+      final JsonMapper mapper,
       final KinesisSupervisorSpec spec,
       final RowIngestionMetersFactory rowIngestionMetersFactory,
       final AWSCredentialsConfig awsCredentialsConfig
@@ -133,6 +134,9 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
     return new KinesisIndexTaskIOConfig(
         groupId,
         baseSequenceName,
+        null,
+        null,
+        null,
         new SeekableStreamStartSequenceNumbers<>(
             ioConfig.getStream(),
             startPartitions,
@@ -147,7 +151,8 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
         ioConfig.getFetchDelayMillis(),
         ioConfig.getAwsAssumedRoleArn(),
         ioConfig.getAwsExternalId(),
-        ioConfig.getTaskDuration().getStandardMinutes()
+        ioConfig.getTaskDuration().getStandardMinutes(),
+        ioConfig.getBoundedStreamConfig()  // Pass through bounded config
     );
   }
 
@@ -174,7 +179,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
           taskId,
           spec.getId(),
           new TaskResource(baseSequenceName, 1),
-          spec.getDataSchema(),
+          spec.getSpec().getDataSchema(),
           (KinesisIndexTaskTuningConfig) taskTuningConfig,
           (KinesisIndexTaskIOConfig) taskIoConfig,
           context,
@@ -190,8 +195,8 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
   @Override
   protected RecordSupplier<String, String, KinesisRecordEntity> setupRecordSupplier() throws RuntimeException
   {
-    KinesisSupervisorIOConfig ioConfig = spec.getIoConfig();
-    KinesisIndexTaskTuningConfig taskTuningConfig = spec.getTuningConfig();
+    final KinesisSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
+    final KinesisIndexTaskTuningConfig taskTuningConfig = spec.getSpec().getTuningConfig();
 
     return new KinesisRecordSupplier(
         KinesisRecordSupplier.getAmazonKinesisClient(
@@ -226,7 +231,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
     if (index < 0) {
       return index;
     }
-    return availablePartitions.indexOf(partitionId) % spec.getIoConfig().getTaskCount();
+    return availablePartitions.indexOf(partitionId) % spec.getSpec().getIOConfig().getTaskCount();
   }
 
   @Override
@@ -271,11 +276,11 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
       boolean includeOffsets
   )
   {
-    KinesisSupervisorIOConfig ioConfig = spec.getIoConfig();
+    final KinesisSupervisorIOConfig ioConfig = spec.getSpec().getIOConfig();
     Map<String, Long> partitionLag = getTimeLagPerPartition(getHighestCurrentOffsets());
     return new KinesisSupervisorReportPayload(
         spec.getId(),
-        spec.getDataSchema().getDataSource(),
+        spec.getSpec().getDataSchema().getDataSource(),
         ioConfig.getStream(),
         numPartitions,
         ioConfig.getReplicas(),
@@ -317,7 +322,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
   }
 
   @Override
-  protected SeekableStreamDataSourceMetadata<String, String> createDataSourceMetaDataForReset(
+  public SeekableStreamDataSourceMetadata<String, String> createDataSourceMetaDataForReset(
       String stream,
       Map<String, String> map
   )
@@ -332,7 +337,7 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
   }
 
   @Override
-  protected void updatePartitionLagFromStream()
+  public void updatePartitionLagFromStream()
   {
     KinesisRecordSupplier supplier = (KinesisRecordSupplier) recordSupplier;
     // this recordSupplier method is thread safe, so does not need to acquire the recordSupplierLock
@@ -382,9 +387,35 @@ public class KinesisSupervisor extends SeekableStreamSupervisor<String, String, 
   }
 
   @Override
+  protected boolean isOffsetAtOrBeyond(String current, String target)
+  {
+    return KinesisSequenceNumber.of(current).compareTo(KinesisSequenceNumber.of(target)) >= 0;
+  }
+
+  @Override
+  protected String createPartitionIdFromString(String partitionIdString)
+  {
+    // Kinesis uses String as partition ID, so just return the string as-is
+    return partitionIdString;
+  }
+
+  @Override
+  protected String createSequenceOffsetFromObject(Object offsetObj)
+  {
+    // Kinesis uses String as sequence offset
+    return offsetObj.toString();
+  }
+
+  @Override
   protected boolean useExclusiveStartSequenceNumberForNonFirstSequence()
   {
     return true;
+  }
+
+  @Override
+  protected boolean isEndOffsetExclusive()
+  {
+    return false;
   }
 
   // Unlike the Kafka Indexing Service,

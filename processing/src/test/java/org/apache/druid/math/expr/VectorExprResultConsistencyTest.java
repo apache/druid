@@ -33,21 +33,39 @@ import org.apache.druid.java.util.common.Either;
 import org.apache.druid.java.util.common.NonnullPair;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.math.expr.vector.CastToDoubleVectorProcessor;
+import org.apache.druid.math.expr.vector.CastToLongVectorProcessor;
+import org.apache.druid.math.expr.vector.DoubleBivariateDoubleLongFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.DoubleBivariateDoublesConstantProcessor;
+import org.apache.druid.math.expr.vector.DoubleBivariateDoublesFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.DoubleBivariateLongDoubleFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.DoubleUnivariateDoubleFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.DoubleUnivariateLongFunctionVectorProcessor;
 import org.apache.druid.math.expr.vector.ExprEvalVector;
 import org.apache.druid.math.expr.vector.ExprVectorProcessor;
+import org.apache.druid.math.expr.vector.LongBivariateLongsConstantProcessor;
+import org.apache.druid.math.expr.vector.LongBivariateLongsFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.LongUnivariateDoubleFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.LongUnivariateLongFunctionVectorProcessor;
+import org.apache.druid.math.expr.vector.VectorProcessors;
+import org.apache.druid.math.expr.vector.VectorTestAssertions;
+import org.apache.druid.math.expr.vector.simd.SimdSupportedBinaryOp;
+import org.apache.druid.math.expr.vector.simd.SimdSupportedUnaryOp;
 import org.apache.druid.query.expression.LookupExprMacro;
 import org.apache.druid.query.lookup.LookupExtractorFactoryContainer;
 import org.apache.druid.query.lookup.LookupExtractorFactoryContainerProvider;
 import org.apache.druid.query.lookup.TestMapLookupExtractorFactory;
 import org.apache.druid.testing.InitializedNullHandlingTest;
-import org.junit.Assert;
-import org.junit.Test;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
+
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -56,6 +74,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * randomize inputs to various vector expressions and make sure the results match nonvectorized expressions
@@ -67,7 +88,66 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
 {
   private static final Logger log = new Logger(VectorExprResultConsistencyTest.class);
   private static final int NUM_ITERATIONS = 10;
-  private static final int VECTOR_SIZE = 4;
+  private static final List<Integer> VECTOR_SIZES = List.of(3, 8, 17, 67);
+
+  // Regexes for detecting VO_MATHLIB function calls in an expression string so the ulp tolerance below only kicks in
+  // where the SIMD path can actually diverge from scalar Math. Everything else stays on strict equality. Derived from
+  // SimdSupported{Unary,Binary}Op so future ops picked up by the enum's isMathLib() classification get covered
+  // automatically. This part could probably be done nicer if we exposed Simd stuff via the Expr itself instead of this
+  // semi-fragile regex.
+  private static final Set<String> HYPERBOLIC_FN_NAMES = Set.of("sinh", "cosh", "tanh");
+  private static final Pattern HYPERBOLIC_FN_PATTERN = functionNamePattern(HYPERBOLIC_FN_NAMES);
+  private static final Set<String> ATAN2_FN_NAMES = Set.of("atan2");
+  private static final Pattern ATAN2_FN_PATTERN = functionNamePattern(ATAN2_FN_NAMES);
+  private static final Pattern MATH_LIB_FN_PATTERN = functionNamePattern(
+      Stream.concat(
+          Arrays.stream(SimdSupportedUnaryOp.values())
+                .filter(SimdSupportedUnaryOp::isMathLib)
+                .map(op -> op.name().toLowerCase(Locale.ROOT)),
+          Arrays.stream(SimdSupportedBinaryOp.values())
+                .filter(SimdSupportedBinaryOp::isMathLib)
+                .map(op -> op.name().toLowerCase(Locale.ROOT))
+      ).collect(Collectors.toSet())
+  );
+
+  private static Pattern functionNamePattern(Set<String> names)
+  {
+    // Longest names first so e.g. LOG10 matches before LOG. Word-boundary + open-paren avoids matching
+    // substrings inside identifiers (e.g. "expression" won't match "exp").
+    final String alternation = names.stream()
+                                    .sorted((a, b) -> Integer.compare(b.length(), a.length()))
+                                    .collect(Collectors.joining("|"));
+    return Pattern.compile("\\b(" + alternation + ")\\s*\\(", Pattern.CASE_INSENSITIVE);
+  }
+
+  /**
+   * Ulp tolerance the vector-vs-scalar comparison should allow for the given expression. Returns 0 for
+   * expressions with no VO_MATHLIB ops (strict equality); the same per-op bounds SimdVoMathlibParityTest
+   * uses otherwise. Checked in widest-first order so an expression containing multiple VO_MATHLIB ops gets
+   * the loosest tolerance any of them needs.
+   */
+  private static int allowedUlpsFor(Expr parsed, String exprString)
+  {
+    if (HYPERBOLIC_FN_PATTERN.matcher(exprString).find()) {
+      return 5;
+    }
+    if (ATAN2_FN_PATTERN.matcher(exprString).find()) {
+      return 4;
+    }
+    if (MATH_LIB_FN_PATTERN.matcher(exprString).find()) {
+      return 2;
+    }
+    // '^' routes through SIMD POW for double outputs via VectorMathProcessors.power() but doesn't match the
+    // function-name regex, so walk the parsed tree for BinPowExpr to pick it up.
+    final boolean[] hasBinPow = {false};
+    parsed.visit(expr -> {
+      if (expr instanceof BinPowExpr) {
+        hasBinPow[0] = true;
+      }
+      return expr;
+    });
+    return hasBinPow[0] ? 2 : 0;
+  }
 
 
   private static final Map<String, String> LOOKUP = Map.of(
@@ -198,6 +278,30 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testNumericCastBuffersAreReused()
+  {
+    final SettableVectorInputBinding bindings = new SettableVectorInputBinding(4)
+        .addLong("l", new long[]{1, 2, 3, 4}, new boolean[4])
+        .addDouble("d", new double[]{1.2, 2.3, 3.4, 4.5}, new boolean[4]);
+    final CastToDoubleVectorProcessor toDouble = new CastToDoubleVectorProcessor(
+        VectorProcessors.identifier(bindings, "l")
+    );
+    final CastToLongVectorProcessor toLong = new CastToLongVectorProcessor(
+        VectorProcessors.identifier(bindings, "d")
+    );
+
+    final double[] firstDoubles = toDouble.evalVector(bindings).values();
+    final double[] secondDoubles = toDouble.evalVector(bindings).values();
+    final long[] firstLongs = toLong.evalVector(bindings).values();
+    final long[] secondLongs = toLong.evalVector(bindings).values();
+
+    // Result correctness is covered by testCast. Identity verifies the allocation optimization: each processor must
+    // reuse its output buffer across batches instead of allocating a new primitive array for every evaluation.
+    Assertions.assertSame(firstDoubles, secondDoubles);
+    Assertions.assertSame(firstLongs, secondLongs);
+  }
+
+  @Test
   public void testCastArraysRoundTrip()
   {
     testExpression("cast(cast(s1, 'ARRAY<STRING>'), 'STRING')", types);
@@ -226,9 +330,170 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
     for (List<String> template : templateInputs) {
       templates.add(StringUtils.format("%s %s %s", template.get(0), "%s", template.get(1)));
     }
-    final List<String> args = List.of("+", "-", "*", "/", "^", "%");
+    final List<String> args = List.of("+", "-", "*", "/", "%");
 
     testFunctions(types, templates, args);
+  }
+
+  @Test
+  public void testBinaryMathOperatorsWithInvalidNumericStringLiteral()
+  {
+    // Invalid numeric strings must retain numeric-null semantics when they appear on either side of an operation.
+    for (String expression : List.of(
+        "d1 + 'invalid'",
+        "'invalid' + d1",
+        "d1 - 'invalid'",
+        "'invalid' - d1",
+        "d1 * 'invalid'",
+        "'invalid' * d1",
+        "d1 / 'invalid'",
+        "'invalid' / d1",
+        "l1 + 'invalid'",
+        "'invalid' + l1",
+        "l1 - 'invalid'",
+        "'invalid' - l1",
+        "l1 * 'invalid'",
+        "'invalid' * l1",
+        "l1 / 'invalid'",
+        "'invalid' / l1"
+    )) {
+      testExpression(expression, types);
+    }
+  }
+
+  @Test
+  public void testOrdinaryProcessorFamiliesElideEmptyNullVector()
+  {
+    final SettableVectorInputBinding bindings = new SettableVectorInputBinding(4)
+        .addLong("l1", new long[]{1, 2, 3, 4}, new boolean[4])
+        .addLong("l2", new long[]{2, 3, 4, 5}, new boolean[4])
+        .addDouble("d1", new double[]{1, 2, 3, 4}, new boolean[4])
+        .addDouble("d2", new double[]{2, 3, 4, 5}, new boolean[4]);
+
+    // These operations do not have SIMD specializations, so they exercise the ordinary processor families even when
+    // inherited by VectorExprResultConsistencyVectorApiTest. The non-null, all-false arrays model nullable inputs for
+    // a batch that happens to contain no null rows.
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "l1 % l2",
+        LongBivariateLongsFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "d1 % d2",
+        DoubleBivariateDoublesFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "l1 % d1",
+        DoubleBivariateLongDoubleFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "d1 % l1",
+        DoubleBivariateDoubleLongFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "bitwiseComplement(l1)",
+        LongUnivariateLongFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "bitwiseComplement(d1)",
+        LongUnivariateDoubleFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "floor(l1)",
+        DoubleUnivariateLongFunctionVectorProcessor.class
+    );
+    assertProcessorElidesEmptyNullVector(
+        bindings,
+        "floor(d1)",
+        DoubleUnivariateDoubleFunctionVectorProcessor.class
+    );
+  }
+
+  @Test
+  public void testOrdinaryProcessorPreservesActualNulls()
+  {
+    final SettableVectorInputBinding bindings = new SettableVectorInputBinding(4)
+        .addLong("x", new long[]{1, 0, 3, 4}, new boolean[]{false, true, false, false});
+    // An empty null vector may be elided, but a vector containing an actual null must still be returned.
+    final ExprVectorProcessor<long[]> processor = Parser.parse("x % 2", ExprMacroTable.nil())
+                                                        .asVectorProcessor(bindings);
+
+    final ExprEvalVector<long[]> result = processor.evalVector(bindings);
+
+    Assertions.assertArrayEquals(new boolean[]{false, true, false, false}, result.getNullVector());
+  }
+
+  @Test
+  public void testConstantArithmeticProcessorSelection()
+  {
+    final SettableVectorInputBinding bindings = new SettableVectorInputBinding(4)
+        .addLong("x", new long[]{1, 2, 3, 4}, new boolean[4])
+        .addDouble("d", new double[]{1, 2, 3, 4}, new boolean[4]);
+
+    // This base test also runs in VectorExprResultConsistencyVectorApiTest, where SIMD takes precedence over the
+    // scalar bound-constant processors. Assert the scalar selection only when the Vector API is disabled.
+    if (!ExpressionProcessing.useVectorApi()) {
+      Assertions.assertInstanceOf(
+          LongBivariateLongsConstantProcessor.class,
+          Parser.parse("x + 7", ExprMacroTable.nil()).asVectorProcessor(bindings)
+      );
+      Assertions.assertInstanceOf(
+          LongBivariateLongsConstantProcessor.class,
+          Parser.parse("7 - x", ExprMacroTable.nil()).asVectorProcessor(bindings)
+      );
+      Assertions.assertInstanceOf(
+          DoubleBivariateDoublesConstantProcessor.class,
+          Parser.parse("d * 2.5", ExprMacroTable.nil()).asVectorProcessor(bindings)
+      );
+      Assertions.assertInstanceOf(
+          DoubleBivariateDoublesConstantProcessor.class,
+          Parser.parse("d + '2.5'", ExprMacroTable.nil()).asVectorProcessor(bindings)
+      );
+      Assertions.assertInstanceOf(
+          DoubleBivariateDoublesFunctionVectorProcessor.class,
+          Parser.parse("d + 'invalid'", ExprMacroTable.nil()).asVectorProcessor(bindings)
+      );
+    }
+    // Unsupported operations must continue to use the generic processor rather than enter the specialized
+    // bound-constant switch.
+    Assertions.assertInstanceOf(
+        LongBivariateLongsFunctionVectorProcessor.class,
+        Parser.parse("x % 7", ExprMacroTable.nil()).asVectorProcessor(bindings)
+    );
+  }
+
+  private static void assertProcessorElidesEmptyNullVector(
+      Expr.VectorInputBinding bindings,
+      String expression,
+      Class<? extends ExprVectorProcessor<?>> processorClass
+  )
+  {
+    final ExprVectorProcessor<?> processor = Parser.parse(expression, ExprMacroTable.nil())
+                                                   .asVectorProcessor(bindings);
+    Assertions.assertInstanceOf(processorClass, processor);
+    Assertions.assertNull(processor.evalVector(bindings).getNullVector());
+  }
+
+  @Test
+  public void testPowerOperator()
+  {
+    // '^' routes through SIMD POW for double outputs via VectorMathProcessors.Power / SimdSupportedBinaryOp.POW,
+    // so vector-vs-scalar can diverge by up to 2 ulps. allowedUlpsFor walks the parsed tree for BinPowExpr to
+    // pick that up, since regex-matching a lone '^' against the expression string would be fragile.
+    final Set<String> columns = Set.of("d1", "d2", "l1", "l2", "1", "1.0", "nonexistent", "null", "s1");
+    final Set<String> columns2 = Set.of("d1", "d2", "l1", "l2", "1", "1.0");
+    final Set<List<String>> templateInputs = Sets.cartesianProduct(columns, columns2);
+    final List<String> templates = new ArrayList<>();
+    for (List<String> template : templateInputs) {
+      templates.add(StringUtils.format("%s %s %s", template.get(0), "%s", template.get(1)));
+    }
+    testFunctions(types, templates, List.of("^"));
   }
 
   @Test
@@ -764,16 +1029,18 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
       final int numIterations
   )
   {
-    for (int iter = 0; iter < numIterations; iter++) {
-      assertEvalsMatch(
-          expr,
-          parsed,
-          makeSequentialBinding(
-              VECTOR_SIZE,
-              types,
-              -2 + (iter * VECTOR_SIZE) // include negative numbers and zero
-          )
-      );
+    for (int vectorSize : VECTOR_SIZES) {
+      for (int iter = 0; iter < numIterations; iter++) {
+        assertEvalsMatch(
+            expr,
+            parsed,
+            makeSequentialBinding(
+                vectorSize,
+                types,
+                -2 + (iter * vectorSize) // include negative numbers and zero
+            )
+        );
+      }
     }
   }
 
@@ -784,8 +1051,10 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
       final int numIterations
   )
   {
-    for (int iterations = 0; iterations < numIterations; iterations++) {
-      assertEvalsMatch(expr, parsed, makeRandomizedBindings(VECTOR_SIZE, types));
+    for (int vectorSize : VECTOR_SIZES) {
+      for (int iterations = 0; iterations < numIterations; iterations++) {
+        assertEvalsMatch(expr, parsed, makeRandomizedBindings(vectorSize, types));
+      }
     }
   }
 
@@ -795,20 +1064,21 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
       NonnullPair<Expr.ObjectBinding[], Expr.VectorInputBinding> bindings
   )
   {
-    Assert.assertTrue(StringUtils.format("Cannot vectorize[%s]", expr), expr.canVectorize(bindings.rhs));
+    Assertions.assertTrue(expr.canVectorize(bindings.rhs), StringUtils.format("Cannot vectorize[%s]", expr));
 
     final ExpressionType outputType = expr.getOutputType(bindings.rhs);
     final Either<String, Object[]> vectorEval = evalVector(expr, bindings.rhs, outputType);
     final Either<String, Object[]> nonVectorEval = evalNonVector(expr, bindings.lhs, outputType);
 
-    Assert.assertEquals(
-        StringUtils.format("Errors do not match for expr[%s], bindings[%s]", exprString, bindings.lhs),
+    Assertions.assertEquals(
         nonVectorEval.isError() ? nonVectorEval.error() : "",
-        vectorEval.isError() ? vectorEval.error() : ""
+        vectorEval.isError() ? vectorEval.error() : "",
+        StringUtils.format("Errors do not match for expr[%s], bindings[%s]", exprString, Arrays.toString(bindings.lhs))
     );
 
     if (vectorEval.isValue() && nonVectorEval.isValue()) {
-      for (int i = 0; i < VECTOR_SIZE; i++) {
+      final int vectorSize = bindings.lhs.length;
+      for (int i = 0; i < vectorSize; i++) {
         final String message = StringUtils.format(
             "Values do not match for row[%s] for expression[%s], bindings[%s]",
             i,
@@ -816,17 +1086,24 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
             bindings.lhs[i]
         );
         if (outputType != null && outputType.isArray()) {
-          Assert.assertArrayEquals(
-              message,
+          Assertions.assertArrayEquals(
               (Object[]) nonVectorEval.valueOrThrow()[i],
-              (Object[]) vectorEval.valueOrThrow()[i]
+              (Object[]) vectorEval.valueOrThrow()[i],
+              message
           );
         } else {
-          Assert.assertEquals(
-              message,
-              nonVectorEval.valueOrThrow()[i],
-              vectorEval.valueOrThrow()[i]
-          );
+          final Object expected = nonVectorEval.valueOrThrow()[i];
+          final Object actual = vectorEval.valueOrThrow()[i];
+          // For expressions that don't use any VO_MATHLIB op the SIMD and scalar paths are bit-identical,
+          // so keep strict equality there and only loosen when at least one such op appears in the
+          // expression (see allowedUlpsFor + the useVectorMathApi javadoc). Bounds match SimdVoMathlibParityTest:
+          // 5 ulps for hyperbolic (sinh/cosh/tanh), 4 for atan2, otherwise 2.
+          final int allowedUlps = allowedUlpsFor(expr, exprString);
+          if (allowedUlps > 0 && expected instanceof Double && actual instanceof Double) {
+            VectorTestAssertions.assertDoublesEquivalent(message, (Double) expected, (Double) actual, allowedUlps);
+          } else {
+            Assertions.assertEquals(expected, actual, message);
+          }
         }
       }
     }
@@ -960,6 +1237,9 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
           }
           vectorBinding.addString(entry.getKey(), strings);
           break;
+        case ARRAY:
+        case COMPLEX:
+          throw new IllegalArgumentException("Unsupported vector binding type: " + entry.getValue());
       }
     }
 
@@ -988,7 +1268,7 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
     final Object[] vectorVals = vectorEval.getObjectVector();
     // if outputType is known, verify the expr returns the correct type
     if (outputType != null) {
-      Assert.assertEquals("vector eval type", outputType, vectorEval.getType());
+      Assertions.assertEquals(outputType, vectorEval.getType(), "vector eval type");
     }
 
     return Either.value(vectorVals);
@@ -1000,9 +1280,9 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
       @Nullable ExpressionType outputType
   )
   {
-    final Object[] exprValues = new Object[VECTOR_SIZE];
+    final Object[] exprValues = new Object[bindings.length];
 
-    for (int i = 0; i < VECTOR_SIZE; i++) {
+    for (int i = 0; i < bindings.length; i++) {
       ExprEval<?> eval;
       try {
         eval = expr.eval(bindings[i]);
@@ -1016,7 +1296,7 @@ public class VectorExprResultConsistencyTest extends InitializedNullHandlingTest
       }
       // if outputType is known, verify the expr returns the correct type
       if (outputType != null && eval.value() != null) {
-        Assert.assertEquals("nonvector eval type", eval.type(), outputType);
+        Assertions.assertEquals(eval.type(), outputType, "nonvector eval type");
       }
       exprValues[i] = eval.value();
     }

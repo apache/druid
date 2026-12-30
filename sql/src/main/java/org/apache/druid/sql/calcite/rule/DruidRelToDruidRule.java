@@ -36,10 +36,12 @@ public class DruidRelToDruidRule extends ConverterRule
   private DruidRelToDruidRule()
   {
     super(
-        DruidRel.class,
-        Convention.NONE,
-        DruidConvention.instance(),
-        DruidRelToDruidRule.class.getSimpleName()
+        Config.INSTANCE.withConversion(
+            DruidRel.class,
+            Convention.NONE,
+            DruidConvention.instance(),
+            DruidRelToDruidRule.class.getSimpleName()
+        )
     );
   }
 

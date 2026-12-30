@@ -24,10 +24,9 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptRuleCall;
-import org.apache.calcite.plan.RelOptRuleOperand;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Aggregate;
@@ -42,6 +41,7 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.mapping.Mapping;
 import org.apache.calcite.util.mapping.Mappings;
+import org.immutables.value.Value;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -56,11 +56,12 @@ import java.util.Map;
  * (2) Includes the ability to merge two {@link Aggregate} with a {@link Project} between them, by pushing the
  * {@link Project} below the new merged {@link Aggregate}. This is done by {@link WithProject}.
  */
-public abstract class AggregateMergeRule extends RelOptRule
+@Value.Enclosing
+public abstract class AggregateMergeRule<C extends RelRule.Config> extends RelRule<C>
 {
-  protected AggregateMergeRule(final RelOptRuleOperand operand, final String description)
+  protected AggregateMergeRule(final C config)
   {
-    super(operand, description);
+    super(config);
   }
 
   /**
@@ -294,14 +295,16 @@ public abstract class AggregateMergeRule extends RelOptRule
   /**
    * Implementation matching an Aggregate on top of an Aggregate with an intervening Project.
    */
-  public static class WithProject extends AggregateMergeRule
+  public static class WithProject extends AggregateMergeRule<WithProjectConfig>
   {
     public WithProject()
     {
-      super(
-          operand(Aggregate.class, operand(Project.class, operand(Aggregate.class, any()))),
-          "AggregateMergeRule[WithProject]"
-      );
+      this(ImmutableAggregateMergeRule.WithProjectConfig.builder().build());
+    }
+
+    protected WithProject(final WithProjectConfig config)
+    {
+      super(config);
     }
 
     @Override
@@ -327,14 +330,16 @@ public abstract class AggregateMergeRule extends RelOptRule
   /**
    * Implementation matching an Aggregate on top of an Aggregate without any intervening Project.
    */
-  public static class WithoutProject extends AggregateMergeRule
+  public static class WithoutProject extends AggregateMergeRule<WithoutProjectConfig>
   {
     public WithoutProject()
     {
-      super(
-          operand(Aggregate.class, operand(Aggregate.class, any())),
-          "AggregateMergeRule[WithoutProject]"
-      );
+      this(ImmutableAggregateMergeRule.WithoutProjectConfig.builder().build());
+    }
+
+    protected WithoutProject(final WithoutProjectConfig config)
+    {
+      super(config);
     }
 
     @Override
@@ -348,6 +353,62 @@ public abstract class AggregateMergeRule extends RelOptRule
         call.transformTo(rel);
         call.getPlanner().prune(topAggregate);
       }
+    }
+  }
+
+  /** Configuration for WithProject. */
+  @Value.Immutable
+  public interface WithProjectConfig extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Aggregate.class).oneInput(
+          b1 -> b1.operand(Project.class).oneInput(
+              b2 -> b2.operand(Aggregate.class).anyInputs()
+          )
+      );
+    }
+
+    @Override
+    @Value.Default
+    default String description()
+    {
+      return "AggregateMergeRule[WithProject]";
+    }
+
+    @Override
+    default WithProject toRule()
+    {
+      return new WithProject(this);
+    }
+  }
+
+  /** Configuration for WithoutProject. */
+  @Value.Immutable
+  public interface WithoutProjectConfig extends RelRule.Config
+  {
+    @Override
+    @Value.Default
+    default RelRule.OperandTransform operandSupplier()
+    {
+      return b0 -> b0.operand(Aggregate.class).oneInput(
+          b1 -> b1.operand(Aggregate.class).anyInputs()
+      );
+    }
+
+    @Override
+    @Value.Default
+    default String description()
+    {
+      return "AggregateMergeRule[WithoutProject]";
+    }
+
+    @Override
+    default WithoutProject toRule()
+    {
+      return new WithoutProject(this);
     }
   }
 }

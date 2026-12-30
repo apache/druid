@@ -51,7 +51,9 @@ import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.ListProvider;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.guice.MetadataManagerModule;
+import org.apache.druid.guice.NativeQueryEngineModule;
 import org.apache.druid.guice.PolyBind;
+import org.apache.druid.guice.RegexEngineModule;
 import org.apache.druid.guice.SupervisorModule;
 import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.indexing.common.RetryPolicyFactory;
@@ -76,8 +78,9 @@ import org.apache.druid.indexing.overlord.ForkingTaskRunnerFactory;
 import org.apache.druid.indexing.overlord.GlobalTaskLockbox;
 import org.apache.druid.indexing.overlord.HeapMemoryTaskStorage;
 import org.apache.druid.indexing.overlord.IndexerMetadataStorageAdapter;
+import org.apache.druid.indexing.overlord.LeaderOverlordService;
 import org.apache.druid.indexing.overlord.MetadataTaskStorage;
-import org.apache.druid.indexing.overlord.RemoteTaskRunnerFactory;
+import org.apache.druid.indexing.overlord.OverlordMode;
 import org.apache.druid.indexing.overlord.TaskMaster;
 import org.apache.druid.indexing.overlord.TaskQueryTool;
 import org.apache.druid.indexing.overlord.TaskRunnerFactory;
@@ -97,6 +100,7 @@ import org.apache.druid.indexing.overlord.duty.KillUnreferencedIndexingState;
 import org.apache.druid.indexing.overlord.duty.OverlordDuty;
 import org.apache.druid.indexing.overlord.duty.TaskLogAutoCleaner;
 import org.apache.druid.indexing.overlord.duty.TaskLogAutoCleanerConfig;
+import org.apache.druid.indexing.overlord.duty.UnusedSegmentCountReporter;
 import org.apache.druid.indexing.overlord.duty.UnusedSegmentsKiller;
 import org.apache.druid.indexing.overlord.hrtr.HttpRemoteTaskRunnerFactory;
 import org.apache.druid.indexing.overlord.hrtr.HttpRemoteTaskRunnerResource;
@@ -108,6 +112,8 @@ import org.apache.druid.indexing.overlord.sampler.SamplerModule;
 import org.apache.druid.indexing.overlord.setup.WorkerBehaviorConfig;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorManager;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorResource;
+import org.apache.druid.indexing.overlord.supervisor.SupervisorsTableDataProvider;
+import org.apache.druid.indexing.overlord.task.TasksTableDataProvider;
 import org.apache.druid.indexing.scheduledbatch.ScheduledBatchTaskManager;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.indexing.worker.shuffle.DeepStorageIntermediaryDataManager;
@@ -121,17 +127,14 @@ import org.apache.druid.msq.guice.MSQIndexingModule;
 import org.apache.druid.query.lookup.LookupSerdeModule;
 import org.apache.druid.segment.incremental.RowIngestionMetersFactory;
 import org.apache.druid.segment.realtime.ChatHandlerProvider;
-import org.apache.druid.segment.realtime.NoopChatHandlerProvider;
 import org.apache.druid.segment.realtime.appenderator.AppenderatorsManager;
 import org.apache.druid.segment.realtime.appenderator.DummyForInjectionAppenderatorsManager;
 import org.apache.druid.server.compaction.CompactionStatusTracker;
-import org.apache.druid.server.coordinator.CoordinatorOverlordServiceConfig;
 import org.apache.druid.server.coordinator.DruidCompactionConfig;
 import org.apache.druid.server.http.RedirectFilter;
 import org.apache.druid.server.http.RedirectInfo;
 import org.apache.druid.server.http.SelfDiscoveryResource;
 import org.apache.druid.server.initialization.ServerConfig;
-import org.apache.druid.server.initialization.jetty.CliIndexerServerModule;
 import org.apache.druid.server.initialization.jetty.JettyBindings;
 import org.apache.druid.server.initialization.jetty.JettyServerInitUtils;
 import org.apache.druid.server.initialization.jetty.JettyServerInitializer;
@@ -143,6 +146,10 @@ import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationUtils;
 import org.apache.druid.server.security.Authenticator;
 import org.apache.druid.server.security.AuthenticatorMapper;
+import org.apache.druid.server.system.module.SystemTableModule;
+import org.apache.druid.server.system.table.SupervisorTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableDataProvider;
+import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.apache.druid.tasklogs.TaskLogStreamer;
 import org.apache.druid.tasklogs.TaskLogs;
@@ -204,14 +211,32 @@ public class CliOverlord extends ServerRunnable
 
   protected List<? extends Module> getModules(final boolean standalone)
   {
-    return ImmutableList.of(
-        new DerbyTaskStorageModule(),
-        standalone ? new MetadataManagerModule() : binder -> {},
+    final ImmutableList.Builder<Module> modules = ImmutableList.builder();
+    modules.add(new DerbyTaskStorageModule());
+    modules.add(standalone ? new MetadataManagerModule() : binder -> {});
+    if (standalone && SystemTableModule.isEnabled(properties)) {
+      modules.add(NativeQueryEngineModule.builder().scanOnly().enableSystemTableQuery(true).build());
+    }
+    modules.add(
         new Module()
         {
           @Override
           public void configure(Binder binder)
           {
+            if (SystemTableModule.isEnabled(properties)) {
+              final MapBinder<String, SystemTableDataProvider> dataProviderBinder = MapBinder.newMapBinder(
+                  binder,
+                  String.class,
+                  SystemTableDataProvider.class
+              );
+              dataProviderBinder.addBinding(SupervisorTableDescriptor.TABLE_NAME)
+                                .to(SupervisorsTableDataProvider.class)
+                                .in(LazySingleton.class);
+              dataProviderBinder.addBinding(TaskTableDescriptor.TABLE_NAME)
+                                .to(TasksTableDataProvider.class)
+                                .in(LazySingleton.class);
+            }
+
             validateCentralizedDatasourceSchemaConfig(properties);
 
             if (standalone) {
@@ -224,7 +249,8 @@ public class CliOverlord extends ServerRunnable
               binder.bind(CompactionStatusTracker.class).in(LazySingleton.class);
             }
 
-            JsonConfigProvider.bind(binder, "druid.coordinator.asOverlord", CoordinatorOverlordServiceConfig.class);
+            binder.bind(OverlordMode.class)
+                  .toInstance(standalone ? OverlordMode.STANDALONE : OverlordMode.EMBEDDED_IN_COORDINATOR);
             JsonConfigProvider.bind(binder, "druid.indexer.queue", TaskQueueConfig.class);
             JsonConfigProvider.bind(binder, "druid.indexer.tasklock", TaskLockConfig.class);
             JsonConfigProvider.bind(binder, "druid.indexer.task", TaskConfig.class);
@@ -261,7 +287,13 @@ public class CliOverlord extends ServerRunnable
 
             binder.bind(ParallelIndexSupervisorTaskClientProvider.class).toProvider(Providers.of(null));
             binder.bind(ShuffleClient.class).toProvider(Providers.of(null));
-            binder.bind(ChatHandlerProvider.class).toProvider(Providers.of(new NoopChatHandlerProvider()));
+            binder.bind(ChatHandlerProvider.class).in(LazySingleton.class);
+
+            // Bind the schedulers as impls of LeaderOverlordService
+            final Multibinder<LeaderOverlordService> leaderServiceBinder =
+                Multibinder.newSetBinder(binder, LeaderOverlordService.class);
+            leaderServiceBinder.addBinding().to(CompactionScheduler.class);
+            leaderServiceBinder.addBinding().to(ScheduledBatchTaskManager.class);
 
             CliPeon.bindDataSegmentKiller(binder);
 
@@ -388,11 +420,6 @@ public class CliOverlord extends ServerRunnable
                 biddy.addBinding("local").to(ForkingTaskRunnerFactory.class);
                 binder.bind(ForkingTaskRunnerFactory.class).in(LazySingleton.class);
 
-                biddy.addBinding(RemoteTaskRunnerFactory.TYPE_NAME)
-                     .to(RemoteTaskRunnerFactory.class)
-                     .in(LazySingleton.class);
-                binder.bind(RemoteTaskRunnerFactory.class).in(LazySingleton.class);
-
                 biddy.addBinding(HttpRemoteTaskRunnerFactory.TYPE_NAME)
                      .to(HttpRemoteTaskRunnerFactory.class)
                      .in(LazySingleton.class);
@@ -468,6 +495,7 @@ public class CliOverlord extends ServerRunnable
             dutyBinder.addBinding().to(TaskLogAutoCleaner.class);
             dutyBinder.addBinding().to(UnusedSegmentsKiller.class).in(LazySingleton.class);
             dutyBinder.addBinding().to(KillUnreferencedIndexingState.class);
+            dutyBinder.addBinding().to(UnusedSegmentCountReporter.class);
           }
 
           /**
@@ -490,27 +518,17 @@ public class CliOverlord extends ServerRunnable
             Jerseys.addResource(binder, OverlordDataSourcesResource.class);
 
 
-            final int serverHttpNumThreads = properties.containsKey(CliIndexerServerModule.SERVER_HTTP_NUM_THREADS_PROPERTY)
-                                             ? Integer.parseInt(properties.getProperty(CliIndexerServerModule.SERVER_HTTP_NUM_THREADS_PROPERTY))
-                                             : ServerConfig.getDefaultNumThreads();
-
-            final int maxConcurrentActions;
-            if (properties.containsKey("druid.indexer.server.maxConcurrentActions")) {
-              maxConcurrentActions = Integer.parseInt(properties.getProperty("druid.indexer.server.maxConcurrentActions"));
-            } else {
-              maxConcurrentActions = getDefaultMaxConcurrentActions(serverHttpNumThreads);
-            }
-
+            // QoS filtering to prevent action requests from starving health check endpoints.
+            // Set druid.indexer.server.maxConcurrentActions=-1 to disable.
+            final int serverHttpNumThreads = ServerConfig.getNumThreadsFromProperties(properties);
+            final int maxConcurrentActions = properties.containsKey("druid.indexer.server.maxConcurrentActions")
+                ? Integer.parseInt(properties.getProperty("druid.indexer.server.maxConcurrentActions"))
+                : ServerConfig.getDefaultMaxConcurrentRequests(serverHttpNumThreads);
             if (maxConcurrentActions > 0) {
-              // Add QoS filtering for action endpoints only
-              final String[] actionPaths = {
-                  "/druid/indexer/v1/action",
-              };
-
               log.info("Overlord QoS filtering enabled for action endpoints. Max concurrent actions: [%d]", maxConcurrentActions);
-              JettyBindings.addQosFilter(binder, actionPaths, maxConcurrentActions);
+              JettyBindings.addQosFilter(binder, "/druid/indexer/v1/action", maxConcurrentActions);
             } else {
-              log.info("Overlord QoS filtering disabled for action endpoints. Max concurrent actions: [%d]", serverHttpNumThreads);
+              log.info("Overlord QoS filtering disabled for action endpoints.");
             }
           }
         },
@@ -523,13 +541,10 @@ public class CliOverlord extends ServerRunnable
         new SamplerModule(),
         new MSQIndexingModule(),
         new MSQDurableStorageModule(),
-        new MSQExternalDataSourceModule()
+        new MSQExternalDataSourceModule(),
+        new RegexEngineModule()
     );
-  }
-
-  public static int getDefaultMaxConcurrentActions(int serverHttpNumThreads)
-  {
-    return Math.max(1, Math.max(serverHttpNumThreads - 4, (int) (serverHttpNumThreads * 0.8)));
+    return modules.build();
   }
 
   /**
@@ -601,10 +616,10 @@ public class CliOverlord extends ServerRunnable
 
       Handler.Sequence handlerList = new Handler.Sequence(
           rewriteHandler,
-          JettyServerInitUtils.wrapWithDefaultGzipHandler(
+          JettyServerInitUtils.wrapWithCompressionHandler(
               root,
-              serverConfig.getInflateBufferSize(),
-              serverConfig.getCompressionLevel()
+              serverConfig.getHttpServerCompression(),
+              serverConfig.getAllowedHttpMethods()
           )
       );
 

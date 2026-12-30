@@ -26,6 +26,7 @@ import org.apache.druid.java.util.common.StringUtils;
 
 import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
+import java.util.regex.Pattern;
 
 /**
  */
@@ -69,6 +70,20 @@ public class ContainsSearchQuerySpec implements SearchQuerySpec
       return dimVal.contains(value);
     }
     return org.apache.commons.lang3.StringUtils.containsIgnoreCase(dimVal, value);
+  }
+
+  @Nullable
+  @Override
+  public Pattern toPattern()
+  {
+    // accept can match half of a surrogate pair, which a pattern cannot
+    if (value == null || hasUnpairedSurrogate(value)) {
+      return null;
+    }
+    if (caseSensitive) {
+      return Pattern.compile(value, Pattern.LITERAL);
+    }
+    return Pattern.compile(value, Pattern.LITERAL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   }
 
   @Override
@@ -124,5 +139,18 @@ public class ContainsSearchQuerySpec implements SearchQuerySpec
   public int hashCode()
   {
     return Objects.hashCode(value) + (caseSensitive ? (byte) 1 : 0);
+  }
+
+  private static boolean hasUnpairedSurrogate(final String s)
+  {
+    for (int i = 0; i < s.length(); i++) {
+      final char c = s.charAt(i);
+      if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+        i++;
+      } else if (Character.isSurrogate(c)) {
+        return true;
+      }
+    }
+    return false;
   }
 }

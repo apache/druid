@@ -42,7 +42,7 @@ import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.sql.calcite.expression.AuthorizableOperator;
 import org.apache.druid.sql.calcite.table.ExternalTable;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -163,12 +163,13 @@ public abstract class SchemaAwareUserDefinedTableMacro
     @Override
     public Set<ResourceAction> computeResources(final SqlCall call, final boolean inputSourceTypeSecurityEnabled)
     {
-      Set<ResourceAction> resourceActions = new HashSet<>();
+      // Keeping query order makes the first denied resource, which a forbidden error names, the same on every broker.
+      Set<ResourceAction> resourceActions = new LinkedHashSet<>();
       if (table instanceof ExternalTable && inputSourceTypeSecurityEnabled) {
         resourceActions.addAll(((ExternalTable) table)
                                    .getInputSourceTypeSupplier().get().stream()
                                    .map(AuthorizationUtils::createExternalResourceReadAction)
-                                   .collect(Collectors.toSet()));
+                                   .collect(Collectors.toCollection(LinkedHashSet::new)));
       } else {
         resourceActions.addAll(base.computeResources(call, inputSourceTypeSecurityEnabled));
       }

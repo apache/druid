@@ -20,8 +20,6 @@
 package org.apache.druid.server.coordinator.duty;
 
 import com.google.common.collect.Sets;
-import junitparams.JUnitParamsRunner;
-import junitparams.Parameters;
 import org.apache.druid.client.DruidServer;
 import org.apache.druid.client.ImmutableDruidServer;
 import org.apache.druid.java.util.common.DateTimes;
@@ -39,24 +37,29 @@ import org.apache.druid.server.coordinator.stats.Dimension;
 import org.apache.druid.server.coordinator.stats.RowKey;
 import org.apache.druid.server.coordinator.stats.Stats;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.SegmentTimeline;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
-@RunWith(JUnitParamsRunner.class)
 public class MarkOvershadowedSegmentsAsUnusedTest
 {
+  private static final String DS1 = "ds1";
+  private static final String DS2 = "ds2";
+  private static final int MAX_PER_RUN = 10;
+
   private final DateTime start = DateTimes.of("2012-01-01");
 
-  private final DataSegment segmentV0 = DataSegment.builder().dataSource("test")
-                                                   .interval(new Interval(start, start.plusHours(1)))
-                                                   .version("0")
+  private final DataSegment segmentV0 = DataSegment.builder(SegmentId.of("test", new Interval(start, start.plusHours(1)), "0", 0))
                                                    .size(0)
                                                    .build();
   private final DataSegment segmentV1 = segmentV0.withVersion("1");
@@ -64,14 +67,14 @@ public class MarkOvershadowedSegmentsAsUnusedTest
 
   private TestSegmentsMetadataManager segmentsMetadataManager;
 
-  @Before
+  @BeforeEach
   public void setup()
   {
     segmentsMetadataManager = new TestSegmentsMetadataManager();
   }
 
-  @Test
-  @Parameters({"historical", "broker"})
+  @ParameterizedTest
+  @ValueSource(strings = {"historical", "broker"})
   public void testRun(String serverType)
   {
     segmentsMetadataManager.addSegment(segmentV0);
@@ -107,8 +110,8 @@ public class MarkOvershadowedSegmentsAsUnusedTest
                                                       .get("test");
 
     // Verify that the segments V0 and V1 are overshadowed
-    Assert.assertTrue(timeline.isOvershadowed(segmentV0));
-    Assert.assertTrue(timeline.isOvershadowed(segmentV1));
+    Assertions.assertTrue(timeline.isOvershadowed(segmentV0));
+    Assertions.assertTrue(timeline.isOvershadowed(segmentV1));
 
     // Run the duty and verify that the overshadowed segments are marked unused
     params = new MarkOvershadowedSegmentsAsUnused(
@@ -118,13 +121,230 @@ public class MarkOvershadowedSegmentsAsUnusedTest
     Set<DataSegment> updatedUsedSegments = Sets.newHashSet(
         segmentsMetadataManager.getRecentDataSourcesSnapshot().iterateAllUsedSegmentsInSnapshot()
     );
-    Assert.assertEquals(1, updatedUsedSegments.size());
-    Assert.assertTrue(updatedUsedSegments.contains(segmentV2));
+    Assertions.assertEquals(1, updatedUsedSegments.size());
+    Assertions.assertTrue(updatedUsedSegments.contains(segmentV2));
 
     CoordinatorRunStats runStats = params.getCoordinatorStats();
-    Assert.assertEquals(
+    Assertions.assertEquals(
         2L,
         runStats.get(Stats.Segments.OVERSHADOWED, RowKey.of(Dimension.DATASOURCE, "test"))
     );
+
+    // V1 is overshadowed by the served segment V2, so V1 is not reported as overshadowed but served
+    Assertions.assertEquals(Set.of(), params.getOvershadowedButServedSegments());
+  }
+
+  @Test
+  public void testRun_overshadowedSegmentIsServed_isNotMarkedUnused()
+  {
+    segmentsMetadataManager.addSegment(segmentV0);
+    segmentsMetadataManager.addSegment(segmentV1);
+    segmentsMetadataManager.addSegment(segmentV2);
+
+    // V1 is served. V2 overshadows V1 but V2 is not loaded yet.
+    final DruidCoordinatorRuntimeParams params = runDutyWithServedSegments(segmentV1);
+
+    // V0 is overshadowed by the served segment V1, so V0 is marked unused
+    Assertions.assertEquals(
+        Set.of(segmentV1, segmentV2),
+        Sets.newHashSet(segmentsMetadataManager.getRecentDataSourcesSnapshot().iterateAllUsedSegmentsInSnapshot())
+    );
+    Assertions.assertEquals(Set.of(segmentV1), params.getOvershadowedButServedSegments());
+  }
+
+  @Test
+  public void testRun_overshadowedSegmentIsNotServed_isNotOvershadowedButServed()
+  {
+    segmentsMetadataManager.addSegment(segmentV1);
+    segmentsMetadataManager.addSegment(segmentV2);
+
+    // No server has V1 or V2
+    final DruidCoordinatorRuntimeParams params = runDutyWithServedSegments();
+
+    Assertions.assertEquals(
+        Set.of(segmentV1, segmentV2),
+        Sets.newHashSet(segmentsMetadataManager.getRecentDataSourcesSnapshot().iterateAllUsedSegmentsInSnapshot())
+    );
+    Assertions.assertEquals(Set.of(), params.getOvershadowedButServedSegments());
+  }
+
+  private DruidCoordinatorRuntimeParams runDutyWithServedSegments(DataSegment... servedSegments)
+  {
+    final DruidServer historical = new DruidServer("", "", "", 0L, null, ServerType.HISTORICAL, "", 0);
+    for (DataSegment segment : servedSegments) {
+      historical.addDataSegment(segment);
+    }
+
+    final DruidCluster druidCluster = DruidCluster
+        .builder()
+        .add(new ServerHolder(historical.toImmutableDruidServer(), new TestLoadQueuePeon()))
+        .build();
+
+    final DruidCoordinatorRuntimeParams params = DruidCoordinatorRuntimeParams
+        .builder()
+        .withDataSourcesSnapshot(segmentsMetadataManager.getRecentDataSourcesSnapshot())
+        .withDruidCluster(druidCluster)
+        .withDynamicConfigs(
+            CoordinatorDynamicConfig.builder().withMarkSegmentAsUnusedDelayMillis(0).build()
+        )
+        .withBalancerStrategy(new RandomBalancerStrategy())
+        .withSegmentAssignerUsing(new SegmentLoadQueueManager(null, null))
+        .build();
+
+    return new MarkOvershadowedSegmentsAsUnused(
+        (ds, segmentIds) -> segmentsMetadataManager.markSegmentsAsUnused(segmentIds)
+    ).run(params);
+  }
+
+  @Test
+  public void testMarksSegmentsUpToLimitPerRun()
+  {
+    final int numOvershadowed = MAX_PER_RUN + 5;
+    final DruidServer historical = newHistorical();
+    addOvershadowedSegments(DS1, numOvershadowed, historical);
+
+    final List<Integer> requestSizes = new ArrayList<>();
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
+        (ds, segmentIds) -> {
+          requestSizes.add(segmentIds.size());
+          return segmentIds.size();
+        }
+    ).run(buildParams(historical, MAX_PER_RUN));
+
+    Assertions.assertEquals(List.of(MAX_PER_RUN), requestSizes);
+    Assertions.assertEquals(
+        numOvershadowed,
+        params.getCoordinatorStats().get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1))
+    );
+  }
+
+  @Test
+  public void testMarksRemainingSegmentsOnNextRun()
+  {
+    final int numOvershadowed = MAX_PER_RUN + 5;
+    final DruidServer historical = newHistorical();
+    addOvershadowedSegments(DS1, numOvershadowed, historical);
+
+    final MarkOvershadowedSegmentsAsUnused duty = new MarkOvershadowedSegmentsAsUnused(
+        (ds, segmentIds) -> segmentsMetadataManager.markSegmentsAsUnused(segmentIds)
+    );
+
+    final DruidCoordinatorRuntimeParams firstRun = duty.run(buildParams(historical, MAX_PER_RUN));
+    Assertions.assertEquals(2 * numOvershadowed - MAX_PER_RUN, countUsedSegments());
+    Assertions.assertEquals(
+        numOvershadowed,
+        firstRun.getCoordinatorStats().get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1))
+    );
+
+    final DruidCoordinatorRuntimeParams secondRun = duty.run(buildParams(historical, MAX_PER_RUN));
+    Assertions.assertEquals(numOvershadowed, countUsedSegments());
+
+    Assertions.assertEquals(
+        numOvershadowed - MAX_PER_RUN,
+        secondRun.getCoordinatorStats().get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1))
+    );
+  }
+
+  @Test
+  public void testLimitPerRunIsSharedAcrossDatasources()
+  {
+    final int numOvershadowedPerDatasource = MAX_PER_RUN - 2;
+    final DruidServer historical = newHistorical();
+    addOvershadowedSegments(DS1, numOvershadowedPerDatasource, historical);
+    addOvershadowedSegments(DS2, numOvershadowedPerDatasource, historical);
+
+    final List<Integer> requestSizes = new ArrayList<>();
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
+        (ds, segmentIds) -> {
+          requestSizes.add(segmentIds.size());
+          return segmentsMetadataManager.markSegmentsAsUnused(segmentIds);
+        }
+    ).run(buildParams(historical, MAX_PER_RUN));
+
+    Assertions.assertEquals(List.of(numOvershadowedPerDatasource, 2), requestSizes);
+    Assertions.assertEquals(4 * numOvershadowedPerDatasource - MAX_PER_RUN, countUsedSegments());
+
+    final CoordinatorRunStats stats = params.getCoordinatorStats();
+    Assertions.assertEquals(numOvershadowedPerDatasource, stats.get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1)));
+    Assertions.assertEquals(numOvershadowedPerDatasource, stats.get(Stats.Segments.OVERSHADOWED, datasourceKey(DS2)));
+  }
+
+  @Test
+  public void testStopAfterZeroUpdateAppliesToAllDatasources()
+  {
+    final int numOvershadowedPerDatasource = MAX_PER_RUN / 2;
+    final DruidServer historical = newHistorical();
+    addOvershadowedSegments(DS1, numOvershadowedPerDatasource, historical);
+    addOvershadowedSegments(DS2, numOvershadowedPerDatasource, historical);
+
+    final List<String> requestedDatasources = new ArrayList<>();
+    final DruidCoordinatorRuntimeParams params = new MarkOvershadowedSegmentsAsUnused(
+        (ds, segmentIds) -> {
+          requestedDatasources.add(ds);
+          return 0;
+        }
+    ).run(buildParams(historical, MAX_PER_RUN));
+
+    Assertions.assertEquals(1, requestedDatasources.size());
+
+    final CoordinatorRunStats stats = params.getCoordinatorStats();
+    Assertions.assertEquals(numOvershadowedPerDatasource, stats.get(Stats.Segments.OVERSHADOWED, datasourceKey(DS1)));
+    Assertions.assertEquals(numOvershadowedPerDatasource, stats.get(Stats.Segments.OVERSHADOWED, datasourceKey(DS2)));
+  }
+
+  private static DruidServer newHistorical()
+  {
+    return new DruidServer("", "", "", 0L, null, ServerType.HISTORICAL, "", 0);
+  }
+
+  /**
+   * Adds the given number of used segments to the datasource, each overshadowed
+   * by a newer used segment that is served by the given historical.
+   */
+  private void addOvershadowedSegments(String datasource, int numOvershadowed, DruidServer historical)
+  {
+    for (int i = 0; i < numOvershadowed; i++) {
+      final DataSegment overshadowed = DataSegment
+          .builder(SegmentId.of(datasource, new Interval(start.plusHours(i), start.plusHours(i + 1)), "0", 0))
+          .size(0)
+          .build();
+      final DataSegment overshadowing = overshadowed.withVersion("1");
+      segmentsMetadataManager.addSegment(overshadowed);
+      segmentsMetadataManager.addSegment(overshadowing);
+      historical.addDataSegment(overshadowing);
+    }
+  }
+
+  private DruidCoordinatorRuntimeParams buildParams(DruidServer historical, int maxPerRun)
+  {
+    return DruidCoordinatorRuntimeParams
+        .builder()
+        .withDataSourcesSnapshot(segmentsMetadataManager.getRecentDataSourcesSnapshot())
+        .withDruidCluster(
+            DruidCluster.builder()
+                        .add(new ServerHolder(historical.toImmutableDruidServer(), new TestLoadQueuePeon()))
+                        .build()
+        )
+        .withDynamicConfigs(
+            CoordinatorDynamicConfig.builder()
+                                    .withMarkSegmentAsUnusedDelayMillis(0)
+                                    .withMaxOvershadowedSegmentsToMarkUnusedPerRun(maxPerRun)
+                                    .build()
+        )
+        .withBalancerStrategy(new RandomBalancerStrategy())
+        .withSegmentAssignerUsing(new SegmentLoadQueueManager(null, null))
+        .build();
+  }
+
+  private static RowKey datasourceKey(String datasource)
+  {
+    return RowKey.of(Dimension.DATASOURCE, datasource);
+  }
+
+  private int countUsedSegments()
+  {
+    return Sets.newHashSet(
+        segmentsMetadataManager.getRecentDataSourcesSnapshot().iterateAllUsedSegmentsInSnapshot()
+    ).size();
   }
 }

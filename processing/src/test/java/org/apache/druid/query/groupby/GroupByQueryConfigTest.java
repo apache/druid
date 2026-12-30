@@ -23,6 +23,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.segment.TestHelper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,7 @@ public class GroupByQueryConfigTest
       .<String, String>builder()
       .put("singleThreaded", "true")
       .put("bufferGrouperInitialBuckets", "1")
+      .put("maxMultiDimensionArrayCardinality", "1024")
       .put("defaultOnDiskStorage", "1M")
       .put("maxOnDiskStorage", "4M")
       .put("maxSelectorDictionarySize", "5")
@@ -50,6 +53,8 @@ public class GroupByQueryConfigTest
 
     Assertions.assertEquals(true, config.isSingleThreaded());
     Assertions.assertEquals(1, config.getBufferGrouperInitialBuckets());
+    Assertions.assertEquals(1024, config.getMaxMultiDimensionArrayCardinality());
+    Assertions.assertEquals(4096, new GroupByQueryConfig().getMaxMultiDimensionArrayCardinality());
     Assertions.assertEquals(4_000_000, config.getMaxOnDiskStorage().getBytes());
     Assertions.assertEquals(123, config.getMaxSpillFileCount());
     Assertions.assertEquals(1_000_000, config.getDefaultOnDiskStorage().getBytes());
@@ -73,6 +78,7 @@ public class GroupByQueryConfigTest
 
     Assertions.assertEquals(true, config2.isSingleThreaded());
     Assertions.assertEquals(1, config2.getBufferGrouperInitialBuckets());
+    Assertions.assertEquals(1024, config2.getMaxMultiDimensionArrayCardinality());
     Assertions.assertEquals(1_000_000, config2.getMaxOnDiskStorage().getBytes());
     Assertions.assertEquals(123, config2.getMaxSpillFileCount());
     Assertions.assertEquals(5, config2.getConfiguredMaxSelectorDictionarySize());
@@ -92,24 +98,25 @@ public class GroupByQueryConfigTest
                     .setInterval(Intervals.of("2000/P1D"))
                     .setGranularity(Granularities.ALL)
                     .setContext(
-                        ImmutableMap.<String, Object>builder()
-                                    .put("maxOnDiskStorage", "3M")
-                                    .put("maxResults", 2)
-                                    .put("maxSelectorDictionarySize", 3)
-                                    .put("maxMergingDictionarySize", 4)
-                                    .put("maxSpillFileCount", 333)
-                                    .put("applyLimitPushDownToSegment", true)
-                                    .put(
-                                        GroupByQueryConfig.CTX_KEY_DEFER_EXPRESSION_DIMENSIONS,
+                        QueryContext.builder()
+                                    .putRaw(QueryContextParameters.MAX_ON_DISK_STORAGE.getName(), "3M")
+                                    .putRaw("maxResults", 2)
+                                    .put(QueryContextParameters.MAX_SELECTOR_DICTIONARY_SIZE, 3L)
+                                    .put(QueryContextParameters.MAX_MERGING_DICTIONARY_SIZE, 4L)
+                                    .put(QueryContextParameters.MAX_SPILL_FILE_COUNT, 333)
+                                    .put(QueryContextParameters.APPLY_LIMIT_PUSH_DOWN_TO_SEGMENT, true)
+                                    .putRaw(
+                                        QueryContextParameters.DEFER_EXPRESSION_DIMENSIONS.getName(),
                                         DeferExpressionDimensions.ALWAYS.toString()
                                     )
-                                    .build()
+                                    .toMap()
                     )
                     .build()
     );
 
     Assertions.assertEquals(true, config2.isSingleThreaded());
     Assertions.assertEquals(1, config2.getBufferGrouperInitialBuckets());
+    Assertions.assertEquals(1024, config2.getMaxMultiDimensionArrayCardinality());
     Assertions.assertEquals(3_000_000, config2.getMaxOnDiskStorage().getBytes());
     Assertions.assertEquals(333, config2.getMaxSpillFileCount());
     Assertions.assertEquals(3, config2.getConfiguredMaxSelectorDictionarySize());
@@ -185,7 +192,7 @@ public class GroupByQueryConfigTest
                     .setDataSource("test")
                     .setInterval(Intervals.of("2000/P1D"))
                     .setGranularity(Granularities.ALL)
-                    .setContext(ImmutableMap.<String, Object>builder().build())
+                    .setContext(QueryContext.builder().toMap())
                     .build()
     );
     Assertions.assertEquals(5_000_000_000L, config2.getMaxOnDiskStorage().getBytes());
@@ -204,9 +211,9 @@ public class GroupByQueryConfigTest
                     .setInterval(Intervals.of("2000/P1D"))
                     .setGranularity(Granularities.ALL)
                     .setContext(
-                        ImmutableMap.<String, Object>builder()
-                            .put("maxOnDiskStorage", "1G")
-                            .build()
+                        QueryContext.builder()
+                            .putRaw(QueryContextParameters.MAX_ON_DISK_STORAGE.getName(), "1G")
+                            .toMap()
                     )
                     .build()
     );

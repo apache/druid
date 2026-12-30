@@ -142,10 +142,6 @@ public class FileSmoosher implements SegmentFileBuilder
   @Override
   public void add(String name, ByteBuffer bufferToAdd) throws IOException
   {
-    if (name.contains(",")) {
-      throw new IAE("Cannot have a comma in the name of a file, got[%s].", name);
-    }
-
     if (internalFiles.get(name) != null) {
       throw new IAE("Cannot add files of the same name, already have [%s]", name);
     }
@@ -174,6 +170,17 @@ public class FileSmoosher implements SegmentFileBuilder
 
   public SmooshedWriter addWithSmooshedWriter(final String name, final long size) throws IOException
   {
+    // meta.smoosh stores one comma-separated record per line, without escaping file names.
+    if (name.contains("\r") || name.contains("\n")) {
+      throw new IAE(
+          "File name [%s] cannot contain carriage returns or line feeds.",
+          StringUtils.replaceChar(StringUtils.replaceChar(name, '\r', "\\r"), '\n', "\\n")
+      );
+    }
+    if (name.contains(",")) {
+      throw new IAE("Cannot have a comma in the name of a file, got[%s].", name);
+    }
+
     if (size > maxChunkSize) {
       throw DruidException.forPersona(DruidException.Persona.ADMIN)
                           .ofCategory(DruidException.Category.RUNTIME_FAILURE)
@@ -447,7 +454,9 @@ public class FileSmoosher implements SegmentFileBuilder
       this.outFile = outFile;
       this.maxLength = maxLength;
 
-      FileOutputStream outStream = closer.register(new FileOutputStream(outFile));  // lgtm [java/output-resource-leak]
+      // The closer owns this stream for the lifetime of the writer and releases it in close().
+      // codeql[java/output-resource-leak]
+      final FileOutputStream outStream = closer.register(new FileOutputStream(outFile));
       this.channel = closer.register(outStream.getChannel());
     }
 

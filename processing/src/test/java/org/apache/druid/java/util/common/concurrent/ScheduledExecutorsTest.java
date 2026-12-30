@@ -19,14 +19,19 @@
 
 package org.apache.druid.java.util.common.concurrent;
 
+import org.apache.druid.testing.junit.LoggerCaptureExtension;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.LogEvent;
 import org.joda.time.Duration;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -43,7 +48,7 @@ public class ScheduledExecutorsTest
     List<Long> taskStartTimes = new ArrayList<>();
     AtomicInteger executionCount = new AtomicInteger(0);
     CountDownLatch latch = new CountDownLatch(1);
-    long startTime = System.currentTimeMillis();
+    final long startTime = System.nanoTime();
 
     ScheduledExecutors.scheduleWithFixedDelay(
         exec,
@@ -51,7 +56,7 @@ public class ScheduledExecutorsTest
         delay,
         () -> {
           try {
-            long taskStart = System.currentTimeMillis();
+            final long taskStart = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime);
             int count = executionCount.getAndIncrement();
             synchronized (taskStartTimes) {
               taskStartTimes.add(taskStart);
@@ -74,14 +79,15 @@ public class ScheduledExecutorsTest
     boolean completed = latch.await(5, TimeUnit.SECONDS);
     exec.shutdown();
 
-    Assert.assertTrue("Should complete within timeout", completed);
-    Assert.assertEquals("Should have exactly 4 executions", 4, executionCount.get());
+    Assertions.assertTrue(completed, "Should complete within timeout");
+    Assertions.assertEquals(4, executionCount.get(), "Should have exactly 4 executions");
 
-    // Verify first task starts at approximately the initial delay, in real life this is greater than 100ms due to overhead.
-    long firstTaskStart = taskStartTimes.get(0) - startTime;
-    Assert.assertTrue(
-        "First task should start at approximately initial delay (100ms), was: " + firstTaskStart,
-        firstTaskStart > 100 && firstTaskStart < 500
+    // Verify first task starts at approximately the initial delay.
+    // It can fire exactly on time, so the 100ms lower bound is inclusive.
+    final long firstTaskStart = taskStartTimes.get(0);
+    Assertions.assertTrue(
+        firstTaskStart >= 100 && firstTaskStart < 500,
+        "First task should start at approximately initial delay (100ms), was: " + firstTaskStart
     );
 
     // Verify subsequent tasks wait for delay from previous task end
@@ -90,9 +96,9 @@ public class ScheduledExecutorsTest
       long previousTaskEnd = taskStartTimes.get(i - 1) + taskDuration;
       long delayBetweenTasks = taskStartTimes.get(i) - previousTaskEnd;
       // Should be approximately 500ms (the delay between task end and next task start)
-      Assert.assertTrue(
-          "Delay from task " + (i - 1) + " end to task " + i + " start should be ~500ms, was: " + delayBetweenTasks,
-          delayBetweenTasks >= 450 && delayBetweenTasks <= 650
+      Assertions.assertTrue(
+          delayBetweenTasks >= 450 && delayBetweenTasks <= 650,
+          "Delay from task " + (i - 1) + " end to task " + i + " start should be ~500ms, was: " + delayBetweenTasks
       );
     }
   }
@@ -127,8 +133,8 @@ public class ScheduledExecutorsTest
     final boolean completed = latch.await(5, TimeUnit.SECONDS);
     exec.shutdown();
 
-    Assert.assertTrue("Should continue executing after exception", completed);
-    Assert.assertEquals("Should have exactly 3 executions", 3, executionCount.get());
+    Assertions.assertTrue(completed, "Should continue executing after exception");
+    Assertions.assertEquals(3, executionCount.get(), "Should have exactly 3 executions");
   }
 
   @Test
@@ -153,11 +159,7 @@ public class ScheduledExecutorsTest
     Thread.sleep(500);
     exec.shutdown();
 
-    Assert.assertEquals(
-        "Should execute exactly once before stopping",
-        1,
-        executionCount.get()
-    );
+    Assertions.assertEquals(1, executionCount.get(), "Should execute exactly once before stopping");
   }
 
   @Test
@@ -207,30 +209,68 @@ public class ScheduledExecutorsTest
     boolean completed = latch.await(10, TimeUnit.SECONDS);
     exec.shutdown();
 
-    Assert.assertTrue("Should complete within timeout", completed);
-    Assert.assertEquals("Should have exactly 4 executions", 4, executionStartTimes.size());
+    Assertions.assertTrue(completed, "Should complete within timeout");
+    Assertions.assertEquals(4, executionStartTimes.size(), "Should have exactly 4 executions");
 
     // Verify first task took longer than period (no pileup should occur)
     // Second task should start immediately after first task finishes (not during)
     long timeBetweenFirstAndSecond = executionStartTimes.get(1) - executionStartTimes.get(0);
     // Should be at least 800ms (first task duration), but not much more since it schedules immediately
-    Assert.assertTrue(
-        "Second task should start after first task completes (~800ms), was: " + timeBetweenFirstAndSecond,
-        timeBetweenFirstAndSecond >= 750 && timeBetweenFirstAndSecond <= 950
+    Assertions.assertTrue(
+        timeBetweenFirstAndSecond >= 750 && timeBetweenFirstAndSecond <= 950,
+        "Second task should start after first task completes (~800ms), was: " + timeBetweenFirstAndSecond
     );
 
     // Verify subsequent tasks maintain the period (no catch-up burst)
     long timeBetweenSecondAndThird = executionStartTimes.get(2) - executionStartTimes.get(1);
     // Should be approximately 500ms (the period), since tasks now finish quickly
-    Assert.assertTrue(
-        "Subsequent tasks should maintain period (~500ms), was: " + timeBetweenSecondAndThird,
-        timeBetweenSecondAndThird >= 450 && timeBetweenSecondAndThird <= 600
+    Assertions.assertTrue(
+        timeBetweenSecondAndThird >= 450 && timeBetweenSecondAndThird <= 600,
+        "Subsequent tasks should maintain period (~500ms), was: " + timeBetweenSecondAndThird
+    );
+  }
+
+  @Test
+  public void testScheduleWithFixedDelayLogsQuietlyWhenExecutorAlreadyShutdown() throws Exception
+  {
+    logCaptureExtension.clearLogEvents();
+    final Duration initialDelay = Duration.millis(0);
+    final Duration delay = Duration.millis(1000);
+    final ScheduledExecutorService delegate = Execs.scheduledSingleThreaded("testQuietShutdownDelay-%d");
+    final ScheduledExecutorService alreadyShutdownExec = new ShutdownReportingExecutor(delegate);
+
+    try {
+      final CountDownLatch ran = new CountDownLatch(1);
+      ScheduledExecutors.scheduleWithFixedDelay(
+          alreadyShutdownExec,
+          initialDelay,
+          delay,
+          () -> {
+            ran.countDown();
+            throw new RuntimeException("simulated shutdown-ordering failure");
+          }
+      );
+
+      Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
+      // The task is not rescheduled, so termination means its log call has completed.
+      delegate.shutdown();
+      Assertions.assertTrue(delegate.awaitTermination(5, TimeUnit.SECONDS));
+    }
+    finally {
+      delegate.shutdownNow();
+    }
+
+    final List<LogEvent> events = logCaptureExtension.getLogEvents();
+    Assertions.assertFalse(
+        events.stream().anyMatch(e -> e.getLevel().equals(Level.WARN)),
+        "no WARN-level stack trace should be logged when the executor is already shut down"
     );
   }
 
   @Test
   public void testScheduleAtFixedRateNoConcurrentExecutionWithMultipleThreads() throws Exception
   {
+    logCaptureExtension.clearLogEvents();
     final Duration initialDelay = Duration.millis(0);
     final Duration period = Duration.millis(100);
     // Use 4 threads to verify that even with available threads, only one execution runs at a time
@@ -274,12 +314,8 @@ public class ScheduledExecutorsTest
     final boolean completed = latch.await(10, TimeUnit.SECONDS);
     exec.shutdown();
 
-    Assert.assertTrue("Should complete within timeout", completed);
-    Assert.assertEquals(
-        "Should never have more than 1 concurrent execution",
-        1,
-        maxConcurrentCount.get()
-    );
+    Assertions.assertTrue(completed, "Should complete within timeout");
+    Assertions.assertEquals(1, maxConcurrentCount.get(), "Should never have more than 1 concurrent execution");
   }
 
   @Test
@@ -305,11 +341,7 @@ public class ScheduledExecutorsTest
     Thread.sleep(500);
     exec.shutdown();
 
-    Assert.assertEquals(
-        "Should execute exactly once before stopping",
-        1,
-        executionCount.get()
-    );
+    Assertions.assertEquals(1, executionCount.get(), "Should execute exactly once before stopping");
   }
 
   @Test
@@ -342,7 +374,149 @@ public class ScheduledExecutorsTest
     final boolean completed = latch.await(5, TimeUnit.SECONDS);
     exec.shutdown();
 
-    Assert.assertTrue("Should continue executing after exception", completed);
-    Assert.assertEquals("Should have exactly 3 executions", 3, executionCount.get());
+    Assertions.assertTrue(completed, "Should continue executing after exception");
+    Assertions.assertEquals(3, executionCount.get(), "Should have exactly 3 executions");
+  }
+
+  @Test
+  public void testFixedWithKeepAliveTimeReclaimsIdleThreads() throws Exception
+  {
+    final ScheduledThreadPoolExecutor exec = ScheduledExecutors.fixedWithKeepAliveTime(8, "testKeepAlive-%d", 100);
+    try {
+      // Core threads must be eligible for timeout, otherwise a large corePoolSize would pin that many
+      // threads for the lifetime of the pool even when idle.
+      Assertions.assertTrue(exec.allowsCoreThreadTimeOut(), "Core threads should be allowed to time out");
+
+      final CountDownLatch latch = new CountDownLatch(4);
+      for (int i = 0; i < 4; i++) {
+        exec.submit(latch::countDown);
+      }
+      Assertions.assertTrue(latch.await(5, TimeUnit.SECONDS), "Submitted tasks should run");
+
+      // Once idle past the keep-alive, all workers should be reclaimed and the pool shrink back to zero.
+      final long deadline = System.currentTimeMillis() + 5000;
+      while (exec.getPoolSize() > 0 && System.currentTimeMillis() < deadline) {
+        Thread.sleep(50);
+      }
+      Assertions.assertEquals(0, exec.getPoolSize(), "Idle core threads should be reclaimed");
+    }
+    finally {
+      exec.shutdownNow();
+    }
+  }
+
+  @RegisterExtension
+  public final LoggerCaptureExtension logCaptureExtension = new LoggerCaptureExtension(ScheduledExecutors.class);
+
+  @Test
+  public void testScheduleAtFixedRateLogsQuietlyWhenExecutorAlreadyShutdown() throws Exception
+  {
+    final Duration initialDelay = Duration.millis(0);
+    final Duration period = Duration.millis(1000);
+    final ScheduledExecutorService delegate = Execs.scheduledSingleThreaded("testQuietShutdown-%d");
+    final ScheduledExecutorService alreadyShutdownExec = new ShutdownReportingExecutor(delegate);
+
+    try {
+      final CountDownLatch ran = new CountDownLatch(1);
+      ScheduledExecutors.scheduleAtFixedRate(
+          alreadyShutdownExec,
+          initialDelay,
+          period,
+          () -> {
+            ran.countDown();
+            throw new RuntimeException("simulated shutdown-ordering failure");
+          }
+      );
+
+      Assertions.assertTrue(ran.await(5, TimeUnit.SECONDS), "callable should have run once");
+      // The task is not rescheduled, so termination means its log call has completed.
+      delegate.shutdown();
+      Assertions.assertTrue(delegate.awaitTermination(5, TimeUnit.SECONDS));
+    }
+    finally {
+      delegate.shutdownNow();
+    }
+
+    final List<LogEvent> events = logCaptureExtension.getLogEvents();
+    Assertions.assertFalse(
+        events.stream().anyMatch(e -> e.getLevel().equals(Level.WARN)),
+        "no WARN-level stack trace should be logged when the executor is already shut down"
+    );
+  }
+
+  /**
+   * Minimal {@link ScheduledExecutorService} that delegates scheduling to a real executor
+   * but always reports {@link #isShutdown()} as {@code true}, for testing shutdown-path
+   * behavior without needing to win a real shutdown race.
+   */
+  private static class ShutdownReportingExecutor extends java.util.concurrent.AbstractExecutorService
+      implements ScheduledExecutorService
+  {
+    private final ScheduledExecutorService delegate;
+
+    ShutdownReportingExecutor(ScheduledExecutorService delegate)
+    {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public boolean isShutdown()
+    {
+      return true;
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit)
+    {
+      return delegate.schedule(command, delay, unit);
+    }
+
+    @Override
+    public <V> java.util.concurrent.ScheduledFuture<V> schedule(java.util.concurrent.Callable<V> callable, long delay, TimeUnit unit)
+    {
+      throw new UnsupportedOperationException("Not used by this test.");
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period, TimeUnit unit)
+    {
+      throw new UnsupportedOperationException("Not used by this test.");
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable command, long initialDelay, long delay, TimeUnit unit)
+    {
+      throw new UnsupportedOperationException("Not used by this test.");
+    }
+
+    @Override
+    public void shutdown()
+    {
+      delegate.shutdown();
+    }
+
+    @Override
+    public List<Runnable> shutdownNow()
+    {
+      return delegate.shutdownNow();
+    }
+
+    @Override
+    public boolean isTerminated()
+    {
+      return delegate.isTerminated();
+    }
+
+    @Override
+    public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException
+    {
+      return delegate.awaitTermination(timeout, unit);
+    }
+
+    @Override
+    public void execute(Runnable command)
+    {
+      delegate.execute(command);
+    }
   }
 }

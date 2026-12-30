@@ -26,10 +26,12 @@ import org.apache.druid.indexing.common.config.TaskStorageConfig;
 import org.apache.druid.indexing.common.task.NoopTask;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.metadata.TaskLookup;
+import org.joda.time.DateTime;
+import org.joda.time.Interval;
 import org.joda.time.Period;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
@@ -37,7 +39,7 @@ public class HeapMemoryTaskStorageTest
 {
   private HeapMemoryTaskStorage storage;
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
     storage = new HeapMemoryTaskStorage(new TaskStorageConfig(Period.days(1)));
@@ -52,12 +54,12 @@ public class HeapMemoryTaskStorageTest
     storage.insert(task2, TaskStatus.running(task2.getId()));
 
     storage.removeTasksOlderThan(DateTimes.of("2000").getMillis());
-    Assert.assertNotNull(storage.getTaskInfo(task1.getId()));
-    Assert.assertNotNull(storage.getTaskInfo(task2.getId()));
+    Assertions.assertNotNull(storage.getTaskInfo(task1.getId()));
+    Assertions.assertNotNull(storage.getTaskInfo(task2.getId()));
 
     storage.removeTasksOlderThan(DateTimes.of("3000").getMillis());
-    Assert.assertNull(storage.getTaskInfo(task1.getId()));
-    Assert.assertNotNull(storage.getTaskInfo(task2.getId()));
+    Assertions.assertNull(storage.getTaskInfo(task1.getId()));
+    Assertions.assertNotNull(storage.getTaskInfo(task2.getId()));
   }
 
   @Test
@@ -79,8 +81,8 @@ public class HeapMemoryTaskStorageTest
         null
     );
 
-    Assert.assertEquals(1, taskInfosActive.size());
-    Assert.assertEquals(task2.getId(), taskInfosActive.get(0).getTask().getId());
+    Assertions.assertEquals(1, taskInfosActive.size());
+    Assertions.assertEquals(task2.getId(), taskInfosActive.get(0).getTask().getId());
 
     // Complete statuses
     final List<TaskInfo> taskInfosComplete = storage.getTaskInfos(
@@ -91,7 +93,28 @@ public class HeapMemoryTaskStorageTest
         null
     );
 
-    Assert.assertEquals(1, taskInfosComplete.size());
-    Assert.assertEquals(task1.getId(), taskInfosComplete.get(0).getTask().getId());
+    Assertions.assertEquals(1, taskInfosComplete.size());
+    Assertions.assertEquals(task1.getId(), taskInfosComplete.get(0).getTask().getId());
+  }
+
+  @Test
+  public void testGetTaskInfosWithCreatedTimeInterval()
+  {
+    final NoopTask task = NoopTask.create();
+    storage.insert(task, TaskStatus.success(task.getId()));
+    final DateTime createdTime = storage.getTaskInfo(task.getId()).getCreatedTime();
+
+    // Start is inclusive, end is exclusive
+    Assertions.assertEquals(1, getCompleteTasks(new Interval(createdTime, createdTime.plus(1))).size());
+    Assertions.assertEquals(0, getCompleteTasks(new Interval(createdTime.minus(1), createdTime)).size());
+    Assertions.assertEquals(0, getCompleteTasks(new Interval(createdTime.plus(1), createdTime.plus(2))).size());
+  }
+
+  private List<TaskInfo> getCompleteTasks(Interval createdTimeInterval)
+  {
+    return storage.getTaskInfos(
+        TaskLookup.CompleteTaskLookup.withCreatedTimeInterval(null, createdTimeInterval),
+        null
+    );
   }
 }

@@ -168,7 +168,7 @@ public class QuantilesSketchKeyCollectorFactory
     }
 
     @Override
-    public Class<?> getClassOfT()
+    public Class<byte[]> getClassOfT()
     {
       return byte[].class;
     }

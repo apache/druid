@@ -19,6 +19,8 @@
 
 package org.apache.druid.sql.guice;
 
+import com.fasterxml.jackson.databind.jsontype.NamedType;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.google.common.base.Preconditions;
 import com.google.inject.Binder;
 import com.google.inject.Inject;
@@ -30,8 +32,10 @@ import org.apache.druid.catalog.model.TableDefnRegistry;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.PolyBind;
 import org.apache.druid.guice.annotations.NativeQuery;
+import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.server.QueryScheduler;
+import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.sql.SqlLifecycleManager;
 import org.apache.druid.sql.SqlStatementFactory;
@@ -41,6 +45,7 @@ import org.apache.druid.sql.calcite.aggregation.SqlAggregationModule;
 import org.apache.druid.sql.calcite.expression.builtin.QueryLookupOperatorConversion;
 import org.apache.druid.sql.calcite.planner.CalcitePlannerModule;
 import org.apache.druid.sql.calcite.planner.CatalogResolver;
+import org.apache.druid.sql.calcite.planner.CatalogTableWriter;
 import org.apache.druid.sql.calcite.planner.PlannerFactory;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
@@ -50,11 +55,14 @@ import org.apache.druid.sql.calcite.schema.NoopDruidSchemaManager;
 import org.apache.druid.sql.calcite.view.DruidViewModule;
 import org.apache.druid.sql.calcite.view.NoopViewManager;
 import org.apache.druid.sql.calcite.view.ViewManager;
+import org.apache.druid.sql.http.NativeQueryInfo;
 import org.apache.druid.sql.http.SqlHttpModule;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 
-public class SqlModule implements Module
+public class SqlModule implements DruidModule
 {
   public static final String PROPERTY_SQL_ENABLE = "druid.sql.enable";
   public static final String PROPERTY_SQL_ENABLE_JSON_OVER_HTTP = "druid.sql.http.enable";
@@ -125,6 +133,9 @@ public class SqlModule implements Module
     // Default do-nothing catalog resolver
     binder.bind(CatalogResolver.class).toInstance(CatalogResolver.NULL_RESOLVER);
 
+    // Default catalog writer, which reports that catalog DDL needs the druid-catalog extension
+    binder.bind(CatalogTableWriter.class).toInstance(CatalogTableWriter.NOT_AVAILABLE);
+
     // Bind the engine
     Multibinder.newSetBinder(binder, SqlEngine.class)
                .addBinding()
@@ -170,7 +181,8 @@ public class SqlModule implements Module
         final ServiceEmitter emitter,
         final RequestLogger requestLogger,
         final QueryScheduler queryScheduler,
-        final SqlLifecycleManager sqlLifecycleManager
+        final SqlLifecycleManager sqlLifecycleManager,
+        final ServerConfig serverConfig
     )
     {
       return new SqlToolbox(
@@ -179,7 +191,8 @@ public class SqlModule implements Module
           emitter,
           requestLogger,
           queryScheduler,
-          sqlLifecycleManager
+          sqlLifecycleManager,
+          serverConfig.getErrorResponseTransformStrategy()
       );
     }
 
@@ -199,5 +212,18 @@ public class SqlModule implements Module
     {
       // Do nothing, this class exists for the Provider methods
     }
+  }
+
+  @Override
+  public List<? extends com.fasterxml.jackson.databind.Module> getJacksonModules()
+  {
+    return Collections.<com.fasterxml.jackson.databind.Module>singletonList(
+        new SimpleModule("SqlModule").registerSubtypes(
+            new NamedType(
+                NativeQueryInfo.class,
+                NativeSqlEngine.NAME
+            )
+        )
+    );
   }
 }

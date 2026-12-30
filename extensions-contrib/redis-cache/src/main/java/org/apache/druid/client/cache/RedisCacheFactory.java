@@ -19,13 +19,18 @@
 
 package org.apache.druid.client.cache;
 
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.druid.java.util.common.IAE;
 import redis.clients.jedis.ConnectionPoolConfig;
+import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
-import redis.clients.jedis.JedisCluster;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.JedisClientConfig;
+import redis.clients.jedis.MaintenanceNotificationsConfig;
+import redis.clients.jedis.RedisClient;
+import redis.clients.jedis.RedisClusterClient;
+import redis.clients.jedis.SslOptions;
+import redis.clients.jedis.SslVerifyMode;
 
 import java.util.Arrays;
 import java.util.Set;
@@ -65,24 +70,13 @@ public class RedisCacheFactory
       poolConfig.setMaxIdle(config.getMaxIdleConnections());
       poolConfig.setMinIdle(config.getMinIdleConnections());
 
-      JedisCluster cluster;
-      if (config.getPassword() != null) {
-        cluster = new JedisCluster(
-            nodes,
-            config.getTimeout().getMillisecondsAsInt(), //connection timeout
-            config.getTimeout().getMillisecondsAsInt(), //read timeout
-            config.getCluster().getMaxRedirection(),
-            config.getPassword().getPassword(),
-            poolConfig
-        );
-      } else {
-        cluster = new JedisCluster(
-            nodes,
-            config.getTimeout().getMillisecondsAsInt(), //connection timeout and read timeout
-            config.getCluster().getMaxRedirection(),
-            poolConfig
-        );
-      }
+      final RedisClusterClient cluster = RedisClusterClient.builder()
+          .nodes(nodes)
+          .clientConfig(buildClientConfig(config, 0))
+          .maxAttempts(config.getCluster().getMaxRedirection())
+          .poolConfig(poolConfig)
+          .maintenanceNotifications(MaintenanceNotificationsConfig.DISABLED)
+          .build();
 
       return new RedisClusterCache(cluster, config);
 
@@ -92,23 +86,42 @@ public class RedisCacheFactory
         throw new IAE("Invalid redis configuration. no redis server or cluster configured.");
       }
 
-      JedisPoolConfig poolConfig = new JedisPoolConfig();
+      final ConnectionPoolConfig poolConfig = new ConnectionPoolConfig();
       poolConfig.setMaxTotal(config.getMaxTotalConnections());
       poolConfig.setMaxIdle(config.getMaxIdleConnections());
       poolConfig.setMinIdle(config.getMinIdleConnections());
 
+      final JedisClientConfig clientConfig = DefaultJedisClientConfig.builder()
+                                                                   .from(buildClientConfig(config, config.getDatabase()))
+                                                                   .serverDefaultProtocol()
+                                                                   .build();
       return new RedisStandaloneCache(
-          new JedisPool(
-              poolConfig,
-              config.getHost(),
-              config.getPort(),
-              config.getTimeout().getMillisecondsAsInt(), //connection timeout and read timeout
-              config.getPassword() == null ? null : config.getPassword().getPassword(),
-              config.getDatabase(),
-              null
-          ),
+          RedisClient.builder()
+                     .hostAndPort(config.getHost(), config.getPort())
+                     .clientConfig(clientConfig)
+                     .poolConfig(poolConfig)
+                     .build(),
           config
       );
     }
+  }
+
+  @VisibleForTesting
+  static JedisClientConfig buildClientConfig(RedisCacheConfig config, int database)
+  {
+    DefaultJedisClientConfig.Builder builder = DefaultJedisClientConfig
+        .builder()
+        .connectionTimeoutMillis(config.getTimeout().getMillisecondsAsInt())
+        .socketTimeoutMillis(config.getTimeout().getMillisecondsAsInt())
+        .password(config.getPassword() == null ? null : config.getPassword().getPassword())
+        .database(database);
+
+    if (config.getEnableTls()) {
+      SslVerifyMode verifyMode =
+          config.getSkipTlsHostnameVerification() ? SslVerifyMode.CA : SslVerifyMode.FULL;
+      builder.sslOptions(SslOptions.builder().sslVerifyMode(verifyMode).build());
+    }
+
+    return builder.build();
   }
 }

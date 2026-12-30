@@ -26,6 +26,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.indexing.TaskStatusResponse;
+import org.apache.druid.client.selector.Server;
+import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -44,7 +46,9 @@ import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.metadata.Metric;
+import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.metrics.LatchableEmitter;
+import org.apache.druid.server.router.TieredBrokerHostSelector;
 import org.apache.druid.timeline.DataSegment;
 import org.joda.time.Interval;
 import org.joda.time.chrono.ISOChronology;
@@ -61,6 +65,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Contains various utility methods to interact with an {@link EmbeddedDruidCluster}.
@@ -149,6 +154,15 @@ public class EmbeddedClusterApis implements EmbeddedResource
     return client.runSql(sql, args);
   }
 
+  public String runSql(
+      final String sql,
+      final Map<String, Object> context,
+      final Object... args
+  )
+  {
+    return client.runSql(sql, context, args);
+  }
+
   /**
    * Runs the given SQL query for a datasource and verifies the result.
    *
@@ -208,10 +222,21 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public void waitForTaskToSucceed(String taskId, LatchableEmitter emitter)
   {
-    Assertions.assertEquals(
-        TaskState.SUCCESS,
-        waitForTaskToFinish(taskId, emitter).getStatusCode()
-    );
+    final TaskStatus status = waitForTaskToFinish(taskId, emitter);
+    Assertions.assertEquals(TaskState.SUCCESS, status.getStatusCode(), status::getErrorMsg);
+  }
+
+  /** Waits for the completion metric and verifies the persisted status through the specified Overlord. */
+  public static void waitForTaskToSucceed(
+      final String taskId,
+      final LatchableEmitter emitter,
+      final OverlordClient overlord
+  )
+  {
+    waitForTaskCompletionMetric(taskId, emitter);
+    final TaskStatusPlus status = FutureUtils.getUnchecked(overlord.taskStatus(taskId), true).getStatus();
+    Assertions.assertNotNull(status);
+    Assertions.assertEquals(TaskState.SUCCESS, status.getStatusCode(), status::getErrorMsg);
   }
 
   /**
@@ -221,11 +246,16 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public TaskStatus waitForTaskToFinish(String taskId, LatchableEmitter emitter)
   {
+    waitForTaskCompletionMetric(taskId, emitter);
+    return getTaskStatus(taskId);
+  }
+
+  private static void waitForTaskCompletionMetric(final String taskId, final LatchableEmitter emitter)
+  {
     emitter.waitForEvent(
         event -> event.hasMetricName(TaskMetrics.RUN_DURATION)
                       .hasDimension(DruidMetrics.TASK_ID, taskId)
     );
-    return getTaskStatus(taskId);
   }
 
   /**
@@ -281,21 +311,43 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public void verifyNumVisibleSegmentsIs(int numExpectedSegments, String dataSource, EmbeddedOverlord overlord)
   {
-    int segmentCount = getVisibleUsedSegments(dataSource, overlord).size();
+    final Set<DataSegment> visibleSegments = getVisibleUsedSegments(dataSource, overlord);
+    final int segmentCount = visibleSegments.size();
     Assertions.assertEquals(
         numExpectedSegments,
         segmentCount,
         "Segment count mismatch"
     );
-    Assertions.assertEquals(
-        String.valueOf(segmentCount),
-        runSql(
-            "SELECT COUNT(*) FROM sys.segments WHERE datasource='%s'"
-            + " AND is_overshadowed = 0 AND is_available = 1",
-            dataSource
-        ),
-        "Segment count mismatch in sys.segments table"
-    );
+
+    // The Broker learns about segment changes asynchronously from the Coordinator, so the
+    // sys.segments table may briefly lag behind the metadata store. Match the segment IDs as well
+    // as the count because compaction can replace segments without changing their number.
+    final String expectedCount = String.valueOf(segmentCount);
+    final String expectedSegmentIds = visibleSegments
+        .stream()
+        .map(segment -> StringUtils.format("'%s'", StringUtils.escapeSql(segment.getId().toString())))
+        .collect(Collectors.joining(", "));
+    final String segmentIdFilter = expectedSegmentIds.isEmpty()
+                                   ? ""
+                                   : " AND segment_id IN (" + expectedSegmentIds + ")";
+    final String sql = "SELECT COUNT(*) FROM sys.segments WHERE datasource='%s'"
+                       + " AND is_overshadowed = 0 AND is_available = 1%s";
+    try {
+      waitForResult(() -> runSql(sql, StringUtils.escapeSql(dataSource), segmentIdFilter), expectedCount::equals)
+          .withTimeoutMillis(60_000)
+          .go();
+    }
+    catch (ISE e) {
+      throw new AssertionError(
+          StringUtils.format(
+              "Segment count mismatch in sys.segments table: expected[%s] segments for datasource[%s]. %s",
+              expectedCount,
+              dataSource,
+              e.getMessage()
+          ),
+          e
+      );
+    }
   }
 
   /**
@@ -333,6 +385,121 @@ public class EmbeddedClusterApis implements EmbeddedResource
   }
 
   /**
+   * Waits for all non-tombstone used segments of the given datasource to be
+   * reported as available in {@code sys.segments} and for the datasource to be
+   * present in the Broker SQL schema, by polling the Broker.
+   * <p>
+   * Unlike {@link #waitForAllSegmentsToBeAvailable}, this method does not depend
+   * on schema refresh metrics being emitted by the Broker and verifies the state
+   * that SQL queries actually observe.
+   *
+   * @param timeoutMillis maximum time to wait
+   */
+  public void waitForAllSegmentsToBeQueryable(
+      String dataSource,
+      EmbeddedCoordinator coordinator,
+      long timeoutMillis
+  )
+  {
+    final int numSegments = (int) coordinator
+        .bindings()
+        .segmentsMetadataStorage()
+        .retrieveAllUsedSegments(dataSource, Segments.INCLUDING_OVERSHADOWED)
+        .stream()
+        .filter(segment -> !segment.isTombstone())
+        .count();
+
+    waitForSegmentsToBeQueryable(dataSource, numSegments, timeoutMillis);
+  }
+
+  /**
+   * Like {@link #waitForAllSegmentsToBeQueryable}, but waits for a given number of segments, which may include
+   * unpublished realtime segments that are not in the metadata store yet.
+   */
+  public void waitForSegmentsToBeQueryable(String dataSource, int numSegments, long timeoutMillis)
+  {
+    final String escapedDataSource = StringUtils.escapeSql(dataSource);
+
+    waitForResult(
+        () -> runSql(
+            "SELECT COUNT(*) FROM sys.segments WHERE datasource='%s' AND is_available = 1",
+            escapedDataSource
+        ),
+        result -> parseCountOrZero(result) >= numSegments
+    ).withTimeoutMillis(timeoutMillis).go();
+
+    waitForDataSourceInSqlSchema(escapedDataSource, timeoutMillis);
+  }
+
+  /**
+   * Waits for all non-tombstone used segments of the given datasource to be
+   * served by a Historical, as seen by the Broker, and for the datasource to be
+   * present in the Broker SQL schema, by polling the Broker.
+   * <p>
+   * Unlike {@link #waitForAllSegmentsToBeQueryable}, a segment that is served
+   * only by a realtime task does not count. Use this when the tasks that
+   * published the segments may stop serving them, for example when a task is
+   * killed before it finishes handoff. Until a Historical loads such a segment,
+   * its rows are missing from query results.
+   * <p>
+   * This counts the segments that {@code sys.segments} reports as available
+   * and not realtime.
+   *
+   * @param timeoutMillis maximum time to wait
+   */
+  public void waitForAllSegmentsToBeHandedOff(
+      String dataSource,
+      EmbeddedCoordinator coordinator,
+      long timeoutMillis
+  )
+  {
+    final int numSegments = (int) coordinator
+        .bindings()
+        .segmentsMetadataStorage()
+        .retrieveAllUsedSegments(dataSource, Segments.INCLUDING_OVERSHADOWED)
+        .stream()
+        .filter(segment -> !segment.isTombstone())
+        .count();
+
+    final String escapedDataSource = StringUtils.escapeSql(dataSource);
+
+    waitForResult(
+        () -> runSql(
+            "SELECT COUNT(*) FROM sys.segments WHERE datasource='%s' AND is_available = 1 AND is_realtime = 0",
+            escapedDataSource
+        ),
+        result -> parseCountOrZero(result) >= numSegments
+    ).withTimeoutMillis(timeoutMillis).go();
+
+    waitForDataSourceInSqlSchema(escapedDataSource, timeoutMillis);
+  }
+
+  private void waitForDataSourceInSqlSchema(String escapedDataSource, long timeoutMillis)
+  {
+    waitForResult(
+        () -> runSql(
+            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = '%s'",
+            escapedDataSource
+        ),
+        result -> "1".equals(result.trim())
+    ).withTimeoutMillis(timeoutMillis).go();
+  }
+
+  /**
+   * Parses a {@code COUNT(*)} result, treating an empty or non-numeric result
+   * (e.g. while the Broker is still initializing) as zero so that polling continues.
+   */
+  private static long parseCountOrZero(String result)
+  {
+    try {
+      return Long.parseLong(result.trim());
+    }
+    catch (NumberFormatException e) {
+      return 0L;
+    }
+  }
+
+  /**
    * Waits for all used segments (including overshadowed) of the given datasource
    * to be queryable by Brokers when centralized schema is enabled.
    */
@@ -353,6 +520,36 @@ public class EmbeddedClusterApis implements EmbeddedResource
                       .hasDimension(DruidMetrics.DATASOURCE, dataSource),
         agg -> agg.hasSumAtLeast(numSegments)
     );
+  }
+
+  /**
+   * Waits until every {@link EmbeddedRouter} in the cluster can route queries to every {@link EmbeddedBroker}
+   * whose service name it routes to.
+   * All of them must have been started.
+   * Routers discover Brokers asynchronously, so a query sent through a Router right after it or a Broker starts may
+   * otherwise fail with "no available brokers".
+   * A Router tracks only the Broker service names in its tier-to-Broker map, so it never discovers a Broker with any
+   * other {@code druid.service}, and there is nothing to wait for.
+   */
+  public void waitForRoutersToDiscoverBrokers()
+  {
+    for (EmbeddedRouter router : cluster.findServersOfType(EmbeddedRouter.class)) {
+      final TieredBrokerHostSelector hostSelector = router.bindings().getInstance(TieredBrokerHostSelector.class);
+      for (EmbeddedBroker broker : cluster.findServersOfType(EmbeddedBroker.class)) {
+        final DruidNode brokerNode = broker.bindings().selfNode();
+        if (!hostSelector.getAllBrokers().containsKey(brokerNode.getServiceName())) {
+          continue;
+        }
+        waitForResult(
+            () -> hostSelector.getAllBrokers()
+                              .get(brokerNode.getServiceName())
+                              .stream()
+                              .map(Server::getHost)
+                              .collect(Collectors.toList()),
+            hosts -> hosts.contains(brokerNode.getHostAndPortToUse())
+        ).withRetryMillis(10).go();
+      }
+    }
   }
 
   /**
@@ -428,6 +625,16 @@ public class EmbeddedClusterApis implements EmbeddedResource
   public String postSupervisor(SupervisorSpec supervisor)
   {
     return onLeaderOverlord(o -> o.postSupervisor(supervisor)).get("id");
+  }
+
+  /**
+   * Resets a supervisor to the latest stream offsets and starts a bounded backfill supervisor.
+   *
+   * @return Map containing "id" and "backfillSupervisorId"
+   */
+  public Map<String, Object> resetToLatestAndBackfill(String supervisorId)
+  {
+    return onLeaderOverlord(o -> o.resetToLatestAndBackfill(supervisorId));
   }
 
   /**

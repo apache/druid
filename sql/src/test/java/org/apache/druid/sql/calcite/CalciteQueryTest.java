@@ -45,6 +45,7 @@ import org.apache.druid.query.LookupDataSource;
 import org.apache.druid.query.OperatorFactoryBuilders;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.Query;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.TableDataSource;
@@ -67,6 +68,8 @@ import org.apache.druid.query.aggregation.SerializablePairLongDoubleComplexMetri
 import org.apache.druid.query.aggregation.SerializablePairLongFloatComplexMetricSerde;
 import org.apache.druid.query.aggregation.SerializablePairLongLongComplexMetricSerde;
 import org.apache.druid.query.aggregation.SerializablePairLongStringComplexMetricSerde;
+import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.any.DoubleAnyAggregatorFactory;
 import org.apache.druid.query.aggregation.any.FloatAnyAggregatorFactory;
 import org.apache.druid.query.aggregation.any.LongAnyAggregatorFactory;
@@ -85,6 +88,7 @@ import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFact
 import org.apache.druid.query.aggregation.post.ArithmeticPostAggregator;
 import org.apache.druid.query.aggregation.post.FieldAccessPostAggregator;
 import org.apache.druid.query.aggregation.post.FinalizingFieldAccessPostAggregator;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.dimension.ExtractionDimensionSpec;
 import org.apache.druid.query.expression.TestExprMacroTable;
@@ -98,12 +102,16 @@ import org.apache.druid.query.filter.NullFilter;
 import org.apache.druid.query.filter.RangeFilter;
 import org.apache.druid.query.filter.RegexDimFilter;
 import org.apache.druid.query.groupby.GroupByQuery;
-import org.apache.druid.query.groupby.GroupByQueryConfig;
 import org.apache.druid.query.groupby.orderby.DefaultLimitSpec;
 import org.apache.druid.query.groupby.orderby.NoopLimitSpec;
 import org.apache.druid.query.groupby.orderby.OrderByColumnSpec;
 import org.apache.druid.query.groupby.orderby.OrderByColumnSpec.Direction;
 import org.apache.druid.query.operator.ColumnWithDirection;
+import org.apache.druid.query.operator.NaiveTopNOperatorFactory;
+import org.apache.druid.query.operator.OffsetLimit;
+import org.apache.druid.query.operator.OperatorFactory;
+import org.apache.druid.query.operator.ScanOperatorFactory;
+import org.apache.druid.query.operator.WindowOperatorQuery;
 import org.apache.druid.query.operator.window.WindowFrame;
 import org.apache.druid.query.ordering.StringComparators;
 import org.apache.druid.query.scan.ScanQuery;
@@ -127,21 +135,22 @@ import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.planner.Calcites;
 import org.apache.druid.sql.calcite.planner.PlannerConfig;
-import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.CannotBuildQueryException;
 import org.apache.druid.sql.calcite.run.EngineFeature;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.apache.druid.sql.calcite.util.TestDataBuilder;
 import org.apache.druid.sql.calcite.util.datasets.TestDataSet;
-import org.hamcrest.CoreMatchers;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Interval;
 import org.joda.time.Period;
-import org.junit.Assert;
-import org.junit.internal.matchers.ThrowableMessageMatcher;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -150,8 +159,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
-import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -176,15 +186,23 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
-  public void testInformationSchemaTables()
+  public void testInformationSchemaTables_regularUser()
   {
     msqIncompatible();
     testQuery(
-        "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, IS_JOINABLE, IS_BROADCAST\n"
-        + "FROM INFORMATION_SCHEMA.TABLES\n"
-        + "WHERE TABLE_TYPE IN ('SYSTEM_TABLE', 'TABLE', 'VIEW')",
+        PLANNER_CONFIG_DEFAULT,
+        """
+            SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, IS_JOINABLE, IS_BROADCAST
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_TYPE IN ('SYSTEM_TABLE', 'TABLE', 'VIEW')
+            ORDER BY TABLE_SCHEMA, TABLE_NAME""",
+        CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(),
         ImmutableList.<Object[]>builder()
+                     .add(new Object[]{"INFORMATION_SCHEMA", "COLUMNS", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "ROUTINES", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "SCHEMATA", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "TABLES", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.ARRAYS_DATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.BROADCAST_DATASOURCE, "TABLE", "YES", "YES"})
                      .add(new Object[]{"druid", CalciteTests.DATASOURCE1, "TABLE", "NO", "NO"})
@@ -193,6 +211,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                      .add(new Object[]{"druid", TestDataSet.LARRY.getName(), "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.DATASOURCE5, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.DATASOURCE3, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.READ_ONLY_DATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.RESTRICTED_BROADCAST_DATASOURCE, "TABLE", "YES", "YES"})
                      .add(new Object[]{"druid", CalciteTests.RESTRICTED_DATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.SOME_DATASOURCE, "TABLE", "NO", "NO"})
@@ -200,13 +219,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                      .add(new Object[]{"druid", CalciteTests.USERVISITDATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.WIKIPEDIA, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.WIKIPEDIA_FIRST_LAST, "TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "COLUMNS", "SYSTEM_TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "ROUTINES", "SYSTEM_TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "SCHEMATA", "SYSTEM_TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "TABLES", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"lookup", "lookyloo", "TABLE", "YES", "YES"})
                      .add(new Object[]{"lookup", "lookyloo-chain", "TABLE", "YES", "YES"})
                      .add(new Object[]{"lookup", "lookyloo121", "TABLE", "YES", "YES"})
+                     .add(new Object[]{"sys", "query_context_parameters", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"sys", "segments", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"sys", "server_properties", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"sys", "server_segments", "SYSTEM_TABLE", "NO", "NO"})
@@ -221,15 +237,80 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                      .add(new Object[]{"view", "restrictedView", "VIEW", "NO", "NO"})
                      .build()
     );
+  }
 
+  @Test
+  public void testInformationSchemaTables_regularUser_noAuthorizeTableVisibility()
+  {
+    msqIncompatible();
+    testQuery(
+        PlannerConfig.builder().authorizeTableVisibility(false).build(),
+        """
+            SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, IS_JOINABLE, IS_BROADCAST
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_TYPE IN ('SYSTEM_TABLE', 'TABLE', 'VIEW')
+            ORDER BY TABLE_SCHEMA, TABLE_NAME""",
+        CalciteTests.REGULAR_USER_AUTH_RESULT,
+        ImmutableList.of(),
+        ImmutableList.<Object[]>builder()
+                     .add(new Object[]{"INFORMATION_SCHEMA", "COLUMNS", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "ROUTINES", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "SCHEMATA", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "TABLES", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.ARRAYS_DATASOURCE, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.BROADCAST_DATASOURCE, "TABLE", "YES", "YES"})
+                     .add(new Object[]{"druid", CalciteTests.DATASOURCE1, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.DATASOURCE2, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.DATASOURCE4, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", TestDataSet.LARRY.getName(), "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.DATASOURCE5, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.DATASOURCE3, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.READ_ONLY_DATASOURCE, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.RESTRICTED_BROADCAST_DATASOURCE, "TABLE", "YES", "YES"})
+                     .add(new Object[]{"druid", CalciteTests.RESTRICTED_DATASOURCE, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.SOME_DATASOURCE, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.SOMEXDATASOURCE, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.USERVISITDATASOURCE, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.WIKIPEDIA, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.WIKIPEDIA_FIRST_LAST, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"lookup", "lookyloo", "TABLE", "YES", "YES"})
+                     .add(new Object[]{"lookup", "lookyloo-chain", "TABLE", "YES", "YES"})
+                     .add(new Object[]{"lookup", "lookyloo121", "TABLE", "YES", "YES"})
+                     .add(new Object[]{"sys", "query_context_parameters", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"sys", "segments", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"sys", "server_properties", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"sys", "server_segments", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"sys", "servers", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"sys", "supervisors", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"sys", "tasks", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"view", "aview", "VIEW", "NO", "NO"})
+                     .add(new Object[]{"view", "bview", "VIEW", "NO", "NO"})
+                     .add(new Object[]{"view", "cview", "VIEW", "NO", "NO"})
+                     .add(new Object[]{"view", "dview", "VIEW", "NO", "NO"})
+                     .add(new Object[]{"view", "invalidView", "VIEW", "NO", "NO"})
+                     .add(new Object[]{"view", "restrictedView", "VIEW", "NO", "NO"})
+                     .build()
+    );
+  }
+
+  @Test
+  public void testInformationSchemaTables_superUser()
+  {
+    msqIncompatible();
     testQuery(
         PLANNER_CONFIG_DEFAULT,
-        "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, IS_JOINABLE, IS_BROADCAST\n"
-        + "FROM INFORMATION_SCHEMA.TABLES\n"
-        + "WHERE TABLE_TYPE IN ('SYSTEM_TABLE', 'TABLE', 'VIEW')",
+        """
+            SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, IS_JOINABLE, IS_BROADCAST
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_TYPE IN ('SYSTEM_TABLE', 'TABLE', 'VIEW')
+            ORDER BY TABLE_SCHEMA, TABLE_NAME""",
         CalciteTests.SUPER_USER_AUTH_RESULT,
         ImmutableList.of(),
         ImmutableList.<Object[]>builder()
+                     .add(new Object[]{"INFORMATION_SCHEMA", "COLUMNS", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "ROUTINES", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "SCHEMATA", "SYSTEM_TABLE", "NO", "NO"})
+                     .add(new Object[]{"INFORMATION_SCHEMA", "TABLES", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.ARRAYS_DATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.BROADCAST_DATASOURCE, "TABLE", "YES", "YES"})
                      .add(new Object[]{"druid", CalciteTests.DATASOURCE1, "TABLE", "NO", "NO"})
@@ -239,6 +320,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                      .add(new Object[]{"druid", TestDataSet.LARRY.getName(), "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.DATASOURCE5, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.DATASOURCE3, "TABLE", "NO", "NO"})
+                     .add(new Object[]{"druid", CalciteTests.READ_ONLY_DATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.RESTRICTED_BROADCAST_DATASOURCE, "TABLE", "YES", "YES"})
                      .add(new Object[]{"druid", CalciteTests.RESTRICTED_DATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.SOME_DATASOURCE, "TABLE", "NO", "NO"})
@@ -246,13 +328,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                      .add(new Object[]{"druid", CalciteTests.USERVISITDATASOURCE, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.WIKIPEDIA, "TABLE", "NO", "NO"})
                      .add(new Object[]{"druid", CalciteTests.WIKIPEDIA_FIRST_LAST, "TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "COLUMNS", "SYSTEM_TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "ROUTINES", "SYSTEM_TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "SCHEMATA", "SYSTEM_TABLE", "NO", "NO"})
-                     .add(new Object[]{"INFORMATION_SCHEMA", "TABLES", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"lookup", "lookyloo", "TABLE", "YES", "YES"})
                      .add(new Object[]{"lookup", "lookyloo-chain", "TABLE", "YES", "YES"})
                      .add(new Object[]{"lookup", "lookyloo121", "TABLE", "YES", "YES"})
+                     .add(new Object[]{"sys", "query_context_parameters", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"sys", "segments", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"sys", "server_properties", "SYSTEM_TABLE", "NO", "NO"})
                      .add(new Object[]{"sys", "server_segments", "SYSTEM_TABLE", "NO", "NO"})
@@ -275,9 +354,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     msqIncompatible();
     testQuery(
-        "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE\n"
-        + "FROM INFORMATION_SCHEMA.COLUMNS\n"
-        + "WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'foo'",
+        """
+            SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'foo'""",
         ImmutableList.of(),
         ImmutableList.of(
             new Object[]{"__time", "TIMESTAMP", "NO"},
@@ -293,22 +373,117 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
-  public void testInformationSchemaColumnsOnForbiddenTable()
+  public void testInformationSchemaColumnsOnForbiddenTable_regularUser()
   {
     msqIncompatible();
     testQuery(
-        "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE\n"
-        + "FROM INFORMATION_SCHEMA.COLUMNS\n"
-        + "WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'forbiddenDatasource'",
+        PLANNER_CONFIG_DEFAULT,
+        """
+            SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'forbiddenDatasource'""",
+        CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(),
         ImmutableList.of()
     );
+  }
 
+  @Test
+  public void testSysQueryContextParameters_superUser()
+  {
+    msqIncompatible();
+    // Showing the effective defaults requires CONFIG READ access
     testQuery(
         PLANNER_CONFIG_DEFAULT,
-        "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE\n"
-        + "FROM INFORMATION_SCHEMA.COLUMNS\n"
-        + "WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'forbiddenDatasource'",
+        """
+            SELECT name, effective_source, native_query_types
+            FROM sys.query_context_parameters
+            WHERE name IN ('maxRowsQueuedForOrdering', 'vectorize')
+            ORDER BY name""",
+        CalciteTests.SUPER_USER_AUTH_RESULT,
+        ImmutableList.of(),
+        ImmutableList.of(
+            new Object[]{"maxRowsQueuedForOrdering", null, ImmutableList.of("scan")},
+            new Object[]{"vectorize", "BUILT_IN", ImmutableList.of()}
+        )
+    );
+  }
+
+  @Test
+  public void testSysQueryContextParametersOrderByArrayColumn()
+  {
+    msqIncompatible();
+    // The Bindable sort requires comparable column values, including for array columns
+    testQuery(
+        PLANNER_CONFIG_DEFAULT,
+        """
+            SELECT name, native_query_types
+            FROM sys.query_context_parameters
+            WHERE name IN ('minTopNThreshold', 'maxRowsQueuedForOrdering', 'vectorize')
+            ORDER BY native_query_types DESC""",
+        CalciteTests.SUPER_USER_AUTH_RESULT,
+        ImmutableList.of(),
+        ImmutableList.of(
+            new Object[]{"minTopNThreshold", ImmutableList.of("topN")},
+            new Object[]{"maxRowsQueuedForOrdering", ImmutableList.of("scan")},
+            new Object[]{"vectorize", ImmutableList.of()}
+        )
+    );
+  }
+
+  @Test
+  public void testSysQueryContextParameters_regularUser()
+  {
+    msqIncompatible();
+    // Without CONFIG READ access the catalog is still visible, but the effective defaults are not
+    testQuery(
+        PLANNER_CONFIG_DEFAULT,
+        """
+            SELECT name, type, default_value, effective_value, effective_source
+            FROM sys.query_context_parameters
+            WHERE name IN ('maxRowsQueuedForOrdering', 'vectorize')
+            ORDER BY name""",
+        CalciteTests.REGULAR_USER_AUTH_RESULT,
+        ImmutableList.of(),
+        ImmutableList.of(
+            new Object[]{
+                "maxRowsQueuedForOrdering",
+                "Integer",
+                "${druid.query.scan.maxRowsQueuedForOrdering}",
+                "UNAUTHORIZED",
+                "UNAUTHORIZED"
+            },
+            new Object[]{"vectorize", "Enum", "true", "UNAUTHORIZED", "UNAUTHORIZED"}
+        )
+    );
+  }
+
+  @Test
+  public void testInformationSchemaColumnsOnForbiddenTable_regularUser_noAuthorizeTableVisibility()
+  {
+    msqIncompatible();
+    testQuery(
+        PlannerConfig.builder().authorizeTableVisibility(false).build(),
+        """
+            SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'forbiddenDatasource'""",
+        CalciteTests.REGULAR_USER_AUTH_RESULT,
+        ImmutableList.of(),
+        ImmutableList.of()
+    );
+  }
+
+  @Test
+  public void testInformationSchemaColumnsOnForbiddenTable_superUser()
+  {
+    msqIncompatible();
+    testQuery(
+        PLANNER_CONFIG_DEFAULT,
+        """
+            SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = 'druid' AND TABLE_NAME = 'forbiddenDatasource'""",
         CalciteTests.SUPER_USER_AUTH_RESULT,
         ImmutableList.of(),
         ImmutableList.of(
@@ -359,7 +534,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testCannotInsertWithNativeEngine()
   {
     msqIncompatible();
-    final DruidException e = Assert.assertThrows(
+    final DruidException e = Assertions.assertThrows(
         DruidException.class,
         () -> testQuery(
             "INSERT INTO dst SELECT * FROM foo PARTITIONED BY ALL",
@@ -368,7 +543,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         )
     );
 
-    assertThat(
+    assertDruidException(
         e,
         invalidSqlIs("INSERT operations are not supported by requested SQL engine [native], consider using MSQ.")
     );
@@ -378,7 +553,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testCannotReplaceWithNativeEngine()
   {
     msqIncompatible();
-    final DruidException e = Assert.assertThrows(
+    final DruidException e = Assertions.assertThrows(
         DruidException.class,
         () -> testQuery(
             "REPLACE INTO dst OVERWRITE ALL SELECT * FROM foo PARTITIONED BY ALL",
@@ -387,7 +562,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         )
     );
 
-    assertThat(
+    assertDruidException(
         e,
         invalidSqlIs("REPLACE operations are not supported by the requested SQL engine [native].  Consider using MSQ.")
     );
@@ -465,7 +640,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     msqIncompatible();
     final Map<String, Object> context =
-        QueryContexts.override(OUTER_LIMIT_CONTEXT, PlannerConfig.CTX_KEY_USE_LEXICOGRAPHIC_TOPN, true);
+        QueryContexts.override(OUTER_LIMIT_CONTEXT, QueryContextParameters.USE_LEXICOGRAPHIC_TOP_N, true);
     final List<Object[]> expected = ImmutableList.of(
         new Object[]{"def", 1L},
         new Object[]{"abc", 1L}
@@ -551,7 +726,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testGroupByWithForceLimitPushDown()
   {
     final Map<String, Object> context = new HashMap<>(QUERY_CONTEXT_DEFAULT);
-    context.put(GroupByQueryConfig.CTX_KEY_FORCE_LIMIT_PUSH_DOWN, true);
+    QueryContextParameters.FORCE_LIMIT_PUSH_DOWN.set(context, true);
 
     testQuery(
         "SELECT dim1, dim2, COUNT(*) FROM druid.foo GROUP BY dim1, dim2 limit 1",
@@ -2333,7 +2508,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                   .intervals(querySegmentSpec(Filtration.eternity()))
                   .granularity(Granularities.ALL)
                   .aggregators(aggregators(new CountAggregatorFactory("a0")))
-                  .filters(equality("m1", 1.0, ColumnType.DOUBLE))
+                  .filters(equality("m1", 1.0, ColumnType.FLOAT))
                   .context(QUERY_CONTEXT_DEFAULT)
                   .build()
         ),
@@ -2434,8 +2609,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             having(
                                 range(
                                     "a0",
-                                    ColumnType.LONG,
-                                    1L,
+                                    ColumnType.DOUBLE,
+                                    1.0,
                                     null,
                                     true,
                                     false
@@ -2569,9 +2744,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     testBuilder()
         .plannerConfig(
             PLANNER_CONFIG_NO_HLL.withOverrides(
-                ImmutableMap.of(
-                    PlannerConfig.CTX_KEY_USE_GROUPING_SET_FOR_EXACT_DISTINCT, "false",
-                    PlannerConfig.CTX_KEY_USE_APPROXIMATE_COUNT_DISTINCT, false
+                QueryContext.ofMap(
+                    QueryContextParameters.USE_GROUPING_SET_FOR_EXACT_DISTINCT,
+                    false,
+                    QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT,
+                    false
                 )
             )
         )
@@ -2593,12 +2770,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     final String sqlQuery = "SELECT COUNT(DISTINCT foo.dim1) FILTER(WHERE foo.cnt = 1), SUM(foo.cnt) FROM druid.foo";
 
     testQuery(
-        PLANNER_CONFIG_NO_HLL.withOverrides(
-            ImmutableMap.of(
-                PlannerConfig.CTX_KEY_USE_GROUPING_SET_FOR_EXACT_DISTINCT,
-                "true"
-            )
-        ),
+        PLANNER_CONFIG_NO_HLL.withOverrides(QueryContextParameters.USE_GROUPING_SET_FOR_EXACT_DISTINCT, true),
         sqlQuery,
         CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(
@@ -2677,8 +2849,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             having(
                                 range(
                                     "a0",
-                                    ColumnType.LONG,
-                                    1L,
+                                    ColumnType.FLOAT,
+                                    1.0,
                                     null,
                                     true,
                                     false
@@ -3204,7 +3376,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setVirtualColumns(
                             expressionVirtualColumn(
                                 "v0",
-                                "case_searched((((\"m1\" > 1) && (\"m1\" < 5)) && (\"cnt\" == 1)),'x',null)",
+                                "case_searched((((\"m1\" > 1.0) && (\"m1\" < 5.0)) && (\"cnt\" == 1)),'x',null)",
                                 ColumnType.STRING
                             )
                         )
@@ -3586,7 +3758,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                   .dataSource(CalciteTests.DATASOURCE3)
                   .intervals(querySegmentSpec(Filtration.eternity()))
                   .granularity(Granularities.ALL)
-                  .filters(range("dbl1", ColumnType.LONG, 0L, null, true, false))
+                  .filters(range("dbl1", ColumnType.DOUBLE, 0.0, null, true, false))
                   .aggregators(aggregators(new CountAggregatorFactory("a0")))
                   .context(QUERY_CONTEXT_DEFAULT)
                   .build()
@@ -3607,7 +3779,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                   .dataSource(CalciteTests.DATASOURCE3)
                   .intervals(querySegmentSpec(Filtration.eternity()))
                   .granularity(Granularities.ALL)
-                  .filters(range("f1", ColumnType.LONG, 0L, null, true, false))
+                  .filters(range("f1", ColumnType.FLOAT, 0.0, null, true, false))
                   .aggregators(aggregators(new CountAggregatorFactory("a0")))
                   .context(QUERY_CONTEXT_DEFAULT)
                   .build()
@@ -3716,7 +3888,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             )
                         )
                         .setDimFilter(or(
-                            in("dim2", ImmutableSet.of("a", "abc")),
+                            and(notNull("dim2"), in("dim2", ImmutableSet.of("a", "abc"))),
                             and(isNull("dim2"), in("dim1", ImmutableList.of("a", "abc")))
                         ))
                         .setDimensions(dimensions(new DefaultDimensionSpec("v0", "d0", ColumnType.STRING)))
@@ -3734,7 +3906,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCoalesceColumnsFilterWithEquality()
   {
-    // we can remove this test if PlannerContext.CTX_SQL_USE_BOUNDS_AND_SELECTORS ever defaults to false all the time
+    // we can remove this test if QueryContextParameters.SQL_USE_BOUND_AND_SELECTORS.getName() ever defaults to false all the time
     // since it otherwise is a duplicate of testCoalesceColumnsFilter
 
     testQuery(
@@ -3753,7 +3925,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             )
                         )
                         .setDimFilter(or(
-                            in("dim2", ImmutableSet.of("a", "abc")),
+                            and(notNull("dim2"), in("dim2", ImmutableSet.of("a", "abc"))),
                             and(NullFilter.forColumn("dim2"), in("dim1", ImmutableList.of("a", "abc")))
                         ))
                         .setDimensions(dimensions(new DefaultDimensionSpec("v0", "d0", ColumnType.STRING)))
@@ -4147,6 +4319,15 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testTableNameIsCaseSensitive()
+  {
+    testQueryThrows(
+        "SELECT COUNT(*) FROM druid.Foo",
+        invalidSqlContains("'Foo' not found")
+    );
+  }
+
+  @Test
   public void testCountStar()
   {
     testQuery(
@@ -4338,7 +4519,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountStarWithLongColumnFiltersForceRange()
   {
-    // we can remove this test if PlannerContext.CTX_SQL_USE_BOUNDS_AND_SELECTORS ever defaults to false all the time
+    // we can remove this test if QueryContextParameters.SQL_USE_BOUND_AND_SELECTORS.getName() ever defaults to false all the time
     // since it otherwise is a duplicate of testCountStarWithLongColumnFilters
     testQuery(
         "SELECT COUNT(*) FROM druid.foo WHERE cnt >= 3 OR cnt = 1",
@@ -4483,15 +4664,15 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             expressionVirtualColumn(
                                 "v0",
                                 "floor(CAST(\"dim1\", 'DOUBLE'))",
-                                ColumnType.DOUBLE
+                                ColumnType.FLOAT
                             )
                         )
                         .setDimFilter(
                             or(
                                 equality("dim1", 10L, ColumnType.LONG),
                                 and(
-                                    equality("v0", 10.0, ColumnType.DOUBLE),
-                                    range("dim1", ColumnType.DOUBLE, 9.0, 10.5, true, false)
+                                    equality("v0", 10.0, ColumnType.FLOAT),
+                                    range("dim1", ColumnType.FLOAT, 9.0, 10.5, true, false)
                                 )
                             )
                         )
@@ -4516,13 +4697,587 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setGranularity(Granularities.ALL)
                         .setDimensions(dimensions(new DefaultDimensionSpec("dim1", "d0")))
                         .setDimFilter(
-                            range("dim1", ColumnType.DOUBLE, 9.0, 10.5, true, false)
+                            range("dim1", ColumnType.FLOAT, 9.0, 10.5, true, false)
                         )
                         .setContext(QUERY_CONTEXT_DEFAULT)
                         .build()
         ),
         ImmutableList.of(
             new Object[]{"10.1"}
+        )
+    );
+  }
+
+  @Test
+  public void testFilterOnStringAsNumberInfixCast()
+  {
+    testQuery(
+        "SELECT distinct dim1 FROM druid.foo WHERE dim1::float > 9 and dim1::float <= 10.5",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim1", "d0")))
+                        .setDimFilter(
+                            range("dim1", ColumnType.FLOAT, 9.0, 10.5, true, false)
+                        )
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"10.1"}
+        )
+    );
+  }
+
+  @Test
+  public void testInfixCastPrecedence()
+  {
+    // "::" binds tighter than unary minus and binary operators.
+    testQuery(
+        "SELECT -m1::BIGINT, 1 + dim1::BIGINT, 'x' || cnt::VARCHAR FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "(- CAST(\"m1\", 'LONG'))", ColumnType.LONG),
+                    expressionVirtualColumn("v1", "(1 + CAST(\"dim1\", 'LONG'))", ColumnType.LONG),
+                    expressionVirtualColumn("v2", "concat('x',CAST(\"cnt\", 'STRING'))", ColumnType.STRING)
+                )
+                .columns("v0", "v1", "v2")
+                .columnTypes(ColumnType.LONG, ColumnType.LONG, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{-1L, null, "x1"},
+            new Object[]{-2L, 11L, "x1"},
+            new Object[]{-3L, 3L, "x1"},
+            new Object[]{-4L, 2L, "x1"},
+            new Object[]{-5L, null, "x1"},
+            new Object[]{-6L, null, "x1"}
+        )
+    );
+  }
+
+  @Test
+  public void testInfixCastToMultiWordType()
+  {
+    // Type names containing spaces are parsed in full after "::".
+    testQuery(
+        "SELECT ARRAY[cnt]::VARCHAR ARRAY, STRING_TO_ARRAY(dim1, ',')::DOUBLE ARRAY, m1::DOUBLE PRECISION FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "CAST(array(\"cnt\"), 'ARRAY<STRING>')", ColumnType.STRING_ARRAY),
+                    expressionVirtualColumn(
+                        "v1",
+                        "CAST(string_to_array(\"dim1\",','), 'ARRAY<DOUBLE>')",
+                        ColumnType.DOUBLE_ARRAY
+                    ),
+                    expressionVirtualColumn("v2", "\"m1\"", ColumnType.DOUBLE)
+                )
+                .columns("v0", "v1", "v2")
+                .columnTypes(ColumnType.STRING_ARRAY, ColumnType.DOUBLE_ARRAY, ColumnType.DOUBLE)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"[\"1\"]", "[null]", 1.0},
+            new Object[]{"[\"1\"]", "[10.1]", 2.0},
+            new Object[]{"[\"1\"]", "[2.0]", 3.0},
+            new Object[]{"[\"1\"]", "[1.0]", 4.0},
+            new Object[]{"[\"1\"]", "[null]", 5.0},
+            new Object[]{"[\"1\"]", "[null]", 6.0}
+        )
+    );
+  }
+
+  @Test
+  public void testInfixCastToComplexType()
+  {
+    // Fails the same way as CAST(... AS TYPE('COMPLEX<...>')), since complex types are not resolvable in queries.
+    testQueryThrows(
+        "SELECT unique_dim1::TYPE('COMPLEX<hyperUnique>') FROM foo",
+        invalidSqlContains("Unknown identifier 'COMPLEX<hyperUnique>'")
+    );
+  }
+
+  @Test
+  public void testCastToComplexType()
+  {
+    testQueryThrows(
+        "SELECT CAST(unique_dim1 AS TYPE('COMPLEX<hyperUnique>')) FROM foo",
+        invalidSqlContains("Unknown identifier 'COMPLEX<hyperUnique>'")
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemName()
+  {
+    testQuery(
+        "SELECT dim1::BIGINT FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG))
+                .columns("v0")
+                .columnTypes(ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null},
+            new Object[]{10L},
+            new Object[]{2L},
+            new Object[]{1L},
+            new Object[]{null},
+            new Object[]{null}
+        ),
+        RowSignature.builder().add("dim1", ColumnType.LONG).build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameQualified()
+  {
+    testQuery(
+        "SELECT foo.dim1::BIGINT FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG))
+                .columns("v0")
+                .columnTypes(ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null},
+            new Object[]{10L},
+            new Object[]{2L},
+            new Object[]{1L},
+            new Object[]{null},
+            new Object[]{null}
+        ),
+        RowSignature.builder().add("dim1", ColumnType.LONG).build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameChained()
+  {
+    testQuery(
+        "SELECT dim1::VARCHAR::BIGINT FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG))
+                .columns("v0")
+                .columnTypes(ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null},
+            new Object[]{10L},
+            new Object[]{2L},
+            new Object[]{1L},
+            new Object[]{null},
+            new Object[]{null}
+        ),
+        RowSignature.builder().add("dim1", ColumnType.LONG).build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameDefault()
+  {
+    // CAST(x AS T) keeps its default name, and so does "::" applied to an expression that has no name.
+    testQuery(
+        "SELECT CAST(dim1 AS BIGINT), (dim1 || 'x')::VARCHAR FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG),
+                    expressionVirtualColumn("v1", "concat(\"dim1\",'x')", ColumnType.STRING)
+                )
+                .columns("v0", "v1")
+                .columnTypes(ColumnType.LONG, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, "x"},
+            new Object[]{10L, "10.1x"},
+            new Object[]{2L, "2x"},
+            new Object[]{1L, "1x"},
+            new Object[]{null, "defx"},
+            new Object[]{null, "abcx"}
+        ),
+        RowSignature.builder()
+                    .add("EXPR$0", ColumnType.LONG)
+                    .add("EXPR$1", ColumnType.STRING)
+                    .build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameExplicitAlias()
+  {
+    testQuery(
+        "SELECT dim1::BIGINT AS dim1_long FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG))
+                .columns("v0")
+                .columnTypes(ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null},
+            new Object[]{10L},
+            new Object[]{2L},
+            new Object[]{1L},
+            new Object[]{null},
+            new Object[]{null}
+        ),
+        RowSignature.builder().add("dim1_long", ColumnType.LONG).build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameDuplicate()
+  {
+    // Names that would duplicate another select item's name keep the default.
+    testQuery(
+        "SELECT dim1, dim1::BIGINT, m1::BIGINT, m1::DOUBLE, cnt::VARCHAR FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG),
+                    expressionVirtualColumn("v1", "CAST(\"m1\", 'LONG')", ColumnType.LONG),
+                    expressionVirtualColumn("v2", "\"m1\"", ColumnType.DOUBLE),
+                    expressionVirtualColumn("v3", "CAST(\"cnt\", 'STRING')", ColumnType.STRING)
+                )
+                .columns("dim1", "v0", "v1", "v2", "v3")
+                .columnTypes(ColumnType.STRING, ColumnType.LONG, ColumnType.LONG, ColumnType.DOUBLE, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", null, 1L, 1.0, "1"},
+            new Object[]{"10.1", 10L, 2L, 2.0, "1"},
+            new Object[]{"2", 2L, 3L, 3.0, "1"},
+            new Object[]{"1", 1L, 4L, 4.0, "1"},
+            new Object[]{"def", null, 5L, 5.0, "1"},
+            new Object[]{"abc", null, 6L, 6.0, "1"}
+        ),
+        RowSignature.builder()
+                    .add("dim1", ColumnType.STRING)
+                    .add("EXPR$1", ColumnType.LONG)
+                    .add("EXPR$2", ColumnType.LONG)
+                    .add("EXPR$3", ColumnType.DOUBLE)
+                    .add("cnt", ColumnType.STRING)
+                    .build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameDuplicateGenerated()
+  {
+    // Names that would duplicate a name generated for an unnamed select item keep the default.
+    testQuery(
+        "SELECT 'x', EXPR$0::BIGINT FROM (SELECT dim1 AS EXPR$0 FROM foo)",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "'x'", ColumnType.STRING),
+                    expressionVirtualColumn("v1", "CAST(\"dim1\", 'LONG')", ColumnType.LONG)
+                )
+                .columns("v0", "v1")
+                .columnTypes(ColumnType.STRING, ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"x", null},
+            new Object[]{"x", 10L},
+            new Object[]{"x", 2L},
+            new Object[]{"x", 1L},
+            new Object[]{"x", null},
+            new Object[]{"x", null}
+        ),
+        RowSignature.builder()
+                    .add("EXPR$0", ColumnType.STRING)
+                    .add("EXPR$1", ColumnType.LONG)
+                    .build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameStar()
+  {
+    // A star may expand to any name, so nothing in the select list is named.
+    testQuery(
+        "SELECT *, dim1::BIGINT FROM (SELECT dim1 FROM foo)",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG))
+                .columns("dim1", "v0")
+                .columnTypes(ColumnType.STRING, ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", null},
+            new Object[]{"10.1", 10L},
+            new Object[]{"2", 2L},
+            new Object[]{"1", 1L},
+            new Object[]{"def", null},
+            new Object[]{"abc", null}
+        ),
+        RowSignature.builder()
+                    .add("dim1", ColumnType.STRING)
+                    .add("EXPR$1", ColumnType.LONG)
+                    .build()
+    );
+  }
+
+  @Test
+  public void testInfixCastSelectItemNameOrderBy()
+  {
+    // ORDER BY dim1 refers to the select item named dim1, not the column, so it sorts numerically.
+    testQuery(
+        "SELECT dim1::BIGINT FROM foo GROUP BY dim1 ORDER BY dim1",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim1", "d0")))
+                        .setPostAggregatorSpecs(expressionPostAgg("p0", "CAST(\"d0\", 'LONG')", ColumnType.LONG))
+                        .setLimitSpec(
+                            new DefaultLimitSpec(
+                                ImmutableList.of(
+                                    new OrderByColumnSpec("p0", Direction.ASCENDING, StringComparators.NUMERIC)
+                                ),
+                                Integer.MAX_VALUE
+                            )
+                        )
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null},
+            new Object[]{null},
+            new Object[]{null},
+            new Object[]{1L},
+            new Object[]{2L},
+            new Object[]{10L}
+        ),
+        RowSignature.builder().add("dim1", ColumnType.LONG).build()
+    );
+  }
+
+  @Test
+  public void testInfixCastToLong()
+  {
+    testQuery(
+        "SELECT dim1::LONG FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dim1\", 'LONG')", ColumnType.LONG))
+                .columns("v0")
+                .columnTypes(ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null},
+            new Object[]{10L},
+            new Object[]{2L},
+            new Object[]{1L},
+            new Object[]{null},
+            new Object[]{null}
+        ),
+        RowSignature.builder().add("dim1", ColumnType.LONG).build()
+    );
+  }
+
+  @Test
+  public void testInfixCastToInterval()
+  {
+    // Numbers cast to intervals are in units of the interval's field.
+    testQuery(
+        "SELECT __time + CAST(cnt AS INTERVAL DAY), __time + cnt::INTERVAL HOUR, __time + (cnt * 2)::INTERVAL MONTH,"
+        + " __time - m1::BIGINT::INTERVAL SECOND, __time + (cnt - 3)::INTERVAL YEAR FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "(\"__time\" + (\"cnt\" * 86400000))", ColumnType.LONG),
+                    expressionVirtualColumn("v1", "(\"__time\" + (\"cnt\" * 3600000))", ColumnType.LONG),
+                    expressionVirtualColumn(
+                        "v2",
+                        "timestamp_shift(\"__time\",concat('P', (\"cnt\" * 2), 'M'),1,'UTC')",
+                        ColumnType.LONG
+                    ),
+                    expressionVirtualColumn("v3", "(\"__time\" - (CAST(\"m1\", 'LONG') * 1000))", ColumnType.LONG),
+                    expressionVirtualColumn(
+                        "v4",
+                        "timestamp_shift(\"__time\",concat('P', ((\"cnt\" - 3) * 12), 'M'),1,'UTC')",
+                        ColumnType.LONG
+                    )
+                )
+                .columns("v0", "v1", "v2", "v3", "v4")
+                .columnTypes(ColumnType.LONG, ColumnType.LONG, ColumnType.LONG, ColumnType.LONG, ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{
+                timestamp("2000-01-02"),
+                timestamp("2000-01-01T01"),
+                timestamp("2000-03-01"),
+                timestamp("1999-12-31T23:59:59"),
+                timestamp("1998-01-01")
+            },
+            new Object[]{
+                timestamp("2000-01-03"),
+                timestamp("2000-01-02T01"),
+                timestamp("2000-03-02"),
+                timestamp("2000-01-01T23:59:58"),
+                timestamp("1998-01-02")
+            },
+            new Object[]{
+                timestamp("2000-01-04"),
+                timestamp("2000-01-03T01"),
+                timestamp("2000-03-03"),
+                timestamp("2000-01-02T23:59:57"),
+                timestamp("1998-01-03")
+            },
+            new Object[]{
+                timestamp("2001-01-02"),
+                timestamp("2001-01-01T01"),
+                timestamp("2001-03-01"),
+                timestamp("2000-12-31T23:59:56"),
+                timestamp("1999-01-01")
+            },
+            new Object[]{
+                timestamp("2001-01-03"),
+                timestamp("2001-01-02T01"),
+                timestamp("2001-03-02"),
+                timestamp("2001-01-01T23:59:55"),
+                timestamp("1999-01-02")
+            },
+            new Object[]{
+                timestamp("2001-01-04"),
+                timestamp("2001-01-03T01"),
+                timestamp("2001-03-03"),
+                timestamp("2001-01-02T23:59:54"),
+                timestamp("1999-01-03")
+            }
+        )
+    );
+  }
+
+  @Test
+  public void testInfixCastDecimalToInterval()
+  {
+    // Fractions are kept down to the millisecond for day-time intervals, rather than truncated to the field.
+    testQuery(
+        "SELECT __time + (m1 / 2)::DECIMAL(5, 1)::INTERVAL DAY, __time + (m1 - 3.5)::DECIMAL(5, 1)::INTERVAL SECOND"
+        + " FROM foo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn(
+                        "v0",
+                        "(\"__time\" + CAST(((\"m1\" / 2) * 86400000), 'LONG'))",
+                        ColumnType.LONG
+                    ),
+                    expressionVirtualColumn(
+                        "v1",
+                        "(\"__time\" + CAST(((\"m1\" - 3.5) * 1000), 'LONG'))",
+                        ColumnType.LONG
+                    )
+                )
+                .columns("v0", "v1")
+                .columnTypes(ColumnType.LONG, ColumnType.LONG)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{timestamp("2000-01-01T12"), timestamp("1999-12-31T23:59:57.500")},
+            new Object[]{timestamp("2000-01-03"), timestamp("2000-01-01T23:59:58.500")},
+            new Object[]{timestamp("2000-01-04T12"), timestamp("2000-01-02T23:59:59.500")},
+            new Object[]{timestamp("2001-01-03"), timestamp("2001-01-01T00:00:00.500")},
+            new Object[]{timestamp("2001-01-04T12"), timestamp("2001-01-02T00:00:01.500")},
+            new Object[]{timestamp("2001-01-06"), timestamp("2001-01-03T00:00:02.500")}
+        )
+    );
+  }
+
+  @Test
+  public void testInfixCastMixedWithCastInGroupBy()
+  {
+    // "x::TYPE" and CAST(x AS TYPE) are the same expression for the purposes of GROUP BY.
+    testQuery(
+        "SELECT CAST(m1 AS BIGINT), COUNT(*) FROM foo GROUP BY m1::BIGINT",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("m1", "d0", ColumnType.LONG)))
+                        .setAggregatorSpecs(aggregators(new CountAggregatorFactory("a0")))
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{1L, 1L},
+            new Object[]{2L, 1L},
+            new Object[]{3L, 1L},
+            new Object[]{4L, 1L},
+            new Object[]{5L, 1L},
+            new Object[]{6L, 1L}
         )
     );
   }
@@ -4593,6 +5348,190 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{1.0f, 6.0f}
+        )
+    );
+  }
+
+  @Test
+  public void testSimpleStringMinAggregation()
+  {
+    testQuery(
+        "SELECT MIN(dim1), MIN(dim2) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(
+                      new StringMinAggregatorFactory("a0", "dim1"),
+                      new StringMinAggregatorFactory("a1", "dim2")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", ""}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupedStringMinAggregation()
+  {
+    testQuery(
+        "SELECT dim2, MIN(dim1) FROM druid.foo GROUP BY dim2",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(aggregators(new StringMinAggregatorFactory("a0", "dim1")))
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, "10.1"},
+            new Object[]{"", "2"},
+            new Object[]{"a", ""},
+            new Object[]{"abc", "def"}
+        )
+    );
+  }
+
+  @Test
+  public void testExpressionAndMultiValueStringMinAggregation()
+  {
+    testQuery(
+        "SELECT MIN(UPPER(dim1)), MIN(dim3) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(expressionVirtualColumn("v0", "upper(\"dim1\")", ColumnType.STRING))
+                  .aggregators(aggregators(
+                      new StringMinAggregatorFactory("a0", "v0"),
+                      new StringMinAggregatorFactory("a1", "dim3")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", ""}
+        )
+    );
+  }
+
+  @Test
+  public void testEmptyStringMinAggregation()
+  {
+    testQuery(
+        "SELECT MIN(dim2) FROM druid.foo WHERE dim1 = 'nonexistent'",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .filters(equality("dim1", "nonexistent", ColumnType.STRING))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(new StringMinAggregatorFactory("a0", "dim2")))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null}
+        )
+    );
+  }
+
+  @Test
+  public void testSimpleStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(dim1), MAX(dim2) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(
+                      new StringMaxAggregatorFactory("a0", "dim1"),
+                      new StringMaxAggregatorFactory("a1", "dim2")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupedStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT dim2, MAX(dim1) FROM druid.foo GROUP BY dim2",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(aggregators(new StringMaxAggregatorFactory("a0", "dim1")))
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, "abc"},
+            new Object[]{"", "2"},
+            new Object[]{"a", "1"},
+            new Object[]{"abc", "def"}
+        )
+    );
+  }
+
+  @Test
+  public void testExpressionAndMultiValueStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(UPPER(dim1)), MAX(dim3) FROM druid.foo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(expressionVirtualColumn("v0", "upper(\"dim1\")", ColumnType.STRING))
+                  .aggregators(aggregators(
+                      new StringMaxAggregatorFactory("a0", "v0"),
+                      new StringMaxAggregatorFactory("a1", "dim3")
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"DEF", "d"}
+        )
+    );
+  }
+
+  @Test
+  public void testEmptyStringMaxAggregation()
+  {
+    testQuery(
+        "SELECT MAX(dim2) FROM druid.foo WHERE dim1 = 'nonexistent'",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .filters(equality("dim1", "nonexistent", ColumnType.STRING))
+                  .granularity(Granularities.ALL)
+                  .aggregators(aggregators(new StringMaxAggregatorFactory("a0", "dim2")))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null}
         )
     );
   }
@@ -5080,7 +6019,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setVirtualColumns(
                             expressionVirtualColumn("v0", "(floor((\"m1\" / 2)) * 2)", ColumnType.FLOAT)
                         )
-                        .setDimFilter(range("v0", ColumnType.LONG, -1L, null, true, false))
+                        .setDimFilter(range("v0", ColumnType.FLOAT, -1.0, null, true, false))
                         .setDimensions(dimensions(new DefaultDimensionSpec("v0", "d0", ColumnType.FLOAT)))
                         .setAggregatorSpecs(aggregators(new CountAggregatorFactory("a0")))
                         .setLimitSpec(
@@ -5179,7 +6118,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             )
                         )
                         .setDimFilter(
-                            range("v0", ColumnType.LONG, -1L, null, true, false)
+                            range("v0", ColumnType.FLOAT, -1.0, null, true, false)
                         )
                         .setDimensions(dimensions(new DefaultDimensionSpec("v0", "d0", ColumnType.FLOAT)))
                         .setAggregatorSpecs(aggregators(new CountAggregatorFactory("a0")))
@@ -5467,7 +6406,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         "SELECT dim1 IN ('abc', 'def', 'ghi'), COUNT(*)\n"
         + "FROM druid.foo\n"
         + "GROUP BY 1",
-        QueryContexts.override(QUERY_CONTEXT_DEFAULT, QueryContexts.IN_FUNCTION_EXPR_THRESHOLD, 100),
+        QueryContexts.override(QUERY_CONTEXT_DEFAULT, QueryContextParameters.IN_FUNCTION_EXPR_THRESHOLD, 100),
         ImmutableList.of(
             GroupByQuery.builder()
                         .setDataSource(CalciteTests.DATASOURCE1)
@@ -5779,7 +6718,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         "SELECT dim1, COUNT(*) FROM druid.foo\n"
         + "WHERE dim1 IN (" + elementsString + ") OR dim1 = 'xyz' OR dim1 IS NULL\n"
         + "GROUP BY dim1",
-        QueryContexts.override(QUERY_CONTEXT_DEFAULT, QueryContexts.IN_FUNCTION_THRESHOLD, 20),
+        QueryContexts.override(QUERY_CONTEXT_DEFAULT, QueryContextParameters.IN_FUNCTION_THRESHOLD, 20),
         ImmutableList.of(
             GroupByQuery.builder()
                         .setDataSource(CalciteTests.DATASOURCE1)
@@ -5809,6 +6748,63 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testStringInLiteralArraySemantics()
+  {
+    final String values = "('', 'abc', 'abc', 'a''b', '中文', 'abc ', 'nonmatching')";
+    for (final int threshold : new int[]{2, 1000}) {
+      final Map<String, Object> context = QueryContexts.override(
+          QUERY_CONTEXT_DEFAULT,
+          QueryContextParameters.IN_FUNCTION_THRESHOLD,
+          threshold
+      );
+      // Exercise the array conversion and ordinary IN planning with the same SQL and expected results.
+      for (final Object[] testCase : new Object[][]{
+          {"dim1 IN " + values, 2L},
+          {"dim1 NOT IN " + values, 4L},
+          {"dim1 IN ('', 'abc', NULL)", 2L},
+          {"dim1 NOT IN ('', 'abc', NULL)", 0L},
+          {"NULLIF(dim1, 'abc') IN ('abc', 'def', 'nonmatching')", 1L},
+          {"NULLIF(dim1, 'abc') NOT IN ('abc', 'def', 'nonmatching')", 4L},
+          {"dim1 IN (CAST('abc' AS VARCHAR(30)), CONCAT('d', 'ef'), 'nonmatching')", 2L}
+      }) {
+        testBuilder()
+            .sql("SELECT COUNT(*) FROM druid.foo WHERE " + testCase[0])
+            .queryContext(context)
+            .expectedResults(ImmutableList.of(new Object[]{testCase[1]}))
+            .run();
+      }
+    }
+  }
+
+  @Test
+  public void testLongInLiteralArraySemantics()
+  {
+    for (final int threshold : new int[]{2, 1000}) {
+      final Map<String, Object> context = QueryContexts.override(
+          QUERY_CONTEXT_DEFAULT,
+          QueryContextParameters.IN_FUNCTION_THRESHOLD,
+          threshold
+      );
+      for (final Object[] testCase : new Object[][]{
+          {"cnt IN (1, 1, -9223372036854775808, 9223372036854775807)", 6L},
+          {"cnt NOT IN (1, 1, -9223372036854775808, 9223372036854775807)", 0L},
+          {"cnt IN (-9223372036854775808, 0, 9223372036854775807)", 0L},
+          {"cnt IN (1, 2, NULL)", 6L},
+          {"cnt NOT IN (0, 2, NULL)", 0L},
+          {"NULLIF(cnt, 1) IN (1, 2, 3)", 0L},
+          {"NULLIF(cnt, 1) NOT IN (1, 2, 3)", 0L},
+          {"cnt IN (CAST(1 AS BIGINT), CAST(2 AS INTEGER), 3 + 1)", 6L}
+      }) {
+        testBuilder()
+            .sql("SELECT COUNT(*) FROM druid.foo WHERE " + testCase[0])
+            .queryContext(context)
+            .expectedResults(ImmutableList.of(new Object[]{testCase[1]}))
+            .run();
+      }
+    }
+  }
+
+  @Test
   public void testInFilterWith23Elements_overBothScalarInArrayAndInSubQueryThresholds()
   {
     // Verify that when an IN filter surpasses both inFunctionThreshold and inSubQueryThreshold, the
@@ -5829,9 +6825,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         + "GROUP BY dim1",
         QueryContexts.override(
             QUERY_CONTEXT_DEFAULT,
-            ImmutableMap.of(
-                QueryContexts.IN_FUNCTION_THRESHOLD, 20,
-                QueryContexts.IN_SUB_QUERY_THRESHOLD_KEY, 20
+            QueryContext.ofMap(
+                QueryContextParameters.IN_FUNCTION_THRESHOLD,
+                20,
+                QueryContextParameters.IN_SUB_QUERY_THRESHOLD,
+                20
             )
         ),
         ImmutableList.of(
@@ -5936,7 +6934,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                   .dataSource(CalciteTests.DATASOURCE1)
                   .intervals(querySegmentSpec(Filtration.eternity()))
                   .granularity(Granularities.ALL)
-                  .filters(range("m1", ColumnType.DOUBLE, 2.5, 3.5, true, true))
+                  .filters(range("m1", ColumnType.FLOAT, 2.5, 3.5, true, true))
                   .aggregators(aggregators(new CountAggregatorFactory("a0")))
                   .context(QUERY_CONTEXT_DEFAULT)
                   .build()
@@ -6051,13 +7049,13 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     try {
       testQuery("SELECT STRING_AGG(unique_dim1, ',') FROM druid.foo", ImmutableList.of(), ImmutableList.of());
-      Assert.fail("query execution should fail");
+      Assertions.fail("query execution should fail");
     }
     catch (DruidException e) {
-      Assert.assertTrue(
+      Assertions.assertTrue(
           e.getMessage().contains("Aggregation [STRING_AGG] does not support type [COMPLEX<hyperUnique>]")
       );
-      Assert.assertEquals("invalidInput", e.getErrorCode());
+      Assertions.assertEquals("invalidInput", e.getErrorCode());
     }
   }
 
@@ -6099,6 +7097,51 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{1L}
+        )
+    );
+  }
+
+  @Test
+  public void testCountStarWithFilterOnCastAsLong()
+  {
+    // LONG is a non-reserved alias for BIGINT, so this must plan identically to
+    // testCountStarWithFilterOnCastedString() above.
+    testQuery(
+        "SELECT COUNT(*) FROM druid.foo WHERE CAST(dim1 AS long) = 2",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE1)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .filters(equality("dim1", 2L, ColumnType.LONG))
+                  .aggregators(aggregators(new CountAggregatorFactory("a0")))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{1L}
+        )
+    );
+  }
+
+  @Test
+  public void testLongIsUsableAsAnIdentifier()
+  {
+    // LONG is added to nonReservedKeywordsToAdd, so it must remain usable unquoted as a column alias.
+    testQuery(
+        "SELECT dim1 AS long FROM druid.foo LIMIT 1",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .columns("dim1")
+                .columnTypes(ColumnType.STRING)
+                .limit(1)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{""}
         )
     );
   }
@@ -6374,10 +7417,13 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         "SELECT COUNT(*) FROM druid.foo "
         + "WHERE TIME_IN_INTERVAL(__time, '2000-01-01/X')",
         CalciteContextException.class,
-        ThrowableMessageMatcher.hasMessage(CoreMatchers.containsString(
-            "From line 1, column 38 to line 1, column 77: "
-            + "Function 'TIME_IN_INTERVAL' second argument is not a valid ISO8601 interval: "
-            + "Invalid format: \"X\""))
+        e -> Assertions.assertTrue(
+            e.getMessage().contains(
+                "From line 1, column 38 to line 1, column 77: "
+                + "Function 'TIME_IN_INTERVAL' second argument is not a valid ISO8601 interval: "
+                + "Invalid format: \"X\""
+            )
+        )
     );
   }
 
@@ -6417,8 +7463,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         "SELECT COUNT(*) FROM druid.foo "
         + "WHERE TIME_IN_INTERVAL(__time, dim1)",
         DruidException.class,
-        ThrowableMessageMatcher.hasMessage(
-            CoreMatchers.containsString(
+        e -> Assertions.assertTrue(
+            e.getMessage().contains(
                 "Argument to function 'TIME_IN_INTERVAL' must be a literal (line [1], column [63])"
             )
         )
@@ -6590,14 +7636,14 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
       testBuilder().sql(sql).run();
     }
     catch (DruidException e) {
-      assertThat(
+      assertDruidException(
           e,
-          invalidSqlIs("Illegal TIMESTAMP constant [CAST('z2000-01-01 00:00:00'):TIMESTAMP(3) NOT NULL]")
+          invalidSqlIs("Invalid TIMESTAMP value [z2000-01-01 00:00:00]")
       );
     }
     catch (Exception e) {
       log.error(e, "Expected DruidException for query: %s", sql);
-      Assert.fail(sql);
+      Assertions.fail(sql);
     }
   }
 
@@ -7019,7 +8065,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountDistinct()
   {
-    msqIncompatible();
     testQuery(
         "SELECT SUM(cnt), COUNT(distinct dim2), COUNT(distinct unique_dim1) FROM druid.foo",
         ImmutableList.of(
@@ -7073,7 +8118,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                   false,
                                   true
                               ),
-                              range("m1", ColumnType.LONG, 4L, null, false, false)
+                              range("m1", ColumnType.FLOAT, 4.0, null, false, false)
                           ),
                           new FilteredAggregatorFactory(
                               new CardinalityAggregatorFactory(
@@ -7083,11 +8128,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                   false,
                                   true
                               ),
-                              range("m1", ColumnType.LONG, 4L, null, false, false)
+                              range("m1", ColumnType.FLOAT, 4.0, null, false, false)
                           ),
                           new FilteredAggregatorFactory(
                               new HyperUniquesAggregatorFactory("a2", "unique_dim1", false, true),
-                              range("m1", ColumnType.LONG, 4L, null, false, false)
+                              range("m1", ColumnType.FLOAT, 4.0, null, false, false)
                           )
                       )
                   )
@@ -7139,13 +8184,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
-  @NotYetSupported(Modes.DD_INCORRECT_RESULTS_EMPTY_STRING)
   @Test
   public void testApproxCountDistinctWhenHllDisabled()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     // When HLL is disabled, APPROX_COUNT_DISTINCT is still approximate.
     testQuery(
         PLANNER_CONFIG_NO_HLL,
@@ -7179,9 +8220,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testApproxCountDistinctBuiltin()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     testQuery(
         "SELECT APPROX_COUNT_DISTINCT_BUILTIN(dim2) FROM druid.foo",
         ImmutableList.of(
@@ -7205,6 +8243,40 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{3L}
+        )
+    );
+  }
+
+  @Test
+  public void testApproxCountDistinctBuiltinWithGrouping()
+  {
+    testQuery(
+        "SELECT dim2, APPROX_COUNT_DISTINCT_BUILTIN(dim2) FROM druid.foo GROUP BY 1",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
+                        .setAggregatorSpecs(
+                            aggregators(
+                                new CardinalityAggregatorFactory(
+                                    "a0",
+                                    null,
+                                    dimensions(new DefaultDimensionSpec("dim2", null)),
+                                    false,
+                                    true
+                                )
+                            )
+                        )
+                        .setContext(QUERY_CONTEXT_DEFAULT)
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{null, 0L},
+            new Object[]{"", 1L},
+            new Object[]{"a", 1L},
+            new Object[]{"abc", 1L}
         )
     );
   }
@@ -7420,12 +8492,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     msqIncompatible();
     testQuery(
-        PLANNER_CONFIG_NO_HLL.withOverrides(
-            ImmutableMap.of(
-                PlannerConfig.CTX_KEY_USE_GROUPING_SET_FOR_EXACT_DISTINCT,
-                "true"
-            )
-        ),
+        PLANNER_CONFIG_NO_HLL.withOverrides(QueryContextParameters.USE_GROUPING_SET_FOR_EXACT_DISTINCT, true),
         "SELECT FLOOR(__time to day), COUNT(distinct city), COUNT(distinct user) FROM druid.visits GROUP BY 1",
         CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(
@@ -7456,7 +8523,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                             )))
                                             .setSubtotalsSpec(ImmutableList.of(
                                                 ImmutableList.of("d0", "d1"),
-                                                ImmutableList.of("d0", "d2")
+                                                ImmutableList.of("d0", "d2"),
+                                                ImmutableList.of("d0")
                                             ))
                                             .setContext(withTimestampResultContext(
                                                 QUERY_CONTEXT_DEFAULT,
@@ -7501,7 +8569,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testApproxCountDistinct()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
 
     testQuery(
         "SELECT\n"
@@ -8010,7 +9077,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
       testQuery(
           PLANNER_CONFIG_MAX_NUMERIC_IN_FILTER,
-          ImmutableMap.of(QueryContexts.MAX_NUMERIC_IN_FILTERS, 20000),
+          QueryContext.ofMap(QueryContextParameters.MAX_NUMERIC_IN_FILTERS, 20000),
           "SELECT COUNT(*)\n"
               + "FROM druid.numfoo\n"
               + "WHERE dim6 IN (\n"
@@ -8242,9 +9309,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testCountDistinctArithmetic()
   {
-    // Empty string isn't counted properly; see https://github.com/apache/druid/issues/13950
-    msqIncompatible();
-
     testQuery(
         "SELECT\n"
         + "  SUM(cnt),\n"
@@ -8329,7 +9393,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
     final Map<String, Object> queryContext = QueryContexts.override(
         QUERY_CONTEXT_DEFAULT,
-        ImmutableMap.of(PlannerContext.CTX_SQL_USE_EXTRACTION_FNS, true)
+        QueryContextParameters.SQL_USE_EXTRACTION_FNS,
+        true
     );
 
     testQuery(
@@ -8365,6 +9430,66 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             new Object[]{4L}
         )
     );
+  }
+
+  @Test
+  public void testGroupBySubstringFromIndexZero()
+  {
+    // Cannot vectorize due to substring function.
+    cannotVectorizeUnlessFallback();
+
+    // Position 0 is before the first character, so it counts toward the length: SUBSTRING(x, 0, 3) has 2 characters.
+    final List<Object[]> expected = ImmutableList.of(
+        new Object[]{"1", 1L},
+        new Object[]{"10", 1L},
+        new Object[]{"2", 1L},
+        new Object[]{"ab", 1L},
+        new Object[]{"de", 1L}
+    );
+    final String sql = "SELECT SUBSTRING(dim1, 0, 3), COUNT(*) FROM druid.foo WHERE dim1 <> '' GROUP BY 1";
+
+    testBuilder().sql(sql).expectedResults(expected).run();
+    testBuilder()
+        .sql(sql)
+        .queryContext(
+            QueryContexts.override(QUERY_CONTEXT_DEFAULT, QueryContextParameters.SQL_USE_EXTRACTION_FNS, true)
+        )
+        .expectedResults(expected)
+        .run();
+  }
+
+  @Test
+  public void testGroupBySubstringFromNonLiteralIndexBelowOne()
+  {
+    // Cannot vectorize due to substring function.
+    cannotVectorizeUnlessFallback();
+
+    // cnt is 1 on every row, so the index is 0 and SUBSTRING(x, 0, 3) has 2 characters.
+    testBuilder()
+        .sql("SELECT SUBSTRING(dim1, cnt - 1, 3), COUNT(*) FROM druid.foo WHERE dim1 <> '' GROUP BY 1")
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 1L},
+                new Object[]{"10", 1L},
+                new Object[]{"2", 1L},
+                new Object[]{"ab", 1L},
+                new Object[]{"de", 1L}
+            )
+        )
+        .run();
+
+    // The index is -1, so only 1 character of the length lands inside the string.
+    testBuilder()
+        .sql("SELECT SUBSTRING(dim1, cnt - 2, 3), COUNT(*) FROM druid.foo WHERE dim1 <> '' GROUP BY 1")
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 2L},
+                new Object[]{"2", 1L},
+                new Object[]{"a", 1L},
+                new Object[]{"d", 1L}
+            )
+        )
+        .run();
   }
 
   @Test
@@ -8481,7 +9606,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
     final Map<String, Object> queryContext = QueryContexts.override(
         QUERY_CONTEXT_DEFAULT,
-        ImmutableMap.of(PlannerContext.CTX_SQL_USE_EXTRACTION_FNS, true)
+        QueryContextParameters.SQL_USE_EXTRACTION_FNS,
+        true
     );
 
     GroupByQuery.Builder builder =
@@ -8557,7 +9683,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         + "FROM foo",
         QueryContexts.override(
             QUERY_CONTEXT_DEFAULT,
-            ImmutableMap.of(PlannerContext.CTX_SQL_USE_EXTRACTION_FNS, true)
+            QueryContextParameters.SQL_USE_EXTRACTION_FNS,
+            true
         ),
         DruidException.class,
         invalidSqlContains(
@@ -8752,13 +9879,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setInterval(querySegmentSpec(Filtration.eternity()))
                         .setGranularity(Granularities.ALL)
                         .setVirtualColumns(
-                            expressionVirtualColumn("v0", "'a'", ColumnType.STRING),
-                            expressionVirtualColumn("v1", "substring(\"dim5\", 0, 1)", ColumnType.STRING)
+                            expressionVirtualColumn("v0", "substring(\"dim5\", 0, 1)", ColumnType.STRING)
                         )
                         .setDimensions(
                             dimensions(
-                                new DefaultDimensionSpec("v0", "d0"),
-                                new DefaultDimensionSpec("v1", "d1")
+                                new DefaultDimensionSpec("v0", "d0")
                             )
                         )
                         .setDimFilter(equality("dim4", "a", ColumnType.STRING))
@@ -8767,6 +9892,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                 new CountAggregatorFactory("a0")
                             )
                         )
+                        .setPostAggregatorSpecs(expressionPostAgg("p0", "'a'", ColumnType.STRING))
                         .setLimitSpec(
                             new DefaultLimitSpec(
                                 ImmutableList.of(),
@@ -9081,7 +10207,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         + "WHERE EXTRACT(YEAR FROM __time) = 2000\n"
         + "AND EXTRACT(MILLISECOND FROM __time) = 695\n"
         + "AND EXTRACT(ISODOW FROM __time) = 6\n"
-        + "AND EXTRACT(ISOYEAR FROM __time) = 2000\n"
+        + "AND EXTRACT(ISOYEAR FROM __time) = 1999\n"
         + "AND EXTRACT(DECADE FROM __time) = 200\n"
         + "AND EXTRACT(CENTURY FROM __time) = 20\n"
         + "AND EXTRACT(MILLENNIUM FROM __time) = 2\n",
@@ -9110,7 +10236,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           equality("v0", 2000L, ColumnType.LONG),
                           equality("v1", 695L, ColumnType.LONG),
                           equality("v2", 6L, ColumnType.LONG),
-                          equality("v3", 2000L, ColumnType.LONG),
+                          equality("v3", 1999L, ColumnType.LONG),
                           equality("v4", 200L, ColumnType.LONG),
                           equality("v5", 20L, ColumnType.LONG),
                           equality("v6", 2L, ColumnType.LONG)
@@ -9178,12 +10304,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     msqIncompatible();
     testQuery(
-        PLANNER_CONFIG_NO_HLL.withOverrides(
-            ImmutableMap.of(
-                PlannerConfig.CTX_KEY_USE_GROUPING_SET_FOR_EXACT_DISTINCT,
-                "true"
-            )
-        ),
+        PLANNER_CONFIG_NO_HLL.withOverrides(QueryContextParameters.USE_GROUPING_SET_FOR_EXACT_DISTINCT, true),
         "SELECT\n"
         + "(SUM(CASE WHEN (TIMESTAMP '2000-01-04 17:00:00'<=__time AND __time<TIMESTAMP '2022-01-05 17:00:00') THEN 1 ELSE 0 END)*1.0/COUNT(DISTINCT CASE WHEN (TIMESTAMP '2000-01-04 17:00:00'<=__time AND __time<TIMESTAMP '2022-01-05 17:00:00') THEN dim1 END))\n"
         + "FROM druid.foo\n"
@@ -9532,7 +10653,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     // When sqlUseGranularity: false, this query plans as a groupBy rather than a timeseries.
     final Map<String, Object> context = QueryContexts.override(
         QUERY_CONTEXT_DEFAULT,
-        PlannerContext.CTX_SQL_USE_GRANULARITY,
+        QueryContextParameters.SQL_USE_GRANULARITY.getName(),
         false
     );
 
@@ -10033,9 +11154,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testTimeseriesDescending()
   {
-    // Cannot vectorize due to descending order.
-    cannotVectorize();
-
     testQuery(
         "SELECT gran, SUM(cnt) FROM (\n"
         + "  SELECT floor(__time TO month) AS gran,\n"
@@ -11112,7 +12230,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     // When sqlUseGranularity: false, this query doesn't use a timestamp result context.
     final Map<String, Object> context = QueryContexts.override(
         QUERY_CONTEXT_DEFAULT,
-        PlannerContext.CTX_SQL_USE_GRANULARITY,
+        QueryContextParameters.SQL_USE_GRANULARITY.getName(),
         false
     );
 
@@ -11207,8 +12325,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                                 having(
                                                     range(
                                                         "a0",
-                                                        ColumnType.LONG,
-                                                        1L,
+                                                        ColumnType.DOUBLE,
+                                                        1.0,
                                                         null,
                                                         true,
                                                         false
@@ -11662,6 +12780,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                 ColumnType.STRING
                             ),
                             expressionVirtualColumn(
+                                "v1",
+                                "'dummy'",
+                                ColumnType.STRING
+                            ),
+                            expressionVirtualColumn(
                                 "v2",
                                 "timestamp_floor(\"__time\",'P1M',null,'UTC')",
                                 ColumnType.LONG
@@ -11670,15 +12793,16 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setDimensions(
                             dimensions(
                                 new DefaultDimensionSpec("v0", "d0"),
+                                new DefaultDimensionSpec("v1", "d1", ColumnType.STRING),
                                 new DefaultDimensionSpec("v2", "d2", ColumnType.LONG)
                             )
                         )
                         .setAggregatorSpecs(aggregators(new LongSumAggregatorFactory("a0", "cnt")))
                         .setSubtotalsSpec(
                             ImmutableList.of(
-                                ImmutableList.of("d0", "d2"),
+                                ImmutableList.of("d0", "d1", "d2"),
                                 ImmutableList.of("d0"),
-                                ImmutableList.of(),
+                                ImmutableList.of("d1"),
                                 ImmutableList.of("d2")
                             )
                         )
@@ -11754,6 +12878,38 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             new Object[]{null, null, 6L}
         )
     );
+  }
+
+  @SqlTestFrameworkConfig.NumMergeBuffers(4)
+  @Test
+  public void testGroupingSetsWithExactCountDistinct()
+  {
+    // Regression test for https://github.com/apache/druid/issues/13125.
+    // GROUPING SETS combined with exact COUNT(DISTINCT) must return every grouping-set
+    // row, including the grand total. Before the fix, when useApproximateCountDistinct=false
+    // and useGroupingSetForExactDistinct=false (the defaults), the planner installed
+    // AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN, which drops the grouping-sets
+    // information, so the "()" grand-total row was missing from the result.
+    cannotVectorizeUnlessFallback();
+    msqIncompatible();
+    testBuilder()
+        .plannerConfig(PLANNER_CONFIG_NO_HLL)
+        .sql(
+            "SELECT dim2, COUNT(DISTINCT dim1)\n"
+            + "FROM druid.foo\n"
+            + "GROUP BY GROUPING SETS ((dim2), ())"
+        )
+        .expectedResults(
+            ResultMatchMode.RELAX_NULLS,
+            ImmutableList.of(
+                new Object[]{null, 2L},
+                new Object[]{"", 1L},
+                new Object[]{"a", 2L},
+                new Object[]{"abc", 1L},
+                new Object[]{null, 6L}
+            )
+        )
+        .run();
   }
 
   @SqlTestFrameworkConfig.NumMergeBuffers(3)
@@ -11959,15 +13115,93 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testGroupingSetsWithSingleValueFilter()
+  {
+    msqIncompatible();
+    testQuery(
+        "SELECT dim1, dim2, SUM(cnt)\n"
+        + "FROM druid.foo\n"
+        + "WHERE dim2 = 'a'\n"
+        + "GROUP BY GROUPING SETS ( (dim1, dim2), (dim1) )",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(
+                            dimensions(
+                                new DefaultDimensionSpec("dim1", "d0", ColumnType.STRING),
+                                new DefaultDimensionSpec("dim2", "d1", ColumnType.STRING)
+                            )
+                        )
+                        .setDimFilter(equality("dim2", "a", ColumnType.STRING))
+                        .setAggregatorSpecs(aggregators(new LongSumAggregatorFactory("a0", "cnt")))
+                        .setSubtotalsSpec(
+                            ImmutableList.of(
+                                ImmutableList.of("d0", "d1"),
+                                ImmutableList.of("d0")
+                            )
+                        )
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a", 1L},
+            new Object[]{"1", "a", 1L},
+            new Object[]{"", null, 1L},
+            new Object[]{"1", null, 1L}
+        )
+    );
+  }
+
+  @Test
+  public void testGroupingSetsWithSingleValueFilterUsingIn()
+  {
+    msqIncompatible();
+    testQuery(
+        "SELECT dim1, dim2, SUM(cnt)\n"
+        + "FROM druid.foo\n"
+        + "WHERE dim2 IN ('a')\n"
+        + "GROUP BY GROUPING SETS ( (dim1, dim2), (dim1) )",
+        ImmutableList.of(
+            GroupByQuery.builder()
+                        .setDataSource(CalciteTests.DATASOURCE1)
+                        .setInterval(querySegmentSpec(Filtration.eternity()))
+                        .setGranularity(Granularities.ALL)
+                        .setDimensions(
+                            dimensions(
+                                new DefaultDimensionSpec("dim1", "d0", ColumnType.STRING),
+                                new DefaultDimensionSpec("dim2", "d1", ColumnType.STRING)
+                            )
+                        )
+                        .setDimFilter(equality("dim2", "a", ColumnType.STRING))
+                        .setAggregatorSpecs(aggregators(new LongSumAggregatorFactory("a0", "cnt")))
+                        .setSubtotalsSpec(
+                            ImmutableList.of(
+                                ImmutableList.of("d0", "d1"),
+                                ImmutableList.of("d0")
+                            )
+                        )
+                        .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a", 1L},
+            new Object[]{"1", "a", 1L},
+            new Object[]{"", null, 1L},
+            new Object[]{"1", null, 1L}
+        )
+    );
+  }
+
+  @Test
   public void testTimeExtractWithTooFewArguments()
   {
     // Regression test for https://github.com/apache/druid/pull/7710.
     try {
       testQuery("SELECT TIME_EXTRACT(__time) FROM druid.foo", ImmutableList.of(), ImmutableList.of());
-      Assert.fail("query execution should fail");
+      Assertions.fail("query execution should fail");
     }
     catch (DruidException e) {
-      assertThat(
+      assertDruidException(
           e,
           invalidSqlIs(
               "Invalid number of arguments to function 'TIME_EXTRACT'. Was expecting 2 arguments (line [1], column [8])"
@@ -12306,9 +13540,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testPostAggWithTimeseries()
   {
-    // Cannot vectorize due to descending order.
-    cannotVectorize();
-
     testQuery(
         "SELECT "
         + "  FLOOR(__time TO YEAR), "
@@ -12629,6 +13860,84 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testConcatDecomposeNotInWithNullArgument()
+  {
+    // CONCAT is null when dim2 is null, so NOT IN is UNKNOWN for those rows and they must be filtered out.
+    testQuery(
+        "SELECT dim1, dim2\n"
+        + "FROM foo\n"
+        + "WHERE CONCAT(dim1, 'x', dim2) NOT IN ('zzxq', 'yyxq')",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(
+                    and(
+                        or(
+                            not(equality("dim1", "yy", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        or(
+                            not(equality("dim1", "zz", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        notNull("dim1"),
+                        notNull("dim2")
+                    )
+                )
+                .columns("dim1", "dim2")
+                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a"},
+            new Object[]{"2", ""},
+            new Object[]{"1", "a"},
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
+  public void testConcatDecomposeNotEqualsWithNullArgument()
+  {
+    // CONCAT is null when dim2 is null, so <> is UNKNOWN for those rows and they must be filtered out.
+    testQuery(
+        "SELECT dim1, dim2\n"
+        + "FROM foo\n"
+        + "WHERE CONCAT(dim1, 'x', dim2) <> 'zzxq'",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE1)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .filters(
+                    and(
+                        or(
+                            not(equality("dim1", "zz", ColumnType.STRING)),
+                            not(equality("dim2", "q", ColumnType.STRING))
+                        ),
+                        notNull("dim1"),
+                        notNull("dim2")
+                    )
+                )
+                .columns("dim1", "dim2")
+                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", "a"},
+            new Object[]{"2", ""},
+            new Object[]{"1", "a"},
+            new Object[]{"def", "abc"}
+        )
+    );
+  }
+
+  @Test
   public void testConcatDoubleBarsDecompose()
   {
     testQuery(
@@ -12714,12 +14023,28 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
-  @Test
-  public void testRequireTimeConditionPositive()
+  /**
+   * Pairs of planner configs for the {@code testRequireTimeCondition*} parameterised tests.
+   * Each test runs twice: once with {@code requireTimeCondition=true} (the guard enabled)
+   * and once with the default planner config (guard disabled). Positive tests must produce
+   * identical native plans and rows under both configs; negative tests must throw under the
+   * guard and plan successfully without it.
+   */
+  public static Stream<Arguments> requireTimeConditionConfigs()
+  {
+    return Stream.of(
+        Arguments.of(Named.of("require-on", PLANNER_CONFIG_REQUIRE_TIME_CONDITION)),
+        Arguments.of(Named.of("require-off", PLANNER_CONFIG_DEFAULT))
+    );
+  }
+
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionPositive(PlannerConfig plannerConfig)
   {
     // simple timeseries
     testQuery(
-        PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+        plannerConfig,
         "SELECT SUM(cnt), gran FROM (\n"
         + "  SELECT __time as t, floor(__time TO month) AS gran,\n"
         + "  cnt FROM druid.foo\n"
@@ -12744,12 +14069,13 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
-  @Test
-  public void testRequireTimeConditionPositive2()
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionPositive2(PlannerConfig plannerConfig)
   {
     // nested GROUP BY only requires time condition for inner most query
     testQuery(
-        PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+        plannerConfig,
         "SELECT\n"
         + "  SUM(cnt),\n"
         + "  COUNT(*)\n"
@@ -12788,6 +14114,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   // __time >= x remains in the join condition
+  // Not parametrised under require-on/require-off: DecoupledPlanningCalciteQueryTest
+  // pins a frozen native plan via a quidem .iq recording keyed on the test's display
+  // name. @ParameterizedTest would make the harness look for per-config .iq files
+  // (e.g. testRequireTimeConditionPositive3@require-on.iq) that don't exist, and the
+  // plan is config-independent anyway (the guard runs post-plan construction).
   @DecoupledTestConfig(quidemReason = QuidemTestCaseReason.JOIN_FILTER_LOCATIONS)
   @Test
   public void testRequireTimeConditionPositive3()
@@ -12835,7 +14166,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                           ),
                           "j0.",
                           equalsCondition(
-                              makeExpression("substring(\"dim2\", 0, 1)"),
+                              DruidExpression.ofExpression(
+                                  ColumnType.STRING,
+                                  args -> "substring(\"dim2\", 0, 1)",
+                                  ImmutableList.of()
+                              ),
                               DruidExpression.ofColumn(ColumnType.STRING, "j0.d0")
                           ),
                           JoinType.INNER
@@ -12860,11 +14195,12 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
-  @Test
-  public void testRequireTimeConditionLogicalValuePositive()
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionLogicalValuePositive(PlannerConfig plannerConfig)
   {
     testQuery(
-        PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+        plannerConfig,
         "SELECT 2 + 2 AS a",
         CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(
@@ -12944,6 +14280,252 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     assertTrue(exception.getMessage().contains("__time column"));
   }
 
+  // Coverage for issue #17407: explicit INNER JOIN of two bounded subqueries. Under the
+  // pre-fix behaviour (ExecutionVertex#getEffectiveQuerySegmentSpec), the outer join's
+  // ETERNITY spec was surfaced and the guard rejected this. The analyzer descends both
+  // legs and confirms every physical leaf is bounded.
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionExplicitJoinBothSidesFilteredPositive(PlannerConfig plannerConfig)
+  {
+    try {
+      testQuery(
+          plannerConfig,
+          "SELECT COUNT(*) FROM\n"
+              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') a\n"
+              + "  INNER JOIN\n"
+              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') b\n"
+              + "  ON a.dim1 = b.dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    }
+    catch (CannotBuildQueryException e) {
+      Assertions.fail("requireTimeCondition rejected a join where both legs are bounded: " + e.getMessage());
+    }
+    catch (AssertionError ignored) {
+      // testQuery may fail comparing actual output to the empty expected lists; that is not
+      // what this test asserts. The only failure mode we care about is CannotBuildQueryException.
+    }
+  }
+
+  @Test
+  public void testRequireTimeConditionExplicitJoinRightSideMissingFilterNegative()
+  {
+    msqIncompatible();
+    Throwable exception = assertThrows(CannotBuildQueryException.class, () -> {
+      testQuery(
+          PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+          "SELECT COUNT(*) FROM\n"
+              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') a\n"
+              + "  INNER JOIN\n"
+              + "  (SELECT dim1 FROM druid.foo) b\n"
+              + "  ON a.dim1 = b.dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    });
+    assertTrue(exception.getMessage().contains("__time column"));
+  }
+
+  @Test
+  public void testRequireTimeConditionExplicitJoinLeftSideMissingFilterNegative()
+  {
+    msqIncompatible();
+    Throwable exception = assertThrows(CannotBuildQueryException.class, () -> {
+      testQuery(
+          PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+          "SELECT COUNT(*) FROM\n"
+              + "  (SELECT dim1 FROM druid.foo) a\n"
+              + "  INNER JOIN\n"
+              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') b\n"
+              + "  ON a.dim1 = b.dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    });
+    assertTrue(exception.getMessage().contains("__time column"));
+  }
+
+  // A lookup on the right side is global: the walker short-circuits at isGlobal(), so we
+  // only need the left (bounded) leg to satisfy the guard. Regression guard against a fix
+  // that would over-eagerly demand a __time filter on globals.
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionLookupRightSidePositive(PlannerConfig plannerConfig)
+  {
+    try {
+      testQuery(
+          plannerConfig,
+          "SELECT COUNT(*) FROM druid.foo\n"
+              + "  INNER JOIN lookup.lookyloo l ON foo.dim1 = l.k\n"
+              + "  WHERE foo.__time >= '2000-01-01'",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    }
+    catch (CannotBuildQueryException e) {
+      Assertions.fail("requireTimeCondition rejected a bounded join against a global lookup: " + e.getMessage());
+    }
+    catch (AssertionError ignored) {
+    }
+  }
+
+  @Test
+  public void testRequireTimeConditionThreeWayJoinDeepLegMissingFilterNegative()
+  {
+    msqIncompatible();
+    Throwable exception = assertThrows(CannotBuildQueryException.class, () -> {
+      testQuery(
+          PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+          "SELECT COUNT(*) FROM\n"
+              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') a\n"
+              + "  INNER JOIN\n"
+              + "  (SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01') b\n"
+              + "  ON a.dim1 = b.dim1\n"
+              + "  INNER JOIN\n"
+              + "  (SELECT dim1 FROM druid.foo) c\n"
+              + "  ON b.dim1 = c.dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    });
+    assertTrue(exception.getMessage().contains("__time column"));
+  }
+
+  // Regression guard for v33+ where ExecutionVertex#getEffectiveQuerySegmentSpec prunes
+  // at Query#mayCollapseQueryDataSource() (default false). LIMIT prevents the outer scan
+  // from collapsing the inner query, so the pre-fix walker sees only the outer ETERNITY
+  // spec and rejects. The analyzer descends the QueryDataSource unconditionally.
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionNonCollapsibleSubqueryPositive(PlannerConfig plannerConfig)
+  {
+    try {
+      testQuery(
+          plannerConfig,
+          "SELECT COUNT(*) FROM (\n"
+              + "  SELECT dim1 FROM druid.foo WHERE __time >= '2000-01-01' LIMIT 10\n"
+              + ")",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    }
+    catch (CannotBuildQueryException e) {
+      Assertions.fail("requireTimeCondition rejected a non-collapsible subquery with a bounded inner scan: " + e.getMessage());
+    }
+    catch (AssertionError ignored) {
+    }
+  }
+
+  // Nested rollup: an outer GROUP BY over a subquery whose inner GROUP BY owns the
+  // __time bound. The inner query is the innermost owner of the physical scan, so its
+  // bound reaches the leaf and the guard is satisfied. Guards against regressions that
+  // mistake the outer query's segment spec for the physical scan's bound.
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionNestedRollupPositive(PlannerConfig plannerConfig)
+  {
+    try {
+      testQuery(
+          plannerConfig,
+          "SELECT __time, SUM(cnt) AS cnt, dim1\n"
+              + "FROM (\n"
+              + "  SELECT TIME_FLOOR(__time, 'PT1H') AS __time, SUM(cnt) AS cnt, dim1\n"
+              + "  FROM druid.foo\n"
+              + "  WHERE __time >= '2000-01-01' AND __time < '2001-01-01'\n"
+              + "  GROUP BY TIME_FLOOR(__time, 'PT1H'), dim1\n"
+              + ")\n"
+              + "GROUP BY __time, dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    }
+    catch (CannotBuildQueryException e) {
+      Assertions.fail("requireTimeCondition rejected a nested-rollup with a bounded inner GROUP BY: " + e.getMessage());
+    }
+    catch (AssertionError ignored) {
+    }
+  }
+
+  // A CTE is inlined by Calcite into an equivalent nested subquery. When the CTE
+  // definition owns the __time bound, the resulting plan is a bounded inner query
+  // under an outer aggregate, which the guard must accept.
+  @MethodSource("requireTimeConditionConfigs")
+  @ParameterizedTest(name = "{0}")
+  public void testRequireTimeConditionCtePositive(PlannerConfig plannerConfig)
+  {
+    try {
+      testQuery(
+          plannerConfig,
+          "WITH recent AS (\n"
+              + "  SELECT TIME_FLOOR(__time, 'PT1H') AS __time, SUM(cnt) AS cnt, dim1\n"
+              + "  FROM druid.foo\n"
+              + "  WHERE __time >= '2000-01-01' AND __time < '2001-01-01'\n"
+              + "  GROUP BY TIME_FLOOR(__time, 'PT1H'), dim1\n"
+              + ")\n"
+              + "SELECT __time, SUM(cnt) AS cnt, dim1 FROM recent GROUP BY __time, dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    }
+    catch (CannotBuildQueryException e) {
+      Assertions.fail("requireTimeCondition rejected a CTE with a bounded inner __time filter: " + e.getMessage());
+    }
+    catch (AssertionError ignored) {
+    }
+  }
+
+  // A CTE with no __time filter anywhere inlines to an unbounded scan under the outer;
+  // the guard must reject with the specific "__time column" message.
+  @Test
+  public void testRequireTimeConditionCteNegative()
+  {
+    msqIncompatible();
+    Throwable exception = assertThrows(CannotBuildQueryException.class, () -> {
+      testQuery(
+          PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+          "WITH recent AS (\n"
+              + "  SELECT dim1, cnt FROM druid.foo\n"
+              + ")\n"
+              + "SELECT dim1, SUM(cnt) FROM recent GROUP BY dim1",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    });
+    assertTrue(exception.getMessage().contains("__time column"));
+  }
+
+  // The guard keys on query intervals, not filters. A __time predicate on a subquery
+  // result stays a residual filter and never becomes a QuerySegmentSpec, so it must not
+  // satisfy the guard. Preserved deliberately per RCA.
+  @Test
+  public void testRequireTimeConditionOuterFilterOverUnboundedSubqueryNegative()
+  {
+    msqIncompatible();
+    Throwable exception = assertThrows(CannotBuildQueryException.class, () -> {
+      testQuery(
+          PLANNER_CONFIG_REQUIRE_TIME_CONDITION,
+          "SELECT COUNT(*) FROM (\n"
+              + "  SELECT __time, dim1 FROM druid.foo LIMIT 10\n"
+              + ") WHERE __time >= '2000-01-01'",
+          CalciteTests.REGULAR_USER_AUTH_RESULT,
+          ImmutableList.of(),
+          ImmutableList.of()
+      );
+    });
+    assertTrue(exception.getMessage().contains("__time column"));
+  }
+
   @Test
   public void testFilterFloatDimension()
   {
@@ -12955,7 +14537,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 .intervals(querySegmentSpec(Filtration.eternity()))
                 .columns("dim1")
                 .columnTypes(ColumnType.STRING)
-                .filters(equality("f1", 0.1, ColumnType.DOUBLE))
+                .filters(equality("f1", 0.1, ColumnType.FLOAT))
                 .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
                 .limit(1)
                 .context(QUERY_CONTEXT_DEFAULT)
@@ -12991,6 +14573,56 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testFilterDoubleDimensionCastAsDecimal()
+  {
+    testQuery(
+        "SELECT dim1 FROM numfoo WHERE CAST(dbl1 AS DECIMAL) = 1.7 LIMIT 1",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE3)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .columns("dim1")
+                .columnTypes(ColumnType.STRING)
+                .filters(equality("dbl1", 1.7, ColumnType.DOUBLE))
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .limit(1)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"10.1"}
+        )
+    );
+  }
+
+  @Test
+  public void testCoalesceDoubleDimensionCastAsDecimal()
+  {
+    testQuery(
+        "SELECT dim1, COALESCE(CAST(dbl1 AS DECIMAL), 0.5) FROM numfoo",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE3)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "nvl(\"dbl1\",0.5)", ColumnType.DOUBLE))
+                .columns("dim1", "v0")
+                .columnTypes(ColumnType.STRING, ColumnType.DOUBLE)
+                .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"", 1.0},
+            new Object[]{"10.1", 1.7},
+            new Object[]{"2", 0.0},
+            new Object[]{"1", 0.5},
+            new Object[]{"def", 0.5},
+            new Object[]{"abc", 0.5}
+        )
+    );
+  }
+
+  @Test
   public void testFilterLongDimension()
   {
     testQuery(
@@ -13021,7 +14653,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         PLANNER_CONFIG_DEFAULT,
         QUERY_CONTEXT_DEFAULT,
         "SELECT exp(count(*)) + 10, sin(pi / 6), cos(pi / 6), tan(pi / 6), cot(pi / 6)," +
-        "asin(exp(count(*)) / 2), acos(exp(count(*)) / 2), atan(exp(count(*)) / 2), atan2(exp(count(*)), 1) " +
+        "asin(exp(count(*)) / 2), acos(exp(count(*)) / 2), atan(exp(count(*)) / 2), atan2(exp(count(*)), 1)," +
+        "sinh(exp(count(*)) / 2), cosh(exp(count(*)) / 2), tanh(exp(count(*)) / 2), cbrt(exp(count(*)))," +
+        "hypot(exp(count(*)), 3) " +
         "FROM druid.foo WHERE  dim2 = 0",
         CalciteTests.REGULAR_USER_AUTH_RESULT,
         ImmutableList.of(Druids.newTimeseriesQueryBuilder()
@@ -13043,7 +14677,12 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                    expressionPostAgg("p5", "asin((exp(\"a0\") / 2))", ColumnType.DOUBLE),
                                    expressionPostAgg("p6", "acos((exp(\"a0\") / 2))", ColumnType.DOUBLE),
                                    expressionPostAgg("p7", "atan((exp(\"a0\") / 2))", ColumnType.DOUBLE),
-                                   expressionPostAgg("p8", "atan2(exp(\"a0\"),1)", ColumnType.DOUBLE)
+                                   expressionPostAgg("p8", "atan2(exp(\"a0\"),1)", ColumnType.DOUBLE),
+                                   expressionPostAgg("p9", "sinh((exp(\"a0\") / 2))", ColumnType.DOUBLE),
+                                   expressionPostAgg("p10", "cosh((exp(\"a0\") / 2))", ColumnType.DOUBLE),
+                                   expressionPostAgg("p11", "tanh((exp(\"a0\") / 2))", ColumnType.DOUBLE),
+                                   expressionPostAgg("p12", "cbrt(exp(\"a0\"))", ColumnType.DOUBLE),
+                                   expressionPostAgg("p13", "hypot(exp(\"a0\"),3)", ColumnType.DOUBLE)
                                )
                                .context(QUERY_CONTEXT_DEFAULT)
                                .build()),
@@ -13057,7 +14696,12 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 Math.asin(0.5),
                 Math.acos(0.5),
                 Math.atan(0.5),
-                Math.atan2(1, 1)
+                Math.atan2(1, 1),
+                Math.sinh(0.5),
+                Math.cosh(0.5),
+                Math.tanh(0.5),
+                Math.cbrt(1.0),
+                Math.hypot(1.0, 3.0)
             }
         )
     );
@@ -13239,9 +14883,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             GroupByQuery.builder()
                         .setDataSource(CalciteTests.DATASOURCE3)
                         .setVirtualColumns(
-                            expressionVirtualColumn("v0", "'dummy'", ColumnType.STRING),
                             expressionVirtualColumn(
-                                "v1",
+                                "v0",
                                 "case_searched((\"dim4\" == 'b'),\"dim4\",null)",
                                 ColumnType.STRING
                             )
@@ -13249,10 +14892,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setInterval(querySegmentSpec(Filtration.eternity()))
                         .setDimensions(
                             dimensions(
-                                new DefaultDimensionSpec("v0", "d0", ColumnType.STRING),
-                                new DefaultDimensionSpec("v1", "d1", ColumnType.STRING)
+                                new DefaultDimensionSpec("v0", "d0", ColumnType.STRING)
                             )
                         )
+                        .setPostAggregatorSpecs(expressionPostAgg("p0", "'dummy'", ColumnType.STRING))
                         .setGranularity(Granularities.ALL)
                         .setContext(QUERY_CONTEXT_DEFAULT)
                         .build()
@@ -13303,8 +14946,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     msqIncompatible();
     Map<String, Object> outerLimitContext = new HashMap<>(QUERY_CONTEXT_DEFAULT);
-    outerLimitContext.put(PlannerContext.CTX_SQL_OUTER_LIMIT, 4);
-    outerLimitContext.put(PlannerConfig.CTX_KEY_USE_LEXICOGRAPHIC_TOPN, true);
+    outerLimitContext.put(QueryContextParameters.SQL_OUTER_LIMIT.getName(), 4);
+    QueryContextParameters.USE_LEXICOGRAPHIC_TOP_N.set(outerLimitContext, true);
 
     TopNQueryBuilder baseBuilder = new TopNQueryBuilder()
         .dataSource(CalciteTests.DATASOURCE1)
@@ -13395,6 +15038,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                 new DefaultDimensionSpec("v0", "d0", ColumnType.LONG)
                             )
                         )
+                        .setPostAggregatorSpecs(expressionPostAgg("p0", "1", ColumnType.LONG))
                         .setContext(QUERY_CONTEXT_DEFAULT)
                         .build()
         ),
@@ -14418,16 +16062,16 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         .sql("SELECT ANY_VALUE(dim3, 1000, 'true') FROM foo")
         .queryContext(ImmutableMap.of())
         .run());
-    assertThat(e, invalidSqlIs(
+    assertDruidException(e, invalidSqlIs(
         "Cannot apply 'ANY_VALUE' to arguments of type 'ANY_VALUE(<VARCHAR>, <INTEGER>, <CHAR(4)>)'. Supported form(s): 'ANY_VALUE(<expr>, [<maxBytesPerStringInt>, [<aggregateMultipleValuesBoolean>]])' (line [1], column [8])"));
     DruidException e1 = assertThrows(DruidException.class, () -> testBuilder()
         .sql("SELECT ANY_VALUE(dim3, 1000, null) FROM foo")
         .queryContext(ImmutableMap.of()).run());
-    Assert.assertEquals("Illegal use of 'NULL' (line [1], column [30])", e1.getMessage());
+    Assertions.assertEquals("Illegal use of 'NULL' (line [1], column [30])", e1.getMessage());
     DruidException e2 = assertThrows(DruidException.class, () -> testBuilder()
         .sql("SELECT ANY_VALUE(dim3, null, true) FROM foo")
         .queryContext(ImmutableMap.of()).run());
-    Assert.assertEquals("Illegal use of 'NULL' (line [1], column [24])", e2.getMessage());
+    Assertions.assertEquals("Illegal use of 'NULL' (line [1], column [24])", e2.getMessage());
   }
 
   @Test
@@ -14500,12 +16144,12 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
     try {
       testQuery(query, ImmutableList.of(), ImmutableList.of());
-      Assert.fail("Expected DruidException but query succeeded");
+      Assertions.fail("Expected DruidException but query succeeded");
     }
     catch (DruidException e) {
-      Assert.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
-      Assert.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
-      Assert.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
+      Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
+      Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
+      Assertions.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
     }
   }
 
@@ -14517,12 +16161,12 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
     try {
       testQuery(query, ImmutableList.of(), ImmutableList.of());
-      Assert.fail("Expected DruidException but query succeeded");
+      Assertions.fail("Expected DruidException but query succeeded");
     }
     catch (DruidException e) {
-      Assert.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
-      Assert.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
-      Assert.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
+      Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
+      Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
+      Assertions.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
     }
   }
 
@@ -14534,13 +16178,34 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
 
     try {
       testQuery(query, ImmutableList.of(), ImmutableList.of());
-      Assert.fail("Expected DruidException but query succeeded");
+      Assertions.fail("Expected DruidException but query succeeded");
     }
     catch (DruidException e) {
-      Assert.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
-      Assert.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
-      Assert.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
+      Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
+      Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
+      Assertions.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
     }
+  }
+
+  @Test
+  public void testCountDistinctNonNumericStringLiteral()
+  {
+    // COUNT shares the argument translation of numeric aggregators, but must still accept any string literal
+    testBuilder()
+        .sql("SELECT COUNT(DISTINCT 'abc') FROM foo")
+        .expectedResults(ImmutableList.of(new Object[]{1L}))
+        .run();
+  }
+
+  @Test
+  public void testScalarSubqueryNonNumericStringLiteral()
+  {
+    // SINGLE_VALUE shares the argument translation of numeric aggregators, but must still accept any string literal
+    cannotVectorize();
+    testBuilder()
+        .sql("SELECT COUNT(*) FROM foo WHERE dim1 = (SELECT 'abc' FROM foo WHERE dim1 = 'def')")
+        .expectedResults(ImmutableList.of(new Object[]{1L}))
+        .run();
   }
 
   /**
@@ -14779,7 +16444,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                   .intervals(querySegmentSpec(Filtration.eternity()))
                   .filters(
                       and(
-                          equality("m1", 2.0, ColumnType.DOUBLE),
+                          equality("m1", 2.0, ColumnType.FLOAT),
                           equality("dim1", "10.1", ColumnType.STRING)
                       )
                   )
@@ -15088,7 +16753,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testComplexDecodeAgg()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
     testQuery(
         "SELECT APPROX_COUNT_DISTINCT_BUILTIN(COMPLEX_DECODE_BASE64('hyperUnique',PARSE_JSON(TO_JSON_STRING(unique_dim1)))) from druid.foo",
         ImmutableList.of(
@@ -15122,7 +16786,6 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testComplexDecodeAggWithCastedTypeName()
   {
     cannotVectorizeUnlessFallback();
-    msqIncompatible();
     testQuery(
         "SELECT "
         + "APPROX_COUNT_DISTINCT_BUILTIN(COMPLEX_DECODE_BASE64(CAST('hyperUnique' AS VARCHAR),PARSE_JSON(TO_JSON_STRING(unique_dim1)))) "
@@ -15256,7 +16919,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                     "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z")))
                 .columns("__time", "dim1")
                 .columnTypes(ColumnType.LONG, ColumnType.STRING)
-                .filters(not(in("dim1", Arrays.asList("", "a"))))
+                .filters(and(notNull("dim1"), not(in("dim1", Arrays.asList("", "a")))))
                 .build()
         ),
         ImmutableList.of(
@@ -15283,7 +16946,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                     "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z")))
                 .columns("__time", "dim1")
                 .columnTypes(ColumnType.LONG, ColumnType.STRING)
-                .filters(not(in("dim1", Arrays.asList("", "a"))))
+                .filters(and(notNull("dim1"), not(in("dim1", Arrays.asList("", "a")))))
                 .build()
         ),
         ImmutableList.of(
@@ -15310,7 +16973,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                     "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z")))
                 .columns("__time", "dim1")
                 .columnTypes(ColumnType.LONG, ColumnType.STRING)
-                .filters(not(in("dim1", Arrays.asList("", "a"))))
+                .filters(and(notNull("dim1"), not(in("dim1", Arrays.asList("", "a")))))
                 .build()
         ),
         ImmutableList.of(
@@ -15337,7 +17000,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                     "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z")))
                 .columns("__time", "dim1")
                 .columnTypes(ColumnType.LONG, ColumnType.STRING)
-                .filters(not(in("dim1", Arrays.asList("", "a"))))
+                .filters(and(notNull("dim1"), not(in("dim1", Arrays.asList("", "a")))))
                 .build()
         ),
         ImmutableList.of(
@@ -15411,12 +17074,12 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     DruidException e = assertThrows(
         DruidException.class,
         () -> testBuilder()
-            .queryContext(ImmutableMap.of(PlannerConfig.CTX_KEY_USE_APPROXIMATE_COUNT_DISTINCT, true))
+            .queryContext(QueryContext.ofMap(QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT, true))
             .sql("SELECT sum(distinct m1) from druid.foo")
             .run()
     );
 
-    assertThat(e, invalidSqlContains("Aggregation [SUM] with DISTINCT is not supported"));
+    assertDruidException(e, invalidSqlContains("Aggregation [SUM] with DISTINCT is not supported"));
   }
 
   @Test
@@ -15426,7 +17089,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         .sql("SELECT dim1,ROW_NUMBER() OVER (ORDER BY dim1 DESC NULLS FIRST) from druid.foo")
         .run());
 
-    assertThat(e, invalidSqlIs("DESCENDING ordering with NULLS FIRST is not supported! (line [1], column [41])"));
+    assertDruidException(e, invalidSqlIs("DESCENDING ordering with NULLS FIRST is not supported! (line [1], column [41])"));
   }
 
   @Test
@@ -15435,7 +17098,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     DruidException e = assertThrows(DruidException.class, () -> testBuilder()
         .sql("SELECT dim1,ROW_NUMBER() OVER (ORDER BY dim1 NULLS LAST) from druid.foo")
         .run());
-    assertThat(e, invalidSqlIs("ASCENDING ordering with NULLS LAST is not supported! (line [1], column [41])"));
+    assertDruidException(e, invalidSqlIs("ASCENDING ordering with NULLS LAST is not supported! (line [1], column [41])"));
   }
 
   @Test
@@ -15446,7 +17109,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     DruidException e = assertThrows(DruidException.class, () -> testBuilder()
         .sql("SELECT dim1,ROW_NUMBER() OVER (ORDER BY dim1 RANGE BETWEEN 3 PRECEDING AND 2 FOLLOWING) from druid.foo")
         .run());
-    assertThat(e, invalidSqlIs("Order By with RANGE clause currently supports only UNBOUNDED or CURRENT ROW. Use ROWS clause instead. (line [1], column [31])"));
+    assertDruidException(e, invalidSqlIs("Order By with RANGE clause currently supports only UNBOUNDED or CURRENT ROW. Use ROWS clause instead. (line [1], column [31])"));
   }
 
   @Test
@@ -15457,7 +17120,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     DruidException e = assertThrows(DruidException.class, () -> testBuilder()
         .sql("SELECT dim1,ROW_NUMBER() OVER (ORDER BY dim1 ROWS BETWEEN dim1 PRECEDING AND dim1 FOLLOWING) from druid.foo")
         .run());
-    assertThat(e, invalidSqlIs("Window frames with expression based lower/upper bounds are not supported. (line [1], column [31])"));
+    assertDruidException(e, invalidSqlIs("Window frames with expression based lower/upper bounds are not supported. (line [1], column [31])"));
   }
 
   @Test
@@ -15472,7 +17135,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             .run()
     );
 
-    assertThat(e, invalidSqlContains("Framing of NTILE is not supported"));
+    assertDruidException(e, invalidSqlContains("Framing of NTILE is not supported"));
   }
 
   @Test
@@ -15487,25 +17150,14 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             .run()
     );
 
-    assertThat(e, invalidSqlContains("DISTINCT is not supported for window functions"));
+    assertDruidException(e, invalidSqlContains("DISTINCT is not supported for window functions"));
   }
-
-  @Test
-  public void testLogicalCorrelateTrimFieldsStillNeeded()
-  {
-    assertEquals(
-        "1.37.0",
-        RelNode.class.getPackage().getImplementationVersion(),
-        "Calcite version changed; check if DruidRelFieldTrimmer#trimFields(LogicalCorrelate correlate,...) is still needed or not!"
-    );
-  }
-
 
   @Test
   public void testUnSupportedAggInSelectWindow()
   {
     assertEquals(
-        "1.37.0",
+        "1.42.0",
         RelNode.class.getPackage().getImplementationVersion(),
         "Calcite version changed; check if CALCITE-6500 is fixed and update:\n * method DruidSqlValidator#validateWindowClause"
     );
@@ -15514,7 +17166,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         .sql("SELECT dim1, ROW_NUMBER() OVER W from druid.foo WINDOW W as (ORDER BY max(length(dim1)))")
         .run());
 
-    assertThat(e, invalidSqlContains("not supported with syntax WINDOW W AS <DEF>"));
+    assertDruidException(e, invalidSqlContains("not supported with syntax WINDOW W AS <DEF>"));
   }
 
   @Test
@@ -15568,8 +17220,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setFilter(
                             range(
                                 "d0",
-                                ColumnType.LONG,
-                                2L,
+                                ColumnType.DOUBLE,
+                                2.0,
                                 null,
                                 true,
                                 false
@@ -15594,15 +17246,21 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   @Test
   public void testInGroupByOrderByLimitOutGroupByOrderByLimit()
   {
-    String sql = "with t AS (SELECT m2 as mo, COUNT(m1) as trend_score\n"
-        + "FROM \"foo\"\n"
-        + "GROUP BY 1\n"
-        + "ORDER BY trend_score DESC\n"
-        + "LIMIT 10)\n"
-        + "select mo, (MAX(trend_score)) from t\n"
-        + "where mo > 2\n"
-        + "GROUP BY 1 \n"
-        + "ORDER BY 2 DESC  LIMIT 2 OFFSET 1\n";
+    final String sql = """
+        with t AS (
+          SELECT
+            m2 as mo,
+            COUNT(m1) as trend_score
+          FROM "foo"
+          GROUP BY 1
+          ORDER BY trend_score DESC
+          LIMIT 10
+        )
+        select mo, (MAX(trend_score)) from t
+        where mo > 2
+        GROUP BY 1
+        ORDER BY 2 DESC LIMIT 2 OFFSET 1
+        """;
     ImmutableList<Object[]> expectedResults = ImmutableList.of(
         new Object[] {4.0D, 1L},
         new Object[] {5.0D, 1L}
@@ -15637,10 +17295,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .build()
                 )
                 .setOperators(
-                    OperatorFactoryBuilders.naiveSortOperator("a0", ColumnWithDirection.Direction.DESC),
-                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
-                        .setOffsetLimit(1, 2)
-                        .build()
+                    OperatorFactoryBuilders.naiveTopNOperator(
+                        "a0",
+                        ColumnWithDirection.Direction.DESC,
+                        new OffsetLimit(1, 2)
+                    )
                 )
                 .setLeafOperators(
                     OperatorFactoryBuilders.scanOperatorFactoryBuilder()
@@ -15648,8 +17307,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setFilter(
                             range(
                                 "d0",
-                                ColumnType.LONG,
-                                2L,
+                                ColumnType.DOUBLE,
+                                2.0,
                                 null,
                                 true,
                                 false
@@ -15661,6 +17320,209 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 .build()
         )
         .expectedResults(expectedResults)
+        .run();
+  }
+
+  /**
+   * With an offset and no limit, the sort returns every row after the offset.
+   */
+  @Test
+  public void testScanAndSortWithOffset()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql("select dim1, m1 from (select dim1, m1 from foo limit 6) order by m1 desc offset 4")
+        .expectedResults(ImmutableList.of(new Object[]{"10.1", 2.0f}, new Object[]{"", 1.0f}))
+        .run();
+  }
+
+  /**
+   * With a limit that's a small part of the rows, the rows up to the end of the limit are kept in a heap.
+   * The query doesn't sort every row.
+   */
+  @Test
+  public void testScanAndSortWithSmallLimit()
+  {
+    msqIncompatible();
+    // Sorted by added descending, the 100 rows of the subquery start with 663, 566, 552, 438.
+    testBuilder()
+        .sql(
+            "select \"page\", added from (select \"page\", added from wikipedia limit 100)"
+            + " order by added desc, \"page\" limit 2 offset 1"
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"User talk:Artmanha", 566L},
+                new Object[]{"\u0634\u0648\u0637", 552L}
+            )
+        )
+        .run();
+  }
+
+  /**
+   * A subquery ordered by a non-time column is sorted by a window query, whose scan computes the expression columns.
+   * The query has the shape of the web console's segments query, which divides by a column that can be 0 or null.
+   * <p/>
+   * The coupled and decoupled plans differ only in the subquery's scan, so the decoupled planner checks results only.
+   * The coupled planner reads every column of numfoo, as expected below, and the decoupled planner reads only the
+   * columns the query uses.
+   */
+  @DecoupledTestConfig(ignoreExpectedQueriesReason = IgnoreQueriesReason.EQUIV_PLAN)
+  @Test
+  public void testScanAndSortWithExpressionColumn()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql(
+            """
+            WITH s AS (
+              SELECT "dim1", "dim4", "dim5", "m1", "l1",
+                CASE WHEN "l1" <> 0 THEN (1000000 / "l1") ELSE 0 END AS "r"
+              FROM (SELECT * FROM numfoo LIMIT 100)
+            )
+            SELECT * FROM s ORDER BY "dim4" DESC, "dim5" DESC LIMIT 5
+            """
+        )
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    newScanQueryBuilder()
+                        .dataSource(CalciteTests.DATASOURCE3)
+                        .intervals(querySegmentSpec(Filtration.eternity()))
+                        .columns(
+                            "__time", "dim1", "dim2", "dim3", "dim4", "dim5", "dim6", "dbl1", "dbl2", "f1", "f2",
+                            "l1", "l2", "cnt", "m1", "m2", "unique_dim1"
+                        )
+                        .columnTypes(
+                            ColumnType.LONG,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.STRING,
+                            ColumnType.DOUBLE,
+                            ColumnType.DOUBLE,
+                            ColumnType.FLOAT,
+                            ColumnType.FLOAT,
+                            ColumnType.LONG,
+                            ColumnType.LONG,
+                            ColumnType.LONG,
+                            ColumnType.FLOAT,
+                            ColumnType.DOUBLE,
+                            ColumnType.ofComplex("hyperUnique")
+                        )
+                        .limit(100)
+                        .build()
+                )
+                .setSignature(
+                    RowSignature.builder()
+                        .add("dim1", ColumnType.STRING)
+                        .add("dim4", ColumnType.STRING)
+                        .add("dim5", ColumnType.STRING)
+                        .add("m1", ColumnType.FLOAT)
+                        .add("l1", ColumnType.LONG)
+                        .add("v0", ColumnType.LONG)
+                        .build()
+                )
+                .setOperators(
+                    // Sort, keeping only the first 5 rows.
+                    new NaiveTopNOperatorFactory(
+                        List.of(
+                            new ColumnWithDirection("dim4", ColumnWithDirection.Direction.DESC),
+                            new ColumnWithDirection("dim5", ColumnWithDirection.Direction.DESC)
+                        ),
+                        new OffsetLimit(0, 5)
+                    ),
+                    // After the sort, project the output columns, including v0.
+                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
+                        .setProjectedColumns("dim1", "dim4", "dim5", "m1", "l1", "v0")
+                        .build()
+                )
+                .setLeafOperators(
+                    // Before the sort, read the subquery's rows and compute v0, the CASE expression, for every row.
+                    OperatorFactoryBuilders.scanOperatorFactoryBuilder()
+                        .setOffsetLimit(0, Long.MAX_VALUE)
+                        .setProjectedColumns("dim1", "dim4", "dim5", "m1", "l1", "v0")
+                        .setVirtualColumns(
+                            expressionVirtualColumn(
+                                "v0",
+                                "case_searched((\"l1\" != 0),(1000000 / \"l1\"),0)",
+                                ColumnType.LONG
+                            )
+                        )
+                        .build()
+                )
+                .build()
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", "b", "ad", 4.0f, null, 0L},
+                new Object[]{"abc", "b", "ab", 6.0f, null, 0L},
+                new Object[]{"def", "b", "aa", 5.0f, null, 0L},
+                new Object[]{"2", "a", "ba", 3.0f, 0L, 0L},
+                new Object[]{"10.1", "a", "ab", 2.0f, 325323L, 3L}
+            )
+        )
+        .run();
+  }
+
+  /**
+   * When the outer query selects fewer columns than the subquery, the top-N sort still applies the limit.
+   * No operator after it applies the limit again.
+   */
+  @Test
+  public void testScanAndSortWithLimitAndProjection()
+  {
+    msqIncompatible();
+    testBuilder()
+        .sql("select dim1 from (select dim1, m1 from foo limit 6) order by m1 desc limit 2")
+        .expectedResults((sql, results) -> {
+          Assertions.assertEquals(2, results.results.size());
+          Assertions.assertArrayEquals(new Object[]{"abc"}, results.results.get(0));
+          Assertions.assertArrayEquals(new Object[]{"def"}, results.results.get(1));
+
+          // The top-N sort applies the limit, so no scan after it applies the limit again.
+          // The planners differ in whether a scan after the sort projects the columns.
+          final WindowOperatorQuery query = (WindowOperatorQuery) results.recordedQueries
+              .stream()
+              .filter(recorded -> recorded instanceof WindowOperatorQuery)
+              .findFirst()
+              .orElseThrow();
+          Assertions.assertEquals(
+              new NaiveTopNOperatorFactory(List.of(ColumnWithDirection.descending("m1")), OffsetLimit.limit(2)),
+              query.getOperators().get(0)
+          );
+          for (final OperatorFactory operator : query.getOperators().subList(1, query.getOperators().size())) {
+            Assertions.assertNull(((ScanOperatorFactory) operator).getOffsetLimit());
+          }
+        })
+        .run();
+  }
+
+  /**
+   * The sort column is not in the output of the sorted subquery, but the sort must still read it.
+   */
+  @Test
+  public void testScanAndSortByColumnTheSubqueryDrops()
+  {
+    msqIncompatible();
+    // The GROUP BY over the window query cannot vectorize.
+    cannotVectorize();
+    testBuilder()
+        .sql(
+            """
+            SELECT d, COUNT(*) FROM (
+              SELECT dim1 AS d FROM (SELECT dim1, m1 FROM foo LIMIT 100) ORDER BY m1 DESC LIMIT 2 OFFSET 1
+            ) GROUP BY d
+            """
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{"1", 1L},
+                new Object[]{"def", 1L}
+            )
+        )
         .run();
   }
 
@@ -15790,8 +17652,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 + "GROUP BY FLOOR(__time TO DAY)"
         )
         .queryContext(
-            ImmutableMap.of(
-                QueryContexts.ENABLE_DEBUG, true
+            QueryContext.ofMap(
+                QueryContextParameters.DEBUG,
+                true
             )
         )
         .expectedQuery(
@@ -15833,6 +17696,199 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                 new Object[] {978307200000L, 1L, 4L},
                 new Object[] {978393600000L, 1L, 5L},
                 new Object[] {978480000000L, 1L, 6L}
+            )
+        )
+        .run();
+  }
+
+  @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
+  @Test
+  public void testWindowOrderByConstantTimestamp()
+  {
+    testBuilder()
+        .sql(
+            "SELECT n FROM (\n"
+            + "  SELECT COUNT(*) OVER (ORDER BY t ROWS UNBOUNDED PRECEDING) AS n\n"
+            + "  FROM (SELECT CURRENT_TIMESTAMP AS t, x FROM UNNEST(ARRAY[1, 2, 3]) AS u(x)))"
+        )
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    Druids.newScanQueryBuilder()
+                          .dataSource(constantUnnestDataSource())
+                          .intervals(querySegmentSpec(Filtration.eternity()))
+                          .virtualColumns(expressionVirtualColumn("v0", "0", ColumnType.LONG))
+                          .columns("v0")
+                          .columnTypes(ColumnType.LONG)
+                          .context(QUERY_CONTEXT_DEFAULT)
+                          .resultFormat(ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                          .build()
+                )
+                .setSignature(RowSignature.builder().add("w0", ColumnType.LONG).build())
+                .setOperators(
+                    OperatorFactoryBuilders.naivePartitionOperator(),
+                    OperatorFactoryBuilders.windowOperators(
+                        OperatorFactoryBuilders.framedAggregateProcessor(
+                            WindowFrame.rows(null, 0),
+                            new CountAggregatorFactory("w0")
+                        )
+                    )
+                )
+                .setLeafOperators()
+                .build()
+        )
+        .expectedResults(ImmutableList.of(new Object[]{1L}, new Object[]{2L}, new Object[]{3L}))
+        .run();
+  }
+
+  @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
+  @Test
+  public void testWindowOrderByConstantTimestampWithOtherColumn()
+  {
+    testBuilder()
+        .sql(
+            "SELECT x, n FROM (\n"
+            + "  SELECT x, COUNT(*) OVER (ORDER BY t ROWS UNBOUNDED PRECEDING) AS n\n"
+            + "  FROM (SELECT CURRENT_TIMESTAMP AS t, x FROM UNNEST(ARRAY[1, 2, 3]) AS u(x)))"
+        )
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    Druids.newScanQueryBuilder()
+                          .dataSource(constantUnnestDataSource())
+                          .intervals(querySegmentSpec(Filtration.eternity()))
+                          .columns("EXPR$0")
+                          .columnTypes(ColumnType.LONG)
+                          .context(QUERY_CONTEXT_DEFAULT)
+                          .resultFormat(ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                          .build()
+                )
+                .setSignature(
+                    RowSignature.builder()
+                                .add("EXPR$0", ColumnType.LONG)
+                                .add("w0", ColumnType.LONG)
+                                .build()
+                )
+                .setOperators(
+                    OperatorFactoryBuilders.naivePartitionOperator(),
+                    OperatorFactoryBuilders.windowOperators(
+                        OperatorFactoryBuilders.framedAggregateProcessor(
+                            WindowFrame.rows(null, 0),
+                            new CountAggregatorFactory("w0")
+                        )
+                    )
+                )
+                .setLeafOperators()
+                .build()
+        )
+        .expectedResults(ImmutableList.of(new Object[]{1, 1L}, new Object[]{2, 2L}, new Object[]{3, 3L}))
+        .run();
+  }
+
+  @NotYetSupported(Modes.WINDOW_ON_TABLE)
+  @Test
+  public void testWindowWithNoInputColumnsAndVirtualColumn()
+  {
+    // MSQ cannot run a window whose operators start with a scan of virtual columns.
+    msqIncompatible();
+
+    // The subquery's placeholder column and the window's virtual column are both named v0. The virtual column
+    // shadows the placeholder, so SUM(2) reads 2, not 0.
+    testBuilder()
+        .sql("SELECT COUNT(*) OVER (), SUM(2) OVER () FROM foo")
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    Druids.newScanQueryBuilder()
+                          .dataSource(CalciteTests.DATASOURCE1)
+                          .intervals(querySegmentSpec(Filtration.eternity()))
+                          .virtualColumns(expressionVirtualColumn("v0", "0", ColumnType.LONG))
+                          .columns("v0")
+                          .columnTypes(ColumnType.LONG)
+                          .context(QUERY_CONTEXT_DEFAULT)
+                          .resultFormat(ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                          .build()
+                )
+                .setSignature(
+                    RowSignature.builder()
+                                .add("w0", ColumnType.LONG)
+                                .add("w1", ColumnType.LONG)
+                                .build()
+                )
+                .setOperators(
+                    new ScanOperatorFactory(
+                        null,
+                        null,
+                        null,
+                        null,
+                        VirtualColumns.create(expressionVirtualColumn("v0", "2", ColumnType.LONG)),
+                        null
+                    ),
+                    OperatorFactoryBuilders.naivePartitionOperator(),
+                    OperatorFactoryBuilders.windowOperators(
+                        OperatorFactoryBuilders.framedAggregateProcessor(
+                            WindowFrame.unbounded(),
+                            new CountAggregatorFactory("w0"),
+                            new LongSumAggregatorFactory("w1", "v0")
+                        )
+                    )
+                )
+                .setLeafOperators()
+                .build()
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{6L, 12L},
+                new Object[]{6L, 12L},
+                new Object[]{6L, 12L},
+                new Object[]{6L, 12L},
+                new Object[]{6L, 12L},
+                new Object[]{6L, 12L}
+            )
+        )
+        .run();
+  }
+
+  @NotYetSupported({Modes.WINDOW_ON_TABLE, Modes.DD_WINDOW})
+  @Test
+  public void testWindowPartitionByConstant()
+  {
+    testBuilder()
+        .sql("SELECT COUNT(*) OVER (PARTITION BY 'a') FROM foo")
+        .expectedQuery(
+            WindowOperatorQueryBuilder.builder()
+                .setDataSource(
+                    Druids.newScanQueryBuilder()
+                          .dataSource(CalciteTests.DATASOURCE1)
+                          .intervals(querySegmentSpec(Filtration.eternity()))
+                          .virtualColumns(expressionVirtualColumn("v0", "0", ColumnType.LONG))
+                          .columns("v0")
+                          .columnTypes(ColumnType.LONG)
+                          .context(QUERY_CONTEXT_DEFAULT)
+                          .resultFormat(ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                          .build()
+                )
+                .setSignature(RowSignature.builder().add("w0", ColumnType.LONG).build())
+                .setOperators(
+                    OperatorFactoryBuilders.naivePartitionOperator(),
+                    OperatorFactoryBuilders.windowOperators(
+                        OperatorFactoryBuilders.framedAggregateProcessor(
+                            WindowFrame.unbounded(),
+                            new CountAggregatorFactory("w0")
+                        )
+                    )
+                )
+                .setLeafOperators()
+                .build()
+        )
+        .expectedResults(
+            ImmutableList.of(
+                new Object[]{6L},
+                new Object[]{6L},
+                new Object[]{6L},
+                new Object[]{6L},
+                new Object[]{6L},
+                new Object[]{6L}
             )
         )
         .run();
@@ -15889,8 +17945,9 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             + "left join compare0 on main.pickup is not distinct from compare0.pickup "
         )
         .queryContext(
-            ImmutableMap.of(
-                QueryContexts.ENABLE_DEBUG, true
+            QueryContext.ofMap(
+                QueryContextParameters.DEBUG,
+                true
             )
         )
         .expectedResults(
@@ -16157,9 +18214,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   {
     cannotVectorizeUnlessFallback();
     msqIncompatible();
-    final Map<String, Object> queryContext = ImmutableMap.of(
-        PlannerConfig.CTX_KEY_USE_APPROXIMATE_COUNT_DISTINCT, false,
-        PlannerConfig.CTX_KEY_USE_GROUPING_SET_FOR_EXACT_DISTINCT, true
+    final Map<String, Object> queryContext = QueryContext.ofMap(
+        QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT,
+        false,
+        QueryContextParameters.USE_GROUPING_SET_FOR_EXACT_DISTINCT,
+        true
     );
     testBuilder()
         .sql(
@@ -16232,11 +18291,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testMultiStatementSetsContext()
   {
     HashMap<String, Object> expectedContext = new HashMap<>(QUERY_CONTEXT_DEFAULT);
-    expectedContext.put("useApproximateCountDistinct", true);
+    QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT.set(expectedContext, true);
     expectedContext.put("timeout", 9000.0);
     expectedContext.put("vectorize", "force");
     // sql query id is also set in the base context sent with the query, expect the SET statement to override this
-    expectedContext.put(QueryContexts.CTX_SQL_QUERY_ID, "dummy2");
+    expectedContext.put(QueryContextParameters.SQL_QUERY_ID.getName(), "dummy2");
 
     testBuilder().sql(
         "set useApproximateCountDistinct = TRUE; set timeout = 90000; set vectorize = 'force'; set sqlQueryId = 'dummy2'; select 3;;;"
@@ -16355,10 +18414,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                             .setGranularity(Granularities.ALL)
                                             .setDimensions(dimensions(new DefaultDimensionSpec("dim2", "d0")))
                                             .setContext(
-                                                ImmutableMap.<String, Object>builder()
+                                                QueryContext.builder()
                                                             .putAll(QUERY_CONTEXT_DEFAULT)
-                                                            .put("useApproximateCountDistinct", false)
-                                                            .build()
+                                                            .put(QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT, false)
+                                                            .toMap()
                                             )
                                             .build()
                             )
@@ -16372,10 +18431,10 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                             )
                         ))
                         .setContext(
-                            ImmutableMap.<String, Object>builder()
+                            QueryContext.builder()
                                         .putAll(QUERY_CONTEXT_DEFAULT)
-                                        .put("useApproximateCountDistinct", false)
-                                        .build()
+                                        .put(QueryContextParameters.USE_APPROXIMATE_COUNT_DISTINCT, false)
+                                        .toMap()
                         )
                         .build()
         )
@@ -16384,5 +18443,35 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             new Object[]{3L}
         )
     ).run();
+  }
+
+  @Test
+  public void testFilterWithManyReferencesToProjectedExpression()
+  {
+    // 30 references to a five-node expression bloat the filter by more than Calcite's default limit of 100 when it
+    // is pushed below the projection.
+    final String condition = IntStream.range(0, 30)
+                                      .mapToObj(i -> StringUtils.format("p LIKE '%%%d%%'", i))
+                                      .collect(Collectors.joining(" OR "));
+    testBuilder().sql(
+        "SELECT COUNT(*)\n"
+        + "FROM (SELECT LOWER(LOWER(LOWER(LOWER(dim1)))) AS p FROM druid.foo)\n"
+        + "WHERE " + condition
+    ).expectedResults(
+        ImmutableList.of(
+            new Object[]{3L}
+        )
+    ).run();
+  }
+
+  /**
+   * Returns the datasource for {@code UNNEST(ARRAY[1, 2, 3])}.
+   */
+  private static InlineDataSource constantUnnestDataSource()
+  {
+    return InlineDataSource.fromIterable(
+        ImmutableList.of(new Object[]{1L}, new Object[]{2L}, new Object[]{3L}),
+        RowSignature.builder().add("EXPR$0", ColumnType.LONG).build()
+    );
   }
 }

@@ -24,25 +24,33 @@ import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
+import org.apache.druid.segment.loading.DeepStorageSegmentConfig;
 import org.apache.druid.segment.loading.SegmentLoadingException;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.timeline.partition.NoneShardSpec;
+import org.apache.druid.timeline.SegmentId;
+import org.apache.druid.timeline.partition.NumberedShardSpec;
+import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
-import org.junit.Assert;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.apache.hadoop.fs.RawLocalFileSystem;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class HdfsDataSegmentKillerTest
 {
-  @Rule
-  public ExpectedException expectedException = ExpectedException.none();
 
   @Test
   public void testKill() throws Exception
@@ -91,26 +99,26 @@ public class HdfsDataSegmentKillerTest
 
     killer.kill(getSegmentWithPath(new Path(partition011Dir, "index.zip").toString()));
 
-    Assert.assertFalse(fs.exists(partition011Dir));
-    Assert.assertTrue(fs.exists(partition111Dir));
-    Assert.assertTrue(fs.exists(partition021Dir));
-    Assert.assertTrue(fs.exists(partition012Dir));
+    Assertions.assertFalse(fs.exists(partition011Dir));
+    Assertions.assertTrue(fs.exists(partition111Dir));
+    Assertions.assertTrue(fs.exists(partition021Dir));
+    Assertions.assertTrue(fs.exists(partition012Dir));
 
     killer.kill(getSegmentWithPath(new Path(partition111Dir, "index.zip").toString()));
 
-    Assert.assertFalse(fs.exists(version11Dir));
-    Assert.assertTrue(fs.exists(partition021Dir));
-    Assert.assertTrue(fs.exists(partition012Dir));
+    Assertions.assertFalse(fs.exists(version11Dir));
+    Assertions.assertTrue(fs.exists(partition021Dir));
+    Assertions.assertTrue(fs.exists(partition012Dir));
 
     killer.kill(getSegmentWithPath(new Path(partition021Dir, "index.zip").toString()));
 
-    Assert.assertFalse(fs.exists(interval1Dir));
-    Assert.assertTrue(fs.exists(partition012Dir));
+    Assertions.assertFalse(fs.exists(interval1Dir));
+    Assertions.assertTrue(fs.exists(partition012Dir));
 
     killer.kill(getSegmentWithPath(new Path(partition012Dir, "index.zip").toString()));
 
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.delete(dataSourceDir, false));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.delete(dataSourceDir, false));
   }
 
   @Test
@@ -135,17 +143,17 @@ public class HdfsDataSegmentKillerTest
     Path interval1Dir = new Path(dataSourceDir, "intervalNew");
     Path version11Dir = new Path(interval1Dir, "v1");
 
-    Assert.assertTrue(fs.mkdirs(version11Dir));
+    Assertions.assertTrue(fs.mkdirs(version11Dir));
     fs.createNewFile(new Path(version11Dir, StringUtils.format("%s_index.zip", 3)));
 
     killer.kill(getSegmentWithPath(new Path(version11Dir, "3_index.zip").toString()));
 
-    Assert.assertFalse(fs.exists(version11Dir));
-    Assert.assertFalse(fs.exists(interval1Dir));
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.exists(new Path("/tmp")));
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.delete(dataSourceDir, false));
+    Assertions.assertFalse(fs.exists(version11Dir));
+    Assertions.assertFalse(fs.exists(interval1Dir));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.exists(new Path("/tmp")));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.delete(dataSourceDir, false));
   }
 
   @Test
@@ -171,17 +179,53 @@ public class HdfsDataSegmentKillerTest
     Path version11Dir = new Path(interval1Dir, "v1");
     String uuid = UUID.randomUUID().toString().substring(0, 5);
 
-    Assert.assertTrue(fs.mkdirs(version11Dir));
+    Assertions.assertTrue(fs.mkdirs(version11Dir));
     fs.createNewFile(new Path(version11Dir, StringUtils.format("%s_%s_index.zip", 3, uuid)));
 
     killer.kill(getSegmentWithPath(new Path(version11Dir, StringUtils.format("%s_%s_index.zip", 3, uuid)).toString()));
 
-    Assert.assertFalse(fs.exists(version11Dir));
-    Assert.assertFalse(fs.exists(interval1Dir));
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.exists(new Path("/tmp")));
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.delete(dataSourceDir, false));
+    Assertions.assertFalse(fs.exists(version11Dir));
+    Assertions.assertFalse(fs.exists(interval1Dir));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.exists(new Path("/tmp")));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.delete(dataSourceDir, false));
+  }
+
+  @Test
+  public void testKillLz4Segment() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path versionDir = new Path(testRoot.getAbsolutePath(), "dataSource/interval/v1");
+    final Path segmentPath = new Path(versionDir, "3_index.lz4");
+    try {
+      Assertions.assertTrue(fs.mkdirs(versionDir));
+      fs.createNewFile(segmentPath);
+
+      killer.kill(getSegmentWithPath(segmentPath.toString()));
+
+      Assertions.assertFalse(fs.exists(segmentPath));
+      Assertions.assertFalse(fs.exists(versionDir));
+      Assertions.assertFalse(fs.exists(versionDir.getParent()));
+      Assertions.assertTrue(fs.exists(new Path(testRoot.getAbsolutePath(), "dataSource")));
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
   }
 
   @Test
@@ -225,11 +269,11 @@ public class HdfsDataSegmentKillerTest
 
       final Path workspaceRoot = new Path(testRoot.getAbsolutePath(), "workspace");
       final Path nested = new Path(workspaceRoot, "evil");
-      Assert.assertTrue(fs.mkdirs(nested));
+      Assertions.assertTrue(fs.mkdirs(nested));
       fs.createNewFile(new Path(nested, "probe"));
 
       final Path stagingRun = new Path(new Path(testRoot.getAbsolutePath(), "staging"), "some_run_id");
-      Assert.assertTrue(fs.mkdirs(stagingRun));
+      Assertions.assertTrue(fs.mkdirs(stagingRun));
 
       killerWithStorage.killRecursively(null);
       killerWithStorage.killRecursively("");
@@ -241,8 +285,8 @@ public class HdfsDataSegmentKillerTest
       killerWithStorage.killRecursively("workspace//evil");
       killerWithStorage.killRecursively("workspace/evil/");
 
-      Assert.assertTrue("workspace/evil should survive null constructHdfsDeletePath cases", fs.exists(nested));
-      Assert.assertTrue(fs.exists(stagingRun));
+      Assertions.assertTrue(fs.exists(nested), "workspace/evil should survive null constructHdfsDeletePath cases");
+      Assertions.assertTrue(fs.exists(stagingRun));
 
       final HdfsDataSegmentKiller killerNoStorage = new HdfsDataSegmentKiller(
           config,
@@ -256,7 +300,7 @@ public class HdfsDataSegmentKillerTest
           }
       );
       killerNoStorage.killRecursively("staging/some_run_id");
-      Assert.assertTrue("paths must not be deleted when storage directory is unset", fs.exists(stagingRun));
+      Assertions.assertTrue(fs.exists(stagingRun), "paths must not be deleted when storage directory is unset");
     }
     finally {
       fs.delete(new Path(testRoot.getAbsolutePath()), true);
@@ -310,14 +354,14 @@ public class HdfsDataSegmentKillerTest
     try {
       Path parentDir = new Path(testRoot.getAbsolutePath(), "export");
       Path taskDir = new Path(new Path(parentDir, "run_a"), "leaf");
-      Assert.assertTrue(fs.mkdirs(taskDir.getParent()));
+      Assertions.assertTrue(fs.mkdirs(taskDir.getParent()));
       fs.createNewFile(taskDir);
 
       killer.killRecursively("export/run_a");
 
-      Assert.assertFalse(fs.exists(new Path(parentDir, "run_a")));
-      Assert.assertTrue(fs.exists(parentDir));
-      Assert.assertTrue(fs.delete(parentDir, true));
+      Assertions.assertFalse(fs.exists(new Path(parentDir, "run_a")));
+      Assertions.assertTrue(fs.exists(parentDir));
+      Assertions.assertTrue(fs.delete(parentDir, true));
     }
     finally {
       fs.delete(new Path(testRoot.getAbsolutePath()), true);
@@ -354,14 +398,14 @@ public class HdfsDataSegmentKillerTest
       Path taskDir = new Path(
           testRoot.getAbsolutePath() + Path.SEPARATOR + onDiskRelativePath + Path.SEPARATOR + "leaf"
       );
-      Assert.assertTrue(fs.mkdirs(taskDir.getParent()));
+      Assertions.assertTrue(fs.mkdirs(taskDir.getParent()));
       fs.createNewFile(taskDir);
 
       killer.killRecursively(relativePathWithColons);
 
-      Assert.assertFalse(fs.exists(new Path(testRoot.getAbsolutePath() + Path.SEPARATOR + onDiskRelativePath)));
-      Assert.assertTrue(fs.exists(batchRoot));
-      Assert.assertTrue(fs.delete(batchRoot, true));
+      Assertions.assertFalse(fs.exists(new Path(testRoot.getAbsolutePath() + Path.SEPARATOR + onDiskRelativePath)));
+      Assertions.assertTrue(fs.exists(batchRoot));
+      Assertions.assertTrue(fs.delete(batchRoot, true));
     }
     finally {
       fs.delete(new Path(testRoot.getAbsolutePath()), true);
@@ -369,10 +413,171 @@ public class HdfsDataSegmentKillerTest
   }
 
   @Test
-  public void testKillNonZipSegment() throws Exception
+  public void testKillDirectorySegment() throws Exception
   {
-    Configuration config = new Configuration();
-    HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path dataSourceDir = new Path(testRoot.getAbsolutePath(), "dataSource");
+    final Path interval1Dir = new Path(dataSourceDir, "interval1");
+    final Path version11Dir = new Path(interval1Dir, "v1");
+    final Path partition0 = new Path(version11Dir, "0_index");
+    final Path partition1 = new Path(version11Dir, "1_index");
+
+    try {
+      Assertions.assertTrue(fs.mkdirs(partition0));
+      fs.createNewFile(new Path(partition0, "version.bin"));
+      fs.createNewFile(new Path(partition0, "index.smoosh"));
+
+      Assertions.assertTrue(fs.mkdirs(partition1));
+      fs.createNewFile(new Path(partition1, "version.bin"));
+
+      killer.kill(getSegmentWithPath(partition0.toString()));
+
+      Assertions.assertFalse(fs.exists(partition0));
+      Assertions.assertTrue(fs.exists(partition1));
+
+      killer.kill(getSegmentWithPath(partition1.toString()));
+
+      Assertions.assertFalse(fs.exists(partition1));
+      Assertions.assertFalse(fs.exists(version11Dir));
+      Assertions.assertFalse(fs.exists(interval1Dir));
+      Assertions.assertTrue(fs.exists(dataSourceDir));
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDirectorySegmentWithUniquePath() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path dataSourceDir = new Path(testRoot.getAbsolutePath(), "dataSource");
+    final Path interval1Dir = new Path(dataSourceDir, "interval1");
+    final Path version11Dir = new Path(interval1Dir, "v1");
+    final String uuid = UUID.randomUUID().toString();
+    final Path partition0 = new Path(version11Dir, StringUtils.format("0_%s_index", uuid));
+
+    try {
+      Assertions.assertTrue(fs.mkdirs(partition0));
+      fs.createNewFile(new Path(partition0, "version.bin"));
+
+      killer.kill(getSegmentWithPath(partition0.toString()));
+
+      Assertions.assertFalse(fs.exists(partition0));
+      Assertions.assertFalse(fs.exists(version11Dir));
+      Assertions.assertFalse(fs.exists(interval1Dir));
+      Assertions.assertTrue(fs.exists(dataSourceDir));
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDirectorySegmentLegacyPath() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path dataSourceDir = new Path(testRoot.getAbsolutePath(), "dataSource");
+    final Path interval1Dir = new Path(dataSourceDir, "interval1");
+    final Path version11Dir = new Path(interval1Dir, "v1");
+    final Path partition0Dir = new Path(version11Dir, "0");
+    final Path indexDir = new Path(partition0Dir, "index");
+
+    try {
+      Assertions.assertTrue(fs.mkdirs(indexDir));
+      fs.createNewFile(new Path(indexDir, "version.bin"));
+
+      killer.kill(getSegmentWithPath(indexDir.toString()));
+
+      Assertions.assertFalse(fs.exists(indexDir));
+      Assertions.assertFalse(fs.exists(partition0Dir));
+      Assertions.assertFalse(fs.exists(version11Dir));
+      Assertions.assertFalse(fs.exists(interval1Dir));
+      Assertions.assertTrue(fs.exists(dataSourceDir));
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDirectorySegment_fileInsteadOfDirectoryThrows() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path segmentPath = new Path(testRoot.getAbsolutePath(), "0_index");
+    try {
+      fs.createNewFile(segmentPath);
+
+      final Throwable exception = assertThrows(SegmentLoadingException.class, () -> killer.kill(getSegmentWithPath(segmentPath.toString())));
+      assertTrue(exception.getMessage().contains("is not a directory"));
+      Assertions.assertTrue(fs.exists(segmentPath));
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDirectorySegment_nonExistingIsNoOp() throws Exception
+  {
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
         config,
         new HdfsDataSegmentPusherConfig()
         {
@@ -384,9 +589,50 @@ public class HdfsDataSegmentKillerTest
         }
     );
 
-    expectedException.expect(SegmentLoadingException.class);
-    expectedException.expectMessage("Unknown file type");
-    killer.kill(getSegmentWithPath(new Path("/xxx/", "index.beep").toString()));
+    // Non-existing directory segment should do nothing
+    killer.kill(getSegmentWithPath("/non_existing_dir/0_index"));
+  }
+
+  @Test
+  public void testKillUnknownDirectoryNameThrows()
+  {
+    final Throwable exception = assertThrows(SegmentLoadingException.class, () -> {
+      final Configuration config = new Configuration();
+      final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+          config,
+          new HdfsDataSegmentPusherConfig()
+          {
+            @Override
+            public String getStorageDirectory()
+            {
+              return "/tmp";
+            }
+          }
+      );
+      killer.kill(getSegmentWithPath("/tmp/dataSource/interval/v1/unknown_segment_folder"));
+    });
+    assertTrue(exception.getMessage().contains("Unknown file type"));
+  }
+
+  @Test
+  public void testKillNonZipSegment()
+  {
+    Throwable exception = assertThrows(SegmentLoadingException.class, () -> {
+      Configuration config = new Configuration();
+      HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+          config,
+          new HdfsDataSegmentPusherConfig()
+          {
+            @Override
+            public String getStorageDirectory()
+            {
+              return "/tmp";
+            }
+          }
+      );
+      killer.kill(getSegmentWithPath(new Path("/xxx/", "index.beep").toString()));
+    });
+    assertTrue(exception.getMessage().contains("Unknown file type"));
   }
 
   @Test
@@ -411,7 +657,7 @@ public class HdfsDataSegmentKillerTest
     Path interval1Dir = new Path(dataSourceDir, "intervalNew");
     Path version11Dir = new Path(interval1Dir, "v1");
 
-    Assert.assertTrue(fs.mkdirs(version11Dir));
+    Assertions.assertTrue(fs.mkdirs(version11Dir));
     fs.createNewFile(new Path(version11Dir, StringUtils.format("%s_index.zip", 3)));
 
     // 'kill' should work even if storageDirectory is not set.
@@ -419,40 +665,376 @@ public class HdfsDataSegmentKillerTest
 
     // Verify the segment no longer exists, but that its datasource directory does.
     // Then delete its datasource directory.
-    Assert.assertFalse(fs.exists(version11Dir));
-    Assert.assertFalse(fs.exists(interval1Dir));
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.exists(new Path("/tmp")));
-    Assert.assertTrue(fs.exists(dataSourceDir));
-    Assert.assertTrue(fs.delete(dataSourceDir, false));
+    Assertions.assertFalse(fs.exists(version11Dir));
+    Assertions.assertFalse(fs.exists(interval1Dir));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.exists(new Path("/tmp")));
+    Assertions.assertTrue(fs.exists(dataSourceDir));
+    Assertions.assertTrue(fs.delete(dataSourceDir, false));
 
-    // killAll should *not* work when storageDirectory is not set.
-    expectedException.expect(IllegalStateException.class);
-    expectedException.expectMessage("Cannot delete all segment files since druid.storage.storageDirectory is not set");
-    killer.killAll();
+    Throwable exception = assertThrows(IllegalStateException.class, killer::killAll);
+    assertTrue(exception.getMessage().contains("Cannot delete all segment files since druid.storage.storageDirectory is not set"));
+  }
+
+  @Test
+  public void testKillNoneSegmentWithExtensionBearingPath() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration(true);
+    final FileSystem fs = FileSystem.get(config);
+
+    try {
+      final HdfsDataSegmentPusherConfig pusherConfig = new HdfsDataSegmentPusherConfig();
+      pusherConfig.setStorageDirectory(testRoot.getAbsolutePath());
+
+      final HdfsDataSegmentPusher pusher = new HdfsDataSegmentPusher(
+        pusherConfig,
+        config,
+        null,
+        new DeepStorageSegmentConfig(null, CompressionUtils.Format.NONE)
+      );
+
+      final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(config, pusherConfig);
+
+      final File segmentDir = new File(testRoot, "segment");
+      Assertions.assertTrue(segmentDir.mkdir());
+      Files.write(new File(segmentDir, "version.bin").toPath(), new byte[]{0, 0, 0, 9});
+
+      final DataSegment segment = DataSegment.builder(
+          SegmentId.of("dataSource", Intervals.of("2000/3000"), "ver", 0)
+        )
+        .loadSpec(ImmutableMap.of("type", "hdfs", "path", ""))
+        .dimensions(ImmutableList.of("product"))
+        .metrics(ImmutableList.of("visited_sum"))
+        .shardSpec(new NumberedShardSpec(0, 0))
+        .binaryVersion(9)
+        .size(0)
+        .build();
+
+      final DataSegment pushedSegment = pusher.pushToPath(
+        segmentDir,
+        segment,
+        "dataSource/interval/v1/0_index.zip"
+      );
+
+      final Path segmentPath = new Path(Objects.requireNonNull(pushedSegment.getLoadSpec()).get("path").toString());
+
+      Assertions.assertTrue(fs.exists(segmentPath));
+      Assertions.assertTrue(
+        fs.getFileStatus(segmentPath).isDirectory(),
+        "NONE-compressed segment should be stored as a directory"
+      );
+
+      killer.kill(pushedSegment);
+
+      Assertions.assertFalse(
+        fs.exists(segmentPath),
+        "Extension-bearing NONE segment directory should be deleted"
+      );
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDirectoryWithUnsupportedGzExtensionThrows() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+      config,
+      new HdfsDataSegmentPusherConfig()
+      {
+        @Override
+        public String getStorageDirectory()
+        {
+          return testRoot.getAbsolutePath();
+        }
+      }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path segmentPath = new Path(testRoot.getAbsolutePath(), "0_index.gz");
+
+    try {
+      Assertions.assertTrue(fs.mkdirs(segmentPath));
+      fs.createNewFile(new Path(segmentPath, "version.bin"));
+
+      final Throwable exception = assertThrows(
+        SegmentLoadingException.class,
+        () -> killer.kill(getSegmentWithPath(segmentPath.toString()))
+      );
+
+      assertTrue(exception.getMessage().contains("Unknown file type"));
+      assertTrue(fs.exists(segmentPath), "Unsupported-extension directory must not be deleted");
+      assertTrue(fs.exists(new Path(segmentPath, "version.bin")));
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDirectoryWithUnsupportedTarExtensionThrows() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+      config,
+      new HdfsDataSegmentPusherConfig()
+      {
+        @Override
+        public String getStorageDirectory()
+        {
+          return testRoot.getAbsolutePath();
+        }
+      }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path segmentPath = new Path(testRoot.getAbsolutePath(), "0_index.tar");
+
+    try {
+      Assertions.assertTrue(fs.mkdirs(segmentPath));
+      fs.createNewFile(new Path(segmentPath, "version.bin"));
+
+      assertThrows(
+        SegmentLoadingException.class,
+        () -> killer.kill(getSegmentWithPath(segmentPath.toString()))
+      );
+
+      assertTrue(fs.exists(segmentPath), "Unsupported-extension directory must not be deleted");
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillFileWithUnsupportedGzExtensionThrows() throws Exception
+  {
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+      config,
+      new HdfsDataSegmentPusherConfig()
+      {
+        @Override
+        public String getStorageDirectory()
+        {
+          return testRoot.getAbsolutePath();
+        }
+      }
+    );
+
+    final FileSystem fs = FileSystem.get(config);
+    final Path segmentPath = new Path(testRoot.getAbsolutePath(), "0_index.gz");
+
+    try {
+      Assertions.assertTrue(fs.createNewFile(segmentPath));
+
+      assertThrows(
+        SegmentLoadingException.class,
+        () -> killer.kill(getSegmentWithPath(segmentPath.toString()))
+      );
+
+      assertTrue(fs.exists(segmentPath), "Unsupported-extension file must not be deleted");
+    }
+    finally {
+      fs.delete(new Path(testRoot.getAbsolutePath()), true);
+    }
+  }
+
+  @Test
+  public void testKillDoesNotCloseCachedSharedFileSystem() throws Exception
+  {
+    CloseTrackingFileSystem.resetCounters();
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    config.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    // Caching is enabled (default): the FileSystem is shared JVM-wide via FileSystem.CACHE.
+
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    // Create the segment files with the plain local FileSystem; the tracking FileSystem is layered
+    // on top of the same absolute local paths via its own scheme.
+    final FileSystem localFs = FileSystem.get(new Configuration());
+    final Path versionPath = new Path(testRoot.getAbsolutePath(), "dataSource/interval/v1");
+    Assertions.assertTrue(localFs.mkdirs(versionPath));
+    Assertions.assertTrue(localFs.createNewFile(new Path(versionPath, "0_index.zip")));
+
+    final String segmentUri = StringUtils.format(
+        "%s://%s",
+        CloseTrackingFileSystem.SCHEME,
+        new Path(versionPath, "0_index.zip").toUri().getPath()
+    );
+
+    killer.kill(getSegmentWithPath(segmentUri));
+
+    // A single cached instance was created and it was never closed; closing it would make
+    // concurrent users of the same JVM-wide instance fail with "Filesystem closed".
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(0, CloseTrackingFileSystem.CLOSED.get());
+
+    // The cached instance is handed out again and is still usable.
+    try (final HdfsFileSystemHandle handle = HdfsFileSystemHandle.open(new Path(segmentUri), config)) {
+      Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+      Assertions.assertFalse(handle.get().exists(new Path(segmentUri)));
+    }
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  @Test
+  public void testKillClosesUncachedFileSystemWhenCachingDisabled() throws Exception
+  {
+    CloseTrackingFileSystem.resetCounters();
+    final File testRoot = FileUtils.createTempDir();
+    final Configuration config = new Configuration();
+    config.set(
+        StringUtils.format("fs.%s.impl", CloseTrackingFileSystem.SCHEME),
+        CloseTrackingFileSystem.class.getName()
+    );
+    config.set(
+        StringUtils.format("fs.%s.impl.disable.cache", CloseTrackingFileSystem.SCHEME),
+        "true"
+    );
+
+    final HdfsDataSegmentKiller killer = new HdfsDataSegmentKiller(
+        config,
+        new HdfsDataSegmentPusherConfig()
+        {
+          @Override
+          public String getStorageDirectory()
+          {
+            return testRoot.getAbsolutePath();
+          }
+        }
+    );
+
+    final FileSystem localFs = FileSystem.get(new Configuration());
+    final Path versionPath = new Path(testRoot.getAbsolutePath(), "dataSource/interval/v1");
+    Assertions.assertTrue(localFs.mkdirs(versionPath));
+    Assertions.assertTrue(localFs.createNewFile(new Path(versionPath, "0_index.zip")));
+
+    final String segmentUri = StringUtils.format(
+        "%s://%s",
+        CloseTrackingFileSystem.SCHEME,
+        new Path(versionPath, "0_index.zip").toUri().getPath()
+    );
+
+    killer.kill(getSegmentWithPath(segmentUri));
+
+    // With caching disabled, a fresh instance is created for the call and must be closed to avoid
+    // leaking HDFS client resources.
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CONSTRUCTED.get());
+    Assertions.assertEquals(1, CloseTrackingFileSystem.CLOSED.get());
+    Assertions.assertFalse(Files.exists(new File(versionPath.toString(), "0_index.zip").toPath()));
+
+    FileUtils.deleteDirectory(testRoot);
+  }
+
+  /**
+   * A local {@link FileSystem} exposed under a dedicated scheme that counts constructed and closed
+   * instances, so tests can assert ownership behavior of shared vs. uncached FileSystem instances.
+   * Unlike {@link RawLocalFileSystem}, it fails like a real closed HDFS client once closed, so
+   * tests also catch use of an instance after its handle has closed it.
+   */
+  public static class CloseTrackingFileSystem extends RawLocalFileSystem
+  {
+    public static final String SCHEME = "closetracking-killer";
+
+    public static final AtomicInteger CONSTRUCTED = new AtomicInteger();
+    public static final AtomicInteger CLOSED = new AtomicInteger();
+
+    private volatile boolean closed;
+
+    public static void resetCounters()
+    {
+      CONSTRUCTED.set(0);
+      CLOSED.set(0);
+    }
+
+    public CloseTrackingFileSystem()
+    {
+      CONSTRUCTED.incrementAndGet();
+    }
+
+    @Override
+    public URI getUri()
+    {
+      return URI.create(SCHEME + ":///");
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+      CLOSED.incrementAndGet();
+      closed = true;
+      super.close();
+    }
+
+    @Override
+    public FileStatus getFileStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.getFileStatus(f);
+    }
+
+    @Override
+    public FileStatus[] listStatus(Path f) throws IOException
+    {
+      checkOpen();
+      return super.listStatus(f);
+    }
+
+    @Override
+    public boolean delete(Path p, boolean recursive) throws IOException
+    {
+      checkOpen();
+      return super.delete(p, recursive);
+    }
+
+    private void checkOpen() throws IOException
+    {
+      if (closed) {
+        throw new IOException("Filesystem closed");
+      }
+    }
   }
 
   private void makePartitionDirWithIndex(FileSystem fs, Path path) throws IOException
   {
-    Assert.assertTrue(fs.mkdirs(path));
+    Assertions.assertTrue(fs.mkdirs(path));
     fs.createNewFile(new Path(path, "index.zip"));
   }
 
   private DataSegment getSegmentWithPath(String path)
   {
-    return new DataSegment(
-        "dataSource",
-        Intervals.of("2000/3000"),
-        "ver",
-        ImmutableMap.of(
-            "type", "hdfs",
-            "path", path
-        ),
-        ImmutableList.of("product"),
-        ImmutableList.of("visited_sum", "unique_hosts"),
-        NoneShardSpec.instance(),
-        9,
-        12334
-    );
+    return DataSegment.builder(SegmentId.of("dataSource", Intervals.of("2000/3000"), "ver", 0))
+                      .loadSpec(ImmutableMap.of(
+                              "type", "hdfs",
+                              "path", path
+                          ))
+                      .dimensions(ImmutableList.of("product"))
+                      .metrics(ImmutableList.of("visited_sum", "unique_hosts"))
+                      .shardSpec(new NumberedShardSpec(0, 0))
+                      .binaryVersion(9)
+                      .size(12334)
+                      .build();
   }
 }

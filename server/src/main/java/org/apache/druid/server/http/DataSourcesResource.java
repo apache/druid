@@ -19,10 +19,10 @@
 
 package org.apache.druid.server.http;
 
-import com.google.common.base.Throwables;
+import com.google.common.base.Supplier;
+import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
-import com.google.common.util.concurrent.ListenableFuture;
 import com.google.inject.Inject;
 import com.sun.jersey.spi.container.ResourceFilters;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -37,7 +37,6 @@ import org.apache.druid.client.ImmutableDruidDataSource;
 import org.apache.druid.client.ImmutableSegmentLoadInfo;
 import org.apache.druid.client.SegmentLoadInfo;
 import org.apache.druid.common.guava.FutureUtils;
-import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.PublicApi;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.Intervals;
@@ -50,9 +49,7 @@ import org.apache.druid.metadata.MetadataRuleManager;
 import org.apache.druid.metadata.SegmentsMetadataManager;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.TableDataSource;
-import org.apache.druid.rpc.HttpResponseException;
 import org.apache.druid.rpc.indexing.OverlordClient;
-import org.apache.druid.rpc.indexing.SegmentUpdateResponse;
 import org.apache.druid.server.coordination.DruidServerMetadata;
 import org.apache.druid.server.coordinator.DruidCoordinator;
 import org.apache.druid.server.coordinator.rules.LoadRule;
@@ -66,16 +63,13 @@ import org.apache.druid.timeline.TimelineLookup;
 import org.apache.druid.timeline.TimelineObjectHolder;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
 import org.apache.druid.timeline.partition.PartitionChunk;
-import org.jboss.netty.handler.codec.http.HttpResponseStatus;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletRequest;
-import javax.ws.rs.Consumes;
 import javax.ws.rs.DELETE;
 import javax.ws.rs.GET;
-import javax.ws.rs.POST;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
@@ -187,143 +181,10 @@ public class DataSourcesResource
     return Response.ok(getSimpleDatasource(dataSourceName)).build();
   }
 
-  private interface RemoteSegmentUpdateOperation
-  {
-    ListenableFuture<SegmentUpdateResponse> perform();
-  }
-
-  /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markAllNonOvershadowedSegmentsAsUsed} instead.
-   */
-  @Deprecated
-  @POST
-  @Path("/{dataSourceName}")
-  @Consumes(MediaType.APPLICATION_JSON)
-  @Produces(MediaType.APPLICATION_JSON)
-  @ResourceFilters(DatasourceResourceFilter.class)
-  public Response markAsUsedAllNonOvershadowedSegments(@PathParam("dataSourceName") final String dataSourceName)
-  {
-    RemoteSegmentUpdateOperation remoteOperation = () -> overlordClient
-        .markNonOvershadowedSegmentsAsUsed(dataSourceName);
-    return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-  }
-
-  /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markNonOvershadowedSegmentsAsUsed} instead.
-   */
-  @Deprecated
-  @POST
-  @Path("/{dataSourceName}/markUsed")
-  @Produces(MediaType.APPLICATION_JSON)
-  @ResourceFilters(DatasourceResourceFilter.class)
-  public Response markAsUsedNonOvershadowedSegments(
-      @PathParam("dataSourceName") final String dataSourceName,
-      final SegmentsToUpdateFilter payload
-  )
-  {
-    if (payload == null || !payload.isValid()) {
-      return Response
-          .status(Response.Status.BAD_REQUEST)
-          .entity(SegmentsToUpdateFilter.INVALID_PAYLOAD_ERROR_MESSAGE)
-          .build();
-    } else {
-      RemoteSegmentUpdateOperation remoteOperation
-          = () -> overlordClient.markNonOvershadowedSegmentsAsUsed(dataSourceName, payload);
-      return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-    }
-  }
-
-  /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markSegmentsAsUnused} instead.
-   */
-  @Deprecated
-  @POST
-  @Path("/{dataSourceName}/markUnused")
-  @ResourceFilters(DatasourceResourceFilter.class)
-  @Produces(MediaType.APPLICATION_JSON)
-  @Consumes(MediaType.APPLICATION_JSON)
-  public Response markSegmentsAsUnused(
-      @PathParam("dataSourceName") final String dataSourceName,
-      final SegmentsToUpdateFilter payload,
-      @Context final HttpServletRequest req
-  )
-  {
-    if (payload == null || !payload.isValid()) {
-      return Response
-          .status(Response.Status.BAD_REQUEST)
-          .entity(SegmentsToUpdateFilter.INVALID_PAYLOAD_ERROR_MESSAGE)
-          .build();
-    } else {
-      RemoteSegmentUpdateOperation remoteOperation
-          = () -> overlordClient.markSegmentsAsUnused(dataSourceName, payload);
-      return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-    }
-  }
-
   private static Response logAndCreateDataSourceNotFoundResponse(String dataSourceName)
   {
     log.warn("datasource[%s] not found", dataSourceName);
     return Response.noContent().build();
-  }
-
-  private static Response updateSegmentsViaOverlord(
-      String dataSourceName,
-      RemoteSegmentUpdateOperation operation
-  )
-  {
-    try {
-      SegmentUpdateResponse response = FutureUtils.getUnchecked(operation.perform(), true);
-      return Response.ok(response).build();
-    }
-    catch (DruidException e) {
-      return ServletResourceUtils.buildErrorResponseFrom(e);
-    }
-    catch (Exception e) {
-      final Throwable rootCause = Throwables.getRootCause(e);
-      if (rootCause instanceof HttpResponseException) {
-        HttpResponseStatus status = ((HttpResponseException) rootCause).getResponse().getStatus();
-        if (status.getCode() == 404) {
-          final String errorMessage = "Could not update segments since Overlord is on an older version.";
-          log.error(errorMessage);
-          return ServletResourceUtils.buildErrorResponseFrom(
-              DruidException.forPersona(DruidException.Persona.OPERATOR)
-                            .ofCategory(DruidException.Category.NOT_FOUND)
-                            .build(errorMessage)
-          );
-        }
-      }
-
-      log.error(e, "Error occurred while updating segments for datasource[%s].", dataSourceName);
-      return Response
-          .serverError()
-          .entity(Map.of("error", "Unknown server error", "message", rootCause.toString()))
-          .build();
-    }
-  }
-
-  /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markAllSegmentsAsUnused}
-   * or {@link #killUnusedSegmentsInInterval} instead.
-   */
-  @DELETE
-  @Deprecated
-  @Path("/{dataSourceName}")
-  @ResourceFilters(DatasourceResourceFilter.class)
-  @Produces(MediaType.APPLICATION_JSON)
-  public Response markAsUnusedAllSegmentsOrKillUnusedSegmentsInInterval(
-      @PathParam("dataSourceName") final String dataSourceName,
-      @QueryParam("kill") final String kill,
-      @QueryParam("interval") final String interval,
-      @Context HttpServletRequest req
-  )
-  {
-    if (Boolean.parseBoolean(kill)) {
-      return killUnusedSegmentsInInterval(dataSourceName, interval, req);
-    } else {
-      RemoteSegmentUpdateOperation remoteOperation
-          = () -> overlordClient.markSegmentsAsUnused(dataSourceName);
-      return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-    }
   }
 
   @DELETE
@@ -653,65 +514,6 @@ public class DataSourcesResource
     return Response.noContent().build();
   }
 
-  /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markSegmentAsUnused} instead.
-   */
-  @Deprecated
-  @DELETE
-  @Path("/{dataSourceName}/segments/{segmentId}")
-  @Produces(MediaType.APPLICATION_JSON)
-  @ResourceFilters(DatasourceResourceFilter.class)
-  public Response markSegmentAsUnused(
-      @PathParam("dataSourceName") String dataSourceName,
-      @PathParam("segmentId") String segmentIdString
-  )
-  {
-    final SegmentId segmentId = SegmentId.tryParse(dataSourceName, segmentIdString);
-    if (segmentId == null) {
-      return Response.status(Response.Status.BAD_REQUEST).entity(
-          org.apache.druid.java.util.common.StringUtils.format(
-              "Could not parse Segment ID[%s] for DataSource[%s]",
-              segmentIdString, dataSourceName
-          )
-      ).build();
-    }
-
-    RemoteSegmentUpdateOperation remoteOperation
-        = () -> overlordClient.markSegmentAsUnused(segmentId);
-
-    return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-  }
-
-  /**
-   * @deprecated Use {@code OverlordDataSourcesResource#markSegmentAsUsed} instead.
-   */
-  @Deprecated
-  @POST
-  @Path("/{dataSourceName}/segments/{segmentId}")
-  @Consumes(MediaType.APPLICATION_JSON)
-  @Produces(MediaType.APPLICATION_JSON)
-  @ResourceFilters(DatasourceResourceFilter.class)
-  public Response markSegmentAsUsed(
-      @PathParam("dataSourceName") String dataSourceName,
-      @PathParam("segmentId") String segmentIdString
-  )
-  {
-    final SegmentId segmentId = SegmentId.tryParse(dataSourceName, segmentIdString);
-    if (segmentId == null) {
-      return Response.status(Response.Status.BAD_REQUEST).entity(
-          org.apache.druid.java.util.common.StringUtils.format(
-              "Could not parse Segment ID[%s] for DataSource[%s]",
-              segmentIdString, dataSourceName
-          )
-      ).build();
-    }
-
-    RemoteSegmentUpdateOperation remoteOperation
-        = () -> overlordClient.markSegmentAsUsed(segmentId);
-
-    return updateSegmentsViaOverlord(dataSourceName, remoteOperation);
-  }
-
   @GET
   @Path("/{dataSourceName}/tiers")
   @Produces(MediaType.APPLICATION_JSON)
@@ -753,7 +555,14 @@ public class DataSourcesResource
       }
     }
 
-    return new ImmutableDruidDataSource(dataSourceName, Collections.emptyMap(), segmentMap);
+    // Use the Collection<DataSegment> @JsonCreator overload here rather than passing segmentMap directly. The two
+    // ImmutableDruidDataSource constructors differ in how they compute totalSizeOfSegments: the Map-based in-process
+    // constructor sums effectiveSizeOf (per-server realized loadedBytes when a segment is wrapped with a partial-load
+    // profile), whereas the Collection-based @JsonCreator overload sums DataSegment.getSize() (the segment's logical
+    // full size). For this synthesized cross-server view, where Map.put dedup picks an arbitrary "winning" server's
+    // instance per segmentId, reporting per-server realized sizes from arbitrary winners would mis-report the total.
+    // Logical-size accumulation is the operator-meaningful "how big is this datasource" semantic.
+    return new ImmutableDruidDataSource(dataSourceName, Collections.emptyMap(), segmentMap.values());
   }
 
   @Nullable
@@ -914,15 +723,37 @@ public class DataSourcesResource
   )
   {
     try {
-      final List<Rule> rules = metadataRuleManager.getRulesWithDefault(dataSourceName);
+      final List<Rule> rules = metadataRuleManager.getRulesSnapshot().getEffectiveRules(dataSourceName);
       final Interval theInterval = Intervals.of(interval);
       final SegmentDescriptor descriptor = new SegmentDescriptor(theInterval, version, partitionNumber);
       final DateTime now = DateTimes.nowUtc();
+      // Walk the cascade. Interval-based rules (most rules) can be evaluated from the interval alone; segment-aware
+      // rules (e.g., PartialLoadRule whose matcher inspects projections) require the actual segment, which we look
+      // up from metadata lazily and only if a segment-aware rule shows up. The segment lookup uses the recent cached
+      // snapshot first, then a forced refresh on miss to disambiguate "stale cache" from "never published."
+      final SegmentId segmentId = SegmentId.of(dataSourceName, theInterval, version, partitionNumber);
+      final Supplier<DataSegment> segmentSupplier = Suppliers.memoize(
+          () -> {
+            DataSegment s = lookupSegment(segmentsMetadataManager.getRecentDataSourcesSnapshot(), segmentId);
+            return s != null ? s : lookupSegment(segmentsMetadataManager.forceUpdateDataSourcesSnapshot(), segmentId);
+          }
+      );
 
       // A segment that is not eligible for load will never be handed off
       boolean eligibleForLoad = false;
       for (Rule rule : rules) {
-        if (rule.appliesTo(theInterval, now)) {
+        final boolean applies;
+        if (rule.isIntervalBased()) {
+          applies = rule.appliesTo(theInterval, now);
+        } else {
+          final DataSegment segment = segmentSupplier.get();
+          // Segment isn't published in metadata (and a forced refresh didn't find it); it will never be handed off.
+          if (segment == null) {
+            return Response.ok(true).build();
+          }
+          applies = rule.appliesTo(segment, now);
+        }
+        if (applies) {
           eligibleForLoad = rule instanceof LoadRule && ((LoadRule) rule).shouldMatchingSegmentBeLoaded();
           break;
         }
@@ -961,12 +792,22 @@ public class DataSourcesResource
     }
   }
 
+  @Nullable
+  private static DataSegment lookupSegment(@Nullable DataSourcesSnapshot snapshot, SegmentId segmentId)
+  {
+    if (snapshot == null) {
+      return null;
+    }
+    final ImmutableDruidDataSource ds = snapshot.getDataSource(segmentId.getDataSource());
+    return ds == null ? null : ds.getSegment(segmentId);
+  }
+
   static boolean isSegmentLoaded(Iterable<ImmutableSegmentLoadInfo> servedSegments, SegmentDescriptor descriptor)
   {
     for (ImmutableSegmentLoadInfo segmentLoadInfo : servedSegments) {
       if (segmentLoadInfo.getSegment().getInterval().contains(descriptor.getInterval())
           && segmentLoadInfo.getSegment().getShardSpec().getPartitionNum() == descriptor.getPartitionNumber()
-          && segmentLoadInfo.getSegment().getVersion().compareTo(descriptor.getVersion()) >= 0
+          && segmentLoadInfo.getSegment().getVersion().equals(descriptor.getVersion())
           && Iterables.any(
           segmentLoadInfo.getServers(), DruidServerMetadata::isSegmentReplicationTarget
       )) {

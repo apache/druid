@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.Preconditions;
 import com.google.protobuf.DescriptorProtos;
+import org.apache.druid.java.util.common.URIs;
 import org.apache.druid.java.util.common.parsers.ParseException;
 
 import java.io.IOException;
@@ -44,9 +45,8 @@ public class FileBasedProtobufBytesDecoder extends DescriptorBasedProtobufBytesD
     super(protoMessageType);
 
     Preconditions.checkNotNull(descriptorFilePath);
+    // Descriptor is loaded lazily on first use, not during deserialization.
     this.descriptorFilePath = descriptorFilePath;
-
-    initializeDescriptor();
   }
 
   @JsonProperty("descriptor")
@@ -58,14 +58,13 @@ public class FileBasedProtobufBytesDecoder extends DescriptorBasedProtobufBytesD
   @Override
   protected DescriptorProtos.FileDescriptorSet loadFileDescriptorSet()
   {
-    InputStream fin;
     DescriptorProtos.FileDescriptorSet descriptorSet;
     try {
-      fin = this.getClass().getClassLoader().getResourceAsStream(descriptorFilePath);
+      InputStream fin = this.getClass().getClassLoader().getResourceAsStream(descriptorFilePath);
       if (fin == null) {
         URL url;
         try {
-          url = new URL(descriptorFilePath);
+          url = URIs.toURL(descriptorFilePath);
         }
         catch (MalformedURLException e) {
           throw new ParseException(
@@ -84,7 +83,9 @@ public class FileBasedProtobufBytesDecoder extends DescriptorBasedProtobufBytesD
           descriptorSet = DescriptorProtos.FileDescriptorSet.parseFrom(urlIn);
         }
       } else {
-        descriptorSet = DescriptorProtos.FileDescriptorSet.parseFrom(fin);
+        try (InputStream in = fin) {
+          descriptorSet = DescriptorProtos.FileDescriptorSet.parseFrom(in);
+        }
       }
 
       if (descriptorSet.getFileCount() == 0) {

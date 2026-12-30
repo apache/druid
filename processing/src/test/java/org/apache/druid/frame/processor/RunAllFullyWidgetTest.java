@@ -37,6 +37,7 @@ import org.apache.druid.frame.processor.manager.ProcessorManager;
 import org.apache.druid.frame.processor.manager.ProcessorManagers;
 import org.apache.druid.frame.processor.test.ChompingFrameProcessor;
 import org.apache.druid.frame.processor.test.FailingFrameProcessor;
+import org.apache.druid.frame.processor.test.SimpleReturningFrameProcessor;
 import org.apache.druid.frame.processor.test.SleepyFrameProcessor;
 import org.apache.druid.frame.testutil.FrameSequenceBuilder;
 import org.apache.druid.java.util.common.ISE;
@@ -46,13 +47,12 @@ import org.apache.druid.segment.TestIndex;
 import org.hamcrest.CoreMatchers;
 import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
-import org.junit.After;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.internal.matchers.ThrowableMessageMatcher;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -62,11 +62,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-@RunWith(Parameterized.class)
+@ParameterizedClass
+
+@MethodSource("constructorFeeder")
 public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameProcessorExecutorTestSuite
 {
   private final int lowerBouncerPoolSize;
@@ -98,12 +101,6 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     this.delayed = delayed;
   }
 
-  @Parameterized.Parameters(name =
-      "numThreads = {0}, "
-      + "lowerBouncerPoolSize = {1}, "
-      + "higherBouncerPoolSize = {2}, "
-      + "maxOutstandingProcessors = {3}, "
-      + "delayed = {4}")
   public static Collection<Object[]> constructorFeeder()
   {
     final List<Object[]> constructors = new ArrayList<>();
@@ -131,7 +128,7 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     return constructors;
   }
 
-  @Before
+  @BeforeEach
   @Override
   public void setUp() throws Exception
   {
@@ -147,14 +144,14 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     }
   }
 
-  @After
+  @AfterEach
   @Override
   public void tearDown() throws Exception
   {
     super.tearDown(); // Stops exec, waits for termination
 
     synchronized (this) {
-      Assert.assertEquals(0, concurrentNow);
+      Assertions.assertEquals(0, concurrentNow);
       MatcherAssert.assertThat(concurrentHighWatermark, Matchers.lessThanOrEqualTo(lowerBouncerPoolSize));
       if (higherBouncerPoolSize != -1) {
         MatcherAssert.assertThat(concurrentHighWatermark, Matchers.lessThanOrEqualTo(higherBouncerPoolSize));
@@ -162,13 +159,13 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
       MatcherAssert.assertThat(concurrentHighWatermark, Matchers.lessThanOrEqualTo(maxOutstandingProcessors));
     }
 
-    Assert.assertEquals("Bouncer current running count", 0, bouncer.getCurrentCount());
-    Assert.assertEquals(
-        "Bouncer max pool size",
+    Assertions.assertEquals(0, bouncer.getCurrentCount(), "Bouncer current running count");
+    Assertions.assertEquals(
         higherBouncerPoolSize == -1 ? lowerBouncerPoolSize : Math.min(lowerBouncerPoolSize, higherBouncerPoolSize),
-        bouncer.getMaxCount()
+        bouncer.getMaxCount(),
+        "Bouncer max pool size"
     );
-    Assert.assertEquals("Encountered single close (from ensureClose)", 1, closed.get());
+    Assertions.assertEquals(1, closed.get(), "Encountered single close (from ensureClose)");
   }
 
   @Test
@@ -181,7 +178,7 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    Assert.assertEquals("xyzzy", future.get());
+    Assertions.assertEquals("xyzzy", future.get());
   }
 
   @Test
@@ -226,7 +223,7 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    Assert.assertEquals(numProcessors, (long) future.get());
+    Assertions.assertEquals(numProcessors, (long) future.get());
   }
 
   @Test
@@ -256,13 +253,85 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(RuntimeException.class));
     MatcherAssert.assertThat(e.getCause().getCause(), CoreMatchers.instanceOf(RuntimeException.class));
     MatcherAssert.assertThat(
         e.getCause().getCause(),
-        ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("failure!"))
+        Matchers.hasProperty("message", CoreMatchers.equalTo("failure!"))
     );
+  }
+
+  @Test
+  public void test_runAllFully_errorOnNext_cleansUpProcessorNotLaunched()
+  {
+    final CleanupCountingFrameProcessor<Long> notLaunched =
+        new CleanupCountingFrameProcessor<>(new SimpleReturningFrameProcessor<>(1L));
+
+    // The second call to next() throws after the first processor has been taken, but before it is launched.
+    final ListenableFuture<Long> future = exec.runAllFully(
+        ensureClose(new ScriptedProcessorManager<>(List.of(processorFuture(notLaunched)))),
+        maxOutstandingProcessors,
+        bouncer,
+        null
+    );
+
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
+    Assertions.assertEquals(1, notLaunched.getCleanupCount());
+    Assertions.assertFalse(notLaunched.hasRun());
+  }
+
+  @Test
+  public void test_runAllFully_failing_cleansUpProcessorArrivingAfterFailure() throws Exception
+  {
+    final CleanupCountingFrameProcessor<Long> failing = new CleanupCountingFrameProcessor<>(
+        new FailingFrameProcessor(ReadableNilFrameChannel.INSTANCE, BlockingQueueFrameChannel.minimal().writable(), 0)
+    );
+    final CleanupCountingFrameProcessor<Long> arrivesLate =
+        new CleanupCountingFrameProcessor<>(new SimpleReturningFrameProcessor<>(1L));
+    final SettableFuture<Optional<ProcessorAndCallback<Long>>> pendingNext = SettableFuture.create();
+
+    final ListenableFuture<Long> future = exec.runAllFully(
+        ensureClose(new ScriptedProcessorManager<>(List.of(processorFuture(failing), pendingNext))),
+        maxOutstandingProcessors,
+        bouncer,
+        null
+    );
+
+    Assertions.assertThrows(ExecutionException.class, future::get);
+    Assertions.assertEquals(1, failing.getCleanupCount());
+    Assertions.assertEquals(1, closed.get(), "Processor manager closed");
+
+    // Resolve the pending next() only now, after the run has failed and the manager has been closed. Cleanup happens
+    // synchronously, since the widget's callback uses a direct executor.
+    pendingNext.set(Optional.of(new ProcessorAndCallback<>(arrivesLate, null)));
+    Assertions.assertEquals(1, arrivesLate.getCleanupCount());
+    Assertions.assertFalse(arrivesLate.hasRun());
+  }
+
+  @Test
+  public void test_runAllFully_cancel_cleansUpProcessorArrivingAfterCancel()
+  {
+    final CleanupCountingFrameProcessor<Long> arrivesLate =
+        new CleanupCountingFrameProcessor<>(new SimpleReturningFrameProcessor<>(1L));
+    final SettableFuture<Optional<ProcessorAndCallback<Long>>> pendingNext = SettableFuture.create();
+
+    final ListenableFuture<Long> future = exec.runAllFully(
+        ensureClose(new ScriptedProcessorManager<>(List.of(pendingNext))),
+        maxOutstandingProcessors,
+        bouncer,
+        null
+    );
+
+    // Cancel while next() is pending. Cleanup happens synchronously, since the widget's cancellation listener uses
+    // a direct executor.
+    future.cancel(true);
+    Assertions.assertEquals(1, closed.get(), "Processor manager closed");
+
+    pendingNext.set(Optional.of(new ProcessorAndCallback<>(arrivesLate, null)));
+    Assertions.assertEquals(1, arrivesLate.getCleanupCount());
+    Assertions.assertFalse(arrivesLate.hasRun());
   }
 
   @Test
@@ -289,9 +358,9 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(e.getCause(), ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("error!")));
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
   }
 
   @Test
@@ -316,9 +385,9 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(e.getCause(), ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("error!")));
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
   }
 
   @Test
@@ -343,9 +412,9 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(e.getCause(), ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("error!")));
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
   }
 
   @Test
@@ -370,9 +439,9 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(e.getCause(), ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("error!")));
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
   }
 
   @Test
@@ -396,9 +465,9 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(e.getCause(), ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("error!")));
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
   }
 
   @Test
@@ -425,12 +494,13 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
         null
     );
 
-    final ExecutionException e = Assert.assertThrows(ExecutionException.class, future::get);
+    final ExecutionException e = Assertions.assertThrows(ExecutionException.class, future::get);
     MatcherAssert.assertThat(e.getCause(), CoreMatchers.instanceOf(IllegalStateException.class));
-    MatcherAssert.assertThat(e.getCause(), ThrowableMessageMatcher.hasMessage(CoreMatchers.equalTo("error!")));
+    MatcherAssert.assertThat(e.getCause(), Matchers.hasProperty("message", CoreMatchers.equalTo("error!")));
   }
 
-  @Test(timeout = 30_000L)
+  @Test
+  @org.junit.jupiter.api.Timeout(value = 30_000L, unit = java.util.concurrent.TimeUnit.MILLISECONDS)
   @SuppressWarnings("BusyWait")
   public void test_runAllFully_futureCancel() throws InterruptedException
   {
@@ -460,15 +530,38 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
       processors.get(i).awaitRun();
     }
 
-    Assert.assertTrue(future.cancel(true));
-    Assert.assertTrue(future.isCancelled());
+    Assertions.assertTrue(future.cancel(true));
+    Assertions.assertTrue(future.isCancelled());
 
     // We don't have a good way to wait for future cancellation to truly finish. Resort to a waiting-loop.
     while (exec.cancelableProcessorCount() > 0) {
       Thread.sleep(10);
     }
 
-    Assert.assertEquals(0, exec.cancelableProcessorCount());
+    Assertions.assertEquals(0, exec.cancelableProcessorCount());
+  }
+
+  @Test
+  public void test_runAllFully_cancelWhileWaitingForFirstProcessor()
+  {
+    final String cancellationId = "xyzzy";
+    exec.registerCancellationId(cancellationId);
+
+    // This manager never returns a processor, so all runnables park with no processors outstanding.
+    final ListenableFuture<Long> future = exec.runAllFully(
+        possiblyDelay(ensureClose(new NeverResolvingProcessorManager())),
+        maxOutstandingProcessors,
+        bouncer,
+        cancellationId
+    );
+
+    exec.cancel(cancellationId);
+
+    Assertions.assertTrue(future.isCancelled());
+
+    // The processor manager must be closed even though no processor was ever outstanding. (tearDown checks this
+    // too, and additionally checks that it happens exactly once.)
+    Assertions.assertEquals(1, closed.get(), "Processor manager closed");
   }
 
   /**
@@ -579,6 +672,104 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
   }
 
   /**
+   * Returns an already-resolved {@link ProcessorManager#next()} future for the given processor.
+   */
+  private static <T> ListenableFuture<Optional<ProcessorAndCallback<T>>> processorFuture(
+      final FrameProcessor<T> processor
+  )
+  {
+    return Futures.immediateFuture(Optional.of(new ProcessorAndCallback<>(processor, null)));
+  }
+
+  /**
+   * Processor manager that returns a fixed list of futures from {@link #next()}, then throws. Unlike most managers, it
+   * does not cancel pending futures on {@link #close()}, so tests control when they resolve.
+   */
+  private static class ScriptedProcessorManager<T> implements ProcessorManager<T, Long>
+  {
+    private final List<ListenableFuture<Optional<ProcessorAndCallback<T>>>> futures;
+    private int i;
+
+    public ScriptedProcessorManager(final List<ListenableFuture<Optional<ProcessorAndCallback<T>>>> futures)
+    {
+      this.futures = futures;
+    }
+
+    @Override
+    public ListenableFuture<Optional<ProcessorAndCallback<T>>> next()
+    {
+      if (i < futures.size()) {
+        return futures.get(i++);
+      } else {
+        throw new ISE("error!");
+      }
+    }
+
+    @Override
+    public Long result()
+    {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void close()
+    {
+      // Do nothing: tests resolve pending futures themselves.
+    }
+  }
+
+  /**
+   * Processor wrapper that counts calls to {@link #cleanup()} and records whether it ever ran.
+   */
+  private static class CleanupCountingFrameProcessor<T> implements FrameProcessor<T>
+  {
+    private final FrameProcessor<T> delegate;
+    private final AtomicInteger cleanupCount = new AtomicInteger();
+    private final AtomicBoolean ran = new AtomicBoolean();
+
+    public CleanupCountingFrameProcessor(final FrameProcessor<T> delegate)
+    {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public List<ReadableFrameChannel> inputChannels()
+    {
+      return delegate.inputChannels();
+    }
+
+    @Override
+    public List<WritableFrameChannel> outputChannels()
+    {
+      return delegate.outputChannels();
+    }
+
+    @Override
+    public ReturnOrAwait<T> runIncrementally(final IntSet readableInputs) throws InterruptedException, IOException
+    {
+      ran.set(true);
+      return delegate.runIncrementally(readableInputs);
+    }
+
+    @Override
+    public void cleanup() throws IOException
+    {
+      cleanupCount.incrementAndGet();
+      delegate.cleanup();
+    }
+
+    public int getCleanupCount()
+    {
+      return cleanupCount.get();
+    }
+
+    public boolean hasRun()
+    {
+      return ran.get();
+    }
+  }
+
+  /**
    * Processor manager that throws an error on the Nth element.
    */
   private static class ThrowOnNextProcessorManager<T, R> implements ProcessorManager<T, R>
@@ -645,6 +836,32 @@ public class RunAllFullyWidgetTest extends FrameProcessorExecutorTest.BaseFrameP
     {
       delegate.close();
       throw new ISE("error!");
+    }
+  }
+
+  /**
+   * Processor manager whose {@link #next()} future never resolves, so callers park with no processors outstanding.
+   */
+  private static class NeverResolvingProcessorManager implements ProcessorManager<Object, Long>
+  {
+    private final SettableFuture<Optional<ProcessorAndCallback<Object>>> future = SettableFuture.create();
+
+    @Override
+    public ListenableFuture<Optional<ProcessorAndCallback<Object>>> next()
+    {
+      return future;
+    }
+
+    @Override
+    public Long result()
+    {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void close()
+    {
+      future.cancel(false);
     }
   }
 

@@ -21,6 +21,7 @@ package org.apache.druid.client.cache;
 
 import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
 import com.google.inject.Binder;
@@ -38,6 +39,7 @@ import net.spy.memcached.ConnectionObserver;
 import net.spy.memcached.MemcachedClientIF;
 import net.spy.memcached.MemcachedNode;
 import net.spy.memcached.NodeLocator;
+import net.spy.memcached.config.NodeEndPoint;
 import net.spy.memcached.internal.BulkFuture;
 import net.spy.memcached.internal.BulkGetCompletionListener;
 import net.spy.memcached.internal.OperationFuture;
@@ -48,16 +50,18 @@ import org.apache.druid.collections.StupidResourceHolder;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.metrics.AbstractMonitor;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.mockito.Mockito;
 
 import java.net.SocketAddress;
 import java.security.KeyManagementException;
@@ -118,16 +122,58 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
     }
   };
 
-  @Before
+  @BeforeEach
   public void setUp()
   {
-    cache = new MemcachedCache(
-        Suppliers.ofInstance(
-            StupidResourceHolder.create(new MockMemcachedClient())
-        ),
+    cache = makeCache(new MockMemcachedClient());
+  }
+
+  private MemcachedCache makeCache(final MemcachedClientIF client)
+  {
+    return new MemcachedCache(
+        Suppliers.ofInstance(StupidResourceHolder.create(client)),
         memcachedCacheConfig,
         NOOP_MONITOR
     );
+  }
+
+  @Test
+  public void testInterruptedGetCancelsFuture() throws Exception
+  {
+    final MemcachedClientIF client = Mockito.mock(MemcachedClientIF.class);
+    final Future<Object> future = Mockito.mock();
+    Mockito.when(client.asyncGet(Mockito.anyString())).thenReturn(future);
+    Mockito.when(future.get(memcachedCacheConfig.getTimeout(), TimeUnit.MILLISECONDS))
+           .thenThrow(InterruptedException.class);
+
+    final MemcachedCache cache = makeCache(client);
+    assertCancelledOnInterrupt(() -> cache.get(new Cache.NamedKey("a", HI)), future);
+  }
+
+  @Test
+  public void testInterruptedGetBulkCancelsFuture() throws Exception
+  {
+    final MemcachedClientIF client = Mockito.mock(MemcachedClientIF.class);
+    final BulkFuture<Map<String, Object>> future = Mockito.mock();
+    Mockito.when(client.asyncGetBulk(Mockito.anyCollection())).thenReturn(future);
+    Mockito.when(future.getSome(memcachedCacheConfig.getTimeout(), TimeUnit.MILLISECONDS))
+           .thenThrow(InterruptedException.class);
+
+    final MemcachedCache cache = makeCache(client);
+    assertCancelledOnInterrupt(() -> cache.getBulk(ImmutableList.of(new Cache.NamedKey("a", HI))), future);
+  }
+
+  private static void assertCancelledOnInterrupt(final Executable read, final Future<?> future)
+  {
+    try {
+      final RuntimeException exception = Assertions.assertThrows(RuntimeException.class, read);
+      Assertions.assertInstanceOf(InterruptedException.class, exception.getCause());
+      Assertions.assertTrue(Thread.currentThread().isInterrupted());
+    }
+    finally {
+      Thread.interrupted();
+    }
+    Mockito.verify(future).cancel(false);
   }
 
   @Test
@@ -141,8 +187,9 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
         return "127.0.0.1:22";
       }
     };
-    Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.of(
             new Module()
             {
               @Override
@@ -162,7 +209,7 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
     lifecycle.start();
     try {
       Cache cache = injector.getInstance(Cache.class);
-      Assert.assertEquals(MemcachedCache.class, cache.getClass());
+      Assertions.assertEquals(MemcachedCache.class, cache.getClass());
     }
     finally {
       lifecycle.stop();
@@ -175,8 +222,9 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
     final String uuid = UUID.randomUUID().toString();
     System.setProperty(uuid + ".type", "memcached");
     System.setProperty(uuid + ".hosts", "localhost");
-    final Injector injector = Initialization.makeInjectorWithModules(
-        GuiceInjectors.makeStartupInjector(), ImmutableList.<Module>of(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(), ImmutableList.<Module>of(
             new Module()
             {
               @Override
@@ -193,8 +241,8 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
         )
     );
     final CacheProvider memcachedCacheProvider = injector.getInstance(CacheProvider.class);
-    Assert.assertNotNull(memcachedCacheProvider);
-    Assert.assertEquals(MemcachedCacheProvider.class, memcachedCacheProvider.getClass());
+    Assertions.assertNotNull(memcachedCacheProvider);
+    Assertions.assertEquals(MemcachedCacheProvider.class, memcachedCacheProvider.getClass());
   }
 
   @Test
@@ -208,8 +256,8 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
       cache.doMonitor(serviceEmitter);
     }
 
-    Assert.assertTrue(serviceEmitter.getNumEmittedEvents() > 0);
-    Assert.assertFalse(serviceEmitter.getMetricEvents("query/cache/memcached/total").isEmpty());
+    Assertions.assertTrue(serviceEmitter.getNumEmittedEvents() > 0);
+    Assertions.assertFalse(serviceEmitter.getMetricEvents("query/cache/memcached/total").isEmpty());
   }
 
   @Test
@@ -217,8 +265,8 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
   {
     ConnectionFactory connectionFactory = MemcachedCache.createConnectionFactory(memcachedCacheConfig, null, null, null);
     // Ensure that clientMode is set to Static by default
-    Assert.assertEquals(connectionFactory.getClientMode(), ClientMode.Static);
-    Assert.assertNull(connectionFactory.getSSLContext());
+    Assertions.assertEquals(connectionFactory.getClientMode(), ClientMode.Static);
+    Assertions.assertNull(connectionFactory.getSSLContext());
   }
   @Test
   public void testConnectionFactory() throws KeyStoreException, NoSuchAlgorithmException, KeyManagementException
@@ -245,11 +293,11 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
     // Dynamic mode
     ConnectionFactory connectionFactoryDynamic = MemcachedCache.createConnectionFactory(config, null, null, null);
     // Ensure client mode is set to the value passed in config.
-    Assert.assertEquals(connectionFactoryDynamic.getClientMode(), ClientMode.Dynamic);
+    Assertions.assertEquals(connectionFactoryDynamic.getClientMode(), ClientMode.Dynamic);
     //enableTls is true so sslContext is not null
-    Assert.assertNotNull(connectionFactoryDynamic.getSSLContext());
+    Assertions.assertNotNull(connectionFactoryDynamic.getSSLContext());
     // Ensure Protocol is TLSv1.2
-    Assert.assertEquals("TLSv1.2", connectionFactoryDynamic.getSSLContext().getProtocol());
+    Assertions.assertEquals("TLSv1.2", connectionFactoryDynamic.getSSLContext().getProtocol());
   }
 
   @Test
@@ -264,32 +312,31 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
         return "invalid-name";
       }
     };
-    RuntimeException exception = Assert.assertThrows(RuntimeException.class, () -> {
-      MemcachedCache.createConnectionFactory(config, null, null, null);
-    });
-    Assert.assertEquals(exception.getMessage(), "Invalid value provided for `druid.cache.clientMode`. Value must be 'static' or 'dynamic'.");
+    RuntimeException exception = Assertions.assertThrows(RuntimeException.class, () ->
+      MemcachedCache.createConnectionFactory(config, null, null, null));
+    Assertions.assertEquals(exception.getMessage(), "Invalid value provided for `druid.cache.clientMode`. Value must be 'static' or 'dynamic'.");
   }
   @Test
   public void testSanity()
   {
-    Assert.assertNull(cache.get(new Cache.NamedKey("a", HI)));
+    Assertions.assertNull(cache.get(new Cache.NamedKey("a", HI)));
     put(cache, "a", HI, 1);
-    Assert.assertEquals(1, get(cache, "a", HI));
-    Assert.assertNull(cache.get(new Cache.NamedKey("the", HI)));
+    Assertions.assertEquals(1, get(cache, "a", HI));
+    Assertions.assertNull(cache.get(new Cache.NamedKey("the", HI)));
 
     put(cache, "the", HI, 2);
-    Assert.assertEquals(1, get(cache, "a", HI));
-    Assert.assertEquals(2, get(cache, "the", HI));
+    Assertions.assertEquals(1, get(cache, "a", HI));
+    Assertions.assertEquals(2, get(cache, "the", HI));
 
     put(cache, "the", HO, 10);
-    Assert.assertEquals(1, get(cache, "a", HI));
-    Assert.assertNull(cache.get(new Cache.NamedKey("a", HO)));
-    Assert.assertEquals(2, get(cache, "the", HI));
-    Assert.assertEquals(10, get(cache, "the", HO));
+    Assertions.assertEquals(1, get(cache, "a", HI));
+    Assertions.assertNull(cache.get(new Cache.NamedKey("a", HO)));
+    Assertions.assertEquals(2, get(cache, "the", HI));
+    Assertions.assertEquals(10, get(cache, "the", HO));
 
     cache.close("the");
-    Assert.assertEquals(1, get(cache, "a", HI));
-    Assert.assertNull(cache.get(new Cache.NamedKey("a", HO)));
+    Assertions.assertEquals(1, get(cache, "a", HI));
+    Assertions.assertNull(cache.get(new Cache.NamedKey("a", HO)));
 
     cache.close("a");
   }
@@ -297,7 +344,7 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
   @Test
   public void testGetBulk()
   {
-    Assert.assertNull(cache.get(new Cache.NamedKey("the", HI)));
+    Assertions.assertNull(cache.get(new Cache.NamedKey("the", HI)));
 
     put(cache, "the", HI, 2);
     put(cache, "the", HO, 10);
@@ -312,8 +359,8 @@ public class MemcachedCacheTest extends CacheTestBase<MemcachedCache>
         )
     );
 
-    Assert.assertEquals(2, Ints.fromByteArray(result.get(key1)));
-    Assert.assertEquals(10, Ints.fromByteArray(result.get(key2)));
+    Assertions.assertEquals(2, Ints.fromByteArray(result.get(key1)));
+    Assertions.assertEquals(10, Ints.fromByteArray(result.get(key2)));
   }
 
   public void put(Cache cache, String namespace, byte[] key, Integer value)
@@ -369,6 +416,18 @@ class MockMemcachedClient implements MemcachedClientIF
 
   @Override
   public Collection<SocketAddress> getUnavailableServers()
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public Collection<NodeEndPoint> getAvailableNodeEndPoints()
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public Collection<NodeEndPoint> getAllNodeEndPoints()
   {
     throw new UnsupportedOperationException("not implemented");
   }
@@ -806,6 +865,102 @@ class MockMemcachedClient implements MemcachedClientIF
 
   @Override
   public Map<String, Object> getBulk(String... keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> BulkFuture<Map<String, CASValue<T>>> asyncGetsBulk(
+      Iterator<String> keys,
+      Iterator<Transcoder<T>> tcs
+  )
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> BulkFuture<Map<String, CASValue<T>>> asyncGetsBulk(
+      Collection<String> keys,
+      Iterator<Transcoder<T>> tcs
+  )
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> BulkFuture<Map<String, CASValue<T>>> asyncGetsBulk(
+      Iterator<String> keys,
+      Transcoder<T> tc
+  )
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> BulkFuture<Map<String, CASValue<T>>> asyncGetsBulk(
+      Collection<String> keys,
+      Transcoder<T> tc
+  )
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public BulkFuture<Map<String, CASValue<Object>>> asyncGetsBulk(Iterator<String> keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public BulkFuture<Map<String, CASValue<Object>>> asyncGetsBulk(Collection<String> keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> BulkFuture<Map<String, CASValue<T>>> asyncGetsBulk(Transcoder<T> tc, String... keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public BulkFuture<Map<String, CASValue<Object>>> asyncGetsBulk(String... keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> Map<String, CASValue<T>> getsBulk(Iterator<String> keys, Transcoder<T> tc)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> Map<String, CASValue<T>> getsBulk(Collection<String> keys, Transcoder<T> tc)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public Map<String, CASValue<Object>> getsBulk(Iterator<String> keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public Map<String, CASValue<Object>> getsBulk(Collection<String> keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public <T> Map<String, CASValue<T>> getsBulk(Transcoder<T> tc, String... keys)
+  {
+    throw new UnsupportedOperationException("not implemented");
+  }
+
+  @Override
+  public Map<String, CASValue<Object>> getsBulk(String... keys)
   {
     throw new UnsupportedOperationException("not implemented");
   }

@@ -21,16 +21,21 @@ import { IconNames } from '@blueprintjs/icons';
 import { max, sum } from 'd3-array';
 import memoize from 'memoize-one';
 import React, { createContext, useContext } from 'react';
-import type { Column, Filter } from 'react-table';
-import ReactTable from 'react-table';
 
 import {
   ACTION_COLUMN_ID,
   ACTION_COLUMN_LABEL,
   ACTION_COLUMN_WIDTH,
   ActionCell,
+  type ColumnFilter,
+  ConsoleTable,
+  type ConsoleTableColumn,
+  DEFAULT_TABLE_CLASS_NAME,
   MoreButton,
   RefreshButton,
+  STANDARD_TABLE_PAGE_SIZE,
+  STANDARD_TABLE_PAGE_SIZE_OPTIONS,
+  suggestibleFilterInput,
   TableClickableCell,
   TableColumnSelector,
   type TableColumnSelectorColumn,
@@ -38,15 +43,9 @@ import {
   ViewControlBar,
 } from '../../components';
 import { AsyncActionDialog, ServiceTableActionDialog } from '../../dialogs';
-import type { QueryWithContext } from '../../druid-models';
-import { getConsoleViewIcon } from '../../druid-models';
+import type { CoordinatorDynamicConfig, QueryWithContext } from '../../druid-models';
+import { getConsoleViewIcon, getTierToAliasLookup } from '../../druid-models';
 import type { Capabilities, CapabilitiesMode } from '../../helpers';
-import {
-  DEFAULT_TABLE_CLASS_NAME,
-  STANDARD_TABLE_PAGE_SIZE,
-  STANDARD_TABLE_PAGE_SIZE_OPTIONS,
-  suggestibleFilterInput,
-} from '../../react-table';
 import { Api, AppToaster } from '../../singletons';
 import type { AuxiliaryQueryFn, NumberLike } from '../../utils';
 import {
@@ -59,6 +58,7 @@ import {
   formatDurationWithMsIfNeeded,
   formatInteger,
   getApiArray,
+  getApiArrayFromKey,
   hasOverlayOpen,
   LocalStorageBackedVisibility,
   LocalStorageKeys,
@@ -83,6 +83,7 @@ const TABLE_COLUMNS_BY_MODE: Record<CapabilitiesMode, TableColumnSelectorColumn[
     'Service',
     'Type',
     'Tier',
+    'Tier alias',
     'Host',
     'Port',
     'Assigned size',
@@ -100,6 +101,7 @@ const TABLE_COLUMNS_BY_MODE: Record<CapabilitiesMode, TableColumnSelectorColumn[
     'Service',
     'Type',
     'Tier',
+    'Tier alias',
     'Host',
     'Port',
     'Assigned size',
@@ -136,7 +138,7 @@ export interface ServicesViewProps {
 
 export interface ServicesViewState {
   servicesState: QueryState<ServicesWithAuxiliaryInfo>;
-  groupServicesBy?: 'service_type' | 'tier';
+  groupServicesBy?: 'service_type' | 'tier' | 'tier_alias';
 
   middleManagerDisableWorkerHost?: string;
   middleManagerEnableWorkerHost?: string;
@@ -163,17 +165,41 @@ interface ServiceResultRow {
   readonly version: string;
   readonly build_revision: string;
   readonly labels: string | null;
-  readonly available_processors: number;
-  readonly total_memory: number;
+  readonly available_processors: NumberLike;
+  readonly total_memory: NumberLike;
+}
+
+interface CloneStatusInfo {
+  readonly sourceServer: string;
+  readonly targetServer: string;
+  readonly state: string;
+  readonly segmentLoadsRemaining: number;
+  readonly segmentDropsRemaining: number;
+  readonly bytesToLoad: NumberLike;
+}
+
+interface ServerModeInfo {
+  readonly turboLoadingNodes: Set<string>;
+  readonly decommissioningNodes: Set<string>;
 }
 
 interface ServicesWithAuxiliaryInfo {
   readonly services: ServiceResultRow[];
   readonly loadQueueInfo: Record<string, LoadQueueInfo>;
+  readonly cloneStatus: Record<string, CloneStatusInfo>;
+  readonly serverMode: ServerModeInfo;
   readonly workerInfo: Record<string, WorkerInfo>;
+  readonly tierToAlias: Record<string, string>;
 }
 
 export const LoadQueueInfoContext = createContext<Record<string, LoadQueueInfo>>({});
+export const CloneStatusContext = createContext<Record<string, CloneStatusInfo>>({});
+
+const DEFAULT_SERVER_MODE: ServerModeInfo = {
+  turboLoadingNodes: new Set(),
+  decommissioningNodes: new Set(),
+};
+export const ServerModeContext = createContext<ServerModeInfo>(DEFAULT_SERVER_MODE);
 
 interface LoadQueueInfo {
   readonly segmentsToDrop: NumberLike;
@@ -220,6 +246,140 @@ function aggregateLoadQueueInfos(loadQueueInfos: LoadQueueInfo[]): LoadQueueInfo
   };
 }
 
+interface DetailCellProps {
+  original: ServiceResultRow;
+  workerInfoLookup: Record<string, WorkerInfo>;
+}
+
+function DetailCell({ original, workerInfoLookup }: DetailCellProps) {
+  const { service_type, service, is_leader } = original;
+  const loadQueueInfoContext = useContext(LoadQueueInfoContext);
+  const cloneStatusContext = useContext(CloneStatusContext);
+  const serverModeInfo = useContext(ServerModeContext);
+
+  switch (service_type) {
+    case 'middle_manager':
+    case 'indexer': {
+      const workerInfo = workerInfoLookup[service];
+      if (!workerInfo) return null;
+
+      if (workerInfo.worker.disabled || workerInfo.worker.version === '') return <>Disabled</>;
+
+      const details: string[] = [];
+      if (workerInfo.lastCompletedTaskTime) {
+        details.push(`Last completed task: ${formatDate(workerInfo.lastCompletedTaskTime)}`);
+      }
+      if (workerInfo.blacklistedUntil) {
+        details.push(`Blacklisted until: ${formatDate(workerInfo.blacklistedUntil)}`);
+      }
+      return <>{details.join(' ') || null}</>;
+    }
+
+    case 'coordinator':
+    case 'overlord':
+      return <>{is_leader === 1 ? 'Leader' : ''}</>;
+
+    case 'historical': {
+      const loadQueueInfo = loadQueueInfoContext[service];
+      const cloneInfo = cloneStatusContext[service];
+
+      const parts: string[] = [];
+      if (serverModeInfo.decommissioningNodes.has(service)) {
+        parts.push('Decommissioning');
+      }
+      if (serverModeInfo.turboLoadingNodes.has(service)) {
+        parts.push('Turbo Loading');
+      }
+      if (loadQueueInfo) {
+        parts.push(formatLoadQueueInfo(loadQueueInfo));
+      }
+      if (cloneInfo) {
+        if (cloneInfo.state === 'SOURCE_SERVER_MISSING') {
+          parts.push(`Clone of ${cloneInfo.sourceServer} (source missing)`);
+        } else if (cloneInfo.segmentLoadsRemaining > 0 || cloneInfo.segmentDropsRemaining > 0) {
+          const details: string[] = [];
+          if (cloneInfo.segmentLoadsRemaining > 0) {
+            details.push(
+              `${pluralIfNeeded(
+                cloneInfo.segmentLoadsRemaining,
+                'segment',
+              )} to load (${formatBytesCompact(cloneInfo.bytesToLoad)})`,
+            );
+          }
+          if (cloneInfo.segmentDropsRemaining > 0) {
+            details.push(`${pluralIfNeeded(cloneInfo.segmentDropsRemaining, 'segment')} to drop`);
+          }
+          parts.push(`Cloning from ${cloneInfo.sourceServer}: ${details.join(', ')}`);
+        } else {
+          parts.push(`Clone of ${cloneInfo.sourceServer} (synced)`);
+        }
+      }
+      return <>{parts.join('; ') || null}</>;
+    }
+
+    default:
+      return null;
+  }
+}
+
+interface AggregatedDetailCellProps {
+  subRows: { _original: ServiceResultRow }[];
+}
+
+function AggregatedDetailCell({ subRows }: AggregatedDetailCellProps) {
+  const loadQueueInfoContext = useContext(LoadQueueInfoContext);
+  const cloneStatusContext = useContext(CloneStatusContext);
+  const serverModeInfo = useContext(ServerModeContext);
+  const historicalRows = subRows.map(r => r._original).filter(r => r.service_type === 'historical');
+  if (!historicalRows.length) return null;
+
+  const parts: string[] = [];
+
+  const decommissioningCount = historicalRows.filter(r =>
+    serverModeInfo.decommissioningNodes.has(r.service),
+  ).length;
+  if (decommissioningCount) {
+    parts.push(`${decommissioningCount} Decommissioning`);
+  }
+
+  const turboLoadingCount = historicalRows.filter(r =>
+    serverModeInfo.turboLoadingNodes.has(r.service),
+  ).length;
+  if (turboLoadingCount) {
+    parts.push(`${turboLoadingCount} Turbo Loading`);
+  }
+
+  const loadQueueInfos: LoadQueueInfo[] = filterMap(
+    historicalRows,
+    r => loadQueueInfoContext[r.service],
+  );
+  if (loadQueueInfos.length) {
+    parts.push(formatLoadQueueInfo(aggregateLoadQueueInfos(loadQueueInfos)));
+  }
+
+  let clonedCount = 0;
+  let cloningCount = 0;
+  let cloningErrorCount = 0;
+  for (const row of historicalRows) {
+    const cloneInfo = cloneStatusContext[row.service];
+    if (!cloneInfo) continue;
+    if (cloneInfo.state === 'SOURCE_SERVER_MISSING') {
+      cloningErrorCount++;
+    } else if (cloneInfo.segmentLoadsRemaining > 0 || cloneInfo.segmentDropsRemaining > 0) {
+      cloningCount++;
+    } else {
+      clonedCount++;
+    }
+  }
+  const cloneParts: string[] = [];
+  if (clonedCount) cloneParts.push(`${clonedCount} cloned`);
+  if (cloningCount) cloneParts.push(`${cloningCount} cloning`);
+  if (cloningErrorCount) cloneParts.push(pluralIfNeeded(cloningErrorCount, 'cloning error'));
+  if (cloneParts.length) parts.push(cloneParts.join(', '));
+
+  return <>{parts.join('; ') || null}</>;
+}
+
 function defaultDisplayFn(value: any): string {
   if (value === undefined || value === null) return '';
   return String(value);
@@ -239,6 +399,7 @@ interface WorkerInfo {
     readonly scheme: string;
     readonly version: string;
     readonly category: string;
+    readonly disabled?: boolean;
   };
 }
 
@@ -299,6 +460,7 @@ ORDER BY
 
       visibleColumns: new LocalStorageBackedVisibility(
         LocalStorageKeys.SERVICE_TABLE_COLUMN_SELECTION,
+        ['Tier alias'],
       ),
     };
 
@@ -326,7 +488,7 @@ ORDER BY
                 max_size: s.maxSize,
                 storage_size: s.maxSize,
                 effective_size: s.maxSize,
-                start_time: '1970:01:01T00:00:00Z',
+                start_time: '1970-01-01T00:00:00Z',
                 is_leader: 0,
                 version: '',
                 build_revision: '',
@@ -366,6 +528,73 @@ ORDER BY
           });
         }
 
+        if (capabilities.hasCoordinatorAccess() && visibleColumns.shown('Detail')) {
+          auxiliaryQueries.push(async (servicesWithAuxiliaryInfo, signal) => {
+            const [cloneStatusResp, configResp] = await Promise.all([
+              getApiArrayFromKey<CloneStatusInfo>(
+                '/druid/coordinator/v1/config/cloneStatus',
+                'cloneStatus',
+                signal,
+              ).catch(() => {
+                AppToaster.show({
+                  icon: IconNames.ERROR,
+                  intent: Intent.DANGER,
+                  message: 'There was an error getting the clone status map',
+                });
+                return [] as CloneStatusInfo[];
+              }),
+              Api.instance
+                .get<CoordinatorDynamicConfig>('/druid/coordinator/v1/config', { signal })
+                .then(r => r.data)
+                .catch(() => {
+                  AppToaster.show({
+                    icon: IconNames.ERROR,
+                    intent: Intent.DANGER,
+                    message: 'There was an error getting the coordinator dynamic config',
+                  });
+                  return null;
+                }),
+            ]);
+
+            const cloneStatusLookup: Record<string, CloneStatusInfo> = lookupBy(
+              cloneStatusResp,
+              s => s.targetServer,
+            );
+
+            return {
+              ...servicesWithAuxiliaryInfo,
+              cloneStatus: cloneStatusLookup,
+              ...(configResp
+                ? {
+                    serverMode: {
+                      turboLoadingNodes: new Set<string>(configResp.turboLoadingNodes || []),
+                      decommissioningNodes: new Set<string>(configResp.decommissioningNodes || []),
+                    },
+                    tierToAlias: getTierToAliasLookup(configResp),
+                  }
+                : {}),
+            };
+          });
+        } else if (capabilities.hasCoordinatorAccess()) {
+          // The Detail column is hidden, so fetch the dynamic config only for the tier alias lookup. Errors are not
+          // surfaced because nothing visible depends on this beyond the optional tier alias grouping.
+          auxiliaryQueries.push(async (servicesWithAuxiliaryInfo, signal) => {
+            try {
+              const config = (
+                await Api.instance.get<CoordinatorDynamicConfig>('/druid/coordinator/v1/config', {
+                  signal,
+                })
+              ).data;
+              return {
+                ...servicesWithAuxiliaryInfo,
+                tierToAlias: getTierToAliasLookup(config),
+              };
+            } catch {
+              return servicesWithAuxiliaryInfo;
+            }
+          });
+        }
+
         if (capabilities.hasOverlordAccess()) {
           auxiliaryQueries.push(async (servicesWithAuxiliaryInfo, signal) => {
             try {
@@ -400,7 +629,14 @@ ORDER BY
         }
 
         return new ResultWithAuxiliaryWork<ServicesWithAuxiliaryInfo>(
-          { services, loadQueueInfo: {}, workerInfo: {} },
+          {
+            services,
+            loadQueueInfo: {},
+            cloneStatus: {},
+            serverMode: DEFAULT_SERVER_MODE,
+            workerInfo: {},
+            tierToAlias: {},
+          },
           auxiliaryQueries,
         );
       },
@@ -451,31 +687,47 @@ ORDER BY
     const { filters, onFiltersChange } = this.props;
     const { servicesState, groupServicesBy, visibleColumns } = this.state;
 
-    const { services, loadQueueInfo, workerInfo } = servicesState.data || {
+    const { services, loadQueueInfo, cloneStatus, serverMode, workerInfo } = servicesState.data || {
       services: [],
       loadQueueInfo: {},
+      cloneStatus: {},
+      serverMode: DEFAULT_SERVER_MODE,
       workerInfo: {},
     };
+    const tierToAlias = this.getTierToAlias();
 
     return (
-      <LoadQueueInfoContext.Provider value={loadQueueInfo}>
-        <ReactTable
-          data={services}
-          loading={servicesState.loading}
-          noDataText={
-            servicesState.isEmpty() ? 'No services' : servicesState.getErrorMessage() || ''
-          }
-          filterable
-          filtered={filters.toFilters()}
-          className={`centered-table ${DEFAULT_TABLE_CLASS_NAME}`}
-          onFilteredChange={filters => onFiltersChange(TableFilters.fromFilters(filters))}
-          pivotBy={groupServicesBy ? [groupServicesBy] : []}
-          defaultPageSize={STANDARD_TABLE_PAGE_SIZE}
-          pageSizeOptions={STANDARD_TABLE_PAGE_SIZE_OPTIONS}
-          showPagination={services.length > STANDARD_TABLE_PAGE_SIZE}
-          columns={this.getTableColumns(visibleColumns, filters, onFiltersChange, workerInfo)}
-        />
-      </LoadQueueInfoContext.Provider>
+      <LoadQueueInfoContext value={loadQueueInfo}>
+        <CloneStatusContext value={cloneStatus}>
+          <ServerModeContext value={serverMode}>
+            <ConsoleTable
+              data={services}
+              loading={servicesState.loading}
+              noDataText={
+                servicesState.data?.services.length === 0
+                  ? 'No services'
+                  : servicesState.getErrorMessage() || ''
+              }
+              filterable
+              filtered={filters.toFilters()}
+              className={`centered-table ${DEFAULT_TABLE_CLASS_NAME}`}
+              onFilteredChange={filters => onFiltersChange(TableFilters.fromFilters(filters))}
+              pivotBy={groupServicesBy ? [groupServicesBy] : []}
+              defaultPageSize={STANDARD_TABLE_PAGE_SIZE}
+              pageSizeOptions={STANDARD_TABLE_PAGE_SIZE_OPTIONS}
+              showPagination={services.length > STANDARD_TABLE_PAGE_SIZE}
+              columns={this.getTableColumns(
+                visibleColumns,
+                filters,
+                onFiltersChange,
+                workerInfo,
+                tierToAlias,
+                groupServicesBy,
+              )}
+            />
+          </ServerModeContext>
+        </CloneStatusContext>
+      </LoadQueueInfoContext>
     );
   }
 
@@ -485,7 +737,9 @@ ORDER BY
       _filters: TableFilters,
       _onFiltersChange: (filters: TableFilters) => void,
       workerInfoLookup: Record<string, WorkerInfo>,
-    ): Column<ServiceResultRow>[] => {
+      tierToAlias: Record<string, string>,
+      groupServicesBy: ServicesViewState['groupServicesBy'],
+    ): ConsoleTableColumn<ServiceResultRow>[] => {
       const { capabilities } = this.props;
 
       return [
@@ -553,6 +807,19 @@ ORDER BY
           Cell: this.renderFilterableCell('tier'),
         },
         {
+          Header: 'Tier alias',
+          show:
+            (visibleColumns.shown('Tier alias') && Object.keys(tierToAlias).length > 0) ||
+            groupServicesBy === 'tier_alias',
+          id: 'tier_alias',
+          width: 180,
+          accessor: row => {
+            if (row.tier) return tierToAlias[row.tier] || row.tier;
+            return workerInfoLookup[row.service]?.worker?.category;
+          },
+          Cell: this.renderFilterableCell('tier_alias'),
+        },
+        {
           Header: 'Host',
           show: visibleColumns.shown('Host'),
           accessor: 'host',
@@ -589,7 +856,7 @@ ORDER BY
           Aggregated: ({ subRows }) => {
             const originalRows = subRows.map(r => r._original);
             if (!originalRows.some(r => r.service_type === 'historical')) return '';
-            const totalCurr = sum(originalRows, s => s.curr_size);
+            const totalCurr = sum(originalRows, s => Number(s.curr_size));
             return formatBytes(totalCurr);
           },
           Cell: ({ value, aggregated, original }) => {
@@ -609,7 +876,7 @@ ORDER BY
           Aggregated: ({ subRows }) => {
             const originalRows = subRows.map(r => r._original);
             if (!originalRows.some(r => r.service_type === 'historical')) return '';
-            const totalEffectiveSize = sum(originalRows, s => s.effective_size);
+            const totalEffectiveSize = sum(originalRows, s => Number(s.effective_size));
             return formatBytes(totalEffectiveSize);
           },
           Cell: ({ value, aggregated, original }) => {
@@ -726,7 +993,7 @@ ORDER BY
           width: 220,
           Cell: this.renderFilterableCell('start_time', formatDate),
           Aggregated: () => '',
-          filterMethod: (filter: Filter, row: ServiceResultRow) => {
+          filterMethod: (filter: ColumnFilter, row: ServiceResultRow) => {
             const tableFilter = TableFilter.fromFilter(filter);
             const parsedRowTime = formatDate(row.start_time);
             if (tableFilter.mode === '~') {
@@ -767,7 +1034,7 @@ ORDER BY
           Cell: ({ value }) => (value === null ? '' : formatInteger(value)),
           Aggregated: ({ subRows }) => {
             const originalRows: ServiceResultRow[] = subRows.map(r => r._original);
-            const totalAvailableProcessors = sum(originalRows, s => s.available_processors);
+            const totalAvailableProcessors = sum(originalRows, s => Number(s.available_processors));
             return totalAvailableProcessors;
           },
         },
@@ -784,7 +1051,7 @@ ORDER BY
           },
           Aggregated: ({ subRows }) => {
             const originalRows: ServiceResultRow[] = subRows.map(r => r._original);
-            const totalMemory = sum(originalRows, s => s.total_memory);
+            const totalMemory = sum(originalRows, s => Number(s.total_memory));
             return formatBytes(totalMemory, true);
           },
         },
@@ -817,61 +1084,12 @@ ORDER BY
           id: 'queue',
           width: 400,
           filterable: false,
-          className: 'padded',
+          className: 'padded wrapped',
           accessor: 'service',
-          Cell: ({ original }) => {
-            const { service_type, service, is_leader } = original;
-            const loadQueueInfoContext = useContext(LoadQueueInfoContext);
-
-            switch (service_type) {
-              case 'middle_manager':
-              case 'indexer': {
-                const workerInfo = workerInfoLookup[service];
-                if (!workerInfo) return null;
-
-                if (workerInfo.worker.version === '') return 'Disabled';
-
-                const details: string[] = [];
-                if (workerInfo.lastCompletedTaskTime) {
-                  details.push(
-                    `Last completed task: ${formatDate(workerInfo.lastCompletedTaskTime)}`,
-                  );
-                }
-                if (workerInfo.blacklistedUntil) {
-                  details.push(`Blacklisted until: ${formatDate(workerInfo.blacklistedUntil)}`);
-                }
-                return details.join(' ') || null;
-              }
-
-              case 'coordinator':
-              case 'overlord':
-                return is_leader === 1 ? 'Leader' : '';
-
-              case 'historical': {
-                const loadQueueInfo = loadQueueInfoContext[service];
-                if (!loadQueueInfo) return null;
-
-                return formatLoadQueueInfo(loadQueueInfo);
-              }
-
-              default:
-                return null;
-            }
-          },
-          Aggregated: ({ subRows }) => {
-            const loadQueueInfoContext = useContext(LoadQueueInfoContext);
-            const originalRows = subRows.map(r => r._original);
-            if (!originalRows.some(r => r.service_type === 'historical')) return '';
-
-            const loadQueueInfos: LoadQueueInfo[] = filterMap(
-              originalRows,
-              r => loadQueueInfoContext[r.service],
-            );
-
-            return loadQueueInfos.length
-              ? formatLoadQueueInfo(aggregateLoadQueueInfos(loadQueueInfos))
-              : '';
-          },
+          Cell: ({ original }) => (
+            <DetailCell original={original} workerInfoLookup={workerInfoLookup} />
+          ),
+          Aggregated: ({ subRows }) => <AggregatedDetailCell subRows={subRows} />,
         },
         {
           Header: ACTION_COLUMN_LABEL,
@@ -908,10 +1126,9 @@ ORDER BY
   ): BasicAction[] {
     const actions: BasicAction[] = [];
 
-    // Add worker-specific actions (enable/disable) if this is a worker
     if (workerInfo) {
       const { worker } = workerInfo;
-      const disabled = worker.version === '';
+      const disabled = worker.disabled || worker.version === '';
 
       if (disabled) {
         actions.push({
@@ -1031,9 +1248,21 @@ ORDER BY
     );
   }
 
+  /**
+   * While auxiliary queries run, the intermediate data still carries the initial empty tierToAlias, so keep using the
+   * previous lookup to avoid the tier alias column, grouping, and button flickering on a manual refresh.
+   */
+  private getTierToAlias(): Record<string, string> {
+    const { servicesState } = this.state;
+    const data =
+      (servicesState.isAuxiliaryLoading() && servicesState.lastData) || servicesState.getSomeData();
+    return data?.tierToAlias || {};
+  }
+
   render() {
     const { capabilities } = this.props;
     const { groupServicesBy, visibleColumns } = this.state;
+    const hasTierAliases = Object.keys(this.getTierToAlias()).length > 0;
 
     return (
       <div className="services-view app-view">
@@ -1058,6 +1287,14 @@ ORDER BY
             >
               Tier
             </Button>
+            {(hasTierAliases || groupServicesBy === 'tier_alias') && (
+              <Button
+                active={groupServicesBy === 'tier_alias'}
+                onClick={() => this.setState({ groupServicesBy: 'tier_alias' })}
+              >
+                Tier alias
+              </Button>
+            )}
           </ButtonGroup>
           <RefreshButton
             onRefresh={auto => {
@@ -1068,7 +1305,9 @@ ORDER BY
           />
           {this.renderBulkServicesActions()}
           <TableColumnSelector
-            columns={TABLE_COLUMNS_BY_MODE[capabilities.getMode()]}
+            columns={TABLE_COLUMNS_BY_MODE[capabilities.getMode()].filter(
+              column => column !== 'Tier alias' || hasTierAliases,
+            )}
             onChange={column =>
               this.setState(prevState => ({
                 visibleColumns: prevState.visibleColumns.toggle(column),

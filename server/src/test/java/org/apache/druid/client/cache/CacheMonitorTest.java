@@ -20,6 +20,7 @@
 package org.apache.druid.client.cache;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -27,17 +28,20 @@ import com.google.inject.Module;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.server.DruidNode;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 public class CacheMonitorTest
 {
   @Test
   public void testOptionalInject()
   {
-    Injector injector = Initialization.makeInjectorWithModules(GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
+        ImmutableList.of(
         new Module() {
           @Override
           public void configure(Binder binder)
@@ -52,13 +56,16 @@ public class CacheMonitorTest
     ));
 
     CacheMonitor monitor = injector.getInstance(CacheMonitor.class);
-    Assert.assertNull(monitor.cache);
+    Assertions.assertNull(monitor.cache);
   }
 
   @Test
   public void testInject()
   {
-    Injector injector = Initialization.makeInjectorWithModules(GuiceInjectors.makeStartupInjector(), ImmutableList.of(
+    Injector injector = ServerInjectorBuilder.makeServerInjector(
+        GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
+        ImmutableList.of(
         new Module() {
           @Override
           public void configure(Binder binder)
@@ -74,6 +81,6 @@ public class CacheMonitorTest
     ));
 
     CacheMonitor monitor = injector.getInstance(CacheMonitor.class);
-    Assert.assertNotNull(monitor.cache);
+    Assertions.assertNotNull(monitor.cache);
   }
 }

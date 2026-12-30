@@ -20,15 +20,22 @@
 package org.apache.druid.msq.dart.controller;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.util.concurrent.MoreExecutors;
+import com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.indexer.report.TaskReport;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.concurrent.Execs;
+import org.apache.druid.msq.dart.controller.http.DartQueryInfo;
 import org.apache.druid.msq.dart.guice.DartControllerConfig;
 import org.apache.druid.msq.exec.Controller;
 import org.apache.druid.msq.exec.ControllerContext;
 import org.apache.druid.msq.exec.ControllerHolder;
+import org.apache.druid.msq.exec.QueryListener;
 import org.apache.druid.msq.indexing.report.MSQTaskReport;
 import org.apache.druid.msq.indexing.report.MSQTaskReportPayload;
+import org.apache.druid.msq.test.NoopQueryListener;
+import org.apache.druid.query.QueryContext;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.joda.time.Period;
@@ -36,11 +43,20 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DartControllerRegistryTest
 {
@@ -148,6 +164,39 @@ public class DartControllerRegistryTest
   }
 
   @Test
+  public void test_deregister_withReport_queryRemainsVisibleWhileReportIsRetained()
+  {
+    final List<Boolean> visibleDuringDeregister = new ArrayList<>();
+    final AtomicBoolean inDeregister = new AtomicBoolean();
+
+    // deregister calls createQueryInfo while it builds the retained report. Record whether the query is visible at
+    // that point, since a reader that finds neither the controller nor the report gets a 404 from the report API.
+    final DartControllerRegistry registry = new DartControllerRegistry(makeConfig(10, Period.hours(1)))
+    {
+      @Override
+      protected DartQueryInfo createQueryInfo(final ControllerHolder controllerHolder)
+      {
+        if (inDeregister.compareAndSet(true, false)) {
+          visibleDuringDeregister.add(getQueryDetails(controllerHolder.getController().queryId()) != null);
+        }
+        return super.createQueryInfo(controllerHolder);
+      }
+    };
+
+    final ControllerHolder holder = makeControllerHolder("dart1", "sql1", "user1");
+    final TaskReport.ReportMap reportMap = new TaskReport.ReportMap();
+    reportMap.put(MSQTaskReport.REPORT_KEY, new MSQTaskReport("dart1", reportPayload));
+    registry.register(holder);
+
+    inDeregister.set(true);
+    registry.deregister(holder, reportMap);
+
+    Assertions.assertEquals(List.of(true), visibleDuringDeregister);
+    Assertions.assertNull(registry.getController("dart1"));
+    Assertions.assertNotNull(registry.getQueryDetailsBySqlQueryId("sql1"));
+  }
+
+  @Test
   public void test_getQueryInfoAndReport_runningQuery()
   {
     final DartControllerRegistry registry = new DartControllerRegistry(makeConfig(10, Period.hours(1)));
@@ -160,7 +209,7 @@ public class DartControllerRegistryTest
     // Set up live reports
     final TaskReport.ReportMap liveReportMap = new TaskReport.ReportMap();
     liveReportMap.put(MSQTaskReport.REPORT_KEY, new MSQTaskReport("dart1", reportPayload));
-    Mockito.when(controller.liveReports()).thenReturn(liveReportMap);
+    Mockito.when(controller.getReports()).thenReturn(liveReportMap);
 
     final ControllerHolder holder = new ControllerHolder(
         controller,
@@ -193,7 +242,7 @@ public class DartControllerRegistryTest
     Mockito.when(controller.queryId()).thenReturn("dart1");
     Mockito.when(controller.getControllerContext()).thenReturn(controllerContext);
     Mockito.when(controllerContext.selfNode()).thenReturn(Mockito.mock(DruidNode.class));
-    Mockito.when(controller.liveReports()).thenReturn(null);
+    Mockito.when(controller.getReports()).thenReturn(null);
 
     final ControllerHolder holder = new ControllerHolder(
         controller,
@@ -260,6 +309,59 @@ public class DartControllerRegistryTest
 
     registry.deregister(holder1, null);
     registry.deregister(holder2, null);
+  }
+
+  @Test
+  @Timeout(value = 1, unit = TimeUnit.MINUTES)
+  public void test_stop_cancelsControllersAndWaitsForExit() throws Exception
+  {
+    final DartControllerRegistry registry = new DartControllerRegistry(makeConfig(0, Period.ZERO));
+    final ControllerHolder holder = makeControllerHolder("dart1", "sql1", "user1");
+    final Controller controller = holder.getController();
+    final CountDownLatch controllerStarted = new CountDownLatch(1);
+    final CountDownLatch controllerStopped = new CountDownLatch(1);
+    final CountDownLatch allowExit = new CountDownLatch(1);
+
+    // The controller runs until stopped, then exits once allowed, as if it were waiting for workers to acknowledge
+    // stop commands.
+    Mockito.when(controller.getQueryContext()).thenReturn(QueryContext.empty());
+    Mockito.doAnswer(invocation -> {
+      controllerStarted.countDown();
+      Uninterruptibles.awaitUninterruptibly(controllerStopped);
+      Uninterruptibles.awaitUninterruptibly(allowExit);
+      invocation.<QueryListener>getArgument(0).onQueryComplete(reportPayload);
+      return null;
+    }).when(controller).run(ArgumentMatchers.any());
+    Mockito.doAnswer(invocation -> {
+      controllerStopped.countDown();
+      return null;
+    }).when(controller).stop(ArgumentMatchers.any(), ArgumentMatchers.any());
+
+    final ControllerThreadPool threadPool = new ControllerThreadPool(
+        MoreExecutors.listeningDecorator(Execs.multiThreaded(1, "DartControllerRegistryTest-controller-%s")),
+        Execs.scheduledSingleThreaded("DartControllerRegistryTest-timeout-%s")
+    );
+    final ExecutorService stopExec = Execs.singleThreaded("DartControllerRegistryTest-stop-%s");
+
+    try {
+      holder.runAsync(new NoopQueryListener(), registry, threadPool);
+      controllerStarted.await();
+
+      // stop() cancels the controller, then waits for it to exit.
+      final Future<?> stopFuture = stopExec.submit(registry::stop);
+      controllerStopped.await();
+      Assertions.assertEquals(ControllerHolder.State.CANCELED, holder.getState());
+      Assertions.assertFalse(stopFuture.isDone());
+
+      allowExit.countDown();
+      stopFuture.get();
+      Assertions.assertTrue(registry.getAllControllers().isEmpty());
+    }
+    finally {
+      allowExit.countDown();
+      stopExec.shutdownNow();
+      threadPool.stop();
+    }
   }
 
   private ControllerHolder makeControllerHolder(

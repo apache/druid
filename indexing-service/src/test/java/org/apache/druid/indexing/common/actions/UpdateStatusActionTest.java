@@ -25,8 +25,8 @@ import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.task.NoopTask;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.TaskRunner;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -44,7 +44,7 @@ public class UpdateStatusActionTest
   @Test
   public void testActionCallsTaskRunner()
   {
-    UpdateStatusAction action = new UpdateStatusAction("successful");
+    UpdateStatusAction action = new UpdateStatusAction("successful", null);
     Task task = NoopTask.create();
     TaskActionToolbox toolbox = mock(TaskActionToolbox.class);
     TaskRunner runner = mock(TaskRunner.class);
@@ -56,7 +56,7 @@ public class UpdateStatusActionTest
   @Test
   public void testFailureScenario()
   {
-    UpdateStatusAction action = new UpdateStatusAction("failure");
+    UpdateStatusAction action = new UpdateStatusAction("failure", null);
     Task task = NoopTask.create();
     TaskActionToolbox toolbox = mock(TaskActionToolbox.class);
     TaskRunner runner = mock(TaskRunner.class);
@@ -95,6 +95,6 @@ public class UpdateStatusActionTest
   {
     UpdateStatusAction one = new UpdateStatusAction("", TaskStatus.failure(ID, "error"));
     UpdateStatusAction two = new UpdateStatusAction("", TaskStatus.failure(ID, "error"));
-    Assert.assertEquals(one, two);
+    Assertions.assertEquals(one, two);
   }
 }

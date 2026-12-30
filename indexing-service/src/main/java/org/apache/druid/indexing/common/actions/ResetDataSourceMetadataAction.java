@@ -30,6 +30,8 @@ import javax.annotation.Nullable;
 
 public class ResetDataSourceMetadataAction implements TaskAction<Boolean>
 {
+  private static final TypeReference<Boolean> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String supervisorId;
   private final String dataSource;
   private final DataSourceMetadata resetMetadata;
@@ -69,7 +71,7 @@ public class ResetDataSourceMetadataAction implements TaskAction<Boolean>
   @Override
   public TypeReference<Boolean> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

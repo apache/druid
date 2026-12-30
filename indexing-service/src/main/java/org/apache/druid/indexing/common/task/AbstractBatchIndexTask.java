@@ -30,6 +30,7 @@ import org.apache.druid.data.input.InputSourceReader;
 import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.indexer.IngestionState;
 import org.apache.druid.indexer.granularity.GranularitySpec;
+import org.apache.druid.indexer.partitions.PartitionsSpec;
 import org.apache.druid.indexer.report.IngestionStatsAndErrors;
 import org.apache.druid.indexer.report.IngestionStatsAndErrorsTaskReport;
 import org.apache.druid.indexer.report.TaskContextReport;
@@ -81,6 +82,7 @@ import org.apache.druid.segment.transform.CompactionTransformSpec;
 import org.apache.druid.timeline.CompactionState;
 import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.timeline.Partitions;
+import org.apache.druid.timeline.SegmentDetail;
 import org.apache.druid.timeline.SegmentTimeline;
 import org.apache.druid.timeline.partition.HashBasedNumberedShardSpec;
 import org.apache.druid.timeline.partition.TombstoneShardSpec;
@@ -94,6 +96,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -209,23 +212,29 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
    * The returned iterator filters out rows which don't satisfy the given filter or cannot be parsed properly.
    * The returned iterator can throw {@link org.apache.druid.java.util.common.parsers.ParseException}s in
    * {@link Iterator#hasNext()} when it hits {@link ParseExceptionHandler#maxAllowedParseExceptions}.
+   *
+   * @param partitionsSpec how the rows will be partitioned.
+   *                       Its partition dimensions are read even if they aren't dimensions of the datasource.
    */
   public static FilteringCloseableInputRowIterator inputSourceReader(
       File tmpDir,
       DataSchema dataSchema,
       InputSource inputSource,
       @Nullable InputFormat inputFormat,
+      @Nullable PartitionsSpec partitionsSpec,
       Predicate<InputRow> rowFilter,
       RowIngestionMeters ingestionMeters,
       ParseExceptionHandler parseExceptionHandler
   ) throws IOException
   {
+    // Same as the streaming path: pass the dimensions spec so generated columns honor it.
     final InputSourceReader inputSourceReader = dataSchema.getTransformSpec().decorate(
         inputSource.reader(
-            InputRowSchemas.fromDataSchema(dataSchema),
+            InputRowSchemas.fromDataSchema(dataSchema, partitionsSpec),
             inputFormat,
             tmpDir
-        )
+        ),
+        dataSchema.getDimensionsSpec()
     );
     return new FilteringCloseableInputRowIterator(
         inputSourceReader.read(ingestionMeters),
@@ -303,9 +312,9 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
   public abstract Granularity getSegmentGranularity();
 
   @Override
-  public int getPriority()
+  public int getDefaultPriority()
   {
-    return getContextValue(Tasks.PRIORITY_KEY, Tasks.DEFAULT_BATCH_INDEX_TASK_PRIORITY);
+    return Tasks.DEFAULT_BATCH_INDEX_TASK_PRIORITY;
   }
 
   public TaskLockHelper getTaskLockHelper()
@@ -660,6 +669,8 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
           transformSpec,
           tuningConfig.getIndexSpec(),
           granularitySpec,
+          null,
+          ingestionSpec.getDataSchema().getBaseTable(),
           ingestionSpec.getDataSchema().getProjections()
       );
     } else {
@@ -695,13 +706,12 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
   protected static List<DataSegment> findInputSegments(
       String dataSource,
       TaskActionClient actionClient,
-      List<Interval> intervalsToRead
+      List<Interval> intervalsToRead,
+      EnumSet<SegmentDetail> details
   ) throws IOException
   {
     return ImmutableList.copyOf(
-        actionClient.submit(
-            new RetrieveUsedSegmentsAction(dataSource, intervalsToRead)
-        )
+        actionClient.submit(new RetrieveUsedSegmentsAction(dataSource, intervalsToRead, details))
     );
   }
 
@@ -759,7 +769,7 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
       return segmentAvailabilityConfirmationCompleted;
     }
     catch (InterruptedException e) {
-      log.warn("Interrupted while waiting for segment availablity; Unable to confirm availability!");
+      log.warn("Interrupted while waiting for segment availability; Unable to confirm availability!");
       Thread.currentThread().interrupt();
       return false;
     }
@@ -926,6 +936,16 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
     return null;
   }
 
+  /**
+   * Number of published segments whose row count exceeds {@code maxRowsPerSegment} times the oversize ratio.
+   * Null when the check does not apply (for example dynamic partitioning, or when no target is configured).
+   */
+  @Nullable
+  protected Long getTaskCompletionOversizedSegments()
+  {
+    return null;
+  }
+
   protected TaskReport.ReportMap buildLiveIngestionStatsReport(
       IngestionState ingestionState,
       Map<String, Object> unparseableEvents,
@@ -942,6 +962,7 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
                 null,
                 false,
                 0L,
+                null,
                 null,
                 null,
                 null
@@ -1005,7 +1026,8 @@ public abstract class AbstractBatchIndexTask extends AbstractTask
             segmentAvailabilityWaitTimeMs,
             Collections.emptyMap(),
             segmentsRead,
-            segmentsPublished
+            segmentsPublished,
+            getTaskCompletionOversizedSegments()
         )
     );
   }

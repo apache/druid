@@ -19,26 +19,19 @@
 
 package org.apache.druid.client;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.common.annotations.VisibleForTesting;
 import com.google.inject.Inject;
-import org.apache.druid.client.coordinator.Coordinator;
+import jakarta.validation.constraints.NotNull;
 import org.apache.druid.client.coordinator.CoordinatorClient;
-import org.apache.druid.client.coordinator.CoordinatorClientImpl;
-import org.apache.druid.discovery.NodeRole;
-import org.apache.druid.guice.annotations.EscalatedGlobal;
-import org.apache.druid.guice.annotations.Json;
+import org.apache.druid.java.util.common.IAE;
+import org.apache.druid.java.util.common.lifecycle.LifecycleStart;
+import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.query.QueryContext;
-import org.apache.druid.query.QueryContexts;
-import org.apache.druid.rpc.ServiceClientFactory;
-import org.apache.druid.rpc.ServiceLocator;
-import org.apache.druid.rpc.StandardRetryPolicy;
+import org.apache.druid.query.context.QueryContextConfig;
+import org.apache.druid.query.context.QueryContextParameterValidator;
 import org.apache.druid.server.broker.BrokerDynamicConfig;
-
-import javax.validation.constraints.NotNull;
-import java.util.Map;
+import org.apache.druid.server.broker.QueryConfigSnapshot;
 
 /**
  * Broker view of broker dynamic configuration.
@@ -52,44 +45,51 @@ public class BrokerViewOfBrokerConfig extends BaseBrokerViewOfConfig<BrokerDynam
 {
   private final CoordinatorClient coordinatorClient;
   private final DefaultQueryConfig defaultQueryConfig;
+  private final QueryContextConfig queryContextConfig;
 
   /**
-   * Pre-computed merge of {@link DefaultQueryConfig#getContext()} and
+   * The dynamic config plus the merge of {@link DefaultQueryConfig#getContext()} and
    * {@link BrokerDynamicConfig#getQueryContext()}, recomputed on each config sync.
-   * Dynamic config values override static defaults. {@link QueryContext} provides immutability.
+   *
+   * <p>volatile, not synchronized: read on the query hot path, see {@link BaseBrokerViewOfConfig}. Both halves
+   * live in one field so a query cannot observe them from different generations.
    */
-  private volatile QueryContext resolvedDefaultQueryContext;
+  private volatile QueryConfigSnapshot querySnapshot;
 
   @Inject
   public BrokerViewOfBrokerConfig(
-      @Json final ObjectMapper jsonMapper,
-      @EscalatedGlobal final ServiceClientFactory clientFactory,
-      @Coordinator final ServiceLocator serviceLocator,
-      final DefaultQueryConfig defaultQueryConfig
-  )
-  {
-    this.defaultQueryConfig = defaultQueryConfig;
-    this.resolvedDefaultQueryContext = QueryContext.of(defaultQueryConfig.getContext());
-    this.coordinatorClient =
-        new CoordinatorClientImpl(
-            clientFactory.makeClient(
-                NodeRole.COORDINATOR.getJsonName(),
-                serviceLocator,
-                StandardRetryPolicy.builder().maxAttempts(15).build()
-            ),
-            jsonMapper
-        );
-  }
-
-  @VisibleForTesting
-  public BrokerViewOfBrokerConfig(
       final CoordinatorClient coordinatorClient,
-      final DefaultQueryConfig defaultQueryConfig
+      final DefaultQueryConfig defaultQueryConfig,
+      final QueryContextConfig queryContextConfig
   )
   {
     this.coordinatorClient = coordinatorClient;
     this.defaultQueryConfig = defaultQueryConfig;
-    this.resolvedDefaultQueryContext = QueryContext.of(defaultQueryConfig.getContext());
+    this.queryContextConfig = queryContextConfig;
+    this.querySnapshot = new QueryConfigSnapshot(defaultQueryConfig.getContext(), null);
+  }
+
+  /**
+   * Validates the default query context before fetching the dynamic config. This is a lifecycle method rather than a
+   * constructor check because Guice also constructs this class on data servers, through the {@code @Nullable}
+   * parameter of {@link org.apache.druid.server.QueryLifecycleFactory}, but only the Broker manages its lifecycle.
+   * Data servers don't validate query contexts.
+   */
+  @Override
+  @LifecycleStart
+  public void start()
+  {
+    try {
+      QueryContextParameterValidator.validate(
+          defaultQueryConfig.getContext().asMap(),
+          queryContextConfig.isRejectUnknownParameters()
+      );
+    }
+    catch (BadQueryContextException e) {
+      throw new IAE(e, "Invalid default query context [druid.query.default.context]: %s", e.getMessage());
+    }
+
+    super.start();
   }
 
   @Override
@@ -109,13 +109,13 @@ public class BrokerViewOfBrokerConfig extends BaseBrokerViewOfConfig<BrokerDynam
    * resolved default query context by merging static defaults with dynamic overrides.
    */
   @Override
-  public synchronized void setDynamicConfig(@NotNull BrokerDynamicConfig updatedConfig)
+  public void setDynamicConfig(@NotNull BrokerDynamicConfig updatedConfig)
   {
     super.setDynamicConfig(updatedConfig);
-    resolvedDefaultQueryContext = QueryContext.of(QueryContexts.override(
-        defaultQueryConfig.getContext(),
-        updatedConfig.getQueryContext().asMap()
-    ));
+    querySnapshot = new QueryConfigSnapshot(
+        defaultQueryConfig.getContext().override(updatedConfig.getQueryContext()),
+        updatedConfig
+    );
   }
 
   /**
@@ -123,8 +123,40 @@ public class BrokerViewOfBrokerConfig extends BaseBrokerViewOfConfig<BrokerDynam
    * {@link BrokerDynamicConfig#getQueryContext()}. Dynamic values take precedence over static defaults.
    */
   @Override
-  public Map<String, Object> getContext()
+  public QueryContext getContext()
   {
-    return resolvedDefaultQueryContext.asMap();
+    return querySnapshot.getResolvedDefaultQueryContext();
+  }
+
+  /**
+   * Returns the resolved context and the {@link BrokerDynamicConfig#getQueryContext()} of one snapshot. The overrides
+   * are empty before the first config sync.
+   */
+  @Override
+  public ContextWithOverrides getContextWithOverrides()
+  {
+    final QueryConfigSnapshot snapshot = querySnapshot;
+    final BrokerDynamicConfig dynamicConfig = snapshot.getDynamicConfig();
+    return new ContextWithOverrides(
+        snapshot.getResolvedDefaultQueryContext(),
+        dynamicConfig == null ? QueryContext.empty() : dynamicConfig.getQueryContext()
+    );
+  }
+
+  /**
+   * Snapshot for a single query to resolve its context and blocklist against, instead of re-reading the live config.
+   */
+  public QueryConfigSnapshot snapshotForQuery()
+  {
+    return querySnapshot;
+  }
+
+  /**
+   * Reads through {@link #querySnapshot} so this and {@link #snapshotForQuery()} always agree.
+   */
+  @Override
+  public BrokerDynamicConfig getDynamicConfig()
+  {
+    return querySnapshot.getDynamicConfig();
   }
 }

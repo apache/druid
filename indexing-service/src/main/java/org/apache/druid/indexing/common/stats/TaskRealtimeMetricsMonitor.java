@@ -81,6 +81,11 @@ public class TaskRealtimeMetricsMonitor extends AbstractMonitor
         );
       }
     }
+    // The per-reason emissions above set DruidMetrics.REASON on the shared builder. Clear it so the
+    // dimension does not leak into the non-reason metrics emitted below (e.g. ingest/events/filtered),
+    // nor into later monitor ticks, since the same builder instance is reused across ticks.
+    builder.removeDimension(DruidMetrics.REASON);
+
     final long totalThrownAway = deltaThrownAwayByReason.values().stream().reduce(0L, Long::sum);
     if (totalThrownAway > 0) {
       log.warn(
@@ -105,6 +110,9 @@ public class TaskRealtimeMetricsMonitor extends AbstractMonitor
 
     emitter.emit(builder.setMetric("ingest/events/processed", rowIngestionMetersTotals.getProcessed() - previousRowIngestionMetersTotals.getProcessed()));
 
+    final long filtered = rowIngestionMetersTotals.getFiltered() - previousRowIngestionMetersTotals.getFiltered();
+    emitter.emit(builder.setMetric("ingest/events/filtered", filtered));
+
     final long dedup = metrics.dedup() - previousSegmentGenerationMetrics.dedup();
     if (dedup > 0) {
       log.warn("[%,d] duplicate events!", dedup);
@@ -127,12 +135,19 @@ public class TaskRealtimeMetricsMonitor extends AbstractMonitor
             metrics.persistBackPressureMillis() - previousSegmentGenerationMetrics.persistBackPressureMillis()
         )
     );
+    emitter.emit(
+        builder.setMetric(
+            "ingest/persists/releaseBackPressure",
+            metrics.releaseBackPressureMillis() - previousSegmentGenerationMetrics.releaseBackPressureMillis()
+        )
+    );
     emitter.emit(builder.setMetric("ingest/persists/failed", metrics.failedPersists() - previousSegmentGenerationMetrics.failedPersists()));
     emitter.emit(builder.setMetric("ingest/handoff/failed", metrics.failedHandoffs() - previousSegmentGenerationMetrics.failedHandoffs()));
     emitter.emit(builder.setMetric("ingest/merge/time", metrics.mergeTimeMillis() - previousSegmentGenerationMetrics.mergeTimeMillis()));
     emitter.emit(builder.setMetric("ingest/merge/cpu", metrics.mergeCpuTime() - previousSegmentGenerationMetrics.mergeCpuTime()));
     emitter.emit(builder.setMetric("ingest/handoff/count", metrics.handOffCount() - previousSegmentGenerationMetrics.handOffCount()));
     emitter.emit(builder.setMetric("ingest/sink/count", metrics.sinkCount()));
+    emitter.emit(builder.setMetric("ingest/persists/unreleasedBytes", metrics.unreleasedPersistBytes()));
 
     long messageGap = metrics.messageGap();
     if (messageGap >= 0) {

@@ -30,8 +30,8 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.sql.calcite.expression.builtin.ConcatOperatorConversion;
 import org.apache.druid.sql.calcite.planner.DruidTypeSystem;
 import org.apache.druid.testing.InitializedNullHandlingTest;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -51,7 +51,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
             literal("2")
         );
 
-    Assert.assertEquals(call, shuttle.apply(call));
+    Assertions.assertEquals(call, shuttle.apply(call));
   }
 
   @Test
@@ -60,8 +60,8 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode concatCall =
         concat(literal("it's "), inputRef(0));
 
-    Assert.assertEquals(
-        and(equals(inputRef(0), literal("2"))),
+    Assertions.assertEquals(
+        orUnknownIfNull(and(equals(inputRef(0), literal("2"))), inputRef(0)),
         shuttle.apply(equals(concatCall, literal("it's 2")))
     );
   }
@@ -72,8 +72,8 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode concatCall =
         concat(literal("it's "), inputRef(0));
 
-    Assert.assertEquals(
-        and(equals(inputRef(0), literal("2"))),
+    Assertions.assertEquals(
+        orUnknownIfNull(and(equals(inputRef(0), literal("2"))), inputRef(0)),
         shuttle.apply(equals(literal("it's 2"), concatCall))
     );
   }
@@ -83,8 +83,8 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
   {
     final RexNode concatCall = concat(inputRef(0));
 
-    Assert.assertEquals(
-        and(equals(inputRef(0), literal("it's 2"))),
+    Assertions.assertEquals(
+        orUnknownIfNull(and(equals(inputRef(0), literal("it's 2"))), inputRef(0)),
         shuttle.apply(equals(literal("it's 2"), concatCall))
     );
   }
@@ -95,8 +95,12 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode concatCall =
         concat(inputRef(0), literal("x"), inputRef(1));
 
-    Assert.assertEquals(
-        and(equals(inputRef(0), literal("2")), equals(inputRef(1), literal("3"))),
+    Assertions.assertEquals(
+        orUnknownIfNull(
+            and(equals(inputRef(0), literal("2")), equals(inputRef(1), literal("3"))),
+            inputRef(0),
+            inputRef(1)
+        ),
         shuttle.apply(equals(concatCall, literal("2x3")))
     );
   }
@@ -116,16 +120,20 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode concatCall =
         concat(numericInputRef, literal("x"), inputRef(1));
 
-    Assert.assertEquals(
-        and(
-            equals(
-                numericInputRef,
-                literal("2")
+    Assertions.assertEquals(
+        orUnknownIfNull(
+            and(
+                equals(
+                    numericInputRef,
+                    literal("2")
+                ),
+                equals(
+                    inputRef(1),
+                    literal("3")
+                )
             ),
-            equals(
-                inputRef(1),
-                literal("3")
-            )
+            numericInputRef,
+            inputRef(1)
         ),
         shuttle.apply(equals(concatCall, literal("2x3")))
     );
@@ -140,10 +148,14 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
             literal("2x3")
         );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         rexBuilder.makeCall(
             SqlStdOperatorTable.NOT,
-            and(equals(inputRef(0), literal("2")), equals(inputRef(1), literal("3")))
+            orUnknownIfNull(
+            and(equals(inputRef(0), literal("2")), equals(inputRef(1), literal("3"))),
+            inputRef(0),
+            inputRef(1)
+        )
         ),
         shuttle.apply(call)
     );
@@ -160,8 +172,12 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode concatCall =
         concat(inputRef(0), three, inputRef(1), literal("4"));
 
-    Assert.assertEquals(
-        and(equals(inputRef(0), literal("x")), equals(inputRef(1), literal("y"))),
+    Assertions.assertEquals(
+        orUnknownIfNull(
+            and(equals(inputRef(0), literal("x")), equals(inputRef(1), literal("y"))),
+            inputRef(0),
+            inputRef(1)
+        ),
         shuttle.apply(equals(concatCall, literal("x3y4")))
     );
   }
@@ -170,7 +186,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
   public void test_twoInputs_noLiteral()
   {
     final RexNode call = equals(concat(inputRef(0), inputRef(1)), literal("2x3"));
-    Assert.assertEquals(call, shuttle.apply(call));
+    Assertions.assertEquals(call, shuttle.apply(call));
   }
 
   @Test
@@ -179,7 +195,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode call =
         isNull(concat(inputRef(0), literal("x"), inputRef(1)));
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         or(isNull(inputRef(0)), isNull(inputRef(1))),
         shuttle.apply(call)
     );
@@ -191,7 +207,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode call =
         notNull(concat(inputRef(0), literal("x"), inputRef(1)));
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         rexBuilder.makeCall(
             SqlStdOperatorTable.NOT,
             or(isNull(inputRef(0)), isNull(inputRef(1)))
@@ -209,7 +225,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
             literal("2xx3") // ambiguous match
         );
 
-    Assert.assertEquals(call, shuttle.apply(call));
+    Assertions.assertEquals(call, shuttle.apply(call));
   }
 
   @Test
@@ -222,7 +238,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
         );
 
     final RexLiteral unknown = rexBuilder.makeNullLiteral(typeFactory.createSqlType(SqlTypeName.BOOLEAN));
-    Assert.assertEquals(
+    Assertions.assertEquals(
         or(
             and(isNull(inputRef(0)), unknown),
             and(isNull(inputRef(1)), unknown)
@@ -241,7 +257,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
         );
 
     final RexLiteral unknown = rexBuilder.makeNullLiteral(typeFactory.createSqlType(SqlTypeName.BOOLEAN));
-    Assert.assertEquals(
+    Assertions.assertEquals(
         or(
             and(isNull(inputRef(0)), unknown),
             and(isNull(inputRef(1)), unknown)
@@ -259,7 +275,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
             literal("23") // must be recognized as ambiguous
         );
 
-    Assert.assertEquals(call, shuttle.apply(call));
+    Assertions.assertEquals(call, shuttle.apply(call));
   }
 
   @Test
@@ -271,7 +287,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
             literal("2---3") // must be recognized as ambiguous
         );
 
-    Assert.assertEquals(call, shuttle.apply(call));
+    Assertions.assertEquals(call, shuttle.apply(call));
   }
 
   @Test
@@ -284,7 +300,7 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
         );
 
     final RexLiteral unknown = rexBuilder.makeNullLiteral(typeFactory.createSqlType(SqlTypeName.BOOLEAN));
-    Assert.assertEquals(
+    Assertions.assertEquals(
         or(
             and(isNull(inputRef(0)), unknown),
             and(isNull(inputRef(1)), unknown)
@@ -302,11 +318,16 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
             literal("xxx (4x5)") // unambiguous, because 'x' before ' (' can be ignored
         );
 
-    Assert.assertEquals(
-        and(
-            equals(inputRef(0), literal("xxx")),
-            equals(inputRef(1), literal("4")),
-            equals(inputRef(2), literal("5"))
+    Assertions.assertEquals(
+        orUnknownIfNull(
+            and(
+                equals(inputRef(0), literal("xxx")),
+                equals(inputRef(1), literal("4")),
+                equals(inputRef(2), literal("5"))
+            ),
+            inputRef(0),
+            inputRef(1),
+            inputRef(2)
         ),
         shuttle.apply(call)
     );
@@ -318,10 +339,29 @@ public class FilterDecomposeConcatRuleTest extends InitializedNullHandlingTest
     final RexNode concatCall =
         concat(inputRef(0), literal("x"), literal("y"), inputRef(1));
 
-    Assert.assertEquals(
-        and(equals(inputRef(0), literal("2")), equals(inputRef(1), literal("3"))),
+    Assertions.assertEquals(
+        orUnknownIfNull(
+            and(equals(inputRef(0), literal("2")), equals(inputRef(1), literal("3"))),
+            inputRef(0),
+            inputRef(1)
+        ),
         shuttle.apply(equals(concatCall, literal("2xy3")))
     );
+  }
+
+  /**
+   * Expected form of a decomposed CONCAT comparison: the conjunction of equalities, OR'ed with
+   * [arg IS NULL AND UNKNOWN] for each non-literal CONCAT argument, so the result stays UNKNOWN if any of them is null.
+   */
+  private RexNode orUnknownIfNull(RexNode conjunction, RexNode... args)
+  {
+    final RexLiteral unknown = rexBuilder.makeNullLiteral(typeFactory.createSqlType(SqlTypeName.BOOLEAN));
+    final RexNode[] disjuncts = new RexNode[args.length + 1];
+    disjuncts[0] = conjunction;
+    for (int i = 0; i < args.length; i++) {
+      disjuncts[i + 1] = and(isNull(args[i]), unknown);
+    }
+    return or(disjuncts);
   }
 
   private RexNode concat(RexNode... args)

@@ -24,16 +24,21 @@ import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.QueryException;
 import org.apache.druid.query.QueryInterruptedException;
+import org.apache.druid.query.QueryTimeoutException;
 import org.apache.druid.server.QueryResponse;
+import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.ResourceAction;
 import org.apache.druid.sql.SqlLifecycleManager.Cancelable;
 import org.apache.druid.sql.calcite.planner.DruidPlanner;
+import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.planner.PlannerResult;
 import org.apache.druid.sql.calcite.planner.PrepareResult;
 
+import javax.annotation.Nullable;
 import java.util.Set;
 
 /**
@@ -120,10 +125,15 @@ public class DirectStatement extends AbstractStatement implements Cancelable
       return reporter;
     }
 
-    @Override
     public Set<ResourceAction> resources()
     {
       return DirectStatement.this.resources();
+    }
+
+    @Override
+    public AuthenticationResult owner()
+    {
+      return DirectStatement.this.owner();
     }
 
     @Override
@@ -155,18 +165,10 @@ public class DirectStatement extends AbstractStatement implements Cancelable
   public DirectStatement(
       final SqlToolbox lifecycleToolbox,
       final SqlQueryPlus queryPlus,
-      final String remoteAddress
+      @Nullable final String remoteAddress
   )
   {
     super(lifecycleToolbox, queryPlus, remoteAddress);
-  }
-
-  public DirectStatement(
-      final SqlToolbox lifecycleToolbox,
-      final SqlQueryPlus sqlRequest
-  )
-  {
-    super(lifecycleToolbox, sqlRequest, null);
   }
 
   /**
@@ -201,39 +203,116 @@ public class DirectStatement extends AbstractStatement implements Cancelable
     if (state != State.START) {
       throw new ISE("Can plan a query only once.");
     }
-    long planningStartNanos = System.nanoTime();
+    final Stopwatch planningStopwatch = Stopwatch.createStarted();
     try (DruidPlanner planner = createPlanner()) {
-      validate(planner);
-      authorize(planner, authorizer());
+      // Bound planning wall-clock. Budget is measured from planningStopwatch (before createPlanner), so planner
+      // construction counts against it; if already exhausted, fail now rather than arm a no-op (non-positive) watchdog.
+      final long maxPlanningTimeMs = planner.getPlannerContext().getPlannerConfig().getMaxPlanningTimeMs();
+      final long remainingBudgetMs = remainingPlanningBudgetMs(maxPlanningTimeMs, planningStopwatch);
+      if (maxPlanningTimeMs > 0 && remainingBudgetMs <= 0) {
+        throw planningTimedOut(maxPlanningTimeMs);
+      }
+      try (SqlPlanningTimeout timeout = SqlPlanningTimeout.arm(
+          remainingBudgetMs,
+          planner.getPlannerContext().getCancelFlag(),
+          Thread.currentThread()
+      )) {
+        // Nested planners created during view expansion inherit this flag (PlannerContext#withInheritedCancelFlag).
+        return PlannerContext.withInheritedCancelFlag(
+            planner.getPlannerContext().getCancelFlag(),
+            () -> {
+              try {
+                validate(planner);
+                authorize(planner, authorizer());
 
-      // Adding the statement to the lifecycle manager allows cancellation.
-      // Tests cancel during this call; real clients might do so if the plan
-      // or execution prep stages take too long for some unexpected reason.
-      sqlToolbox.sqlLifecycleManager.add(sqlQueryId(), this);
-      transition(State.PREPARED);
-      resultSet = createResultSet(createPlan(planner));
-      prepareResult = planner.prepareResult();
-      // Double check needed by SqlResourceTest
-      transition(State.PREPARED);
-      reporter.planningTimeNanos(System.nanoTime() - planningStartNanos);
-      return resultSet;
+                // Adding the statement to the lifecycle manager allows cancellation.
+                // Tests cancel during this call; real clients might do so if the plan
+                // or execution prep stages take too long for some unexpected reason.
+                sqlToolbox.sqlLifecycleManager.add(sqlQueryId(), this);
+                transition(State.PREPARED);
+                resultSet = createResultSet(createPlan(planner));
+                prepareResult = planner.prepareResult();
+                // Double check needed by SqlResourceTest
+                transition(State.PREPARED);
+                reportPlanningTime(planningStopwatch);
+              }
+              catch (RuntimeException | AssertionError e) {
+                // On timeout, the failure is a side effect of aborting the planner; surface it as a timeout.
+                if (timeout.isTimedOut()) {
+                  throw planningTimedOut(maxPlanningTimeMs);
+                }
+                throw e;
+              }
+              // Reject a plan that completed past the deadline (non-cancellable section, or watchdog scheduler jitter).
+              if (timeout.isTimedOut() || planningDeadlineExceeded(maxPlanningTimeMs, planningStopwatch)) {
+                throw planningTimedOut(maxPlanningTimeMs);
+              }
+              return resultSet;
+            }
+        );
+      }
     }
     catch (RelOptPlanner.CannotPlanException e) {
       // Not sure if this is even thrown here.
+      reportPlanningTime(planningStopwatch);
       throw DruidException.forPersona(DruidException.Persona.DEVELOPER)
                           .ofCategory(DruidException.Category.UNCATEGORIZED)
                           .build(e, "Problem planning SQL query");
     }
     catch (RuntimeException e) {
       state = State.FAILED;
+      reportPlanningTime(planningStopwatch);
       reporter.failed(e);
       throw e;
     }
     catch (AssertionError e) {
       state = State.FAILED;
+      reportPlanningTime(planningStopwatch);
       reporter.failed(e);
       throw InvalidSqlInput.exception(e, "Calcite assertion violated: [%s]", e.getMessage());
     }
+  }
+
+  /**
+   * Reports the time spent planning so far. This is called whether planning succeeded or failed, so that a query that
+   * fails while planning, including one aborted by the planning timeout, reports the time it spent planning before it
+   * failed instead of leaving the {@code sqlQuery/planningTimeMs} metric at 0.
+   */
+  private void reportPlanningTime(Stopwatch planningStopwatch)
+  {
+    reporter.planningTimeMillis(planningStopwatch.millisElapsed());
+  }
+
+  /**
+   * Budget left in the planning timeout, given elapsed time on {@code planningStopwatch}. Returns
+   * {@code maxPlanningTimeMs} unchanged when non-positive (disabled); may be non-positive if already overrun.
+   */
+  private static long remainingPlanningBudgetMs(long maxPlanningTimeMs, Stopwatch planningStopwatch)
+  {
+    if (maxPlanningTimeMs <= 0) {
+      return maxPlanningTimeMs;
+    }
+    return maxPlanningTimeMs - planningStopwatch.millisElapsed();
+  }
+
+  /**
+   * Whether the planning deadline has been exceeded by elapsed wall-clock time. False when disabled.
+   */
+  private static boolean planningDeadlineExceeded(long maxPlanningTimeMs, Stopwatch planningStopwatch)
+  {
+    return maxPlanningTimeMs > 0 && planningStopwatch.millisElapsed() >= maxPlanningTimeMs;
+  }
+
+  private QueryTimeoutException planningTimedOut(long maxPlanningTimeMs)
+  {
+    return new QueryTimeoutException(
+        StringUtils.format(
+            "Query planning for [%s] exceeded the configured maximum planning time of [%,d] ms. This may "
+            + "indicate an overly complex query, for example one with a very large IN filter.",
+            sqlQueryId(),
+            maxPlanningTimeMs
+        )
+    );
   }
 
   protected DruidPlanner createPlanner()
@@ -242,6 +321,7 @@ public class DirectStatement extends AbstractStatement implements Cancelable
         sqlToolbox.engine,
         queryPlus.sql(),
         queryPlus.sqlNode(),
+        queryPlus.authResult(),
         queryPlus.authContextKeys(),
         queryContext,
         hook
@@ -290,6 +370,12 @@ public class DirectStatement extends AbstractStatement implements Cancelable
       );
     }
     state = newState;
+  }
+
+  @Override
+  public AuthenticationResult owner()
+  {
+    return queryPlus.authResult();
   }
 
   @Override

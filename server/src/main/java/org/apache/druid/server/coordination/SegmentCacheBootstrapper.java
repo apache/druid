@@ -27,7 +27,6 @@ import org.apache.druid.client.BootstrapSegmentsResponse;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.guice.ManageLifecycle;
-import org.apache.druid.guice.ServerTypeConfig;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.concurrent.Execs;
@@ -36,6 +35,7 @@ import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
+import org.apache.druid.segment.SegmentLazyLoadFailCallback;
 import org.apache.druid.segment.loading.SegmentLoaderConfig;
 import org.apache.druid.segment.loading.SegmentLoadingException;
 import org.apache.druid.server.SegmentManager;
@@ -60,8 +60,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Responsible for bootstrapping segments already cached on disk and bootstrap segments fetched from the coordinator.
- * Also responsible for announcing the node as a data server if applicable, once the bootstrapping operations
- * are complete.
  */
 @ManageLifecycle
 public class SegmentCacheBootstrapper
@@ -69,9 +67,7 @@ public class SegmentCacheBootstrapper
   private final SegmentLoadDropHandler loadDropHandler;
   private final SegmentLoaderConfig config;
   private final DataSegmentAnnouncer segmentAnnouncer;
-  private final DataSegmentServerAnnouncer serverAnnouncer;
   private final SegmentManager segmentManager;
-  private final ServerTypeConfig serverTypeConfig;
   private final CoordinatorClient coordinatorClient;
   private final ServiceEmitter emitter;
   private final LoadSpecHolder loadSpecHolder;
@@ -88,9 +84,7 @@ public class SegmentCacheBootstrapper
       SegmentLoadDropHandler loadDropHandler,
       SegmentLoaderConfig config,
       DataSegmentAnnouncer segmentAnnouncer,
-      DataSegmentServerAnnouncer serverAnnouncer,
       SegmentManager segmentManager,
-      ServerTypeConfig serverTypeConfig,
       CoordinatorClient coordinatorClient,
       ServiceEmitter emitter,
       LoadSpecHolder loadSpecHolder
@@ -99,9 +93,7 @@ public class SegmentCacheBootstrapper
     this.loadDropHandler = loadDropHandler;
     this.config = config;
     this.segmentAnnouncer = segmentAnnouncer;
-    this.serverAnnouncer = serverAnnouncer;
     this.segmentManager = segmentManager;
-    this.serverTypeConfig = serverTypeConfig;
     this.coordinatorClient = coordinatorClient;
     this.emitter = emitter;
     this.loadSpecHolder = loadSpecHolder;
@@ -120,13 +112,10 @@ public class SegmentCacheBootstrapper
         if (segmentManager.canHandleSegments()) {
           loadSegmentsOnStartup();
         }
-
-        if (shouldAnnounce()) {
-          serverAnnouncer.announce();
-        }
       }
       catch (Exception e) {
-        Throwables.propagateIfPossible(e, IOException.class);
+        Throwables.throwIfInstanceOf(e, IOException.class);
+        Throwables.throwIfUnchecked(e);
         throw new RuntimeException(e);
       }
       isComplete = true;
@@ -144,9 +133,6 @@ public class SegmentCacheBootstrapper
 
       log.info("Stopping...");
       try {
-        if (shouldAnnounce()) {
-          serverAnnouncer.unannounce();
-        }
         segmentManager.shutdown();
       }
       catch (Exception e) {
@@ -206,18 +192,19 @@ public class SegmentCacheBootstrapper
                     "Loading segment[%d/%d][%s]",
                     counter.incrementAndGet(), numSegments, segment.getId()
                 );
+                final DataSegment loaded;
                 try {
-                  segmentManager.loadSegmentOnBootstrap(
-                      segment,
-                      () -> loadDropHandler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false)
-                  );
+                  loaded = segmentManager.loadSegmentOnBootstrap(segment, new RemoveSegmentOnLazyLoadFailure(segment));
                 }
                 catch (Exception e) {
                   loadDropHandler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
                   throw new SegmentLoadingException(e, "Exception loading segment[%s]", segment.getId());
                 }
                 try {
-                  backgroundSegmentAnnouncer.announceSegment(segment);
+                  // loadSegmentOnBootstrap returns a PartialLoadedDataSegment wrapper when the historical
+                  // materialized a partial-load footprint on restart; enqueue that so the announcement carries
+                  // accurate loadedBytes (see PartialLoadedDataSegment + SegmentChangeRequestLoad.forAnnouncement).
+                  backgroundSegmentAnnouncer.announceSegment(loaded);
                 }
                 catch (InterruptedException e) {
                   Thread.currentThread().interrupt();
@@ -315,18 +302,28 @@ public class SegmentCacheBootstrapper
   }
 
   /**
-   * Returns whether or not we should announce ourselves as a data server using {@link DataSegmentServerAnnouncer}.
-   *
-   * Returns true if _either_:
-   *
-   * <li> Our {@link #serverTypeConfig} indicates we are a segment server. This is necessary for Brokers to be able
-   * to detect that we exist.</li>
-   * <li> The segment manager is able to handle segments. This is necessary for Coordinators to be able to
-   * assign segments to us.</li>
+   * Stops serving a segment that failed to load lazily and drops it, which leaves it to be loaded again.
    */
-  private boolean shouldAnnounce()
+  private final class RemoveSegmentOnLazyLoadFailure implements SegmentLazyLoadFailCallback
   {
-    return serverTypeConfig.getServerType().isSegmentServer() || segmentManager.canHandleSegments();
+    private final DataSegment segment;
+
+    private RemoveSegmentOnLazyLoadFailure(final DataSegment segment)
+    {
+      this.segment = segment;
+    }
+
+    @Override
+    public void execute()
+    {
+      loadDropHandler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+    }
+
+    @Override
+    public SegmentLazyLoadFailCallback forSegment(final DataSegment other)
+    {
+      return new RemoveSegmentOnLazyLoadFailure(other);
+    }
   }
 
   private static class BackgroundSegmentAnnouncer implements AutoCloseable

@@ -39,6 +39,7 @@ import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.apache.druid.segment.realtime.SegmentGenerationMetrics;
 import org.apache.druid.server.coordination.DataSegmentAnnouncer;
 import org.apache.druid.timeline.VersionedIntervalTimeline;
+import org.apache.druid.utils.RuntimeInfo;
 import org.apache.logging.log4j.ThreadContext;
 
 import java.io.File;
@@ -119,6 +120,37 @@ public class Appenderators
       CentralizedDatasourceSchemaConfig centralizedDatasourceSchemaConfig
   )
   {
+    return createBatch(
+        id,
+        schema,
+        config,
+        new RuntimeInfo(),
+        metrics,
+        dataSegmentPusher,
+        objectMapper,
+        indexIO,
+        indexMerger,
+        rowIngestionMeters,
+        parseExceptionHandler,
+        centralizedDatasourceSchemaConfig
+    );
+  }
+
+  public static Appenderator createBatch(
+      final String id,
+      final DataSchema schema,
+      final AppenderatorConfig config,
+      final RuntimeInfo runtimeInfo,
+      final SegmentGenerationMetrics metrics,
+      final DataSegmentPusher dataSegmentPusher,
+      final ObjectMapper objectMapper,
+      final IndexIO indexIO,
+      final IndexMerger indexMerger,
+      final RowIngestionMeters rowIngestionMeters,
+      final ParseExceptionHandler parseExceptionHandler,
+      final CentralizedDatasourceSchemaConfig centralizedDatasourceSchemaConfig
+  )
+  {
     // Use newest, slated to be the permanent batch appenderator but for now keeping it as a non-default
     // option due to risk mitigation...will become default and the two other appenderators eliminated when
     // stability is proven...
@@ -126,6 +158,7 @@ public class Appenderators
         id,
         schema,
         config,
+        runtimeInfo,
         metrics,
         dataSegmentPusher,
         objectMapper,

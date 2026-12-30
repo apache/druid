@@ -20,6 +20,7 @@
 package org.apache.druid.server.lookup.namespace.cache;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Binder;
 import com.google.inject.Injector;
 import com.google.inject.Key;
@@ -27,12 +28,12 @@ import com.google.inject.Module;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.annotations.Self;
-import org.apache.druid.initialization.Initialization;
+import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.lookup.namespace.NamespaceExtractionModule;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.Properties;
 
@@ -42,7 +43,7 @@ public class OnHeapNamespaceExtractionCacheManagerTest
   public void testInjection()
   {
     final NamespaceExtractionCacheManager manager = getCacheManager();
-    Assert.assertEquals(OnHeapNamespaceExtractionCacheManager.class, manager.getClass());
+    Assertions.assertEquals(OnHeapNamespaceExtractionCacheManager.class, manager.getClass());
   }
 
   @Test
@@ -52,7 +53,7 @@ public class OnHeapNamespaceExtractionCacheManagerTest
     CacheHandler handler = manager.allocateCache();
     handler.getCache().put("some key", "some value");
     CacheHandler immutableHandler = manager.attachCache(handler);
-    Assert.assertThrows(
+    Assertions.assertThrows(
         UnsupportedOperationException.class,
         () -> immutableHandler.getCache().put("other key", "other value")
     );
@@ -64,7 +65,7 @@ public class OnHeapNamespaceExtractionCacheManagerTest
     NamespaceExtractionCacheManager manager = getCacheManager();
     CacheHandler handler = manager.createCache();
     handler.getCache().put("some key", "some value");
-    Assert.assertThrows(
+    Assertions.assertThrows(
         ISE.class,
         () -> manager.attachCache(handler)
     );
@@ -72,8 +73,9 @@ public class OnHeapNamespaceExtractionCacheManagerTest
 
   private NamespaceExtractionCacheManager getCacheManager()
   {
-    final Injector injector = Initialization.makeInjectorWithModules(
+    final Injector injector = ServerInjectorBuilder.makeServerInjector(
         GuiceInjectors.makeStartupInjector(),
+        ImmutableSet.of(),
         ImmutableList.of(
             new Module()
             {
@@ -91,7 +93,7 @@ public class OnHeapNamespaceExtractionCacheManagerTest
     );
     final Properties properties = injector.getInstance(Properties.class);
     properties.clear();
-    properties.put(NamespaceExtractionModule.TYPE_PREFIX, "onHeap");
+    properties.setProperty(NamespaceExtractionModule.TYPE_PREFIX, "onHeap");
     final NamespaceExtractionCacheManager manager = injector.getInstance(NamespaceExtractionCacheManager.class);
     return manager;
   }

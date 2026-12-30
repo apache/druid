@@ -27,6 +27,7 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.data.input.impl.DoubleDimensionSchema;
 import org.apache.druid.data.input.impl.FloatDimensionSchema;
 import org.apache.druid.data.input.impl.LongDimensionSchema;
+import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.indexer.granularity.UniformGranularitySpec;
@@ -36,12 +37,13 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.filter.SelectorDimFilter;
+import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.indexing.DataSchema;
 import org.apache.druid.segment.transform.ExpressionTransform;
 import org.apache.druid.segment.transform.TransformSpec;
 import org.apache.druid.testing.InitializedNullHandlingTest;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 
@@ -66,7 +68,7 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
         }
     );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ColumnsFilter.inclusionBased(
             ImmutableSet.of(
                 "ts",
@@ -99,7 +101,7 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
         }
     );
 
-    Assert.assertEquals(
+    Assertions.assertEquals(
         ColumnsFilter.exclusionBased(
             ImmutableSet.of(
                 "foo"
@@ -107,6 +109,122 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
         ),
         columnsFilter
     );
+  }
+
+  @Test
+  public void testFromDataSchemaIncludesProjectionFilterColumns() throws Exception
+  {
+    // Column "c" is used only by the projection's filter.
+    // "v" is the projection's own virtual column, so it must not be read from the input.
+    final DataSchema dataSchema = TestHelper.makeJsonMapper().readValue(
+        """
+        {
+          "dataSource": "test",
+          "timestampSpec": {"column": "ts", "format": "millis"},
+          "dimensionsSpec": {"dimensions": ["a"]},
+          "granularitySpec": {"segmentGranularity": "DAY", "queryGranularity": "NONE", "rollup": false},
+          "projections": [
+            {
+              "type": "aggregate",
+              "name": "filtered",
+              "virtualColumns": [
+                {"type": "expression", "name": "v", "expression": "upper(a)", "outputType": "STRING"}
+              ],
+              "filter": {
+                "type": "and",
+                "fields": [
+                  {"type": "equals", "column": "c", "matchValueType": "STRING", "matchValue": "x"},
+                  {"type": "equals", "column": "v", "matchValueType": "STRING", "matchValue": "Y"}
+                ]
+              },
+              "groupingColumns": [{"type": "string", "name": "a"}]
+            },
+            {
+              "type": "aggregate",
+              "name": "unfiltered",
+              "groupingColumns": [{"type": "string", "name": "a"}]
+            }
+          ]
+        }
+        """,
+        DataSchema.class
+    );
+
+    Assertions.assertEquals(
+        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "a", "c")),
+        InputRowSchemas.fromDataSchema(dataSchema).getColumnsFilter()
+    );
+  }
+
+  @Test
+  public void test_createColumnsFilter_spatialInputs()
+  {
+    final ColumnsFilter columnsFilter = InputRowSchemas.createColumnsFilter(
+        new TimestampSpec("ts", "auto", null),
+        new DimensionsSpec(
+            ImmutableList.of(new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
+        ),
+        TransformSpec.NONE,
+        new AggregatorFactory[0]
+    );
+
+    Assertions.assertEquals(
+        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "coordinates", "lat", "lon")),
+        columnsFilter
+    );
+  }
+
+  @Test
+  public void test_createColumnsFilter_spatialInputFromTransform()
+  {
+    final ColumnsFilter columnsFilter = InputRowSchemas.createColumnsFilter(
+        new TimestampSpec("ts", "auto", null),
+        new DimensionsSpec(
+            ImmutableList.of(new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
+        ),
+        new TransformSpec(
+            null,
+            ImmutableList.of(new ExpressionTransform("lat", "raw_lat / 1000000", ExprMacroTable.nil()))
+        ),
+        new AggregatorFactory[0]
+    );
+
+    Assertions.assertEquals(
+        ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "coordinates", "raw_lat", "lon")),
+        columnsFilter
+    );
+  }
+
+  @Test
+  public void test_createColumnsFilter_spatialWithoutDims()
+  {
+    final ColumnsFilter columnsFilter = InputRowSchemas.createColumnsFilter(
+        new TimestampSpec("ts", "auto", null),
+        new DimensionsSpec(ImmutableList.of(new NewSpatialDimensionSchema("coordinates", null))),
+        TransformSpec.NONE,
+        new AggregatorFactory[0]
+    );
+
+    Assertions.assertEquals(ColumnsFilter.inclusionBased(ImmutableSet.of("ts", "coordinates")), columnsFilter);
+  }
+
+  @Test
+  public void test_createColumnsFilter_schemaDiscoverySpatialInputs()
+  {
+    final ColumnsFilter columnsFilter = InputRowSchemas.createColumnsFilter(
+        new TimestampSpec("ts", "auto", null),
+        DimensionsSpec.builder()
+                      .setDimensions(
+                          ImmutableList.of(new NewSpatialDimensionSchema("coordinates", ImmutableList.of("lat", "lon")))
+                      )
+                      .setDimensionExclusions(ImmutableList.of("lat", "lon", "other"))
+                      .useSchemaDiscovery(true)
+                      .build(),
+        TransformSpec.NONE,
+        new AggregatorFactory[0]
+    );
+
+    Assertions.assertEquals(ColumnsFilter.exclusionBased(ImmutableSet.of("other")), columnsFilter);
   }
 
   @Test
@@ -137,10 +255,10 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
                   .build();
 
     InputRowSchema inputRowSchema = InputRowSchemas.fromDataSchema(schema);
-    Assert.assertEquals(timestampSpec, inputRowSchema.getTimestampSpec());
-    Assert.assertEquals(dimensionsSpec.getDimensions(), inputRowSchema.getDimensionsSpec().getDimensions());
-    Assert.assertEquals(dimensionsSpec.getDimensionNames(), inputRowSchema.getDimensionsSpec().getDimensionNames());
-    Assert.assertEquals(ImmutableSet.of("count", "met"), inputRowSchema.getMetricNames());
+    Assertions.assertEquals(timestampSpec, inputRowSchema.getTimestampSpec());
+    Assertions.assertEquals(dimensionsSpec.getDimensions(), inputRowSchema.getDimensionsSpec().getDimensions());
+    Assertions.assertEquals(dimensionsSpec.getDimensionNames(), inputRowSchema.getDimensionsSpec().getDimensionNames());
+    Assertions.assertEquals(ImmutableSet.of("count", "met"), inputRowSchema.getMetricNames());
   }
 
   @Test
@@ -164,9 +282,9 @@ public class InputRowSchemasTest extends InitializedNullHandlingTest
                                   .build();
 
     InputRowSchema inputRowSchema = InputRowSchemas.fromDataSchema(schema);
-    Assert.assertEquals(timestampSpec, inputRowSchema.getTimestampSpec());
-    Assert.assertEquals(dimensionsSpec.getDimensions(), inputRowSchema.getDimensionsSpec().getDimensions());
-    Assert.assertEquals(dimensionsSpec.getDimensionNames(), inputRowSchema.getDimensionsSpec().getDimensionNames());
-    Assert.assertEquals(ImmutableSet.of(), inputRowSchema.getMetricNames());
+    Assertions.assertEquals(timestampSpec, inputRowSchema.getTimestampSpec());
+    Assertions.assertEquals(dimensionsSpec.getDimensions(), inputRowSchema.getDimensionsSpec().getDimensions());
+    Assertions.assertEquals(dimensionsSpec.getDimensionNames(), inputRowSchema.getDimensionsSpec().getDimensionNames());
+    Assertions.assertEquals(ImmutableSet.of(), inputRowSchema.getMetricNames());
   }
 }

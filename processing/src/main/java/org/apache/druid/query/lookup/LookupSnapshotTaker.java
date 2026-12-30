@@ -39,6 +39,7 @@ public class LookupSnapshotTaker
 {
   private static final Logger LOGGER = new Logger(LookupSnapshotTaker.class);
   private static final String PERSIST_FILE_SUFFIX = "lookupSnapshot.json";
+  private static final TypeReference<List<LookupBean>> LOOKUP_BEAN_LIST_TYPE_REF = new TypeReference<>() {};
 
   private final ObjectMapper objectMapper;
   private final File persistDirectory;
@@ -69,7 +70,7 @@ public class LookupSnapshotTaker
         LOGGER.warn("found empty file no lookups to load from [%s]", persistFile.getAbsolutePath());
         return Collections.emptyList();
       }
-      lookupBeanList = objectMapper.readValue(persistFile, new TypeReference<>() {});
+      lookupBeanList = objectMapper.readValue(persistFile, LOOKUP_BEAN_LIST_TYPE_REF);
       return lookupBeanList;
     }
     catch (IOException e) {

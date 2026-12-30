@@ -62,10 +62,12 @@ CORS
 CNF
 CPUs
 CSVs
+CTEs
 CentralizedDatasourceSchema
 Ceph
 circledR
 CloudWatch
+ClusterRole
 ColumnDescriptor
 Corretto
 CLI
@@ -73,6 +75,7 @@ CUME_DIST
 DDL
 DENSE_RANK
 DML
+DN
 DNS
 DRUIDVERSION
 DataSketches
@@ -102,9 +105,11 @@ DynamicConfigProvider
 EC2
 EC2ContainerCredentialsProviderWrapper
 ECS
+EKS
 EMR
 EMRFS
 ETL
+emits
 Elasticsearch
 Enums
 FIRST_VALUE
@@ -115,6 +120,7 @@ Float.POSITIVE_INFINITY
 Float.POSITIVE_INFINITY.
 ForwardedRequestCustomizer
 GC
+GKE
 GPG
 GoogleCloudStorageInputSource
 GSSAPI
@@ -146,6 +152,7 @@ ISO8601
 IndexSpec
 IndexTask
 InfluxDB
+InnoDB
 InputFormat
 InputSource
 InputSources
@@ -158,8 +165,10 @@ JDBC
 JDK
 JDK7
 JDK8
+JIT
 JKS
 jks
+JNDI
 JMX
 JRE
 JS
@@ -174,6 +183,7 @@ Joda
 JsonProperty
 Jupyter
 JupyterLab
+KIP-392
 KMS
 Kerberized
 Kerberos
@@ -196,21 +206,27 @@ Lucene
 MapBD
 MapDB
 MariaDB
+Marquez
 MiddleManager
 MiddleManagers
 Montréal
+MSK
 MSQ
 Murmur3
 MVCC
 MV_TO_ARRAY
+Netty
 NFS
 NodeCache
 OCF
 OIDC
 OLAP
 OOMs
+OPA
 OpenJDK
 OpenLDAP
+openlineage
+OpenLineage
 OpenTSDB
 OutputStream
 ParAccel
@@ -226,6 +242,7 @@ ROUTINE_CATALOG
 ROUTINE_NAME
 ROUTINE_SCHEMA
 ROUTINE_TYPE
+RPC
 Rackspace
 Redis
 residualFilterMode
@@ -233,6 +250,8 @@ S3
 SAS
 SDK
 SIGAR
+SIMD
+SLEEF
 SNI
 SPNEGO
 Splunk
@@ -246,6 +265,7 @@ Splunk
 SqlParameter
 SslContextFactory
 StatsD
+SVML
 SYSTEM_TABLE
 TaskRunner
 TabItem
@@ -265,7 +285,9 @@ uris
 UTF-16
 UTF-8
 UTF8
+VO_MATHLIB
 XMLs
+x86
 ZK
 ZSTD
 accessor
@@ -291,6 +313,7 @@ averagers
 backend
 backfills
 backfilled
+backfilling
 backpressure
 base64
 baseTime
@@ -303,6 +326,7 @@ boolean
 breakpoint
 broadcasted
 bucketSize
+checkpointed
 checksums
 classpath
 clickstream
@@ -331,6 +355,7 @@ deepstore
 denormalization
 denormalize
 denormalized
+deduplicated
 deprioritization
 deprioritizes
 dequeued
@@ -407,6 +432,7 @@ kbps
 kerberos
 keystore
 keytool
+kubelet
 keytab
 kubeconfig
 kubernetes
@@ -414,6 +440,7 @@ kubexit
 k8s
 laning
 lifecycle
+lineage
 localhost
 log4j
 log4j2
@@ -508,11 +535,13 @@ prepends
 prepopulated
 preprocessing
 priori
+reprocessing
 procs
 processFromRaw
 programmatically
 proto
 proxied
+proxying
 proxyConfig
 python2
 python3
@@ -523,9 +552,11 @@ quantile
 quantiles
 queryable
 quickstart
+RE2
 realtime
 rebalance
 redis
+ReDoS
 regexes
 reimported
 reindex
@@ -543,6 +574,7 @@ rsync
 runtime
 schemas
 schemaless
+schemaRegistryWireFormat
 searchable
 secondaryPartitionPruning
 seekable
@@ -566,7 +598,10 @@ start_time
 stdout
 storages
 stringDictionaryEncoding
+stringMax
+stringMin
 stringified
+Struct
 structs
 sub-conditions
 subarray
@@ -598,6 +633,7 @@ transactionally
 try_parse_json
 tsv
 ulimit
+ulps
 unannounce
 unannouncements
 unary
@@ -616,6 +652,8 @@ unnesting
 unnests
 unparseable
 unparsed
+unpooled
+unsets
 unsetting
 untrusted
 useFilterCNF
@@ -650,6 +688,8 @@ xml
 XOR
 znode
 znodes
+zlib
+zstd
 APPROX_COUNT_DISTINCT
 APPROX_QUANTILE
 ARRAY_AGG
@@ -685,6 +725,7 @@ P1M
 P1Y
 PT1M
 PT5M
+QUERY_CONTEXT_PARAMETERS
 SCHEMA_NAME
 SCHEMA_OWNER
 SERVER_SEGMENTS
@@ -703,8 +744,11 @@ TINYINT
 VARCHAR
 avg_num_rows
 avg_size
+binary_version
 created_time
 current_size
+default_description
+default_value
 detailed_state
 druid.server.maxSize
 druid.server.tier
@@ -715,6 +759,9 @@ druid.sql.planner.useApproximateTopN
 druid.sql.planner.useLexicographicTopN
 druid.sql.planner.useGroupingSetForExactDistinct
 druid.sql.planner.useNativeQueryExplain
+effective_source
+effective_value
+error_message
 error_msg
 exprs
 group_id
@@ -722,12 +769,14 @@ interval_expr
 is_active
 is_available
 is_leader
+is_nullable
 is_overshadowed
 is_published
 is_realtime
 java.sql.Types
 last_compaction_state
 max_size
+native_query_types
 available_processors
 total_memory
 num_replicas
@@ -736,11 +785,13 @@ num_segments
 partition_num
 plaintext_port
 queue_insertion_time
+query_languages
 replication_factor
 runner_status
 segment_id
 server_type
 shard_spec
+statement_types
 sqlTimeZone
 sql-msq-task
 supervisor_id
@@ -754,6 +805,7 @@ useApproximateCountDistinct
 useGroupingSetForExactDistinct
 useApproximateTopN
 useLexicographicTopN
+value_range
 wikipedia
 your-table
 enableTimeBoundaryPlanning
@@ -851,6 +903,8 @@ APPROX_COUNT_DISTINCT_DS_THETA
 APPROX_QUANTILE_DS
 DS_QUANTILES_SKETCH
 APPROX_QUANTILE_FIXED_BUCKETS
+FIXED_BUCKETS_HISTOGRAM
+FIXED_BUCKETS_HISTOGRAM_COUNTS
 # Operators
 pivoted
 UNPIVOT
@@ -895,8 +949,6 @@ c3.2xlarge
 defaultManualBrokerService
 maxPriority
 minPriority
-minScaleUpDelay
-minScaleDownDelay
 NUMBER_FEATURES
 NUMBER_OF_CONTRIBUTORS
 PreparedStatement
@@ -919,7 +971,9 @@ Ke
 datasource_intervalStart_intervalEnd_version_partitionNum
 partitionNum
 v9
+v10
 3.x
+4.x
 8u92
 DskipTests
 Papache-release
@@ -1179,6 +1233,7 @@ UNABLE_TO_CONNECT_TO_STREAM
 UNHEALTHY_SUPERVISOR
 UNHEALTHY_TASKS
 dimensionCompression
+metadataCompression
 earlyMessageRejectionPeriod
 indexSpec
 intermediateHandoffPeriod
@@ -1251,6 +1306,8 @@ protoMessageType
 timeAndDims
 tmp
 SigV4
+SigV4A
+STS
 jvm.config
 kms
 s3
@@ -1574,7 +1631,10 @@ case_simple
 cbrt
 concat
 copysign
+cosh
 expm1
+sinh
+tanh
 expr
 expr1
 expr2
@@ -1683,6 +1743,7 @@ un
 G1GC
 GroupBys
 QoS-type
+QoS
 DumpSegment
 SegmentMetadata
 __time
@@ -2076,6 +2137,7 @@ addr
 affinityConfig
 allowAll
 ANDed
+ANDs
 array_mod
 autoscale
 autoscalers
@@ -2393,6 +2455,7 @@ druid-orc-extensions
 druid-parquet-extensions
 druid-protobuf-extensions
 druid-ranger-security
+druid-opa-authorizer
 druid-s3-extensions
 druid-ec2-extensions
 druid-aws-rds-extensions
@@ -2603,6 +2666,12 @@ SRE
 reachability
 ownership_mismatch
 giveup
+Lezer
+MD5
+Hjson
+spec
+dialog
+retryable
 
 - ../docs/development/extensions-contrib/spectator-histogram.md
 SpectatorHistogram
@@ -2646,3 +2715,35 @@ nginx
 
 - ../docs/development/extensions-core/s3.md
 NIO
+passthrough
+checksum
+
+- ../docs/development/extensions-contrib/druid-opa-authorizer.md
+Rego
+alice
+christy
+dylan
+eve
+opaUri
+rego
+
+- ../docs/querying/sql-jdbc.md
+getters
+savepoints
+Scrollable
+updatable
+
+
+- ../docs/release-info/release-notes.md
+dialogs
+
+- ../docs/development/extensions-contrib/tsfile.md
+TsFile
+IoTDB
+INT32
+INT64
+
+- ../docs/configuration/extensions.md
+druid-tsfile-extensions
+TsFile
+

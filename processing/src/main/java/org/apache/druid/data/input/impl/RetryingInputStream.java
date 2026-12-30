@@ -167,7 +167,7 @@ public class RetryingInputStream<T> extends InputStream
 
   private static void throwAsIOException(Throwable t) throws IOException
   {
-    Throwables.propagateIfInstanceOf(t, IOException.class);
+    Throwables.throwIfInstanceOf(t, IOException.class);
     throw new IOException(t);
   }
 

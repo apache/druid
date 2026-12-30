@@ -40,6 +40,7 @@ import org.apache.druid.java.util.common.lifecycle.LifecycleStart;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.server.coordinator.rules.ForeverLoadRule;
+import org.apache.druid.server.coordinator.rules.RetentionRulesSnapshot;
 import org.apache.druid.server.coordinator.rules.Rule;
 import org.joda.time.DateTime;
 import org.skife.jdbi.v2.Handle;
@@ -48,7 +49,6 @@ import org.skife.jdbi.v2.Update;
 import org.skife.jdbi.v2.tweak.HandleCallback;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -62,6 +62,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @ManageLifecycle
 public class SQLMetadataRuleManager implements MetadataRuleManager
 {
+  private static final TypeReference<List<Rule>> TYPE_REFERENCE_RULE_LIST = new TypeReference<>() {};
 
   public static void createDefaultRule(
       final IDBI dbi,
@@ -129,7 +130,11 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
   private final MetadataRuleManagerConfig config;
   private final MetadataStorageTablesConfig dbTables;
   private final IDBI dbi;
-  private final AtomicReference<ImmutableMap<String, List<Rule>>> rules;
+  /**
+   * Snapshot of the rules read by the latest successful {@link #poll()}. Rebuilt only on
+   * poll so that every reader shares the same instance.
+   */
+  private final AtomicReference<RetentionRulesSnapshot> rulesSnapshot;
   private final AuditManager auditManager;
 
   private final Object lock = new Object();
@@ -174,7 +179,7 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
         "If specified, 'druid.manager.rules.defaultRule' must have a non-empty value."
     );
 
-    this.rules = new AtomicReference<>(ImmutableMap.of());
+    this.rulesSnapshot = new AtomicReference<>(new RetentionRulesSnapshot(Map.of(), defaultRule));
   }
 
   @Override
@@ -223,7 +228,7 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
       if (currentStartOrder == -1) {
         return;
       }
-      rules.set(ImmutableMap.of());
+      rulesSnapshot.set(new RetentionRulesSnapshot(Map.of(), config.getDefaultRule()));
       currentStartOrder = -1;
       // This call cancels the periodic poll() task, scheduled in start().
       exec.shutdownNow();
@@ -252,7 +257,7 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
                     try {
                       return Pair.of(
                           r.getString("dataSource"),
-                          jsonMapper.readValue(r.getBytes("payload"), new TypeReference<List<Rule>>() {})
+                          jsonMapper.readValue(r.getBytes("payload"), TYPE_REFERENCE_RULE_LIST)
                       );
                     }
                     catch (IOException e) {
@@ -279,7 +284,7 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
       final int newRuleCount = newRules.values().stream().mapToInt(List::size).sum();
       log.info("Polled and found [%d] rule(s) for [%d] datasource(s).", newRuleCount, newRules.size());
 
-      rules.set(newRules);
+      rulesSnapshot.set(new RetentionRulesSnapshot(newRules, config.getDefaultRule()));
       failStartTimeMs = 0;
     }
     catch (Exception e) {
@@ -298,30 +303,9 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
   }
 
   @Override
-  public Map<String, List<Rule>> getAllRules()
+  public RetentionRulesSnapshot getRulesSnapshot()
   {
-    return rules.get();
-  }
-
-  @Override
-  public List<Rule> getRules(final String dataSource)
-  {
-    List<Rule> retVal = rules.get().get(dataSource);
-    return retVal == null ? new ArrayList<>() : retVal;
-  }
-
-  @Override
-  public List<Rule> getRulesWithDefault(final String dataSource)
-  {
-    List<Rule> retVal = new ArrayList<>();
-    Map<String, List<Rule>> theRules = rules.get();
-    if (theRules.get(dataSource) != null) {
-      retVal.addAll(theRules.get(dataSource));
-    }
-    if (theRules.get(config.getDefaultRule()) != null) {
-      retVal.addAll(theRules.get(config.getDefaultRule()));
-    }
-    return retVal;
+    return rulesSnapshot.get();
   }
 
   @Override
@@ -336,7 +320,9 @@ public class SQLMetadataRuleManager implements MetadataRuleManager
     final String ruleString;
     try {
       ruleString = jsonMapper.writeValueAsString(newRules);
-      if (ruleString.equals(jsonMapper.writeValueAsString(rules.get().get(dataSource)))) {
+      // uses getAllRules over getOverrideRules to allow proper audit trail when setting explicit [] override rules for
+      // a datasource with no existing overrides.
+      if (ruleString.equals(jsonMapper.writeValueAsString(rulesSnapshot.get().getAllRules().get(dataSource)))) {
         log.info("Retention rules unchanged for datasource[%s] with rules[%s]", dataSource, ruleString);
         return true;
       }

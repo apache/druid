@@ -22,7 +22,7 @@ title: "Contribute to Druid docs"
   ~ under the License.
   -->
 
-Apache Druid is a [community-led project](https://druid.apache.org/community/). We are delighted to receive contributions to the docs ranging from minor fixes to big new features.
+Apache&circledR; Druid is a [community-led project](https://druid.apache.org/community/). We are delighted to receive contributions to the docs ranging from minor fixes to big new features.
 
 Druid docs contributors:
 
@@ -56,7 +56,7 @@ Before you can contribute to the Druid docs for the first time, you must complet
    ```
 
    Replace `GITHUB_USERNAME` with your GitHub username.
-3. In the directory where you cloned your fork, set up `apache/druid`  as your your remote `upstream` repo:
+3. In the directory where you cloned your fork, set up `apache/druid`  as your remote `upstream` repo:
 
    ```bash
    git remote add upstream https://github.com/apache/druid.git

@@ -27,10 +27,12 @@ import java.util.List;
 
 public class LockListAction implements TaskAction<List<TaskLock>>
 {
+  private static final TypeReference<List<TaskLock>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   @Override
   public TypeReference<List<TaskLock>> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

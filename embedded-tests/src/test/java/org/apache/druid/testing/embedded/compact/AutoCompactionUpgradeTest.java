@@ -48,7 +48,8 @@ public class AutoCompactionUpgradeTest extends EmbeddedClusterTestBase
 {
   private final EmbeddedOverlord overlord = new EmbeddedOverlord();
   private final EmbeddedCoordinator coordinator = new EmbeddedCoordinator()
-      .addProperty("druid.manager.segments.useIncrementalCache", "always");
+      .addProperty("druid.manager.segments.useIncrementalCache", "always")
+      .addProperty("druid.coordinator.kill.compaction.on", "false");
 
   protected CompactionResourceTestClient compactionResource;
 
@@ -135,7 +136,7 @@ public class AutoCompactionUpgradeTest extends EmbeddedClusterTestBase
   private void insertMinimalCompactionConfig(TestDerbyConnector sqlConnector)
   {
     DataSourceCompactionConfig dataSourceCompactionConfig =
-        new CatalogDataSourceCompactionConfig(dataSource, null, Period.ZERO, null, null, null, null);
+        new CatalogDataSourceCompactionConfig(dataSource, null, Period.ZERO, null, null, null, null, null);
     DruidCompactionConfig config = DruidCompactionConfig.legacy().withDatasourceConfig(dataSourceCompactionConfig);
     sqlConnector.retryWithHandle(
         handle -> handle.insert(

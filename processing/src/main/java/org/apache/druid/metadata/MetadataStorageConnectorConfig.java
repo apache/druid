@@ -71,7 +71,7 @@ public class MetadataStorageConnectorConfig
     }
     if (properties != null) {
       config.dbcpProperties = new Properties();
-      config.dbcpProperties.putAll(properties);
+      properties.forEach(config.dbcpProperties::setProperty);
     }
     return config;
   }

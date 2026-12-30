@@ -19,15 +19,18 @@
 
 package org.apache.druid.query.groupby;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
-import org.apache.druid.utils.JvmUtils;
-
-import java.util.Optional;
+import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.utils.RuntimeInfo;
 
 /**
  *
@@ -37,27 +40,51 @@ public class GroupByQueryConfig
   private static final Logger logger = new Logger(GroupByQueryConfig.class);
 
   public static final long AUTOMATIC = 0;
-
+  /**
+   * @deprecated Use {@link QueryContextParameters#FORCE_LIMIT_PUSH_DOWN} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_FORCE_LIMIT_PUSH_DOWN = "forceLimitPushDown";
+  /**
+   * @deprecated Use {@link QueryContextParameters#APPLY_LIMIT_PUSH_DOWN} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_APPLY_LIMIT_PUSH_DOWN = "applyLimitPushDown";
+  /**
+   * @deprecated Use {@link QueryContextParameters#APPLY_LIMIT_PUSH_DOWN_TO_SEGMENT} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_APPLY_LIMIT_PUSH_DOWN_TO_SEGMENT = "applyLimitPushDownToSegment";
+  /**
+   * @deprecated Use {@link QueryContextParameters#FORCE_PUSH_DOWN_NESTED_QUERY} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_FORCE_PUSH_DOWN_NESTED_QUERY = "forcePushDownNestedQuery";
+  /**
+   * @deprecated Use {@link QueryContextParameters#EXECUTING_NESTED_QUERY} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_EXECUTING_NESTED_QUERY = "executingNestedQuery";
+  /**
+   * @deprecated Use {@link QueryContextParameters#RESULT_AS_ARRAY} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_ARRAY_RESULT_ROWS = "resultAsArray";
+  /**
+   * @deprecated Use {@link QueryContextParameters#GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_ENABLE_MULTI_VALUE_UNNESTING = "groupByEnableMultiValueUnnesting";
+  /**
+   * @deprecated Use {@link QueryContextParameters#BUFFER_GROUPER_MAX_SIZE} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_BUFFER_GROUPER_MAX_SIZE = "bufferGrouperMaxSize";
+  /**
+   * @deprecated Use {@link QueryContextParameters#DEFER_EXPRESSION_DIMENSIONS} instead.
+   */
+  @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_KEY_DEFER_EXPRESSION_DIMENSIONS = "deferExpressionDimensions";
-  private static final String CTX_KEY_IS_SINGLE_THREADED = "groupByIsSingleThreaded";
-  private static final String CTX_KEY_BUFFER_GROUPER_INITIAL_BUCKETS = "bufferGrouperInitialBuckets";
-  private static final String CTX_KEY_BUFFER_GROUPER_MAX_LOAD_FACTOR = "bufferGrouperMaxLoadFactor";
-  private static final String CTX_KEY_MAX_ON_DISK_STORAGE = "maxOnDiskStorage";
-  private static final String CTX_KEY_MAX_SELECTOR_DICTIONARY_SIZE = "maxSelectorDictionarySize";
-  private static final String CTX_KEY_MAX_MERGING_DICTIONARY_SIZE = "maxMergingDictionarySize";
-  private static final String CTX_KEY_MAX_SPILL_FILE_COUNT = "maxSpillFileCount";
-  private static final String CTX_KEY_FORCE_HASH_AGGREGATION = "forceHashAggregation";
-  private static final String CTX_KEY_INTERMEDIATE_COMBINE_DEGREE = "intermediateCombineDegree";
-  private static final String CTX_KEY_NUM_PARALLEL_COMBINE_THREADS = "numParallelCombineThreads";
-  private static final String CTX_KEY_MERGE_THREAD_LOCAL = "mergeThreadLocal";
 
   // Constants for sizing merging and selector dictionaries. Rationale for these constants:
   //  1) In no case do we want total aggregate dictionary size to exceed 40% of max memory.
@@ -73,12 +100,32 @@ public class GroupByQueryConfig
   private static final long MIN_AUTOMATIC_DICTIONARY_SIZE = 1;
   private static final long MAX_AUTOMATIC_DICTIONARY_SIZE = 1_000_000_000;
 
+  private final RuntimeInfo runtimeInfo;
+
+  @VisibleForTesting
+  public GroupByQueryConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public GroupByQueryConfig(
+      @JacksonInject final RuntimeInfo runtimeInfo
+  )
+  {
+    this.runtimeInfo = Preconditions.checkNotNull(runtimeInfo, "runtimeInfo");
+  }
+
   @JsonProperty
   private boolean singleThreaded = false;
 
   @JsonProperty
   // Not documented, only used for tests to force spilling
   private int bufferGrouperMaxSize = Integer.MAX_VALUE;
+
+  @JsonProperty
+  // Bound empty-slot iteration for array aggregation over multiple grouping dimensions. Zero disables this path.
+  private int maxMultiDimensionArrayCardinality = 4096;
 
   @JsonProperty
   private float bufferGrouperMaxLoadFactor = 0;
@@ -103,6 +150,16 @@ public class GroupByQueryConfig
   @JsonProperty
   // Max on-disk temporary storage, per-query; when exceeded, the query fails
   private HumanReadableBytes maxOnDiskStorage = HumanReadableBytes.valueOf(0);
+
+  @JsonProperty
+  // Minimum number of serialized bytes that must accumulate across pending in-memory spill runs before they are
+  // flushed as a single file to disk. Aggregators like ThetaSketch pre-allocate a large fixed buffer per row
+  // (e.g. ~131KB for ThetaSketch(K=16384)), causing the in-memory grouper to flush frequently. However, when
+  // each key has been seen only a few times, the sketch serializes to just a handful of bytes in compact form.
+  // Without batching, this produces thousands of tiny spill files. By accumulating runs in heap memory first
+  // and writing to disk only once this threshold is reached, we avoid that explosion in file count without any
+  // extra disk I/O for small spills.
+  private HumanReadableBytes minSpillFileSize = HumanReadableBytes.valueOf(1024 * 1024L);
 
   @JsonProperty
   private HumanReadableBytes defaultOnDiskStorage = HumanReadableBytes.valueOf(-1);
@@ -155,6 +212,11 @@ public class GroupByQueryConfig
     return bufferGrouperMaxSize;
   }
 
+  public int getMaxMultiDimensionArrayCardinality()
+  {
+    return maxMultiDimensionArrayCardinality;
+  }
+
   public float getBufferGrouperMaxLoadFactor()
   {
     return bufferGrouperMaxLoadFactor;
@@ -196,7 +258,7 @@ public class GroupByQueryConfig
   public long getActualMaxSelectorDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxSelectorDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        runtimeInfo.getMaxHeapSizeBytes(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -234,7 +296,7 @@ public class GroupByQueryConfig
   public long getActualMaxMergingDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxMergingDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        runtimeInfo.getMaxHeapSizeBytes(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -249,6 +311,11 @@ public class GroupByQueryConfig
   public int getMaxSpillFileCount()
   {
     return maxSpillFileCount;
+  }
+
+  public long getMinSpillFileSize()
+  {
+    return minSpillFileSize.getBytes();
   }
 
   /**
@@ -321,19 +388,23 @@ public class GroupByQueryConfig
 
   public GroupByQueryConfig withOverrides(final GroupByQuery query)
   {
-    final GroupByQueryConfig newConfig = new GroupByQueryConfig();
+    final GroupByQueryConfig newConfig = new GroupByQueryConfig(runtimeInfo);
     final QueryContext queryContext = query.context();
-    newConfig.singleThreaded = queryContext.getBoolean(CTX_KEY_IS_SINGLE_THREADED, isSingleThreaded());
+    newConfig.singleThreaded = queryContext.getOrDefault(
+        QueryContextParameters.GROUP_BY_IS_SINGLE_THREADED,
+        isSingleThreaded()
+    );
     newConfig.bufferGrouperMaxSize = Math.min(
-        queryContext.getInt(CTX_KEY_BUFFER_GROUPER_MAX_SIZE, getBufferGrouperMaxSize()),
+        queryContext.getOrDefault(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, getBufferGrouperMaxSize()),
         getBufferGrouperMaxSize()
     );
-    newConfig.bufferGrouperMaxLoadFactor = queryContext.getFloat(
-        CTX_KEY_BUFFER_GROUPER_MAX_LOAD_FACTOR,
+    newConfig.maxMultiDimensionArrayCardinality = getMaxMultiDimensionArrayCardinality();
+    newConfig.bufferGrouperMaxLoadFactor = queryContext.getOrDefault(
+        QueryContextParameters.BUFFER_GROUPER_MAX_LOAD_FACTOR,
         getBufferGrouperMaxLoadFactor()
     );
-    newConfig.bufferGrouperInitialBuckets = queryContext.getInt(
-        CTX_KEY_BUFFER_GROUPER_INITIAL_BUCKETS,
+    newConfig.bufferGrouperInitialBuckets = queryContext.getOrDefault(
+        QueryContextParameters.BUFFER_GROUPER_INITIAL_BUCKETS,
         getBufferGrouperInitialBuckets()
     );
     // If the client overrides do not provide "maxOnDiskStorage" context key, the server side "defaultOnDiskStorage"
@@ -341,48 +412,72 @@ public class GroupByQueryConfig
     // choose a default value lower than the max allowed when the context key is missing in the client query.
     newConfig.maxOnDiskStorage = HumanReadableBytes.valueOf(
         Math.min(
-            queryContext.getHumanReadableBytes(CTX_KEY_MAX_ON_DISK_STORAGE, getDefaultOnDiskStorage()).getBytes(),
+            queryContext.getOrDefault(QueryContextParameters.MAX_ON_DISK_STORAGE, getDefaultOnDiskStorage().getBytes()),
             getMaxOnDiskStorage().getBytes()
         )
     );
 
-    newConfig.maxSelectorDictionarySize = queryContext
-        .getHumanReadableBytes(CTX_KEY_MAX_SELECTOR_DICTIONARY_SIZE, getConfiguredMaxSelectorDictionarySize());
+    newConfig.maxSelectorDictionarySize = HumanReadableBytes.valueOf(
+        queryContext.getOrDefault(
+            QueryContextParameters.MAX_SELECTOR_DICTIONARY_SIZE,
+            getConfiguredMaxSelectorDictionarySize()
+        )
+    );
 
-    newConfig.maxMergingDictionarySize = queryContext
-        .getHumanReadableBytes(CTX_KEY_MAX_MERGING_DICTIONARY_SIZE, getConfiguredMaxMergingDictionarySize());
+    newConfig.maxMergingDictionarySize = HumanReadableBytes.valueOf(
+        queryContext.getOrDefault(
+            QueryContextParameters.MAX_MERGING_DICTIONARY_SIZE,
+            getConfiguredMaxMergingDictionarySize()
+        )
+    );
 
-    newConfig.maxSpillFileCount = queryContext.getInt(
-        CTX_KEY_MAX_SPILL_FILE_COUNT,
+    newConfig.maxSpillFileCount = queryContext.getOrDefault(
+        QueryContextParameters.MAX_SPILL_FILE_COUNT,
         getMaxSpillFileCount()
     );
 
-    newConfig.forcePushDownLimit = queryContext.getBoolean(CTX_KEY_FORCE_LIMIT_PUSH_DOWN, isForcePushDownLimit());
-    newConfig.applyLimitPushDownToSegment = queryContext.getBoolean(
-        CTX_KEY_APPLY_LIMIT_PUSH_DOWN_TO_SEGMENT,
+    newConfig.minSpillFileSize = HumanReadableBytes.valueOf(
+        queryContext.getOrDefault(QueryContextParameters.MIN_SPILL_FILE_SIZE, getMinSpillFileSize())
+    );
+
+    newConfig.forcePushDownLimit = queryContext.getOrDefault(
+        QueryContextParameters.FORCE_LIMIT_PUSH_DOWN,
+        isForcePushDownLimit()
+    );
+    newConfig.applyLimitPushDownToSegment = queryContext.getOrDefault(
+        QueryContextParameters.APPLY_LIMIT_PUSH_DOWN_TO_SEGMENT,
         isApplyLimitPushDownToSegment()
     );
-    newConfig.forceHashAggregation = queryContext.getBoolean(CTX_KEY_FORCE_HASH_AGGREGATION, isForceHashAggregation());
-    newConfig.forcePushDownNestedQuery = queryContext.getBoolean(
-        CTX_KEY_FORCE_PUSH_DOWN_NESTED_QUERY,
+    newConfig.forceHashAggregation = queryContext.getOrDefault(
+        QueryContextParameters.FORCE_HASH_AGGREGATION,
+        isForceHashAggregation()
+    );
+    newConfig.forcePushDownNestedQuery = queryContext.getOrDefault(
+        QueryContextParameters.FORCE_PUSH_DOWN_NESTED_QUERY,
         isForcePushDownNestedQuery()
     );
-    newConfig.intermediateCombineDegree = queryContext.getInt(
-        CTX_KEY_INTERMEDIATE_COMBINE_DEGREE,
+    newConfig.intermediateCombineDegree = queryContext.getOrDefault(
+        QueryContextParameters.INTERMEDIATE_COMBINE_DEGREE,
         getIntermediateCombineDegree()
     );
-    newConfig.numParallelCombineThreads = queryContext.getInt(
-        CTX_KEY_NUM_PARALLEL_COMBINE_THREADS,
+    newConfig.numParallelCombineThreads = queryContext.getOrDefault(
+        QueryContextParameters.NUM_PARALLEL_COMBINE_THREADS,
         getNumParallelCombineThreads()
     );
-    newConfig.mergeThreadLocal = queryContext.getBoolean(CTX_KEY_MERGE_THREAD_LOCAL, isMergeThreadLocal());
-    newConfig.deferExpressionDimensions =
-        Optional.ofNullable(queryContext.getString(CTX_KEY_DEFER_EXPRESSION_DIMENSIONS))
-                .map(DeferExpressionDimensions::fromString)
-                .orElse(getDeferExpressionDimensions());
-    newConfig.vectorize = queryContext.getBoolean(QueryContexts.VECTORIZE_KEY, isVectorize());
-    newConfig.enableMultiValueUnnesting = queryContext.getBoolean(
-        CTX_KEY_ENABLE_MULTI_VALUE_UNNESTING,
+    newConfig.mergeThreadLocal = queryContext.getOrDefault(
+        QueryContextParameters.MERGE_THREAD_LOCAL,
+        isMergeThreadLocal()
+    );
+    newConfig.deferExpressionDimensions = queryContext.getOrDefault(
+        QueryContextParameters.DEFER_EXPRESSION_DIMENSIONS,
+        getDeferExpressionDimensions()
+    );
+    newConfig.vectorize = queryContext.getOrDefault(
+        QueryContextParameters.VECTORIZE,
+        isVectorize() ? QueryContexts.Vectorize.TRUE : QueryContexts.Vectorize.FALSE
+    ) != QueryContexts.Vectorize.FALSE;
+    newConfig.enableMultiValueUnnesting = queryContext.getOrDefault(
+        QueryContextParameters.GROUP_BY_ENABLE_MULTI_VALUE_UNNESTING,
         isMultiValueUnnestingEnabled()
     );
 
@@ -400,6 +495,7 @@ public class GroupByQueryConfig
            ", bufferGrouperInitialBuckets=" + bufferGrouperInitialBuckets +
            ", maxMergingDictionarySize=" + maxMergingDictionarySize +
            ", maxOnDiskStorage=" + maxOnDiskStorage.getBytes() +
+           ", minSpillFileSize=" + minSpillFileSize.getBytes() +
            ", defaultOnDiskStorage=" + getDefaultOnDiskStorage().getBytes() + // use the getter because of special behavior for mirroring maxOnDiskStorage if defaultOnDiskStorage not explicitly set.
            ", forcePushDownLimit=" + forcePushDownLimit +
            ", forceHashAggregation=" + forceHashAggregation +

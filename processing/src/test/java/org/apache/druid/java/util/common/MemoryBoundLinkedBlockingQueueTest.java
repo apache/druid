@@ -20,13 +20,15 @@
 package org.apache.druid.java.util.common;
 
 import com.google.common.collect.ImmutableList;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -44,10 +46,10 @@ public class MemoryBoundLinkedBlockingQueueTest
     boolean succeeds = queue.offer(new MemoryBoundLinkedBlockingQueue.ObjectContainer<>(item, item.length));
 
     long expectedByteSize = item.length;
-    Assert.assertTrue(succeeds);
-    Assert.assertEquals(1, queue.size());
-    Assert.assertEquals(expectedByteSize, queue.byteSize());
-    Assert.assertEquals(byteCapacity - item.length, queue.remainingCapacity());
+    Assertions.assertTrue(succeeds);
+    Assertions.assertEquals(1, queue.size());
+    Assertions.assertEquals(expectedByteSize, queue.byteSize());
+    Assertions.assertEquals(byteCapacity - item.length, queue.remainingCapacity());
   }
 
   @Test
@@ -65,10 +67,10 @@ public class MemoryBoundLinkedBlockingQueueTest
     boolean succeeds = queue.offer(new MemoryBoundLinkedBlockingQueue.ObjectContainer<>(item2, item2.length));
 
     long expectedByteSize = item1.length + item2.length;
-    Assert.assertTrue(succeeds);
-    Assert.assertEquals(2, queue.size());
-    Assert.assertEquals(expectedByteSize, queue.byteSize());
-    Assert.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
+    Assertions.assertTrue(succeeds);
+    Assertions.assertEquals(2, queue.size());
+    Assertions.assertEquals(expectedByteSize, queue.byteSize());
+    Assertions.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
   }
 
   @Test
@@ -86,10 +88,10 @@ public class MemoryBoundLinkedBlockingQueueTest
     boolean succeeds = queue.offer(new MemoryBoundLinkedBlockingQueue.ObjectContainer<>(item2, item2.length));
 
     long expectedByteSize = item1.length;
-    Assert.assertFalse(succeeds);
-    Assert.assertEquals(1, queue.size());
-    Assert.assertEquals(expectedByteSize, queue.byteSize());
-    Assert.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
+    Assertions.assertFalse(succeeds);
+    Assertions.assertEquals(1, queue.size());
+    Assertions.assertEquals(expectedByteSize, queue.byteSize());
+    Assertions.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
   }
 
   @Test
@@ -103,7 +105,7 @@ public class MemoryBoundLinkedBlockingQueueTest
     );
     byte[] item = "item".getBytes(StandardCharsets.UTF_8);
 
-    Assert.assertThrows(
+    Assertions.assertThrows(
         InterruptedException.class,
         () -> queue.offer(
             new MemoryBoundLinkedBlockingQueue.ObjectContainer<>(item, item.length),
@@ -112,9 +114,67 @@ public class MemoryBoundLinkedBlockingQueueTest
         )
     );
 
-    Assert.assertEquals(0, queue.size());
-    Assert.assertEquals(0L, queue.byteSize());
-    Assert.assertEquals(byteCapacity, queue.remainingCapacity());
+    Assertions.assertEquals(0, queue.size());
+    Assertions.assertEquals(0L, queue.byteSize());
+    Assertions.assertEquals(byteCapacity, queue.remainingCapacity());
+  }
+
+  @Test
+  public void testTimedOfferReleasesOnlyTheRejectedReservation() throws InterruptedException
+  {
+    // The underlying queue can be full while the byte budget still has room.
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(
+        new LinkedBlockingQueue<>(1),
+        10
+    );
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> first =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("first", 6);
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> next =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("next", 4);
+
+    Assertions.assertTrue(queue.offer(first, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertFalse(queue.offer(next, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertEquals(6, queue.byteSize());
+    Assertions.assertSame(first, queue.take());
+    Assertions.assertEquals(0, queue.byteSize());
+
+    Assertions.assertTrue(queue.offer(next, 0, TimeUnit.MILLISECONDS));
+    Assertions.assertEquals(4, queue.byteSize());
+    Assertions.assertSame(next, queue.take());
+    Assertions.assertEquals(10, queue.remainingCapacity());
+  }
+
+  @Test
+  public void testInterruptedOfferWhileWaitingForCapacity() throws Exception
+  {
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(10);
+    Assertions.assertTrue(queue.offer(new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("first", 10)));
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> next =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("next", 4);
+    final FutureTask<Boolean> offer = new FutureTask<>(() -> queue.offer(next, 1, TimeUnit.MINUTES));
+    final Thread producer = new Thread(offer);
+    producer.start();
+    try {
+      // Interrupt the capacity wait, before the underlying queue gets an offer.
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (producer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+        Thread.sleep(1);
+      }
+      Assertions.assertEquals(Thread.State.TIMED_WAITING, producer.getState());
+    }
+    finally {
+      producer.interrupt();
+      producer.join(5000);
+    }
+
+    Assertions.assertFalse(producer.isAlive());
+    final ExecutionException failure = Assertions.assertThrows(ExecutionException.class, offer::get);
+    Assertions.assertInstanceOf(InterruptedException.class, failure.getCause());
+    Assertions.assertEquals(10, queue.byteSize());
+    Assertions.assertEquals(0, queue.remainingCapacity());
+    Assertions.assertFalse(queue.offer(next));
+    Assertions.assertEquals("first", queue.take().getData());
+    Assertions.assertEquals(0, queue.byteSize());
   }
 
   @Test
@@ -141,18 +201,18 @@ public class MemoryBoundLinkedBlockingQueueTest
     );
     long end = System.currentTimeMillis();
 
-    Assert.assertFalse(succeeds);
-    Assert.assertTrue(
+    Assertions.assertFalse(succeeds);
+    Assertions.assertTrue(
+        TimeUnit.MILLISECONDS.toNanos(end - start) >= TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
         StringUtils.format(
             "offer only waited at most [%d] nanos instead of expected [%d] nanos",
             TimeUnit.MILLISECONDS.toNanos(end - start),
             TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        ),
-        TimeUnit.MILLISECONDS.toNanos(end - start) >= TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        )
     );
-    Assert.assertEquals(2, queue.size());
-    Assert.assertEquals(10L, queue.byteSize());
-    Assert.assertEquals(0L, queue.remainingCapacity());
+    Assertions.assertEquals(2, queue.size());
+    Assertions.assertEquals(10L, queue.byteSize());
+    Assertions.assertEquals(0L, queue.remainingCapacity());
   }
 
   @Test
@@ -167,16 +227,16 @@ public class MemoryBoundLinkedBlockingQueueTest
     MemoryBoundLinkedBlockingQueue.ObjectContainer<byte[]> item2Container =
         new MemoryBoundLinkedBlockingQueue.ObjectContainer<>(item2, item2.length);
     MemoryBoundLinkedBlockingQueue<byte[]> queue = setupQueue(byteCapacity, ImmutableList.of());
-    Assert.assertTrue(queue.offer(item1Container));
-    Assert.assertTrue(queue.offer(item2Container));
+    Assertions.assertTrue(queue.offer(item1Container));
+    Assertions.assertTrue(queue.offer(item2Container));
 
     MemoryBoundLinkedBlockingQueue.ObjectContainer<byte[]> takenItem = queue.take();
     long expectedByteSize = item2.length;
 
-    Assert.assertSame(item1Container, takenItem);
-    Assert.assertEquals(1, queue.size());
-    Assert.assertEquals(expectedByteSize, queue.byteSize());
-    Assert.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
+    Assertions.assertSame(item1Container, takenItem);
+    Assertions.assertEquals(1, queue.size());
+    Assertions.assertEquals(expectedByteSize, queue.byteSize());
+    Assertions.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
   }
 
   @Test
@@ -189,10 +249,10 @@ public class MemoryBoundLinkedBlockingQueueTest
 
     int numAdded = queue.drain(buffer, 1, 1, TimeUnit.SECONDS);
 
-    Assert.assertTrue(numAdded == 0 && numAdded == buffer.size());
-    Assert.assertEquals(0, queue.size());
-    Assert.assertEquals(0L, queue.byteSize());
-    Assert.assertEquals(byteCapacity, queue.remainingCapacity());
+    Assertions.assertTrue(numAdded == 0 && numAdded == buffer.size());
+    Assertions.assertEquals(0, queue.size());
+    Assertions.assertEquals(0L, queue.byteSize());
+    Assertions.assertEquals(byteCapacity, queue.remainingCapacity());
   }
 
   @Test
@@ -209,10 +269,10 @@ public class MemoryBoundLinkedBlockingQueueTest
 
     int numAdded = queue.drain(buffer, 1, 1, TimeUnit.MINUTES);
 
-    Assert.assertTrue(numAdded == 1 && numAdded == buffer.size());
-    Assert.assertEquals(0, queue.size());
-    Assert.assertEquals(0L, queue.byteSize());
-    Assert.assertEquals(byteCapacity, queue.remainingCapacity());
+    Assertions.assertTrue(numAdded == 1 && numAdded == buffer.size());
+    Assertions.assertEquals(0, queue.size());
+    Assertions.assertEquals(0L, queue.byteSize());
+    Assertions.assertEquals(byteCapacity, queue.remainingCapacity());
   }
 
   @Test
@@ -231,10 +291,10 @@ public class MemoryBoundLinkedBlockingQueueTest
 
     int numAdded = queue.drain(buffer, 10, 1, TimeUnit.MINUTES);
 
-    Assert.assertTrue(numAdded == 2 && numAdded == buffer.size());
-    Assert.assertEquals(1, queue.size());
-    Assert.assertEquals(item3.length, queue.byteSize());
-    Assert.assertEquals(byteCapacity - item3.length, queue.remainingCapacity());
+    Assertions.assertTrue(numAdded == 2 && numAdded == buffer.size());
+    Assertions.assertEquals(1, queue.size());
+    Assertions.assertEquals(item3.length, queue.byteSize());
+    Assertions.assertEquals(byteCapacity - item3.length, queue.remainingCapacity());
   }
 
   @Test
@@ -253,10 +313,10 @@ public class MemoryBoundLinkedBlockingQueueTest
 
     int numAdded = queue.drain(buffer, item1.length - 1, 1, TimeUnit.MINUTES);
 
-    Assert.assertTrue(numAdded == 1 && numAdded == buffer.size());
-    Assert.assertEquals(2, queue.size());
-    Assert.assertEquals(item2.length + item3.length, queue.byteSize());
-    Assert.assertEquals(byteCapacity - (item2.length + item3.length), queue.remainingCapacity());
+    Assertions.assertTrue(numAdded == 1 && numAdded == buffer.size());
+    Assertions.assertEquals(2, queue.size());
+    Assertions.assertEquals(item2.length + item3.length, queue.byteSize());
+    Assertions.assertEquals(byteCapacity - (item2.length + item3.length), queue.remainingCapacity());
   }
 
   private static <T> MemoryBoundLinkedBlockingQueue<T> setupQueue(
@@ -273,10 +333,10 @@ public class MemoryBoundLinkedBlockingQueueTest
       @Nullable LinkedBlockingQueue<MemoryBoundLinkedBlockingQueue.ObjectContainer<T>> underlyingQueue
   )
   {
-    Assert.assertTrue(getTotalSizeOfItems(items) <= byteCapacity);
+    Assertions.assertTrue(getTotalSizeOfItems(items) <= byteCapacity);
     MemoryBoundLinkedBlockingQueue<T> queue = underlyingQueue != null ?
         new MemoryBoundLinkedBlockingQueue<>(underlyingQueue, byteCapacity) : new MemoryBoundLinkedBlockingQueue<>(byteCapacity);
-    items.forEach(i -> Assert.assertTrue(queue.offer(i)));
+    items.forEach(i -> Assertions.assertTrue(queue.offer(i)));
     return queue;
   }
 

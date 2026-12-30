@@ -22,6 +22,7 @@ package org.apache.druid.indexing.common.actions;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.common.util.concurrent.ListenableFuture;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.indexing.common.TaskLock;
@@ -61,6 +62,8 @@ import java.util.stream.Collectors;
  */
 public class SegmentTransactionalAppendAction implements TaskAction<SegmentPublishResult>
 {
+  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final Set<DataSegment> segments;
   @Nullable
   private final DataSourceMetadata startMetadata;
@@ -147,7 +150,7 @@ public class SegmentTransactionalAppendAction implements TaskAction<SegmentPubli
   @Override
   public TypeReference<SegmentPublishResult> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override
@@ -219,12 +222,19 @@ public class SegmentTransactionalAppendAction implements TaskAction<SegmentPubli
     }
 
     IndexTaskUtils.emitSegmentPublishMetrics(retVal, task, toolbox);
+    return retVal;
+  }
 
-    if (toolbox.shouldFailSegmentPublishImmediately(retVal, task, supervisorId, startMetadata)) {
-      return SegmentPublishResult.fail(retVal.getErrorMsg());
-    } else {
-      return retVal;
-    }
+  @Override
+  public boolean canPerformAsync(Task task, TaskActionToolbox toolbox)
+  {
+    return supervisorId != null && startMetadata != null;
+  }
+
+  @Override
+  public ListenableFuture<SegmentPublishResult> performAsync(Task task, TaskActionToolbox toolbox)
+  {
+    return toolbox.publishSegmentsWhenReady(task, supervisorId, startMetadata, this::perform);
   }
 
   @Override

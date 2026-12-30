@@ -35,6 +35,7 @@ import org.apache.druid.metadata.ReplaceTaskLock;
 import org.joda.time.DateTime;
 import org.joda.time.Interval;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -80,6 +81,11 @@ public class GlobalTaskLockbox
    * Syncs the current in-memory state with the {@link TaskStorage}.
    * This method should be called only from {@link TaskQueue#start()}.
    * If the sync fails, no other operation can be performed on this lockbox.
+   * <p>
+   * The sync does not restore a lock, if it is associated with a dummy task ID
+   * that is not persisted in the task storage (e.g. embedded kill tasks).
+   * This is okay since the sync happens only when Overlord becomes leader, at
+   * which point there wouldn't be any embedded (kill) tasks running anyway.
    *
    * @return SyncResult which needs to be processed by the caller
    */
@@ -419,6 +425,17 @@ public class GlobalTaskLockbox
     if (isEmpty) {
       cleanupLockboxResourceIf(task.getDataSource(), resource -> resource.references.get() <= 0);
     }
+  }
+
+  /**
+   * Returns the reason for the most recent failed lock attempt of the given task,
+   * or null if there is none.
+   */
+  @Nullable
+  public String getLastLockFailure(String dataSource, String taskId)
+  {
+    final DatasourceLockboxResource resource = datasourceToLockbox.get(dataSource);
+    return resource == null ? null : resource.delegate.getLastLockFailure(taskId);
   }
 
   @VisibleForTesting

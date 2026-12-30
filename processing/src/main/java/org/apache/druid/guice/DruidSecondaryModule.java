@@ -22,6 +22,7 @@ package org.apache.druid.guice;
 import com.fasterxml.jackson.databind.AnnotationIntrospector;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.introspect.AnnotationIntrospectorPair;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.google.inject.Binder;
 import com.google.inject.Inject;
@@ -31,6 +32,7 @@ import com.google.inject.Module;
 import com.google.inject.Provides;
 import com.google.inject.TypeLiteral;
 import com.google.inject.multibindings.MapBinder;
+import jakarta.validation.Validator;
 import org.apache.druid.frame.wire.FrameWireTransferable;
 import org.apache.druid.guice.annotations.Json;
 import org.apache.druid.guice.annotations.JsonNonNull;
@@ -43,7 +45,6 @@ import org.apache.druid.query.rowsandcols.serde.RowsAndColumnsDeserializer;
 import org.apache.druid.query.rowsandcols.serde.RowsAndColumnsSerializer;
 import org.apache.druid.query.rowsandcols.serde.WireTransferableContext;
 
-import javax.validation.Validator;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Properties;
@@ -65,7 +66,7 @@ public class DruidSecondaryModule implements Module
   }
 
   private final Properties properties;
-  private final ObjectMapper jsonMapper;
+  private final JsonMapper jsonMapper;
   private final ObjectMapper jsonMapperOnlyNonNullValueSerialization;
   private final ObjectMapper smileMapper;
   private final Validator validator;
@@ -73,7 +74,7 @@ public class DruidSecondaryModule implements Module
   @Inject
   public DruidSecondaryModule(
       Properties properties,
-      @Json ObjectMapper jsonMapper,
+      @Json JsonMapper jsonMapper,
       @JsonNonNull ObjectMapper jsonMapperOnlyNonNullValueSerialization,
       @Smile ObjectMapper smileMapper,
       Validator validator
@@ -92,6 +93,7 @@ public class DruidSecondaryModule implements Module
     binder.install(new DruidGuiceExtensions());
     binder.bind(Properties.class).toInstance(properties);
     binder.bind(ObjectMapper.class).to(Key.get(ObjectMapper.class, Json.class));
+    binder.bind(Key.get(ObjectMapper.class, Json.class)).to(Key.get(JsonMapper.class, Json.class));
     binder.bind(Validator.class).toInstance(validator);
     binder.bind(JsonConfigurator.class);
 
@@ -102,7 +104,7 @@ public class DruidSecondaryModule implements Module
   }
 
   @Provides @LazySingleton @Json
-  public ObjectMapper getJsonMapper(
+  public JsonMapper getJsonMapper(
       final Injector injector,
       final Map<ByteBuffer, WireTransferable.Deserializer> wtDeserializers
   )

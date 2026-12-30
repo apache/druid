@@ -24,7 +24,7 @@ sidebar_label: "Granularities"
   -->
 
 :::info
- Apache Druid supports two query languages: [Druid SQL](sql.md) and [native queries](querying.md).
+ Apache&circledR; Druid supports two query languages: [Druid SQL](sql.md) and [native queries](querying.md).
  This document describes the native
  language. For information about time functions available in SQL, refer to the
  [SQL documentation](sql-scalar.md#date-and-time-functions).
@@ -70,7 +70,7 @@ The minimum and maximum granularities are `none` and `all`, described as follows
 
 #### Example:
 
-Suppose you have data below stored in Apache Druid with millisecond ingestion granularity,
+Suppose you have data below stored in Apache&circledR; Druid with millisecond ingestion granularity,
 
 ``` json
 {"timestamp": "2013-08-31T01:02:33Z", "page": "AAA", "language" : "en"}
@@ -349,7 +349,11 @@ Note that the timestamp for each bucket starts at the 30th minute.
 
 Period granularities are specified as arbitrary period combinations of years, months, weeks, hours, minutes and seconds (e.g. P2W, P3M, PT1H30M, PT0.750S) in [ISO8601](https://en.wikipedia.org/wiki/ISO_8601) format. They support specifying a time zone which determines where period boundaries start as well as the timezone of the returned timestamps. By default, years start on the first of January, months start on the first of the month and weeks start on Mondays unless an origin is specified.
 
-Time zone is optional (defaults to UTC). Origin is optional (defaults to 1970-01-01T00:00:00 in the given time zone).
+Time zone is optional (defaults to UTC). Origin is optional. For hour-only periods such as `PT1H` or `PT6H`, omitting `origin` preserves local clock-hour alignment. Specifying `origin` preserves its exact alignment, even when bucket boundaries fall partway through a local hour.
+
+An omitted origin can therefore produce different hourly buckets than an explicit origin of `1970-01-01T00:00:00` in the given time zone. For example, `Asia/Kuala_Lumpur` was UTC+07:30 in 1970 and is now UTC+08:00. With `PT1H`, an explicit origin of `1970-01-01T00:00:00+07:30` produces modern buckets starting at `:30` local time. Omitting `origin` produces buckets starting at `:00`. The same distinction applies to `Asia/Singapore` (`:30`) and `Asia/Kathmandu` (`:15`).
+
+For other periods, the default alignment is described above. Multi-unit periods use `1970-01-01T00:00:00` in the given time zone as the default origin.
 
 ```javascript
 {"type": "period", "period": "P2D", "timeZone": "America/Los_Angeles"}

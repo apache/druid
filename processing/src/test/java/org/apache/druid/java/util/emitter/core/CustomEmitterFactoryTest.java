@@ -93,9 +93,9 @@ public class CustomEmitterFactoryTest
   public void testCustomEmitter()
   {
     final Properties props = new Properties();
-    props.put("org.apache.druid.java.util.emitter.stringProperty", "http://example.com/");
-    props.put("org.apache.druid.java.util.emitter.intProperty", "1");
-    props.put("org.apache.druid.java.util.emitter.type", "test");
+    props.setProperty("org.apache.druid.java.util.emitter.stringProperty", "http://example.com/");
+    props.setProperty("org.apache.druid.java.util.emitter.intProperty", "1");
+    props.setProperty("org.apache.druid.java.util.emitter.type", "test");
 
     final ObjectMapper objectMapper = new ObjectMapper();
     objectMapper.registerSubtypes(TestEmitterConfig.class);

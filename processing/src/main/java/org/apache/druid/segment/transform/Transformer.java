@@ -35,12 +35,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- *
+ * Expression-based transformer {@link ExpressionTransform} that accepts {@link TransformSpec}.
+ * <p>
+ * This class is not thread-safe because it holds mutable per-row state for filter evaluation.
  */
-public class Transformer
+public class Transformer implements BaseTransformer
 {
   private final Map<String, RowFunction> transforms = new HashMap<>();
-  private final ThreadLocal<Row> rowSupplierForValueMatcher = new ThreadLocal<>();
+  @Nullable
+  private Row currentRow;
   private final ValueMatcher valueMatcher;
 
   Transformer(final TransformSpec transformSpec)
@@ -54,7 +57,7 @@ public class Transformer
                                   .makeMatcher(
                                       RowBasedColumnSelectorFactory.create(
                                           RowAdapters.standardRow(),
-                                          rowSupplierForValueMatcher::get,
+                                          () -> currentRow,
                                           RowSignature.empty(), // sad
                                           false
                                       )
@@ -64,36 +67,74 @@ public class Transformer
     }
   }
 
+  @Override
+  public boolean hasMultiRowTransform()
+  {
+    return false;
+  }
+
   /**
    * Transforms an input row, or returns null if the row should be filtered out.
    *
    * @param row the input row
    */
+  @Override
   @Nullable
   public InputRow transform(@Nullable final InputRow row)
+  {
+    final InputRow transformedRow = transformWithoutFilter(row);
+    if (!rowMatchesFilter(transformedRow)) {
+      return null;
+    }
+    return transformedRow;
+  }
+
+  @Override
+  @Nullable
+  public InputRow transformWithoutFilter(@Nullable final InputRow row)
   {
     if (row == null) {
       return null;
     }
 
-    final InputRow transformedRow;
-
     if (transforms.isEmpty()) {
-      transformedRow = row;
+      return row;
     } else {
-      transformedRow = new TransformedInputRow(row, transforms);
+      return new TransformedInputRow(row, transforms);
     }
-
-    if (valueMatcher != null) {
-      rowSupplierForValueMatcher.set(transformedRow);
-      if (!valueMatcher.matches(false)) {
-        return null;
-      }
-    }
-
-    return transformedRow;
   }
 
+  /**
+   * Returns true if this transformer has a {@link TransformSpec} filter to apply via {@link #rowMatchesFilter}.
+   */
+  @Override
+  public boolean hasFilter()
+  {
+    return valueMatcher != null;
+  }
+
+  /**
+   * Applies the {@link TransformSpec} filter to a row that has already had transforms applied.
+   */
+  @Override
+  public boolean rowMatchesFilter(@Nullable final InputRow transformedRow)
+  {
+    if (transformedRow == null || valueMatcher == null) {
+      return true;
+    }
+
+    currentRow = transformedRow;
+    return valueMatcher.matches(false);
+  }
+
+  @Override
+  public List<InputRow> transformToList(@Nullable final InputRow row)
+  {
+    final InputRow result = transform(row);
+    return result == null ? List.of() : List.of(result);
+  }
+
+  @Override
   @Nullable
   public InputRowListPlusRawValues transform(@Nullable final InputRowListPlusRawValues row)
   {
@@ -129,7 +170,7 @@ public class Transformer
         final List<InputRow> inputRows = inputRowListPlusRawValues.getInputRows();
         final List<Map<String, Object>> inputVals = inputRowListPlusRawValues.getRawValuesList();
         for (int i = 0; i < size; i++) {
-          rowSupplierForValueMatcher.set(inputRows.get(i));
+          currentRow = inputRows.get(i);
           if (valueMatcher.matches(false)) {
             matchedRows.add(inputRows.get(i));
             matchedVals.add(inputVals.get(i));

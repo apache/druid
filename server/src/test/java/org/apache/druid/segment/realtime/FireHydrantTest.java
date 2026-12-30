@@ -20,20 +20,25 @@
 package org.apache.druid.segment.realtime;
 
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.segment.IncrementalIndexSegment;
 import org.apache.druid.segment.QueryableIndexSegment;
 import org.apache.druid.segment.ReferenceCountedSegmentProvider;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.TestIndex;
+import org.apache.druid.segment.incremental.IncrementalIndex;
+import org.apache.druid.segment.incremental.OnheapIncrementalIndex;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.timeline.SegmentId;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class FireHydrantTest extends InitializedNullHandlingTest
 {
@@ -41,7 +46,7 @@ public class FireHydrantTest extends InitializedNullHandlingTest
   private QueryableIndexSegment queryableIndexSegment;
   private FireHydrant hydrant;
 
-  @Before
+  @BeforeEach
   public void setup()
   {
     incrementalIndexSegment = new IncrementalIndexSegment(TestIndex.getIncrementalTestIndex(), SegmentId.dummy("test"));
@@ -52,52 +57,121 @@ public class FireHydrantTest extends InitializedNullHandlingTest
   }
 
   @Test
+  public void testIndexClosedListenerWaitsForLastReference() throws IOException
+  {
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    final AtomicBoolean closed = listenForIndexClosed(liveHydrant);
+    final Segment heldByQuery = liveHydrant.acquireSegment();
+    liveHydrant.swapSegment(null);
+    Assertions.assertTrue(liveHydrant.hasSwapped());
+    Assertions.assertFalse(closed.get(), "index must stay open while a query holds it");
+
+    heldByQuery.close();
+    Assertions.assertTrue(closed.get());
+  }
+
+  @Test
+  public void testIndexClosedListenerRunsOnSwapWithoutReferences()
+  {
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    final AtomicBoolean closed = listenForIndexClosed(liveHydrant);
+    Assertions.assertFalse(closed.get());
+
+    liveHydrant.swapSegment(null);
+    Assertions.assertTrue(closed.get());
+  }
+
+  @Test
+  public void testIndexClosedListenerRunsAtOnceWhenIndexIsClosedAlready()
+  {
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    liveHydrant.swapSegment(null);
+    Assertions.assertTrue(listenForIndexClosed(liveHydrant).get());
+  }
+
+  @Test
+  public void testIndexClosedListenerRunsAtOnceForSegmentHydrant()
+  {
+    Assertions.assertTrue(listenForIndexClosed(hydrant).get());
+  }
+
+  @Test
+  public void testHydrantDoesNotKeepClosedIndexReachable() throws InterruptedException
+  {
+    // Closing an index clears its rows but not its value dictionaries, so the hydrant must let go of it.
+    final FireHydrant liveHydrant = new FireHydrant(newIndex(), 0, SegmentId.dummy("test"));
+    final WeakReference<IncrementalIndex> index = new WeakReference<>(liveHydrant.getIndex());
+    liveHydrant.swapSegment(null);
+
+    for (int i = 0; i < 500 && index.get() != null; i++) {
+      System.gc();
+      Thread.sleep(10);
+    }
+    Assertions.assertNull(index.get());
+  }
+
+  private static AtomicBoolean listenForIndexClosed(final FireHydrant hydrant)
+  {
+    final AtomicBoolean closed = new AtomicBoolean();
+    hydrant.addIndexClosedListener(() -> closed.set(true));
+    return closed;
+  }
+
+  private static IncrementalIndex newIndex()
+  {
+    return new OnheapIncrementalIndex.Builder()
+        .setSimpleTestingIndexSchema(new CountAggregatorFactory("count"))
+        .setMaxRowCount(100)
+        .build();
+  }
+
+  @Test
   public void testAcquireSegmentNotSwapped()
   {
-    Assert.assertEquals(0, hydrant.getHydrantSegment().getNumReferences());
+    Assertions.assertEquals(0, hydrant.getHydrantSegment().getNumReferences());
     Segment segment = hydrant.acquireSegment();
-    Assert.assertNotNull(segment);
-    Assert.assertSame(incrementalIndexSegment, ((ReferenceCountedSegmentProvider.ReferenceClosingSegment) segment).getProvider().getBaseSegment());
-    Assert.assertEquals(1, hydrant.getHydrantSegment().getNumReferences());
+    Assertions.assertNotNull(segment);
+    Assertions.assertSame(incrementalIndexSegment, ((ReferenceCountedSegmentProvider.ReferenceClosingSegment) segment).getProvider().getBaseSegment());
+    Assertions.assertEquals(1, hydrant.getHydrantSegment().getNumReferences());
   }
 
   @Test
   public void testAcquireSegmentSwapped()
   {
     ReferenceCountedSegmentProvider incrementalSegmentReference = hydrant.getHydrantSegment();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
     hydrant.swapSegment(queryableIndexSegment);
     Segment segment = hydrant.acquireSegment();
-    Assert.assertNotNull(segment);
-    Assert.assertSame(queryableIndexSegment, ((ReferenceCountedSegmentProvider.ReferenceClosingSegment) segment).getProvider().getBaseSegment());
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
-    Assert.assertEquals(1, hydrant.getHydrantSegment().getNumReferences());
+    Assertions.assertNotNull(segment);
+    Assertions.assertSame(queryableIndexSegment, ((ReferenceCountedSegmentProvider.ReferenceClosingSegment) segment).getProvider().getBaseSegment());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(1, hydrant.getHydrantSegment().getNumReferences());
   }
 
   @Test
   public void testAcquireSegmentClosed()
   {
     hydrant.getHydrantSegment().close();
-    Assert.assertEquals(0, hydrant.getHydrantSegment().getNumReferences());
-    Throwable t = Assert.assertThrows(ISE.class, hydrant::acquireSegment);
-    Assert.assertEquals("segment.close() is called somewhere outside FireHydrant.swapSegment()", t.getMessage());
+    Assertions.assertEquals(0, hydrant.getHydrantSegment().getNumReferences());
+    Throwable t = Assertions.assertThrows(ISE.class, hydrant::acquireSegment);
+    Assertions.assertEquals("segment.close() is called somewhere outside FireHydrant.swapSegment()", t.getMessage());
   }
 
   @Test
   public void testGetSegmentForQuery() throws IOException
   {
     ReferenceCountedSegmentProvider incrementalSegmentReference = hydrant.getHydrantSegment();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
 
     Optional<Segment> maybeSegmentAndCloseable = hydrant.getSegmentForQuery(
         SegmentMapFunction.IDENTITY
     );
-    Assert.assertTrue(maybeSegmentAndCloseable.isPresent());
-    Assert.assertEquals(1, incrementalSegmentReference.getNumReferences());
+    Assertions.assertTrue(maybeSegmentAndCloseable.isPresent());
+    Assertions.assertEquals(1, incrementalSegmentReference.getNumReferences());
 
     Segment segmentAndCloseable = maybeSegmentAndCloseable.get();
     segmentAndCloseable.close();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
   }
 
   @Test
@@ -106,20 +180,20 @@ public class FireHydrantTest extends InitializedNullHandlingTest
     ReferenceCountedSegmentProvider incrementalSegmentReference = hydrant.getHydrantSegment();
     hydrant.swapSegment(queryableIndexSegment);
     ReferenceCountedSegmentProvider queryableSegmentReference = hydrant.getHydrantSegment();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
-    Assert.assertEquals(0, queryableSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, queryableSegmentReference.getNumReferences());
 
     Optional<Segment> maybeSegmentAndCloseable = hydrant.getSegmentForQuery(
         SegmentMapFunction.IDENTITY
     );
-    Assert.assertTrue(maybeSegmentAndCloseable.isPresent());
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
-    Assert.assertEquals(1, queryableSegmentReference.getNumReferences());
+    Assertions.assertTrue(maybeSegmentAndCloseable.isPresent());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(1, queryableSegmentReference.getNumReferences());
 
     Segment segmentAndCloseable = maybeSegmentAndCloseable.get();
     segmentAndCloseable.close();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
-    Assert.assertEquals(0, queryableSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, queryableSegmentReference.getNumReferences());
   }
 
   @Test
@@ -128,28 +202,28 @@ public class FireHydrantTest extends InitializedNullHandlingTest
     ReferenceCountedSegmentProvider incrementalSegmentReference = hydrant.getHydrantSegment();
     hydrant.swapSegment(null);
     ReferenceCountedSegmentProvider queryableSegmentReference = hydrant.getHydrantSegment();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
-    Assert.assertNull(queryableSegmentReference);
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertNull(queryableSegmentReference);
 
     Optional<Segment> maybeSegmentAndCloseable = hydrant.getSegmentForQuery(
         SegmentMapFunction.IDENTITY
     );
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
-    Assert.assertFalse(maybeSegmentAndCloseable.isPresent());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertFalse(maybeSegmentAndCloseable.isPresent());
   }
 
   @Test
   public void testGetSegmentForQueryButNotAbleToAcquireReferencesSegmentClosed()
   {
     ReferenceCountedSegmentProvider incrementalSegmentReference = hydrant.getHydrantSegment();
-    Assert.assertEquals(0, incrementalSegmentReference.getNumReferences());
+    Assertions.assertEquals(0, incrementalSegmentReference.getNumReferences());
     incrementalSegmentReference.close();
 
-    Throwable t = Assert.assertThrows(
+    Throwable t = Assertions.assertThrows(
         ISE.class,
         () -> hydrant.getSegmentForQuery(SegmentMapFunction.IDENTITY)
     );
-    Assert.assertEquals("segment.close() is called somewhere outside FireHydrant.swapSegment()", t.getMessage());
+    Assertions.assertEquals("segment.close() is called somewhere outside FireHydrant.swapSegment()", t.getMessage());
   }
 
   @Test

@@ -155,7 +155,7 @@ public class ArrayOfStringTuplesSerDe extends ArrayOfItemsSerDe<StringTuple>
   }
 
   @Override
-  public Class<?> getClassOfT()
+  public Class<StringTuple> getClassOfT()
   {
     return StringTuple.class;
   }
