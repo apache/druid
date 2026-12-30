@@ -175,7 +175,7 @@ public class KubernetesTaskRunner implements TaskLogStreamer, TaskRunner
     if (ownsExecutor && configManager != null) {
       configManager.addListener(
           KubernetesTaskRunnerDynamicConfig.CONFIG_KEY,
-          StringUtils.format(OBSERVER_KEY, Thread.currentThread().getId()),
+          StringUtils.format(OBSERVER_KEY, Thread.currentThread().threadId()),
           this::syncCapacityWithDynamicConfig
       );
     }
