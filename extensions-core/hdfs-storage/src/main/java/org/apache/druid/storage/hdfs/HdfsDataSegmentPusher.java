@@ -270,6 +270,9 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
 
         if (format == CompressionUtils.Format.NONE) {
           fs.copyFromLocalFile(false, true, new Path(inDir.toURI()), writePath);
+          if (useUniquePath) {
+            verifyCopiedDirectories(fs, inDir, writePath);
+          }
           size = FileUtils.getFileSize(inDir);
         } else {
           try (FSDataOutputStream out = fs.create(writePath)) {
@@ -306,6 +309,22 @@ public class HdfsDataSegmentPusher implements DataSegmentPusher
       }
 
       return dataSegment;
+    }
+  }
+
+  // Hadoop can silently discard a false mkdirs result, including for a nested directory.
+  // Direct writes have no subsequent rename to detect a missing destination.
+  private static void verifyCopiedDirectories(final FileSystem fs, final File source, final Path target) throws IOException
+  {
+    if (!fs.getFileStatus(target).isDirectory()) {
+      throw new IOE("Expected segment directory at [%s]", target);
+    }
+    final File[] directories = source.listFiles(File::isDirectory);
+    if (directories == null) {
+      throw new IOE("Unable to list segment directory [%s]", source);
+    }
+    for (final File directory : directories) {
+      verifyCopiedDirectories(fs, directory, new Path(target, directory.getName()));
     }
   }
 

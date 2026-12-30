@@ -48,6 +48,7 @@ import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.FileUtil;
 import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Options;
 import org.apache.hadoop.fs.Path;
@@ -556,13 +557,20 @@ public class HdfsDataSegmentPusherTest
     Assertions.assertEquals(2, conf.getInt("test.renames", 0));
 
     if (format == CompressionUtils.Format.NONE) {
-      conf.setBoolean("test.failOnce", true);
-      final DataSegment retried = pusher.push(segmentDir, segmentToPush, true);
-      final String retriedPath = retried.getLoadSpec().get("path").toString();
-      Assertions.assertFalse(new File(URI.create(conf.get("test.failedPath"))).exists());
-      Assertions.assertTrue(new File(URI.create(path)).isDirectory());
-      Assertions.assertArrayEquals(data, Files.toByteArray(new File(new File(URI.create(retriedPath)), "version.bin")));
-      Assertions.assertEquals(2, conf.getInt("test.renames", 0));
+      final File nested = new File(segmentDir, "nested");
+      Assertions.assertTrue(nested.mkdir());
+      Files.write(data, new File(nested, "payload"));
+      for (final String failure : new String[]{"_index", "nested", "afterCopy"}) {
+        conf.set("test.failure", failure);
+        final DataSegment retried = pusher.push(segmentDir, segmentToPush, true);
+        final File destination = new File(URI.create(retried.getLoadSpec().get("path").toString()));
+        Assertions.assertNull(conf.get("test.failure"));
+        Assertions.assertFalse(new File(URI.create(conf.get("test.failedPath"))).exists());
+        Assertions.assertTrue(new File(URI.create(path)).isDirectory());
+        Assertions.assertArrayEquals(data, Files.toByteArray(new File(destination, "version.bin")));
+        Assertions.assertArrayEquals(data, Files.toByteArray(new File(destination, "nested/payload")));
+        Assertions.assertEquals(2, conf.getInt("test.renames", 0));
+      }
     }
   }
 
@@ -572,12 +580,26 @@ public class HdfsDataSegmentPusherTest
     public void copyFromLocalFile(final boolean deleteSource, final boolean overwrite, final Path src, final Path dst)
         throws IOException
     {
-      super.copyFromLocalFile(deleteSource, overwrite, src, dst);
-      if (getConf().getBoolean("test.failOnce", false)) {
-        getConf().setBoolean("test.failOnce", false);
+      if (getConf().get("test.failure") != null) {
         getConf().set("test.failedPath", dst.toString());
+      }
+      // Follow FileSystem's copy path so mkdirs is invoked on this test filesystem.
+      FileUtil.copy(getRaw(), src, this, dst, deleteSource, overwrite, getConf());
+      if ("afterCopy".equals(getConf().get("test.failure"))) {
+        getConf().unset("test.failure");
         throw new IOException("Simulated copy failure");
       }
+    }
+
+    @Override
+    public boolean mkdirs(final Path dst) throws IOException
+    {
+      final String failure = getConf().get("test.failure");
+      if (failure != null && dst.getName().endsWith(failure)) {
+        getConf().unset("test.failure");
+        return false;
+      }
+      return super.mkdirs(dst);
     }
 
     @Override
