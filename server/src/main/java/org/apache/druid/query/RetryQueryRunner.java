@@ -52,6 +52,9 @@ public class RetryQueryRunner<T> implements QueryRunner<T>
   private final RetryQueryRunnerConfig config;
   private final ObjectMapper jsonMapper;
 
+  private static final TypeReference<List<SegmentDescriptor>> TYPE_REFERENCE_SEGMENT_DESCRIPTOR_LIST =
+      new TypeReference<>() {};
+
   /**
    * Runnable executed after the broker creates the query distribution tree for the first attempt. This is only
    * for testing and must not be used in production code.
@@ -167,7 +170,7 @@ public class RetryQueryRunner<T> implements QueryRunner<T>
 
     return jsonMapper.convertValue(
         maybeMissingSegments,
-        new TypeReference<>() {}
+        TYPE_REFERENCE_SEGMENT_DESCRIPTOR_LIST
     );
   }
 
