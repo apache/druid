@@ -110,6 +110,40 @@ data that is already stored. See
 [Catalog-based compaction](../development/extensions-core/catalog.md#catalog-based-compaction) for exactly which table
 properties take effect and which are ignored.
 
+### Configure row limits
+
+For inline compaction configurations, use `tuningConfig.partitionsSpec` to set row limits. The following example uses dynamic partitioning to limit each segment to 5 million rows.
+
+```json
+{
+  "dataSource": "wikipedia",
+  "tuningConfig": {
+    "partitionsSpec": {
+      "type": "dynamic",
+      "maxRowsPerSegment": 5000000
+    }
+  }
+}
+```
+
+:::warning
+The top-level `maxRowsPerSegment` property and `tuningConfig.maxTotalRows` are deprecated and will be removed in a future release.
+Use `tuningConfig.partitionsSpec` instead.
+:::
+
+For dynamic partitioning, move each configured value to its replacement.
+
+| Legacy property | Replacement |
+|---|---|
+| `maxRowsPerSegment` | `tuningConfig.partitionsSpec.maxRowsPerSegment` |
+| `tuningConfig.maxTotalRows` | `tuningConfig.partitionsSpec.maxTotalRows` |
+
+If you haven't specified `maxTotalRows`, leave it unset to preserve the compaction engine's default. MSQ compaction does not support `maxTotalRows`.
+
+If you already set `tuningConfig.partitionsSpec`, it takes precedence over the deprecated properties. Remove the deprecated properties without overwriting the values in `partitionsSpec`.
+
+Update saved compaction configurations and any scripts that generate them before upgrading to a release that removes these properties.
+
 ## Auto-compaction using compaction supervisors
 
 :::info
