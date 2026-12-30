@@ -1044,10 +1044,9 @@
     <cve>CVE-2026-118042</cve>
   </suppress>
 
-  <suppress until="2027-03-30Z">
-    <!-- Temporary risk acceptance while the DataSketches upgrade is pending.
-         Druid can ingest prebuilt sketches, and deserializing untrusted sketches can exhaust resources.
-         Remove when Druid ships the fix from DataSketches 9.1.0 or a verified backport.
+  <suppress until="2027-04-30Z">
+    <!-- Druid can ingest prebuilt sketches, and deserializing untrusted sketches can exhaust resources.
+         Remove when Druid ships DataSketches 9.1.0 or higher.
          Upgrade tracking: https://github.com/apache/druid/issues/21147 -->
     <notes><![CDATA[
       file name: datasketches-java-6.0.0.jar
