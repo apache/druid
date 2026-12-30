@@ -22,6 +22,8 @@ package org.apache.druid.iceberg.input;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.Iterators;
+import com.google.common.collect.Lists;
 import org.apache.druid.common.config.Configs;
 import org.apache.druid.data.input.InputFormat;
 import org.apache.druid.data.input.InputRow;
@@ -39,12 +41,13 @@ import org.apache.druid.iceberg.filter.IcebergFilter;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.druid.utils.Streams;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.TableScan;
-import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.util.PropertyUtil;
 import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
@@ -54,9 +57,11 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.function.ToLongFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -609,12 +614,16 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
   }
 
   /**
-   * Scans the table through Iceberg's vectorized Arrow reader. Parquet only, and not splittable:
-   * there is no data file list to hand out, so all rows are read by a single task. Delete files are
-   * not supported by this mode; see {@link IcebergArrowInputSourceReader}.
+   * Scans the table through Iceberg's vectorized Arrow reader. Parquet only. The scan is planned once, and its file
+   * scan tasks are grouped into splits that {@link IcebergArrowSplitInputSource} reads, so that the table can be read
+   * by many tasks. Delete files are not supported by this mode; see {@link IcebergArrowInputSourceReader}.
    */
   private class ArrowDelegate implements InputSourceDelegate
   {
+    /** Planned once and reused, so that every reader and every split of this source reads the same snapshot. */
+    @Nullable
+    private IcebergArrowScanPlan plan;
+
     @Override
     public boolean needsFormat()
     {
@@ -624,7 +633,7 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
     @Override
     public boolean isSplittable()
     {
-      return false;
+      return true;
     }
 
     @Override
@@ -634,27 +643,12 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
         File temporaryDirectory
     )
     {
-      final Table table = retrieveTable();
-      TableScan scan = table.newScan().caseSensitive(icebergCatalog.isCaseSensitive());
-      if (icebergFilter != null) {
-        scan = icebergFilter.filter(scan);
-      }
-      if (snapshotTime != null) {
-        scan = scan.asOfTime(snapshotTime.getMillis());
-      }
-      if (icebergFilter != null) {
-        icebergCatalog.enforceResidualMode(scan, residualFilterMode);
-      }
-      validateParquetOnly(scan);
-
+      final IcebergArrowScanPlan scanPlan = plan();
       return new IcebergArrowInputSourceReader(
-          table,
-          icebergFilter,
-          snapshotTime,
+          () -> scanPlan,
           icebergCatalog.isCaseSensitive(),
           inputRowSchema,
-          arrowBatchSize,
-          residualFilterMode
+          arrowBatchSize
       );
     }
 
@@ -664,19 +658,33 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
         @Nullable SplitHintSpec splitHintSpec
     )
     {
-      return Stream.of(new InputSplit<>(Collections.emptyList()));
+      final IcebergArrowScanPlan scanPlan = plan();
+      if (scanPlan.getTasks().isEmpty()) {
+        return Stream.empty();
+      }
+      final long snapshotId = scanPlan.getSnapshotId();
+      final int readSchemaId = scanPlan.getReadSchema().schemaId();
+      return Streams.sequentialStreamFrom(groupTasks(scanPlan, splitHintSpec))
+                    .map(tasks -> Lists.transform(tasks, IcebergArrowSplits::toJson))
+                    .map(tasks -> new InputSplit<>(IcebergArrowSplits.encode(snapshotId, readSchemaId, tasks)));
     }
 
     @Override
     public int estimateNumSplits(InputFormat inputFormat, @Nullable SplitHintSpec splitHintSpec)
     {
-      return 1;
+      return Iterators.size(groupTasks(plan(), splitHintSpec));
     }
 
     @Override
     public InputSource withSplit(InputSplit<List<String>> inputSplit)
     {
-      return IcebergInputSource.this;
+      return IcebergArrowSplitInputSource.fromSplit(
+          icebergCatalog,
+          namespace,
+          tableName,
+          inputSplit.get(),
+          arrowBatchSize
+      );
     }
 
     @Override
@@ -685,31 +693,38 @@ public class IcebergInputSource implements SplittableInputSource<List<String>>
       return splitHintSpec == null ? SplittableInputSource.DEFAULT_SPLIT_HINT_SPEC : splitHintSpec;
     }
 
-    /**
-     * Iceberg's Arrow reader only supports Parquet. Checked against table metadata so a mixed-format or
-     * ORC/Avro table fails with a clear message instead of an obscure error inside Arrow.
-     */
-    private void validateParquetOnly(final TableScan scan)
+    private IcebergArrowScanPlan plan()
     {
-      try (CloseableIterable<FileScanTask> fileTasks = scan.planFiles()) {
-        for (final FileScanTask fileTask : fileTasks) {
-          final FileFormat format = fileTask.file().format();
-          if (format != FileFormat.PARQUET) {
-            throw DruidException.forPersona(DruidException.Persona.USER)
-                                .ofCategory(DruidException.Category.UNSUPPORTED)
-                                .build(
-                                    "Arrow reader supports only Parquet data files, but table[%s.%s] has a"
-                                    + " data file in format[%s]. Set useArrowReader to false for this table.",
-                                    namespace,
-                                    tableName,
-                                    format
-                                );
-          }
-        }
+      if (plan == null) {
+        plan = IcebergArrowScanPlan.plan(
+            retrieveTable(),
+            icebergFilter,
+            snapshotTime,
+            icebergCatalog.isCaseSensitive(),
+            residualFilterMode
+        );
       }
-      catch (IOException e) {
-        throw new UncheckedIOException(e);
-      }
+      return plan;
+    }
+
+    /**
+     * Groups the tasks biggest first, so that the groups come out even. As in Iceberg's own split planning, each task
+     * weighs at least the table's open file cost, so that many small files spread over many splits.
+     */
+    private Iterator<List<FileScanTask>> groupTasks(
+        final IcebergArrowScanPlan scanPlan,
+        @Nullable final SplitHintSpec splitHintSpec
+    )
+    {
+      final long openFileCost = PropertyUtil.propertyAsLong(
+          scanPlan.getTable().properties(),
+          TableProperties.SPLIT_OPEN_FILE_COST,
+          TableProperties.SPLIT_OPEN_FILE_COST_DEFAULT
+      );
+      final ToLongFunction<FileScanTask> weight = task -> Math.max(task.length(), openFileCost);
+      final List<FileScanTask> tasks = new ArrayList<>(scanPlan.getTasks());
+      tasks.sort(Comparator.comparingLong(weight).reversed());
+      return IcebergArrowSplits.group(tasks, weight, getSplitHintSpecOrDefault(splitHintSpec));
     }
   }
 

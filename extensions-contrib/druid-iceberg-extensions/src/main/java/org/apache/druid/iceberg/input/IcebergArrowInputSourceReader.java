@@ -19,6 +19,7 @@
 
 package org.apache.druid.iceberg.input;
 
+import com.google.common.base.Suppliers;
 import com.google.common.collect.Maps;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.druid.data.input.ColumnsFilter;
@@ -32,8 +33,8 @@ import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.iceberg.filter.IcebergFilter;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
+import org.apache.iceberg.BaseCombinedScanTask;
 import org.apache.iceberg.CombinedScanTask;
-import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableScan;
@@ -43,15 +44,16 @@ import org.apache.iceberg.arrow.vectorized.ColumnarBatch;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
-import org.apache.iceberg.util.TableScanUtil;
 import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -61,7 +63,8 @@ import java.util.stream.Collectors;
  * the resulting {@link ColumnarBatch} batches and maps them to {@link MapBasedInputRow}.
  *
  * Column projection and predicate push-down are applied at scan planning time so only requested
- * columns and matching files are read from storage.
+ * columns and matching files are read from storage. The reader either plans the scan itself, or reads the
+ * tasks of a plan made elsewhere, such as one split of the scan.
  *
  * Note: iceberg-arrow currently supports Parquet data files only. ORC and Avro files will throw
  * {@link UnsupportedOperationException} at read time. Delete-file snapshots are rejected because
@@ -71,15 +74,10 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
 {
   static final int DEFAULT_BATCH_SIZE = 1024;
 
-  private final Table table;
-  @Nullable
-  private final IcebergFilter icebergFilter;
-  @Nullable
-  private final DateTime snapshotTime;
+  private final Supplier<IcebergArrowScanPlan> planSupplier;
   private final boolean caseSensitive;
   private final InputRowSchema schema;
   private final int batchSize;
-  private final ResidualFilterMode residualFilterMode;
 
   public IcebergArrowInputSourceReader(
       final Table table,
@@ -103,26 +101,40 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
       final ResidualFilterMode residualFilterMode
   )
   {
-    this.table = table;
-    this.icebergFilter = icebergFilter;
-    this.snapshotTime = snapshotTime;
+    this(
+        () -> IcebergArrowScanPlan.plan(table, icebergFilter, snapshotTime, caseSensitive, residualFilterMode),
+        caseSensitive,
+        schema,
+        batchSize
+    );
+  }
+
+  /**
+   * Reads the tasks of a plan made elsewhere, such as the tasks of one split. The supplier is called once, on the
+   * first read, so a reader that is created but never read does not touch the catalog.
+   */
+  IcebergArrowInputSourceReader(
+      final Supplier<IcebergArrowScanPlan> planSupplier,
+      final boolean caseSensitive,
+      final InputRowSchema schema,
+      final int batchSize
+  )
+  {
+    this.planSupplier = Suppliers.memoize(planSupplier::get);
     this.caseSensitive = caseSensitive;
     this.schema = schema;
     this.batchSize = batchSize;
-    this.residualFilterMode = residualFilterMode;
   }
 
   @Override
   public CloseableIterator<InputRow> read(@Nullable final InputStats inputStats) throws IOException
   {
-    final TableScan scan = buildScan();
-    validateNoDeleteFiles(scan);
-    validateDecimalPrecision(scan);
-    final CloseableIterable<CombinedScanTask> tasks = TableScanUtil.planTasks(
-        scan.planFiles(),
-        scan.targetSplitSize(),
-        scan.splitLookback(),
-        scan.splitOpenFileCost()
+    final IcebergArrowScanPlan plan = planSupplier.get();
+    final Schema readSchema = projectedSchema(plan.getReadSchema());
+    validateDecimalPrecision(readSchema);
+    final TableScan scan = plan.getTable().newScan().caseSensitive(caseSensitive).project(readSchema);
+    final CloseableIterable<CombinedScanTask> tasks = CloseableIterable.withNoopClose(
+        Collections.singletonList(new BaseCombinedScanTask(plan.getTasks()))
     );
     final ClassLoader extensionClassLoader = IcebergArrowInputSourceReader.class.getClassLoader();
     final ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
@@ -158,25 +170,9 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     }
   }
 
-  private void validateNoDeleteFiles(final TableScan scan) throws IOException
+  private static void validateDecimalPrecision(final Schema readSchema)
   {
-    try (CloseableIterable<FileScanTask> fileTasks = scan.planFiles()) {
-      for (FileScanTask fileTask : fileTasks) {
-        if (!fileTask.deletes().isEmpty()) {
-          throw DruidException.forPersona(DruidException.Persona.USER)
-                              .ofCategory(DruidException.Category.UNSUPPORTED)
-                              .build(
-                                  "Arrow reader does not support Iceberg snapshots with delete files. "
-                                  + "Use a delete-aware input path."
-                              );
-        }
-      }
-    }
-  }
-
-  private void validateDecimalPrecision(final TableScan scan)
-  {
-    for (final Types.NestedField field : scan.schema().columns()) {
+    for (final Types.NestedField field : readSchema.columns()) {
       if (field.type().typeId() == Type.TypeID.DECIMAL
           && ((Types.DecimalType) field.type()).precision() > 18) {
         throw DruidException.forPersona(DruidException.Persona.USER)
@@ -216,25 +212,13 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     };
   }
 
-  private TableScan buildScan()
+  private Schema projectedSchema(final Schema readSchema)
   {
-    TableScan scan = table.newScan().caseSensitive(caseSensitive);
-
-    if (snapshotTime != null) {
-      scan = scan.asOfTime(snapshotTime.getMillis());
+    final List<String> projection = projectedColumns(readSchema);
+    if (projection == null) {
+      return readSchema;
     }
-
-    final List<String> projection = projectedColumns(scan.schema());
-    if (projection != null) {
-      scan = scan.select(projection);
-    }
-    if (icebergFilter != null) {
-      scan = icebergFilter.filter(scan);
-      if (residualFilterMode == ResidualFilterMode.IGNORE) {
-        scan = scan.ignoreResiduals();
-      }
-    }
-    return scan;
+    return caseSensitive ? readSchema.select(projection) : readSchema.caseInsensitiveSelect(projection);
   }
 
   /** Projection authority is ColumnsFilter, not DimensionsSpec. Mirrors DeltaInputSource#pruneSchema. */
@@ -274,7 +258,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
         event.put(field.name(), extractValue(column, field.type(), rowIdx));
       }
     }
-    final long timestamp = schema.getTimestampSpec().extractTimestamp(event).getMillis();
+    final long timestamp = MapInputRowParser.parseTimestamp(schema.getTimestampSpec(), event).getMillis();
     return new MapBasedInputRow(timestamp, dimensions, event);
   }
 
@@ -353,6 +337,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     private ColumnarBatch currentBatch = null;
     private int rowIndexInBatch = 0;
     private boolean exhausted = false;
+    private boolean closed = false;
 
     ArrowInputRowIterator(
         final org.apache.iceberg.io.CloseableIterator<ColumnarBatch> batchIter,
@@ -455,6 +440,11 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     @Override
     public void close() throws IOException
     {
+      // Callers may close twice, but Iceberg's scan planning fails if its tasks are closed twice.
+      if (closed) {
+        return;
+      }
+      closed = true;
       final ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
       try {
         Thread.currentThread().setContextClassLoader(extensionClassLoader);

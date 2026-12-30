@@ -266,7 +266,9 @@ Note the following when `useArrowReader` is `true`:
 - The table must store its data files as Parquet. Ingestion fails with an error if it finds a data file in any other format.
 - `warehouseSource` is not required and is unused. It is still required when `useArrowReader` is `false`.
 - No `inputFormat` is needed, since the reader works from Iceberg metadata.
-- The input source is not splittable, so the table is read by a single task even in a parallel ingestion. Keep `useArrowReader` set to `false` if you rely on parallel batch ingestion for throughput.
+- The input source is splittable. Druid plans the table scan once and groups its file scan tasks into splits with the `splitHintSpec`, so parallel batch ingestion and SQL-based ingestion read the table with many tasks. Data files larger than the table's `read.split.target-size` (default 128 MiB) are split at Parquet row group boundaries. When grouping, each file counts as at least `read.split.open-file-cost` (default 4 MiB). For example, `"splitHintSpec": {"type": "maxSize", "maxNumFiles": 1}` reads each file, or each piece of a large file, in its own subtask.
+- Every task reads the snapshot and schema from when the scan was planned, even if the table changes during ingestion.
+- Upgrade all Druid services before you run parallel ingestion with `useArrowReader`, because older tasks can't read the new splits.
 - The Arrow reader does not support Iceberg V2 delete files. Ingestion fails with an error if the snapshot contains delete files; use the default (non-Arrow) reader for V2 tables with deletes.
 
 ## Known limitations
