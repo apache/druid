@@ -21,6 +21,7 @@ package org.apache.druid.client.indexing;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.netty.util.SuppressForbidden;
 import org.apache.druid.data.input.SplitHintSpec;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.indexer.partitions.PartitionsSpec;
@@ -80,6 +81,7 @@ public class ClientCompactionTaskQueryTuningConfig
   @Nullable
   private final AppendableIndexSpec appendableIndexSpec;
 
+  @SuppressForbidden(reason = "DataSourceCompactionConfig#getMaxRowsPerSegment")
   public static ClientCompactionTaskQueryTuningConfig from(
       DataSourceCompactionConfig compactionConfig
   )
@@ -87,10 +89,12 @@ public class ClientCompactionTaskQueryTuningConfig
     if (compactionConfig == null) {
       return from(null, null, null);
     } else {
+      // Preserve the legacy value for external callers; execution uses the resolved partitionsSpec.
       return from(compactionConfig.getTuningConfig(), compactionConfig.getMaxRowsPerSegment(), null);
     }
   }
 
+  @SuppressForbidden(reason = "ClientCompactionTaskQueryTuningConfig#getMaxTotalRows")
   public static ClientCompactionTaskQueryTuningConfig from(
       @Nullable UserCompactionTaskQueryTuningConfig userCompactionTaskQueryTuningConfig,
       @Nullable Integer maxRowsPerSegment,
@@ -105,7 +109,7 @@ public class ClientCompactionTaskQueryTuningConfig
           null,
           null,
           null,
-          null,
+          resolvePartitionsSpec(null, maxRowsPerSegment),
           null,
           null,
           null,
@@ -131,7 +135,7 @@ public class ClientCompactionTaskQueryTuningConfig
           userCompactionTaskQueryTuningConfig.getMaxBytesInMemory(),
           userCompactionTaskQueryTuningConfig.getMaxTotalRows(),
           userCompactionTaskQueryTuningConfig.getSplitHintSpec(),
-          userCompactionTaskQueryTuningConfig.getPartitionsSpec(),
+          resolvePartitionsSpec(userCompactionTaskQueryTuningConfig, maxRowsPerSegment),
           userCompactionTaskQueryTuningConfig.getIndexSpec(),
           userCompactionTaskQueryTuningConfig.getIndexSpecForIntermediatePersists(),
           userCompactionTaskQueryTuningConfig.getMaxPendingPersists(),
@@ -147,6 +151,26 @@ public class ClientCompactionTaskQueryTuningConfig
           userCompactionTaskQueryTuningConfig.getMaxColumnsToMerge()
       );
     }
+  }
+
+  /**
+   * Converts legacy row limits into a partition specification. An explicit specification takes precedence, and
+   * omitted limits remain unresolved so each compaction engine can apply its own rules.
+   */
+  @Nullable
+  public static PartitionsSpec resolvePartitionsSpec(
+      @Nullable final ClientCompactionTaskQueryTuningConfig tuningConfig,
+      @Nullable final Integer maxRowsPerSegment
+  )
+  {
+    if (tuningConfig != null && tuningConfig.partitionsSpec != null) {
+      return tuningConfig.partitionsSpec;
+    }
+    final Integer rows = maxRowsPerSegment != null
+                         ? maxRowsPerSegment
+                         : tuningConfig == null ? null : tuningConfig.maxRowsPerSegment;
+    final Long totalRows = tuningConfig == null ? null : tuningConfig.maxTotalRows;
+    return rows == null && totalRows == null ? null : new DynamicPartitionsSpec(rows, totalRows);
   }
 
   @JsonCreator

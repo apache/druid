@@ -54,7 +54,7 @@ curl -X POST http://localhost:8081/druid/indexer/v1/task \
 ```
 
 :::info
- `maxRowsPerSegment` in the tutorial ingestion spec is set to 1000 to generate multiple segments per hour for demonstration purposes. Do not use this spec in production.
+ `tuningConfig.partitionsSpec.maxRowsPerSegment` in the tutorial ingestion spec is set to 1000 to generate multiple segments per hour for demonstration purposes. Do not use this spec in production.
 :::
 
 After the ingestion completes, navigate to [http://localhost:8888/unified-console.html#datasources](http://localhost:8888/unified-console.html#datasources) in a browser to see the new datasource in the web console.
@@ -103,7 +103,7 @@ This compacts all segments for the interval `2015-09-12/2015-09-13` in the `comp
 
 The parameters in the `tuningConfig` control the maximum number of rows present in each compacted segment and thus affect the number of segments in the compacted set.
 
-This datasource only has 39,244 rows. 39,244 is below the default limit of 5,000,000 `maxRowsPerSegment` for [dynamic partitioning](../ingestion/native-batch.md#dynamic-partitioning). Therefore, Druid only creates one compacted segment per hour.
+This datasource only has 39,244 rows. 39,244 is below the default limit of 5,000,000 for `tuningConfig.partitionsSpec.maxRowsPerSegment` with [dynamic partitioning](../ingestion/native-batch.md#dynamic-partitioning). Therefore, Druid only creates one compacted segment per hour.
 
 Submit the compaction task now:
 

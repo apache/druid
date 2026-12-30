@@ -63,7 +63,9 @@ You can perform manual compaction where you submit a one-time compaction task fo
  Note: Use `granularitySpec` over `segmentGranularity` and only set one of these values. If you specify different values for these in the same compaction spec, the task fails.
 :::
 
-To control the number of result segments per time chunk, you can set [`maxRowsPerSegment`](../ingestion/native-batch.md#partitionsspec) or [`numShards`](../ingestion/native-batch.md#tuningconfig).
+To control the number of result segments per time chunk, set [`tuningConfig.partitionsSpec.maxRowsPerSegment`](../ingestion/native-batch.md#partitionsspec) or [`tuningConfig.partitionsSpec.numShards`](../ingestion/native-batch.md#partitionsspec).
+
+The legacy `tuningConfig.maxRowsPerSegment` and `tuningConfig.maxTotalRows` properties remain supported in this release but will be removed in a future release. Use `tuningConfig.partitionsSpec` instead. Manual compaction uses the same legacy-field conversion as native batch ingestion.
 
 :::info
  You can run multiple compaction tasks in parallel. For example, if you want to compact the data for a year, you are not limited to running a single task for the entire year. You can run 12 compaction tasks with month-long intervals.

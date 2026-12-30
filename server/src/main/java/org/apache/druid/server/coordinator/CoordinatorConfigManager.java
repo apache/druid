@@ -31,6 +31,7 @@ import org.apache.druid.common.config.Configs;
 import org.apache.druid.common.config.JacksonConfigManager;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InternalServerError;
+import org.apache.druid.error.InvalidInput;
 import org.apache.druid.error.NotFound;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -195,7 +196,13 @@ public class CoordinatorConfigManager
       AuditInfo auditInfo
   )
   {
-    UnaryOperator<DruidCompactionConfig> callable = current -> current.withDatasourceConfig(config);
+    UnaryOperator<DruidCompactionConfig> callable = current -> {
+      final CompactionConfigValidationResult validation = config.validate(current.clusterConfig());
+      if (!validation.isValid()) {
+        throw InvalidInput.exception("%s", validation.getReason());
+      }
+      return current.withDatasourceConfig(config);
+    };
     return updateConfigHelper(callable, auditInfo);
   }
 

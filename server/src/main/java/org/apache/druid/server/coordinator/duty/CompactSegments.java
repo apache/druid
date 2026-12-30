@@ -395,7 +395,7 @@ public class CompactSegments implements CoordinatorCustomDuty
         config.getTaskPriority(),
         ClientCompactionTaskQueryTuningConfig.from(
             config.getTuningConfig(),
-            config.getMaxRowsPerSegment(),
+            null,
             config.getMetricsSpec() != null
         ),
         granularitySpec,
