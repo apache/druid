@@ -47,6 +47,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -86,11 +87,35 @@ public class SegmentLoadDropHandler
 
   private static final class SegmentLoadState
   {
-    private int count;
     private long dropGeneration;
     private long latestLoadDropGeneration;
     private boolean latestLoadAnnounced;
     private boolean dirtyUnannounced;
+    private final TreeMap<Long, Integer> activeLoadsByGeneration = new TreeMap<>();
+
+    private void registerLoad(long startDropGeneration)
+    {
+      latestLoadDropGeneration = startDropGeneration;
+      activeLoadsByGeneration.merge(startDropGeneration, 1, Integer::sum);
+    }
+
+    private boolean unregisterLoad(long startDropGeneration)
+    {
+      final Integer current = activeLoadsByGeneration.get(startDropGeneration);
+      if (current != null) {
+        if (current <= 1) {
+          activeLoadsByGeneration.remove(startDropGeneration);
+        } else {
+          activeLoadsByGeneration.put(startDropGeneration, current - 1);
+        }
+      }
+      return activeLoadsByGeneration.isEmpty();
+    }
+
+    private boolean hasStaleActiveLoad()
+    {
+      return !activeLoadsByGeneration.isEmpty() && activeLoadsByGeneration.firstKey() < dropGeneration;
+    }
   }
 
   // Keep history of load/drop request status in a LRU cache to maintain idempotency if same request shows up
@@ -182,9 +207,11 @@ public class SegmentLoadDropHandler
       synchronized (segmentDropLock) {
         currentDropLatch = segmentDropLatches.remove(segment);
         final SegmentLoadState state = inFlightLoads.computeIfAbsent(segment, s -> new SegmentLoadState());
-        state.count++;
         startDropGeneration = state.dropGeneration;
-        state.latestLoadDropGeneration = state.dropGeneration;
+        state.registerLoad(startDropGeneration);
+        if (currentDropLatch != null && !state.latestLoadAnnounced) {
+          state.dirtyUnannounced = true;
+        }
       }
 
       final boolean abortedByDrop;
@@ -213,8 +240,8 @@ public class SegmentLoadDropHandler
             droppedDuringLoad = (state != null && state.dropGeneration != startDropGeneration)
                 || segmentDropLatches.containsKey(segment);
             final boolean unannouncedByDrop = droppedDuringLoad
-                || (currentDropLatch != null && !announcedSinceStart)
-                || (state != null && state.dirtyUnannounced);
+                || (state != null && state.dirtyUnannounced)
+                || (state != null && state.hasStaleActiveLoad() && !announcedSinceStart);
             keepServing = !unannouncedByDrop && segmentManager.isSegmentLoaded(segment);
           }
           if (keepServing) {
@@ -261,7 +288,7 @@ public class SegmentLoadDropHandler
       finally {
         synchronized (segmentDropLock) {
           final SegmentLoadState state = inFlightLoads.get(segment);
-          if (state != null && --state.count == 0) {
+          if (state != null && state.unregisterLoad(startDropGeneration)) {
             inFlightLoads.remove(segment);
           }
         }
