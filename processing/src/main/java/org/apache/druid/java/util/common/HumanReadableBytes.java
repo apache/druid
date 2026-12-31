@@ -48,6 +48,9 @@ public class HumanReadableBytes
     if (bytes > Integer.MAX_VALUE) {
       throw new ISE("Number [%d] exceeds range of Integer.MAX_VALUE", bytes);
     }
+    if (bytes < Integer.MIN_VALUE) {
+      throw new ISE("Number [%d] is below Integer.MIN_VALUE", bytes);
+    }
 
     return (int) bytes;
   }
@@ -232,7 +235,8 @@ public class HumanReadableBytes
     final long value;
     try {
       // Spaces are allowed between the number and the unit, such as "1 MiB"
-      final String digits = number.substring(start, lastDigitIndex + 1);
+      // Keep the sign through scaling: the magnitude of Long.MIN_VALUE cannot fit in a positive long.
+      final String digits = number.substring(0, lastDigitIndex + 1);
       value = Long.parseLong(base > 1 ? digits.stripTrailing() : digits);
     }
     catch (NumberFormatException e) {
@@ -242,8 +246,7 @@ public class HumanReadableBytes
     try {
       // Math.multiplyExact catches every overflow, including those that wrap around to a positive value which the
       // previous "value < base" check missed (e.g. 20000000000000000k).
-      final long result = Math.multiplyExact(value, base);
-      return start == 0 ? result : -result;
+      return Math.multiplyExact(value, base);
     }
     catch (ArithmeticException e) {
       throw new IAE("Number overflow: %s", number);
