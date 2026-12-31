@@ -1201,6 +1201,89 @@ public class SegmentLoadDropHandlerTest
     }
   }
 
+  @Test
+  @Timeout(value = 60_000L, unit = TimeUnit.MILLISECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+  public void testFailedLoadWithStaleActiveLoadDoesNotRemoveAnnouncedSameGenerationRetry() throws Exception
+  {
+    final DataSegment segment = makeSegment("failed_stale_retry_race", "1", Intervals.of("P1d/2011-04-01"));
+    final AtomicInteger loadCalls = new AtomicInteger(0);
+    final AtomicInteger dropCalls = new AtomicInteger(0);
+    final CountDownLatch load1Started = new CountDownLatch(1);
+    final CountDownLatch releaseLoad1 = new CountDownLatch(1);
+    final CountDownLatch load2Started = new CountDownLatch(1);
+    final CountDownLatch releaseLoad2 = new CountDownLatch(1);
+
+    final TestSegmentCacheManager cacheManager = new TestSegmentCacheManager()
+    {
+      @Override
+      public DataSegment load(DataSegment seg) throws SegmentLoadingException
+      {
+        if (seg.equals(segment)) {
+          final int call = loadCalls.incrementAndGet();
+          if (call == 1) {
+            load1Started.countDown();
+            awaitLatch(releaseLoad1, "release stale load 1 for [" + seg.getId() + "]");
+          } else if (call == 2) {
+            load2Started.countDown();
+            awaitLatch(releaseLoad2, "release failing load 2 for [" + seg.getId() + "]");
+            throw new SegmentLoadingException("Simulated failure for load 2 [%s]", seg.getId());
+          }
+        }
+        return super.load(seg);
+      }
+
+      @Override
+      public void drop(DataSegment seg)
+      {
+        if (seg.equals(segment)) {
+          dropCalls.incrementAndGet();
+        }
+        super.drop(seg);
+      }
+    };
+
+    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+      // Load 1 starts at generation 0 and remains active across the drop.
+      final CountDownLatch load1Done = new CountDownLatch(1);
+      harness.normalExec.submit(() -> harness.handler.addSegment(segment, load1Done::countDown, SegmentLoadingMode.NORMAL));
+      Assertions.assertTrue(load1Started.await(10, TimeUnit.SECONDS));
+
+      // Drop completes, bumping dropGeneration to 1 while load 1 is still active.
+      harness.handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+      Assertions.assertEquals(1, dropCalls.get());
+
+      // Load 2 starts at generation 1 and pauses before failing.
+      final CountDownLatch load2Done = new CountDownLatch(1);
+      harness.normalExec.submit(() -> harness.handler.addSegment(segment, load2Done::countDown, SegmentLoadingMode.NORMAL));
+      Assertions.assertTrue(load2Started.await(10, TimeUnit.SECONDS));
+
+      // Same-generation retry (load 3) succeeds and announces the segment while load 2 is still in flight.
+      final CountDownLatch load3Done = new CountDownLatch(1);
+      harness.normalExec.submit(() -> harness.handler.addSegment(segment, load3Done::countDown, SegmentLoadingMode.NORMAL));
+      Assertions.assertTrue(load3Done.await(10, TimeUnit.SECONDS));
+      Assertions.assertTrue(harness.announced.contains(segment), "Retry load 3 should have announced the segment");
+      Assertions.assertTrue(harness.segmentManager.isSegmentLoaded(segment), "Retry load 3 segment must be loaded");
+
+      // Now let load 2 fail; it must not unannounce or drop load 3's live segment.
+      releaseLoad2.countDown();
+      Assertions.assertTrue(load2Done.await(10, TimeUnit.SECONDS));
+      Assertions.assertTrue(harness.announced.contains(segment), "Retry load 3 segment must remain announced");
+      Assertions.assertTrue(harness.segmentManager.isSegmentLoaded(segment), "Retry load 3 segment must remain loaded");
+      Assertions.assertEquals(
+          1,
+          dropCalls.get(),
+          "Failed load must not drop a segment announced by a same-generation retry"
+      );
+
+      // Releasing stale load 1 must also leave load 3's segment intact.
+      releaseLoad1.countDown();
+      Assertions.assertTrue(load1Done.await(10, TimeUnit.SECONDS));
+      Assertions.assertTrue(harness.announced.contains(segment), "Retry load 3 segment must remain announced");
+      Assertions.assertTrue(harness.segmentManager.isSegmentLoaded(segment), "Retry load 3 segment must remain loaded");
+      Assertions.assertEquals(1, dropCalls.get());
+    }
+  }
+
   private static void awaitLatch(CountDownLatch latch, String description) throws SegmentLoadingException
   {
     try {

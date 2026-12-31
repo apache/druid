@@ -232,17 +232,41 @@ public class SegmentLoadDropHandler
           // reload, not a new load, and we only want to discard the half-materialized state a failed *new* load leaves
           // behind. However, if a drop arrived during this load, a pending drop was cancelled, or an aborted load left
           // the segment unannounced, the segment is not being served and must still be cleaned up.
-          final boolean droppedDuringLoad;
           final boolean keepServing;
+          final boolean delegateToDroppedCleanup;
+          final SegmentDropLatch dropLatchToExecute;
           synchronized (segmentDropLock) {
             final SegmentLoadState state = inFlightLoads.get(segment);
             final boolean announcedSinceStart = state != null && state.latestLoadAnnounced;
-            droppedDuringLoad = (state != null && state.dropGeneration != startDropGeneration)
+            final boolean droppedDuringLoad = (state != null && state.dropGeneration != startDropGeneration)
                 || segmentDropLatches.containsKey(segment);
             final boolean unannouncedByDrop = droppedDuringLoad
                 || (state != null && state.dirtyUnannounced)
                 || (state != null && state.hasStaleActiveLoad() && !announcedSinceStart);
             keepServing = !unannouncedByDrop && segmentManager.isSegmentLoaded(segment);
+            if (keepServing) {
+              delegateToDroppedCleanup = false;
+              dropLatchToExecute = null;
+            } else if (droppedDuringLoad) {
+              delegateToDroppedCleanup = true;
+              dropLatchToExecute = null;
+            } else if (announcedSinceStart) {
+              // A newer same-generation load has already announced the segment; leave it serving.
+              delegateToDroppedCleanup = false;
+              dropLatchToExecute = null;
+            } else {
+              // Perform unannounce, generation bump, and drop-latch registration in the same critical section as the
+              // decision so a same-generation retry cannot announce between the check and cleanup.
+              delegateToDroppedCleanup = false;
+              announcer.unannounceSegment(segment);
+              if (state != null) {
+                state.dropGeneration++;
+                state.latestLoadAnnounced = false;
+                state.dirtyUnannounced = false;
+              }
+              dropLatchToExecute = new SegmentDropLatch();
+              segmentDropLatches.put(segment, dropLatchToExecute);
+            }
           }
           if (keepServing) {
             log.warn(
@@ -250,10 +274,10 @@ public class SegmentLoadDropHandler
                 "Failed to load segment[%s], but it is serving already; leaving it in place to be retried.",
                 segment.getId()
             );
-          } else if (droppedDuringLoad) {
+          } else if (delegateToDroppedCleanup) {
             cleanupDroppedLoad(segment);
-          } else {
-            removeSegment(segment, DataSegmentChangeCallback.NOOP, false);
+          } else if (dropLatchToExecute != null) {
+            executeDrop(segment, dropLatchToExecute);
           }
           throw new SegmentLoadingException(e, "Exception loading segment[%s]", segment.getId());
         }
