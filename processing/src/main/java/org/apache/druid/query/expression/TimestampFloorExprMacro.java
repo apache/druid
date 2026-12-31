@@ -178,8 +178,13 @@ public class TimestampFloorExprMacro implements ExprMacroTable.ExprMacro
     @Override
     public ExprEval eval(final ObjectBinding bindings)
     {
+      final ExprEval<?> eval = args.get(0).eval(bindings);
+      if (eval.isNumericNull()) {
+        // Return null if the argument is null.
+        return ExprEval.ofLong(null);
+      }
       final PeriodGranularity granularity = computeGranularity(this, args, bindings);
-      return ExprEval.of(granularity.bucketStart(args.get(0).eval(bindings).asLong()));
+      return ExprEval.of(granularity.bucketStart(eval.asLong()));
     }
 
     @Nullable

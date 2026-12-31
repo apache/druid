@@ -166,8 +166,13 @@ public class TimestampCeilExprMacro implements ExprMacroTable.ExprMacro
     @Override
     public ExprEval eval(final ObjectBinding bindings)
     {
+      final ExprEval<?> eval = args.get(0).eval(bindings);
+      if (eval.isNumericNull()) {
+        // Return null if the argument is null.
+        return ExprEval.ofLong(null);
+      }
       final PeriodGranularity granularity = getGranularity(this, args, bindings);
-      long argTime = args.get(0).eval(bindings).asLong();
+      final long argTime = eval.asLong();
       long bucketStartTime = granularity.bucketStart(argTime);
       if (argTime == bucketStartTime) {
         return ExprEval.of(bucketStartTime);
