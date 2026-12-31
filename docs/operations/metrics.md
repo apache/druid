@@ -582,7 +582,7 @@ They cover the connection pools that Druid services use to talk to each other, o
 `server` dimension is that remote end, and the `httpClient` dimension names the client that pools the connections to
 it: `client` and `escalatedClient` are configured by `druid.broker.http`, `global` and `escalatedGlobal` by
 `druid.global.http`. A remote end that a service has stopped talking to keeps being reported, with zeroes, until the
-service is restarted.
+pool drops it after ten times `unusedConnectionTimeout` unused; the emission after that reports its final counts.
 
 |Metric|Description|Dimensions|Normal value|
 |------|-----------|----------|------------|

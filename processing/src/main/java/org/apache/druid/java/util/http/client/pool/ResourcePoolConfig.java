@@ -23,6 +23,8 @@ package org.apache.druid.java.util.http.client.pool;
  */
 public class ResourcePoolConfig
 {
+  static final long ABANDONED_KEY_TIMEOUT_MULTIPLIER = 10;
+
   private final int maxPerKey;
   private final long unusedConnectionTimeoutMillis;
   private final ResourcePool.Implementation poolImplementation;
@@ -71,6 +73,16 @@ public class ResourcePoolConfig
   public long getUnusedConnectionTimeoutMillis()
   {
     return unusedConnectionTimeoutMillis;
+  }
+
+  public long getAbandonedKeyTimeoutMillis()
+  {
+    if (unusedConnectionTimeoutMillis <= 0) {
+      return 0;
+    }
+    return unusedConnectionTimeoutMillis > Long.MAX_VALUE / ABANDONED_KEY_TIMEOUT_MULTIPLIER
+           ? Long.MAX_VALUE
+           : unusedConnectionTimeoutMillis * ABANDONED_KEY_TIMEOUT_MULTIPLIER;
   }
 
   public ResourcePool.Implementation getPoolImplementation()
