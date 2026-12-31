@@ -114,19 +114,38 @@
   "segment/moved/bytes" : { "dimensions" : ["dataSource", "taskType"], "type" : "count" },
   "segment/nuked/bytes" : { "dimensions" : ["dataSource", "taskType"], "type" : "count" },
 
-  "segment/assigned/count" : { "dimensions" : ["tier"], "type" : "count" },
-  "segment/moved/count" : { "dimensions" : ["tier"], "type" : "count" },
-  "segment/dropped/count" : { "dimensions" : ["tier"], "type" : "count" },
-  "segment/deleted/count" : { "dimensions" : ["tier"], "type" : "count" },
-  "segment/unneeded/count" : { "dimensions" : ["tier"], "type" : "count" },
+  "segment/assigned/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
+  "segment/moved/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
+  "segment/dropped/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
+  "segment/deleted/count" : { "dimensions" : ["dataSource"], "type" : "count" },
+  "segment/unneeded/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
   "segment/unavailable/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
   "segment/underReplicated/count" : { "dimensions" : ["dataSource", "tier"], "type" : "gauge" },
   "segment/loadQueue/size" : { "dimensions" : ["server"], "type" : "gauge" },
-  "segment/loadQueue/failed" : { "dimensions" : ["server"], "type" : "gauge" },
+  "segment/loadQueue/assigned" : { "dimensions" : ["server", "description"], "type" : "count" },
+  "segment/loadQueue/success" : { "dimensions" : ["server", "description"], "type" : "count" },
+  "segment/loadQueue/failed" : { "dimensions" : ["server", "description"], "type" : "count" },
+  "segment/loadQueue/cancelled" : { "dimensions" : ["server", "description"], "type" : "count" },
   "segment/loadQueue/count" : { "dimensions" : ["server"], "type" : "gauge" },
   "segment/dropQueue/count" : { "dimensions" : ["server"], "type" : "gauge" },
   "segment/size" : { "dimensions" : ["dataSource"], "type" : "gauge" },
   "segment/overshadowed/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
+  "segment/unneededEternityTombstone/count" : { "dimensions" : ["dataSource"], "type" : "count" },
+  "segment/availableDeepStorageOnly/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
+  "segment/loading/rateKbps" : { "dimensions" : ["server"], "type" : "gauge" },
+  "segment/assignSkipped/count" : { "dimensions" : ["dataSource", "tier", "description"], "type" : "count" },
+  "segment/dropSkipped/count" : { "dimensions" : ["dataSource", "tier", "description"], "type" : "count" },
+  "segment/moveSkipped/count" : { "dimensions" : ["dataSource", "tier", "description"], "type" : "count" },
+  "segment/balancer/compute/error" : { "dimensions" : ["dataSource", "tier", "description"], "type" : "count" },
+
+  "segment/clone/assigned/count" : { "dimensions" : ["dataSource", "server", "tier"], "type" : "count" },
+  "segment/clone/dropped/count" : { "dimensions" : ["dataSource", "server", "tier"], "type" : "count" },
+  "segment/clone/pendingSync/count" : { "dimensions" : ["server", "tier"], "type" : "gauge" },
+
+  "segment/partial/assigned/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
+  "segment/partial/staleDropped/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
+  "segment/partial/staleCancelled/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
+  "segment/partial/ruleReverted/count" : { "dimensions" : ["dataSource", "tier"], "type" : "count" },
 
   "segment/metadataCache/sync/time": { "dimensions": [ "host", "service" ], "type" : "timer" },
 
@@ -196,10 +215,16 @@
   "tier/total/capacity" : { "dimensions" : ["tier", "tierAlias"], "type" : "gauge" },
   "tier/replication/factor" : { "dimensions" : ["tier", "tierAlias"], "type" : "gauge" },
   "tier/historical/count" : { "dimensions" : ["tier", "tierAlias"], "type" : "count" },
+  "tier/historical/clone/count" : { "dimensions" : ["tier", "tierAlias"], "type" : "gauge" },
+  "tier/historical/clone/synced" : { "dimensions" : ["server", "tier"], "type" : "gauge" },
 
   "compact/task/count" : { "dimensions" : [], "type" : "count" },
   "compactTask/maxSlot/count" : { "dimensions" : [], "type" : "count" },
   "compactTask/availableSlot/count" : { "dimensions" : [], "type" : "count" },
+  "compactTask/cancelled/count" : { "dimensions" : ["dataSource"], "type" : "count" },
+  "compact/createJobs/time" : { "dimensions" : ["dataSource"], "type" : "timer" },
+  "compact/createJobs/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
+  "compact/runScheduler/time" : { "dimensions" : [], "type" : "timer" },
 
   "segment/waitCompact/bytes" : { "dimensions" : ["dataSource"], "type" : "gauge" },
   "segment/waitCompact/count" : { "dimensions" : ["dataSource"], "type" : "count" },
@@ -220,5 +245,18 @@
 
   "killTask/availableSlot/count" : { "dimensions" : [], "type" : "count" },
   "killTask/maxSlot/count" : { "dimensions" : [], "type" : "count" },
-  "killTask/task/count" : { "dimensions" : [], "type" : "count" }
+  "kill/task/count" : { "dimensions" : [], "type" : "count" },
+  "kill/eligibleUnusedSegments/count" : { "dimensions" : ["dataSource"], "type" : "gauge" },
+  "kill/pendingSegments/count" : { "dimensions" : ["dataSource"], "type" : "count" },
+
+  "metadata/kill/compaction/count" : { "dimensions" : [], "type" : "count" },
+  "metadata/kill/supervisor/count" : { "dimensions" : [], "type" : "count" },
+  "metadata/kill/rule/count" : { "dimensions" : [], "type" : "count" },
+  "metadata/kill/segmentSchema/count" : { "dimensions" : [], "type" : "count" },
+  "metadata/kill/audit/count" : { "dimensions" : [], "type" : "count" },
+  "metadata/kill/datasource/count" : { "dimensions" : [], "type" : "count" },
+
+  "config/brokerSync/time" : { "dimensions" : ["configType", "server"], "type" : "timer" },
+  "config/brokerSync/total/time" : { "dimensions" : ["configType"], "type" : "timer" },
+  "config/brokerSync/error" : { "dimensions" : ["configType", "server"], "type" : "count" }
 }
