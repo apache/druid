@@ -45,10 +45,10 @@ public class TimestampParser
       final DateTimes.UtcFormatter parser = DateTimes.wrapFormatter(createAutoParser());
       return (String input) -> {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(input), "null timestamp");
+        input = ParserUtils.stripQuotes(input);
 
         for (int i = 0; i < input.length(); i++) {
           if (input.charAt(i) < '0' || input.charAt(i) > '9') {
-            input = ParserUtils.stripQuotes(input);
             int lastIndex = input.lastIndexOf(' ');
             DateTimeZone timeZone = DateTimeZone.UTC;
             if (lastIndex > 0) {
