@@ -93,6 +93,19 @@ public class TimestampParserTest
   }
 
   @Test
+  public void testSubmillisecondTimestampsBeforeEpoch()
+  {
+    for (final String format : new String[]{"micro", "nano"}) {
+      final Function<Object, DateTime> parser = TimestampParser.createObjectTimestampParser(format);
+      final long unitsPerMillis = "micro".equals(format) ? 1_000L : 1_000_000L;
+      Assertions.assertEquals(DateTimes.utc(-1), parser.apply(-1L));
+      Assertions.assertEquals(DateTimes.utc(-1), parser.apply(Long.toString(-unitsPerMillis)));
+      Assertions.assertEquals(DateTimes.utc(-2), parser.apply(Long.toString(-unitsPerMillis - 1)));
+      Assertions.assertEquals(DateTimes.utc(0), parser.apply(unitsPerMillis - 1));
+    }
+  }
+
+  @Test
   public void testNano()
   {
     String timeNsStr = "1427504794977098494";
