@@ -43,11 +43,11 @@ jobs:
         # Release-only work and static checks are skipped. Same flags as the builder stage in
         # distribution/docker/Dockerfile. This also installs every reactor module
         # into the local Maven repository, which run_docker-tests relies on.
-        # benchmarks is excluded: nothing in the distribution or the Docker tests
-        # depends on it. The web console assets are skipped too: no Docker test
-        # uses the console, the router tolerates the missing assets, and the
-        # console is fully built and packaged by packaging-check on every commit.
-        run: ./mvnw -B clean install -pl '!benchmarks' -Pdist,bundle-contrib-exts,skip-static-checks,skip-tests -Dweb.console.skip=true
+        # Skip modules that neither the distribution nor the Docker tests need.
+        # quidem-ut also downloads a dataset from raw.githubusercontent.com, which can fail the build.
+        # The web console is skipped because no Docker test uses it,
+        # and packaging-check already builds it on every commit.
+        run: ./mvnw -B clean install -pl '!benchmarks,!quidem-ut' -Pdist,bundle-contrib-exts,skip-static-checks,skip-tests -Dweb.console.skip=true
       - name: Build the Docker image
         run: |
           set -o pipefail

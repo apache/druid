@@ -59,7 +59,6 @@ import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Builds a view of used segment metadata currently present on the Coordinator
@@ -115,7 +114,7 @@ public class MetadataSegmentView
     this.scheduledExec = Execs.scheduledSingleThreaded("MetadataSegmentView-Cache--%d");
     this.emitter = emitter;
     this.segmentIdToReplicationFactor = CacheBuilder.newBuilder()
-                                                    .expireAfterAccess(10, TimeUnit.MINUTES)
+                                                    .expireAfterAccess(java.time.Duration.ofMinutes(10))
                                                     .build();
   }
 

@@ -20,7 +20,7 @@
 package org.apache.druid.cli;
 
 import com.github.rvesse.airline.annotations.Command;
-import io.netty.util.SuppressForbidden;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.guice.ExtensionsLoader;
 import org.apache.druid.server.StatusResource;
 import org.apache.druid.utils.RuntimeInfo;

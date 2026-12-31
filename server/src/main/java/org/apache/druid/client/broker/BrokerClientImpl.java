@@ -44,6 +44,9 @@ import java.util.List;
 
 public class BrokerClientImpl implements BrokerClient
 {
+  private static final TypeReference<List<ExplainPlan>> TYPE_REFERENCE_EXPLAIN_PLAN_LIST =
+      new TypeReference<>() {};
+
   private final ServiceClient client;
   private final ObjectMapper jsonMapper;
 
@@ -111,7 +114,7 @@ public class BrokerClientImpl implements BrokerClient
                 .jsonContent(jsonMapper, explainSqlQuery),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_EXPLAIN_PLAN_LIST)
     );
   }
 

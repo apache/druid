@@ -27,6 +27,7 @@ import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
+import org.apache.druid.metadata.TaskStorageQueryFilter;
 import org.joda.time.DateTime;
 
 import javax.annotation.Nullable;
@@ -161,6 +162,29 @@ public interface TaskStorage
       Map<TaskLookupType, TaskLookup> taskLookups,
       @Nullable String datasource
   );
+
+  /**
+   * Returns whether this storage applies {@link TaskStorageQueryFilter} while retrieving task statuses.
+   * Implementations returning {@code false} may return a superset because the native query retains the original
+   * filter for final evaluation.
+   */
+  default boolean supportsTaskStatusQueryFilter()
+  {
+    return false;
+  }
+
+  /**
+   * Returns the statuses of the tasks that may match the filter.
+   * Implementations that don't apply the filter may return a superset, since the caller applies its whole filter to the
+   * returned tasks.
+   */
+  default List<TaskStatusPlus> getTaskStatusPlusListWithFilter(
+      final Map<TaskLookupType, TaskLookup> taskLookups,
+      final TaskStorageQueryFilter filter
+  )
+  {
+    return getTaskStatusPlusList(taskLookups, null);
+  }
 
   /**
    * Returns a list of tasks stored in the storage facility as {@link TaskInfo}. No

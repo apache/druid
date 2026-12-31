@@ -274,7 +274,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
         event.put(field.name(), extractValue(column, field.type(), rowIdx));
       }
     }
-    final long timestamp = schema.getTimestampSpec().extractTimestamp(event).getMillis();
+    final long timestamp = MapInputRowParser.parseTimestamp(schema.getTimestampSpec(), event).getMillis();
     return new MapBasedInputRow(timestamp, dimensions, event);
   }
 
@@ -353,6 +353,7 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     private ColumnarBatch currentBatch = null;
     private int rowIndexInBatch = 0;
     private boolean exhausted = false;
+    private boolean closed = false;
 
     ArrowInputRowIterator(
         final org.apache.iceberg.io.CloseableIterator<ColumnarBatch> batchIter,
@@ -455,6 +456,11 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     @Override
     public void close() throws IOException
     {
+      // Callers may close twice, but Iceberg's scan planning fails if its tasks are closed twice.
+      if (closed) {
+        return;
+      }
+      closed = true;
       final ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
       try {
         Thread.currentThread().setContextClassLoader(extensionClassLoader);

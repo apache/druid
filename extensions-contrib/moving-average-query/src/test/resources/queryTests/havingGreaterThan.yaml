@@ -1,0 +1,64 @@
+query:
+  queryType: movingAverage
+  dataSource:
+    type: table
+    name: sample_sales
+  context: {}
+  granularity:
+    type: period
+    period: P7D
+    origin: 2021-01-18T00:00:00Z
+  intervals:
+  - 2021-01-25T00:00:00Z/2021-01-31T00:00:00Z
+  dimensions:
+  - type: default
+    dimension: product
+    outputName: product
+    outputType: STRING
+  aggregations:
+  - name: currentBucketSale
+    fieldName: sale
+    type: longSum
+  averagers:
+  - name: twoBucketSale
+    fieldName: currentBucketSale
+    type: longSum
+    buckets: 2
+  postAveragers:
+  - name: lastBucketSale
+    type: arithmetic
+    fn: '-'
+    fields:
+    - type: fieldAccess
+      fieldName: twoBucketSale
+    - type: fieldAccess
+      fieldName: currentBucketSale
+  having:
+    type: greaterThan
+    aggregation: currentBucketSale
+    value: '300'
+expectedOutput:
+- version: v1
+  timestamp: 2021-01-25T00:00:00Z
+  event:
+    product: c
+    currentBucketSale: 339
+    twoBucketSale: 689
+    lastBucketSale: 350.0
+- version: v1
+  timestamp: 2021-01-25T00:00:00Z
+  event:
+    product: d
+    currentBucketSale: 399
+    twoBucketSale: 819
+    lastBucketSale: 420.0
+intermediateResults:
+  groupBy:
+  - [1610928000000, a, 210]
+  - [1610928000000, b, 280]
+  - [1610928000000, c, 350]
+  - [1610928000000, d, 420]
+  - [1611532800000, a, 219]
+  - [1611532800000, b, 279]
+  - [1611532800000, c, 339]
+  - [1611532800000, d, 399]
