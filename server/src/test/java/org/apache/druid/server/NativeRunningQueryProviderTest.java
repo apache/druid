@@ -34,7 +34,7 @@ import org.apache.druid.server.system.table.query.RunningQueryProvider;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -96,22 +96,31 @@ public class NativeRunningQueryProviderTest
   }
 
   /**
-   * Only a scan that has both the node query ID prefix and a system table datasource is left out. A user may choose an
-   * ID with that prefix, and may query a system table.
+   * A Broker also receives scans from other Brokers that gather a system table, which aren't initial queries.
+   * They share the SQL query ID and the datasource with the user's SQL query, and differ from it in scope.
    */
   @Test
-  public void testLeavesOutSystemTableNodeQueries()
+  public void testSystemTableNodeQueryOnBrokerIsNotInitialQuery()
   {
-    final DataSource systemTable = new SystemTableDataSource(QueriesTableDescriptor.TABLE_NAME);
-    final String prefixedId = SystemTableDataSource.NODE_QUERY_ID_PREFIX + "user-query";
-    registry.register(scan(systemTable, SystemTableDataSource.NODE_QUERY_ID_PREFIX + "1"), null, AUTHENTICATION_RESULT);
-    registry.register(scan(new TableDataSource("foo"), prefixedId), null, AUTHENTICATION_RESULT);
-    registry.register(scan(systemTable, "user-query"), null, AUTHENTICATION_RESULT);
+    final SystemTableDataSource systemTable = new SystemTableDataSource(QueriesTableDescriptor.TABLE_NAME);
+    final Map<String, Object> sqlContext = QueryContext.ofMap(QueryContextParameters.SQL_QUERY_ID, "sql-1");
+    registry.register(
+        scan(systemTable, "node-scan").withOverriddenContext(sqlContext),
+        null,
+        AUTHENTICATION_RESULT
+    );
+    registry.register(
+        scan(systemTable.withScope(SystemTableDataSource.Scope.CLUSTER), "user-sql").withOverriddenContext(sqlContext),
+        null,
+        AUTHENTICATION_RESULT
+    );
+    registry.register(scan(systemTable, "user-native"), null, AUTHENTICATION_RESULT);
 
-    final Set<String> ids = new HashSet<>();
-    createProvider(NodeRole.HISTORICAL).getQueries().forEach(query -> ids.add(query.id()));
+    final Map<String, Boolean> initialQueries = new HashMap<>();
+    createProvider(NodeRole.BROKER).getQueries()
+                                   .forEach(query -> initialQueries.put(query.id(), query.initialQuery()));
 
-    Assertions.assertEquals(Set.of(prefixedId, "user-query"), ids);
+    Assertions.assertEquals(Map.of("node-scan", false, "user-sql", true, "user-native", true), initialQueries);
   }
 
   private NativeRunningQueryProvider createProvider(final NodeRole nodeRole)

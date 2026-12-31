@@ -25,9 +25,11 @@ import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.http.ClientSqlQuery;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
+import org.apache.druid.testing.embedded.EmbeddedBroker;
 import org.apache.druid.testing.embedded.EmbeddedDruidCluster;
 import org.apache.druid.testing.embedded.query.QueryTestBase;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -38,12 +40,14 @@ import java.util.concurrent.TimeUnit;
 
 public class NativeSysQueriesQueryTest extends QueryTestBase
 {
+  private final EmbeddedBroker otherBroker = new EmbeddedBroker().addProperty("druid.plaintextPort", "7082");
   private String dataSource;
 
   @Override
   protected EmbeddedDruidCluster createCluster()
   {
     return super.createCluster()
+                .addServer(otherBroker)
                 .addCommonProperty("druid.query.enableDruidEngineForSystemTables", "true")
                 .addCommonProperty("druid.sql.planner.enableSysQueriesTable", "true");
   }
@@ -52,6 +56,27 @@ public class NativeSysQueriesQueryTest extends QueryTestBase
   public void beforeAll()
   {
     dataSource = ingestBasicData();
+    // Ingestion waits until either Broker can query the data, but the tests query this one.
+    cluster.callApi().waitForResult(
+        () -> cluster.callApi().onTargetBroker(
+            broker,
+            b -> b.submitSqlQuery(
+                new ClientSqlQuery(
+                    StringUtils.format(
+                        "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = '%s'",
+                        dataSource
+                    ),
+                    "CSV",
+                    false,
+                    false,
+                    false,
+                    Map.of(),
+                    null
+                )
+            )
+        ).trim(),
+        "1"::equals
+    ).go();
   }
 
   /**
@@ -96,6 +121,34 @@ public class NativeSysQueriesQueryTest extends QueryTestBase
 
     queryFuture.get(40, TimeUnit.SECONDS);
     Assertions.assertEquals("", runningExecutions(sqlQueryId));
+  }
+
+  /**
+   * A query on the table shows itself, and the scans that the Broker sends to the other servers to gather the rows.
+   * The other Broker receives such a scan too, which isn't an initial query.
+   */
+  @Test
+  public void testShowsItsOwnScans()
+  {
+    final String sqlQueryId = UUID.randomUUID().toString();
+    final String result = cluster.runSql(
+        """
+        SELECT server_type, is_initial_query
+        FROM sys.queries
+        WHERE initial_query_id = '%s' AND server_type IN ('broker', 'historical')
+        ORDER BY server_type, is_initial_query
+        """,
+        QueryContext.ofMap(
+            QueryContextParameters.ENGINE,
+            NativeSqlEngine.NAME,
+            QueryContextParameters.USE_DRUID_ENGINE_FOR_SYSTEM_TABLES,
+            true,
+            QueryContextParameters.SQL_QUERY_ID,
+            sqlQueryId
+        ),
+        sqlQueryId
+    );
+    Assertions.assertEquals("broker,0\nbroker,1\nhistorical,0", result);
   }
 
   private String runningExecutions(final String sqlQueryId)

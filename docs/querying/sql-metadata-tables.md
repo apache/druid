@@ -452,7 +452,9 @@ Which executions it shows depends on what evaluates the query on the table:
 - With [native system-table execution](#native-query-execution) enabled,
   the table shows the executions reported by all relevant services:
   - Native queries on every Broker, and their distributed executions on Historicals, Indexers, and Peons.
-    The scans that a Broker sends to other services to read a system table aren't shown.
+    This includes the scans that a Broker sends to other services to read a system table,
+    so a query on `sys.queries` also shows its own scans.
+    To show only the initial queries, filter on `is_initial_query = 1`.
   - Dart queries on every Broker.
   - MSQ controller tasks (`msq-task`) on the Overlord.
 

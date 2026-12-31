@@ -36,8 +36,9 @@ import java.util.stream.Collectors;
 
 /**
  * Contributes the queries that this server is running on the native query engine, from its {@link RunningQueryRegistry}.
- * On a Broker these are the queries it received from users.
- * On a data server they are the queries it received from Brokers.
+ * On a Broker these are the queries it received from users, and the scans of system tables it received from other
+ * Brokers.
+ * On other servers they are the queries they received from Brokers.
  */
 public class NativeRunningQueryProvider implements RunningQueryProvider
 {
@@ -78,17 +79,13 @@ public class NativeRunningQueryProvider implements RunningQueryProvider
 
     final List<Query> queryInfo = new ArrayList<>();
     for (final RunningQueryRegistry.Entry entry : runningQueryRegistry.getAll()) {
-      if (isSystemTableNodeQuery(entry)) {
-        continue;
-      }
-
       queryInfo.add(
           new Query(
               entry.getQueryId(),
               RUNNING_STATE,
               () -> makeInfo(entry),
               entry.getSqlQueryId() == null ? entry.getQueryId() : entry.getSqlQueryId(),
-              isBroker,
+              isBroker && !isSystemTableNodeQuery(entry),
               server,
               serverType
           )
@@ -98,14 +95,16 @@ public class NativeRunningQueryProvider implements RunningQueryProvider
   }
 
   /**
-   * Whether this is a scan that a Broker sent to gather the rows of a system table. A user may choose an ID with the
-   * same prefix, so the datasource is checked too.
+   * Whether this is a scan that a Broker sent to gather the rows of a system table.
+   * Only SQL queries send such scans, which carry the SQL query ID of the query.
+   * The SQL query itself has the {@code CLUSTER} scope, and a user's native query on a system table has no SQL query ID.
    */
   private static boolean isSystemTableNodeQuery(final RunningQueryRegistry.Entry entry)
   {
     return entry.getNativeQuery() != null
-           && entry.getNativeQuery().getDataSource() instanceof SystemTableDataSource
-           && entry.getQueryId().startsWith(SystemTableDataSource.NODE_QUERY_ID_PREFIX);
+           && entry.getNativeQuery().getDataSource() instanceof SystemTableDataSource systemTable
+           && systemTable.getScope() == SystemTableDataSource.Scope.LOCAL
+           && entry.getSqlQueryId() != null;
   }
 
   /**

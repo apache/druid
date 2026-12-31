@@ -69,7 +69,7 @@ public class QueriesTableDescriptor implements SystemTableDescriptor
       NodeRole.BROKER,
       // native
       NodeRole.HISTORICAL,
-      // msq-task
+      // native, msq-task
       NodeRole.OVERLORD,
       // native
       NodeRole.PEON,
