@@ -41,10 +41,9 @@ services:
       - POSTGRES_USER=druid
       - POSTGRES_DB=druid
 
-  # Need 3.5 or later for container nodes
   zookeeper:
     container_name: zookeeper
-    image: zookeeper:3.5.10
+    image: zookeeper:3.9.7
     ports:
       - "2181:2181"
     environment:
