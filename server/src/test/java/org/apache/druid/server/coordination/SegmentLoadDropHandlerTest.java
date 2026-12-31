@@ -619,7 +619,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 200)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 200)) {
       final ListenableFuture<List<DataSegmentChangeResponse>> loadFuture = harness.handler.processBatch(
           ImmutableList.of(new SegmentChangeRequestLoad(segment)),
           SegmentLoadingMode.NORMAL
@@ -697,7 +697,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       final ListenableFuture<List<DataSegmentChangeResponse>> loadFuture = harness.handler.processBatch(
           ImmutableList.of(new SegmentChangeRequestLoad(segment)),
           SegmentLoadingMode.NORMAL
@@ -763,7 +763,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       // Start drop 1 and pause it in DROPPING state so addSegment blocks in cancelOrAwait().
       final Future<?> drop1Future = harness.normalExec.submit(
           () -> harness.handler.removeSegment(segment, DataSegmentChangeCallback.NOOP, false)
@@ -839,7 +839,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       final ListenableFuture<List<DataSegmentChangeResponse>> load1Future = harness.handler.processBatch(
           ImmutableList.of(new SegmentChangeRequestLoad(segment)),
           SegmentLoadingMode.NORMAL
@@ -921,7 +921,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       final ListenableFuture<List<DataSegmentChangeResponse>> loadFuture = harness.handler.processBatch(
           ImmutableList.of(new SegmentChangeRequestLoad(segment)),
           SegmentLoadingMode.NORMAL
@@ -999,7 +999,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       final ListenableFuture<List<DataSegmentChangeResponse>> load1Future = harness.handler.processBatch(
           ImmutableList.of(new SegmentChangeRequestLoad(segment)),
           SegmentLoadingMode.NORMAL
@@ -1088,7 +1088,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       // Load 1 starts at drop generation 0.
       final ListenableFuture<List<DataSegmentChangeResponse>> load1Future = harness.handler.processBatch(
           ImmutableList.of(new SegmentChangeRequestLoad(segment)),
@@ -1166,7 +1166,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 5_000)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 5_000)) {
       // Load 1 succeeds and serves the segment.
       final CountDownLatch load1Done = new CountDownLatch(1);
       harness.normalExec.submit(() -> harness.handler.addSegment(segment, load1Done::countDown, SegmentLoadingMode.NORMAL));
@@ -1242,7 +1242,7 @@ public class SegmentLoadDropHandlerTest
       }
     };
 
-    try (RaceTestHarness harness = new RaceTestHarness(cacheManager, 0)) {
+    try (RaceTestHarness harness = newRaceTestHarness(cacheManager, 0)) {
       // Load 1 starts at generation 0 and remains active across the drop.
       final CountDownLatch load1Done = new CountDownLatch(1);
       harness.normalExec.submit(() -> harness.handler.addSegment(segment, load1Done::countDown, SegmentLoadingMode.NORMAL));
@@ -1297,7 +1297,15 @@ public class SegmentLoadDropHandlerTest
     }
   }
 
-  private final class RaceTestHarness implements AutoCloseable
+  private RaceTestHarness newRaceTestHarness(
+      TestSegmentCacheManager cacheManager,
+      int dropSegmentDelayMillis
+  ) throws IOException
+  {
+    return new RaceTestHarness(temporaryFolder.newFolder(), cacheManager, dropSegmentDelayMillis);
+  }
+
+  private static final class RaceTestHarness implements AutoCloseable
   {
     private final SegmentManager segmentManager;
     private final List<DataSegment> announced = new CopyOnWriteArrayList<>();
@@ -1305,9 +1313,12 @@ public class SegmentLoadDropHandlerTest
     private final ThreadPoolExecutor turboExec;
     private final SegmentLoadDropHandler handler;
 
-    private RaceTestHarness(TestSegmentCacheManager cacheManager, int dropSegmentDelayMillis) throws IOException
+    private RaceTestHarness(
+        File segmentCacheDir,
+        TestSegmentCacheManager cacheManager,
+        int dropSegmentDelayMillis
+    )
     {
-      final File segmentCacheDir = temporaryFolder.newFolder();
       this.segmentManager = new SegmentManager(cacheManager);
       final DataSegmentAnnouncer announcer = new NoopDataSegmentAnnouncer()
       {
