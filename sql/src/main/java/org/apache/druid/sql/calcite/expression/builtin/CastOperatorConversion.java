@@ -123,6 +123,13 @@ public class CastOperatorConversion implements SqlOperatorConversion
       } else if (SqlTypeName.INTERVAL_TYPES.contains(fromType) && toExpressionType.is(ExprType.LONG)) {
         // intervals can be longs without an explicit cast
         typeCastExpression = operandExpression;
+      } else if (fromExpressionType.is(ExprType.DOUBLE) && toExpressionType.is(ExprType.LONG)) {
+        // Not a simple extraction, because callers would then read the column directly and keep the fraction.
+        typeCastExpression = DruidExpression.ofExpression(
+            toDruidType,
+            args -> StringUtils.format("CAST(%s, 'LONG')", args.getFirst().getExpression()),
+            ImmutableList.of(operandExpression)
+        );
       } else {
         // Ignore casts for simple extractions (use Function.identity) since it is ok in many cases.
         typeCastExpression = operandExpression.map(
