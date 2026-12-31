@@ -145,6 +145,42 @@ public class MemoryBoundLinkedBlockingQueueTest
   }
 
   @Test
+  public void testTakeUnblocksAllOffersThatFit() throws Exception
+  {
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(10);
+    Assertions.assertTrue(queue.offer(new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("full", 10)));
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> item =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("half", 5);
+    final FutureTask<Boolean> first = new FutureTask<>(() -> queue.offer(item, 1, TimeUnit.MINUTES));
+    final FutureTask<Boolean> second = new FutureTask<>(() -> queue.offer(item, 1, TimeUnit.MINUTES));
+    final Thread producer1 = new Thread(first);
+    final Thread producer2 = new Thread(second);
+    producer1.start();
+    producer2.start();
+    try {
+      // Both offers must be waiting before the single removal makes room for both of them.
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      for (final Thread producer : ImmutableList.of(producer1, producer2)) {
+        while (producer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+          Thread.sleep(1);
+        }
+        Assertions.assertEquals(Thread.State.TIMED_WAITING, producer.getState());
+      }
+      Assertions.assertEquals("full", queue.take().getData());
+      Assertions.assertTrue(first.get(5, TimeUnit.SECONDS));
+      Assertions.assertTrue(second.get(5, TimeUnit.SECONDS));
+      Assertions.assertEquals(2, queue.size());
+      Assertions.assertEquals(10, queue.byteSize());
+    }
+    finally {
+      producer1.interrupt();
+      producer2.interrupt();
+      producer1.join(5000);
+      producer2.join(5000);
+    }
+  }
+
+  @Test
   public void testInterruptedOfferWhileWaitingForCapacity() throws Exception
   {
     final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(10);

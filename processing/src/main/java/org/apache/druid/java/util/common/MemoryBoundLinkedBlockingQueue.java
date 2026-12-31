@@ -181,7 +181,9 @@ public class MemoryBoundLinkedBlockingQueue<T>
     final ReentrantLock putLock = this.putLock;
     putLock.lock();
     try {
-      notFull.signal();
+      // Offers can require different byte counts. A single removal can unblock multiple producers,
+      // or only a smaller offer behind the first waiter.
+      notFull.signalAll();
     }
     finally {
       putLock.unlock();
