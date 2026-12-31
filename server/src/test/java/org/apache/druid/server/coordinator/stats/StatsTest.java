@@ -47,7 +47,7 @@ public class StatsTest
     Assertions.assertFalse(emittedMetrics.isEmpty());
 
     final Set<String> allowedMetrics = new ObjectMapper().readValue(
-        LoggingEmitter.class.getClassLoader().getResource("loggingEmitterAllowedMetrics.json"),
+        LoggingEmitter.class.getClassLoader().getResourceAsStream("loggingEmitterAllowedMetrics.json"),
         JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT
     ).keySet();
     final List<String> missingMetrics =
