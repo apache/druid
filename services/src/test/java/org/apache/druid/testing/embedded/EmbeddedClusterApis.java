@@ -27,6 +27,7 @@ import org.apache.druid.client.broker.BrokerClient;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.client.indexing.TaskStatusResponse;
 import org.apache.druid.client.selector.Server;
+import org.apache.druid.common.guava.FutureUtils;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.indexer.TaskState;
 import org.apache.druid.indexer.TaskStatus;
@@ -221,10 +222,21 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public void waitForTaskToSucceed(String taskId, LatchableEmitter emitter)
   {
-    Assertions.assertEquals(
-        TaskState.SUCCESS,
-        waitForTaskToFinish(taskId, emitter).getStatusCode()
-    );
+    final TaskStatus status = waitForTaskToFinish(taskId, emitter);
+    Assertions.assertEquals(TaskState.SUCCESS, status.getStatusCode(), status::getErrorMsg);
+  }
+
+  /** Waits for the completion metric and verifies the persisted status through the specified Overlord. */
+  public static void waitForTaskToSucceed(
+      final String taskId,
+      final LatchableEmitter emitter,
+      final OverlordClient overlord
+  )
+  {
+    waitForTaskCompletionMetric(taskId, emitter);
+    final TaskStatusPlus status = FutureUtils.getUnchecked(overlord.taskStatus(taskId), true).getStatus();
+    Assertions.assertNotNull(status);
+    Assertions.assertEquals(TaskState.SUCCESS, status.getStatusCode(), status::getErrorMsg);
   }
 
   /**
@@ -234,11 +246,16 @@ public class EmbeddedClusterApis implements EmbeddedResource
    */
   public TaskStatus waitForTaskToFinish(String taskId, LatchableEmitter emitter)
   {
+    waitForTaskCompletionMetric(taskId, emitter);
+    return getTaskStatus(taskId);
+  }
+
+  private static void waitForTaskCompletionMetric(final String taskId, final LatchableEmitter emitter)
+  {
     emitter.waitForEvent(
         event -> event.hasMetricName(TaskMetrics.RUN_DURATION)
                       .hasDimension(DruidMetrics.TASK_ID, taskId)
     );
-    return getTaskStatus(taskId);
   }
 
   /**

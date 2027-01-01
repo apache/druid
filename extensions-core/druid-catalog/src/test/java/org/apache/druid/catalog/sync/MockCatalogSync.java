@@ -19,7 +19,6 @@
 
 package org.apache.druid.catalog.sync;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.catalog.MetadataCatalog;
 import org.apache.druid.catalog.http.CatalogListenerResource;
 import org.apache.druid.catalog.storage.CatalogStorage;
@@ -32,12 +31,9 @@ public class MockCatalogSync implements CatalogUpdateListener
   private final CatalogListenerResource listenerResource;
   private final CachedMetadataCatalog catalog;
 
-  public MockCatalogSync(
-      final CatalogStorage storage,
-      final ObjectMapper jsonMapper
-  )
+  public MockCatalogSync(final CatalogStorage storage)
   {
-    this.catalog = new CachedMetadataCatalog(storage, storage.schemaRegistry(), jsonMapper);
+    this.catalog = new CachedMetadataCatalog(storage, storage.schemaRegistry(), storage.tableRegistry());
     this.listenerResource = new CatalogListenerResource(catalog);
   }
 

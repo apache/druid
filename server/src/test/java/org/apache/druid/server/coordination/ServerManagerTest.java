@@ -26,6 +26,10 @@ import com.google.common.base.Functions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.SettableFuture;
+import com.google.common.util.concurrent.Uninterruptibles;
 import com.google.inject.Guice;
 import com.google.inject.Inject;
 import com.google.inject.testing.fieldbinder.Bind;
@@ -40,11 +44,13 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.IAE;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
+import org.apache.druid.java.util.common.guava.LazySequence;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
@@ -53,6 +59,7 @@ import org.apache.druid.java.util.common.guava.YieldingSequenceBase;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.query.ChainedExecutionQueryRunner;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.DefaultQueryMetrics;
 import org.apache.druid.query.DefaultQueryRunnerFactoryConglomerate;
@@ -62,6 +69,7 @@ import org.apache.druid.query.ForwardingQueryProcessingPool;
 import org.apache.druid.query.NoopQueryRunner;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryDataSource;
+import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryMetrics;
 import org.apache.druid.query.QueryPlus;
 import org.apache.druid.query.QueryProcessingPool;
@@ -112,9 +120,11 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 
 public class ServerManagerTest
@@ -428,6 +438,114 @@ public class ServerManagerTest
     for (TestSegmentUtils.SegmentForTesting segment : factory.getSegments()) {
       Assertions.assertTrue(segment.isClosed());
     }
+  }
+
+  @Test
+  public void testReferenceCounting_workerOutlivesCancelledQuery() throws Exception
+  {
+    final CountDownLatch workerStarted = new CountDownLatch(1);
+    final CountDownLatch workerMayFinish = new CountDownLatch(1);
+    final SettableFuture<ListenableFuture<?>> pendingResults = SettableFuture.create();
+
+    setQueryRunnerFactory(
+        new MyQueryRunnerFactory(new CountDownLatch(0), new CountDownLatch(0), new CountDownLatch(0))
+        {
+          @Override
+          public QueryRunner<Result<SearchResultValue>> createRunner(Segment segment)
+          {
+            final QueryRunner<Result<SearchResultValue>> baseRunner = super.createRunner(segment);
+            return (queryPlus, responseContext) -> new LazySequence<>(() -> {
+              workerStarted.countDown();
+              // Stands in for a read loop that does not check for interrupts.
+              Uninterruptibles.awaitUninterruptibly(workerMayFinish);
+              return baseRunner.run(queryPlus, responseContext);
+            });
+          }
+
+          @Override
+          public QueryRunner<Result<SearchResultValue>> mergeRunners(
+              QueryProcessingPool queryProcessingPool,
+              Iterable<QueryRunner<Result<SearchResultValue>>> queryRunners
+          )
+          {
+            return new ChainedExecutionQueryRunner<>(
+                queryProcessingPool,
+                (query, future) -> pendingResults.set(future),
+                queryRunners
+            );
+          }
+        }
+    );
+
+    final Interval interval = Intervals.of("2011-04-04/2011-04-05");
+    loadQueryable("test", "3", interval);
+    final SearchQuery query = searchQuery("test", interval, Granularities.ALL);
+    final QueryRunner<Result<SearchResultValue>> runner =
+        serverManager.getQueryRunnerForIntervals(query, ImmutableList.of(interval));
+    final Future<?> results = serverManagerExec.submit(() -> runner.run(QueryPlus.wrap(query)).toList());
+
+    Assertions.assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
+    final SegmentForTesting segment = Iterables.getOnlyElement(factory.getSegments());
+    dropQueryable("test", "3", interval);
+    pendingResults.get(10, TimeUnit.SECONDS).cancel(true);
+
+    final ExecutionException e =
+        Assertions.assertThrows(ExecutionException.class, () -> results.get(10, TimeUnit.SECONDS));
+    Assertions.assertInstanceOf(QueryInterruptedException.class, e.getCause());
+
+    // The query has failed and released what it held, but its worker is still reading the segment.
+    Assertions.assertFalse(segment.isClosed());
+
+    workerMayFinish.countDown();
+    serverManagerExec.shutdown();
+    Assertions.assertTrue(serverManagerExec.awaitTermination(10, TimeUnit.SECONDS));
+    Assertions.assertTrue(segment.isClosed());
+  }
+
+  @Test
+  public void testReferenceCounting_workerStartsAfterQueryIsClosed()
+  {
+    final AtomicBoolean segmentWasRead = new AtomicBoolean(false);
+    final List<QueryRunner<Result<SearchResultValue>>> segmentRunners = new ArrayList<>();
+
+    setQueryRunnerFactory(
+        new MyQueryRunnerFactory(new CountDownLatch(0), new CountDownLatch(0), new CountDownLatch(0))
+        {
+          @Override
+          public QueryRunner<Result<SearchResultValue>> createRunner(Segment segment)
+          {
+            super.createRunner(segment);
+            return (queryPlus, responseContext) -> {
+              segmentWasRead.set(true);
+              return Sequences.empty();
+            };
+          }
+
+          @Override
+          public QueryRunner<Result<SearchResultValue>> mergeRunners(
+              QueryProcessingPool queryProcessingPool,
+              Iterable<QueryRunner<Result<SearchResultValue>>> queryRunners
+          )
+          {
+            Iterables.addAll(segmentRunners, queryRunners);
+            return new NoopQueryRunner<>();
+          }
+        }
+    );
+
+    final Interval interval = Intervals.of("2011-04-04/2011-04-05");
+    loadQueryable("test", "3", interval);
+    final SearchQuery query = searchQuery("test", interval, Granularities.ALL);
+    serverManager.getQueryRunnerForIntervals(query, ImmutableList.of(interval)).run(QueryPlus.wrap(query)).toList();
+    dropQueryable("test", "3", interval);
+    Assertions.assertTrue(Iterables.getOnlyElement(factory.getSegments()).isClosed());
+
+    final QueryRunner<Result<SearchResultValue>> lateRunner = Iterables.getOnlyElement(segmentRunners);
+    Assertions.assertThrows(
+        ISE.class,
+        () -> lateRunner.run(QueryPlus.wrap(query), DefaultResponseContext.createEmpty()).toList()
+    );
+    Assertions.assertFalse(segmentWasRead.get());
   }
 
   @Test
@@ -747,6 +865,16 @@ public class ServerManagerTest
           Assertions.assertFalse(adaptersIter.hasNext());
         }
     );
+  }
+
+  private void setQueryRunnerFactory(MyQueryRunnerFactory factory)
+  {
+    this.factory = factory;
+    conglomerate = DefaultQueryRunnerFactoryConglomerate.buildFromQueryRunnerFactories(ImmutableMap.of(
+        SearchQuery.class,
+        factory
+    ));
+    serverManager = Guice.createInjector(BoundFieldModule.of(this)).getInstance(ServerManager.class);
   }
 
   private void loadQueryable(String dataSource, String version, Interval interval)

@@ -20,15 +20,79 @@
 package org.apache.druid.sql.calcite.schema;
 
 import org.apache.calcite.plan.RelOptTable;
+import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
 import org.apache.druid.sql.calcite.run.SqlEngine;
+import org.apache.druid.sql.calcite.table.DruidTable;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 public class SystemSchemaDataSourceTableTest
 {
+  /**
+   * The segment, server segment and supervisor tables offer a native datasource only when the Druid engine is enabled for
+   * system tables.
+   */
+  @Test
+  public void testSystemTablesOfferDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(new SystemSchema.SegmentsTable(null, null, null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        SegmentsDataSourceTable.class,
+        new SystemSchema.SegmentsTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+    Assertions.assertNull(new SystemSchema.ServerSegmentsTable(null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        ServerSegmentsDataSourceTable.class,
+        new SystemSchema.ServerSegmentsTable(null, null, null, true).asDataSourceTable()
+    );
+    Assertions.assertNull(new SystemSchema.SupervisorsTable(null, null, null, false).asDataSourceTable());
+    final DruidTable supervisors = new SystemSchema.SupervisorsTable(null, null, null, true).asDataSourceTable();
+    Assertions.assertInstanceOf(SupervisorsDataSourceTable.class, supervisors);
+    Assertions.assertEquals("supervisors", ((SystemTableDataSource) supervisors.getDataSource()).getTable());
+  }
+
+  /**
+   * {@code sys.servers} offers a native datasource only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testServersTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(serversTable(false).asDataSourceTable());
+    Assertions.assertInstanceOf(ServersDataSourceTable.class, serversTable(true).asDataSourceTable());
+  }
+
+  /**
+   * The query context parameters table offers a native datasource only when the Druid engine is enabled for system
+   * tables.
+   */
+  @Test
+  public void testQueryContextParametersTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(
+        new SystemQueryContextParametersTable(null, null, null, null, null, false).asDataSourceTable()
+    );
+    Assertions.assertInstanceOf(
+        QueryContextParametersDataSourceTable.class,
+        new SystemQueryContextParametersTable(null, null, null, null, null, true).asDataSourceTable()
+    );
+  }
+
+  /**
+   * {@code sys.tasks} offers a native datasource only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testTasksTableOffersDataSourceOnlyWhenEnabled()
+  {
+    Assertions.assertNull(new SystemSchema.TasksTable(null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        TasksDataSourceTable.class,
+        new SystemSchema.TasksTable(null, null, null, true).asDataSourceTable()
+    );
+  }
+
   /**
    * A system table is read through its native datasource only when the flag is on, the engine is the native engine,
    * and the table has a native datasource.
@@ -71,5 +135,10 @@ public class SystemSchemaDataSourceTableTest
     Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(nativeTable, bindableContext));
     Assertions.assertFalse(SystemSchema.canUseSystemTableDataSource(bindableOnlyTable, enabledContext));
     Assertions.assertTrue(SystemSchema.canUseSystemTableDataSource(nativeTable, enabledContext));
+  }
+
+  private static SystemSchema.ServersTable serversTable(final boolean enableDruidEngineForSystemTables)
+  {
+    return new SystemSchema.ServersTable(null, null, null, null, null, null, null, enableDruidEngineForSystemTables);
   }
 }

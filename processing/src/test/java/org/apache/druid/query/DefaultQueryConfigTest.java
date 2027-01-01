@@ -42,8 +42,8 @@ public class DefaultQueryConfigTest
         DefaultQueryConfig.class
     );
     final Properties properties = new Properties();
-    properties.put(propertyPrefix + ".context.joinFilterRewriteMaxSize", "10");
-    properties.put(propertyPrefix + ".context.vectorize", "true");
+    properties.setProperty(propertyPrefix + ".context.joinFilterRewriteMaxSize", "10");
+    properties.setProperty(propertyPrefix + ".context.vectorize", "true");
     provider.inject(properties, injector.getInstance(JsonConfigurator.class));
     final DefaultQueryConfig defaultQueryConfig = provider.get();
     Assertions.assertNotNull(defaultQueryConfig.getContext());

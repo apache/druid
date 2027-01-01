@@ -54,6 +54,7 @@ import org.apache.druid.segment.writeout.OnHeapMemorySegmentWriteOutMediumFactor
 import org.apache.druid.segment.writeout.SegmentWriteOutMediumFactory;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.testing.InitializedNullHandlingTest;
+import org.apache.druid.utils.RuntimeInfo;
 import org.apache.logging.log4j.ThreadContext;
 import org.easymock.EasyMock;
 import org.joda.time.Interval;
@@ -94,18 +95,27 @@ public class UnifiedIndexerAppenderatorsManagerTest extends InitializedNullHandl
     EasyMock.expect(appenderatorConfig.isSkipBytesInMemoryOverheadCheck()).andReturn(false);
     EasyMock.replay(appenderatorConfig);
 
+    appenderator = createBatchAppenderator(appenderatorConfig, new RuntimeInfo());
+  }
+
+  private BatchAppenderator createBatchAppenderator(
+      final AppenderatorConfig config,
+      final RuntimeInfo runtimeInfo
+  )
+  {
     final TaskDirectory taskDirectory = EasyMock.createMock(TaskDirectory.class);
     EasyMock.expect(taskDirectory.getTaskLogFile("taskId")).andReturn(new File("/mnt/var/taskId"));
     EasyMock.replay(taskDirectory);
 
-    appenderator = manager.createBatchAppenderatorForTask(
+    return (BatchAppenderator) manager.createBatchAppenderatorForTask(
         "taskId",
         DataSchema.builder()
                   .withDataSource("myDataSource")
                   .withTimestamp(new TimestampSpec("__time", "millis", null))
                   .withGranularity(new UniformGranularitySpec(Granularities.HOUR, Granularities.HOUR, false, Collections.emptyList()))
                   .build(),
-        appenderatorConfig,
+        config,
+        runtimeInfo,
         taskDirectory,
         new SegmentGenerationMetrics(),
         new NoopDataSegmentPusher(),
@@ -115,6 +125,29 @@ public class UnifiedIndexerAppenderatorsManagerTest extends InitializedNullHandl
         new NoopRowIngestionMeters(),
         new ParseExceptionHandler(new NoopRowIngestionMeters(), false, 0, 0),
         CentralizedDatasourceSchemaConfig.create()
+    );
+  }
+
+  @Test
+  public void testWorkerMemoryBudgetOverridesRuntimeDefault()
+  {
+    workerConfig.setCapacity(2);
+    final AppenderatorConfig baseConfig = EasyMock.createMock(AppenderatorConfig.class);
+    EasyMock.expect(baseConfig.getMaxPendingPersists()).andReturn(0);
+    EasyMock.expect(baseConfig.isSkipBytesInMemoryOverheadCheck()).andReturn(false);
+    EasyMock.replay(baseConfig);
+    final RuntimeInfo runtimeInfo = new RuntimeInfo()
+    {
+      @Override
+      public long getMaxHeapSizeBytes()
+      {
+        return workerConfig.getGlobalIngestionHeapLimitBytes() * 12;
+      }
+    };
+    final BatchAppenderator batchAppenderator = createBatchAppenderator(baseConfig, runtimeInfo);
+    Assertions.assertEquals(
+        workerConfig.getGlobalIngestionHeapLimitBytes() / 2,
+        batchAppenderator.getMaxBytesTuningConfig()
     );
   }
 

@@ -19,14 +19,18 @@
 
 package org.apache.druid.query.groupby;
 
+import com.fasterxml.jackson.annotation.JacksonInject;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DruidProcessingConfig;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.context.QueryContextParameters;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 
 /**
  *
@@ -96,12 +100,32 @@ public class GroupByQueryConfig
   private static final long MIN_AUTOMATIC_DICTIONARY_SIZE = 1;
   private static final long MAX_AUTOMATIC_DICTIONARY_SIZE = 1_000_000_000;
 
+  private final RuntimeInfo runtimeInfo;
+
+  @VisibleForTesting
+  public GroupByQueryConfig()
+  {
+    this(new RuntimeInfo());
+  }
+
+  @JsonCreator
+  public GroupByQueryConfig(
+      @JacksonInject final RuntimeInfo runtimeInfo
+  )
+  {
+    this.runtimeInfo = Preconditions.checkNotNull(runtimeInfo, "runtimeInfo");
+  }
+
   @JsonProperty
   private boolean singleThreaded = false;
 
   @JsonProperty
   // Not documented, only used for tests to force spilling
   private int bufferGrouperMaxSize = Integer.MAX_VALUE;
+
+  @JsonProperty
+  // Bound empty-slot iteration for array aggregation over multiple grouping dimensions. Zero disables this path.
+  private int maxMultiDimensionArrayCardinality = 4096;
 
   @JsonProperty
   private float bufferGrouperMaxLoadFactor = 0;
@@ -188,6 +212,11 @@ public class GroupByQueryConfig
     return bufferGrouperMaxSize;
   }
 
+  public int getMaxMultiDimensionArrayCardinality()
+  {
+    return maxMultiDimensionArrayCardinality;
+  }
+
   public float getBufferGrouperMaxLoadFactor()
   {
     return bufferGrouperMaxLoadFactor;
@@ -229,7 +258,7 @@ public class GroupByQueryConfig
   public long getActualMaxSelectorDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxSelectorDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        runtimeInfo.getMaxHeapSizeBytes(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -267,7 +296,7 @@ public class GroupByQueryConfig
   public long getActualMaxMergingDictionarySize(final DruidProcessingConfig processingConfig)
   {
     return getActualMaxMergingDictionarySize(
-        JvmUtils.getRuntimeInfo().getMaxHeapSizeBytes(),
+        runtimeInfo.getMaxHeapSizeBytes(),
 
         // numMergeBuffers is the number of groupBy queries that can run simultaneously
         processingConfig.getNumMergeBuffers()
@@ -359,7 +388,7 @@ public class GroupByQueryConfig
 
   public GroupByQueryConfig withOverrides(final GroupByQuery query)
   {
-    final GroupByQueryConfig newConfig = new GroupByQueryConfig();
+    final GroupByQueryConfig newConfig = new GroupByQueryConfig(runtimeInfo);
     final QueryContext queryContext = query.context();
     newConfig.singleThreaded = queryContext.getOrDefault(
         QueryContextParameters.GROUP_BY_IS_SINGLE_THREADED,
@@ -369,6 +398,7 @@ public class GroupByQueryConfig
         queryContext.getOrDefault(QueryContextParameters.BUFFER_GROUPER_MAX_SIZE, getBufferGrouperMaxSize()),
         getBufferGrouperMaxSize()
     );
+    newConfig.maxMultiDimensionArrayCardinality = getMaxMultiDimensionArrayCardinality();
     newConfig.bufferGrouperMaxLoadFactor = queryContext.getOrDefault(
         QueryContextParameters.BUFFER_GROUPER_MAX_LOAD_FACTOR,
         getBufferGrouperMaxLoadFactor()

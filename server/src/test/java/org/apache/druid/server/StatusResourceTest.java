@@ -31,7 +31,7 @@ import org.apache.druid.initialization.CoreInjectorBuilder;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.server.security.SensitivePropertiesTest;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +52,7 @@ public class StatusResourceTest
 
     Collection<DruidModule> modules = ImmutableList.of(new TestDruidModule());
     List<StatusResource.ModuleVersion> statusResourceModuleList =
-        new StatusResource.Status(modules, JvmUtils.getRuntimeInfo()).getModules();
+        new StatusResource.Status(modules, new RuntimeInfo()).getModules();
 
     Assertions.assertEquals(modules.size(), statusResourceModuleList.size(), "Status should have all modules loaded!");
 

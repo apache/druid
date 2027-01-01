@@ -48,14 +48,11 @@ import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryRunnerFactoryConglomerate;
-import org.apache.druid.query.aggregation.AggregatorFactory;
-import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameter;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.segment.DefaultColumnFormatConfig;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.IndexIO;
-import org.apache.druid.segment.IndexSpec;
 import org.apache.druid.segment.QueryableIndex;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.TestHelper;
@@ -353,20 +350,9 @@ public class DumpSegmentTest extends InitializedNullHandlingTest
       Closer closer
   ) throws Exception
   {
-    return NestedDataTestUtils.createSegments(
-        tempFolder,
-        closer,
-        "nested-test-data.json",
-        TestIndex.DEFAULT_JSON_INPUT_FORMAT,
-        TimestampSpec.DEFAULT,
-        DimensionsSpec.builder().useSchemaDiscovery(true).build(),
-        null,
-        new AggregatorFactory[] {
-            new CountAggregatorFactory("count")
-        },
-        Granularities.HOUR,
-        true,
-        IndexSpec.getDefault()
-    );
+    return new NestedDataTestUtils.ResourceFileSegmentBuilder(tempFolder, closer)
+        .input("nested-test-data.json")
+        .granularity(Granularities.HOUR)
+        .build();
   }
 }

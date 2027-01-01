@@ -19,6 +19,7 @@
 
 package org.apache.druid.msq.querykit;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -37,8 +38,16 @@ import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.msq.exec.ExecutionContext;
 import org.apache.druid.msq.exec.FrameContext;
 import org.apache.druid.msq.input.table.SegmentsInputSlice;
+import org.apache.druid.query.SegmentDescriptor;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.CursorFactory;
+import org.apache.druid.segment.CursorPrefetch;
+import org.apache.druid.segment.ReferenceCountedSegmentProvider;
+import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
+import org.apache.druid.utils.CloseableUtils;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -93,6 +102,13 @@ public class BaseLeafFrameProcessorManager implements ProcessorManager<Object, L
   private final BaseLeafStageProcessor parentFactory;
 
   /**
+   * Loads the parts of partially loaded segments that processors will read, ahead of them being needed by
+   * {@link #baseInputQueue}; see {@link #prefetchSegment}. Null if prefetching is turned off.
+   */
+  @Nullable
+  private final SegmentPrefetcher prefetcher;
+
+  /**
    * Set true when {@link #next()} returns its last item.
    */
   private boolean noMore;
@@ -103,7 +119,8 @@ public class BaseLeafFrameProcessorManager implements ProcessorManager<Object, L
       Queue<FrameWriterFactory> frameWriterFactoryQueue,
       Queue<WritableFrameChannel> channelQueue,
       FrameContext frameContext,
-      BaseLeafStageProcessor parentFactory
+      BaseLeafStageProcessor parentFactory,
+      boolean prefetch
   )
   {
     this.baseInputQueue = baseInputQueue;
@@ -117,6 +134,7 @@ public class BaseLeafFrameProcessorManager implements ProcessorManager<Object, L
     this.channelQueueRef = new AtomicReference<>(channelQueue);
     this.frameContext = frameContext;
     this.parentFactory = parentFactory;
+    this.prefetcher = prefetch ? this::prefetchSegment : null;
   }
 
   @Override
@@ -126,7 +144,7 @@ public class BaseLeafFrameProcessorManager implements ProcessorManager<Object, L
       // Prior call would have returned empty Optional.
       throw new NoSuchElementException();
     } else {
-      baseInputQueue.start();
+      baseInputQueue.start(prefetcher);
     }
 
     final ListenableFuture<ReadableInputQueue.NumberedReadableInput> nextInput = baseInputQueue.nextInput();
@@ -202,6 +220,73 @@ public class BaseLeafFrameProcessorManager implements ProcessorManager<Object, L
       throw DruidException.defensive("No segment map function for input number[%d]", inputNumber);
     }
     return segmentMapFn;
+  }
+
+  /**
+   * {@link SegmentPrefetcher} for {@link #baseInputQueue}. Asks
+   * {@link BaseLeafStageProcessor#makePrefetchCursorBuildSpec} what the processor's cursor will read, and starts
+   * loading that through the mapped segment's {@link CursorFactory}, which applies the same transformations as the
+   * processor's cursor build. The mapping is closed before returning: it does not own the segment, and the returned
+   * prefetch belongs to the leaf segment's cursor factory, so it outlives the mapping.
+   * <p>
+   * Reports no prefetch for a segment whose cursor factory has nothing to load; see {@link #prefetchOrNull}.
+   */
+  @Nullable
+  @VisibleForTesting
+  CursorPrefetch prefetchSegment(final int inputNumber, final Segment segment, final SegmentDescriptor descriptor)
+  {
+    final SegmentMapFunction segmentMapFn = getSegmentMapFnForInputNumber(inputNumber);
+    final Optional<Segment> mappedSegment = segmentMapFn.apply(ReferenceCountedSegmentProvider.unmanaged(segment));
+    if (mappedSegment.isEmpty()) {
+      return null;
+    }
+    final Segment mapped = mappedSegment.get();
+    final CursorPrefetch prefetch;
+    try {
+      final CursorBuildSpec spec = parentFactory.makePrefetchCursorBuildSpec(mapped, descriptor);
+      // A mapped segment without a cursor factory fails the processor too, with a better message than a prefetch
+      // could give.
+      final CursorFactory cursorFactory = spec == null ? null : mapped.as(CursorFactory.class);
+      prefetch = cursorFactory == null ? null : prefetchOrNull(cursorFactory.prefetch(spec));
+    }
+    catch (Throwable t) {
+      throw CloseableUtils.closeAndWrapInCatch(t, mapped);
+    }
+    try {
+      mapped.close();
+    }
+    catch (Throwable t) {
+      throw CloseableUtils.closeAndWrapInCatch(t, prefetch);
+    }
+    return prefetch;
+  }
+
+  /**
+   * Returns {@code prefetch}, unless it is done already having loaded nothing, in which case it is closed and null is
+   * returned. That is what a cursor factory over a fully resident source hands back (see
+   * {@link CursorPrefetch#none()}), and it is no prefetch at all: nothing was loaded or pinned, so the processor finds
+   * the segment as it is, and the queue has no reason to wait for it, count it toward load-ahead, or fold it into the
+   * segment. A prefetch that failed right away is returned, for the queue to account for.
+   */
+  @Nullable
+  private static CursorPrefetch prefetchOrNull(final CursorPrefetch prefetch)
+  {
+    if (!prefetch.isReady()) {
+      return prefetch;
+    }
+    final CursorPrefetch.Stats stats;
+    try {
+      stats = prefetch.get();
+    }
+    catch (RuntimeException e) {
+      // Failed, which the queue accounts for.
+      return prefetch;
+    }
+    if (!stats.bundles().isEmpty()) {
+      return prefetch;
+    }
+    prefetch.close();
+    return null;
   }
 
   private static <T> ResourceHolder<T> makeLazyResourceHolder(

@@ -78,6 +78,7 @@ import org.apache.druid.indexing.seekablestream.common.StreamPartition;
 import org.apache.druid.indexing.seekablestream.supervisor.SeekableStreamSupervisor;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.ISE;
+import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.emitter.EmittingLogger;
@@ -103,6 +104,8 @@ import org.apache.druid.timeline.DataSegment;
 import org.apache.druid.utils.CollectionUtils;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.joda.time.DateTime;
+import org.joda.time.Duration;
+import org.joda.time.Period;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletRequest;
@@ -263,7 +266,24 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   private volatile RecordSupplier<PartitionIdType, SequenceOffsetType, RecordType> recordSupplier;
 
   protected volatile boolean pauseRequested = false;
-  private volatile long nextCheckpointTime;
+  // Publish each reset as a unit so the ingestion loop sees the matching interval and stopwatch.
+  private volatile CheckpointTimer checkpointTimer;
+
+  private record CheckpointTimer(DateTime expectedCheckpointTime, Duration checkpointInterval, Stopwatch stopwatch)
+  {
+    static CheckpointTimer create(final DateTime now, final Period handoffPeriod, final Stopwatch stopwatch)
+    {
+      // A calendar month has no fixed duration. Resolve it at the start of this interval.
+      final Duration checkpointInterval = handoffPeriod.toDurationFrom(now);
+      return new CheckpointTimer(now.plus(checkpointInterval), checkpointInterval, stopwatch);
+    }
+
+    boolean isDue()
+    {
+      // Measure elapsed time so wall-clock adjustments cannot move the checkpoint.
+      return stopwatch.millisElapsed() > checkpointInterval.getMillis();
+    }
+  }
 
   private final Lock sequencesLock = new ReentrantLock();
   @GuardedBy("sequencesLock")
@@ -841,7 +861,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
             segmentGenerationMetrics.markProcessingDone();
           }
 
-          if (System.currentTimeMillis() > nextCheckpointTime) {
+          if (isCheckpointDue()) {
             sequenceToCheckpoint = getLastSequenceMetadata();
             log.info(
                 "Next checkpoint time, updating sequenceToCheckpoint, SequenceToCheckpoint: [%s]",
@@ -2223,7 +2243,19 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
 
   private void resetNextCheckpointTime()
   {
-    nextCheckpointTime = DateTimes.nowUtc().plus(tuningConfig.getIntermediateHandoffPeriod()).getMillis();
+    resetNextCheckpointTime(DateTimes.nowUtc(), Stopwatch.createStarted());
+  }
+
+  @VisibleForTesting
+  void resetNextCheckpointTime(final DateTime now, final Stopwatch stopwatch)
+  {
+    checkpointTimer = CheckpointTimer.create(now, tuningConfig.getIntermediateHandoffPeriod(), stopwatch);
+  }
+
+  @VisibleForTesting
+  boolean isCheckpointDue()
+  {
+    return checkpointTimer.isDue();
   }
 
   @VisibleForTesting
@@ -2367,7 +2399,7 @@ public abstract class SeekableStreamIndexTaskRunner<PartitionIdType, SequenceOff
   @VisibleForTesting
   public long getNextCheckpointTime()
   {
-    return nextCheckpointTime;
+    return checkpointTimer.expectedCheckpointTime().getMillis();
   }
 
   /**

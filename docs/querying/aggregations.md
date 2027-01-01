@@ -96,7 +96,7 @@ Example:
 
 | Property | Description | Required |
 | --- | --- | --- |
-| `type` | Must be "doubleMin", "doubleMax", "floatMin", "floatMax", "longMin", "longMax", or "stringMin". | Yes |
+| `type` | Must be "doubleMin", "doubleMax", "floatMin", "floatMax", "longMin", "longMax", "stringMin", or "stringMax". | Yes |
 | `name` | Output name for the min or max value. | Yes |
 | `fieldName` | Name of the input column to compute the minimum or maximum value over. | No. You must specify `fieldName` or `expression`. |
 | `expression` | You can specify an inline [expression](./math-expr.md) as an alternative to `fieldName`. | No. You must specify `fieldName` or `expression`. |
@@ -173,6 +173,27 @@ Example:
 ```json
 { "type" : "stringMin", "name" : "minString", "fieldName" : "aString", "maxStringBytes" : 1024 }
 ```
+
+#### `stringMax` aggregator
+
+`stringMax` computes the lexicographical maximum of string values (using Java UTF-16 code unit ordering). `null` values are ignored; if all input values are `null` or no rows match, `stringMax` returns `null`. Empty strings (`""`) are treated as valid non-null strings.
+
+For [multi-value string dimensions](./multi-value-dimensions.md), rows with a single value are compared as that string, empty lists are treated as `null`, and rows with multiple values are compared using their stringified list representation (for example, `"[a, b]"`).
+
+| Property | Description | Required |
+| --- | --- | --- |
+| `type` | Must be `"stringMax"`. | Yes |
+| `name` | Output name for the maximum value. | Yes |
+| `fieldName` | Name of the input column to compute the maximum value over. | No. You must specify `fieldName` or `expression`. |
+| `expression` | Inline [expression](./math-expr.md) as an alternative to `fieldName`. | No. You must specify `fieldName` or `expression`. |
+| `maxStringBytes` | Maximum size in UTF-8 bytes of string values accumulated per group. Values exceeding this limit are truncated. Merging `stringMax` aggregators requires matching `maxStringBytes` values. | No. Defaults to `1024`. |
+
+Example:
+```json
+{ "type" : "stringMax", "name" : "maxString", "fieldName" : "aString", "maxStringBytes" : 1024 }
+```
+
+**Note**: stringMin and stringMax are not currently supported for rollup ingestion. Using either aggregator in a rollup ingestion task can fail with an error indicating that the STRING intermediate type is unsupported.
 
 ### `doubleMean` aggregator
 
@@ -647,7 +668,7 @@ a *non-empty* list of dimensions to this aggregator which *must* be a subset of 
 | --- | --- | --- |
 | `type` | Must be "grouping". | Yes |
 | `name` | The aggregator output name. | Yes |
-| `groupings` | The list of columns to use in the grouping set. | Yes |
+| `groupings` | The list of dimensions to use in the grouping set. Refer to each dimension by its `outputName`, as in `subtotalsSpec`. You can also use the name of the input column, unless another dimension has that name as its `outputName`. | Yes |
 
 
 For example, the following aggregator has `["dim1", "dim2"]` as input dimensions:

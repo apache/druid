@@ -19,8 +19,10 @@
 
 package org.apache.druid.iceberg.input;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import org.apache.avro.generic.GenericData;
 import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputEntity;
@@ -38,13 +40,14 @@ import org.apache.druid.data.input.impl.NestedInputFormat;
 import org.apache.druid.data.input.impl.SplittableInputSource;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.iceberg.common.IcebergDruidModule;
 import org.apache.druid.iceberg.filter.IcebergEqualsFilter;
+import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathFieldSpec;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
-import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
@@ -53,6 +56,7 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
@@ -73,19 +77,23 @@ import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.avro.AvroParquetWriter;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.io.LocalOutputFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -558,7 +566,7 @@ public class IcebergInputSourceTest
     final File dataFileOnDisk = new File(tableLocation + "/data/" + UUID.randomUUID() + ".parquet");
     FileUtils.mkdirp(dataFileOnDisk.getParentFile());
     try (ParquetWriter<GenericData.Record> writer =
-             AvroParquetWriter.<GenericData.Record>builder(new Path(dataFileOnDisk.toURI()))
+             AvroParquetWriter.<GenericData.Record>builder(new LocalOutputFile(dataFileOnDisk.toPath()))
                               .withSchema(avroSchema)
                               .build()) {
       for (int i = 1; i <= 3; i++) {
@@ -1278,6 +1286,304 @@ public class IcebergInputSourceTest
   }
 
   /**
+   * One position-delete file with entries for two data files, as engines often write one per partition. Iceberg
+   * attaches it to both file scan tasks, so each split must apply only the entries for its own data file.
+   */
+  @Test
+  public void testInputSourceV2PositionDeleteFileSpanningDataFiles() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2SharedPosDeleteTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final List<Map<String, Object>> rows1 = ImmutableList.of(
+        ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L),
+        ImmutableMap.of("id", "2", "name", "Bob", "__time", 1000L)
+    );
+    final String dataFilePath1 = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    final DataFile dataFile1 = writeParquetDataFile(table, v2Schema, rows1, dataFilePath1);
+
+    final List<Map<String, Object>> rows2 = ImmutableList.of(
+        ImmutableMap.of("id", "3", "name", "Charlie", "__time", 2000L),
+        ImmutableMap.of("id", "4", "name", "Dave", "__time", 3000L)
+    );
+    final String dataFilePath2 = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    final DataFile dataFile2 = writeParquetDataFile(table, v2Schema, rows2, dataFilePath2);
+    table.newAppend().appendFile(dataFile1).appendFile(dataFile2).commit();
+
+    // Bob is position 1 of file 1 and Charlie is position 0 of file 2.
+    final DeleteFile sharedPosDeletes = writePositionDeleteFile(
+        table,
+        ImmutableMap.of(dataFilePath1, 1L, dataFilePath2, 0L),
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    table.newRowDelta().addDeletes(sharedPosDeletes).commit();
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+
+    final List<InputSplit<List<String>>> splits = inputSource.createSplits(null, null).collect(Collectors.toList());
+    Assertions.assertEquals(2, splits.size());
+
+    final List<String> ids = new ArrayList<>();
+    for (final InputSplit<List<String>> split : splits) {
+      final IcebergFileTaskInputSource splitSource = (IcebergFileTaskInputSource) inputSource.withSplit(split);
+      Assertions.assertEquals(1, splitSource.getDeleteFiles().size(), "Shared delete file must reach both splits");
+      ids.addAll(readIds(splitSource, inputRowSchema));
+    }
+    Assertions.assertEquals(ImmutableList.of("1", "4"), ids.stream().sorted().collect(Collectors.toList()));
+  }
+
+  /**
+   * Per the Iceberg spec, a null in an equality delete column matches rows where that column is null.
+   */
+  @Test
+  public void testInputSourceV2EqualityDeleteWithNullKey() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2NullEqDeleteTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.optional(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final Map<String, Object> rowWithNullName = new HashMap<>();
+    rowWithNullName.put("id", "2");
+    rowWithNullName.put("name", null);
+    rowWithNullName.put("__time", 1000L);
+    final List<Map<String, Object>> rows = ImmutableList.of(
+        ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L),
+        rowWithNullName,
+        ImmutableMap.of("id", "3", "name", "Charlie", "__time", 2000L)
+    );
+    final String dataFilePath = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    table.newAppend().appendFile(writeParquetDataFile(table, v2Schema, rows, dataFilePath)).commit();
+
+    final Map<String, Object> nullNameKey = new HashMap<>();
+    nullNameKey.put("name", null);
+    final DeleteFile eqDeleteFile = writeEqualityDeleteFile(
+        table,
+        v2Schema.select("name"),
+        ImmutableList.of(2),
+        ImmutableList.of(nullNameKey),
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    table.newRowDelta().addDeletes(eqDeleteFile).commit();
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+
+    Assertions.assertEquals(ImmutableList.of("1", "3"), readIds(inputSource, inputRowSchema));
+  }
+
+  /**
+   * Per the Iceberg spec, an equality delete stored with a partitioned spec applies only to data files in its own
+   * partition. Both partitions hold id 1, but only the row in the delete's partition must be removed.
+   */
+  @Test
+  public void testInputSourceV2EqualityDeleteScopedToPartition() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2PartitionEqDeleteTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final PartitionSpec spec = PartitionSpec.builderFor(v2Schema).identity("name").build();
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        spec,
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final Map<String, Object> aliceRow = ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L);
+    final Map<String, Object> bobRow = ImmutableMap.of("id", "1", "name", "Bob", "__time", 1000L);
+    final DataFile aliceFile = writeParquetDataFile(
+        table,
+        v2Schema,
+        ImmutableList.of(aliceRow),
+        table.location() + "/data/name=Alice/" + UUID.randomUUID() + ".parquet",
+        spec,
+        partitionKey(spec, v2Schema, aliceRow)
+    );
+    final DataFile bobFile = writeParquetDataFile(
+        table,
+        v2Schema,
+        ImmutableList.of(bobRow),
+        table.location() + "/data/name=Bob/" + UUID.randomUUID() + ".parquet",
+        spec,
+        partitionKey(spec, v2Schema, bobRow)
+    );
+    table.newAppend().appendFile(aliceFile).appendFile(bobFile).commit();
+
+    final DeleteFile aliceDeletes = writeEqualityDeleteFile(
+        table,
+        v2Schema.select("id"),
+        ImmutableList.of(1),
+        ImmutableList.of(ImmutableMap.of("id", "1")),
+        table.location() + "/delete-files/name=Alice/" + UUID.randomUUID() + ".parquet",
+        spec,
+        partitionKey(spec, v2Schema, aliceRow)
+    );
+    table.newRowDelta().addDeletes(aliceDeletes).commit();
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+
+    final List<InputRow> result = new ArrayList<>();
+    try (CloseableIterator<InputRow> it = inputSource.reader(inputRowSchema, null, FileUtils.createTempDir()).read(null)) {
+      it.forEachRemaining(result::add);
+    }
+    Assertions.assertEquals(1, result.size(), "Only the row in the delete's partition must be removed");
+    Assertions.assertEquals("Bob", result.get(0).getDimension("name").get(0));
+  }
+
+  /**
+   * MSQ and parallel tasks send the V2 split source to workers as JSON. After a round trip it must still carry both
+   * delete files and read the same rows.
+   */
+  @Test
+  public void testInputSourceV2SplitSourceJsonRoundTrip() throws IOException
+  {
+    tearDown();
+    final String v2TableName = "v2SplitJsonTable";
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), v2TableName);
+
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "__time", Types.LongType.get())
+    );
+    final Table table = testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        v2Schema,
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+
+    final List<Map<String, Object>> rows = ImmutableList.of(
+        ImmutableMap.of("id", "1", "name", "Alice", "__time", 0L),
+        ImmutableMap.of("id", "2", "name", "Bob", "__time", 1000L),
+        ImmutableMap.of("id", "3", "name", "Charlie", "__time", 2000L)
+    );
+    final String dataFilePath = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    table.newAppend().appendFile(writeParquetDataFile(table, v2Schema, rows, dataFilePath)).commit();
+
+    final DeleteFile posDeleteFile = writePositionDeleteFile(
+        table,
+        dataFilePath,
+        0L,
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    final DeleteFile eqDeleteFile = writeEqualityDeleteFile(
+        table,
+        v2Schema.select("name"),
+        ImmutableList.of(2),
+        ImmutableList.of(ImmutableMap.of("name", "Charlie")),
+        table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+    );
+    table.newRowDelta().addDeletes(posDeleteFile).addDeletes(eqDeleteFile).commit();
+
+    final IcebergInputSource inputSource = new IcebergInputSource(
+        v2TableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+    final List<InputSplit<List<String>>> splits = inputSource.createSplits(null, null).collect(Collectors.toList());
+    Assertions.assertEquals(1, splits.size());
+
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerModules(new IcebergDruidModule().getJacksonModules());
+    final InputSource roundTripped = mapper.readValue(
+        mapper.writeValueAsString(inputSource.withSplit(splits.get(0))),
+        InputSource.class
+    );
+
+    Assertions.assertInstanceOf(IcebergFileTaskInputSource.class, roundTripped);
+    Assertions.assertEquals(2, ((IcebergFileTaskInputSource) roundTripped).getDeleteFiles().size());
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("id", "name"))),
+        ColumnsFilter.all()
+    );
+    Assertions.assertEquals(ImmutableList.of("2"), readIds(roundTripped, inputRowSchema));
+  }
+
+  /**
    * On the V2 (delete-aware) path, a configured {@code flattenSpec} with fields can't be applied
    * by the native reader, so ingestion must fail fast rather than silently ignore it.
    */
@@ -1418,6 +1724,287 @@ public class IcebergInputSourceTest
   }
 
   /**
+   * When the spec names its columns, the V2 reader reads only those. It still reads the equality-delete key, which
+   * the spec doesn't use, so that deleted rows are dropped.
+   */
+  @Test
+  public void testInputSourceV2ProjectionReadsOnlyRequiredColumns() throws IOException
+  {
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "price", Types.DoubleType.get()),
+        Types.NestedField.optional(4, "extra", Types.StringType.get()),
+        Types.NestedField.optional(5, "__time", Types.LongType.get())
+    );
+    final Table table = createV2Table("v2ProjectionTable", v2Schema);
+    table.newAppend()
+         .appendFile(
+             writeParquetDataFile(
+                 table,
+                 v2Schema,
+                 ImmutableList.of(
+                     ImmutableMap.of("id", "1", "name", "Alice", "price", 1.5, "extra", "x", "__time", 0L),
+                     ImmutableMap.of("id", "2", "name", "Bob", "price", 2.5, "extra", "y", "__time", 1000L),
+                     ImmutableMap.of("id", "3", "name", "Carol", "price", 3.5, "extra", "z", "__time", 2000L)
+                 ),
+                 table.location() + "/data/" + UUID.randomUUID() + ".parquet"
+             )
+         )
+         .commit();
+    commitEqualityDelete(table, "id", "2");
+
+    // What InputRowSchemas builds for dimensions [name] and a metric on price.
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("name"))),
+        ColumnsFilter.inclusionBased(ImmutableSet.of("__time", "name", "price"))
+    );
+
+    final List<InputRow> result = readTable("v2ProjectionTable", inputRowSchema);
+    Assertions.assertEquals(2, result.size(), "The equality delete on id=2 must still apply");
+    result.sort(Comparator.comparing(r -> r.getDimension("name").get(0)));
+    Assertions.assertEquals(
+        ImmutableMap.of("name", "Alice", "price", 1.5, "__time", 0L),
+        ((MapBasedInputRow) result.get(0)).getEvent()
+    );
+    Assertions.assertEquals(
+        ImmutableMap.of("name", "Carol", "price", 3.5, "__time", 2000L),
+        ((MapBasedInputRow) result.get(1)).getEvent()
+    );
+  }
+
+  /**
+   * A nested equality-delete key must be read even when the spec doesn't use its parent struct.
+   */
+  @Test
+  public void testInputSourceV2ProjectionKeepsNestedEqualityDeleteKey() throws IOException
+  {
+    final Table table = createV2Table(
+        "v2ProjectionNestedKeyTable",
+        new Schema(
+            Types.NestedField.required(1, "name", Types.StringType.get()),
+            Types.NestedField.optional(
+                2,
+                "info",
+                Types.StructType.of(
+                    Types.NestedField.optional(3, "city", Types.StringType.get()),
+                    Types.NestedField.optional(4, "zip", Types.StringType.get())
+                )
+            ),
+            Types.NestedField.optional(5, "__time", Types.LongType.get())
+        )
+    );
+    // createTable reassigns field IDs, so use the table's schema.
+    final Schema schema = table.schema();
+    final Types.StructType infoType = schema.findField("info").type().asStructType();
+    final String[] cities = {"Paris", "Rome", "Oslo"};
+    final List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = 0; i < cities.length; i++) {
+      final GenericRecord info = GenericRecord.create(infoType);
+      info.setField("city", cities[i]);
+      info.setField("zip", "z" + i);
+      rows.add(ImmutableMap.of("name", "n" + i, "info", info, "__time", i * 1000L));
+    }
+    table.newAppend()
+         .appendFile(writeParquetDataFile(table, schema, rows, table.location() + "/data/" + UUID.randomUUID() + ".parquet"))
+         .commit();
+
+    final Schema deleteSchema = schema.select(ImmutableList.of("info.city"));
+    final GenericRecord deletedInfo = GenericRecord.create(deleteSchema.findField("info").type().asStructType());
+    deletedInfo.setField("city", "Rome");
+    table.newRowDelta()
+         .addDeletes(
+             writeEqualityDeleteFile(
+                 table,
+                 deleteSchema,
+                 ImmutableList.of(schema.findField("info.city").fieldId()),
+                 ImmutableList.of(ImmutableMap.of("info", deletedInfo)),
+                 table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+             )
+         )
+         .commit();
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("name"))),
+        ColumnsFilter.inclusionBased(ImmutableSet.of("__time", "name"))
+    );
+
+    final List<InputRow> result = readTable("v2ProjectionNestedKeyTable", inputRowSchema);
+    Assertions.assertEquals(2, result.size(), "The equality delete on info.city=Rome must still apply");
+    result.sort(Comparator.comparing(r -> r.getDimension("name").get(0)));
+    Assertions.assertEquals(ImmutableMap.of("name", "n0", "__time", 0L), ((MapBasedInputRow) result.get(0)).getEvent());
+    Assertions.assertEquals(ImmutableMap.of("name", "n2", "__time", 2000L), ((MapBasedInputRow) result.get(1)).getEvent());
+    // Struct columns are hidden from the event's key set, so check the lookup too.
+    Assertions.assertNull(result.get(0).getRaw("info"), "info is only read for the delete key");
+  }
+
+  /**
+   * Projection doesn't change the number of rows read, so position deletes still hit the right rows.
+   */
+  @Test
+  public void testInputSourceV2ProjectionWithPositionAndEqualityDeletes() throws IOException
+  {
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "extra", Types.StringType.get()),
+        Types.NestedField.optional(4, "__time", Types.LongType.get())
+    );
+    final Table table = createV2Table("v2ProjectionMixedDeletesTable", v2Schema);
+    final String dataFilePath = table.location() + "/data/" + UUID.randomUUID() + ".parquet";
+    final List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      rows.add(ImmutableMap.of("id", String.valueOf(i), "name", "n" + i, "extra", "e" + i, "__time", i * 1000L));
+    }
+    table.newAppend().appendFile(writeParquetDataFile(table, v2Schema, rows, dataFilePath)).commit();
+    table.newRowDelta()
+         .addDeletes(
+             writePositionDeleteFile(
+                 table,
+                 dataFilePath,
+                 0L,
+                 table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+             )
+         )
+         .commit();
+    commitEqualityDelete(table, "id", "2");
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("name"))),
+        ColumnsFilter.inclusionBased(ImmutableSet.of("__time", "name"))
+    );
+
+    final List<String> names = readTable("v2ProjectionMixedDeletesTable", inputRowSchema)
+        .stream()
+        .map(r -> r.getDimension("name").get(0))
+        .sorted()
+        .collect(Collectors.toList());
+    Assertions.assertEquals(ImmutableList.of("n1", "n3"), names);
+  }
+
+  /**
+   * Files without Parquet field IDs are resolved through the table's name mapping. Projection must keep that working,
+   * including for an equality-delete key that the spec doesn't use.
+   */
+  @Test
+  public void testInputSourceV2ProjectionWithNameMapping() throws IOException
+  {
+    final Table table = createV2Table(
+        "v2ProjectionNameMappingTable",
+        new Schema(
+            Types.NestedField.required(1, "id", Types.StringType.get()),
+            Types.NestedField.required(2, "name", Types.StringType.get()),
+            Types.NestedField.optional(3, "extra", Types.StringType.get()),
+            Types.NestedField.optional(4, "__time", Types.LongType.get())
+        )
+    );
+    table.updateProperties()
+         .set(TableProperties.DEFAULT_NAME_MAPPING, NameMappingParser.toJson(MappingUtil.create(table.schema())))
+         .commit();
+
+    // Written by a non-Iceberg writer: no field IDs, and the columns are in a different order than the table schema.
+    final org.apache.avro.Schema avroSchema = org.apache.avro.SchemaBuilder
+        .record("row").fields()
+        .requiredString("extra")
+        .requiredString("name")
+        .requiredString("id")
+        .requiredLong("__time")
+        .endRecord();
+    final String tableLocation = table.location().startsWith("file:")
+                                 ? table.location().substring("file:".length())
+                                 : table.location();
+    final File dataFileOnDisk = new File(tableLocation + "/data/" + UUID.randomUUID() + ".parquet");
+    FileUtils.mkdirp(dataFileOnDisk.getParentFile());
+    try (ParquetWriter<GenericData.Record> writer =
+             AvroParquetWriter.<GenericData.Record>builder(new LocalOutputFile(dataFileOnDisk.toPath()))
+                              .withSchema(avroSchema)
+                              .build()) {
+      for (int i = 1; i <= 3; i++) {
+        final GenericData.Record row = new GenericData.Record(avroSchema);
+        row.put("extra", "e" + i);
+        row.put("name", "n" + i);
+        row.put("id", String.valueOf(i));
+        row.put("__time", i * 1000L);
+        writer.write(row);
+      }
+    }
+    table.newAppend()
+         .appendFile(
+             DataFiles.builder(PartitionSpec.unpartitioned())
+                      .withPath(dataFileOnDisk.getAbsolutePath())
+                      .withFormat(FileFormat.PARQUET)
+                      .withFileSizeInBytes(dataFileOnDisk.length())
+                      .withRecordCount(3)
+                      .build()
+         )
+         .commit();
+    commitEqualityDelete(table, "id", "2");
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("name"))),
+        ColumnsFilter.inclusionBased(ImmutableSet.of("__time", "name"))
+    );
+
+    final List<InputRow> result = readTable("v2ProjectionNameMappingTable", inputRowSchema);
+    Assertions.assertEquals(2, result.size(), "The equality delete on id=2 must still apply");
+    result.sort(Comparator.comparing(r -> r.getDimension("name").get(0)));
+    Assertions.assertEquals(ImmutableMap.of("name", "n1", "__time", 1000L), ((MapBasedInputRow) result.get(0)).getEvent());
+    Assertions.assertEquals(ImmutableMap.of("name", "n3", "__time", 3000L), ((MapBasedInputRow) result.get(1)).getEvent());
+  }
+
+  /**
+   * Parallel subtasks read each V2 file through {@link IcebergFileTaskInputSource}, so projection must apply there too.
+   */
+  @Test
+  public void testInputSourceV2ProjectionOnSplitReader() throws IOException
+  {
+    final Schema v2Schema = new Schema(
+        Types.NestedField.required(1, "id", Types.StringType.get()),
+        Types.NestedField.required(2, "name", Types.StringType.get()),
+        Types.NestedField.optional(3, "extra", Types.StringType.get()),
+        Types.NestedField.optional(4, "__time", Types.LongType.get())
+    );
+    final Table table = createV2Table("v2ProjectionSplitTable", v2Schema);
+    table.newAppend()
+         .appendFile(
+             writeParquetDataFile(
+                 table,
+                 v2Schema,
+                 ImmutableList.of(
+                     ImmutableMap.of("id", "1", "name", "Alice", "extra", "x", "__time", 0L),
+                     ImmutableMap.of("id", "2", "name", "Bob", "extra", "y", "__time", 1000L)
+                 ),
+                 table.location() + "/data/" + UUID.randomUUID() + ".parquet"
+             )
+         )
+         .commit();
+    commitEqualityDelete(table, "id", "2");
+
+    final InputRowSchema inputRowSchema = new InputRowSchema(
+        new TimestampSpec("__time", "millis", null),
+        new DimensionsSpec(DimensionsSpec.getDefaultSchemas(ImmutableList.of("name"))),
+        ColumnsFilter.inclusionBased(ImmutableSet.of("__time", "name"))
+    );
+    final IcebergInputSource inputSource = newInputSource("v2ProjectionSplitTable");
+    final List<InputSplit<List<String>>> splits = inputSource.createSplits(null, new MaxSizeSplitHintSpec(null, null))
+                                                             .collect(Collectors.toList());
+    Assertions.assertEquals(1, splits.size());
+
+    final List<InputRow> result = new ArrayList<>();
+    try (CloseableIterator<InputRow> it = inputSource.withSplit(splits.get(0))
+                                                     .reader(inputRowSchema, null, FileUtils.createTempDir())
+                                                     .read(null)) {
+      it.forEachRemaining(result::add);
+    }
+    Assertions.assertEquals(1, result.size(), "The equality delete on id=2 must still apply");
+    Assertions.assertEquals(ImmutableMap.of("name", "Alice", "__time", 0L), ((MapBasedInputRow) result.get(0)).getEvent());
+  }
+
+  /**
    * Minimal {@link NestedInputFormat} test double that also exposes a Parquet-style
    * {@code getBinaryAsString()} accessor, mirroring {@code ParquetInputFormat}'s shape without
    * depending on the parquet-extensions module.
@@ -1551,13 +2138,26 @@ public class IcebergInputSourceTest
       String filePath
   ) throws IOException
   {
+    return writeParquetDataFile(table, schema, rows, filePath, PartitionSpec.unpartitioned(), null);
+  }
+
+  private DataFile writeParquetDataFile(
+      Table table,
+      Schema schema,
+      List<Map<String, Object>> rows,
+      String filePath,
+      PartitionSpec spec,
+      @Nullable StructLike partition
+  ) throws IOException
+  {
     OutputFile outputFile = table.io().newOutputFile(filePath);
     DataWriter<GenericRecord> dataWriter =
         Parquet.writeData(outputFile)
                .schema(schema)
                .createWriterFunc(GenericParquetWriter::create)
                .overwrite()
-               .withSpec(PartitionSpec.unpartitioned())
+               .withSpec(spec)
+               .withPartition(partition)
                .build();
     try {
       for (Map<String, Object> row : rows) {
@@ -1616,6 +2216,35 @@ public class IcebergInputSourceTest
   }
 
   /**
+   * Writes one Parquet position-delete file with entries for several data files, sorted by path as the spec requires.
+   */
+  private DeleteFile writePositionDeleteFile(
+      Table table,
+      Map<String, Long> positionByDataFilePath,
+      String deleteFilePath
+  ) throws IOException
+  {
+    OutputFile outputFile = table.io().newOutputFile(deleteFilePath);
+    PositionDeleteWriter<GenericRecord> writer =
+        Parquet.writeDeletes(outputFile)
+               .createWriterFunc(GenericParquetWriter::create)
+               .overwrite()
+               .withSpec(PartitionSpec.unpartitioned())
+               .buildPositionWriter();
+    try {
+      PositionDelete<GenericRecord> posDelete = PositionDelete.create();
+      for (Map.Entry<String, Long> entry : new TreeMap<>(positionByDataFilePath).entrySet()) {
+        posDelete.set(entry.getKey(), entry.getValue());
+        writer.write(posDelete);
+      }
+    }
+    finally {
+      writer.close();
+    }
+    return writer.toDeleteFile();
+  }
+
+  /**
    * Writes a Parquet equality-delete file with the given equality field IDs and delete rows.
    * Returns the resulting {@link DeleteFile} metadata object.
    */
@@ -1627,13 +2256,35 @@ public class IcebergInputSourceTest
       String deleteFilePath
   ) throws IOException
   {
+    return writeEqualityDeleteFile(
+        table,
+        eqDeleteSchema,
+        equalityFieldIds,
+        deleteRows,
+        deleteFilePath,
+        PartitionSpec.unpartitioned(),
+        null
+    );
+  }
+
+  private DeleteFile writeEqualityDeleteFile(
+      Table table,
+      Schema eqDeleteSchema,
+      List<Integer> equalityFieldIds,
+      List<Map<String, Object>> deleteRows,
+      String deleteFilePath,
+      PartitionSpec spec,
+      @Nullable StructLike partition
+  ) throws IOException
+  {
     OutputFile outputFile = table.io().newOutputFile(deleteFilePath);
     int[] fieldIdArray = equalityFieldIds.stream().mapToInt(Integer::intValue).toArray();
     EqualityDeleteWriter<GenericRecord> writer =
         Parquet.writeDeletes(outputFile)
                .createWriterFunc(GenericParquetWriter::create)
                .overwrite()
-               .withSpec(PartitionSpec.unpartitioned())
+               .withSpec(spec)
+               .withPartition(partition)
                .rowSchema(eqDeleteSchema)
                .equalityFieldIds(fieldIdArray)
                .buildEqualityWriter();
@@ -1681,9 +2332,85 @@ public class IcebergInputSourceTest
     return dataFile;
   }
 
+  private static PartitionKey partitionKey(PartitionSpec spec, Schema schema, Map<String, Object> row)
+  {
+    final GenericRecord record = GenericRecord.create(schema);
+    row.forEach(record::setField);
+    final PartitionKey key = new PartitionKey(spec, schema);
+    key.partition(record);
+    return key;
+  }
+
+  private static List<String> readIds(InputSource inputSource, InputRowSchema inputRowSchema) throws IOException
+  {
+    final List<String> ids = new ArrayList<>();
+    try (CloseableIterator<InputRow> it = inputSource.reader(inputRowSchema, null, FileUtils.createTempDir()).read(null)) {
+      it.forEachRemaining(row -> ids.add(row.getDimension("id").get(0)));
+    }
+    return ids.stream().sorted().collect(Collectors.toList());
+  }
+
   private void dropTableFromCatalog(TableIdentifier tableIdentifier)
   {
     testCatalog.retrieveCatalog().dropTable(tableIdentifier);
+  }
+
+  /**
+   * Replaces the default test table with a new, empty format-version 2 table.
+   */
+  private Table createV2Table(String tableName, Schema schema)
+  {
+    tearDown();
+    tableIdentifier = TableIdentifier.of(Namespace.of(NAMESPACE), tableName);
+    return testCatalog.retrieveCatalog().createTable(
+        tableIdentifier,
+        schema,
+        PartitionSpec.unpartitioned(),
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, "2")
+    );
+  }
+
+  private IcebergInputSource newInputSource(String tableName)
+  {
+    return new IcebergInputSource(
+        tableName,
+        NAMESPACE,
+        null,
+        testCatalog,
+        new LocalInputSourceFactory(),
+        null,
+        null,
+        null,
+        null
+    );
+  }
+
+  private List<InputRow> readTable(String tableName, InputRowSchema inputRowSchema) throws IOException
+  {
+    final List<InputRow> result = new ArrayList<>();
+    try (CloseableIterator<InputRow> it =
+             newInputSource(tableName).reader(inputRowSchema, null, FileUtils.createTempDir()).read(null)) {
+      it.forEachRemaining(result::add);
+    }
+    return result;
+  }
+
+  /**
+   * Commits an equality delete that removes the rows whose top-level {@code column} equals {@code value}.
+   */
+  private void commitEqualityDelete(Table table, String column, Object value) throws IOException
+  {
+    table.newRowDelta()
+         .addDeletes(
+             writeEqualityDeleteFile(
+                 table,
+                 table.schema().select(ImmutableList.of(column)),
+                 ImmutableList.of(table.schema().findField(column).fieldId()),
+                 ImmutableList.of(ImmutableMap.of(column, value)),
+                 table.location() + "/delete-files/" + UUID.randomUUID() + ".parquet"
+             )
+         )
+         .commit();
   }
 
 }

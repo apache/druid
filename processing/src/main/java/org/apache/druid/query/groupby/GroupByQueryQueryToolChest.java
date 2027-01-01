@@ -82,6 +82,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.BinaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * Toolchest for GroupBy queries
@@ -601,6 +602,11 @@ public class GroupByQueryQueryToolChest extends QueryToolChest<ResultRow, GroupB
           for (List<String> subTotalSpec : query.getSubtotalsSpec()) {
             builder.appendStrings(subTotalSpec);
           }
+          // Subtotals and grouping aggregators refer to dimensions by output name, which is not part of the cache key of
+          // a dimension.
+          builder.appendStrings(
+              query.getDimensions().stream().map(DimensionSpec::getOutputName).collect(Collectors.toList())
+          );
         }
         return builder.build();
       }

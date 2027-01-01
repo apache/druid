@@ -21,14 +21,11 @@ package org.apache.druid.storage.aliyun;
 
 import com.aliyun.oss.ClientException;
 import com.aliyun.oss.OSS;
-import com.aliyun.oss.model.AccessControlList;
 import com.aliyun.oss.model.DeleteObjectsRequest;
 import com.aliyun.oss.model.GetObjectRequest;
-import com.aliyun.oss.model.Grant;
 import com.aliyun.oss.model.OSSObject;
 import com.aliyun.oss.model.OSSObjectSummary;
 import com.aliyun.oss.model.ObjectMetadata;
-import com.aliyun.oss.model.Owner;
 import com.aliyun.oss.model.PutObjectRequest;
 import com.aliyun.oss.model.PutObjectResult;
 import com.google.common.base.Optional;
@@ -36,6 +33,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.common.utils.CurrentTimeMillisSupplier;
 import org.apache.druid.java.util.common.StringUtils;
+import org.easymock.Capture;
 import org.easymock.EasyMock;
 import org.easymock.EasyMockExtension;
 import org.easymock.EasyMockSupport;
@@ -54,9 +52,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.stream.Collectors;
 
 @ExtendWith(EasyMockExtension.class)
@@ -90,13 +86,29 @@ public class OssTaskLogsTest extends EasyMockSupport
   @Test
   public void testTaskLogsPushWithAclDisabled() throws Exception
   {
-    String ownerId = "test_owner";
-    String ownerDisplayName = "test_owner";
+    final Capture<PutObjectRequest> upload = EasyMock.newCapture();
+    EasyMock.expect(ossClient.putObject(EasyMock.capture(upload))).andReturn(new PutObjectResult()).once();
+    EasyMock.replay(ossClient);
 
-    List<Grant> grantList = testPushInternal(true, ownerId, ownerDisplayName);
+    final OssTaskLogsConfig config = new OssTaskLogsConfig();
+    config.setDisableAcl(true);
+    config.setBucket(TEST_BUCKET);
+    config.setPrefix(TEST_PREFIX);
+    final File logFile = new File(tempFolder, "test_log_file");
+    Assertions.assertTrue(logFile.createNewFile());
+    final OssTaskLogs taskLogs = new OssTaskLogs(
+        ossClient,
+        config,
+        new OssInputDataConfig(),
+        new CurrentTimeMillisSupplier()
+    );
+    taskLogs.pushTaskLog(KEY_1, logFile);
 
-    Assertions.assertNotNull(grantList, "Grant list should not be null");
-    Assertions.assertEquals(0, grantList.size(), "Grant list should be empty as ACL is disabled");
+    Assertions.assertEquals(TEST_BUCKET, upload.getValue().getBucketName());
+    Assertions.assertEquals(TEST_PREFIX + "/" + KEY_1 + "/log", upload.getValue().getKey());
+    Assertions.assertSame(logFile, upload.getValue().getFile());
+    // Only the upload was expected: looking up or changing an ACL must fail this test.
+    EasyMock.verify(ossClient);
   }
 
   @Test
@@ -395,40 +407,5 @@ public class OssTaskLogsTest extends EasyMockSupport
     inputDataConfig.setMaxListingLength(MAX_KEYS);
     OssTaskLogs taskLogs = new OssTaskLogs(ossClient, config, inputDataConfig, timeSupplier);
     return taskLogs;
-  }
-
-  private List<Grant> testPushInternal(boolean disableAcl, String ownerId, String ownerDisplayName) throws Exception
-  {
-    EasyMock.expect(ossClient.putObject(EasyMock.anyObject()))
-            .andReturn(new PutObjectResult())
-            .once();
-
-    AccessControlList aclExpected = new AccessControlList();
-    aclExpected.setOwner(new Owner(ownerId, ownerDisplayName));
-
-    EasyMock.expect(ossClient.getBucketAcl(TEST_BUCKET))
-            .andReturn(aclExpected)
-            .once();
-
-    EasyMock.expect(ossClient.putObject(EasyMock.anyObject(PutObjectRequest.class)))
-            .andReturn(new PutObjectResult())
-            .once();
-
-    EasyMock.replay(ossClient);
-
-    OssTaskLogsConfig config = new OssTaskLogsConfig();
-    config.setDisableAcl(disableAcl);
-    config.setBucket(TEST_BUCKET);
-    CurrentTimeMillisSupplier timeSupplier = new CurrentTimeMillisSupplier();
-    OssInputDataConfig inputDataConfig = new OssInputDataConfig();
-    OssTaskLogs taskLogs = new OssTaskLogs(ossClient, config, inputDataConfig, timeSupplier);
-
-    final String taskId = "index_test-datasource_2019-06-18T13:30:28.887Z";
-    final File logFile = new File(tempFolder, "test_log_file");
-    Assertions.assertTrue(logFile.createNewFile());
-
-    taskLogs.pushTaskLog(taskId, logFile);
-
-    return new ArrayList<>(aclExpected.getGrants());
   }
 }

@@ -52,7 +52,7 @@ public class PropertiesModule implements Module
     Properties systemProps = System.getProperties();
 
     Properties props = new Properties(fileProps);
-    props.putAll(systemProps);
+    systemProps.stringPropertyNames().forEach(propertyName -> props.setProperty(propertyName, systemProps.getProperty(propertyName)));
 
     for (String propertiesFile : propertiesFiles) {
       try (InputStream stream = openPropertiesFile(propertiesFile, systemProps)) {

@@ -130,6 +130,11 @@ export function convertSpecToSql(spec: any): QueryWithContext {
   if (!Array.isArray(specDimensions)) {
     throw new Error(`spec.dataSchema.dimensionsSpec.dimensions must be an array`);
   }
+  if (
+    specDimensions.some(dimension => typeof dimension !== 'string' && dimension.type === 'spatial')
+  ) {
+    throw new Error(`Spatial dimensions are not currently supported in SQL-based ingestion`);
+  }
   const dimensions = specDimensions.map(inflateDimensionSpec);
 
   let columnDeclarations: SqlColumnDeclaration[] = dimensions.map(d =>

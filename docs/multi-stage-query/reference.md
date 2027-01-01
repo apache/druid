@@ -252,6 +252,8 @@ The function takes the following named arguments:
 | `paths` | `VARCHAR ARRAY` | All | Required. Files, directories, or glob patterns, as described for the `paths` property of the [HDFS input source](../ingestion/input-sources.md#hdfs-input-source). | None |
 | `format` | `VARCHAR` | All | Required. One of `parquet`, `orc`, `json`, `csv`, or `tsv`. `parquet` requires the `druid-parquet-extensions` extension, and `orc` requires `druid-orc-extensions`. | None |
 | `binaryAsString` | `BOOLEAN` | `parquet`, `orc` | Whether to read binary columns which are not marked as strings as UTF-8 strings. | `FALSE` |
+| `pruneColumns` | `BOOLEAN` | `parquet` | Whether to read only the columns that the query uses. Set to `FALSE` to read every column. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `TRUE` |
+| `directRead` | `BOOLEAN` | `parquet` | Whether to read files in place instead of copying them to local disk first. Set to `FALSE` to copy them. See the [Parquet input format](../ingestion/data-formats.md#parquet). | `TRUE` |
 | `listDelimiter` | `VARCHAR` | `csv`, `tsv` | Delimiter between the values of a multi-value column. | Ctrl+A |
 | `skipHeaderRows` | `BIGINT` | `csv`, `tsv` | Number of rows to skip at the start of each file. | `0` |
 | `delimiter` | `VARCHAR` | `tsv` | Delimiter between columns. | Tab |
@@ -429,6 +431,7 @@ The following context parameters apply to the MSQ task engine. See the [query co
 |---|---|---|---|
 |[`arrayIngestMode`](../querying/query-context-reference.md#arrayingestmode)|INSERT, REPLACE|Controls how ARRAY type values are stored in Druid segments.|`array`|
 |[`backgroundFetchExternalFiles`](../querying/query-context-reference.md#backgroundfetchexternalfiles)|SELECT, INSERT, REPLACE|Controls how workers read cloud storage files (e.g. `s3`, `gs`, `azure`) referenced by [`EXTERN`](../multi-stage-query/reference.md#extern-function).|`true`|
+|[`buildV10`](../querying/query-context-reference.md#buildv10)|INSERT, REPLACE|Whether worker tasks write segments in the [v10 segment format](../design/segments.md#v10-segment-file) instead of v9.|The value of `druid.indexer.task.buildV10` on the worker, which defaults to `false`|
 |[`catalogValidationEnabled`](../querying/query-context-reference.md#catalogvalidationenabled)|INSERT, REPLACE|If false, Druid skips the catalog-specific validation of `INSERT` and `REPLACE` statements that write to tables defined in the Druid catalog.|`true`|
 |[`durableShuffleStorage`](../querying/query-context-reference.md#durableshufflestorage)|SELECT, INSERT, REPLACE|Whether to use durable storage for shuffle mesh.|`false`|
 |[`executionMode`](../querying/query-context-reference.md#executionmode)||Determines how the [SQL statements API](../api-reference/sql-api.md#query-from-deep-storage) fetches query results.|N/A|

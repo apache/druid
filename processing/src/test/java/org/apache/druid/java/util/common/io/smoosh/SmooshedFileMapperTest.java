@@ -24,6 +24,7 @@ import com.google.common.primitives.Ints;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.BufferUtils;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.segment.file.SegmentFileChannel;
@@ -31,6 +32,8 @@ import org.apache.druid.testing.TemporaryFolderExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -83,6 +86,29 @@ public class SmooshedFileMapperTest
       }
     }
     validateOutput(baseDir);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"A,B", "A\rB", "A\nB", "A,\r\nB"})
+  public void testRejectMetadataDelimitersInFileNames(final String name) throws IOException
+  {
+    final File baseDir = temporaryFolder.newFolder("base");
+    try (final FileSmoosher smoosher = new FileSmoosher(baseDir)) {
+      final IAE error = Assertions.assertThrows(IAE.class, () -> smoosher.addWithChannel(name, 1));
+      Assertions.assertFalse(error.getMessage().contains("\n"));
+      Assertions.assertFalse(error.getMessage().contains("\r"));
+
+      try (final SegmentFileChannel writer = smoosher.addWithChannel("valid", 1)) {
+        Assertions.assertThrows(IAE.class, () -> smoosher.addWithSmooshedWriter(name, 1));
+        Assertions.assertThrows(IAE.class, () -> smoosher.add(name, ByteBuffer.allocate(1)));
+        writer.write(ByteBuffer.wrap(new byte[]{42}));
+      }
+    }
+
+    try (final SmooshedFileMapper mapper = SmooshedFileMapper.load(baseDir)) {
+      Assertions.assertEquals(Set.of("valid"), mapper.getInternalFilenames());
+      Assertions.assertEquals(42, mapper.mapFile("valid").get());
+    }
   }
 
   @Test

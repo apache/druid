@@ -44,6 +44,46 @@ public interface SystemTableDescriptor
   SystemTableRowAuthorizer getRowAuthorizer();
 
   /**
+   * Returns the columns that the access from {@link #getRowAuthorizer()} reads to decide which rows a caller may read.
+   * They are filled in every row, whatever columns the query reads, since rows are authorized after they are read.
+   */
+  default Set<String> getAuthorizationColumns()
+  {
+    return Set.of();
+  }
+
+  /**
+   * Whether only the Broker that receives a SQL query serves the table, from its own state. Such a table is read on
+   * that Broker instead of being gathered from every service with one of {@link #getNodeRoles()}. For example, every
+   * Broker serves the whole of {@code sys.segments}, so gathering it from every Broker would repeat its rows.
+   * {@link #getNodeRoles()} still names the roles of the services that serve such a table.
+   */
+  default boolean isLocalOnly()
+  {
+    return false;
+  }
+
+  /**
+   * Whether the row authorizer can show a caller some rows of the table but not others. The services the Broker reads
+   * the table from use the Broker's escalated identity, and the Broker applies the caller's access only to the gathered
+   * rows. For such a table, the Broker keeps the node scans from revealing rows the caller can't see: it pushes only
+   * filters that can't fail on a row's values, and it doesn't let the caller lower the scans' scatter-gather limit,
+   * whose error would report the bytes of those rows. Tables whose access is all-or-nothing keep the default.
+   */
+  default boolean hasRowLevelAuthorization()
+  {
+    return false;
+  }
+
+  /**
+   * Returns which nodes a cluster-scoped read of this table reads rows from.
+   */
+  default SystemTableTargetNodes getTargetNodes()
+  {
+    return SystemTableTargetNodes.ALL_NODES;
+  }
+
+  /**
    * Whether an empty discovery result represents an empty table instead of unavailable infrastructure.
    */
   default boolean isEmptyDiscoveryAllowed()

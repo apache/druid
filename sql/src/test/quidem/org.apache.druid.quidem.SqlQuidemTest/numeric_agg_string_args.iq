@@ -2,7 +2,7 @@
 !set outputformat mysql
 
 # Numeric aggregators on STRING columns and string literals.
-# A STRING column is implicitly cast to a number for SUM, AVG and COUNT; MIN supports STRING directly and MAX rejects it.
+# A STRING column is implicitly cast to a number for SUM, AVG and COUNT; MIN and MAX support STRING directly.
 # A string literal that cannot be parsed as a number is rejected by numeric aggregators such as SUM, AVG and BIT_AND.
 
 # Case 1: SUM(dim1), STRING column.
@@ -29,8 +29,14 @@ SELECT MIN(dim1) FROM foo;
 
 # Case 3: MAX(dim1), STRING column.
 SELECT MAX(dim1) FROM foo;
-Aggregation [MAX] does not support type [STRING], column [v0]
-!error
++--------+
+| EXPR$0 |
++--------+
+| def    |
++--------+
+(1 row)
+
+!ok
 
 # Case 4: AVG(dim1), STRING column.
 SELECT AVG(dim1) FROM foo;
@@ -89,8 +95,14 @@ SELECT MIN('1.5') FROM foo;
 
 # Case 9: MAX('1.5'), numeric string literal.
 SELECT MAX('1.5') FROM foo;
-Aggregation [MAX] does not support type [STRING], column [v0]
-!error
++--------+
+| EXPR$0 |
++--------+
+| 1.5    |
++--------+
+(1 row)
+
+!ok
 
 # Case 10: AVG('1.5'), numeric string literal.
 SELECT AVG('1.5') FROM foo;
@@ -143,8 +155,14 @@ SELECT MIN('abc') FROM foo;
 
 # Case 15: MAX('abc'), non-numeric string literal.
 SELECT MAX('abc') FROM foo;
-Aggregation [MAX] does not support type [STRING], column [v0]
-!error
++--------+
+| EXPR$0 |
++--------+
+| abc    |
++--------+
+(1 row)
+
+!ok
 
 # Case 16: AVG('abc'), non-numeric string literal.
 SELECT AVG('abc') FROM foo;

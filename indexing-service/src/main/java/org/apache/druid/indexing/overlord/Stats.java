@@ -32,5 +32,15 @@ public class Stats
         = CoordinatorStat.toDebugAndEmit("queuedStatusUpdates", "task/status/queue/count");
     public static final CoordinatorStat HANDLED_STATUS_UPDATES
         = CoordinatorStat.toDebugAndEmit("handledStatusUpdates", "task/status/updated/count");
+    public static final CoordinatorStat SUCCESSFUL_TASKS
+        = CoordinatorStat.toDebugAndEmit("successfulTasks", "task/success/count");
+    public static final CoordinatorStat FAILED_TASKS
+        = CoordinatorStat.toDebugAndEmit("failedTasks", "task/failed/count");
+    public static final CoordinatorStat RUNNING_TASKS
+        = CoordinatorStat.toDebugAndEmit("runningTasks", "task/running/count");
+    public static final CoordinatorStat PENDING_TASKS
+        = CoordinatorStat.toDebugAndEmit("pendingTasks", "task/pending/count");
+    public static final CoordinatorStat WAITING_TASKS
+        = CoordinatorStat.toDebugAndEmit("waitingTasks", "task/waiting/count");
   }
 }

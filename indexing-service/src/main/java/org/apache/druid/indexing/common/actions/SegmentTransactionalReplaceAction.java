@@ -75,6 +75,8 @@ public class SegmentTransactionalReplaceAction implements TaskAction<SegmentPubl
    */
   private static final int NOTIFIED_LOG_SAMPLE_SIZE = 10;
 
+  private static final TypeReference<SegmentPublishResult> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   /**
    * Set of segments to be inserted into metadata storage
    */
@@ -117,7 +119,7 @@ public class SegmentTransactionalReplaceAction implements TaskAction<SegmentPubl
   @Override
   public TypeReference<SegmentPublishResult> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   /**

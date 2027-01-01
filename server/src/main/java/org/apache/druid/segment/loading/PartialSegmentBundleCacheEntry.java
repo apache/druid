@@ -197,7 +197,7 @@ public class PartialSegmentBundleCacheEntry implements CacheEntry
   {
     this.segmentId = segmentId;
     this.bundleName = bundleName;
-    this.id = new PartialSegmentBundleCacheEntryIdentifier(segmentId, bundleName);
+    this.id = new PartialSegmentBundleCacheEntryIdentifier(metadataEntry.getId(), bundleName);
     this.containerRefs = containerRefs;
     this.size = size;
     this.metadataEntry = metadataEntry;

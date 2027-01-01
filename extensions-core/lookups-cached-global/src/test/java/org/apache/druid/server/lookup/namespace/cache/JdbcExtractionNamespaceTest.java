@@ -41,7 +41,7 @@ import org.apache.druid.server.initialization.JdbcAccessSecurityConfig;
 import org.apache.druid.server.lookup.namespace.JdbcCacheGenerator;
 import org.apache.druid.server.lookup.namespace.NamespaceExtractionConfig;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -239,7 +239,7 @@ public class JdbcExtractionNamespaceTest
                   new CacheGenerator<JdbcExtractionNamespace>()
                   {
                     private final JdbcCacheGenerator delegate =
-                        new JdbcCacheGenerator(JvmUtils.getRuntimeInfo());
+                        new JdbcCacheGenerator(new RuntimeInfo());
 
                     @Override
                     public String generateCache(

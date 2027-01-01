@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.google.inject.Binder;
 import com.google.inject.Inject;
 import org.apache.druid.data.input.parquet.guice.Parquet;
+import org.apache.druid.guice.TableDefnBindings;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.hadoop.conf.Configuration;
 
@@ -78,5 +79,6 @@ public class ParquetExtensionsModule implements DruidModule
     }
 
     binder.bind(Configuration.class).annotatedWith(Parquet.class).toInstance(conf);
+    TableDefnBindings.addInputFormatDefn(binder, ParquetFormatDefn.class);
   }
 }

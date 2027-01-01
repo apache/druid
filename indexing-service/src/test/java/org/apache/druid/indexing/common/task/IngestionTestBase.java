@@ -89,7 +89,7 @@ import org.apache.druid.server.security.AuthTestUtils;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
 import org.apache.druid.timeline.DataSegment;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -317,7 +317,7 @@ public abstract class IngestionTestBase extends InitializedNullHandlingTest
         .taskLogPusher(null)
         .attemptId("1")
         .centralizedTableSchemaConfig(centralizedDatasourceSchemaConfig)
-        .runtimeInfo(JvmUtils.getRuntimeInfo())
+        .runtimeInfo(new RuntimeInfo())
         .build();
   }
 
@@ -499,7 +499,7 @@ public abstract class IngestionTestBase extends InitializedNullHandlingTest
             .taskLogPusher(null)
             .attemptId("1")
             .centralizedTableSchemaConfig(centralizedDatasourceSchemaConfig)
-            .runtimeInfo(JvmUtils.getRuntimeInfo())
+            .runtimeInfo(new RuntimeInfo())
             .build();
 
 

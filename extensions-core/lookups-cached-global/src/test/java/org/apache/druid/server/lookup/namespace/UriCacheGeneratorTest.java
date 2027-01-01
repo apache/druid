@@ -39,7 +39,7 @@ import org.apache.druid.server.lookup.namespace.cache.NamespaceExtractionCacheMa
 import org.apache.druid.server.lookup.namespace.cache.OffHeapNamespaceExtractionCacheManager;
 import org.apache.druid.server.lookup.namespace.cache.OnHeapNamespaceExtractionCacheManager;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
-import org.apache.druid.utils.JvmUtils;
+import org.apache.druid.utils.RuntimeInfo;
 import org.joda.time.Period;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -242,7 +242,7 @@ public class UriCacheGeneratorTest
     this.cacheManager = cacheManagerCreator.apply(lifecycle);
     this.scheduler = new CacheScheduler(
         new NoopServiceEmitter(),
-        ImmutableMap.of(UriExtractionNamespace.class, new UriCacheGenerator(FINDERS, JvmUtils.getRuntimeInfo())),
+        ImmutableMap.of(UriExtractionNamespace.class, new UriCacheGenerator(FINDERS, new RuntimeInfo())),
         cacheManager
     );
     try {
@@ -280,7 +280,7 @@ public class UriCacheGeneratorTest
           ""
       )));
     }
-    generator = new UriCacheGenerator(FINDERS, JvmUtils.getRuntimeInfo());
+    generator = new UriCacheGenerator(FINDERS, new RuntimeInfo());
     namespace = new UriExtractionNamespace(
         tmpFile.toURI(),
         null, null,

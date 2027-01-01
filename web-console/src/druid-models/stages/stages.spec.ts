@@ -69,6 +69,64 @@ describe('Stages', () => {
     });
   });
 
+  describe('#stageProgressParts', () => {
+    const makeReadingStages = (workerCounters: { files?: number; activeFiles?: number }[]) =>
+      new Stages(
+        [
+          {
+            stageNumber: 0,
+            definition: {
+              id: 'test-stage',
+              input: [
+                {
+                  type: 'external',
+                  inputSource: { type: 'http', uris: [] },
+                  inputFormat: { type: 'json' },
+                  signature: [],
+                },
+              ],
+              processor: { type: 'scan' },
+              signature: [],
+              maxWorkerCount: workerCounters.length,
+            },
+            phase: 'READING_INPUT',
+            workerCount: workerCounters.length,
+            partitionCount: 1,
+          },
+        ],
+        {
+          '0': Object.fromEntries(
+            workerCounters.map(({ files, activeFiles }, i) => [
+              String(i),
+              {
+                input0: {
+                  type: 'channel',
+                  files: files ? [files] : undefined,
+                  activeFiles: activeFiles ? [activeFiles] : undefined,
+                  totalFiles: [5],
+                },
+              },
+            ]),
+          ),
+        },
+      );
+
+    it('splits reading progress into done and active files', () => {
+      const stages = makeReadingStages([
+        { files: 2, activeFiles: 1 },
+        { files: 1, activeFiles: 2 },
+      ]);
+      const stage = stages.stages[0];
+      expect(stages.stageProgressParts(stage)).toEqual({ done: 0.3, active: 0.3 });
+      expect(stages.stageProgress(stage)).toBeCloseTo(0.6);
+    });
+
+    it('has no active part when no files are active', () => {
+      const stages = makeReadingStages([{ files: 5 }, { files: 5 }]);
+      expect(stages.stageProgressParts(stages.stages[0])).toEqual({ done: 1, active: 0 });
+    });
+  });
+
   describe('#getInactiveWorkerCount', () => {
     it('returns undefined when no counters exist for stage', () => {
       // Create a custom Stages instance where stage has no counters
@@ -488,6 +546,7 @@ describe('Stages', () => {
           {
             "index": 0,
             "input0": {
+              "activeFiles": 0,
               "bytes": 10943622,
               "files": 0,
               "frames": 21,
@@ -511,6 +570,7 @@ describe('Stages', () => {
           {
             "index": 0,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 257524,
               "files": 0,
               "frames": 1,
@@ -527,6 +587,7 @@ describe('Stages', () => {
           {
             "index": 1,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 289731,
               "files": 0,
               "frames": 1,
@@ -543,6 +604,7 @@ describe('Stages', () => {
           {
             "index": 2,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 412396,
               "files": 0,
               "frames": 1,
@@ -559,6 +621,7 @@ describe('Stages', () => {
           {
             "index": 3,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 262388,
               "files": 0,
               "frames": 1,
@@ -575,6 +638,7 @@ describe('Stages', () => {
           {
             "index": 4,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 170554,
               "files": 0,
               "frames": 1,
@@ -591,6 +655,7 @@ describe('Stages', () => {
           {
             "index": 5,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 188324,
               "files": 0,
               "frames": 1,
@@ -607,6 +672,7 @@ describe('Stages', () => {
           {
             "index": 6,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 92275,
               "files": 0,
               "frames": 1,
@@ -623,6 +689,7 @@ describe('Stages', () => {
           {
             "index": 7,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 69531,
               "files": 0,
               "frames": 1,
@@ -639,6 +706,7 @@ describe('Stages', () => {
           {
             "index": 8,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 65844,
               "files": 0,
               "frames": 1,
@@ -655,6 +723,7 @@ describe('Stages', () => {
           {
             "index": 9,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 85875,
               "files": 0,
               "frames": 1,
@@ -671,6 +740,7 @@ describe('Stages', () => {
           {
             "index": 10,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 71852,
               "files": 0,
               "frames": 1,
@@ -687,6 +757,7 @@ describe('Stages', () => {
           {
             "index": 11,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 72512,
               "files": 0,
               "frames": 1,
@@ -703,6 +774,7 @@ describe('Stages', () => {
           {
             "index": 12,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 123204,
               "files": 0,
               "frames": 1,
@@ -719,6 +791,7 @@ describe('Stages', () => {
           {
             "index": 13,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 249217,
               "files": 0,
               "frames": 1,
@@ -735,6 +808,7 @@ describe('Stages', () => {
           {
             "index": 14,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 399583,
               "files": 0,
               "frames": 1,
@@ -751,6 +825,7 @@ describe('Stages', () => {
           {
             "index": 15,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 256916,
               "files": 0,
               "frames": 1,
@@ -767,6 +842,7 @@ describe('Stages', () => {
           {
             "index": 16,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 1039927,
               "files": 0,
               "frames": 2,
@@ -783,6 +859,7 @@ describe('Stages', () => {
           {
             "index": 17,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 1887893,
               "files": 0,
               "frames": 4,
@@ -799,6 +876,7 @@ describe('Stages', () => {
           {
             "index": 18,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 1307287,
               "files": 0,
               "frames": 3,
@@ -815,6 +893,7 @@ describe('Stages', () => {
           {
             "index": 19,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 1248166,
               "files": 0,
               "frames": 3,
@@ -831,6 +910,7 @@ describe('Stages', () => {
           {
             "index": 20,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 1195593,
               "files": 0,
               "frames": 3,
@@ -847,6 +927,7 @@ describe('Stages', () => {
           {
             "index": 21,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 738804,
               "files": 0,
               "frames": 2,
@@ -863,6 +944,7 @@ describe('Stages', () => {
           {
             "index": 22,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 552485,
               "files": 0,
               "frames": 2,
@@ -879,6 +961,7 @@ describe('Stages', () => {
           {
             "index": 23,
             "shuffle": {
+              "activeFiles": 0,
               "bytes": 418062,
               "files": 0,
               "frames": 1,

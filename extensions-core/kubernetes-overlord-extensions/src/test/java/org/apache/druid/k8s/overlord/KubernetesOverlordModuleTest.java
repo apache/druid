@@ -359,8 +359,8 @@ public class KubernetesOverlordModuleTest
   private static Properties initializePropertes()
   {
     final Properties props = new Properties();
-    props.put("druid.indexer.runner.namespace", "NAMESPACE");
-    props.put("druid.indexer.runner.k8sAndWorker.runnerStrategy.type", "k8s");
+    props.setProperty("druid.indexer.runner.namespace", "NAMESPACE");
+    props.setProperty("druid.indexer.runner.k8sAndWorker.runnerStrategy.type", "k8s");
     return props;
   }
 }

@@ -35,9 +35,9 @@ import org.apache.druid.catalog.model.table.TableFunction.ParameterDefn;
 import org.apache.druid.catalog.model.table.TableFunction.ParameterType;
 import org.apache.druid.data.input.InputFormat;
 import org.apache.druid.data.input.InputSource;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidInput;
 import org.apache.druid.java.util.common.IAE;
-import org.apache.druid.java.util.common.UOE;
 import org.apache.druid.utils.CollectionUtils;
 
 import java.util.Collections;
@@ -60,12 +60,30 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
 
   private static final String PATHS_FIELD = "paths";
 
-  private Map<String, InputFormatDefn> formats = Collections.emptyMap();
+  /**
+   * Arguments of the Parquet and ORC formats. The function always declares them, so that a call which uses one without
+   * those extensions reaches {@link #convertArgsToFormat} and gets an error which says why.
+   */
+  private static final List<ParameterDefn> EXTENSION_FORMAT_PARAMETERS = List.of(
+      new Parameter("binaryAsString", ParameterType.BOOLEAN, true),
+      new Parameter("pruneColumns", ParameterType.BOOLEAN, true),
+      new Parameter("directRead", ParameterType.BOOLEAN, true)
+  );
+
+  /**
+   * Formats which the {@code HDFS} function documents but other extensions define, so a missing one gets a hint.
+   */
+  private static final Map<String, String> FORMAT_EXTENSIONS = Map.of(
+      "parquet", "druid-parquet-extensions",
+      "orc", "druid-orc-extensions"
+  );
+
+  private Map<String, InputFormatDefn> registeredFormats = Collections.emptyMap();
 
   @Override
   public void bind(TableDefnRegistry registry)
   {
-    formats = registry.formats();
+    registeredFormats = registry.formats();
     super.bind(registry);
   }
 
@@ -130,6 +148,17 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   }
 
   @Override
+  protected List<ParameterDefn> addFormatParameters(List<ParameterDefn> properties)
+  {
+    final List<ParameterDefn> parameters = super.addFormatParameters(properties);
+    final Set<String> declared = parameters.stream().map(ParameterDefn::name).collect(Collectors.toSet());
+    final List<ParameterDefn> missing = EXTENSION_FORMAT_PARAMETERS.stream()
+                                                                   .filter(param -> !declared.contains(param.name()))
+                                                                   .toList();
+    return CatalogUtils.concatLists(parameters, missing);
+  }
+
+  @Override
   protected void convertArgsToSourceMap(Map<String, Object> jsonMap, Map<String, Object> args)
   {
     final List<String> paths = CatalogUtils.getStringArray(args, PATHS_PARAMETER);
@@ -148,27 +177,44 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   @Override
   protected InputFormat convertArgsToFormat(Map<String, Object> args, List<ColumnSpec> columns, ObjectMapper jsonMapper)
   {
-    final InputFormatDefn format = formats.get(CatalogUtils.getString(args, FORMAT_PARAMETER));
-    // The superclass reports a missing or unknown format.
+    final String formatType = CatalogUtils.getString(args, FORMAT_PARAMETER);
+    final InputFormatDefn format = registeredFormats.get(formatType);
     if (format != null) {
       rejectParametersOfOtherFormats(format, args);
+    } else if (formatType != null && FORMAT_EXTENSIONS.containsKey(formatType)) {
+      throw InvalidInput.exception(
+          "Format [%s] requires the [%s] extension to be loaded",
+          formatType,
+          FORMAT_EXTENSIONS.get(formatType)
+      );
     }
 
+    // The superclass reports a missing or unknown format.
     return super.convertArgsToFormat(args, columns, jsonMapper);
   }
 
   private void rejectParametersOfOtherFormats(InputFormatDefn format, Map<String, Object> args)
   {
-    final Set<String> unsupported = formats.values()
-                                           .stream()
-                                           .flatMap(defn -> defn.parameters().stream())
-                                           .map(ParameterDefn::name)
-                                           .filter(args::containsKey)
-                                           .collect(Collectors.toCollection(TreeSet::new));
+    final Set<String> unsupported = registeredFormats.values()
+                                                     .stream()
+                                                     .flatMap(defn -> defn.parameters().stream())
+                                                     .map(ParameterDefn::name)
+                                                     .filter(args::containsKey)
+                                                     .collect(Collectors.toCollection(TreeSet::new));
+    EXTENSION_FORMAT_PARAMETERS.stream()
+                               .map(ParameterDefn::name)
+                               .filter(args::containsKey)
+                               .forEach(unsupported::add);
     format.parameters().forEach(param -> unsupported.remove(param.name()));
     if (!unsupported.isEmpty()) {
       throw new IAE("Format [%s] does not support parameters %s", format.typeValue(), unsupported);
     }
+  }
+
+  @Override
+  public void validate(ResolvedExternalTable table)
+  {
+    throw catalogTablesNotSupported();
   }
 
   @Override
@@ -188,10 +234,10 @@ public class HdfsInputSourceDefn extends FormattedInputSourceDefn
   }
 
   /**
-   * The catalog resolves tables against its own registry, which holds only the built-in input sources.
+   * Only the {@code HDFS} table function uses this definition. The catalog rejects HDFS tables when they are saved.
    */
-  private static UOE catalogTablesNotSupported()
+  private static DruidException catalogTablesNotSupported()
   {
-    return new UOE("Catalog tables do not support the [%s] input source", TYPE_KEY);
+    return InvalidInput.exception("Catalog tables do not support the [%s] input source", TYPE_KEY);
   }
 }

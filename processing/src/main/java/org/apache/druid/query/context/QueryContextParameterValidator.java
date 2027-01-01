@@ -19,12 +19,11 @@
 
 package org.apache.druid.query.context;
 
-import org.apache.commons.text.similarity.LevenshteinDistance;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.BadQueryContextException;
+import org.apache.druid.utils.SimilarNames;
 
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -75,39 +74,16 @@ public final class QueryContextParameterValidator
 
   /**
    * Returns the names of up to three user-settable, non-deprecated parameters that are similar to {@code name}, closest
-   * first. Follows the typo correction of ClickHouse's {@code NamePrompter}, which comes from Clang's
-   * {@code SimpleTypoCorrector}: a name is similar when its case-insensitive Levenshtein distance from {@code name} is
-   * at most one edit per three characters of {@code name}.
+   * first, as found by {@link SimilarNames#find(String, Collection, int)}.
    */
   static List<String> getHints(final String name, final Collection<QueryContextParameter<?>> candidates)
   {
-    final int mistakeFactor = (name.length() + 2) / 3;
-    // The distance is -1 when it exceeds the mistake factor.
-    final LevenshteinDistance levenshteinDistance = new LevenshteinDistance(mistakeFactor);
-    final String lowerCaseName = StringUtils.toLowerCase(name);
-
-    return candidates.stream()
-                     .filter(candidate -> candidate.getVisibility() != QueryContextParameter.Visibility.SYSTEM
-                                          && !candidate.isDeprecated())
-                     // The length difference is a lower bound of the distance: skip names that cannot be close enough.
-                     .filter(candidate -> {
-                       final int lengthDifference = Math.abs(name.length() - candidate.getName().length());
-                       return lengthDifference <= mistakeFactor
-                              && (lengthDifference == 0 || name.length() / lengthDifference >= 3);
-                     })
-                     .map(candidate -> new Hint(
-                         candidate.getName(),
-                         levenshteinDistance.apply(lowerCaseName, StringUtils.toLowerCase(candidate.getName()))
-                     ))
-                     .filter(hint -> hint.distance() >= 0)
-                     .sorted(Comparator.comparingInt(Hint::distance).thenComparing(Hint::name))
-                     // Suggest at most three parameters.
-                     .limit(3)
-                     .map(Hint::name)
-                     .toList();
-  }
-
-  private record Hint(String name, int distance)
-  {
+    final List<String> names =
+        candidates.stream()
+                  .filter(candidate -> candidate.getVisibility() != QueryContextParameter.Visibility.SYSTEM
+                                       && !candidate.isDeprecated())
+                  .map(QueryContextParameter::getName)
+                  .toList();
+    return SimilarNames.find(name, names, 3);
   }
 }

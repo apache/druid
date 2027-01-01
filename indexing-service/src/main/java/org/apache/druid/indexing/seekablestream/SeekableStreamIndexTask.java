@@ -237,7 +237,8 @@ public abstract class SeekableStreamIndexTask<PartitionIdType, SequenceOffsetTyp
         dataSchema,
         SeekableStreamAppenderatorConfig.fromTuningConfig(
             tuningConfig.withBasePersistDirectory(toolbox.getPersistDir()),
-            toolbox.getProcessingConfig()
+            toolbox.getProcessingConfig(),
+            toolbox.getRuntimeInfo()
         ),
         toolbox.getConfig(),
         metrics,

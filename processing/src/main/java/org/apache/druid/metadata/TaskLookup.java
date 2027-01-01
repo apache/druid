@@ -23,6 +23,7 @@ import com.google.common.annotations.VisibleForTesting;
 import org.apache.druid.java.util.common.DateTimes;
 import org.joda.time.DateTime;
 import org.joda.time.Duration;
+import org.joda.time.Interval;
 
 import javax.annotation.Nullable;
 import java.util.Objects;
@@ -68,10 +69,17 @@ public interface TaskLookup
     private final Integer maxTaskStatuses;
 
     /**
-     * Returns only the tasks created prior to the given timestamp.
+     * Returns only the tasks created at or after the given timestamp.
      */
     @Nullable
-    private final DateTime tasksCreatedPriorTo;
+    private final DateTime createdTimeStart;
+
+    /**
+     * Returns only the tasks created strictly before the given timestamp. If null, there is no upper bound on the
+     * created time.
+     */
+    @Nullable
+    private final DateTime createdTimeEnd;
 
     public static CompleteTaskLookup of(
         @Nullable Integer maxTaskStatuses,
@@ -84,39 +92,65 @@ public interface TaskLookup
       );
     }
 
+    /**
+     * Creates a lookup for tasks whose created time falls in the given interval (start inclusive, end exclusive).
+     * If the interval is null, the lookup has no filter on the created time.
+     */
+    public static CompleteTaskLookup withCreatedTimeInterval(
+        @Nullable Integer maxTaskStatuses,
+        @Nullable Interval createdTimeInterval
+    )
+    {
+      return new CompleteTaskLookup(
+          maxTaskStatuses,
+          createdTimeInterval == null ? null : createdTimeInterval.getStart(),
+          createdTimeInterval == null ? null : createdTimeInterval.getEnd()
+      );
+    }
+
     @VisibleForTesting
     public static CompleteTaskLookup withTasksCreatedPriorTo(
         @Nullable Integer maxTaskStatuses,
-        @Nullable DateTime tasksCreatedPriorTo
+        @Nullable DateTime createdTimeStart
     )
     {
-      return new CompleteTaskLookup(maxTaskStatuses, tasksCreatedPriorTo);
+      return new CompleteTaskLookup(maxTaskStatuses, createdTimeStart);
     }
 
     public CompleteTaskLookup(
         @Nullable Integer maxTaskStatuses,
-        @Nullable DateTime tasksCreatedPriorTo
+        @Nullable DateTime createdTimeStart
+    )
+    {
+      this(maxTaskStatuses, createdTimeStart, null);
+    }
+
+    private CompleteTaskLookup(
+        @Nullable Integer maxTaskStatuses,
+        @Nullable DateTime createdTimeStart,
+        @Nullable DateTime createdTimeEnd
     )
     {
       this.maxTaskStatuses = maxTaskStatuses;
-      this.tasksCreatedPriorTo = tasksCreatedPriorTo;
+      this.createdTimeStart = createdTimeStart;
+      this.createdTimeEnd = createdTimeEnd;
     }
 
     public boolean hasTaskCreatedTimeFilter()
     {
-      return tasksCreatedPriorTo != null;
+      return createdTimeStart != null;
     }
 
     /**
      * If {@link #hasTaskCreatedTimeFilter()}, returns this instance. Otherwise, returns a copy with
-     * {@link #getTasksCreatedPriorTo()} based on the provided duration (before now).
+     * {@link #getCreatedTimeStart()} based on the provided duration (before now).
      */
     public CompleteTaskLookup withMinTimestampIfAbsent(DateTime minTimestamp)
     {
       if (hasTaskCreatedTimeFilter()) {
         return this;
       } else {
-        return new CompleteTaskLookup(maxTaskStatuses, minTimestamp);
+        return new CompleteTaskLookup(maxTaskStatuses, minTimestamp, createdTimeEnd);
       }
     }
 
@@ -127,10 +161,19 @@ public interface TaskLookup
           .minus(durationBeforeNow);
     }
 
-    public DateTime getTasksCreatedPriorTo()
+    public DateTime getCreatedTimeStart()
     {
-      assert tasksCreatedPriorTo != null;
-      return tasksCreatedPriorTo;
+      assert createdTimeStart != null;
+      return createdTimeStart;
+    }
+
+    /**
+     * Exclusive upper bound on the created time of tasks, or null if there is no upper bound.
+     */
+    @Nullable
+    public DateTime getCreatedTimeEnd()
+    {
+      return createdTimeEnd;
     }
 
     @Nullable
@@ -162,13 +205,14 @@ public interface TaskLookup
       }
       CompleteTaskLookup that = (CompleteTaskLookup) o;
       return Objects.equals(maxTaskStatuses, that.maxTaskStatuses)
-             && Objects.equals(tasksCreatedPriorTo, that.tasksCreatedPriorTo);
+             && Objects.equals(createdTimeStart, that.createdTimeStart)
+             && Objects.equals(createdTimeEnd, that.createdTimeEnd);
     }
 
     @Override
     public int hashCode()
     {
-      return Objects.hash(maxTaskStatuses, tasksCreatedPriorTo);
+      return Objects.hash(maxTaskStatuses, createdTimeStart, createdTimeEnd);
     }
   }
 

@@ -51,7 +51,8 @@ public abstract class CompactionTestBase extends EmbeddedClusterTestBase
                                .useDefaultTimeoutForLatchableEmitter(60)
                                .addServer(overlord)
                                .addServer(coordinator)
-                               .addServer(new EmbeddedIndexer())
+                               // Parallel compaction needs a parent task slot and up to two subtask slots.
+                               .addServer(new EmbeddedIndexer().addProperty("druid.worker.capacity", "3"))
                                .addServer(broker)
                                .addServer(new EmbeddedHistorical())
                                .addServer(new EmbeddedRouter());

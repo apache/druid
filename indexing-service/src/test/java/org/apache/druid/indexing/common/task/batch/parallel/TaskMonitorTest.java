@@ -55,10 +55,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -215,6 +217,103 @@ public class TaskMonitorTest
     Assertions.assertEquals(TaskState.FAILED, result.getLastStatus().getStatusCode());
     Assertions.assertEquals(TaskState.FAILED, result.getLastState());
     timeoutMonitor.stop();
+  }
+
+  @Test
+  public void testRunningTaskCountStaysPositiveWhileSubmittingRetry() throws Exception
+  {
+    final CountDownLatch retrySubmitting = new CountDownLatch(1);
+    final CountDownLatch releaseRetry = new CountDownLatch(1);
+    final AtomicInteger numSubmissions = new AtomicInteger();
+    final TaskMonitor<TestTask, SimpleSubTaskReport> retryMonitor = new TaskMonitor<>(
+        new TestOverlordClient()
+        {
+          @Override
+          public ListenableFuture<Void> runTask(String taskId, Object taskObject)
+          {
+            if (numSubmissions.incrementAndGet() == 1) {
+              return super.runTask(taskId, taskObject);
+            }
+
+            // Block the retry so the test can observe the monitor mid-retry. The test completes the retry itself,
+            // since a TestTask would send its report to the shared monitor instead of this one.
+            retrySubmitting.countDown();
+            try {
+              releaseRetry.await();
+            }
+            catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new RuntimeException(e);
+            }
+            return Futures.immediateFuture(null);
+          }
+        },
+        3,
+        1,
+        0
+    );
+    retryMonitor.start(50);
+    try {
+      final ListenableFuture<SubTaskCompleteEvent<TestTask>> future = retryMonitor.submit(
+          new TestTaskSpec("retrySpec", "groupId", "supervisorId", null, new IntegerInputSplit(0), 10L, 1, false)
+      );
+      Assertions.assertTrue(retrySubmitting.await(10, TimeUnit.SECONDS));
+
+      // ParallelIndexPhaseRunner treats zero running tasks as the end of the phase.
+      Assertions.assertEquals(1, retryMonitor.getNumRunningTasks());
+
+      retryMonitor.collectReport(new SimpleSubTaskReport("retrySpec"));
+      tasks.put("retrySpec", TaskState.SUCCESS);
+      releaseRetry.countDown();
+
+      final SubTaskCompleteEvent<TestTask> result = future.get(10, TimeUnit.SECONDS);
+      Assertions.assertEquals(TaskState.SUCCESS, result.getLastState());
+      Assertions.assertEquals(0, retryMonitor.getNumRunningTasks());
+      Assertions.assertEquals(1, retryMonitor.getNumSucceededTasks());
+      Assertions.assertEquals(1, retryMonitor.getProgress().getFailed());
+    }
+    finally {
+      releaseRetry.countDown();
+      retryMonitor.stop();
+    }
+  }
+
+  @Test
+  public void testFailedRetrySubmissionFailsSpec() throws Exception
+  {
+    final AtomicInteger numSubmissions = new AtomicInteger();
+    final TaskMonitor<TestTask, SimpleSubTaskReport> retryMonitor = new TaskMonitor<>(
+        new TestOverlordClient()
+        {
+          @Override
+          public ListenableFuture<Void> runTask(String taskId, Object taskObject)
+          {
+            if (numSubmissions.incrementAndGet() == 1) {
+              return super.runTask(taskId, taskObject);
+            }
+            throw new RuntimeException("Rejected retry for testing");
+          }
+        },
+        3,
+        1,
+        0
+    );
+    retryMonitor.start(50);
+    try {
+      final ListenableFuture<SubTaskCompleteEvent<TestTask>> future = retryMonitor.submit(
+          new TestTaskSpec("retrySpec", "groupId", "supervisorId", null, new IntegerInputSplit(0), 10L, 1, false)
+      );
+
+      final SubTaskCompleteEvent<TestTask> result = future.get(10, TimeUnit.SECONDS);
+      Assertions.assertEquals(TaskState.FAILED, result.getLastState());
+      Assertions.assertEquals(2, numSubmissions.get());
+      Assertions.assertEquals(0, retryMonitor.getNumRunningTasks());
+      Assertions.assertEquals(1, retryMonitor.getProgress().getFailed());
+      Assertions.assertNull(retryMonitor.getRunningTaskMonitorEntry("retrySpec"));
+    }
+    finally {
+      retryMonitor.stop();
+    }
   }
 
   private class TestTaskSpec extends SubTaskSpec<TestTask>

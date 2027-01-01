@@ -74,6 +74,7 @@ public final class BatchAppenderators
         taskId,
         dataSchema,
         appenderatorConfig.withBasePersistDirectory(toolbox.getPersistDir()),
+        toolbox.getRuntimeInfo(),
         toolbox.getConfig(),
         metrics,
         segmentPusher,

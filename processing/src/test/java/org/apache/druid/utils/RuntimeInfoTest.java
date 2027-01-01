@@ -17,19 +17,17 @@
  * under the License.
  */
 
-package org.apache.druid.jdbc;
+package org.apache.druid.utils;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
-/**
- * Marks a method that deliberately calls an API listed in {@code codestyle/druid-forbidden-apis.txt}.
- */
-@Retention(RetentionPolicy.CLASS)
-@Target({ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD, ElementType.TYPE})
-@interface SuppressForbidden
+public class RuntimeInfoTest
 {
-  String reason();
+  @Test
+  public void testGetMaxDirectMemory()
+  {
+    final long maxMemory = new RuntimeInfo().getDirectMemorySizeBytes();
+    Assertions.assertTrue(maxMemory > 0);
+  }
 }

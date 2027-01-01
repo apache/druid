@@ -22,6 +22,7 @@ package org.apache.druid.msq.querykit.groupby;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.msq.input.InputFileCounter;
 import org.apache.druid.msq.input.LoadableSegment;
 import org.apache.druid.msq.input.PhysicalInputSlice;
 import org.apache.druid.msq.input.stage.ReadablePartitions;
@@ -30,8 +31,14 @@ import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.LongMaxAggregatorFactory;
 import org.apache.druid.query.aggregation.LongMinAggregatorFactory;
 import org.apache.druid.query.groupby.GroupByQuery;
+import org.apache.druid.query.groupby.GroupingEngine;
 import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.QueryableIndexSegment;
+import org.apache.druid.segment.TestIndex;
 import org.apache.druid.segment.column.ColumnHolder;
+import org.apache.druid.testing.InitializedNullHandlingTest;
+import org.apache.druid.timeline.SegmentId;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.Test;
 
@@ -39,11 +46,12 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-public class GroupByPreShuffleStageProcessorTest
+public class GroupByPreShuffleStageProcessorTest extends InitializedNullHandlingTest
 {
   private static final String DATASOURCE = "test";
 
@@ -275,6 +283,42 @@ public class GroupByPreShuffleStageProcessorTest
     assertEquals(ImmutableList.of(earliest, latest), result.get(0).getLoadableSegments());
   }
 
+  @Test
+  public void testMakePrefetchCursorBuildSpec_timeBoundaryQueryAnsweredWithoutCursor_null()
+  {
+    final GroupByQuery query = makeTimeBoundaryQuery(true, true);
+    final GroupByPreShuffleStageProcessor processor = new GroupByPreShuffleStageProcessor(query);
+    final QueryableIndexSegment segment =
+        new QueryableIndexSegment(TestIndex.getMMappedTestIndex(), SegmentId.dummy("test"));
+
+    // The descriptor covers the segment, whose exact time boundaries answer the query without a cursor.
+    assertNull(processor.makePrefetchCursorBuildSpec(segment, new SegmentDescriptor(Intervals.ETERNITY, "v1", 0)));
+
+    // A descriptor narrower than the segment needs a cursor.
+    final SegmentDescriptor narrower = new SegmentDescriptor(Intervals.of("2011-01-13/2011-01-14"), "v1", 0);
+    assertEquals(
+        GroupingEngine.makeCursorBuildSpec(GroupByPreShuffleFrameProcessor.computeQueryForSegment(query, narrower), null),
+        processor.makePrefetchCursorBuildSpec(segment, narrower)
+    );
+  }
+
+  @Test
+  public void testMakePrefetchCursorBuildSpec_matchesProcessorCursorSpec()
+  {
+    final GroupByQuery query = makeNonTimeBoundaryQuery();
+    final GroupByPreShuffleStageProcessor processor = new GroupByPreShuffleStageProcessor(query);
+    final QueryableIndexSegment segment =
+        new QueryableIndexSegment(TestIndex.getMMappedTestIndex(), SegmentId.dummy("test"));
+    final SegmentDescriptor descriptor = new SegmentDescriptor(Intervals.of("2011-01-12/2011-01-14"), "v1", 0);
+
+    final CursorBuildSpec spec = processor.makePrefetchCursorBuildSpec(segment, descriptor);
+    assertEquals(
+        GroupingEngine.makeCursorBuildSpec(GroupByPreShuffleFrameProcessor.computeQueryForSegment(query, descriptor), null),
+        spec
+    );
+    assertEquals(descriptor.getInterval(), spec.getInterval());
+  }
+
   private static GroupByQuery makeTimeBoundaryQuery(final boolean includeMin, final boolean includeMax)
   {
     final GroupByQuery.Builder builder =
@@ -316,6 +360,7 @@ public class GroupByPreShuffleStageProcessorTest
     final Interval parsedInterval = Intervals.of(interval);
     final LoadableSegment segment = mock(LoadableSegment.class);
     when(segment.descriptor()).thenReturn(new SegmentDescriptor(parsedInterval, "1", 0));
+    when(segment.fileCounter()).thenReturn(new InputFileCounter(null));
     return segment;
   }
 

@@ -101,7 +101,7 @@ public class DartScanBenchmark extends MSQScanBenchmarkBase
     {
       super.gatherProperties(properties);
       // Retain the report of each finished query, so its counters can be read.
-      properties.put(DartModules.DART_PROPERTY_BASE + ".controller.maxRetainedReportCount", "10");
+      properties.setProperty(DartModules.DART_PROPERTY_BASE + ".controller.maxRetainedReportCount", "10");
     }
 
     @Override

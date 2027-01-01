@@ -424,8 +424,9 @@ public class ExtensionsLoader
         log.warn(
             "Running service in embedded testing mode with allowed modules[%s]."
             + " This is an unsafe test-only mode and must never be used in a production cluster."
-            + " Remove property 'druid.extensions.modulesForEmbeddedTest' to disable embedded testing mode.",
-            extensionsConfig.getModulesForEmbeddedTest()
+            + " Remove property '%s' to disable embedded testing mode.",
+            extensionsConfig.getModulesForEmbeddedTest(),
+            ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY
         );
       }
 

@@ -65,7 +65,7 @@ public class BasicDataSourceExt extends BasicDataSource
   @Override
   public void addConnectionProperty(String name, String value)
   {
-    connectionProperties.put(name, value);
+    connectionProperties.setProperty(name, value);
     super.addConnectionProperty(name, value);
   }
 
@@ -174,7 +174,7 @@ public class BasicDataSourceExt extends BasicDataSource
     return () -> {
       String user = connectorConfig.getUser();
       if (user != null) {
-        connectionProperties.put("user", user);
+        connectionProperties.setProperty("user", user);
       } else {
         log("DBCP DataSource configured without a 'username'");
       }
@@ -183,7 +183,7 @@ public class BasicDataSourceExt extends BasicDataSource
       // every new connection.
       String password = connectorConfig.getPassword();
       if (password != null) {
-        connectionProperties.put("password", password);
+        connectionProperties.setProperty("password", password);
       } else {
         log("DBCP DataSource configured without a 'password'");
       }

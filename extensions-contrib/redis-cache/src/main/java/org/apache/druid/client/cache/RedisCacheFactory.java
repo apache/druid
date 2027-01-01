@@ -26,9 +26,9 @@ import redis.clients.jedis.ConnectionPoolConfig;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.JedisClientConfig;
-import redis.clients.jedis.JedisCluster;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.MaintenanceNotificationsConfig;
+import redis.clients.jedis.RedisClient;
+import redis.clients.jedis.RedisClusterClient;
 import redis.clients.jedis.SslOptions;
 import redis.clients.jedis.SslVerifyMode;
 
@@ -70,12 +70,13 @@ public class RedisCacheFactory
       poolConfig.setMaxIdle(config.getMaxIdleConnections());
       poolConfig.setMinIdle(config.getMinIdleConnections());
 
-      JedisCluster cluster = new JedisCluster(
-          nodes,
-          buildClientConfig(config, 0),
-          config.getCluster().getMaxRedirection(),
-          poolConfig
-      );
+      final RedisClusterClient cluster = RedisClusterClient.builder()
+          .nodes(nodes)
+          .clientConfig(buildClientConfig(config, 0))
+          .maxAttempts(config.getCluster().getMaxRedirection())
+          .poolConfig(poolConfig)
+          .maintenanceNotifications(MaintenanceNotificationsConfig.DISABLED)
+          .build();
 
       return new RedisClusterCache(cluster, config);
 
@@ -85,17 +86,21 @@ public class RedisCacheFactory
         throw new IAE("Invalid redis configuration. no redis server or cluster configured.");
       }
 
-      JedisPoolConfig poolConfig = new JedisPoolConfig();
+      final ConnectionPoolConfig poolConfig = new ConnectionPoolConfig();
       poolConfig.setMaxTotal(config.getMaxTotalConnections());
       poolConfig.setMaxIdle(config.getMaxIdleConnections());
       poolConfig.setMinIdle(config.getMinIdleConnections());
 
+      final JedisClientConfig clientConfig = DefaultJedisClientConfig.builder()
+                                                                   .from(buildClientConfig(config, config.getDatabase()))
+                                                                   .serverDefaultProtocol()
+                                                                   .build();
       return new RedisStandaloneCache(
-          new JedisPool(
-              poolConfig,
-              new HostAndPort(config.getHost(), config.getPort()),
-              buildClientConfig(config, config.getDatabase())
-          ),
+          RedisClient.builder()
+                     .hostAndPort(config.getHost(), config.getPort())
+                     .clientConfig(clientConfig)
+                     .poolConfig(poolConfig)
+                     .build(),
           config
       );
     }
@@ -109,8 +114,7 @@ public class RedisCacheFactory
         .connectionTimeoutMillis(config.getTimeout().getMillisecondsAsInt())
         .socketTimeoutMillis(config.getTimeout().getMillisecondsAsInt())
         .password(config.getPassword() == null ? null : config.getPassword().getPassword())
-        .database(database)
-        .ssl(config.getEnableTls());
+        .database(database);
 
     if (config.getEnableTls()) {
       SslVerifyMode verifyMode =
