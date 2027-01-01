@@ -93,8 +93,8 @@ public class GranularityTest
     final DurationGranularity duration = new DurationGranularity(10, 7);
     final long start = Long.MIN_VALUE + 5;
     Assertions.assertEquals(start, duration.bucketStart(start));
-    Assertions.assertTrue(duration.isAligned(new Interval(start, start + 10)));
-    Assertions.assertFalse(duration.isAligned(new Interval(start + 1, start + 11)));
+    Assertions.assertTrue(duration.isAligned(Intervals.utc(start, start + 10)));
+    Assertions.assertFalse(duration.isAligned(Intervals.utc(start + 1, start + 11)));
   }
 
   @Test
