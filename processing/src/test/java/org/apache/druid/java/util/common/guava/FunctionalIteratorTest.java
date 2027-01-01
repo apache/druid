@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.NoSuchElementException;
 
 /**
  */
@@ -119,6 +120,25 @@ public class FunctionalIteratorTest
         ),
         Arrays.asList("1", "3")
     );
+  }
+
+  @Test
+  public void testDropPastEnd()
+  {
+    final Iterator<String> iter = FunctionalIterator.create(Collections.singleton("one").iterator()).drop(2);
+    Assertions.assertFalse(iter.hasNext());
+    Assertions.assertFalse(iter.hasNext());
+    Assertions.assertThrows(NoSuchElementException.class, iter::next);
+  }
+
+  @Test
+  public void testDropWhenNextCalledFirst()
+  {
+    final Iterator<String> iter = FunctionalIterator.create(Arrays.asList("one", "two", "three").iterator()).drop(1);
+    Assertions.assertEquals("two", iter.next());
+    Assertions.assertTrue(iter.hasNext());
+    Assertions.assertEquals("three", iter.next());
+    Assertions.assertFalse(iter.hasNext());
   }
 
   @Test
