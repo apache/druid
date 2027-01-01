@@ -47,8 +47,11 @@ public class StringAnyAggregator implements Aggregator
   public void aggregate()
   {
     if (!isFound) {
-      final Object object = valueSelector.getObject();
-      foundValue = StringUtils.fastLooseChop(readValue(object), maxStringBytes);
+      final String value = readValue(valueSelector.getObject());
+      // Each UTF-16 code unit needs at most three UTF-8 bytes. Skip encoding when the value is sure to fit.
+      foundValue = value == null || value.length() <= maxStringBytes / 3
+                   ? value
+                   : StringUtils.chop(value, maxStringBytes);
       isFound = true;
     }
   }
