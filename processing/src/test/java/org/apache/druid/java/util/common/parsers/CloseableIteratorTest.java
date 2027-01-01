@@ -121,6 +121,32 @@ public class CloseableIteratorTest
   }
 
   @Test
+  public void testFlatMapClosesInnerWhenOuterCloseFails()
+  {
+    final IOException outerFailure = new IOException("outer");
+    final IOException innerFailure = new IOException("inner");
+    final CloseableIterator<Integer> outer = CloseableIterators.wrap(
+        List.of(1).iterator(),
+        () -> {
+          throw outerFailure;
+        }
+    );
+    final CloseableIterator<Integer> flat = outer.flatMap(
+        item -> CloseableIterators.wrap(
+            List.of(item).iterator(),
+            () -> {
+              throw innerFailure;
+            }
+        )
+    );
+
+    Assertions.assertTrue(flat.hasNext());
+    final IOException failure = Assertions.assertThrows(IOException.class, flat::close);
+    Assertions.assertSame(outerFailure, failure);
+    Assertions.assertArrayEquals(new Throwable[]{innerFailure}, failure.getSuppressed());
+  }
+
+  @Test
   public void testFlatMapInnerClose() throws IOException
   {
     List<CloseTrackingCloseableIterator<Integer>> innerIterators = new ArrayList<>();
