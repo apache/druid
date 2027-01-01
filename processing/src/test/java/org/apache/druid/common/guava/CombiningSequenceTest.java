@@ -233,12 +233,9 @@ public class CombiningSequenceTest
       throws Exception
   {
     for (int limit = 0; limit < expected.size() + 1; limit++) {
-      // limit = 0 doesn't work properly; it returns 1 element
-      final int expectedLimit = limit == 0 ? 1 : limit;
-
       testCombining(
           pairs,
-          Lists.newArrayList(Iterables.limit(expected, expectedLimit)),
+          Lists.newArrayList(Iterables.limit(expected, limit)),
           limit
       );
     }
