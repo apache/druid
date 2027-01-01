@@ -107,9 +107,9 @@ public class TimestampParser
       return input -> DateTimes.utc(TimeUnit.SECONDS.toMillis(input.longValue()));
     } else if ("micro".equalsIgnoreCase(format)) {
       // Floor to the containing millisecond, including for timestamps just before the epoch.
-      return input -> DateTimes.utc(Math.floorDiv(input.longValue(), TimeUnit.MILLISECONDS.toMicros(1)));
+      return input -> DateTimes.utc(Math.floorDiv(input.longValue(), 1_000L));
     } else if ("nano".equalsIgnoreCase(format)) {
-      return input -> DateTimes.utc(Math.floorDiv(input.longValue(), TimeUnit.MILLISECONDS.toNanos(1)));
+      return input -> DateTimes.utc(Math.floorDiv(input.longValue(), 1_000_000L));
     } else if ("ruby".equalsIgnoreCase(format)) {
       return input -> DateTimes.utc(Double.valueOf(input.doubleValue() * 1000).longValue());
     } else {

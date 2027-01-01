@@ -25,6 +25,8 @@ import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.TimeZone;
 
@@ -92,17 +94,17 @@ public class TimestampParserTest
     Assertions.assertEquals(DateTimes.of("2013-01-16T14:41:47.435Z"), parser.apply(1358347307.435447D));
   }
 
-  @Test
-  public void testSubmillisecondTimestampsBeforeEpoch()
+  @ParameterizedTest
+  @ValueSource(strings = {"micro", "nano"})
+  public void testSubmillisecondTimestampsBeforeEpoch(final String format)
   {
-    for (final String format : new String[]{"micro", "nano"}) {
-      final Function<Object, DateTime> parser = TimestampParser.createObjectTimestampParser(format);
-      final long unitsPerMillis = "micro".equals(format) ? 1_000L : 1_000_000L;
-      Assertions.assertEquals(DateTimes.utc(-1), parser.apply(-1L));
-      Assertions.assertEquals(DateTimes.utc(-1), parser.apply(Long.toString(-unitsPerMillis)));
-      Assertions.assertEquals(DateTimes.utc(-2), parser.apply(Long.toString(-unitsPerMillis - 1)));
-      Assertions.assertEquals(DateTimes.utc(0), parser.apply(unitsPerMillis - 1));
-    }
+    final Function<Object, DateTime> parser = TimestampParser.createObjectTimestampParser(format);
+    final long unitsPerMillis = "micro".equals(format) ? 1_000L : 1_000_000L;
+    final DateTime lastMillisecond = DateTimes.of("1969-12-31T23:59:59.999Z");
+    Assertions.assertEquals(lastMillisecond, parser.apply(-1L));
+    Assertions.assertEquals(lastMillisecond, parser.apply(Long.toString(-unitsPerMillis)));
+    Assertions.assertEquals(DateTimes.of("1969-12-31T23:59:59.998Z"), parser.apply(Long.toString(-unitsPerMillis - 1)));
+    Assertions.assertEquals(DateTimes.EPOCH, parser.apply(unitsPerMillis - 1));
   }
 
   @Test
