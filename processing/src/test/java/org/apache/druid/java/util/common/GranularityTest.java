@@ -98,6 +98,15 @@ public class GranularityTest
   }
 
   @Test
+  public void testUnrepresentableBucketStart()
+  {
+    final Granularity duration = new DurationGranularity(10, 7);
+    final Granularity period = new PeriodGranularity(new Period("PT1M30S"), null, DateTimeZone.UTC);
+    Assertions.assertThrows(ArithmeticException.class, () -> duration.bucketStart(Long.MIN_VALUE));
+    Assertions.assertThrows(ArithmeticException.class, () -> period.bucketStart(Long.MIN_VALUE));
+  }
+
+  @Test
   public void testHiveFormat()
   {
     PathDate[] secondChecks = {

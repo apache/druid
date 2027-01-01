@@ -674,7 +674,7 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
     // which may not always be the case, e.g if there are daylight saving changes.
     if (chronology.days().isPrecise() && chronology.hours().isPrecise()) {
       final long millis = period.toStandardDuration().getMillis();
-      return t - DurationGranularity.offsetInBucket(t, millis, origin % millis);
+      return Math.subtractExact(t, DurationGranularity.offsetInBucket(t, millis, origin % millis));
     } else {
       throw new UnsupportedOperationException(
           "Period cannot be converted to milliseconds as some fields mays vary in length with chronology " + chronology

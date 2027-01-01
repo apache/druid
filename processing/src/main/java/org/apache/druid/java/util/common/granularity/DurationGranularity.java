@@ -86,7 +86,7 @@ public class DurationGranularity extends Granularity
   @Override
   public long bucketStart(long t)
   {
-    return t - offsetInBucket(t, duration, origin);
+    return Math.subtractExact(t, offsetInBucket(t, duration, origin));
   }
 
   /**
@@ -95,9 +95,9 @@ public class DurationGranularity extends Granularity
    */
   static long offsetInBucket(final long timestamp, final long duration, final long originRemainder)
   {
-    final long originOffset = originRemainder < 0 ? originRemainder + duration : originRemainder;
+    final long originOffset = originRemainder < 0 ? Math.addExact(originRemainder, duration) : originRemainder;
     final long offset = Math.floorMod(timestamp, duration) - originOffset;
-    return offset < 0 ? offset + duration : offset;
+    return offset < 0 ? Math.addExact(offset, duration) : offset;
   }
 
   @Override
