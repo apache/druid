@@ -50,6 +50,19 @@ describe('download', () => {
   });
 
   describe('queryResultsToString', () => {
+    it('keeps line breaks in headers and cells from splitting exported rows', () => {
+      const result = new QueryResult({
+        header: [new Column({ name: 'first\rname' })],
+        rows: [['a\rb\r\nc\nd']],
+      });
+
+      expect(queryResultsToString(result, 'csv')).toEqual('first name\na b c d');
+      expect(queryResultsToString(result, 'tsv')).toEqual('first name\na b c d');
+      const markdown = queryResultsToString(result, 'markdown');
+      expect(markdown).toContain('first<br>name');
+      expect(markdown).toContain('a<br>b<br>c<br>d');
+    });
+
     /*
     Data for testing:
     =================

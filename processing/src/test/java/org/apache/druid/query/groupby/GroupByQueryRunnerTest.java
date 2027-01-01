@@ -41,6 +41,7 @@ import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.DurationGranularity;
 import org.apache.druid.java.util.common.granularity.Granularities;
+import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.java.util.common.granularity.PeriodGranularity;
 import org.apache.druid.java.util.common.guava.MergeSequence;
 import org.apache.druid.java.util.common.guava.Sequence;
@@ -77,6 +78,7 @@ import org.apache.druid.query.aggregation.ExpressionLambdaAggregatorFactory;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.FloatMinAggregatorFactory;
 import org.apache.druid.query.aggregation.FloatSumAggregatorFactory;
+import org.apache.druid.query.aggregation.GroupingAggregatorFactory;
 import org.apache.druid.query.aggregation.JavaScriptAggregatorFactory;
 import org.apache.druid.query.aggregation.LongMaxAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
@@ -93,6 +95,7 @@ import org.apache.druid.query.aggregation.post.FieldAccessPostAggregator;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.dimension.DimensionSpec;
 import org.apache.druid.query.dimension.ExtractionDimensionSpec;
 import org.apache.druid.query.dimension.ListFilteredDimensionSpec;
 import org.apache.druid.query.dimension.RegexFilteredDimensionSpec;
@@ -496,6 +499,64 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
   public void resetExpressionProcessing()
   {
     ExpressionProcessing.initializeForTests();
+  }
+
+  @Test
+  public void testGroupByMultipleStringDimensionsArrayAggregation()
+  {
+    assumeTimeOrdered();
+    final List<DimFilter> filters = Arrays.asList(
+        null,
+        new InDimFilter("market", ImmutableSet.of("spot", "upfront")),
+        new InDimFilter("placement", ImmutableSet.of("preferred")),
+        new InDimFilter("placementish", ImmutableSet.of("a")),
+        new SelectorDimFilter("partial_null_column", null, null),
+        new BoundDimFilter("index", "100", "200", false, false, null, null, StringComparators.NUMERIC),
+        new OrDimFilter(List.of(
+            new SelectorDimFilter("market", "upfront", null),
+            new SelectorDimFilter("quality", "automotive", null)
+        )),
+        new NotDimFilter(new SelectorDimFilter("market", "upfront", null)),
+        new AndDimFilter(List.of(
+            new SelectorDimFilter("quality", "automotive", null),
+            new SelectorDimFilter("placementish", "a", null)
+        )),
+        new InDimFilter("quality", ImmutableSet.of("absent"))
+    );
+    for (final int dimensionCount : new int[]{2, 3, 4}) {
+      for (final Granularity granularity : List.of(Granularities.ALL, Granularities.DAY)) {
+        for (final DimFilter filter : filters) {
+          final List<DimensionSpec> dimensions = List.of(
+              new DefaultDimensionSpec("market", "marketAlias"),
+              new DefaultDimensionSpec("quality", "qualityAlias"),
+              new DefaultDimensionSpec("partial_null_column", "nullableAlias"),
+              new DefaultDimensionSpec("placement", "placementAlias")
+          );
+          final GroupByQuery query = makeQueryBuilder()
+              .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+              .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+              .setDimensions(dimensions.subList(0, dimensionCount))
+              .setDimFilter(filter)
+              .setAggregatorSpecs(QueryRunnerTestHelper.ROWS_COUNT, new LongSumAggregatorFactory("idx", "index"))
+              .setGranularity(granularity)
+              .overrideContext(Map.of(
+                  "vectorSize", 7,
+                  "maxOnDiskStorage", 10_000_000L,
+                  "maxMergingDictionarySize", 1_000_000L
+              ))
+              .build();
+          TestHelper.assertExpectedObjects(
+              GroupByQueryRunnerTestHelper.runQuery(
+                  factory,
+                  runner,
+                  query.withOverriddenContext(Map.of("forceHashAggregation", true))
+              ),
+              GroupByQueryRunnerTestHelper.runQuery(factory, runner, query),
+              "multiple string dimensions, filter: " + filter
+          );
+        }
+      }
+    }
   }
 
   @Test
@@ -8461,6 +8522,100 @@ public class GroupByQueryRunnerTest extends InitializedNullHandlingTest
 
     Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
     TestHelper.assertExpectedObjects(expectedResults, results, "subtotal");
+  }
+
+  // https://github.com/apache/druid/issues/12616
+  @Test
+  public void testGroupByWithSubtotalsSpecAndGroupingAggregatorOnOutputNames()
+  {
+    final Map<String, String> marketGroups = ImmutableMap.of(
+        "spot", "direct",
+        "total_market", "front",
+        "upfront", "front"
+    );
+
+    // Both dimensions read the "market" column, so only their output names tell them apart. "market" is an output name
+    // and also the input column of "marketGroup".
+    final GroupByQuery query = makeQueryBuilder()
+        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+        .setDimensions(
+            new DefaultDimensionSpec("market", "market"),
+            new ExtractionDimensionSpec(
+                "market",
+                "marketGroup",
+                new LookupExtractionFn(new MapLookupExtractor(marketGroups, false), false, null, false, false)
+            )
+        )
+        .setAggregatorSpecs(
+            QueryRunnerTestHelper.ROWS_COUNT,
+            new GroupingAggregatorFactory("grouping", ImmutableList.of("market", "marketGroup"))
+        )
+        .setGranularity(Granularities.ALL)
+        .setSubtotalsSpec(ImmutableList.of(
+            ImmutableList.of("market", "marketGroup"),
+            ImmutableList.of("market"),
+            ImmutableList.of("marketGroup"),
+            ImmutableList.of()
+        ))
+        .build();
+
+    final List<ResultRow> expectedResults = Arrays.asList(
+        makeRow(query, "2011-04-01", "market", "spot", "marketGroup", "direct", "rows", 18L, "grouping", 0L),
+        makeRow(query, "2011-04-01", "market", "total_market", "marketGroup", "front", "rows", 4L, "grouping", 0L),
+        makeRow(query, "2011-04-01", "market", "upfront", "marketGroup", "front", "rows", 4L, "grouping", 0L),
+        makeRow(query, "2011-04-01", "market", "spot", "rows", 18L, "grouping", 1L),
+        makeRow(query, "2011-04-01", "market", "total_market", "rows", 4L, "grouping", 1L),
+        makeRow(query, "2011-04-01", "market", "upfront", "rows", 4L, "grouping", 1L),
+        makeRow(query, "2011-04-01", "marketGroup", "direct", "rows", 18L, "grouping", 2L),
+        makeRow(query, "2011-04-01", "marketGroup", "front", "rows", 8L, "grouping", 2L),
+        makeRow(query, "2011-04-01", "rows", 26L, "grouping", 3L)
+    );
+
+    // Cannot vectorize due to extraction dimension spec.
+    if (vectorize) {
+      final RuntimeException exception = Assertions.assertThrows(
+          RuntimeException.class,
+          () -> GroupByQueryRunnerTestHelper.runQuery(factory, runner, query)
+      );
+      Assertions.assertTrue(exception.getMessage().contains("Cannot vectorize!"));
+      return;
+    }
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(expectedResults, results, "subtotal-grouping-output-names");
+  }
+
+  @Test
+  public void testGroupByWithSubtotalsSpecAndGroupingAggregatorOnInputNames()
+  {
+    final GroupByQuery query = makeQueryBuilder()
+        .setDataSource(QueryRunnerTestHelper.DATA_SOURCE)
+        .setQuerySegmentSpec(QueryRunnerTestHelper.FIRST_TO_THIRD)
+        .setDimensions(
+            new DefaultDimensionSpec("market", "market2"),
+            new DefaultDimensionSpec("quality", "quality2")
+        )
+        .setAggregatorSpecs(
+            QueryRunnerTestHelper.ROWS_COUNT,
+            new GroupingAggregatorFactory("grouping", ImmutableList.of("market", "quality"))
+        )
+        .setGranularity(Granularities.ALL)
+        .setSubtotalsSpec(ImmutableList.of(
+            ImmutableList.of("market2"),
+            ImmutableList.of()
+        ))
+        .build();
+
+    final List<ResultRow> expectedResults = Arrays.asList(
+        makeRow(query, "2011-04-01", "market2", "spot", "rows", 18L, "grouping", 1L),
+        makeRow(query, "2011-04-01", "market2", "total_market", "rows", 4L, "grouping", 1L),
+        makeRow(query, "2011-04-01", "market2", "upfront", "rows", 4L, "grouping", 1L),
+        makeRow(query, "2011-04-01", "rows", 26L, "grouping", 3L)
+    );
+
+    final Iterable<ResultRow> results = GroupByQueryRunnerTestHelper.runQuery(factory, runner, query);
+    TestHelper.assertExpectedObjects(expectedResults, results, "subtotal-grouping-input-names");
   }
 
   @Test

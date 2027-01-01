@@ -612,14 +612,10 @@ public class RowBasedGrouperHelper
         }
       }
 
-      // KeyDimensionNames are the input column names of dimensions. Its required since aggregators are not aware of the
-      //  output column names.
       //  As we exclude certain dimensions from the result row, the value for any grouping_id aggregators have to change
       //  to reflect the new grouping dimensions, that aggregation is being done upon. We will mark the indices which have
       //  grouping aggregators and update the value for each row at those indices.
-      Set<String> keyDimensionNames = dimsToInclude.stream()
-                                                   .map(DimensionSpec::getDimension)
-                                                   .collect(Collectors.toSet());
+      final Set<String> keyDimensionNames = getKeyDimensionNames(query.getDimensions(), dimsToInclude);
       for (int i = 0; i < query.getAggregatorSpecs().size(); i++) {
         AggregatorFactory aggregatorFactory = query.getAggregatorSpecs().get(i);
         if (aggregatorFactory instanceof GroupingAggregatorFactory) {
@@ -667,6 +663,34 @@ public class RowBasedGrouperHelper
         },
         closeable
     );
+  }
+
+  /**
+   * Returns the names by which a {@link GroupingAggregatorFactory} can refer to the dimensions in {@code dimsToInclude}.
+   *
+   * These are the output names of the dimensions, and also their input column names. An input column name is left out if
+   * it is the output name of any dimension of the query, because the name then refers to that dimension only. Otherwise,
+   * a dimension "x" would count as included whenever another dimension that reads column "x" is.
+   *
+   * @param allDimensions all dimensions of the query. Only their output names are used.
+   * @param dimsToInclude dimensions of the subtotal being computed, with their original input column names
+   */
+  private static Set<String> getKeyDimensionNames(
+      final List<DimensionSpec> allDimensions,
+      final List<DimensionSpec> dimsToInclude
+  )
+  {
+    final Set<String> allOutputNames = allDimensions.stream()
+                                                    .map(DimensionSpec::getOutputName)
+                                                    .collect(Collectors.toSet());
+    final Set<String> keyDimensionNames = new HashSet<>();
+    for (final DimensionSpec dimensionSpec : dimsToInclude) {
+      keyDimensionNames.add(dimensionSpec.getOutputName());
+      if (!allOutputNames.contains(dimensionSpec.getDimension())) {
+        keyDimensionNames.add(dimensionSpec.getDimension());
+      }
+    }
+    return keyDimensionNames;
   }
 
   public static class RowBasedKey

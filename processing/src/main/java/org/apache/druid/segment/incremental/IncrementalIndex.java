@@ -35,7 +35,7 @@ import org.apache.druid.data.input.MapBasedInputRow;
 import org.apache.druid.data.input.Row;
 import org.apache.druid.data.input.impl.DimensionSchema;
 import org.apache.druid.data.input.impl.DimensionsSpec;
-import org.apache.druid.data.input.impl.SpatialDimensionSchema;
+import org.apache.druid.data.input.impl.NewSpatialDimensionSchema;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.IAE;
@@ -376,7 +376,12 @@ public abstract class IncrementalIndex implements IncrementalIndexRowSelector, C
     );
 
     // This should really be more generic
-    List<SpatialDimensionSchema> spatialDimensions = dimensionsSpec.getSpatialDimensions();
+    final List<NewSpatialDimensionSchema> spatialDimensions =
+        dimensionsSpec.getDimensions()
+                      .stream()
+                      .filter(NewSpatialDimensionSchema.class::isInstance)
+                      .map(NewSpatialDimensionSchema.class::cast)
+                      .collect(Collectors.toList());
     if (!spatialDimensions.isEmpty()) {
       this.rowTransformers.add(new SpatialDimensionRowTransformer(spatialDimensions));
     }

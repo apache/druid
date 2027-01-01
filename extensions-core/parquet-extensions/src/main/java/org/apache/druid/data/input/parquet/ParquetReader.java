@@ -22,11 +22,14 @@ package org.apache.druid.data.input.parquet;
 import org.apache.druid.data.input.InputEntity;
 import org.apache.druid.data.input.InputEntity.CleanableFile;
 import org.apache.druid.data.input.InputRow;
+import org.apache.druid.data.input.InputRowListPlusRawValues;
 import org.apache.druid.data.input.InputRowSchema;
 import org.apache.druid.data.input.IntermediateRowParsingReader;
+import org.apache.druid.data.input.SeekableInput;
 import org.apache.druid.data.input.impl.MapInputRowParser;
 import org.apache.druid.data.input.parquet.simple.ParquetGroupFlattenerMaker;
 import org.apache.druid.java.util.common.io.Closer;
+import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.common.parsers.CloseableIterator;
 import org.apache.druid.java.util.common.parsers.JSONPathSpec;
 import org.apache.druid.java.util.common.parsers.ObjectFlattener;
@@ -47,11 +50,19 @@ import java.util.NoSuchElementException;
 
 public class ParquetReader extends IntermediateRowParsingReader<Group>
 {
+  private static final Logger LOG = new Logger(ParquetReader.class);
+
   private final Configuration conf;
   private final InputRowSchema inputRowSchema;
   private final InputEntity source;
   private final File temporaryDirectory;
   private final ObjectFlattener<Group> flattener;
+  @Nullable
+  private final JSONPathSpec flattenSpec;
+  private final boolean pruneColumns;
+  private final boolean directRead;
+  // The sampler shows raw rows to users, so it keeps every column.
+  private boolean sampling = false;
 
   ParquetReader(
       Configuration conf,
@@ -59,13 +70,18 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
       InputEntity source,
       File temporaryDirectory,
       @Nullable JSONPathSpec flattenSpec,
-      boolean binaryAsString
+      boolean binaryAsString,
+      boolean pruneColumns,
+      boolean directRead
   )
   {
     this.conf = conf;
     this.inputRowSchema = inputRowSchema;
     this.source = source;
     this.temporaryDirectory = temporaryDirectory;
+    this.flattenSpec = flattenSpec;
+    this.pruneColumns = pruneColumns;
+    this.directRead = directRead;
     this.flattener = ObjectFlatteners.create(
         flattenSpec,
         new ParquetGroupFlattenerMaker(
@@ -76,6 +92,13 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
   }
 
   @Override
+  public CloseableIterator<InputRowListPlusRawValues> sample() throws IOException
+  {
+    sampling = true;
+    return super.sample();
+  }
+
+  @Override
   protected CloseableIterator<Group> intermediateRowIterator() throws IOException
   {
     final Closer closer = Closer.create();
@@ -83,13 +106,50 @@ public class ParquetReader extends IntermediateRowParsingReader<Group>
     final ClassLoader currentClassLoader = Thread.currentThread().getContextClassLoader();
     final org.apache.parquet.hadoop.ParquetReader<Group> reader;
     try {
-      final CleanableFile file = closer.register(source.fetch(temporaryDirectory, buffer));
-      final Path path = new Path(file.file().toURI());
+      // Null if the input source doesn't support reading this entity in place.
+      final SeekableInput seekableInput = directRead ? source.openSeekable() : null;
+      final CleanableFile localFile;
+      if (seekableInput == null) {
+        if (directRead) {
+          LOG.info(
+              "Copying [%s] to local disk: its input source can't read it in place",
+              ProjectingGroupReadSupport.describeForLog(source.getUri())
+          );
+        }
+
+        localFile = closer.register(source.fetch(temporaryDirectory, buffer));
+      } else {
+        localFile = null;
+        closer.register(seekableInput);
+      }
 
       Thread.currentThread().setContextClassLoader(getClass().getClassLoader());
-      reader = closer.register(org.apache.parquet.hadoop.ParquetReader.builder(new GroupReadSupport(), path)
-                                                                      .withConf(conf)
-                                                                      .build());
+      final GroupReadSupport readSupport;
+      if (pruneColumns && !sampling) {
+        // Logs the outcome itself once the file schema is known.
+        readSupport = new ProjectingGroupReadSupport(
+            inputRowSchema,
+            flattenSpec,
+            ProjectingGroupReadSupport.describeForLog(source.getUri())
+        );
+      } else {
+        readSupport = new GroupReadSupport();
+      }
+
+      if (seekableInput != null) {
+        final SeekableInputFile file = new SeekableInputFile(seekableInput, source.getUri());
+        reader = closer.register(file.openReader(readSupport, conf));
+        LOG.info(
+            "Reading [%s] of [%,d] bytes in place, without a local copy.",
+            ProjectingGroupReadSupport.describeForLog(source.getUri()),
+            seekableInput.length()
+        );
+      } else {
+        final Path path = new Path(localFile.file().toURI());
+        reader = closer.register(org.apache.parquet.hadoop.ParquetReader.builder(readSupport, path)
+                                                                        .withConf(conf)
+                                                                        .build());
+      }
     }
     catch (Exception e) {
       // We don't expect to see any exceptions thrown in the above try clause,

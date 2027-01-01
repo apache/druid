@@ -244,7 +244,15 @@ public class ArrayOfDoublesSketchAggregatorFactory extends AggregatorFactory
   @Override
   public List<String> requiredFields()
   {
-    return Collections.singletonList(fieldName);
+    if (metricColumns == null) {
+      return Collections.singletonList(fieldName);
+    }
+
+    // The aggregator reads every metric column as well as the key column.
+    final List<String> fields = new ArrayList<>(metricColumns.size() + 1);
+    fields.add(fieldName);
+    fields.addAll(metricColumns);
+    return fields;
   }
 
   @Override

@@ -20,6 +20,7 @@ import type { CoordinatorDynamicConfig } from './coordinator-dynamic-config';
 
 export const DEFAULT_COORDINATOR_DYNAMIC_CONFIG: CoordinatorDynamicConfig = {
   millisToWaitBeforeDeleting: 900000,
+  maxOvershadowedSegmentsToMarkUnusedPerRun: 50000,
   maxSegmentsToMove: 100,
   replicantLifetime: 15,
   replicationThrottleLimit: 500,
@@ -31,7 +32,6 @@ export const DEFAULT_COORDINATOR_DYNAMIC_CONFIG: CoordinatorDynamicConfig = {
   maxSegmentsInNodeLoadingQueue: 500,
   decommissioningNodes: [],
   pauseCoordination: false,
-  replicateAfterLoadTimeout: false,
   useRoundRobinSegmentAssignment: true,
   smartSegmentLoading: true,
   debugDimensions: null,

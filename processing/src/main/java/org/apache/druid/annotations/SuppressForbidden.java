@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.druid.jdbc;
+package org.apache.druid.annotations;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -25,11 +25,12 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a method that deliberately calls an API listed in {@code codestyle/druid-forbidden-apis.txt}.
+ * Suppresses the forbidden APIs check for an annotated element.
  */
 @Retention(RetentionPolicy.CLASS)
 @Target({ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD, ElementType.TYPE})
-@interface SuppressForbidden
+public @interface SuppressForbidden
 {
+  /** Why this use of a forbidden API is necessary. */
   String reason();
 }

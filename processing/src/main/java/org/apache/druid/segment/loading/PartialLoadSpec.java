@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
+import org.apache.druid.initialization.TombstoneDataStorageModule;
 import org.apache.druid.segment.file.SegmentFileContainerMetadata;
 import org.apache.druid.segment.file.SegmentFileMetadata;
 import org.apache.druid.timeline.DataSegment;
@@ -109,6 +110,31 @@ public abstract class PartialLoadSpec implements LoadSpec
     return loadSpec != null
            && loadSpec.get(TYPE_FIELD) instanceof String typeString
            && typeString.startsWith(TYPE_PREFIX);
+  }
+
+  /**
+   * Returns the load spec of the files that {@code loadSpec} points at in deep storage, which is {@code loadSpec}
+   * with every partial-load wrapper taken off. A wrapper changes whenever the rule that made it does, and what it
+   * wraps does not, so the result is what identifies the data of a segment: two segments are backed by the same
+   * files exactly when their results are equal, however each of them is being loaded.
+   *
+   * @return null if {@code loadSpec} does not point at any files: it is null, it is the load spec of a tombstone
+   * (which all tombstones have in common), or it has nothing in it besides a type
+   */
+  @Nullable
+  public static Map<String, Object> unwrapToDeepStorageLoadSpec(@Nullable Map<String, Object> loadSpec)
+  {
+    Map<String, Object> unwrapped = loadSpec;
+    while (detectPartialLoadSpec(unwrapped)) {
+      //noinspection unchecked
+      unwrapped = (Map<String, Object>) unwrapped.get(DELEGATE_FIELD);
+    }
+    if (unwrapped == null
+        || unwrapped.size() <= 1
+        || TombstoneDataStorageModule.SCHEME.equals(unwrapped.get(TYPE_FIELD))) {
+      return null;
+    }
+    return unwrapped;
   }
 
   private final Map<String, Object> delegate;

@@ -44,6 +44,9 @@ import java.util.List;
 
 public class BrokerClientImpl implements BrokerClient
 {
+  private static final TypeReference<List<ExplainPlan>> TYPE_REFERENCE_EXPLAIN_PLAN_LIST =
+      new TypeReference<>() {};
+
   private final ServiceClient client;
   private final ObjectMapper jsonMapper;
 
@@ -111,7 +114,7 @@ public class BrokerClientImpl implements BrokerClient
                 .jsonContent(jsonMapper, explainSqlQuery),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_EXPLAIN_PLAN_LIST)
     );
   }
 
@@ -150,10 +153,12 @@ public class BrokerClientImpl implements BrokerClient
   @Override
   public ListenableFuture<String> getQueryReport(String sqlQueryId, boolean selfOnly)
   {
+    // Name the engines explicitly: the report API only checks the Dart engine when the caller does not, and this
+    // client can return reports from any engine.
     final String path = StringUtils.format(
-        "/druid/v2/sql/queries/%s/reports%s",
+        "/druid/v2/sql/queries/%s/reports?engine=native,msq-dart%s",
         StringUtils.urlEncode(sqlQueryId),
-        selfOnly ? "?selfOnly" : ""
+        selfOnly ? "&selfOnly" : ""
     );
 
     return FutureUtils.transform(

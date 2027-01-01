@@ -490,10 +490,20 @@ public class SegmentsTableDataProviderTest
     return SystemTableRowGroup.toRows(provider.getRowGroups(filters, columns, 2), columns);
   }
 
+  /**
+   * Returns the rows with the values of their string columns converted to strings, as queries read them.
+   */
   private static List<Object[]> toRows(final Iterable<Object[]> rows)
   {
     final List<Object[]> result = new ArrayList<>();
-    rows.forEach(result::add);
+    for (final Object[] row : rows) {
+      for (int column = 0; column < row.length; column++) {
+        if (row[column] != null && !(row[column] instanceof Long)) {
+          row[column] = row[column].toString();
+        }
+      }
+      result.add(row);
+    }
     return result;
   }
 }

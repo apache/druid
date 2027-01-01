@@ -39,6 +39,7 @@ public class SystemTableAuthorizationTest
 
   /**
    * Rows are filtered by READ permission on their datasource, and the authorizer is asked once per datasource.
+   * A row without a datasource has no resource to authorize, so it is hidden without asking the authorizer.
    */
   @Test
   public void testDataSourceReadRowAuthorizerAsksOncePerDatasource()
@@ -52,14 +53,15 @@ public class SystemTableAuthorizationTest
         new Object[]{"s1", "allowed"},
         new Object[]{"s2", "denied"},
         new Object[]{"s3", "allowed"},
-        new Object[]{"s4", "denied"}
+        new Object[]{"s4", "denied"},
+        new Object[]{"s5", null}
     );
 
     final SystemTableAccess access = SystemTableAuthorization.dataSourceReadRowAuthorizer(1)
                                                              .authorize(AUTHENTICATION_RESULT, mapper(authorizer));
 
     final List<Object> segmentIds = new ArrayList<>();
-    access.filter(rows).forEach(row -> segmentIds.add(row[0]));
+    access.apply(rows, SegmentsTableDescriptor.ROW_SIGNATURE).forEach(row -> segmentIds.add(row[0]));
     Assertions.assertEquals(List.of("s1", "s3"), segmentIds);
     Assertions.assertEquals(List.of("allowed", "denied"), authorizedDataSources);
   }

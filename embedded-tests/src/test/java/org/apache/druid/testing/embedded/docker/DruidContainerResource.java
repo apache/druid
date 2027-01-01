@@ -57,6 +57,8 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
    */
   public static final String PROPERTY_TEST_IMAGE = "druid.testing.docker.image";
 
+  public static final DockerImageName COMPATIBILITY_IMAGE = DockerImageName.parse("apache/druid:35.0.1");
+
   private static final Logger log = new Logger(DruidContainerResource.class);
 
   /**
@@ -194,7 +196,8 @@ public class DruidContainerResource extends TestcontainerResource<DruidContainer
   private void setCommonProperties(DruidContainer container)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
     FORBIDDEN_PROPERTIES.forEach(commonProperties::remove);
 
     commonProperties.setProperty(

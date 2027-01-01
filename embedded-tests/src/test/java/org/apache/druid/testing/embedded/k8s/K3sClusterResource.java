@@ -45,6 +45,7 @@ import org.apache.druid.testing.embedded.TestcontainerResource;
 import org.apache.druid.testing.embedded.docker.DruidContainerResource;
 import org.apache.druid.testing.embedded.indexing.Resources;
 import org.apache.druid.testing.embedded.utils.ITRetryUtil;
+import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.k3s.K3sContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
@@ -74,6 +75,20 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private static final Logger log = new Logger(K3sClusterResource.class);
 
   private static final String K3S_IMAGE_NAME = "rancher/k3s:v1.35.0-k3s1";
+
+  /**
+   * Registry config for the containerd inside K3s, which does not read the host Docker daemon's registry mirrors.
+   * Pulls Docker Hub images, such as the K3s system images (pause, CoreDNS, local-path-provisioner), through
+   * mirror.gcr.io and falls back to Docker Hub, so a Docker Hub outage does not keep the cluster's pods from
+   * starting. Image names are unchanged. The Druid image is imported with {@code ctr} and never pulled.
+   */
+  private static final String REGISTRIES_YAML = """
+      mirrors:
+        docker.io:
+          endpoint:
+            - "https://mirror.gcr.io"
+      """;
+  private static final String REGISTRIES_YAML_PATH = "/etc/rancher/k3s/registries.yaml";
 
   public static final String DRUID_NAMESPACE = "druid";
   private static final String NAMESPACE_MANIFEST = "manifests/druid-namespace.yaml";
@@ -141,6 +156,7 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   {
     Objects.requireNonNull(druidImageName, "No Druid image specified");
     final K3sContainer container = new K3sContainer(DockerImageName.parse(K3S_IMAGE_NAME));
+    container.withCopyToContainer(Transferable.of(REGISTRIES_YAML), REGISTRIES_YAML_PATH);
 
     final List<String> portBindings = new ArrayList<>();
     for (K3sDruidService service : services) {
@@ -202,7 +218,8 @@ public class K3sClusterResource extends TestcontainerResource<K3sContainer>
   private void createConfigMapForCommonProperties(EmbeddedDruidCluster cluster)
   {
     final Properties commonProperties = new Properties();
-    commonProperties.putAll(cluster.getCommonProperties());
+    final Properties clusterProperties = cluster.getCommonProperties();
+    clusterProperties.stringPropertyNames().forEach(propertyName -> commonProperties.setProperty(propertyName, clusterProperties.getProperty(propertyName)));
     commonProperties.remove(ExtensionsConfig.MODULES_FOR_EMBEDDED_TEST_PROPERTY);
     applyConfigMap(
         newConfigMap(COMMON_CONFIG_MAP, commonProperties, "common.runtime.properties")

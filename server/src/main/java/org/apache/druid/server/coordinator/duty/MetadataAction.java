@@ -25,13 +25,21 @@ import java.util.Set;
 
 /**
  * Contains functional interfaces that are used by a {@link CoordinatorDuty} to
- * perform a single read or write operation on the metadata store.
+ * perform read or write operations on the metadata store.
  */
 public final class MetadataAction
 {
   @FunctionalInterface
   public interface DeleteSegments
   {
+    /**
+     * Marks the given segments of a datasource as unused. The update is not atomic: if it fails
+     * partway, some of the segments may already be marked as unused. Failures are not thrown.
+     *
+     * @param segmentIds IDs of segments that all belong to the given datasource
+     * @return Number of segments reported as updated. May be less than the number requested if some
+     * segments were not found or if the update failed partway.
+     */
     int markSegmentsAsUnused(String datasource, Set<SegmentId> segmentIds);
   }
 }

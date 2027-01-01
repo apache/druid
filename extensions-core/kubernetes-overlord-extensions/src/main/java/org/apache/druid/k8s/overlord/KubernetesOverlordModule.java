@@ -386,7 +386,7 @@ public class KubernetesOverlordModule implements DruidModule
           RunnerStrategy.class
       );
 
-      props.put(runnerStrategyPropertyBase + ".type", runnerStrategy);
+      props.setProperty(runnerStrategyPropertyBase + ".type", runnerStrategy);
       provider.inject(props, configurator);
 
       return provider.get();

@@ -224,14 +224,17 @@ public class HttpServerInventoryView implements ServerInventoryView, FilteredSer
                   );
                 }
                 return new DruidServer(
-                    druidNode.getHostAndPortToUse(),
-                    druidNode.getHostAndPort(),
-                    druidNode.getHostAndTlsPort(),
-                    dataNodeService.getMaxSize(),
-                    dataNodeService.getStorageSize(),
-                    dataNodeService.getServerType(),
-                    dataNodeService.getTier(),
-                    dataNodeService.getPriority()
+                    new DruidServerMetadata(
+                        druidNode.getHostAndPortToUse(),
+                        druidNode.getHostAndPort(),
+                        druidNode.getHostAndTlsPort(),
+                        dataNodeService.getMaxSize(),
+                        dataNodeService.getStorageSize(),
+                        dataNodeService.getServerType(),
+                        dataNodeService.getTier(),
+                        dataNodeService.getPriority(),
+                        dataNodeService.isDeepStoragePathCacheEntries()
+                    )
                 );
               }
             }

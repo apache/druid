@@ -19,6 +19,7 @@
 
 package org.apache.druid.sql.calcite.schema;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.CloseableIterators;
 import org.apache.druid.java.util.common.Intervals;
@@ -34,6 +35,8 @@ import org.apache.druid.query.context.ResponseContext;
 import org.apache.druid.query.operator.ColumnWithDirection;
 import org.apache.druid.query.operator.NaivePartitioningOperatorFactory;
 import org.apache.druid.query.operator.NaiveSortOperatorFactory;
+import org.apache.druid.query.operator.NaiveTopNOperatorFactory;
+import org.apache.druid.query.operator.OffsetLimit;
 import org.apache.druid.query.operator.Operator;
 import org.apache.druid.query.operator.OperatorFactory;
 import org.apache.druid.query.operator.OperatorSequence;
@@ -86,6 +89,7 @@ public class SegmentsTableNativeQueryTest
   private static final DataSegment DENIED_SEGMENT = segment("denied", "2000/2001");
 
   private final AtomicBoolean coordinatorResponseClosed = new AtomicBoolean();
+  private final ObjectMapper jsonMapper = Mockito.spy(new DefaultObjectMapper());
   private MetadataSegmentView metadataView;
   private SystemTableSegmentWrangler wrangler;
 
@@ -107,7 +111,7 @@ public class SegmentsTableNativeQueryTest
            .thenAnswer(ignored -> Collections.emptyIterator());
     Mockito.when(metadataCache.getTotalSegments()).thenReturn(publishedSegments.size());
     wrangler = new SystemTableSegmentWrangler(
-        Map.of(TABLE, new SegmentsTableDataProvider(() -> metadataCache, metadataView, new DefaultObjectMapper())),
+        Map.of(TABLE, new SegmentsTableDataProvider(() -> metadataCache, metadataView, jsonMapper)),
         Map.of(TABLE, new SegmentsTableDescriptor())
     );
   }
@@ -198,6 +202,46 @@ public class SegmentsTableNativeQueryTest
     Assertions.assertEquals(ALLOWED_SEGMENT_1.getInterval().getStart().toString(), start.getObject(0));
     Assertions.assertEquals(ALLOWED_SEGMENT_2.getInterval().getStart().toString(), start.getObject(1));
     Mockito.verify(metadataView, Mockito.times(1)).getSegments(ArgumentMatchers.any());
+  }
+
+  /**
+   * SELECT datasource, start, shard_spec FROM sys.segments ORDER BY start LIMIT 1
+   * Only the row that the limit keeps has its shard spec serialized, once however many times it's read.
+   */
+  @Test
+  public void testLimitedSortSerializesOnlyReturnedRows() throws Exception
+  {
+    final List<String> columns = List.of("datasource", "start", "shard_spec");
+    final WindowOperatorQuery query = new WindowOperatorQuery(
+        authorizedDataSource(),
+        new LegacySegmentSpec(Intervals.ETERNITY),
+        Collections.emptyMap(),
+        RowSignature.builder()
+                    .add("datasource", ColumnType.STRING)
+                    .add("start", ColumnType.STRING)
+                    .add("shard_spec", ColumnType.STRING)
+                    .build(),
+        List.of(
+            new NaiveTopNOperatorFactory(List.of(ColumnWithDirection.ascending("start")), OffsetLimit.limit(1))
+        ),
+        List.of(new ScanOperatorFactory(null, null, null, columns, null, null))
+    );
+
+    final List<RowsAndColumns> results = runWindowOperators(query).toList();
+
+    Assertions.assertEquals(1, results.size());
+    final RowsAndColumns rac = results.get(0);
+    Assertions.assertEquals(1, rac.numRows());
+    Assertions.assertEquals(
+        ALLOWED_SEGMENT_1.getInterval().getStart().toString(),
+        rac.findColumn("start").toAccessor().getObject(0)
+    );
+    final String expectedShardSpec = new DefaultObjectMapper().writeValueAsString(ALLOWED_SEGMENT_1.getShardSpec());
+    final ColumnAccessor shardSpec = rac.findColumn("shard_spec").toAccessor();
+    for (int i = 0; i < 2; i++) {
+      Assertions.assertEquals(expectedShardSpec, shardSpec.getObject(0));
+    }
+    Mockito.verify(jsonMapper, Mockito.times(1)).writeValueAsString(ArgumentMatchers.any());
   }
 
   private Sequence<ScanResultValue> runScan(final ScanQuery query)

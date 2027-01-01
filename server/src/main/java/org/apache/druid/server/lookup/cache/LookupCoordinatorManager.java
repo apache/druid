@@ -105,8 +105,12 @@ public class LookupCoordinatorManager
                                                          + LOOKUP_LISTEN_ANNOUNCE_KEY;
   private static final String LOOKUP_UPDATE_REQUEST_PATH = LOOKUP_BASE_REQUEST_PATH + "/" + "updates";
 
-  private static final TypeReference<LookupsState<LookupExtractorFactoryMapContainer>> LOOKUPS_STATE_TYPE_REFERENCE =
+  private static final TypeReference<LookupsState<LookupExtractorFactoryMapContainer>> TYPE_REFERENCE_LOOKUPS_STATE =
       new TypeReference<>() {};
+  private static final TypeReference<Map<String, Map<String, LookupExtractorFactoryMapContainer>>>
+      TYPE_REFERENCE_LOOKUP_MAP = new TypeReference<>() {};
+  private static final TypeReference<Map<String, Map<String, Map<String, Object>>>>
+      TYPE_REFERENCE_OLD_LOOKUP_MAP = new TypeReference<>() {};
 
   private static final EmittingLogger LOG = new EmittingLogger(LookupCoordinatorManager.class);
 
@@ -504,7 +508,7 @@ public class LookupCoordinatorManager
     //Note: this call is idempotent, so multiple start() would not cause any problems.
     lookupMapConfigRef = configManager.watch(
         LOOKUP_CONFIG_KEY,
-        new TypeReference<>() {},
+        TYPE_REFERENCE_LOOKUP_MAP,
         null
     );
 
@@ -512,9 +516,7 @@ public class LookupCoordinatorManager
     if (lookupMapConfigRef.get() == null) {
       Map<String, Map<String, Map<String, Object>>> oldLookups = configManager.watch(
           OLD_LOOKUP_CONFIG_KEY,
-          new TypeReference<Map<String, Map<String, Map<String, Object>>>>()
-          {
-          },
+          TYPE_REFERENCE_OLD_LOOKUP_MAP,
           null
       ).get();
 
@@ -818,7 +820,7 @@ public class LookupCoordinatorManager
           try {
             final LookupsState<LookupExtractorFactoryMapContainer> response = smileMapper.readValue(
                 result,
-                LOOKUPS_STATE_TYPE_REFERENCE
+                TYPE_REFERENCE_LOOKUPS_STATE
             );
             LOG.debug(
                 "Update on [%s], Status: %s reason: [%s], Response [%s].", url, returnCode.get(), reasonString.get(),
@@ -869,7 +871,7 @@ public class LookupCoordinatorManager
           try {
             final LookupsState<LookupExtractorFactoryMapContainer> response = smileMapper.readValue(
                 result,
-                LOOKUPS_STATE_TYPE_REFERENCE
+                TYPE_REFERENCE_LOOKUPS_STATE
             );
             LOG.debug(
                 "Get on [%s], Status: [%s] reason: [%s], Response [%s].",

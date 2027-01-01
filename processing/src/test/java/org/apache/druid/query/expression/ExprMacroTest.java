@@ -45,6 +45,8 @@ public class ExprMacroTest
                            () -> DateTimes.of("2000-02-03T00:00:00").getMillis()
                        )
                   )
+                  .put("t_null", InputBindings.inputSupplier(ExpressionType.LONG, () -> null))
+                  .put("period_null", InputBindings.inputSupplier(ExpressionType.STRING, () -> null))
                   .put("tstr", InputBindings.inputSupplier(ExpressionType.STRING, () -> "2000-02-03T04:05:06"))
                   .put("tstr_sql", InputBindings.inputSupplier(ExpressionType.STRING, () -> "2000-02-03 04:05:06"))
                   .put("x", InputBindings.inputSupplier(ExpressionType.STRING, () -> "foo"))
@@ -86,6 +88,8 @@ public class ExprMacroTest
   public void testTimestampCeil()
   {
     assertExpr("timestamp_ceil(null, 'P1M')", null);
+    assertExpr("timestamp_ceil(t_null, 'P1D', null, CityOfAngels)", null);
+    assertExpr("timestamp_ceil(t_null, period_null)", null);
     assertExpr("timestamp_ceil(t, 'P1M')", DateTimes.of("2000-03-01").getMillis());
     assertExpr("timestamp_ceil(t, 'P1D',null,'America/Los_Angeles')", DateTimes.of("2000-02-03T08").getMillis());
     assertExpr("timestamp_ceil(t, 'P1D',null,CityOfAngels)", DateTimes.of("2000-02-03T08").getMillis());
@@ -97,6 +101,8 @@ public class ExprMacroTest
   public void testTimestampFloor()
   {
     assertExpr("timestamp_floor(null, 'P1M')", null);
+    assertExpr("timestamp_floor(t_null, 'P1D', null, CityOfAngels)", null);
+    assertExpr("timestamp_floor(t_null, period_null)", null);
     assertExpr("timestamp_floor(t, 'P1M')", DateTimes.of("2000-02-01").getMillis());
     assertExpr("timestamp_floor(t, 'P1D',null,'America/Los_Angeles')", DateTimes.of("2000-02-02T08").getMillis());
     assertExpr("timestamp_floor(t, 'P1D',null,CityOfAngels)", DateTimes.of("2000-02-02T08").getMillis());

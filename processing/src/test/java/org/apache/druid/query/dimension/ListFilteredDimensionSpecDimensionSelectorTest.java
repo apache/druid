@@ -222,7 +222,7 @@ public class ListFilteredDimensionSpecDimensionSelectorTest extends InitializedN
     MutableInt nextId = new MutableInt(0);
     for (List<String> multiValue : values) {
       for (String value : multiValue) {
-        int dictId = dictionary.computeIntIfAbsent(value, k -> nextId.getAndIncrement());
+        final int dictId = dictionary.computeIfAbsent(value, k -> nextId.getAndIncrement());
         reverseDictionary.putIfAbsent(dictId, value);
       }
     }

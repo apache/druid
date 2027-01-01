@@ -83,7 +83,8 @@ You can also write `CAST(value AS TYPE)` as `value::TYPE`. The `::` operator bin
 
 Druid supports [`ARRAY` types](arrays.md), which behave as standard SQL arrays, where results are grouped by matching entire arrays. The [`UNNEST` operator](./sql.md#unnest) can be used to perform operations on individual array elements, translating each element into a separate row. 
 
-`ARRAY` typed columns can be stored in segments with JSON-based ingestion using the 'auto' typed dimension schema shared with [schema auto-discovery](../ingestion/schema-design.md#schema-auto-discovery-for-dimensions) to detect and ingest arrays as ARRAY typed columns. For [SQL based ingestion](../multi-stage-query/index.md), the query context parameter `arrayIngestMode` must be specified as `"array"` to ingest ARRAY types. In Druid 28, the default mode for this parameter is `"mvd"` for backwards compatibility, which instead can only handle `ARRAY<STRING>` which it stores in [multi-value string columns](#multi-value-strings). 
+For JSON-based ingestion, use the `auto` dimension type to [detect and ingest arrays](../ingestion/schema-design.md#schema-auto-discovery-for-dimensions).
+For [SQL-based ingestion](../multi-stage-query/index.md), Druid 31 and later store SQL arrays as array columns by default. The legacy `mvd` mode stores `VARCHAR ARRAY` values as [multi-value strings](#multi-value-strings) and doesn't support numeric arrays. See [`arrayIngestMode`](arrays.md#arrayingestmode) for details.
 
 You can convert multi-value dimensions to standard SQL arrays explicitly with `MV_TO_ARRAY` or implicitly using [array functions](./sql-array-functions.md). You can also use the array functions to construct arrays from multiple columns.
 

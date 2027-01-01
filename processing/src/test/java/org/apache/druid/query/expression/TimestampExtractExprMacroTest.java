@@ -277,4 +277,26 @@ public class TimestampExtractExprMacroTest
         ));
     Assertions.assertEquals(2001, expression.eval(InputBindings.nilBindings()).asInt());
   }
+
+  @Test
+  public void testApplyExtractIsoYearShouldExtractThePreviousIsoYearInEarlyJanuary()
+  {
+    Expr expression = target.apply(
+        ImmutableList.of(
+            ExprEval.ofString("2023-01-01").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.ISOYEAR.toString()).toExpr()
+        ));
+    Assertions.assertEquals(2022, expression.eval(InputBindings.nilBindings()).asInt());
+  }
+
+  @Test
+  public void testApplyExtractIsoYearShouldExtractTheNextIsoYearInLateDecember()
+  {
+    Expr expression = target.apply(
+        ImmutableList.of(
+            ExprEval.ofString("2024-12-30").toExpr(),
+            ExprEval.ofString(TimestampExtractExprMacro.Unit.ISOYEAR.toString()).toExpr()
+        ));
+    Assertions.assertEquals(2025, expression.eval(InputBindings.nilBindings()).asInt());
+  }
 }

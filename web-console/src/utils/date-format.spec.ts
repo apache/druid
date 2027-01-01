@@ -48,5 +48,31 @@ describe('date-format', () => {
         '2024-05-06 08:15:00 → 2024-05-07 12:30:00',
       );
     });
+
+    it('keeps the seconds of a range that starts and ends in the first minute of an hour', () => {
+      const start = new Date('2024-05-06T08:00:15.000Z');
+      const end = new Date('2024-05-06T08:00:45.000Z');
+      expect(formatIsoDateRange(start, end, Timezone.UTC)).toEqual(
+        '2024-05-06, 08:00:15 → 08:00:45',
+      );
+    });
+
+    it('checks for whole hours in the given timezone', () => {
+      const timezone = new Timezone('Asia/Kolkata');
+      expect(
+        formatIsoDateRange(
+          new Date('2024-05-06T08:30:00.000Z'),
+          new Date('2024-05-06T12:30:00.000Z'),
+          timezone,
+        ),
+      ).toEqual('2024-05-06, 14:00 → 18:00');
+      expect(
+        formatIsoDateRange(
+          new Date('2024-05-06T08:00:00.000Z'),
+          new Date('2024-05-06T12:00:00.000Z'),
+          timezone,
+        ),
+      ).toEqual('2024-05-06, 13:30:00 → 17:30:00');
+    });
   });
 });

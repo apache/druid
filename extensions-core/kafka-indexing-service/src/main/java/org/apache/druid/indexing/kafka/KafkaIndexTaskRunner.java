@@ -61,6 +61,10 @@ import java.util.concurrent.TimeUnit;
 public class KafkaIndexTaskRunner extends SeekableStreamIndexTaskRunner<KafkaTopicPartition, Long, KafkaRecordEntity>
 {
   private static final EmittingLogger log = new EmittingLogger(KafkaIndexTaskRunner.class);
+  private static final TypeReference<List<SequenceMetadata<KafkaTopicPartition, Long>>>
+      TYPE_REFERENCE_SEQUENCE_METADATA_LIST = new TypeReference<>() {};
+  private static final TypeReference<TreeMap<Integer, Map<KafkaTopicPartition, Long>>>
+      TYPE_REFERENCE_CHECKPOINTS = new TypeReference<>() {};
   private final KafkaIndexTask task;
 
   KafkaIndexTaskRunner(
@@ -233,7 +237,7 @@ public class KafkaIndexTaskRunner extends SeekableStreamIndexTaskRunner<KafkaTop
   @Override
   public TypeReference<List<SequenceMetadata<KafkaTopicPartition, Long>>> getSequenceMetadataTypeReference()
   {
-    return new TypeReference<>() {};
+    return TYPE_REFERENCE_SEQUENCE_METADATA_LIST;
   }
 
   @Nullable
@@ -247,7 +251,7 @@ public class KafkaIndexTaskRunner extends SeekableStreamIndexTaskRunner<KafkaTop
       log.debug("Got checkpoints from task context[%s].", checkpointsString);
       return toolbox.getJsonMapper().readValue(
           checkpointsString,
-          new TypeReference<>() {}
+          TYPE_REFERENCE_CHECKPOINTS
       );
     } else {
       return null;

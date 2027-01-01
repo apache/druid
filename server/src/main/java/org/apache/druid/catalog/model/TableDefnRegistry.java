@@ -38,6 +38,7 @@ import javax.inject.Inject;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Registry of the table types supported in the catalog. This registry
@@ -56,6 +57,9 @@ import java.util.Map;
  * <p>
  * Holds onto the JSON mapper to simplify the resolution process: the
  * {@link ResolvedTable} provides the mapper used to serialize the table spec.
+ * <p>
+ * Guice provides one registry, which holds the built-in definitions plus those
+ * extensions add through {@link org.apache.druid.guice.TableDefnBindings}.
  */
 public class TableDefnRegistry
 {
@@ -106,18 +110,28 @@ public class TableDefnRegistry
   }
 
   /**
-   * Creates a registry which holds the built-in definitions.
+   * Creates the registry which Guice provides, from every definition bound through
+   * {@link org.apache.druid.guice.TableDefnBindings}.
    */
   @Inject
   public TableDefnRegistry(
-      @Json ObjectMapper jsonMapper
+      final Set<TableDefn> tableDefns,
+      final Set<InputSourceDefn> inputSourceDefns,
+      final Set<InputFormatDefn> inputFormatDefns,
+      @Json final ObjectMapper jsonMapper
   )
+  {
+    this(List.copyOf(tableDefns), List.copyOf(inputSourceDefns), List.copyOf(inputFormatDefns), jsonMapper);
+  }
+
+  /**
+   * Creates a registry which holds only the built-in definitions, for use outside Guice.
+   */
+  public TableDefnRegistry(final ObjectMapper jsonMapper)
   {
     this(builtinTableDefns(), builtinInputSourceDefns(), builtinInputFormatDefns(), jsonMapper);
   }
 
-  // Temporary list of Druid-defined table definitions. This should come from
-  // Guice later to allow extensions to define table types.
   public static List<TableDefn> builtinTableDefns()
   {
     return Arrays.asList(new DatasourceDefn(), new ExternalTableDefn());

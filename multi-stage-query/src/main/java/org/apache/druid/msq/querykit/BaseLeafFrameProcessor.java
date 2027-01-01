@@ -120,7 +120,13 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
 
     // Don't close the output channel, because multiple workers write to the same channel.
     // The channel should be closed by the caller.
-    FrameProcessors.closeAll(inputChannels(), Collections.emptyList(), outputChannelHolder, frameWriterFactoryHolder);
+    FrameProcessors.closeAll(
+        inputChannels(),
+        Collections.emptyList(),
+        outputChannelHolder,
+        frameWriterFactoryHolder,
+        this::releaseUntakenSegmentReference
+    );
   }
 
   /**
@@ -201,5 +207,19 @@ public abstract class BaseLeafFrameProcessor implements FrameProcessor<Object>
         "Segment[%s] went unexpectedly empty after mapping",
         segment.getId()
     ));
+  }
+
+  /**
+   * Closes the reference of a segment input that {@link #mapSegment} never took, which is the case when this processor
+   * is cleaned up without having run. Does nothing once {@link #mapSegment} took the reference.
+   */
+  private void releaseUntakenSegmentReference() throws IOException
+  {
+    if (baseInput.hasSegment()) {
+      final SegmentReference segmentReference = baseInput.getSegment().getSegmentReferenceOnce();
+      if (segmentReference != null) {
+        segmentReference.close();
+      }
+    }
   }
 }

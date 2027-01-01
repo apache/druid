@@ -39,6 +39,8 @@ import java.util.stream.Collectors;
  */
 public class SegmentLockTryAcquireAction implements TaskAction<List<LockResult>>
 {
+  private static final TypeReference<List<LockResult>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final TaskLockType type;
   private final Interval interval;
   private final String version;
@@ -86,7 +88,7 @@ public class SegmentLockTryAcquireAction implements TaskAction<List<LockResult>>
   @Override
   public TypeReference<List<LockResult>> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

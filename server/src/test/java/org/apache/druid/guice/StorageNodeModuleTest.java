@@ -42,6 +42,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -149,6 +151,38 @@ public class StorageNodeModuleTest
     DataNodeService dataNodeService = injector().getInstance(DataNodeService.class);
     Assertions.assertNotNull(dataNodeService);
     Assertions.assertFalse(dataNodeService.isDiscoverable());
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = ServerType.class, names = {"HISTORICAL", "BROKER", "INDEXER_EXECUTOR", "REALTIME"})
+  public void testNodeAnnouncesDeepStoragePathCacheEntries(ServerType serverType)
+  {
+    Mockito.when(segmentLoaderConfig.isDeepStoragePathCacheEntries()).thenReturn(true);
+    serverTypeConfig = new ServerTypeConfig(serverType);
+    final Injector injector = injector();
+
+    Assertions.assertTrue(injector.getInstance(DataNodeService.class).isDeepStoragePathCacheEntries());
+    Assertions.assertTrue(injector.getInstance(DruidServerMetadata.class).isDeepStoragePathCacheEntries());
+  }
+
+  @Test
+  public void testNodeDoesNotAnnounceDeepStoragePathCacheEntriesUnlessConfigured()
+  {
+    final Injector injector = injector();
+
+    Assertions.assertFalse(injector.getInstance(DataNodeService.class).isDeepStoragePathCacheEntries());
+    Assertions.assertFalse(injector.getInstance(DruidServerMetadata.class).isDeepStoragePathCacheEntries());
+  }
+
+  @Test
+  public void testNodeWithEphemeralCacheDoesNotAnnounceDeepStoragePathCacheEntries()
+  {
+    Mockito.when(segmentLoaderConfig.isDeepStoragePathCacheEntries()).thenReturn(true);
+    Mockito.when(segmentLoaderConfig.isVirtualStorageEphemeral()).thenReturn(true);
+    final Injector injector = injector();
+
+    Assertions.assertFalse(injector.getInstance(DataNodeService.class).isDeepStoragePathCacheEntries());
+    Assertions.assertFalse(injector.getInstance(DruidServerMetadata.class).isDeepStoragePathCacheEntries());
   }
 
   @Test

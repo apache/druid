@@ -22,6 +22,7 @@ package org.apache.druid.catalog.storage;
 import com.fasterxml.jackson.databind.InjectableValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
+import org.apache.druid.catalog.model.TableDefnRegistry;
 import org.apache.druid.catalog.storage.sql.CatalogManager;
 import org.apache.druid.catalog.storage.sql.SQLCatalogManager;
 import org.apache.druid.jackson.DefaultObjectMapper;
@@ -92,7 +93,7 @@ public class CatalogTests
       );
       manager = new SQLCatalogManager(metastoreMgr);
       manager.start();
-      storage = new CatalogStorage(manager, JSON_MAPPER);
+      storage = new CatalogStorage(manager, new TableDefnRegistry(JSON_MAPPER));
     }
 
     public void tearDown()

@@ -26,7 +26,7 @@ import java.util.Set;
 
 /**
  * Supplies this server's rows of one system table. Authorization isn't applied here: the caller's
- * {@link org.apache.druid.query.SystemTableAccess} filters the rows wherever they are read.
+ * {@link org.apache.druid.query.SystemTableAccess} filters and masks the rows wherever they are read.
  *
  * <p>The provider is bound on the services that serve the table. For example, the provider of
  * {@code sys.server_properties} is bound on every service.</p>
@@ -65,7 +65,8 @@ public interface SystemTableDataProvider
    * @param filters filters that read only {@link #getPushdownColumns() pushdown columns}. The result must include
    *                every row matching all of them, and may include other rows: the query applies its whole filter to
    *                the result.
-   * @param columns the columns to fill: the columns the query reads, and the columns the table's row authorizer reads
+   * @param columns the columns to fill: the columns the query reads, except those whose values the caller may not read,
+   *                and the columns the table's row authorizer reads
    * @param maxRows the number of rows that a row group may hold at most
    */
   Iterable<SystemTableRowGroup> getRowGroups(List<Filter> filters,

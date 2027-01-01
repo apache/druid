@@ -136,8 +136,9 @@ class EmbeddedServerLifecycle
   {
     try {
       final Properties serverProperties = new Properties();
-      serverProperties.putAll(commonProperties);
-      serverProperties.putAll(server.getStartupProperties());
+      commonProperties.stringPropertyNames().forEach(propertyName -> serverProperties.setProperty(propertyName, commonProperties.getProperty(propertyName)));
+      final Properties startupProperties = server.getStartupProperties();
+      startupProperties.stringPropertyNames().forEach(propertyName -> serverProperties.setProperty(propertyName, startupProperties.getProperty(propertyName)));
 
       final Injector injector = new StartupInjectorBuilder()
           .withProperties(serverProperties)

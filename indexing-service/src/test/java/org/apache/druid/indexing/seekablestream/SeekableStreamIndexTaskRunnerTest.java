@@ -46,6 +46,7 @@ import org.apache.druid.indexing.seekablestream.common.OrderedSequenceNumber;
 import org.apache.druid.indexing.seekablestream.common.RecordSupplier;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.FileUtils;
+import org.apache.druid.java.util.common.Stopwatch;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
@@ -130,6 +131,58 @@ public class SeekableStreamIndexTaskRunnerTest
     if (mocks != null) {
       mocks.close();
     }
+  }
+
+  @Test
+  public void testCheckpointDoesNotFireEarlyAfterClockMovesForward()
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createRunner();
+    final Stopwatch stopwatch = Mockito.mock(Stopwatch.class);
+    final DateTime start = DateTimes.nowUtc().minusDays(1);
+    runner.resetNextCheckpointTime(start, stopwatch);
+
+    Mockito.when(stopwatch.millisElapsed()).thenReturn(60_000L, 60_001L);
+    Assertions.assertEquals(start.plusMinutes(1).getMillis(), runner.getNextCheckpointTime());
+    Assertions.assertFalse(runner.isCheckpointDue());
+    Assertions.assertTrue(runner.isCheckpointDue());
+  }
+
+  @Test
+  public void testCheckpointStillFiresAfterClockMovesBackward()
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createRunner();
+    final Stopwatch stopwatch = Mockito.mock(Stopwatch.class);
+    Mockito.when(stopwatch.millisElapsed()).thenReturn(60_001L);
+    runner.resetNextCheckpointTime(DateTimes.nowUtc().plusDays(1), stopwatch);
+    Assertions.assertTrue(runner.isCheckpointDue());
+  }
+
+  @Test
+  public void testCheckpointResolvesCalendarPeriodAtReset()
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createRunner();
+    final Stopwatch stopwatch = Mockito.mock(Stopwatch.class);
+    final DateTime start = DateTimes.of("2024-01-31");
+    Mockito.when(task.getTuningConfig().getIntermediateHandoffPeriod()).thenReturn(Period.months(1));
+    runner.resetNextCheckpointTime(start, stopwatch);
+
+    final long delay = TimeUnit.DAYS.toMillis(29);
+    Mockito.when(stopwatch.millisElapsed()).thenReturn(delay, delay + 1);
+    Assertions.assertEquals(start.plusMonths(1).getMillis(), runner.getNextCheckpointTime());
+    Assertions.assertFalse(runner.isCheckpointDue());
+    Assertions.assertTrue(runner.isCheckpointDue());
+  }
+
+  @Test
+  public void testDefaultCheckpointPeriodDoesNotOverflow()
+  {
+    final TestSeekableStreamIndexTaskRunner runner = createRunner();
+    final Stopwatch stopwatch = Mockito.mock(Stopwatch.class);
+    Mockito.when(task.getTuningConfig().getIntermediateHandoffPeriod()).thenReturn(Period.days(Integer.MAX_VALUE));
+    runner.resetNextCheckpointTime(DateTimes.nowUtc(), stopwatch);
+
+    Mockito.when(stopwatch.millisElapsed()).thenReturn(TimeUnit.DAYS.toMillis(1));
+    Assertions.assertFalse(runner.isCheckpointDue());
   }
 
   @Test

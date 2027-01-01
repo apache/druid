@@ -23,6 +23,13 @@ import com.google.inject.Binder;
 import com.google.inject.Module;
 import org.apache.druid.catalog.MetadataCatalog;
 import org.apache.druid.catalog.NullMetadataCatalog;
+import org.apache.druid.catalog.model.TableDefnRegistry;
+import org.apache.druid.catalog.model.table.DatasourceDefn;
+import org.apache.druid.catalog.model.table.ExternalTableDefn;
+import org.apache.druid.catalog.model.table.HttpInputSourceDefn;
+import org.apache.druid.catalog.model.table.InlineInputSourceDefn;
+import org.apache.druid.catalog.model.table.InputFormats;
+import org.apache.druid.catalog.model.table.LocalInputSourceDefn;
 
 public class CatalogCoreModule implements Module
 {
@@ -31,5 +38,16 @@ public class CatalogCoreModule implements Module
   {
     // Default do-nothing catalog metadata
     binder.bind(MetadataCatalog.class).toInstance(NullMetadataCatalog.INSTANCE);
+
+    // Built-in table definitions. Extensions add theirs through TableDefnBindings.
+    TableDefnBindings.addTableDefn(binder, DatasourceDefn.class);
+    TableDefnBindings.addTableDefn(binder, ExternalTableDefn.class);
+    TableDefnBindings.addInputSourceDefn(binder, InlineInputSourceDefn.class);
+    TableDefnBindings.addInputSourceDefn(binder, HttpInputSourceDefn.class);
+    TableDefnBindings.addInputSourceDefn(binder, LocalInputSourceDefn.class);
+    TableDefnBindings.addInputFormatDefn(binder, InputFormats.CsvFormatDefn.class);
+    TableDefnBindings.addInputFormatDefn(binder, InputFormats.DelimitedFormatDefn.class);
+    TableDefnBindings.addInputFormatDefn(binder, InputFormats.JsonFormatDefn.class);
+    binder.bind(TableDefnRegistry.class).in(LazySingleton.class);
   }
 }

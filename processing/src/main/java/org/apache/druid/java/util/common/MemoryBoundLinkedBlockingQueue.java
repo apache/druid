@@ -83,21 +83,23 @@ public class MemoryBoundLinkedBlockingQueue<T>
         }
         nanos = notFull.awaitNanos(nanos);
       }
-      if (currentMemory.addAndGet(itemLength) <= memoryBound) {
-        if (queue.offer(item, timeout, unit)) {
-          return true;
+
+      // An interruption in awaitNanos above has no reservation to undo.
+      final long reserved = currentMemory.addAndGet(itemLength);
+      boolean added = false;
+      try {
+        added = reserved <= memoryBound && queue.offer(item, timeout, unit);
+        return added;
+      }
+      finally {
+        if (!added) {
+          currentMemory.addAndGet(-itemLength);
         }
       }
-    }
-    catch (InterruptedException e) {
-      currentMemory.addAndGet(-itemLength);
-      throw e;
     }
     finally {
       putLock.unlock();
     }
-    currentMemory.addAndGet(-itemLength);
-    return false;
   }
 
   // blocks until at least one item is available to take
@@ -179,7 +181,9 @@ public class MemoryBoundLinkedBlockingQueue<T>
     final ReentrantLock putLock = this.putLock;
     putLock.lock();
     try {
-      notFull.signal();
+      // Offers can require different byte counts. A single removal can unblock multiple producers,
+      // or only a smaller offer behind the first waiter.
+      notFull.signalAll();
     }
     finally {
       putLock.unlock();
