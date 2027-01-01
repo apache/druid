@@ -157,7 +157,7 @@ This is registering the InputSource with Jackson's polymorphic serialization/des
 
 Note that inside of Druid, we have made the `@JacksonInject` annotation for Jackson deserialized objects actually use the base Guice injector to resolve the object to be injected. So, if your InputSource needs access to some object, you can add a `@JacksonInject` annotation on a setter and it will get set on instantiation.
 
-To also make the input source available to [catalog](./extensions-core/catalog.md) external tables, implement an `InputSourceDefn` and register it in `configure` with `TableDefnBindings.addInputSourceDefn(binder, MyInputSourceDefn.class)`.
+To also back a SQL table function such as `HDFS` with the input source, implement an `InputSourceDefn` and register it in `configure` with `TableDefnBindings.addInputSourceDefn(binder, MyInputSourceDefn.class)`. The function itself also needs an operator conversion, registered with `SqlBindings.addOperatorConversion`. The catalog uses the same definition to validate external table definitions that use the input source.
 
 ### Adding support for a new data format
 
@@ -168,7 +168,7 @@ There is an example in the `druid-orc-extensions` module with the `OrcInputForma
 
 Adding an InputFormat is very similar to adding an InputSource. Ingestion specs and the `EXTERN` function only need the format to be added to the Jackson modules returned by your DruidModule.
 
-To also make the format available to [catalog](./extensions-core/catalog.md) external tables and to SQL table functions such as `HDFS`, implement an `InputFormatDefn` and register it in `configure` with `TableDefnBindings.addInputFormatDefn(binder, MyFormatDefn.class)`.
+To also make the format available to SQL table functions such as `HDFS`, implement an `InputFormatDefn` and register it in `configure` with `TableDefnBindings.addInputFormatDefn(binder, MyFormatDefn.class)`. The catalog uses the same definition to validate external table definitions that use the format.
 
 ### Adding Aggregators
 
