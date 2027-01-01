@@ -737,14 +737,17 @@ public class StringUtils
   }
 
   /**
-   * Shorten "s" to "maxBytes" chars. Fast and loose because these are *chars* not *bytes*. Use
-   * {@link #chop(String, int)} for slower, but accurate chopping.
+   * Shorten "s" to at most "maxBytes" UTF-16 code units without splitting surrogate pairs.
+   * Use {@link #chop(String, int)} to enforce the actual UTF-8 byte limit.
    */
   @Nullable
   public static String fastLooseChop(@Nullable final String s, final int maxBytes)
   {
     if (s == null || s.length() <= maxBytes) {
       return s;
+    } else if (maxBytes > 0 && Character.isSurrogatePair(s.charAt(maxBytes - 1), s.charAt(maxBytes))) {
+      // At most one byte remains for this pair. Keeping just the high surrogate would encode it as '?'.
+      return s.substring(0, maxBytes - 1);
     } else {
       return s.substring(0, maxBytes);
     }
