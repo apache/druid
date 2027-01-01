@@ -40,7 +40,6 @@ import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,7 +84,7 @@ public class JSONFlattenerMaker implements ObjectFlatteners.FlattenerMaker<JsonN
     if (discoverNestedFields) {
       return obj::fieldNames;
     }
-    return FluentIterable.from(obj::fields)
+    return FluentIterable.from(() -> obj.properties().iterator())
                          .filter(
                              entry -> {
                                final JsonNode val = entry.getValue();
@@ -203,8 +202,7 @@ public class JSONFlattenerMaker implements ObjectFlatteners.FlattenerMaker<JsonN
 
     if (val.isObject()) {
       Map<String, Object> newMap = new LinkedHashMap<>();
-      for (Iterator<Map.Entry<String, JsonNode>> it = val.fields(); it.hasNext(); ) {
-        Map.Entry<String, JsonNode> entry = it.next();
+      for (final Map.Entry<String, JsonNode> entry : val.properties()) {
         newMap.put(entry.getKey(), convertJsonNode(entry.getValue(), enc));
       }
       return newMap;

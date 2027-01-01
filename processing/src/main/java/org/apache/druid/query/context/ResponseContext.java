@@ -28,7 +28,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.google.common.collect.Lists;
 import org.apache.druid.guice.annotations.ExtensionPoint;
 import org.apache.druid.guice.annotations.PublicApi;
 import org.apache.druid.java.util.common.IAE;
@@ -797,7 +796,7 @@ public abstract class ResponseContext
     // The length of ": true," is 7.
     needToRemoveCharsNumber += Keys.TRUNCATED.getName().length() + 7;
     final ObjectNode contextJsonNode = objectMapper.valueToTree(headerMap);
-    final List<Map.Entry<String, JsonNode>> sortedNodesByLength = Lists.newArrayList(contextJsonNode.fields());
+    final List<Map.Entry<String, JsonNode>> sortedNodesByLength = new ArrayList<>(contextJsonNode.properties());
     sortedNodesByLength.sort(VALUE_LENGTH_REVERSED_COMPARATOR);
     // The complexity of this block is O(n*m*log(m)) where n - context size, m - context's array size
     for (Map.Entry<String, JsonNode> e : sortedNodesByLength) {

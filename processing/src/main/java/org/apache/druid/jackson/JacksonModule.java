@@ -60,7 +60,7 @@ public class JacksonModule implements Module
   @Provides @LazySingleton @JsonNonNull
   public ObjectMapper jsonMapperOnlyNonNullValue(Properties props)
   {
-    return new DefaultObjectMapper(getServiceName(props)).setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    return new DefaultObjectMapper(getServiceName(props)).setDefaultPropertyInclusion(JsonInclude.Include.NON_NULL);
   }
 
   @Provides @LazySingleton @Smile

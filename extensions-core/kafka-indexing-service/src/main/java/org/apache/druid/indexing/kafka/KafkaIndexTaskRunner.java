@@ -111,8 +111,7 @@ public class KafkaIndexTaskRunner extends SeekableStreamIndexTaskRunner<KafkaTop
       Object object
   )
   {
-    return mapper.convertValue(object, mapper.getTypeFactory().constructParametrizedType(
-        SeekableStreamEndSequenceNumbers.class,
+    return mapper.convertValue(object, mapper.getTypeFactory().constructParametricType(
         SeekableStreamEndSequenceNumbers.class,
         KafkaTopicPartition.class,
         Long.class

@@ -7,6 +7,12 @@ com.fasterxml.jackson.databind.ObjectMapper#reader(java.lang.Class) @ Use Object
 com.fasterxml.jackson.databind.ObjectMapper#writeValue(com.fasterxml.jackson.core.JsonGenerator, java.lang.Object) @ Use JacksonUtils#writeObjectUsingSerializerProvider to allow SerializerProvider reuse
 com.fasterxml.jackson.databind.ObjectMapper#writerWithType(com.fasterxml.jackson.core.type.TypeReference) @ Use ObjectMapper#writeFor instead
 com.fasterxml.jackson.core.JsonGenerator#writeObject(java.lang.Object) @ Use JacksonUtils#writeObjectUsingSerializerProvider to allow SerializerProvider reuse
+com.fasterxml.jackson.databind.type.TypeFactory#constructParametrizedType(java.lang.Class,java.lang.Class,com.fasterxml.jackson.databind.JavaType[]) @ Use TypeFactory#constructParametricType instead
+com.fasterxml.jackson.databind.type.TypeFactory#constructParametrizedType(java.lang.Class,java.lang.Class,java.lang.Class[]) @ Use TypeFactory#constructParametricType instead
+com.fasterxml.jackson.databind.ObjectMapper#setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude$Include) @ Use ObjectMapper#setDefaultPropertyInclusion instead
+com.fasterxml.jackson.databind.JsonNode#fields() @ Use JsonNode#properties() instead
+com.fasterxml.jackson.databind.jsontype.TypeSerializer#writeTypePrefixForObject(java.lang.Object,com.fasterxml.jackson.core.JsonGenerator) @ Use TypeSerializer#writeTypePrefix with WritableTypeId instead
+com.fasterxml.jackson.databind.jsontype.TypeSerializer#writeTypeSuffixForObject(java.lang.Object,com.fasterxml.jackson.core.JsonGenerator) @ Use TypeSerializer#writeTypeSuffix with the WritableTypeId returned by writeTypePrefix instead
 com.google.common.base.Charsets @ Use java.nio.charset.StandardCharsets instead
 com.google.common.base.Throwables#propagate(java.lang.Throwable) @ Use Throwables#throwIfUnchecked, then wrap checked exceptions in RuntimeException instead
 com.google.common.base.Throwables#propagateIfInstanceOf(java.lang.Throwable,java.lang.Class) @ Use Throwables#throwIfInstanceOf instead; preserve null handling with an explicit null check

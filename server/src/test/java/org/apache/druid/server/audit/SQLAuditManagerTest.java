@@ -58,7 +58,7 @@ public class SQLAuditManagerTest
 
   private final ObjectMapper mapper = new DefaultObjectMapper();
   private final ObjectMapper mapperSkipNull
-      = new DefaultObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
+      = new DefaultObjectMapper().setDefaultPropertyInclusion(JsonInclude.Include.NON_NULL);
 
   @BeforeEach
   public void setUp()
