@@ -485,7 +485,7 @@ public class KafkaSupervisorIOConfigTest
     autoScalerConfig.put("minScaleUpDelay", "PT20M");
     autoScalerConfig.put("minScaleDownDelay", "PT20M");
 
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", "localhost:8082");
 
     KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaSupervisorIOConfig(
@@ -634,7 +634,7 @@ public class KafkaSupervisorIOConfigTest
     idleConfig.put("enabled", true);
     idleConfig.put("inactiveAfterMillis", 600000L);
 
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", "localhost:8082");
 
     KafkaSupervisorIOConfig kafkaSupervisorIOConfig = new KafkaSupervisorIOConfig(
@@ -751,7 +751,7 @@ public class KafkaSupervisorIOConfigTest
   @Test
   public void testBoundedModeRoundTrip() throws Exception
   {
-    final Map<String, Object> consumerProperties = KafkaConsumerConfigs.getConsumerProperties();
+    final Map<String, Object> consumerProperties = new HashMap<>(KafkaConsumerConfigs.getConsumerProperties());
     consumerProperties.put("bootstrap.servers", "localhost:8082");
 
     Map<String, Integer> startOffsets = new HashMap<>();

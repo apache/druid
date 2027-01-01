@@ -28,6 +28,7 @@ import org.apache.druid.client.CachingQueryRunner;
 import org.apache.druid.client.cache.Cache;
 import org.apache.druid.client.cache.CacheConfig;
 import org.apache.druid.client.cache.CachePopulator;
+import org.apache.druid.collections.ReferenceCountingResourceHolder;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.java.util.common.StringUtils;
@@ -420,41 +421,46 @@ public class ServerManager implements QuerySegmentWalker
    * {@link ScanQueryRunnerFactory#mergeRunners(QueryProcessingPool, Iterable)} matches runners to segment descriptors
    * positionally.
    *
-   * <p>The order of {@code segmentReferences} need not match the order of {@code specs}.
+   * <p>The order of {@code segmentHolders} need not match the order of {@code specs}.
    */
   private <T> FunctionalIterable<QueryRunner<T>> getQueryRunnersForSegments(
       final List<SegmentDescriptor> specs,
-      final List<SegmentReference> segmentReferences,
+      final List<ReferenceCountingResourceHolder<SegmentReference>> segmentHolders,
       final QueryRunnerFactory<T, Query<T>> factory,
       final QueryToolChest<T, Query<T>> toolChest,
       final AtomicLong cpuTimeAccumulator,
       final Optional<byte[]> cacheKeyPrefix
   )
   {
-    final Map<SegmentDescriptor, SegmentReference> referencesByDescriptor = new HashMap<>();
-    for (final SegmentReference reference : segmentReferences) {
-      referencesByDescriptor.put(reference.getSegmentDescriptor(), reference);
+    final Map<SegmentDescriptor, ReferenceCountingResourceHolder<SegmentReference>> holdersByDescriptor =
+        new HashMap<>();
+    for (final ReferenceCountingResourceHolder<SegmentReference> holder : segmentHolders) {
+      holdersByDescriptor.put(holder.get().getSegmentDescriptor(), holder);
     }
 
     return FunctionalIterable
         .create(specs)
         .transform(
             spec -> {
-              final SegmentReference ref = referencesByDescriptor.get(spec);
-              if (ref == null) {
+              final ReferenceCountingResourceHolder<SegmentReference> holder = holdersByDescriptor.get(spec);
+              if (holder == null) {
                 // Return nothing: ResourceManagingQueryRunner already reported this spec as missing.
                 return new NoopQueryRunner<>();
               }
 
+              final SegmentReference ref = holder.get();
               return ref.getSegmentReference()
                         .map(segment ->
-                                 buildQueryRunnerForSegment(
-                                     ref.getSegmentDescriptor(),
-                                     segment,
-                                     factory,
-                                     toolChest,
-                                     cpuTimeAccumulator,
-                                     cacheKeyPrefix
+                                 new SegmentHoldingQueryRunner<>(
+                                     holder,
+                                     buildQueryRunnerForSegment(
+                                         ref.getSegmentDescriptor(),
+                                         segment,
+                                         factory,
+                                         toolChest,
+                                         cpuTimeAccumulator,
+                                         cacheKeyPrefix
+                                     )
                                  )
                         ).orElseThrow(
                             () -> DruidException.defensive("Unexpected missing segment[%s]", ref.getSegmentDescriptor())
@@ -574,7 +580,8 @@ public class ServerManager implements QuerySegmentWalker
    * {@link QueryRunner} that on run builds a set of {@link QueryRunner} for a set of {@link SegmentDescriptor} and
    * merges them using the {@link QueryToolChest}. The {@link VersionedIntervalTimeline} provides segment references,
    * which are registered with a closer as they are acquired, and then released in the baggage of merged result
-   * {@link Sequence}
+   * {@link Sequence}. A segment that a processing thread is still reading at that point stays open until the thread is
+   * done with it, see {@link SegmentHoldingQueryRunner}.
    */
   public class ResourceManagingQueryRunner<T> implements QueryRunner<T>
   {
@@ -628,12 +635,16 @@ public class ServerManager implements QuerySegmentWalker
             segmentsBundle,
             segmentMapFn
         );
-        closer.registerAll(segmentReferences);
+        final List<ReferenceCountingResourceHolder<SegmentReference>> segmentHolders =
+            new ArrayList<>(segmentReferences.size());
+        for (final SegmentReference segmentReference : segmentReferences) {
+          segmentHolders.add(closer.register(ReferenceCountingResourceHolder.fromCloseable(segmentReference)));
+        }
         queryPlus.getQueryMetrics().reportQueriedSegmentCount(segmentReferences.size()).emit(emitter);
 
         final FunctionalIterable<QueryRunner<T>> queryRunners = getQueryRunnersForSegments(
             specs,
-            segmentReferences,
+            segmentHolders,
             factory,
             toolChest,
             cpuTimeAccumulator,
@@ -661,6 +672,45 @@ public class ServerManager implements QuerySegmentWalker
     protected LeafSegmentsBundle getLeafSegmentsBundle(Query<T> query, SegmentMapFunction segmentMapFunction)
     {
       return ServerManager.this.getSegmentsBundle(timeline, specs, segmentMapFunction);
+    }
+  }
+
+  /**
+   * Keeps a segment open while the runner for that segment is reading it.
+   * <p>
+   * {@link ResourceManagingQueryRunner} releases all segments of a query when the merged result is closed. After a
+   * timeout or a cancellation this happens right after the processing threads have been interrupted, and a thread only
+   * notices the interrupt at its next check. If it still read the segment after the last reference was gone, it would
+   * read unmapped memory, which crashes the JVM. So each run takes a reference of its own, on the thread that does the
+   * reading, before it touches the segment. If the query has been closed by then, the run fails instead.
+   */
+  private static class SegmentHoldingQueryRunner<T> implements QueryRunner<T>
+  {
+    private final ReferenceCountingResourceHolder<SegmentReference> segmentHolder;
+    private final QueryRunner<T> baseRunner;
+
+    private SegmentHoldingQueryRunner(
+        final ReferenceCountingResourceHolder<SegmentReference> segmentHolder,
+        final QueryRunner<T> baseRunner
+    )
+    {
+      this.segmentHolder = segmentHolder;
+      this.baseRunner = baseRunner;
+    }
+
+    @Override
+    public Sequence<T> run(final QueryPlus<T> queryPlus, final ResponseContext responseContext)
+    {
+      // A yielder closes its baggage when next() fails and once more when the yielder itself is closed. Closing a Closer
+      // again does nothing, while the holder would log a warning.
+      final Closer closer = Closer.create();
+      closer.register(segmentHolder.increment());
+      try {
+        return baseRunner.run(queryPlus, responseContext).withBaggage(closer);
+      }
+      catch (Throwable t) {
+        throw CloseableUtils.closeAndWrapInCatch(t, closer);
+      }
     }
   }
 

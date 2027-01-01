@@ -27,7 +27,6 @@ import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.autoscaling.ScalingStats;
 import org.apache.druid.indexing.overlord.supervisor.SupervisorManager;
 import org.apache.druid.server.coordinator.stats.CoordinatorRunStats;
-import org.apache.druid.server.coordinator.stats.RowKey;
 import org.apache.druid.server.metrics.TaskCountStatsProvider;
 import org.apache.druid.server.metrics.TaskSlotCountStatsProvider;
 
@@ -152,61 +151,6 @@ public class TaskMaster implements TaskCountStatsProvider, TaskSlotCountStatsPro
       return Optional.of(supervisorManager);
     } else {
       return Optional.absent();
-    }
-  }
-
-  @Override
-  public Map<RowKey, Long> getSuccessfulTaskCount()
-  {
-    Optional<TaskQueue> taskQueue = getTaskQueue();
-    if (taskQueue.isPresent()) {
-      return taskQueue.get().getSuccessfulTaskCount();
-    } else {
-      return null;
-    }
-  }
-
-  @Override
-  public Map<RowKey, Long> getFailedTaskCount()
-  {
-    Optional<TaskQueue> taskQueue = getTaskQueue();
-    if (taskQueue.isPresent()) {
-      return taskQueue.get().getFailedTaskCount();
-    } else {
-      return null;
-    }
-  }
-
-  @Override
-  public Map<RowKey, Long> getRunningTaskCount()
-  {
-    Optional<TaskQueue> taskQueue = getTaskQueue();
-    if (taskQueue.isPresent()) {
-      return taskQueue.get().getRunningTaskCount();
-    } else {
-      return null;
-    }
-  }
-
-  @Override
-  public Map<RowKey, Long> getPendingTaskCount()
-  {
-    Optional<TaskQueue> taskQueue = getTaskQueue();
-    if (taskQueue.isPresent()) {
-      return taskQueue.get().getPendingTaskCount();
-    } else {
-      return null;
-    }
-  }
-
-  @Override
-  public Map<RowKey, Long> getWaitingTaskCount()
-  {
-    Optional<TaskQueue> taskQueue = getTaskQueue();
-    if (taskQueue.isPresent()) {
-      return taskQueue.get().getWaitingTaskCount();
-    } else {
-      return null;
     }
   }
 

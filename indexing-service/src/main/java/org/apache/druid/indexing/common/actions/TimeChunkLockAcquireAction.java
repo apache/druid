@@ -39,6 +39,8 @@ import javax.annotation.Nullable;
  */
 public class TimeChunkLockAcquireAction implements TaskAction<TaskLock>
 {
+  private static final TypeReference<TaskLock> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final TaskLockType type;
   private final Interval interval;
   private final long timeoutMs;
@@ -76,7 +78,7 @@ public class TimeChunkLockAcquireAction implements TaskAction<TaskLock>
   @Override
   public TypeReference<TaskLock> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

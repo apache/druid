@@ -27,6 +27,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.util.concurrent.RateLimiter;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.io.Closer;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -136,6 +137,8 @@ public class ResourcePool<K, V> implements Closeable
         }
       }
 
+      @SuppressForbidden(reason = "Object#finalize")
+      @SuppressWarnings("removal")
       @Override
       protected void finalize() throws Throwable
       {

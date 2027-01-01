@@ -48,7 +48,11 @@ public class SchemaRegistryResource extends TestcontainerResource<RedpandaContai
     );
   }
 
-  private static final String SCHEMA_REGISTRY_IMAGE = "docker.redpanda.com/redpandadata/redpanda:v25.3.5";
+  /**
+   * Docker Hub name, not docker.redpanda.com: that registry authenticates against Docker Hub anyway, and only
+   * Docker Hub names go through the registry mirror configured in CI.
+   */
+  private static final String SCHEMA_REGISTRY_IMAGE = "redpandadata/redpanda:v25.3.5";
   private static final int SCHEMA_REGISTRY_PORT = 8081;
 
   private final TestcontainerResource<?> targetResource;

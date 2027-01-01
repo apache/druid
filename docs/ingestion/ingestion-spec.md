@@ -237,6 +237,11 @@ A `dimensionsSpec` can have the following components:
 Each dimension in the `dimensions` list can either be a name or an object. Providing a name is equivalent to providing
 a `string` type dimension object with the given name, e.g. `"page"` is equivalent to `{"name": "page", "type": "string"}`.
 
+Dimension names, including those discovered from input fields, can't contain commas (`,`).
+The default [v9 segment format](../design/segments.md#v9-segment-files) also disallows carriage returns (`\r`) and line feeds (`\n`) in names.
+To ingest a field such as `A,B`, use a [transform](#transformspec) to rename it to `A_B` and include `A_B` in `dimensions`.
+If you enable `includeAllDimensions` or `useSchemaDiscovery`, add `A,B` to `dimensionExclusions` so Druid skips the original name.
+
 Dimension objects can have the following components:
 
 | Field | Description | Default |
@@ -255,7 +260,8 @@ In this case, when `includeAllDimensions` and `useSchemaDiscovery` are both `fal
 
 Druid will interpret a `dimensionsSpec` in two possible ways: _normal_ or _schemaless_.
 
-Normal interpretation occurs when `dimensions` is non-empty. In this case, this list will be taken as the set of dimensions to be ingested, and the list of `dimensionExclusions` will be ignored.
+Normal interpretation applies when `dimensions` is non-empty and both `includeAllDimensions` and `useSchemaDiscovery` are `false`.
+Druid ingests only the listed dimensions and ignores `dimensionExclusions`.
 
 :::info
  The following description of schemaless refers to  string-based schemaless  where Druid treats dimensions it discovers as strings. We recommend you use schema auto-discovery instead where Druid infers the type for the dimension. For more information, see [`dimensionsSpec`](#dimensionsspec).
@@ -588,6 +594,7 @@ For information on defining an `indexSpec` in a query context, see [SQL-based in
 |Field|Description|Default|
 |-----|-----------|-------|
 |bitmap|Compression format for bitmap indexes. Should be a JSON object with `type` set to `roaring` or `concise`.|`{"type": "roaring"}`|
+|metadataCompression|Compression format for the header of a [v10 segment file](../design/segments.md#v10-segment-file). One of `lz4`, `lzf`, `zstd`, or `uncompressed`. Has no effect on v9 segments.|`zstd`|
 |dimensionCompression|Compression format for dimension columns. One of `lz4`, `lzf`, `zstd`, or `uncompressed`.|`lz4`|
 |stringDictionaryEncoding|Encoding format for string value dictionaries used by STRING and [COMPLEX&lt;json&gt;](../querying/nested-columns.md) columns. To enable front coding, set `stringDictionaryEncoding.type` to `frontCoded`. Optionally, you can specify the `bucketSize` and `formatVersion` properties. See [Front coding](#front-coding) for more information.|`{"type":"utf8"}`|
 |metricCompression|Compression format for primitive type metric columns. Options are `lz4`, `lzf`, `zstd`, `uncompressed`, or `none` (which is more efficient than `uncompressed`, but not supported by older versions of Druid).|`lz4`|

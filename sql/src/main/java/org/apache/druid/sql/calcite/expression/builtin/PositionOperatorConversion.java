@@ -67,10 +67,8 @@ public class PositionOperatorConversion implements SqlOperatorConversion
               }
               return StringUtils.format(
                   "(%s + 1)",
-                  DruidExpression.functionCall(
-                      "strpos",
-                      ImmutableList.of(args.get(1), args.get(0), fromIndexExpression)
-                  )
+                  DruidExpression.functionCall("strpos")
+                                 .compile(ImmutableList.of(args.get(1), args.get(0), fromIndexExpression))
               );
             },
             druidExpressions

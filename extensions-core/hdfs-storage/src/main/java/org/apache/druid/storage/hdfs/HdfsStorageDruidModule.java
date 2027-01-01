@@ -32,9 +32,11 @@ import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.guice.LifecycleModule;
 import org.apache.druid.guice.ManageLifecycle;
+import org.apache.druid.guice.TableDefnBindings;
 import org.apache.druid.initialization.DruidModule;
 import org.apache.druid.inputsource.hdfs.HdfsInputSource;
 import org.apache.druid.inputsource.hdfs.HdfsInputSourceConfig;
+import org.apache.druid.inputsource.hdfs.HdfsInputSourceDefn;
 import org.apache.druid.inputsource.hdfs.HdfsInputSourceFactory;
 import org.apache.druid.inputsource.hdfs.HdfsOperatorConversion;
 import org.apache.druid.sql.guice.SqlBindings;
@@ -126,6 +128,7 @@ public class HdfsStorageDruidModule implements DruidModule
 
     JsonConfigProvider.bind(binder, "druid.ingestion.hdfs", HdfsInputSourceConfig.class);
 
+    TableDefnBindings.addInputSourceDefn(binder, HdfsInputSourceDefn.class);
     SqlBindings.addOperatorConversion(binder, HdfsOperatorConversion.class);
   }
 }

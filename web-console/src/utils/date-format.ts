@@ -58,7 +58,8 @@ export function formatIsoDateRange(start: Date, end: Date, timezone: Timezone): 
   let startStr = prettyFormatIsoDate(toIsoStringInTimezone(start, timezone));
   let endStr = prettyFormatIsoDate(toIsoStringInTimezone(end, timezone));
 
-  if (start.getMinutes() === 0 && end.getMinutes() === 0) {
+  // Check the displayed times, the minutes of a Date are in the timezone of the browser
+  if (startStr.endsWith(':00:00') && endStr.endsWith(':00:00')) {
     startStr = startStr.slice(0, 16);
     endStr = endStr.slice(0, 16);
   }

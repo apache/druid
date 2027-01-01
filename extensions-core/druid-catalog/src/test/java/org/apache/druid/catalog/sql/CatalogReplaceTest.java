@@ -64,7 +64,7 @@ public class CatalogReplaceTest extends CalciteCatalogReplaceTest
       MetadataCatalog catalog = new CachedMetadataCatalog(
           storage,
           storage.schemaRegistry(),
-          storage.jsonMapper()
+          storage.tableRegistry()
       );
       return new LiveCatalogResolver(catalog);
     }

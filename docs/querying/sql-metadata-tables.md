@@ -178,6 +178,8 @@ execution:
 - [`sys.segments`](#segments-table)
 - [`sys.servers`](#servers-table)
 - [`sys.server_segments`](#server_segments-table)
+- [`sys.tasks`](#tasks-table)
+- [`sys.supervisors`](#supervisors-table)
 - [`sys.query_context_parameters`](#query_context_parameters-table)
 - [`sys.server_properties`](#server_properties-table)
 

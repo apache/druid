@@ -21,7 +21,6 @@ package org.apache.druid.segment.join.table;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
-import io.netty.util.SuppressForbidden;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.ints.IntBidirectionalIterator;
@@ -30,6 +29,7 @@ import it.unimi.dsi.fastutil.ints.IntRBTreeSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSortedSet;
 import it.unimi.dsi.fastutil.ints.IntSortedSets;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.collections.RangeIntSet;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Pair;

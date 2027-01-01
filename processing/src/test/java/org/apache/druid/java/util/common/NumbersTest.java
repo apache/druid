@@ -149,4 +149,24 @@ public class NumbersTest
     );
     Assertions.assertTrue(e.getMessage().contains("Cannot parse string to double"));
   }
+
+  @Test
+  public void testFloorToLong()
+  {
+    Assertions.assertEquals(9007199254740993L, Numbers.floorToLong(9007199254740993L));
+    Assertions.assertEquals(Long.MAX_VALUE, Numbers.floorToLong(Long.MAX_VALUE));
+    Assertions.assertEquals(1L, Numbers.floorToLong(1.9));
+    Assertions.assertEquals(-2L, Numbers.floorToLong(-1.1));
+    Assertions.assertEquals(2L, Numbers.floorToLong(2.0f));
+  }
+
+  @Test
+  public void testCeilToLong()
+  {
+    Assertions.assertEquals(9007199254740993L, Numbers.ceilToLong(9007199254740993L));
+    Assertions.assertEquals(Long.MIN_VALUE, Numbers.ceilToLong(Long.MIN_VALUE));
+    Assertions.assertEquals(2L, Numbers.ceilToLong(1.1));
+    Assertions.assertEquals(-1L, Numbers.ceilToLong(-1.9));
+    Assertions.assertEquals(2L, Numbers.ceilToLong(2.0f));
+  }
 }

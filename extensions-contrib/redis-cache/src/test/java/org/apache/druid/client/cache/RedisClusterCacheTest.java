@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import redis.clients.jedis.HostAndPort;
-import redis.clients.jedis.JedisCluster;
+import redis.clients.jedis.RedisClusterClient;
 
 import java.io.IOException;
 import java.util.Map;
@@ -65,7 +65,7 @@ public class RedisClusterCacheTest extends CacheTestBase<RedisClusterCache>
     ServiceOptions options = ServiceOptions.defaultOptions().withClusterModeEnabled();
     server = RedisServer.newRedisServer().setOptions(options).start();
     HostAndPort hostAndPort = new HostAndPort(server.getHost(), server.getBindPort());
-    JedisCluster cluster = new JedisCluster(hostAndPort);
+    final RedisClusterClient cluster = RedisClusterClient.create(hostAndPort);
     cache = new RedisClusterCache(cluster, cacheConfig);
   }
 

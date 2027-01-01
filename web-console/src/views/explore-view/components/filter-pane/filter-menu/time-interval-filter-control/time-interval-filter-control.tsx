@@ -25,9 +25,7 @@ import { IsoDateInput } from '../../../iso-date-input/iso-date-input';
 
 import './time-interval-filter-control.scss';
 
-function isSwappedFilterPattern(pattern: TimeIntervalFilterPattern) {
-  return pattern.end <= pattern.start;
-}
+type DateField = 'start' | 'end';
 
 export interface TimeIntervalFilterControlProps {
   querySource: QuerySource;
@@ -43,43 +41,49 @@ export const TimeIntervalFilterControl = React.memo(function TimeIntervalFilterC
   props: TimeIntervalFilterControlProps,
 ) {
   const { filterPattern, setFilterPatternOrIssue, onIssue } = props;
-  const [swappedFilterPattern, setSwappedFilterPattern] = useState<
-    TimeIntervalFilterPattern | undefined
-  >();
-  const { start, end } = swappedFilterPattern || filterPattern;
+  const [pendingDates, setPendingDates] = useState<Pick<TimeIntervalFilterPattern, DateField>>();
+  const [errors, setErrors] = useState<{ start?: string; end?: string }>({});
+  const { start, end } = pendingDates || filterPattern;
+
+  function reportError(field: DateField, issue: string) {
+    const message = `Bad ${field} date: ${issue}`;
+    setErrors({ ...errors, [field]: message });
+    onIssue(message);
+  }
+
+  function changeDate(field: DateField, date: Date) {
+    const dates = { start, end, [field]: date };
+    const otherError = field === 'start' ? errors.end : errors.start;
+    if (errors[field]) setErrors({ ...errors, [field]: undefined });
+
+    if (otherError || dates.end <= dates.start) {
+      setPendingDates(dates);
+      const issue =
+        otherError ||
+        (field === 'start'
+          ? 'Start date must be before end date'
+          : 'End date must be after start date');
+      setFilterPatternOrIssue(undefined, issue);
+    } else {
+      setPendingDates(undefined);
+      setFilterPatternOrIssue({ ...filterPattern, ...dates }, undefined);
+    }
+  }
 
   return (
     <div className="time-interval-filter-control">
       <FormGroup label="Start">
         <IsoDateInput
           date={start}
-          onChange={start => {
-            const newPattern = { ...filterPattern, start };
-            if (isSwappedFilterPattern(newPattern)) {
-              setSwappedFilterPattern(newPattern);
-              setFilterPatternOrIssue(undefined, 'Start date must be before end date');
-            } else {
-              setSwappedFilterPattern(undefined);
-              setFilterPatternOrIssue(newPattern, undefined);
-            }
-          }}
-          onIssue={issue => onIssue(`Bad start date: ${issue}`)}
+          onChange={start => changeDate('start', start)}
+          onIssue={issue => reportError('start', issue)}
         />
       </FormGroup>
       <FormGroup label="End">
         <IsoDateInput
           date={end}
-          onChange={end => {
-            const newPattern = { ...filterPattern, end };
-            if (isSwappedFilterPattern(newPattern)) {
-              setSwappedFilterPattern(newPattern);
-              setFilterPatternOrIssue(undefined, 'End date must be after start date');
-            } else {
-              setSwappedFilterPattern(undefined);
-              setFilterPatternOrIssue(newPattern, undefined);
-            }
-          }}
-          onIssue={issue => onIssue(`Bad end date: ${issue}`)}
+          onChange={end => changeDate('end', end)}
+          onIssue={issue => reportError('end', issue)}
         />
       </FormGroup>
     </div>
