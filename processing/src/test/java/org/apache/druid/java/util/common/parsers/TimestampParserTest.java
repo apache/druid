@@ -73,6 +73,21 @@ public class TimestampParserTest
   }
 
   @Test
+  public void testAutoQuotedMillis()
+  {
+    final Function<Object, DateTime> parser = TimestampParser.createObjectTimestampParser("auto");
+    final DateTime expected = DateTimes.utc(1234567890000L);
+    Assertions.assertEquals(expected, parser.apply("\"1234567890000\""));
+    Assertions.assertEquals(expected, parser.apply(" 1234567890000 "));
+    Assertions.assertEquals(expected, parser.apply(" \" 1234567890000 \" "));
+
+    final DateTime shortMillis = DateTimes.of("1970-01-01T00:00:02.009Z");
+    Assertions.assertEquals(shortMillis, parser.apply("2009"));
+    Assertions.assertEquals(shortMillis, parser.apply("\"2009\""));
+    Assertions.assertEquals(shortMillis, parser.apply(" 2009 "));
+  }
+
+  @Test
   public void testAutoNull()
   {
     final Function<Object, DateTime> parser = TimestampParser.createObjectTimestampParser("auto");
