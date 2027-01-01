@@ -729,8 +729,8 @@ public class StringUtils
     if (s == null) {
       return null;
     } else {
-      // Shorten firstValue to what could fit in maxBytes as UTF-8.
-      final byte[] bytes = new byte[maxBytes];
+      // A UTF-16 code unit needs at most three UTF-8 bytes. A surrogate pair uses four bytes for two units.
+      final byte[] bytes = new byte[(int) Math.min(maxBytes, 3L * s.length())];
       final int len = StringUtils.toUtf8WithLimit(s, ByteBuffer.wrap(bytes));
       return new String(bytes, 0, len, StandardCharsets.UTF_8);
     }
