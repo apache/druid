@@ -78,6 +78,11 @@ public class TimestampParserTest
     Assertions.assertEquals(expected, parser.apply("\"1234567890000\""));
     Assertions.assertEquals(expected, parser.apply(" 1234567890000 "));
     Assertions.assertEquals(expected, parser.apply(" \" 1234567890000 \" "));
+
+    final DateTime shortMillis = DateTimes.of("1970-01-01T00:00:02.009Z");
+    Assertions.assertEquals(shortMillis, parser.apply("2009"));
+    Assertions.assertEquals(shortMillis, parser.apply("\"2009\""));
+    Assertions.assertEquals(shortMillis, parser.apply(" 2009 "));
   }
 
   @Test
