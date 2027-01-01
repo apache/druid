@@ -121,6 +121,14 @@ public class FunctionalIterableTest
   }
 
   @Test
+  public void testDropFromEmptyIterable()
+  {
+    final FunctionalIterable<String> result = FunctionalIterable.create(Collections.<String>emptyList()).drop(1);
+    Assertions.assertFalse(result.iterator().hasNext());
+    Assertions.assertFalse(result.iterator().hasNext());
+  }
+
+  @Test
   public void testDrop()
   {
     Assertions.assertEquals(
