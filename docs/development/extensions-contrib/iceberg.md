@@ -209,7 +209,7 @@ The Iceberg extension automatically detects delete files during table scan plann
 **How it works:**
 
 - **V1 path (no delete files):** Data file paths are extracted and read via the configured `warehouseSource`. All three formats (Parquet, ORC, Avro) are supported.
-- **V2 path (delete files present):** The extension reads data files and delete files directly using Iceberg's native Parquet reader, applying deletes row by row before producing Druid rows. The `warehouseSource` field is still required in the spec but is not used for reading. Data files that were added to the table without Parquet field IDs, for example through `migrate`, `snapshot`, or `add_files`, are read using the table's `schema.name-mapping.default` property.
+- **V2 path (delete files present):** The extension reads data files and delete files directly using Iceberg's native Parquet reader, applying deletes row by row before producing Druid rows. When the `dimensionsSpec` lists its dimensions, the reader reads only the columns that ingestion needs: the timestamp column, the dimensions, metric and transform inputs, and the key columns of equality deletes. The `warehouseSource` field is still required in the spec but is not used for reading. Data files that were added to the table without Parquet field IDs, for example through `migrate`, `snapshot`, or `add_files`, are read using the table's `schema.name-mapping.default` property.
 
 :::note
 Iceberg V2 delete file support currently requires **Parquet** format for both data files and delete files. ORC and Avro V2 tables are not yet supported.
