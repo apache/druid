@@ -96,7 +96,7 @@ public class PeriodGranularityTest
   public void testCanBeMappedTo_calendarWeekWithDifferentZoneIds()
   {
     final PeriodGranularity week = new PeriodGranularity(Period.weeks(1), null, DateTimeZone.UTC);
-    final DateTimeZone gmt = DateTimeZone.forID("Etc/GMT");
+    final DateTimeZone gmt = DateTimes.inferTzFromString("Etc/GMT");
     final PeriodGranularity sevenDays = new PeriodGranularity(Period.days(7), null, gmt);
     Assertions.assertFalse(sevenDays.canBeMappedTo(week));
     Assertions.assertFalse(week.canBeMappedTo(sevenDays));
