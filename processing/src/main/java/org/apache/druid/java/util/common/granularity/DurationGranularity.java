@@ -86,12 +86,18 @@ public class DurationGranularity extends Granularity
   @Override
   public long bucketStart(long t)
   {
-    final long duration = getDurationMillis();
-    long offset = t % duration - origin;
-    if (offset < 0) {
-      offset += duration;
-    }
-    return t - offset;
+    return t - offsetInBucket(t, duration, origin);
+  }
+
+  /**
+   * Milliseconds since the start of a fixed-length bucket. The caller supplies {@code origin % duration}.
+   * Normalizing the remainders separately avoids overflow when the timestamp and origin straddle the epoch.
+   */
+  static long offsetInBucket(final long timestamp, final long duration, final long originRemainder)
+  {
+    final long originOffset = originRemainder < 0 ? originRemainder + duration : originRemainder;
+    final long offset = Math.floorMod(timestamp, duration) - originOffset;
+    return offset < 0 ? offset + duration : offset;
   }
 
   @Override
@@ -109,10 +115,7 @@ public class DurationGranularity extends Granularity
   @Override
   public boolean isAligned(Interval interval)
   {
-    if (interval.toDurationMillis() == duration) {
-      return (interval.getStartMillis() - origin) % duration == 0;
-    }
-    return false;
+    return interval.toDurationMillis() == duration && offsetInBucket(interval.getStartMillis(), duration, origin) == 0;
   }
 
   @Override
