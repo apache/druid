@@ -25,6 +25,7 @@ import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchToRankPostAggregator;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToRankPostAggregator;
 import org.apache.druid.sql.calcite.expression.OperatorConversions;
 
@@ -52,6 +53,16 @@ public class DoublesSketchRankOperatorConversion extends DoublesSketchSingleArgB
   public PostAggregator makePostAgg(String name, PostAggregator field, float arg)
   {
     return new DoublesSketchToRankPostAggregator(
+        name,
+        field,
+        arg
+    );
+  }
+
+  @Override
+  public PostAggregator makeKllDoublesPostAgg(String name, PostAggregator field, double arg)
+  {
+    return new KllDoublesSketchToRankPostAggregator(
         name,
         field,
         arg

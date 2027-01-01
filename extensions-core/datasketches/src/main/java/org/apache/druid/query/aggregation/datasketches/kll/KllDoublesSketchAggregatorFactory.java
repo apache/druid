@@ -21,6 +21,7 @@ package org.apache.druid.query.aggregation.datasketches.kll;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.datasketches.kll.KllDoublesSketch;
 import org.apache.datasketches.kll.KllSketch;
 import org.apache.datasketches.kll.KllSketch.SketchType;
@@ -52,10 +53,22 @@ public class KllDoublesSketchAggregatorFactory extends KllSketchAggregatorFactor
       @JsonProperty("name") final String name,
       @JsonProperty("fieldName") final String fieldName,
       @JsonProperty("k") @Nullable final Integer k,
-      @JsonProperty("maxStreamLength") @Nullable final Long maxStreamLength
+      @JsonProperty("maxStreamLength") @Nullable final Long maxStreamLength,
+      @JsonProperty("shouldFinalize") @Nullable final Boolean shouldFinalize
   )
   {
-    this(name, fieldName, k, maxStreamLength, AggregatorUtil.KLL_DOUBLES_SKETCH_BUILD_CACHE_TYPE_ID);
+    this(name, fieldName, k, maxStreamLength, shouldFinalize, AggregatorUtil.KLL_DOUBLES_SKETCH_BUILD_CACHE_TYPE_ID);
+  }
+
+  @VisibleForTesting
+  public KllDoublesSketchAggregatorFactory(
+      final String name,
+      final String fieldName,
+      @Nullable final Integer k,
+      @Nullable final Long maxStreamLength
+  )
+  {
+    this(name, fieldName, k, maxStreamLength, null);
   }
 
   KllDoublesSketchAggregatorFactory(
@@ -63,6 +76,7 @@ public class KllDoublesSketchAggregatorFactory extends KllSketchAggregatorFactor
       final String fieldName,
       @Nullable final Integer k,
       @Nullable final Long maxStreamLength,
+      @Nullable final Boolean shouldFinalize,
       final byte cacheTypeId
   )
   {
@@ -71,6 +85,7 @@ public class KllDoublesSketchAggregatorFactory extends KllSketchAggregatorFactor
         fieldName,
         k,
         maxStreamLength,
+        shouldFinalize,
         cacheTypeId
     );
   }
@@ -89,10 +104,13 @@ public class KllDoublesSketchAggregatorFactory extends KllSketchAggregatorFactor
       // KllSketch supports merging with different k.
       // The result will have effective k between the specified k and the minimum k from all input sketches
       // to achieve higher accuracy as much as possible.
+      // A different shouldFinalize does not prevent merging, because it does not change the stored sketches.
+      // Native ingestion sets it to true by default, and SQL-based ingestion sets it to false.
       return new KllDoublesSketchMergeAggregatorFactory(
           getName(),
           Math.max(getK(), ((KllDoublesSketchAggregatorFactory) other).getK()),
-          Math.max(getMaxStreamLength(), ((KllDoublesSketchAggregatorFactory) other).getMaxStreamLength())
+          Math.max(getMaxStreamLength(), ((KllDoublesSketchAggregatorFactory) other).getMaxStreamLength()),
+          isShouldFinalize()
       );
     } else {
       throw new AggregatorFactoryNotMergeableException(this, other);
@@ -102,7 +120,7 @@ public class KllDoublesSketchAggregatorFactory extends KllSketchAggregatorFactor
   @Override
   public AggregatorFactory getCombiningFactory()
   {
-    return new KllDoublesSketchMergeAggregatorFactory(getName(), getK(), getMaxStreamLength());
+    return new KllDoublesSketchMergeAggregatorFactory(getName(), getK(), getMaxStreamLength(), isShouldFinalize());
   }
 
   @Override
@@ -224,4 +242,15 @@ public class KllDoublesSketchAggregatorFactory extends KllSketchAggregatorFactor
     return KllSketchModule.DOUBLES_TYPE;
   }
 
+  @Override
+  public AggregatorFactory withName(final String newName)
+  {
+    return new KllDoublesSketchAggregatorFactory(
+        newName,
+        getFieldName(),
+        getK(),
+        getMaxStreamLength(),
+        isShouldFinalize()
+    );
+  }
 }

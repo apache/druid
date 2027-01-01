@@ -20,6 +20,7 @@
 package org.apache.druid.query.aggregation.datasketches.quantiles.sql;
 
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchToCDFPostAggregator;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToCDFPostAggregator;
 
 public class DoublesSketchCDFOperatorConversion extends DoublesSketchListArgBaseOperatorConversion
@@ -36,6 +37,16 @@ public class DoublesSketchCDFOperatorConversion extends DoublesSketchListArgBase
   public PostAggregator makePostAgg(String name, PostAggregator field, double[] args)
   {
     return new DoublesSketchToCDFPostAggregator(
+        name,
+        field,
+        args
+    );
+  }
+
+  @Override
+  public PostAggregator makeKllDoublesPostAgg(String name, PostAggregator field, double[] args)
+  {
+    return new KllDoublesSketchToCDFPostAggregator(
         name,
         field,
         args

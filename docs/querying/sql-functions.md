@@ -2243,6 +2243,27 @@ Returns the following:
 
 [Learn more](sql-aggregations.md)
 
+## DS_KLL_DOUBLES_SKETCH
+
+Creates a KLL sketch of type `KllDoublesSketch` on a `KllDoublesSketch` column or a regular column. See [DataSketches KLL Sketch module](../development/extensions-core/datasketches-kll.md) for a description of parameters.
+
+* **Syntax:** `DS_KLL_DOUBLES_SKETCH(expr, [k])`
+* **Function type:** Aggregation
+
+<details>
+<summary>Example</summary>
+
+The following example approximates the median of the `Distance` column from the `flight-carriers` datasource with a KLL sketch. The query may return a different approximation with each execution.
+
+```sql
+SELECT DS_GET_QUANTILE( DS_KLL_DOUBLES_SKETCH("Distance"), 0.5) AS "estimate_median"
+FROM "flight-carriers"
+```
+
+</details>
+
+[Learn more](sql-aggregations.md)
+
 ## DS_QUANTILE_SUMMARY
 
 Returns a string summary of a Quantiles sketch. 

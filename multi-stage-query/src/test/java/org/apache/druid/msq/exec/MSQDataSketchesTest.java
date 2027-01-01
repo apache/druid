@@ -21,18 +21,26 @@ package org.apache.druid.msq.exec;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import org.apache.datasketches.kll.KllDoublesSketch;
 import org.apache.datasketches.quantiles.DoublesSketch;
 import org.apache.datasketches.quantiles.UpdateDoublesSketch;
 import org.apache.druid.data.input.impl.InlineInputSource;
 import org.apache.druid.data.input.impl.JsonInputFormat;
+import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.msq.indexing.LegacyMSQSpec;
 import org.apache.druid.msq.indexing.MSQTuningConfig;
 import org.apache.druid.msq.indexing.destination.TaskReportMSQDestination;
 import org.apache.druid.msq.test.MSQTestBase;
+import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.hll.HllSketchBuildAggregatorFactory;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchAggregatorFactory;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchMergeAggregatorFactory;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchToQuantilePostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.KllSketchModule;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchAggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchModule;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToQuantilePostAggregator;
@@ -46,6 +54,7 @@ import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.planner.ColumnMapping;
 import org.apache.druid.sql.calcite.planner.ColumnMappings;
 import org.apache.druid.sql.calcite.util.CalciteTests;
+import org.apache.druid.timeline.SegmentId;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -230,6 +239,110 @@ public class MSQDataSketchesTest extends MSQTestBase
         .setExpectedRowSignature(resultSignature)
         .setExpectedResultRows(ImmutableList.of(new Object[]{3.0, 3.0}))
         .verifyResults();
+  }
+
+  @Test
+  public void testKllDoublesSketch()
+  {
+    final RowSignature resultSignature =
+        RowSignature.builder()
+                    .add("dim2", ColumnType.STRING)
+                    .add("q", ColumnType.DOUBLE)
+                    .build();
+
+    final GroupByQuery query =
+        GroupByQuery.builder()
+                    .setDataSource(CalciteTests.DATASOURCE1)
+                    .setInterval(querySegmentSpec(Filtration.eternity()))
+                    .setGranularity(Granularities.ALL)
+                    .setDimensions(new DefaultDimensionSpec("dim2", "d0", ColumnType.STRING))
+                    .setAggregatorSpecs(
+                        aggregators(new KllDoublesSketchAggregatorFactory("a0", "m1", null, null, false))
+                    )
+                    .setPostAggregatorSpecs(
+                        new KllDoublesSketchToQuantilePostAggregator(
+                            "p1",
+                            new FieldAccessPostAggregator("p0", "a0"),
+                            0.5
+                        )
+                    )
+                    .setContext(DEFAULT_MSQ_CONTEXT)
+                    .build();
+
+    testSelectQuery()
+        .setSql("SELECT dim2, DS_GET_QUANTILE(DS_KLL_DOUBLES_SKETCH(m1), 0.5) AS q FROM foo GROUP BY dim2")
+        .setExpectedMSQSpec(LegacyMSQSpec.builder()
+                                   .query(query)
+                                   .columnMappings(new ColumnMappings(ImmutableList.of(
+                                       new ColumnMapping("d0", "dim2"),
+                                       new ColumnMapping("p1", "q")
+                                   )))
+                                   .tuningConfig(MSQTuningConfig.defaultConfig())
+                                   .destination(TaskReportMSQDestination.INSTANCE)
+                                   .build())
+        .setQueryContext(DEFAULT_MSQ_CONTEXT)
+        .setExpectedRowSignature(resultSignature)
+        .setExpectedResultRows(
+            ImmutableList.of(
+                new Object[]{null, 2.0},
+                new Object[]{"", 3.0},
+                new Object[]{"a", 1.0},
+                new Object[]{"abc", 5.0}
+            )
+        )
+        .verifyResults();
+  }
+
+  @Test
+  public void testInsertKllDoublesSketchWithRollup()
+  {
+    final RowSignature rowSignature =
+        RowSignature.builder()
+                    .add("__time", ColumnType.LONG)
+                    .add("dim2", ColumnType.STRING)
+                    .add("sketch", KllSketchModule.DOUBLES_TYPE)
+                    .build();
+
+    testIngestQuery()
+        .setSql(
+            """
+                INSERT INTO foo1
+                SELECT TIMESTAMP '2000-01-01' AS __time, dim2, DS_KLL_DOUBLES_SKETCH(m1) AS sketch
+                FROM foo
+                GROUP BY 1, 2
+                PARTITIONED BY ALL"""
+        )
+        .setExpectedDataSource("foo1")
+        .setQueryContext(QueryContexts.override(DEFAULT_MSQ_CONTEXT, ROLLUP_CONTEXT_PARAMS))
+        .setExpectedRowSignature(rowSignature)
+        .setExpectedSegments(ImmutableSet.of(SegmentId.of("foo1", Intervals.ETERNITY, "test", 0)))
+        .setExpectedRollUp(true)
+        .addExpectedAggregatorFactory(new KllDoublesSketchMergeAggregatorFactory("sketch", null, null, false))
+        .setExpectedResultRows(
+            ImmutableList.of(
+                new Object[]{946684800000L, null, "2 values from 2.0 to 6.0"},
+                new Object[]{946684800000L, "", "1 values from 3.0 to 3.0"},
+                new Object[]{946684800000L, "a", "2 values from 1.0 to 4.0"},
+                new Object[]{946684800000L, "abc", "1 values from 5.0 to 5.0"}
+            )
+        )
+        .verifyResults();
+  }
+
+  @Override
+  protected Object segmentToAssertionValueMapper(final Object value)
+  {
+    if (value instanceof KllDoublesSketch) {
+      // KLL sketches do not implement equals.
+      final KllDoublesSketch sketch = (KllDoublesSketch) value;
+      return StringUtils.format(
+          "%d values from %s to %s",
+          sketch.getN(),
+          sketch.getMinItem(),
+          sketch.getMaxItem()
+      );
+    }
+    return super.segmentToAssertionValueMapper(value);
   }
 
   private static String makeBase64QuantilesSketch(final double... values)

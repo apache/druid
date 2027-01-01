@@ -39,6 +39,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.Static;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.sql.KllSketchSqlUtils;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.expression.OperatorConversions;
@@ -98,11 +99,13 @@ public abstract class DoublesSketchListArgBaseOperatorConversion implements SqlO
       args[i - 1] = arg;
     }
 
-    return makePostAgg(
-        postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter(),
-        inputSketchPostAgg,
-        args
-    );
+    final String name = postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter();
+
+    if (KllSketchSqlUtils.isKllDoublesSketch(operands.get(0))) {
+      return makeKllDoublesPostAgg(name, inputSketchPostAgg, args);
+    }
+
+    return makePostAgg(name, inputSketchPostAgg, args);
   }
 
   private SqlFunction makeSqlFunction()
@@ -122,6 +125,15 @@ public abstract class DoublesSketchListArgBaseOperatorConversion implements SqlO
   public abstract String getFunctionName();
 
   public abstract PostAggregator makePostAgg(
+      String name,
+      PostAggregator field,
+      double[] args
+  );
+
+  /**
+   * Like {@link #makePostAgg}, for a field that returns a {@link org.apache.datasketches.kll.KllDoublesSketch}.
+   */
+  public abstract PostAggregator makeKllDoublesPostAgg(
       String name,
       PostAggregator field,
       double[] args

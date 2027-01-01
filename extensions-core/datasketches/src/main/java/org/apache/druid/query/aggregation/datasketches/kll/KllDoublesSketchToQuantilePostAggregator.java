@@ -83,7 +83,7 @@ public class KllDoublesSketchToQuantilePostAggregator implements PostAggregator
   public Object compute(final Map<String, Object> combinedAggregators)
   {
     final KllDoublesSketch sketch = (KllDoublesSketch) field.compute(combinedAggregators);
-    return sketch.getQuantile(fraction);
+    return sketch.isEmpty() ? Double.NaN : sketch.getQuantile(fraction);
   }
 
   @Override

@@ -138,6 +138,7 @@ Load the [DataSketches extension](../development/extensions-core/datasketches-ex
 |Function|Notes|Default|
 |--------|-----|-------|
 |`APPROX_QUANTILE_DS(expr, probability, [k])`|Computes approximate quantiles on numeric or [Quantiles sketch](../development/extensions-core/datasketches-quantiles.md) expressions. The `probability` value should be between 0 and 1, exclusive. The `k` parameter is described in the Quantiles sketch documentation.<br/><br/>See the [known issue](sql-translation.md#approximations) with this function.|`NaN`|
+|`DS_KLL_DOUBLES_SKETCH(expr, [k])`|Creates a [KLL sketch](../development/extensions-core/datasketches-kll.md) of type `KllDoublesSketch` on the values of `expr`, which can be a regular column or a column containing `KllDoublesSketch` sketches. The `k` parameter is described in the KLL sketch documentation.|Empty sketch|
 |`DS_QUANTILES_SKETCH(expr, [k])`|Creates a [Quantiles sketch](../development/extensions-core/datasketches-quantiles.md) on the values of `expr`, which can be a regular column or a column containing quantiles sketches. The `k` parameter is described in the Quantiles sketch documentation.<br/><br/>See the [known issue](sql-translation.md#approximations) with this function.|`'0'` (STRING)|
 
 

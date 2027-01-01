@@ -20,6 +20,7 @@
 package org.apache.druid.query.aggregation.datasketches.quantiles.sql;
 
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchToHistogramPostAggregator;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToHistogramPostAggregator;
 
 public class DoublesSketchToHistogramOperatorConversion extends DoublesSketchListArgBaseOperatorConversion
@@ -36,6 +37,17 @@ public class DoublesSketchToHistogramOperatorConversion extends DoublesSketchLis
   public PostAggregator makePostAgg(String name, PostAggregator field, double[] points)
   {
     return new DoublesSketchToHistogramPostAggregator(
+        name,
+        field,
+        points,
+        null
+    );
+  }
+
+  @Override
+  public PostAggregator makeKllDoublesPostAgg(String name, PostAggregator field, double[] points)
+  {
+    return new KllDoublesSketchToHistogramPostAggregator(
         name,
         field,
         points,

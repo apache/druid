@@ -133,6 +133,7 @@ import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
 import org.apache.druid.query.aggregation.FloatSumAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.aggregation.datasketches.hll.HllSketchModule;
+import org.apache.druid.query.aggregation.datasketches.kll.KllSketchModule;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchModule;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
@@ -393,6 +394,7 @@ public class MSQTestBase extends BaseCalciteQueryTest
           super.getCoreModule(),
           new HllSketchModule(),
           new DoublesSketchModule(),
+          new KllSketchModule(),
           new LocalMsqSqlModule(),
           new ExpressionModule(),
           binder -> {
@@ -595,6 +597,7 @@ public class MSQTestBase extends BaseCalciteQueryTest
         new SegmentWranglerModule(),
         new HllSketchModule(),
         new DoublesSketchModule(),
+        new KllSketchModule(),
         binder -> binder.bind(Bouncer.class).toInstance(new Bouncer(1)),
         binder -> binder.bind(PolicyEnforcer.class).toInstance(NoopPolicyEnforcer.instance()),
         binder -> binder.bind(CoordinatorClient.class).to(NoopCoordinatorClient.class).in(LazySingleton.class)

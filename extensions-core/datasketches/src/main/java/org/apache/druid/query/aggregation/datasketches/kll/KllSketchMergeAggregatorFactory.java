@@ -36,6 +36,7 @@ abstract class KllSketchMergeAggregatorFactory<SketchType extends KllSketch, Val
       final String fieldName,
       @Nullable final Integer k,
       @Nullable final Long maxStreamLength,
+      @Nullable final Boolean shouldFinalize,
       final byte cacheTypeId
   )
   {
@@ -44,6 +45,7 @@ abstract class KllSketchMergeAggregatorFactory<SketchType extends KllSketch, Val
         fieldName,
         k,
         maxStreamLength,
+        shouldFinalize,
         cacheTypeId
     );
   }
