@@ -65,7 +65,7 @@ public class CatalogInsertTest extends CalciteCatalogInsertTest
       MetadataCatalog catalog = new CachedMetadataCatalog(
           storage,
           storage.schemaRegistry(),
-          storage.jsonMapper()
+          storage.tableRegistry()
       );
       return new LiveCatalogResolver(catalog);
     }

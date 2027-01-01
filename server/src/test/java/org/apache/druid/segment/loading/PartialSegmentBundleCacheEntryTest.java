@@ -278,9 +278,9 @@ class PartialSegmentBundleCacheEntryTest
     metadata.mount(location);
 
     final PartialSegmentBundleCacheEntryIdentifier baseId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     final PartialSegmentBundleCacheEntryIdentifier aggId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
 
     // Precondition: nothing has mounted __base yet; the acquirer must do it as the projection bundle's parent.
     Assertions.assertNull(location.getCacheEntry(baseId), "test setup: __base must not be mounted yet");
@@ -306,9 +306,9 @@ class PartialSegmentBundleCacheEntryTest
     // lack of room, the failure must keep its CAPACITY_EXCEEDED category (MSQ load-ahead backs off on it) rather than
     // being relabeled as a defect of the mount.
     final PartialSegmentBundleCacheEntryIdentifier baseId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
+        bundleId(SEGMENT_ID, Projections.BASE_TABLE_PROJECTION_NAME);
     final PartialSegmentBundleCacheEntryIdentifier aggId =
-        new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, AGG_BUNDLE);
+        bundleId(SEGMENT_ID, AGG_BUNDLE);
     final StorageLocation location = new StorageLocation(cacheDir, ESTIMATE * 8, null)
     {
       @Nullable
@@ -508,7 +508,7 @@ class PartialSegmentBundleCacheEntryTest
     final PartialSegmentBundleCacheEntry agg = PartialSegmentBundleCacheEntry.forBundle(
         metadata,
         AGG_BUNDLE,
-        List.of(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, "ghost"))
+        List.of(bundleId(SEGMENT_ID, "ghost"))
     );
     Assertions.assertNotNull(location.addWeakReservationHold(agg.getId(), () -> agg));
     Assertions.assertThrows(DruidException.class, () -> agg.mount(location));
@@ -589,6 +589,7 @@ class PartialSegmentBundleCacheEntryTest
     );
     final StorageLocation location = new StorageLocation(cache, ESTIMATE * 8, null);
     final PartialSegmentMetadataCacheEntry metadata = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cache,
         IndexIO.V10_FILE_NAME,
@@ -641,6 +642,7 @@ class PartialSegmentBundleCacheEntryTest
     );
     final StorageLocation location = new StorageLocation(cache, ESTIMATE * 8, null);
     final PartialSegmentMetadataCacheEntry metadata = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cache,
         IndexIO.V10_FILE_NAME,
@@ -687,6 +689,7 @@ class PartialSegmentBundleCacheEntryTest
     );
     final StorageLocation location = new StorageLocation(cache, ESTIMATE * 8, null);
     final PartialSegmentMetadataCacheEntry metadata = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cache,
         IndexIO.V10_FILE_NAME,
@@ -720,6 +723,7 @@ class PartialSegmentBundleCacheEntryTest
     final File deepDir = writeRootOnlySegment();
     final StorageLocation location = new StorageLocation(cacheDir, ESTIMATE * 8, null);
     final PartialSegmentMetadataCacheEntry metadata = new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -945,6 +949,7 @@ class PartialSegmentBundleCacheEntryTest
       external.add(TWO_CONTAINER_BUNDLE + "/ext_col", extTmp);
     }
     return new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -1084,7 +1089,7 @@ class PartialSegmentBundleCacheEntryTest
     final PartialSegmentBundleCacheEntry agg = PartialSegmentBundleCacheEntry.forBundle(
         metadata,
         AGG_BUNDLE,
-        List.of(new PartialSegmentBundleCacheEntryIdentifier(SEGMENT_ID, "ghost"))
+        List.of(bundleId(SEGMENT_ID, "ghost"))
     );
     Assertions.assertNotNull(location.addWeakReservationHold(agg.getId(), () -> agg));
     Assertions.assertThrows(DruidException.class, () -> agg.mount(location));
@@ -1114,6 +1119,7 @@ class PartialSegmentBundleCacheEntryTest
   private PartialSegmentMetadataCacheEntry newMetadataEntry()
   {
     return new PartialSegmentMetadataCacheEntry(
+        new SegmentCacheEntryIdentifier(SEGMENT_ID),
         SEGMENT_ID,
         cacheDir,
         IndexIO.V10_FILE_NAME,
@@ -1171,4 +1177,8 @@ class PartialSegmentBundleCacheEntryTest
     return deepDir;
   }
 
+  private static PartialSegmentBundleCacheEntryIdentifier bundleId(SegmentId segmentId, String bundleName)
+  {
+    return new PartialSegmentBundleCacheEntryIdentifier(new SegmentCacheEntryIdentifier(segmentId), bundleName);
+  }
 }

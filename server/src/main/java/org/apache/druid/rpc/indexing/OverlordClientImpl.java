@@ -68,6 +68,13 @@ import java.util.Set;
  */
 public class OverlordClientImpl implements OverlordClient
 {
+  private static final TypeReference<Map<String, TaskStatus>> TYPE_REFERENCE_TASK_STATUS_MAP =
+      new TypeReference<>() {};
+  private static final TypeReference<Map<String, List<Interval>>> TYPE_REFERENCE_LOCKED_INTERVALS_MAP =
+      new TypeReference<>() {};
+  private static final TypeReference<List<IndexingWorkerInfo>> TYPE_REFERENCE_INDEXING_WORKER_INFO_LIST =
+      new TypeReference<>() {};
+
   private final ServiceClient client;
   private final ObjectMapper jsonMapper;
 
@@ -176,7 +183,7 @@ public class OverlordClientImpl implements OverlordClient
             new BytesFullResponseHandler()
         ),
         holder ->
-            JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+            JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_TASK_STATUS_MAP)
     );
   }
 
@@ -211,7 +218,7 @@ public class OverlordClientImpl implements OverlordClient
           final Map<String, List<Interval>> response = JacksonUtils.readValue(
               jsonMapper,
               holder.getContent(),
-              new TypeReference<>() {}
+              TYPE_REFERENCE_LOCKED_INTERVALS_MAP
           );
 
           return response == null ? Collections.emptyMap() : response;
@@ -244,7 +251,7 @@ public class OverlordClientImpl implements OverlordClient
                 .jsonContent(jsonMapper, supervisor),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), JacksonUtils.TYPE_REFERENCE_MAP_STRING_STRING)
     );
   }
 
@@ -261,7 +268,7 @@ public class OverlordClientImpl implements OverlordClient
             new RequestBuilder(HttpMethod.POST, path),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), JacksonUtils.TYPE_REFERENCE_MAP_STRING_STRING)
     );
   }
 
@@ -278,7 +285,7 @@ public class OverlordClientImpl implements OverlordClient
             new RequestBuilder(HttpMethod.POST, path),
             new BytesFullResponseHandler()
         ),
-        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+        holder -> JacksonUtils.readValue(jsonMapper, holder.getContent(), JacksonUtils.TYPE_REFERENCE_MAP_STRING_OBJECT)
     );
   }
 
@@ -307,7 +314,7 @@ public class OverlordClientImpl implements OverlordClient
             new BytesFullResponseHandler()
         ),
         holder ->
-            JacksonUtils.readValue(jsonMapper, holder.getContent(), new TypeReference<>() {})
+            JacksonUtils.readValue(jsonMapper, holder.getContent(), TYPE_REFERENCE_INDEXING_WORKER_INFO_LIST)
     );
   }
 

@@ -33,6 +33,8 @@ import java.util.List;
 
 public class RetrieveUnusedSegmentsAction implements TaskAction<List<DataSegment>>
 {
+  private static final TypeReference<List<DataSegment>> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String dataSource;
   private final Interval interval;
   private final List<String> versions;
@@ -91,7 +93,7 @@ public class RetrieveUnusedSegmentsAction implements TaskAction<List<DataSegment
   @Override
   public TypeReference<List<DataSegment>> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

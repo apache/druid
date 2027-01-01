@@ -41,11 +41,12 @@ import java.util.SortedMap;
  * Consolidated metadata for a V10 segment format container file. This is built by {@link SegmentFileBuilderV10}, and
  * is used by {@link SegmentFileMapperV10} to do its magic to turn these file bytes into segments.
  * <p>
- * V10 file format:
- * | version (byte) | meta compression (byte) | meta length (int) | meta json | container 0 | ... | container n |
+ * V10 file format header:
+ * | version (byte) | meta compression (byte) | meta length (int) | [compressed length (int)] | meta json | container 0 | ... | container n |
  * <p>
  * where this class is the 'meta json' in ^ which describes the positions and possibly how to read the contents of the
- * containers which follow and any files contained within them.
+ * containers which follow and any files contained within them. Compressed length is present only when the compression
+ * byte is not {@link org.apache.druid.segment.data.CompressionStrategy#NONE}; see {@link SegmentFileMetadataReader}.
  * <p>
  * {@link #containers} and {@link #files} will always be present in a segment file, since a V10 segment file always
  * contains one or more internal files which are concatenated together, organized into containers (at least as long as

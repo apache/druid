@@ -65,6 +65,7 @@ public class TestSegmentCacheManager extends NoopSegmentCacheManager
    * unless a test says otherwise.
    */
   private final AtomicInteger remainingSuccessfulLoads = new AtomicInteger(Integer.MAX_VALUE);
+  private final Map<SegmentId, SegmentLazyLoadFailCallback> observedLazyLoadFailCallbacks = new ConcurrentHashMap<>();
 
   public TestSegmentCacheManager()
   {
@@ -112,6 +113,7 @@ public class TestSegmentCacheManager extends NoopSegmentCacheManager
   public DataSegment bootstrap(DataSegment segment, SegmentLazyLoadFailCallback loadFailed)
   {
     observedBootstrapSegments.add(segment);
+    observedLazyLoadFailCallbacks.put(segment.getId(), loadFailed);
     getSegmentInternal(segment);
     return segment;
   }
@@ -215,6 +217,14 @@ public class TestSegmentCacheManager extends NoopSegmentCacheManager
   {
     getSegmentInternal(segment).close();
     observedSegmentsRemovedFromCache.add(segment.getId());
+  }
+
+  /**
+   * The callback that the segment with this id was bootstrapped with.
+   */
+  public SegmentLazyLoadFailCallback getObservedLazyLoadFailCallback(SegmentId segmentId)
+  {
+    return observedLazyLoadFailCallbacks.get(segmentId);
   }
 
   public List<DataSegment> getObservedBootstrapSegments()

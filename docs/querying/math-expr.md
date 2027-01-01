@@ -91,7 +91,7 @@ The following built-in functions are available.
 |contains_string|contains_string(expr, string) returns whether `expr` contains `string` as a substring. This method is case-sensitive.|
 |icontains_string|contains_string(expr, string) returns whether `expr` contains `string` as a substring. This method is case-insensitive.|
 |replace|replace(expr, pattern, replacement) replaces pattern with replacement|
-|substring|substring(expr, index, length) behaves like java.lang.String's substring|
+|substring|substring(expr, index, length) behaves like java.lang.String's substring, except that a negative index does not fail: positions before the start of the string count toward `length`, as in SQL `SUBSTRING`.|
 |right|right(expr, length) returns the rightmost length characters from a string|
 |left|left(expr, length) returns the leftmost length characters from a string|
 |strlen|strlen(expr) returns length of a string in UTF-16 code units|

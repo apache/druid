@@ -29,6 +29,8 @@ import org.apache.druid.server.system.module.SystemTableModule;
 import org.apache.druid.server.system.query.SystemTableQueryResource;
 import org.apache.druid.server.system.table.SegmentsTableDescriptor;
 import org.apache.druid.server.system.table.ServerPropertiesTableDescriptor;
+import org.apache.druid.server.system.table.ServersTableDataProvider;
+import org.apache.druid.server.system.table.ServersTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.sql.calcite.schema.SegmentsTableDataProvider;
 import org.junit.jupiter.api.Assertions;
@@ -128,6 +130,10 @@ public class MainTest
           .get(SegmentsTableDescriptor.TABLE_NAME);
 
       Assertions.assertInstanceOf(SegmentsTableDataProvider.class, provider);
+      Assertions.assertInstanceOf(
+          ServersTableDataProvider.class,
+          systemTableDataProviders(brokerInjector).get(ServersTableDescriptor.TABLE_NAME)
+      );
     }
     finally {
       System.clearProperty(SystemTableModule.ENABLE_DRUID_ENGINE_FOR_SYSTEM_TABLES_PROPERTY);

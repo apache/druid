@@ -80,6 +80,8 @@ public class SegmentAllocateAction implements TaskAction<SegmentIdWithShardSpec>
   // Prevent spinning forever in situations where the segment list just won't stop changing.
   private static final int MAX_ATTEMPTS = 90;
 
+  private static final TypeReference<SegmentIdWithShardSpec> RETURN_TYPE_REFERENCE = new TypeReference<>() {};
+
   private final String dataSource;
   private final DateTime timestamp;
   private final Granularity queryGranularity;
@@ -184,7 +186,7 @@ public class SegmentAllocateAction implements TaskAction<SegmentIdWithShardSpec>
   @Override
   public TypeReference<SegmentIdWithShardSpec> getReturnTypeReference()
   {
-    return new TypeReference<>() {};
+    return RETURN_TYPE_REFERENCE;
   }
 
   @Override

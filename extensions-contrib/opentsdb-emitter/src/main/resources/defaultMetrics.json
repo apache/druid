@@ -216,7 +216,9 @@
   "segment/count": [
     "dataSource"
   ],
-  "segment/overShadowed/count": [],
+  "segment/overshadowed/count": [
+    "dataSource"
+  ],
   "segment/unavailable/count": [
     "dataSource"
   ],

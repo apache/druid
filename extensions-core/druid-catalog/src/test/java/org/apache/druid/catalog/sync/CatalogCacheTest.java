@@ -19,7 +19,6 @@
 
 package org.apache.druid.catalog.sync;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.druid.catalog.CatalogException;
 import org.apache.druid.catalog.CatalogException.DuplicateKeyException;
 import org.apache.druid.catalog.model.Columns;
@@ -51,14 +50,12 @@ public class CatalogCacheTest
 
   private CatalogTests.DbFixture dbFixture;
   private CatalogStorage storage;
-  private ObjectMapper jsonMapper;
 
   @BeforeEach
   public void setUp()
   {
     dbFixture = new CatalogTests.DbFixture(DERBY_CONNECTOR_RULE);
     storage = dbFixture.storage;
-    jsonMapper = new ObjectMapper();
   }
 
   @AfterEach
@@ -83,7 +80,11 @@ public class CatalogCacheTest
     storage.tables().create(table1);
 
     // Create a listener. Starts with the cache empty
-    CachedMetadataCatalog cache1 = new CachedMetadataCatalog(storage, storage.schemaRegistry(), jsonMapper);
+    CachedMetadataCatalog cache1 = new CachedMetadataCatalog(
+        storage,
+        storage.schemaRegistry(),
+        storage.tableRegistry()
+    );
     storage.register(cache1);
     assertTrue(cache1.tableNames(TableId.DRUID_SCHEMA).isEmpty());
 
@@ -112,7 +113,11 @@ public class CatalogCacheTest
     assertNotNull(cache1.getTable(table2.id()));
 
     // Second listener. Starts with the cache empty.
-    CachedMetadataCatalog cache2 = new CachedMetadataCatalog(storage, storage.schemaRegistry(), jsonMapper);
+    CachedMetadataCatalog cache2 = new CachedMetadataCatalog(
+        storage,
+        storage.schemaRegistry(),
+        storage.tableRegistry()
+    );
     storage.register(cache2);
     assertTrue(cache2.tableNames(TableId.DRUID_SCHEMA).isEmpty());
 
@@ -147,7 +152,11 @@ public class CatalogCacheTest
     assertNotNull(cache2.getTable(table3.id()));
 
     // Third cache, managed by the receiver.
-    CachedMetadataCatalog cache3 = new CachedMetadataCatalog(storage, storage.schemaRegistry(), jsonMapper);
+    CachedMetadataCatalog cache3 = new CachedMetadataCatalog(
+        storage,
+        storage.schemaRegistry(),
+        storage.tableRegistry()
+    );
     storage.register(cache3);
     CatalogUpdateReceiver receiver = new CatalogUpdateReceiver(cache3, new CatalogClientConfig(null, null, null));
     try {
@@ -175,7 +184,11 @@ public class CatalogCacheTest
     storage.tables().create(table1);
 
     // Deliberately not registered as a listener: this cache has seen no events at all.
-    CachedMetadataCatalog cache = new CachedMetadataCatalog(storage, storage.schemaRegistry(), jsonMapper);
+    CachedMetadataCatalog cache = new CachedMetadataCatalog(
+        storage,
+        storage.schemaRegistry(),
+        storage.tableRegistry()
+    );
     assertTrue(cache.tableNames(TableId.DRUID_SCHEMA).isEmpty());
 
     // Install a row the cache has never seen.

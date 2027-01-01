@@ -40,7 +40,7 @@ public class DropwizardEmitterConfigTest extends JsonConfigTesterBase<Dropwizard
   public void setUp() throws IllegalAccessException
   {
     super.setup();
-    testProperties.put(getPropertyKey("reporters"), "[{\"type\":\"jmx\", \"domain\" : \"mydomain\"}]");
+    testProperties.setProperty(getPropertyKey("reporters"), "[{\"type\":\"jmx\", \"domain\" : \"mydomain\"}]");
     propertyValues.put(getPropertyKey("reporters"), "[DropwizardJMXReporter{domain='mydomain'}]");
     propertyValues.put(getPropertyKey("includeHost"), "true");
     mapper.setInjectableValues(new InjectableValues.Std().addValue(
@@ -92,7 +92,7 @@ public class DropwizardEmitterConfigTest extends JsonConfigTesterBase<Dropwizard
     propertyValues.put(getPropertyKey("reporters"), "[{\"type\":\"jmx\"}]");
     propertyValues.put(getPropertyKey("prefix"), "test-prefix");
     propertyValues.put(getPropertyKey("includeHost"), "true");
-    testProperties.putAll(propertyValues);
+    propertyValues.forEach(testProperties::setProperty);
     configProvider.inject(testProperties, configurator);
     DropwizardEmitterConfig config = configProvider.get();
     Assertions.assertTrue(config.getIncludeHost(), "IncludeHost");

@@ -45,7 +45,9 @@ export const FILE_FORMAT_TO_LABEL: Record<FileFormat, string> = {
 
 export function stringifyCsvValue(s: null | string | number | Date): string {
   if (s == null) return '';
-  const str = stringifyValue(s).replace(/\r?\n/g, ' ').replace(/"/g, '""');
+  const str = stringifyValue(s)
+    .replace(/\r\n?|\n/g, ' ')
+    .replace(/"/g, '""');
 
   if (/["\n\t,]/.test(str)) {
     return `"${str}"`;
@@ -56,12 +58,12 @@ export function stringifyCsvValue(s: null | string | number | Date): string {
 
 export function stringifyTsvValue(s: null | string | number | Date): string {
   if (s == null) return '';
-  return stringifyValue(s).replace(/\r?\n|\t/g, ' ');
+  return stringifyValue(s).replace(/\r\n?|\n|\t/g, ' ');
 }
 
 export function stringifyMarkdownValue(s: null | string | number | Date): string {
   if (s == null) return '';
-  return stringifyValue(s).replace(/\r?\n/g, '<br>');
+  return stringifyValue(s).replace(/\r\n?|\n/g, '<br>');
 }
 
 function queryResultToDsv(
@@ -106,7 +108,7 @@ export function queryResultsToString(queryResult: QueryResult, format: FileForma
     case 'markdown':
       return getMarkdownTable({
         table: {
-          head: header.map(column => column.name),
+          head: header.map(column => stringifyMarkdownValue(column.name)),
           body: rows.map(row => row.map(stringifyMarkdownValue)),
         },
         alignment: header.map(column => (column.isNumeric() ? Align.Right : Align.Left)),

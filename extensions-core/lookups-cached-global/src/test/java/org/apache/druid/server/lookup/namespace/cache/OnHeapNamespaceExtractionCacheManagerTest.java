@@ -93,7 +93,7 @@ public class OnHeapNamespaceExtractionCacheManagerTest
     );
     final Properties properties = injector.getInstance(Properties.class);
     properties.clear();
-    properties.put(NamespaceExtractionModule.TYPE_PREFIX, "onHeap");
+    properties.setProperty(NamespaceExtractionModule.TYPE_PREFIX, "onHeap");
     final NamespaceExtractionCacheManager manager = injector.getInstance(NamespaceExtractionCacheManager.class);
     return manager;
   }

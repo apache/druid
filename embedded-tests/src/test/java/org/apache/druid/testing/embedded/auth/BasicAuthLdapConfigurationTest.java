@@ -76,7 +76,7 @@ public class BasicAuthLdapConfigurationTest extends AbstractAuthConfigurationTes
     verifySystemSchemaQuery(
         stateOnlyNoLdapGroupUserClient,
         SYS_SCHEMA_SERVER_SEGMENTS_QUERY,
-        "server,segment_id"
+        "server,segment_id,datasource"
     );
 
     verifySystemSchemaQuery(

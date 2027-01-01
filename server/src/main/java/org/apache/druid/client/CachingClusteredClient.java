@@ -823,7 +823,7 @@ public class CachingClusteredClient implements QuerySegmentWalker
         @Nullable byte[] queryCacheKey
     )
     {
-      Hasher hasher = Hashing.sha1().newHasher();
+      final Hasher hasher = Hashing.sha256().newHasher();
       boolean hasOnlyHistoricalSegments = true;
       for (SegmentServerSelector p : segments) {
         QueryableDruidServer queryableServer = p.getServer().pick(query, cloneQueryMode);

@@ -40,6 +40,9 @@ All licenses (for both source code and binary releases) should be registered in 
 and [`generate-binary-notice.py`](https://github.com/apache/druid/blob/master/distribution/bin/generate-binary-notice.py)
 will generate the `LICENSE` and `NOTICE` files automatically based on the registry.
 
+Every registry entry must include a `module` tag. The binary license generator groups entries by module.
+The release build excludes entries for modules starting with `extensions-contrib/` because these extensions are not bundled.
+
 ### Adding licenses
 
 #### When you adopt source codes from other projects into Druid

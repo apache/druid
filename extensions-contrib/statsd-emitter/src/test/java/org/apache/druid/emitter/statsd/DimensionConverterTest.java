@@ -19,15 +19,20 @@
 
 package org.apache.druid.emitter.statsd;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
+import org.apache.druid.server.coordinator.stats.CoordinatorStat;
+import org.apache.druid.server.coordinator.stats.Stats;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -237,5 +242,38 @@ public class DimensionConverterTest
             new ImmutableMap.Builder<>()
         )
     );
+  }
+
+  @Test
+  public void testDefaultMappingContainsAllEmittedCoordinatorStats() throws IllegalAccessException
+  {
+    final List<String> emittedMetrics = new ArrayList<>();
+    for (Class<?> statGroup : Stats.class.getDeclaredClasses()) {
+      for (Field field : statGroup.getFields()) {
+        if (field.get(null) instanceof CoordinatorStat stat && stat.shouldEmit()) {
+          emittedMetrics.add(stat.getMetricName());
+        }
+      }
+    }
+    Assertions.assertFalse(emittedMetrics.isEmpty());
+
+    final DimensionConverter dimensionConverter = new DimensionConverter(new ObjectMapper(), null);
+    final List<String> unmappedMetrics = emittedMetrics
+        .stream()
+        .filter(metric -> dimensionConverter.addFilteredUserDims(
+            "druid/coordinator",
+            metric,
+            ImmutableMap.of(),
+            new ImmutableMap.Builder<>()
+        ) == null)
+        .toList();
+    Assertions.assertEquals(List.of(), unmappedMetrics);
+  }
+
+  @Test
+  public void testDefaultMappingHasNoDuplicateMetrics()
+  {
+    final ObjectMapper strictMapper = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+    Assertions.assertDoesNotThrow(() -> new DimensionConverter(strictMapper, null));
   }
 }

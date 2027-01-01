@@ -20,9 +20,9 @@
 package org.apache.druid.java.util.common;
 
 import com.google.common.base.Strings;
-import io.netty.util.SuppressForbidden;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.text.StringEscapeUtils;
+import org.apache.druid.annotations.SuppressForbidden;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -320,7 +320,11 @@ public class StringUtils
     final int maxBytes = byteBuffer.remaining();
 
     try {
-      final char[] chars = string.toCharArray();
+      // Each UTF-16 code unit needs at least one output byte. Include one extra unit so the encoder
+      // can distinguish a surrogate pair crossing the boundary from an unpaired high surrogate.
+      final int inputLength = string.length() > maxBytes ? maxBytes + 1 : string.length();
+      final char[] chars = new char[inputLength];
+      string.getChars(0, inputLength, chars, 0);
       final CharBuffer charBuffer = CharBuffer.wrap(chars);
 
       // No reason to look at the CoderResult from the "encode" call; we can tell the number of transferred characters

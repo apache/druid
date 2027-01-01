@@ -176,11 +176,11 @@ export function parseIsoDate(dateString: string): Date {
     throw new Error(`Invalid second: must be between 0 and 59, got ${second}`);
   }
 
-  // Create UTC date
-  const value = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
-  if (isNaN(value)) {
+  // Date.UTC rolls nonexistent dates like April 31 into the following month.
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millisecond));
+  if (date.getUTCDate() !== day) {
     throw new Error(`Invalid date: the date components do not form a valid date`);
   }
 
-  return new Date(value);
+  return date;
 }

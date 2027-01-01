@@ -307,7 +307,12 @@ public abstract class SQLMetadataStorageActionHandler
             final Query<Map<String, Object>> query;
             switch (entry.getKey()) {
               case ACTIVE:
-                query = createActiveTaskStreamingQuery(handle, dataSource);
+                query = createActiveTaskStreamingQuery(
+                    handle,
+                    dataSource,
+                    TaskStorageQueryFilter.NONE,
+                    true
+                );
                 tasks.addAll(query.map(taskInfoMapper).list());
                 break;
               case COMPLETE:
@@ -317,7 +322,9 @@ public abstract class SQLMetadataStorageActionHandler
                     completeTaskLookup.getCreatedTimeStart(),
                     completeTaskLookup.getCreatedTimeEnd(),
                     completeTaskLookup.getMaxTaskStatuses(),
-                    dataSource
+                    dataSource,
+                    TaskStorageQueryFilter.NONE,
+                    true
                 );
                 tasks.addAll(query.map(taskInfoMapper).list());
                 break;
@@ -338,16 +345,32 @@ public abstract class SQLMetadataStorageActionHandler
       @Nullable String dataSource
   )
   {
-    boolean fetchPayload = true;
+    return getTaskStatusList(taskLookups, dataSource, TaskStorageQueryFilter.NONE, shouldFetchPayload());
+  }
+
+  @Override
+  public List<TaskIdStatus> getTaskStatusListWithFilter(
+      final Map<TaskLookupType, TaskLookup> taskLookups,
+      final TaskStorageQueryFilter filter
+  )
+  {
+    return getTaskStatusList(taskLookups, null, filter, shouldFetchPayload());
+  }
+
+  /**
+   * Whether task status queries must read the task payload, which is needed until the task migration completes.
+   */
+  private boolean shouldFetchPayload()
+  {
     if (taskMigrationCompleteFuture != null && taskMigrationCompleteFuture.isDone()) {
       try {
-        fetchPayload = !taskMigrationCompleteFuture.get();
+        return !taskMigrationCompleteFuture.get();
       }
       catch (Exception e) {
         log.info(e, "Exception getting task migration future");
       }
     }
-    return getTaskStatusList(taskLookups, dataSource, fetchPayload);
+    return true;
   }
 
   @VisibleForTesting
@@ -357,7 +380,30 @@ public abstract class SQLMetadataStorageActionHandler
       boolean fetchPayload
   )
   {
-    ResultSetMapper<TaskIdStatus> resultSetMapper =
+    return getTaskStatusList(taskLookups, dataSource, TaskStorageQueryFilter.NONE, fetchPayload);
+  }
+
+  @VisibleForTesting
+  List<TaskIdStatus> getTaskStatusListWithFilter(
+      final Map<TaskLookupType, TaskLookup> taskLookups,
+      final TaskStorageQueryFilter filter,
+      final boolean fetchPayload
+  )
+  {
+    return getTaskStatusList(taskLookups, null, filter, fetchPayload);
+  }
+
+  private List<TaskIdStatus> getTaskStatusList(
+      final Map<TaskLookupType, TaskLookup> taskLookups,
+      @Nullable final String dataSource,
+      final TaskStorageQueryFilter filter,
+      final boolean fetchPayload
+  )
+  {
+    if (filter.matchesNothing()) {
+      return List.of();
+    }
+    final ResultSetMapper<TaskIdStatus> resultSetMapper =
         fetchPayload ? taskStatusMapperFromPayload : taskStatusMapper;
     return getConnector().retryTransaction(
         (handle, status) -> {
@@ -366,19 +412,29 @@ public abstract class SQLMetadataStorageActionHandler
             final Query<Map<String, Object>> query;
             switch (entry.getKey()) {
               case ACTIVE:
-                query = fetchPayload
-                        ? createActiveTaskStreamingQuery(handle, dataSource)
-                        : createActiveTaskSummaryStreamingQuery(handle, dataSource);
+                if (!filter.includesActiveTasks()) {
+                  break;
+                }
+                query = createActiveTaskStreamingQuery(handle, dataSource, filter, fetchPayload);
                 taskMetadataInfos.addAll(query.map(resultSetMapper).list());
                 break;
               case COMPLETE:
+                if (!filter.includesCompleteTasks()) {
+                  break;
+                }
                 CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
                 DateTime start = completeTaskLookup.getCreatedTimeStart();
                 DateTime end = completeTaskLookup.getCreatedTimeEnd();
                 Integer limit = completeTaskLookup.getMaxTaskStatuses();
-                query = fetchPayload
-                        ? createCompletedTaskStreamingQuery(handle, start, end, limit, dataSource)
-                        : createCompletedTaskSummaryStreamingQuery(handle, start, end, limit, dataSource);
+                query = createCompletedTaskStreamingQuery(
+                    handle,
+                    start,
+                    end,
+                    limit,
+                    dataSource,
+                    filter,
+                    fetchPayload
+                );
                 taskMetadataInfos.addAll(query.map(resultSetMapper).list());
                 break;
               default:
@@ -416,90 +472,39 @@ public abstract class SQLMetadataStorageActionHandler
   }
 
   /**
-   * Fetches the columns needed to build TaskStatusPlus for completed tasks
-   * Please note that this requires completion of data migration to avoid empty values for task type and groupId
-   * Recommended for GET /tasks API
+   * Fetches completed tasks, selecting the task payload only while it is still needed to derive task type and group ID.
    * Uses streaming SQL query to avoid fetching too many rows at once into memory
    * @param handle db handle
    * @param start inclusive lower bound on the created time of the tasks
-   * @param end exclusive upper bound on the created time of the tasks. null if there is no upper bound
-   * @param dataSource datasource to which the tasks belong. null if we don't want to filter
-   * @return Query object for TaskStatusPlus for completed tasks of interest
-   */
-  private Query<Map<String, Object>> createCompletedTaskSummaryStreamingQuery(
-      Handle handle,
-      DateTime start,
-      @Nullable DateTime end,
-      @Nullable Integer maxNumStatuses,
-      @Nullable String dataSource
-  )
-  {
-    String sql = StringUtils.format(
-        "SELECT "
-        + "  id, "
-        + "  created_date, "
-        + "  datasource, "
-        + "  group_id, "
-        + "  type, "
-        + "  status_payload "
-        + "FROM "
-        + "  %s "
-        + "WHERE "
-        + getWhereClauseForInactiveStatusesSinceQuery(dataSource, end)
-        + "ORDER BY created_date DESC",
-        getEntryTable()
-    );
-
-    if (maxNumStatuses != null) {
-      sql = decorateSqlWithLimit(sql);
-    }
-    Query<Map<String, Object>> query = handle.createQuery(sql)
-                                             .bind("start", start.toString())
-                                             .setFetchSize(connector.getStreamingFetchSize());
-
-    if (end != null) {
-      query = query.bind("end", end.toString());
-    }
-    if (maxNumStatuses != null) {
-      query = query.bind("n", maxNumStatuses);
-    }
-    if (dataSource != null) {
-      query = query.bind("ds", dataSource);
-    }
-    return query;
-  }
-
-  /**
-   * Fetches the columns needed to build a Task object with payload for completed tasks
-   * This requires the task payload which can be large. Please use only when necessary.
-   * For example for ingestion tasks view before migration of the new columns
-   * Uses streaming SQL query to avoid fetching too many rows at once into memory
-   * @param handle db handle
-   * @param start inclusive lower bound on the created time of the tasks
-   * @param end exclusive upper bound on the created time of the tasks. null if there is no upper bound
-   * @param dataSource datasource to which the tasks belong. null if we don't want to filter
-   * @return Query object for completed TaskInfos of interest
+   * @param end exclusive upper bound on the created time of the tasks, or null if there is no upper bound
+   * @param maxNumStatuses most tasks to return, or null for no limit
+   * @param dataSource datasource of the legacy task APIs, or null to read every datasource
+   * @param filter candidate filter on the task table
+   * @param fetchPayload whether to select the task payload instead of the migrated task columns
+   * @return query for completed tasks of interest
    */
   private Query<Map<String, Object>> createCompletedTaskStreamingQuery(
-      Handle handle,
-      DateTime start,
-      @Nullable DateTime end,
-      @Nullable Integer maxNumStatuses,
-      @Nullable String dataSource
+      final Handle handle,
+      final DateTime start,
+      @Nullable final DateTime end,
+      @Nullable final Integer maxNumStatuses,
+      @Nullable final String dataSource,
+      final TaskStorageQueryFilter filter,
+      final boolean fetchPayload
   )
   {
+    final SqlPredicateBuilder filterSqlBuilder = new SqlPredicateBuilder(dataSource, filter, fetchPayload);
+    final String columns = fetchPayload
+                           ? "id, status_payload, created_date, datasource, payload"
+                           : "id, created_date, datasource, group_id, type, status_payload";
     String sql = StringUtils.format(
-        "SELECT "
-        + "  id, "
-        + "  status_payload, "
-        + "  created_date, "
-        + "  datasource, "
-        + "  payload "
-        + "FROM "
-        + "  %s "
+        "SELECT %s FROM %s "
         + "WHERE "
-        + getWhereClauseForInactiveStatusesSinceQuery(dataSource, end)
+        + "active = FALSE AND created_date >= :start "
+        + (end == null ? "" : "AND created_date < :end ")
+        + filterSqlBuilder.getSql()
         + "ORDER BY created_date DESC",
+        columns,
         getEntryTable()
     );
 
@@ -516,102 +521,42 @@ public abstract class SQLMetadataStorageActionHandler
     if (maxNumStatuses != null) {
       query = query.bind("n", maxNumStatuses);
     }
-    if (dataSource != null) {
-      query = query.bind("ds", dataSource);
-    }
-    return query;
+    return filterSqlBuilder.bind(query);
   }
 
   protected abstract String decorateSqlWithLimit(String sql);
 
-  private String getWhereClauseForInactiveStatusesSinceQuery(@Nullable String datasource, @Nullable DateTime end)
-  {
-    String sql = StringUtils.format("active = FALSE AND created_date >= :start ");
-    if (end != null) {
-      sql += " AND created_date < :end ";
-    }
-    if (datasource != null) {
-      sql += " AND datasource = :ds ";
-    }
-    return sql;
-  }
-
   /**
-   * Fetches the columns needed to build TaskStatusPlus for active tasks
-   * Please note that this requires completion of data migration to avoid empty values for task type and groupId
-   * Recommended for GET /tasks API
+   * Fetches active tasks, selecting the task payload only while it is still needed to derive task type and group ID.
    * Uses streaming SQL query to avoid fetching too many rows at once into memory
    * @param handle db handle
-   * @param dataSource datasource to which the tasks belong. null if we don't want to filter
-   * @return Query object for TaskStatusPlus for active tasks of interest
+   * @param filter candidate filter on the task table
+   * @param fetchPayload whether to select the task payload instead of the migrated task columns
+   * @return query for active tasks of interest
    */
-  private Query<Map<String, Object>> createActiveTaskSummaryStreamingQuery(Handle handle, @Nullable String dataSource)
+  private Query<Map<String, Object>> createActiveTaskStreamingQuery(
+      final Handle handle,
+      @Nullable final String dataSource,
+      final TaskStorageQueryFilter filter,
+      final boolean fetchPayload
+  )
   {
-    String sql = StringUtils.format(
-        "SELECT "
-        + "  id, "
-        + "  status_payload, "
-        + "  group_id, "
-        + "  type, "
-        + "  datasource, "
-        + "  created_date "
-        + "FROM "
-        + "  %s "
+    final SqlPredicateBuilder filterSqlBuilder = new SqlPredicateBuilder(dataSource, filter, fetchPayload);
+    final String columns = fetchPayload
+                           ? "id, status_payload, payload, datasource, created_date"
+                           : "id, status_payload, group_id, type, datasource, created_date";
+    final String sql = StringUtils.format(
+        "SELECT %s FROM %s "
         + "WHERE "
-        + getWhereClauseForActiveStatusesQuery(dataSource)
+        + "active = TRUE " + filterSqlBuilder.getSql()
         + "ORDER BY created_date",
+        columns,
         entryTable
     );
 
-    Query<Map<String, Object>> query = handle.createQuery(sql)
-                                             .setFetchSize(connector.getStreamingFetchSize());
-    if (dataSource != null) {
-      query = query.bind("ds", dataSource);
-    }
-    return query;
-  }
-
-  /**
-   * Fetches the columns needed to build Task objects with payload for active tasks
-   * This requires the task payload which can be large. Please use only when necessary.
-   * For example for ingestion tasks view before migration of the new columns
-   * Uses streaming SQL query to avoid fetching too many rows at once into memory
-   * @param handle db handle
-   * @param dataSource datasource to which the tasks belong. null if we don't want to filter
-   * @return Query object for active TaskInfos of interest
-   */
-  private Query<Map<String, Object>> createActiveTaskStreamingQuery(Handle handle, @Nullable String dataSource)
-  {
-    String sql = StringUtils.format(
-        "SELECT "
-        + "  id, "
-        + "  status_payload, "
-        + "  payload, "
-        + "  datasource, "
-        + "  created_date "
-        + "FROM "
-        + "  %s "
-        + "WHERE "
-        + getWhereClauseForActiveStatusesQuery(dataSource)
-        + "ORDER BY created_date",
-        entryTable
-    );
-
-    Query<Map<String, Object>> query = handle.createQuery(sql)
-                                             .setFetchSize(connector.getStreamingFetchSize());
-    if (dataSource != null) {
-      query = query.bind("ds", dataSource);
-    }
-    return query;
-  }
-
-  private String getWhereClauseForActiveStatusesQuery(String dataSource)
-  {
-    String sql = StringUtils.format("active = TRUE ");
-    if (dataSource != null) {
-      sql += " AND datasource = :ds ";
-    }
-    return sql;
+    final Query<Map<String, Object>> query = handle.createQuery(sql)
+                                                   .setFetchSize(connector.getStreamingFetchSize());
+    return filterSqlBuilder.bind(query);
   }
 
   private class TaskStatusMapperFromPayload implements ResultSetMapper<TaskIdStatus>
