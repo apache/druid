@@ -84,6 +84,27 @@ org.apache.calcite.rel.convert.ConverterRule#<init>(java.lang.Class,com.google.c
 org.apache.calcite.rel.convert.ConverterRule#<init>(java.lang.Class,java.util.function.Predicate,org.apache.calcite.plan.RelTrait,org.apache.calcite.plan.RelTrait,org.apache.calcite.tools.RelBuilderFactory,java.lang.String)
 org.apache.calcite.rel.convert.ConverterRule#<init>(java.lang.Class,com.google.common.base.Predicate,org.apache.calcite.plan.RelTrait,org.apache.calcite.plan.RelTrait,org.apache.calcite.tools.RelBuilderFactory,java.lang.String)
 
+org.apache.calcite.sql.SqlBasicCall#<init>(org.apache.calcite.sql.SqlOperator,org.apache.calcite.sql.SqlNode[],org.apache.calcite.sql.parser.SqlParserPos) @ Use the SqlBasicCall constructor accepting a List instead
+org.apache.calcite.rel.core.Project#<init>(org.apache.calcite.plan.RelOptCluster,org.apache.calcite.plan.RelTraitSet,org.apache.calcite.rel.RelNode,java.util.List,org.apache.calcite.rel.type.RelDataType) @ Use the Project constructor accepting hints and correlation variables instead
+org.apache.calcite.rel.core.Aggregate#<init>(org.apache.calcite.plan.RelOptCluster,org.apache.calcite.plan.RelTraitSet,org.apache.calcite.rel.RelNode,org.apache.calcite.util.ImmutableBitSet,java.util.List,java.util.List) @ Use the Aggregate constructor accepting hints instead
+org.apache.calcite.rel.core.TableScan#<init>(org.apache.calcite.plan.RelOptCluster,org.apache.calcite.plan.RelTraitSet,org.apache.calcite.plan.RelOptTable) @ Use the TableScan constructor accepting hints instead
+org.apache.calcite.rex.RexUtil#createStructType(org.apache.calcite.rel.type.RelDataTypeFactory,java.util.List,java.util.List) @ Use the createStructType overload accepting a name suggester instead
+org.apache.calcite.rel.logical.LogicalProject#create(org.apache.calcite.rel.RelNode,java.util.List,java.util.List,org.apache.calcite.rel.type.RelDataType) @ Use the LogicalProject.create overload accepting correlation variables instead
+org.apache.calcite.schema.Schema#getTable(java.lang.String) @ Use tables().get(name) instead
+org.apache.calcite.schema.Schema#getTableNames() @ Use tables().getNames(LikePattern.any()) instead
+org.apache.calcite.schema.Schema#getSubSchema(java.lang.String) @ Use subSchemas().get(name) instead
+org.apache.calcite.schema.Schema#getSubSchemaNames() @ Use subSchemas().getNames(LikePattern.any()) instead
+org.apache.calcite.rex.RexUtil#sargRef(org.apache.calcite.rex.RexBuilder,org.apache.calcite.rex.RexNode,org.apache.calcite.util.Sarg,org.apache.calcite.rel.type.RelDataType,org.apache.calcite.rex.RexUnknownAs) @ Use the sargRef overload accepting SqlParserPos instead
+org.apache.calcite.sql.SqlLiteral#createTimestamp(org.apache.calcite.util.TimestampString,int,org.apache.calcite.sql.parser.SqlParserPos) @ Use the createTimestamp overload accepting SqlTypeName instead
+org.apache.calcite.rel.type.RelDataTypeSystem#getMaxNumericScale() @ Use getMaxScale(SqlTypeName.DECIMAL) instead
+org.apache.calcite.sql.SqlSetOption#getName() @ Use SqlSetOption.name() instead
+org.apache.calcite.sql.validate.SqlValidatorUtil#uniquify(java.util.List) @ Use the uniquify overload accepting caseSensitive instead
+org.apache.calcite.rel.core.AggregateCall#create(org.apache.calcite.sql.SqlAggFunction,boolean,boolean,boolean,java.util.List,java.util.List,int,org.apache.calcite.util.ImmutableBitSet,org.apache.calcite.rel.RelCollation,int,org.apache.calcite.rel.RelNode,org.apache.calcite.rel.type.RelDataType,java.lang.String) @ Use the AggregateCall.create overload accepting hasEmptyGroup instead of groupCount
+org.apache.calcite.rex.RexBuilder#constantNull() @ Use RexBuilder.makeNullLiteral(type) instead
+org.apache.calcite.rex.RexBuilder#makeAbstractCast(org.apache.calcite.rel.type.RelDataType,org.apache.calcite.rex.RexNode) @ Use the makeAbstractCast overload accepting safe instead
+org.apache.calcite.sql.pretty.SqlPrettyWriter#<init>(org.apache.calcite.sql.SqlDialect) @ Use the SqlPrettyWriter constructor accepting SqlWriterConfig instead
+org.apache.calcite.runtime.Hook#add(java.util.function.Consumer) @ Use Hook.addThread unless cross-thread capture is required
+
 org.apache.commons.lang3.ObjectUtils#defaultIfNull(java.lang.Object, java.lang.Object) @ Use ObjectUtils#getIfNull(java.lang.Object, java.lang.Object) instead
 org.apache.commons.io.Charsets @ Use java.nio.charset.StandardCharsets instead
 org.apache.commons.io.FileUtils#getTempDirectory() @ Use org.junit.rules.TemporaryFolder for tests instead

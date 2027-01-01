@@ -53,10 +53,9 @@ public class ParameterizeOperator extends SqlInternalOperator
 
   public SqlNode createCall(SqlNode tableRef, List<SqlNode> paramList)
   {
-    SqlNode[] argArray = new SqlNode[paramList.size()];
     // Not entirely valid to use this operator for two purposes. But, since
     // we're going to rewrite the clause, should be OK.
-    SqlBasicCall args = new SqlBasicCall(this, paramList.toArray(argArray), Span.of(paramList).pos());
+    final SqlBasicCall args = new SqlBasicCall(this, paramList, Span.of(paramList).pos());
     // TODO Auto-generated method stub
     return createCall(Span.of(tableRef, args).pos(), ImmutableList.of(tableRef, args));
   }

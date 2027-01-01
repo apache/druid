@@ -177,7 +177,7 @@ public class ExpressionTestHelper
 
   RexNode getConstantNull()
   {
-    return rexBuilder.constantNull();
+    return rexBuilder.makeNullLiteral(createSqlType(SqlTypeName.NULL));
   }
 
   RexLiteral makeFlag(Enum flag)
@@ -237,7 +237,7 @@ public class ExpressionTestHelper
 
   RexNode makeAbstractCast(RelDataType type, RexNode exp)
   {
-    return rexBuilder.makeAbstractCast(type, exp);
+    return rexBuilder.makeAbstractCast(type, exp, false);
   }
 
   /**

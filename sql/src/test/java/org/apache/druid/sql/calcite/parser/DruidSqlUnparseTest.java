@@ -85,7 +85,7 @@ public class DruidSqlUnparseTest
     assertEquals(prettySqlQuery, sqlWriter.toSqlString().getSql());
   }
 
-  private final SqlWriter sqlWriter = new SqlPrettyWriter(CalciteSqlDialect.DEFAULT);
+  private final SqlWriter sqlWriter = new SqlPrettyWriter(SqlPrettyWriter.config().withDialect(CalciteSqlDialect.DEFAULT));
 
   private static DruidSqlParserImpl createTestParser(String parseString)
   {

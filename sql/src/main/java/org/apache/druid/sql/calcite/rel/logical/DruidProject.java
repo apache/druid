@@ -37,6 +37,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.sql.calcite.rel.CostEstimates;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * {@link DruidLogicalNode} convention node for {@link Project} plan node.
@@ -51,7 +52,7 @@ public class DruidProject extends Project implements DruidLogicalNode
       RelDataType rowType
   )
   {
-    super(cluster, traitSet, input, projects, rowType);
+    super(cluster, traitSet, List.of(), input, projects, rowType, Set.of());
     assert getConvention() instanceof DruidLogicalConvention;
   }
 

@@ -85,6 +85,7 @@ public class SqlParameterizerShuttle extends SqlShuttle
     }
     if (SqlTypeName.TIMESTAMP.equals(typeName) && paramBinding.value instanceof Long) {
       return SqlLiteral.createTimestamp(
+          SqlTypeName.TIMESTAMP,
           TimestampString.fromMillisSinceEpoch((Long) paramBinding.value),
           DruidTypeSystem.DEFAULT_TIMESTAMP_PRECISION,
           param.getParserPosition()

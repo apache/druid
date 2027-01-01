@@ -51,7 +51,7 @@ public class DruidTableScan extends TableScan implements DruidLogicalNode, Sourc
       RelOptTable table
   )
   {
-    super(cluster, traitSet, table);
+    super(cluster, traitSet, List.of(), table);
     assert getConvention() instanceof DruidLogicalConvention;
   }
 

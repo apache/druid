@@ -261,7 +261,7 @@ public class InformationSchema extends AbstractSchema
                       Iterables.concat(
                           FluentIterable.from(tableNames).transform(
                               tableName -> {
-                                final Table table = subSchema.getTable(tableName);
+                                final Table table = subSchema.tables().get(tableName);
                                 final boolean isJoinable;
                                 final boolean isBroadcast;
                                 if (table instanceof DruidTable) {
@@ -366,7 +366,7 @@ public class InformationSchema extends AbstractSchema
                                     @Override
                                     public Iterable<Object[]> apply(final String tableName)
                                     {
-                                      Table table = subSchema.getTable(tableName);
+                                      Table table = subSchema.tables().get(tableName);
                                       if (table == null) {
                                         // Table just disappeared.
                                         return null;
