@@ -84,7 +84,6 @@ abstract class BaseKubernetesTaskRunnerDockerTest extends IngestionSmokeTest imp
         .addServer(overlord)
         .addServer(broker)
         .addServer(eventCollector)
-        .addCommonProperty("druid.indexer.task.encapsulatedTask", "true")
         .addCommonProperty(
             "druid.extensions.loadList",
             "[\"druid-s3-extensions\", \"druid-kafka-indexing-service\","

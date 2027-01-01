@@ -1031,7 +1031,7 @@ the Overlord pod from `druid.indexer.runner.overlordNamespace` or `druid.indexer
 
 The Overlord sets the following runtime properties on every task pod it creates, so you only configure the task runner on the Overlord:
 
-- `druid.indexer.runner.type`: the Overlord's own value, such as `k8s`, `k8sAndWorker`, or `multik8s`. A peon only checks that this value contains `k8s`. If you set it for peons yourself, for example in a pod template's environment variables or in `druid.indexer.runner.javaOptsArray`, Druid keeps your value.
+- `druid.indexer.runner.type`: the Overlord's own value, such as `k8s`, `k8sAndWorker`, or `multik8s`. A peon only checks that this value contains `k8s`. If you set it for peons yourself in a pod template's environment variables or in `druid.indexer.runner.javaOptsArray`, Druid keeps your value. A value set in a mounted `runtime.properties` file is replaced with the one from the environment variable.
 - `druid.indexer.task.encapsulatedTask`: always `true`. A peon in a task pod must report its own status and push its own logs and reports, so Druid replaces any other value.
 
 With the `overlordSingleContainer` and `overlordMultiContainer` pod adapters, Druid passes these properties as `-D` options in the peon's `JAVA_OPTS` and as the `druid_indexer_runner_type` and `druid_indexer_task_encapsulatedTask` environment variables.
