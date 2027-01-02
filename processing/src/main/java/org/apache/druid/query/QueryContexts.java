@@ -37,7 +37,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 @PublicApi
@@ -48,51 +47,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String FINALIZE_KEY = "finalize";
-  /**
-   * @deprecated Use {@link QueryContextParameters#PRIORITY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String PRIORITY_KEY = "priority";
-  /**
-   * @deprecated Use {@link QueryContextParameters#LANE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String LANE_KEY = "lane";
-  /**
-   * @deprecated Use {@link QueryContextParameters#TIMEOUT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String TIMEOUT_KEY = "timeout";
-  /**
-   * @deprecated Use {@link QueryContextParameters#PER_SEGMENT_TIMEOUT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String PER_SEGMENT_TIMEOUT_KEY = "perSegmentTimeout";
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_SCATTER_GATHER_BYTES} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String MAX_SCATTER_GATHER_BYTES_KEY = "maxScatterGatherBytes";
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_QUEUED_BYTES} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String MAX_QUEUED_BYTES_KEY = "maxQueuedBytes";
-  /**
-   * @deprecated Use {@link QueryContextParameters#DEFAULT_TIMEOUT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String DEFAULT_TIMEOUT_KEY = "defaultTimeout";
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_SUBQUERY_ROWS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String MAX_SUBQUERY_ROWS_KEY = "maxSubqueryRows";
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_SUBQUERY_BYTES} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String MAX_SUBQUERY_BYTES_KEY = "maxSubqueryBytes";
   /**
    * @deprecated Use {@link QueryContextParameters#USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY} instead.
    */
@@ -143,30 +97,10 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String USE_FILTER_CNF_KEY = "useFilterCNF";
   /**
-   * @deprecated Use {@link QueryContextParameters#NUM_RETRIES_ON_MISSING_SEGMENTS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String NUM_RETRIES_ON_MISSING_SEGMENTS_KEY = "numRetriesOnMissingSegments";
-  /**
-   * @deprecated Use {@link QueryContextParameters#RETURN_PARTIAL_RESULTS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String RETURN_PARTIAL_RESULTS_KEY = "returnPartialResults";
-  /**
-   * @deprecated Use {@link QueryContextParameters#DEBUG} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String ENABLE_DEBUG = "debug";
-  /**
    * @deprecated Use {@link QueryContextParameters#BY_SEGMENT} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String BY_SEGMENT_KEY = "bySegment";
-  /**
-   * @deprecated Use {@link QueryContextParameters#BROKER_SERVICE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String BROKER_SERVICE_NAME = "brokerService";
   /**
    * @deprecated Use {@link QueryContextParameters#IN_SUB_QUERY_THRESHOLD} instead.
    */
@@ -198,20 +132,10 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String SERIALIZE_DATE_TIME_AS_LONG_INNER_KEY = "serializeDateTimeAsLongInner";
   /**
-   * @deprecated Use {@link QueryContextParameters#UNCOVERED_INTERVALS_LIMIT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String UNCOVERED_INTERVALS_LIMIT_KEY = "uncoveredIntervalsLimit";
-  /**
    * @deprecated Use {@link QueryContextParameters#MIN_TOP_N_THRESHOLD} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String MIN_TOP_N_THRESHOLD = "minTopNThreshold";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENGINE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String ENGINE = "engine";
   /**
    * Context parameter to enable/disable the extended filtered sum rewrite logic.
    *
@@ -231,20 +155,7 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String EXTENDED_FILTERED_SUM_REWRITE_ENABLED = "extendedFilteredSumRewrite";
 
-  // Unique identifier for the query, that is used to map the global shared resources (specifically merge buffers) to the
-  // query's runtime
-  /**
-   * @deprecated Use {@link QueryContextParameters#QUERY_RESOURCE_ID} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String QUERY_RESOURCE_ID = "queryResourceId";
-
   // SQL query context keys
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_QUERY_ID} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_QUERY_ID = "sqlQueryId";
   /**
    * @deprecated Use {@link QueryContextParameters#SQL_STRINGIFY_ARRAYS} instead.
    */
@@ -253,22 +164,10 @@ public class QueryContexts
 
   // Dart
   /**
-   * @deprecated Use {@link QueryContextParameters#DART_QUERY_ID} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_DART_QUERY_ID = "dartQueryId";
-  /**
    * @deprecated Use {@link QueryContextParameters#FULL_REPORT} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_FULL_REPORT = "fullReport";
-
-  // SQL statement resource specific keys
-  /**
-   * @deprecated Use {@link QueryContextParameters#EXECUTION_MODE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_EXECUTION_MODE = "executionMode";
 
   /**
    * @deprecated Use {@link QueryContextParameters#REALTIME_SEGMENTS_MODE} instead.
@@ -281,39 +180,12 @@ public class QueryContexts
   @Deprecated(since = "38.0.0", forRemoval = true)
   public static final boolean DEFAULT_REALTIME_SEGMENTS_ONLY = false;
 
-  /**
-   * @deprecated Use {@link QueryContextParameters#REALTIME_SEGMENTS_MODE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String REALTIME_SEGMENTS_MODE = "realtimeSegmentsMode";
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#REALTIME_SEGMENTS_MODE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final RealtimeSegmentsMode DEFAULT_REALTIME_SEGMENTS_MODE = RealtimeSegmentsMode.INCLUDE;
-
   // Defaults
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#BY_SEGMENT} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_BY_SEGMENT = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#PRIORITY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_PRIORITY = 0;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#UNCOVERED_INTERVALS_LIMIT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_UNCOVERED_INTERVALS_LIMIT = 0;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#DEFAULT_TIMEOUT}
-   * instead, for example {@link QueryContext#getOrDefault(QueryContextParameter)}.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final long DEFAULT_TIMEOUT_MILLIS = TimeUnit.MINUTES.toMillis(5);
   public static final long NO_TIMEOUT = 0;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_JOIN_FILTER_PUSH_DOWN} instead.
@@ -330,11 +202,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_ENABLE_JOIN_FILTER_REWRITE_VALUE_COLUMN_FILTERS = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENGINE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String DEFAULT_ENGINE = "native";
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_REWRITE_JOIN_TO_FILTER} instead.
    */
@@ -355,11 +222,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_USE_FILTER_CNF = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#DEBUG} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_DEBUG = false;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#IN_SUB_QUERY_THRESHOLD} instead.
    */
