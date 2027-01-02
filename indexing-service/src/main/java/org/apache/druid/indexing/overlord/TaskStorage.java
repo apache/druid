@@ -27,6 +27,7 @@ import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
+import org.apache.druid.metadata.TaskRecord;
 import org.apache.druid.metadata.TaskStorageQueryFilter;
 import org.joda.time.DateTime;
 
@@ -34,6 +35,7 @@ import javax.annotation.Nullable;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public interface TaskStorage
 {
@@ -174,16 +176,19 @@ public interface TaskStorage
   }
 
   /**
-   * Returns the statuses of the tasks that may match the filter.
+   * Returns the tasks that may match the filter, with at least the given fields.
    * Implementations that don't apply the filter may return a superset, since the caller applies its whole filter to the
    * returned tasks.
+   *
+   * @param fields fields to read, which must include those that the filter restricts
    */
-  default List<TaskStatusPlus> getTaskStatusPlusListWithFilter(
+  default List<TaskRecord> getTaskRecords(
       final Map<TaskLookupType, TaskLookup> taskLookups,
-      final TaskStorageQueryFilter filter
+      final TaskStorageQueryFilter filter,
+      final Set<TaskRecord.Field> fields
   )
   {
-    return getTaskStatusPlusList(taskLookups, null);
+    return getTaskStatusPlusList(taskLookups, null).stream().map(TaskRecord::fromTaskStatusPlus).toList();
   }
 
   /**

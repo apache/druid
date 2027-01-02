@@ -39,6 +39,7 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.metadata.LockFilterPolicy;
 import org.apache.druid.metadata.TaskLookup;
 import org.apache.druid.metadata.TaskLookup.TaskLookupType;
+import org.apache.druid.metadata.TaskRecord;
 import org.apache.druid.metadata.TaskStorageQueryFilter;
 import org.joda.time.Interval;
 
@@ -208,94 +209,11 @@ public class TaskQueryTool
       @Nullable String type
   )
   {
-    return getTaskStatusPlusList(
-        state,
-        createdTimeInterval,
-        maxCompletedTasks,
-        dataSource,
-        type,
-        null
-    );
-  }
-
-  public boolean supportsTaskStatusQueryFilter()
-  {
-    return storage.supportsTaskStatusQueryFilter();
-  }
-
-  public List<TaskStatusPlus> getTaskStatusPlusList(
-      final TaskStateLookup state,
-      final TaskStorageQueryFilter filter
-  )
-  {
-    final Optional<TaskRunner> taskRunner = taskMaster.getTaskRunner();
-    if (!taskRunner.isPresent()) {
-      throw notLeader();
-    }
-    final TaskRunner selectedTaskRunner = taskRunner.get();
-    final List<TaskStatusPlus> taskStatuses = getTaskStatusPlusListWithRunner(
-        state,
-        null,
-        null,
-        null,
-        null,
-        filter,
-        selectedTaskRunner
-    );
-    final Optional<TaskRunner> currentTaskRunner = taskMaster.getTaskRunner();
-    if (!taskMaster.isHalfOrFullLeader()
-        || !currentTaskRunner.isPresent()
-        || currentTaskRunner.get() != selectedTaskRunner) {
-      throw notLeader();
-    }
-    return taskStatuses;
-  }
-
-  /**
-   * The task runner exists only on the leader, and the task list mixes stored and running tasks, so a read that
-   * doesn't run entirely on the leader can't return a consistent list.
-   */
-  private static DruidException notLeader()
-  {
-    return DruidException.forPersona(DruidException.Persona.OPERATOR)
-                         .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
-                         .build("Overlord leadership changed while reading sys.tasks; retry the query");
-  }
-
-  private List<TaskStatusPlus> getTaskStatusPlusList(
-      final TaskStateLookup state,
-      @Nullable final String createdTimeInterval,
-      @Nullable final Integer maxCompletedTasks,
-      @Nullable final String dataSource,
-      @Nullable final String type,
-      @Nullable final TaskStorageQueryFilter filter
-  )
-  {
     Optional<TaskRunner> taskRunnerOptional = taskMaster.getTaskRunner();
     if (!taskRunnerOptional.isPresent()) {
       return Collections.emptyList();
     }
-    return getTaskStatusPlusListWithRunner(
-        state,
-        createdTimeInterval,
-        maxCompletedTasks,
-        dataSource,
-        type,
-        filter,
-        taskRunnerOptional.get()
-    );
-  }
-
-  private List<TaskStatusPlus> getTaskStatusPlusListWithRunner(
-      final TaskStateLookup state,
-      @Nullable final String createdTimeInterval,
-      @Nullable final Integer maxCompletedTasks,
-      @Nullable final String dataSource,
-      @Nullable final String type,
-      @Nullable final TaskStorageQueryFilter filter,
-      final TaskRunner taskRunner
-  )
-  {
+    final TaskRunner taskRunner = taskRunnerOptional.get();
 
     final Interval theInterval =
         createdTimeInterval == null ? null : Intervals.of(StringUtils.replace(createdTimeInterval, "_", "/"));
@@ -317,11 +235,9 @@ public class TaskQueryTool
         state,
         theInterval,
         maxCompletedTasks,
-        filter
+        null
     );
-    Stream<TaskStatusPlus> taskStatusPlusStream = filter == null
-                                                  ? storage.getTaskStatusPlusList(taskLookups, dataSource).stream()
-                                                  : storage.getTaskStatusPlusListWithFilter(taskLookups, filter).stream();
+    Stream<TaskStatusPlus> taskStatusPlusStream = storage.getTaskStatusPlusList(taskLookups, dataSource).stream();
     if (type != null) {
       taskStatusPlusStream = taskStatusPlusStream.filter(
           statusPlus -> type.equals(statusPlus == null ? null : statusPlus.getType())
@@ -346,7 +262,7 @@ public class TaskQueryTool
       taskStatusPlusStream = taskStatusPlusStream
           .filter(statusPlus -> runnerWorkItems.containsKey(statusPlus.getId()));
     }
-    final List<TaskStatusPlus> taskStatusPlusList = taskStatusPlusStream.collect(Collectors.toList());
+    final List<TaskStatusPlus> taskStatusPlusList = taskStatusPlusStream.toList();
 
     // Separate complete and active tasks from taskStorage.
     // Note that taskStorage can return only either complete tasks or active tasks per TaskLookupType.
@@ -393,17 +309,97 @@ public class TaskQueryTool
     return taskStatuses;
   }
 
+  public boolean supportsTaskStatusQueryFilter()
+  {
+    return storage.supportsTaskStatusQueryFilter();
+  }
+
+  /**
+   * Returns the recently completed and active tasks that may match the filter, with at least the given fields.
+   * Complete tasks come first, as in {@link #getTaskStatusPlusList}.
+   *
+   * @param fields fields to read, which must include those that the filter restricts
+   * @throws DruidException if this Overlord isn't the leader throughout the read
+   */
+  public List<TaskRecord> getTaskRecords(final TaskStorageQueryFilter filter, final Set<TaskRecord.Field> fields)
+  {
+    final Optional<TaskRunner> taskRunner = taskMaster.getTaskRunner();
+    if (!taskRunner.isPresent()) {
+      throw notLeader();
+    }
+
+    // Read storage before the task runner, as getTaskStatusPlusList does.
+    final List<TaskRecord> storedTasks = storage.getTaskRecords(createTaskLookups(TaskStateLookup.ALL, null, null, filter),
+                                                                filter,
+                                                                fields);
+
+    final List<TaskRecord> tasks = new ArrayList<>(storedTasks.size());
+    final List<TaskRecord> activeTasks = new ArrayList<>();
+    for (final TaskRecord task : storedTasks) {
+      (task.active() ? activeTasks : tasks).add(task);
+    }
+
+    final TaskRunner selectedTaskRunner = taskRunner.get();
+    if (fields.contains(TaskRecord.Field.RUNNER) && !activeTasks.isEmpty()) {
+      final Map<String, ? extends TaskRunnerWorkItem> workItems = getTaskRunnerWorkItems(selectedTaskRunner,
+                                                                                         TaskStateLookup.ALL,
+                                                                                         null,
+                                                                                         null);
+      activeTasks.replaceAll(task -> withRunnerState(task, workItems.get(task.id()), selectedTaskRunner));
+    }
+    tasks.addAll(activeTasks);
+
+    final Optional<TaskRunner> currentTaskRunner = taskMaster.getTaskRunner();
+    if (!taskMaster.isHalfOrFullLeader()
+        || !currentTaskRunner.isPresent()
+        || currentTaskRunner.get() != selectedTaskRunner) {
+      throw notLeader();
+    }
+
+    return tasks;
+  }
+
+  /**
+   * Returns an active task with what the task runner knows of it.
+   * A task that the runner doesn't have is waiting, so its error message is the last failure to get its locks, if any.
+   */
+  private TaskRecord withRunnerState(
+      final TaskRecord task,
+      @Nullable final TaskRunnerWorkItem workItem,
+      final TaskRunner taskRunner
+  )
+  {
+    if (workItem == null) {
+      final String lockFailure = task.errorMsg() == null ? getLastLockFailure(task.dataSource(), task.id()) : null;
+      return lockFailure == null ? task : task.withErrorMsg(lockFailure);
+    }
+    return task.withRunnerState(
+        workItem.getQueueInsertionTime().toString(),
+        taskRunner.getRunnerTaskState(task.id()), // this is racy for remoteTaskRunner
+        workItem.getLocation() // location in storage is only updated after the task is done.
+    );
+  }
+
+  /**
+   * The task runner exists only on the leader, and the task list mixes stored and running tasks, so a read that
+   * doesn't run entirely on the leader can't return a consistent list.
+   */
+  private static DruidException notLeader()
+  {
+    return DruidException.forPersona(DruidException.Persona.OPERATOR)
+                         .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
+                         .build("Overlord leadership changed while reading sys.tasks; retry the query");
+  }
+
   /**
    * Returns a copy of the given status of a WAITING task with the error message
    * set to the reason for its most recent failed lock attempt, if any.
    */
   private TaskStatusPlus withLastLockFailure(TaskStatusPlus statusPlus)
   {
-    if (statusPlus.getErrorMsg() != null || statusPlus.getDataSource() == null) {
-      return statusPlus;
-    }
-
-    final String lockFailure = taskLockbox.getLastLockFailure(statusPlus.getDataSource(), statusPlus.getId());
+    final String lockFailure = statusPlus.getErrorMsg() == null
+                               ? getLastLockFailure(statusPlus.getDataSource(), statusPlus.getId())
+                               : null;
     if (lockFailure == null) {
       return statusPlus;
     }
@@ -419,8 +415,18 @@ public class TaskQueryTool
         statusPlus.getDuration(),
         statusPlus.getLocation(),
         statusPlus.getDataSource(),
-        StringUtils.format("Last lock attempt failed: %s", lockFailure)
+        lockFailure
     );
+  }
+
+  /**
+   * Returns a message with the reason for the most recent failed lock attempt of a WAITING task, or null if none.
+   */
+  @Nullable
+  private String getLastLockFailure(@Nullable final String dataSource, final String taskId)
+  {
+    final String lockFailure = dataSource == null ? null : taskLockbox.getLastLockFailure(dataSource, taskId);
+    return lockFailure == null ? null : StringUtils.format("Last lock attempt failed: %s", lockFailure);
   }
 
   private static Map<TaskLookupType, TaskLookup> createTaskLookups(

@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -73,6 +74,8 @@ public abstract class SQLMetadataStorageActionHandler
 {
   private static final EmittingLogger log = new EmittingLogger(SQLMetadataStorageActionHandler.class);
   private static final String CONTEXT_KEY_IS_TRANSIENT = "isTransient";
+  private static final String COLUMNS_WITH_PAYLOAD = "id, status_payload, created_date, datasource, payload";
+  private static final String COLUMNS_WITHOUT_PAYLOAD = "id, status_payload, created_date, datasource, group_id, type";
 
   private final SQLMetadataConnector connector;
   private final ObjectMapper jsonMapper;
@@ -303,28 +306,20 @@ public abstract class SQLMetadataStorageActionHandler
     return getConnector().retryTransaction(
         (handle, status) -> {
           final List<TaskInfo> tasks = new ArrayList<>();
+          final SqlPredicateBuilder predicate = new SqlPredicateBuilder(dataSource, TaskStorageQueryFilter.NONE, true);
           for (Entry<TaskLookupType, TaskLookup> entry : taskLookups.entrySet()) {
             final Query<Map<String, Object>> query;
             switch (entry.getKey()) {
               case ACTIVE:
-                query = createActiveTaskStreamingQuery(
-                    handle,
-                    dataSource,
-                    TaskStorageQueryFilter.NONE,
-                    true
-                );
+                query = createActiveTaskStreamingQuery(handle, predicate, COLUMNS_WITH_PAYLOAD);
                 tasks.addAll(query.map(taskInfoMapper).list());
                 break;
               case COMPLETE:
-                CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
                 query = createCompletedTaskStreamingQuery(
                     handle,
-                    completeTaskLookup.getCreatedTimeStart(),
-                    completeTaskLookup.getCreatedTimeEnd(),
-                    completeTaskLookup.getMaxTaskStatuses(),
-                    dataSource,
-                    TaskStorageQueryFilter.NONE,
-                    true
+                    (CompleteTaskLookup) entry.getValue(),
+                    predicate,
+                    COLUMNS_WITH_PAYLOAD
                 );
                 tasks.addAll(query.map(taskInfoMapper).list());
                 break;
@@ -345,16 +340,17 @@ public abstract class SQLMetadataStorageActionHandler
       @Nullable String dataSource
   )
   {
-    return getTaskStatusList(taskLookups, dataSource, TaskStorageQueryFilter.NONE, shouldFetchPayload());
+    return getTaskStatusList(taskLookups, dataSource, shouldFetchPayload());
   }
 
   @Override
-  public List<TaskIdStatus> getTaskStatusListWithFilter(
+  public List<TaskRecord> getTaskRecords(
       final Map<TaskLookupType, TaskLookup> taskLookups,
-      final TaskStorageQueryFilter filter
+      final TaskStorageQueryFilter filter,
+      final Set<TaskRecord.Field> fields
   )
   {
-    return getTaskStatusList(taskLookups, null, filter, shouldFetchPayload());
+    return getTaskRecords(taskLookups, filter, fields, shouldFetchPayload());
   }
 
   /**
@@ -380,71 +376,146 @@ public abstract class SQLMetadataStorageActionHandler
       boolean fetchPayload
   )
   {
-    return getTaskStatusList(taskLookups, dataSource, TaskStorageQueryFilter.NONE, fetchPayload);
-  }
-
-  @VisibleForTesting
-  List<TaskIdStatus> getTaskStatusListWithFilter(
-      final Map<TaskLookupType, TaskLookup> taskLookups,
-      final TaskStorageQueryFilter filter,
-      final boolean fetchPayload
-  )
-  {
-    return getTaskStatusList(taskLookups, null, filter, fetchPayload);
-  }
-
-  private List<TaskIdStatus> getTaskStatusList(
-      final Map<TaskLookupType, TaskLookup> taskLookups,
-      @Nullable final String dataSource,
-      final TaskStorageQueryFilter filter,
-      final boolean fetchPayload
-  )
-  {
-    if (filter.matchesNothing()) {
-      return List.of();
-    }
     final ResultSetMapper<TaskIdStatus> resultSetMapper =
         fetchPayload ? taskStatusMapperFromPayload : taskStatusMapper;
+    final String columns = fetchPayload ? COLUMNS_WITH_PAYLOAD : COLUMNS_WITHOUT_PAYLOAD;
     return getConnector().retryTransaction(
         (handle, status) -> {
           final List<TaskIdStatus> taskMetadataInfos = new ArrayList<>();
+          final SqlPredicateBuilder predicate = new SqlPredicateBuilder(dataSource, TaskStorageQueryFilter.NONE, fetchPayload);
           for (Entry<TaskLookupType, TaskLookup> entry : taskLookups.entrySet()) {
-            final Query<Map<String, Object>> query;
-            switch (entry.getKey()) {
-              case ACTIVE:
-                if (!filter.includesActiveTasks()) {
-                  break;
-                }
-                query = createActiveTaskStreamingQuery(handle, dataSource, filter, fetchPayload);
-                taskMetadataInfos.addAll(query.map(resultSetMapper).list());
-                break;
-              case COMPLETE:
-                if (!filter.includesCompleteTasks()) {
-                  break;
-                }
-                CompleteTaskLookup completeTaskLookup = (CompleteTaskLookup) entry.getValue();
-                DateTime start = completeTaskLookup.getCreatedTimeStart();
-                DateTime end = completeTaskLookup.getCreatedTimeEnd();
-                Integer limit = completeTaskLookup.getMaxTaskStatuses();
-                query = createCompletedTaskStreamingQuery(
-                    handle,
-                    start,
-                    end,
-                    limit,
-                    dataSource,
-                    filter,
-                    fetchPayload
-                );
-                taskMetadataInfos.addAll(query.map(resultSetMapper).list());
-                break;
-              default:
-                throw new IAE("Unknown TaskLookupType: [%s]", entry.getKey());
-            }
+            final Query<Map<String, Object>> query = switch (entry.getKey()) {
+              case ACTIVE -> createActiveTaskStreamingQuery(handle, predicate, columns);
+              case COMPLETE -> createCompletedTaskStreamingQuery(
+                  handle,
+                  (CompleteTaskLookup) entry.getValue(),
+                  predicate,
+                  columns
+              );
+              default -> throw new IAE("Unknown TaskLookupType: [%s]", entry.getKey());
+            };
+            taskMetadataInfos.addAll(query.map(resultSetMapper).list());
           }
           return taskMetadataInfos;
         },
         SQLMetadataConnector.QUIET_RETRIES,
         SQLMetadataConnector.DEFAULT_MAX_TRIES
+    );
+  }
+
+  /**
+   * @param mayHaveUnmigratedRows whether some rows may have NULL type and group ID, which are then in the task payload
+   */
+  @VisibleForTesting
+  List<TaskRecord> getTaskRecords(
+      final Map<TaskLookupType, TaskLookup> taskLookups,
+      final TaskStorageQueryFilter filter,
+      final Set<TaskRecord.Field> fields,
+      final boolean mayHaveUnmigratedRows
+  )
+  {
+    if (filter.matchesNothing()) {
+      return List.of();
+    }
+    // The payload holds the whole task spec, so read it only for the fields that need it.
+    final boolean fetchPayload = mayHaveUnmigratedRows
+                                 && (fields.contains(TaskRecord.Field.TYPE)
+                                     || fields.contains(TaskRecord.Field.GROUP_ID));
+    final String columns = getTaskRecordColumns(fields, fetchPayload);
+    final SqlPredicateBuilder predicate = new SqlPredicateBuilder(null, filter, mayHaveUnmigratedRows);
+    return getConnector().retryTransaction(
+        (handle, status) -> {
+          final List<TaskRecord> tasks = new ArrayList<>();
+          for (final Entry<TaskLookupType, TaskLookup> entry : taskLookups.entrySet()) {
+            final boolean active = entry.getKey() == TaskLookupType.ACTIVE;
+            if (active ? !filter.includesActiveTasks() : !filter.includesCompleteTasks()) {
+              continue;
+            }
+            final Query<Map<String, Object>> query =
+                active
+                ? createActiveTaskStreamingQuery(handle, predicate, columns)
+                : createCompletedTaskStreamingQuery(handle, (CompleteTaskLookup) entry.getValue(), predicate, columns);
+            final ResultSetMapper<TaskRecord> mapper = (index, resultSet, context) -> toTaskRecord(resultSet, fields, active, fetchPayload);
+            tasks.addAll(query.map(mapper).list());
+          }
+          return tasks;
+        },
+        SQLMetadataConnector.QUIET_RETRIES,
+        SQLMetadataConnector.DEFAULT_MAX_TRIES
+    );
+  }
+
+  /**
+   * Returns the columns of the task table that hold the given fields.
+   */
+  private static String getTaskRecordColumns(final Set<TaskRecord.Field> fields, final boolean fetchPayload)
+  {
+    final List<String> columns = new ArrayList<>();
+    columns.add("id");
+    if (fields.contains(TaskRecord.Field.DATASOURCE)) {
+      columns.add("datasource");
+    }
+    if (fields.contains(TaskRecord.Field.CREATED_TIME)) {
+      columns.add("created_date");
+    }
+    if (fields.contains(TaskRecord.Field.STATUS)) {
+      columns.add("status_payload");
+    }
+    if (fetchPayload) {
+      columns.add("payload");
+    } else {
+      if (fields.contains(TaskRecord.Field.TYPE)) {
+        columns.add("type");
+      }
+      if (fields.contains(TaskRecord.Field.GROUP_ID)) {
+        columns.add("group_id");
+      }
+    }
+    return String.join(", ", columns);
+  }
+
+  /**
+   * Reads the current row, which has the columns of {@link #getTaskRecordColumns}.
+   */
+  private TaskRecord toTaskRecord(
+      final ResultSet resultSet,
+      final Set<TaskRecord.Field> fields,
+      final boolean active,
+      final boolean fetchPayload
+  ) throws SQLException
+  {
+    final String id = resultSet.getString("id");
+    final String type;
+    final String groupId;
+    TaskStatus status = null;
+    try {
+      if (fetchPayload) {
+        final ObjectNode payload = jsonMapper.readValue(resultSet.getBytes("payload"), ObjectNode.class);
+        type = payload.get("type").asText();
+        groupId = payload.get("groupId").asText();
+      } else {
+        type = fields.contains(TaskRecord.Field.TYPE) ? resultSet.getString("type") : null;
+        groupId = fields.contains(TaskRecord.Field.GROUP_ID) ? resultSet.getString("group_id") : null;
+      }
+      if (fields.contains(TaskRecord.Field.STATUS)) {
+        status = jsonMapper.readValue(resultSet.getBytes("status_payload"), TaskStatus.class);
+      }
+    }
+    catch (IOException e) {
+      log.error(e, "Could not deserialize the payload or status_payload of task[%s]", id);
+      throw new SQLException(e);
+    }
+    return TaskRecord.fromStorage(
+        id,
+        groupId,
+        type,
+        fields.contains(TaskRecord.Field.DATASOURCE) ? resultSet.getString("datasource") : null,
+        fields.contains(TaskRecord.Field.CREATED_TIME) ? resultSet.getString("created_date") : null,
+        active,
+        status == null ? null : status.getStatusCode(),
+        status == null ? 0 : status.getDuration(),
+        status == null ? null : status.getLocation(),
+        status == null ? null : status.getErrorMsg()
     );
   }
 
@@ -472,37 +543,29 @@ public abstract class SQLMetadataStorageActionHandler
   }
 
   /**
-   * Fetches completed tasks, selecting the task payload only while it is still needed to derive task type and group ID.
+   * Fetches completed tasks.
    * Uses streaming SQL query to avoid fetching too many rows at once into memory
    * @param handle db handle
-   * @param start inclusive lower bound on the created time of the tasks
-   * @param end exclusive upper bound on the created time of the tasks, or null if there is no upper bound
-   * @param maxNumStatuses most tasks to return, or null for no limit
-   * @param dataSource datasource of the legacy task APIs, or null to read every datasource
-   * @param filter candidate filter on the task table
-   * @param fetchPayload whether to select the task payload instead of the migrated task columns
+   * @param lookup range of created times to read, and most tasks to return
+   * @param predicate predicate on the task table
+   * @param columns columns of the task table to select
    * @return query for completed tasks of interest
    */
   private Query<Map<String, Object>> createCompletedTaskStreamingQuery(
       final Handle handle,
-      final DateTime start,
-      @Nullable final DateTime end,
-      @Nullable final Integer maxNumStatuses,
-      @Nullable final String dataSource,
-      final TaskStorageQueryFilter filter,
-      final boolean fetchPayload
+      final CompleteTaskLookup lookup,
+      final SqlPredicateBuilder predicate,
+      final String columns
   )
   {
-    final SqlPredicateBuilder filterSqlBuilder = new SqlPredicateBuilder(dataSource, filter, fetchPayload);
-    final String columns = fetchPayload
-                           ? "id, status_payload, created_date, datasource, payload"
-                           : "id, created_date, datasource, group_id, type, status_payload";
+    final DateTime end = lookup.getCreatedTimeEnd();
+    final Integer maxNumStatuses = lookup.getMaxTaskStatuses();
     String sql = StringUtils.format(
         "SELECT %s FROM %s "
         + "WHERE "
         + "active = FALSE AND created_date >= :start "
         + (end == null ? "" : "AND created_date < :end ")
-        + filterSqlBuilder.getSql()
+        + predicate.getSql()
         + "ORDER BY created_date DESC",
         columns,
         getEntryTable()
@@ -512,7 +575,7 @@ public abstract class SQLMetadataStorageActionHandler
       sql = decorateSqlWithLimit(sql);
     }
     Query<Map<String, Object>> query = handle.createQuery(sql)
-                                             .bind("start", start.toString())
+                                             .bind("start", lookup.getCreatedTimeStart().toString())
                                              .setFetchSize(connector.getStreamingFetchSize());
 
     if (end != null) {
@@ -521,34 +584,29 @@ public abstract class SQLMetadataStorageActionHandler
     if (maxNumStatuses != null) {
       query = query.bind("n", maxNumStatuses);
     }
-    return filterSqlBuilder.bind(query);
+    return predicate.bind(query);
   }
 
   protected abstract String decorateSqlWithLimit(String sql);
 
   /**
-   * Fetches active tasks, selecting the task payload only while it is still needed to derive task type and group ID.
+   * Fetches active tasks.
    * Uses streaming SQL query to avoid fetching too many rows at once into memory
    * @param handle db handle
-   * @param filter candidate filter on the task table
-   * @param fetchPayload whether to select the task payload instead of the migrated task columns
+   * @param predicate predicate on the task table
+   * @param columns columns of the task table to select
    * @return query for active tasks of interest
    */
   private Query<Map<String, Object>> createActiveTaskStreamingQuery(
       final Handle handle,
-      @Nullable final String dataSource,
-      final TaskStorageQueryFilter filter,
-      final boolean fetchPayload
+      final SqlPredicateBuilder predicate,
+      final String columns
   )
   {
-    final SqlPredicateBuilder filterSqlBuilder = new SqlPredicateBuilder(dataSource, filter, fetchPayload);
-    final String columns = fetchPayload
-                           ? "id, status_payload, payload, datasource, created_date"
-                           : "id, status_payload, group_id, type, datasource, created_date";
     final String sql = StringUtils.format(
         "SELECT %s FROM %s "
         + "WHERE "
-        + "active = TRUE " + filterSqlBuilder.getSql()
+        + "active = TRUE " + predicate.getSql()
         + "ORDER BY created_date",
         columns,
         entryTable
@@ -556,7 +614,7 @@ public abstract class SQLMetadataStorageActionHandler
 
     final Query<Map<String, Object>> query = handle.createQuery(sql)
                                                    .setFetchSize(connector.getStreamingFetchSize());
-    return filterSqlBuilder.bind(query);
+    return predicate.bind(query);
   }
 
   private class TaskStatusMapperFromPayload implements ResultSetMapper<TaskIdStatus>
