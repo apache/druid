@@ -157,23 +157,28 @@ public class UnnestCursorFactory implements CursorFactory
         if (cursor == null) {
           return null;
         }
-        final ColumnCapabilities capabilities = unnestColumn.capabilities(
-            cursor.getColumnSelectorFactory(),
-            unnestColumn.getOutputName()
-        );
+        final ColumnSelectorFactory baseSelectorFactory = cursor.getColumnSelectorFactory();
+        final ColumnCapabilities capabilities = unnestColumn.capabilities(baseSelectorFactory, unnestColumn.getOutputName());
         final Cursor unnestCursor;
 
         if (useDimensionCursor(capabilities)) {
-          unnestCursor = new UnnestDimensionCursor(
-              cursor,
-              cursor.getColumnSelectorFactory(),
-              unnestColumn
-          );
+          unnestCursor = new UnnestDimensionCursor(cursor, baseSelectorFactory, unnestColumn);
         } else {
+          final String input = getUnnestInputIfDirectAccess(unnestColumn);
+          final ColumnCapabilities inputCapabilities = input == null
+                                                       ? null
+                                                       : baseSelectorFactory.getColumnCapabilities(input);
+          // Match the dimension cursor for existing string inputs. The virtual column can report STRING even
+          // when the input column is absent.
+          final boolean preserveNullOrEmptyRows = capabilities != null
+                                                  && capabilities.is(ValueType.STRING)
+                                                  && inputCapabilities != null
+                                                  && inputCapabilities.is(ValueType.STRING);
           unnestCursor = new UnnestColumnValueSelectorCursor(
               cursor,
-              cursor.getColumnSelectorFactory(),
-              unnestColumn
+              baseSelectorFactory,
+              unnestColumn,
+              preserveNullOrEmptyRows
           );
         }
         return PostJoinCursor.wrap(
