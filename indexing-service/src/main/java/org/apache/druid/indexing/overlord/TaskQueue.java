@@ -40,7 +40,6 @@ import org.apache.druid.indexer.RunnerTaskState;
 import org.apache.druid.indexer.TaskInfo;
 import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.Counters;
-import org.apache.druid.indexing.common.TaskLock;
 import org.apache.druid.indexing.common.actions.TaskActionClientFactory;
 import org.apache.druid.indexing.common.task.IndexTaskUtils;
 import org.apache.druid.indexing.common.task.Task;
@@ -276,12 +275,10 @@ public class TaskQueue
           }
       );
       requestManagement();
-      // Remove any unacquired locks from storage (shutdown only clears entries for which a TaskLockPosse was acquired)
+      // Remove remaining locks from storage (shutdown does not remove them if the task has no TaskLockPosse)
       // This is called after requesting management as locks need to be cleared after notifyStatus is processed
       for (Task task : tasksToFail) {
-        for (TaskLock lock : taskStorage.getLocks(task.getId())) {
-          taskStorage.removeLock(task.getId(), lock);
-        }
+        taskStorage.removeAllLocks(task.getId());
       }
     }
     finally {
