@@ -21,6 +21,8 @@ package org.apache.druid.testing.embedded.compact;
 
 import org.apache.druid.catalog.guice.CatalogClientModule;
 import org.apache.druid.catalog.guice.CatalogCoordinatorModule;
+import org.apache.druid.client.indexing.ClientCompactionTaskQuery;
+import org.apache.druid.client.indexing.TaskPayloadResponse;
 import org.apache.druid.common.utils.IdUtils;
 import org.apache.druid.data.input.StringTuple;
 import org.apache.druid.data.input.impl.DimensionsSpec;
@@ -29,6 +31,7 @@ import org.apache.druid.data.input.impl.JsonInputFormat;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.data.input.impl.TimestampSpec;
 import org.apache.druid.indexer.CompactionEngine;
+import org.apache.druid.indexer.TaskStatusPlus;
 import org.apache.druid.indexer.partitions.DimensionRangePartitionsSpec;
 import org.apache.druid.indexer.partitions.DynamicPartitionsSpec;
 import org.apache.druid.indexer.partitions.HashedPartitionsSpec;
@@ -51,8 +54,10 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
+import org.apache.druid.msq.indexing.MSQWorkerTask;
 import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.filter.NotDimFilter;
@@ -226,6 +231,128 @@ public class CompactionSupervisorTest extends EmbeddedClusterTestBase
     Assertions.assertEquals(1, getNumSegmentsWith(Granularities.YEAR));
 
     verifyCompactedSegmentsHaveFingerprints(yearGranConfig);
+  }
+
+  @Test
+  public void test_msqCompaction_sizesMaxNumTasksFromCandidateInputBytes()
+  {
+    configureCompaction(CompactionEngine.MSQ, null);
+
+    // A tiny amount of data, far smaller than the default maxInputBytesPerWorker (512MiB).
+    runIngestionAtGranularity(
+        "DAY",
+        "2025-06-01T00:00:00.000Z,shirt,105"
+        + "\n2025-06-02T00:00:00.000Z,trousers,210"
+    );
+    Assertions.assertEquals(2, getNumSegmentsWith(Granularities.DAY));
+
+    // Configure a generous maxNumTasks that this tiny job doesn't actually need.
+    InlineSchemaDataSourceCompactionConfig monthGranularityConfig =
+        InlineSchemaDataSourceCompactionConfig
+            .builder()
+            .forDataSource(dataSource)
+            .withSkipOffsetFromLatest(Period.seconds(0))
+            .withGranularitySpec(
+                new UserCompactionTaskGranularityConfig(Granularities.MONTH, null, null)
+            )
+            .withTaskContext(Map.of(QueryContextParameters.MAX_NUM_TASKS.getName(), 10))
+            .withTuningConfig(
+                UserCompactionTaskQueryTuningConfig
+                    .builder()
+                    .partitionsSpec(new DynamicPartitionsSpec(null, null))
+                    .build()
+            )
+            .build();
+
+    runCompactionWithSpec(monthGranularityConfig);
+    waitForAllCompactionTasksToFinish();
+
+    Assertions.assertEquals(1, getNumSegmentsWith(Granularities.MONTH));
+
+    // The single worker that ran must still have read and written all the rows, not just fewer of them.
+    cluster.callApi().waitForAllSegmentsToBeAvailable(dataSource, coordinator, broker);
+    Assertions.assertEquals(2, getTotalRowCount());
+
+    ClientCompactionTaskQuery compactionTask = getLatestCompactionTaskPayload();
+    Assertions.assertEquals(
+        2,
+        compactionTask.getContext().get(QueryContextParameters.MAX_NUM_TASKS.getName()),
+        "maxNumTasks should be sized down from the configured 10 to fit this tiny job"
+    );
+    Assertions.assertEquals(
+        "auto",
+        compactionTask.getContext().get(QueryContextParameters.TASK_ASSIGNMENT_STRATEGY.getName())
+    );
+
+    // The sized-down maxNumTasks and taskAssignment=auto should mean only 1 worker task actually ran for this
+    // tiny job, not the 9 workers the originally configured maxNumTasks:10 would have allowed.
+    long numWorkerTasks = cluster.callApi()
+                                 .getTasks(dataSource, "complete")
+                                 .stream()
+                                 .filter(task -> MSQWorkerTask.TYPE.equals(task.getType()))
+                                 .count();
+    Assertions.assertEquals(1, numWorkerTasks, "expected exactly 1 MSQ worker task to be launched for this tiny job");
+  }
+
+  @Test
+  public void test_msqCompaction_largeAvgSegmentSize_usesMaxStrategy()
+  {
+    configureCompaction(CompactionEngine.MSQ, null);
+
+    // 2 segments (one per day), 5 rows each. Average rows/segment (5) exceeds the maxRowsPerSegment target (2)
+    // configured below, so this should pick MAX over AUTO regardless of actual segment byte sizes.
+    runIngestionAtGranularity(
+        "DAY",
+        "2025-06-01T00:00:00.000Z,shirt,105\n"
+        + "2025-06-01T01:00:00.000Z,hat,110\n"
+        + "2025-06-01T02:00:00.000Z,shirt,115\n"
+        + "2025-06-01T03:00:00.000Z,hat,120\n"
+        + "2025-06-01T04:00:00.000Z,shirt,125\n"
+        + "2025-06-02T00:00:00.000Z,trousers,210\n"
+        + "2025-06-02T01:00:00.000Z,hat,215\n"
+        + "2025-06-02T02:00:00.000Z,trousers,220\n"
+        + "2025-06-02T03:00:00.000Z,hat,225\n"
+        + "2025-06-02T04:00:00.000Z,trousers,230"
+    );
+    Assertions.assertEquals(2, getNumSegmentsWith(Granularities.DAY));
+
+    InlineSchemaDataSourceCompactionConfig monthGranularityConfig =
+        InlineSchemaDataSourceCompactionConfig
+            .builder()
+            .forDataSource(dataSource)
+            .withSkipOffsetFromLatest(Period.seconds(0))
+            .withGranularitySpec(
+                new UserCompactionTaskGranularityConfig(Granularities.MONTH, null, null)
+            )
+            .withTaskContext(Map.of(
+                QueryContextParameters.MAX_NUM_TASKS.getName(), 10,
+                QueryContextParameters.TASK_ASSIGNMENT_STRATEGY.getName(), "auto"
+            ))
+            .withTuningConfig(
+                UserCompactionTaskQueryTuningConfig
+                    .builder()
+                    .partitionsSpec(new DynamicPartitionsSpec(2, null))
+                    .build()
+            )
+            .build();
+
+    runCompactionWithSpec(monthGranularityConfig);
+    waitForAllCompactionTasksToFinish();
+
+    // The job still completes correctly: all rows survive, just not sized down to a tight worker count.
+    cluster.callApi().waitForAllSegmentsToBeAvailable(dataSource, coordinator, broker);
+    Assertions.assertEquals(10, getTotalRowCount());
+
+    ClientCompactionTaskQuery compactionTask = getLatestCompactionTaskPayload();
+    Assertions.assertEquals(
+        10,
+        compactionTask.getContext().get(QueryContextParameters.MAX_NUM_TASKS.getName()),
+        "maxNumTasks should be left as configured since the output partition count can't be predicted"
+    );
+    Assertions.assertEquals(
+        "max",
+        compactionTask.getContext().get(QueryContextParameters.TASK_ASSIGNMENT_STRATEGY.getName())
+    );
   }
 
   @MethodSource("getPolicyAndPartition")
@@ -1227,6 +1354,21 @@ public class CompactionSupervisorTest extends EmbeddedClusterTestBase
   private void runCompactionWithSpec(DataSourceCompactionConfig config)
   {
     cluster.callApi().postSupervisor(new CompactionSupervisorSpec(config, false, null));
+  }
+
+  /**
+   * Fetches the payload of the most recently completed "compact" task for {@link #dataSource}.
+   */
+  private ClientCompactionTaskQuery getLatestCompactionTaskPayload()
+  {
+    List<TaskStatusPlus> tasks = cluster.callApi().getTasks(dataSource, "complete");
+    String compactTaskId = tasks.stream()
+                                 .filter(task -> "compact".equals(task.getType()))
+                                 .map(TaskStatusPlus::getId)
+                                 .findFirst()
+                                 .orElseThrow();
+    TaskPayloadResponse response = cluster.callApi().onLeaderOverlord(o -> o.taskPayload(compactTaskId));
+    return (ClientCompactionTaskQuery) response.getPayload();
   }
 
   private void pauseCompaction(DataSourceCompactionConfig config)
