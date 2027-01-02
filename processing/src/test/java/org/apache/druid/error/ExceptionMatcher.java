@@ -84,9 +84,22 @@ public class ExceptionMatcher
     }
   }
 
+  /**
+   * Asserts {@code actual} is non-null and that the class passed to {@link #of} appears
+   * somewhere in its cause chain, then applies all configured expectations. The chain-walk
+   * (rather than strict {@link Class#isInstance}) accommodates Druid callers that submit
+   * SQL through a client which wraps the underlying HTTP failure in a {@link RuntimeException}
+   * before surfacing it - the matcher still rejects a mismatched exception type, but accepts
+   * the expected type at any depth.
+   */
   public void assertThat(final Throwable actual)
   {
     Assertions.assertNotNull(actual);
+    Assertions.assertTrue(
+        Throwables.getCausalChain(actual).stream().anyMatch(clazz::isInstance),
+        () -> "expected exception of type " + clazz.getName()
+              + " in the cause chain, but got " + actual.getClass().getName() + ": " + actual
+    );
     assertions.forEach(assertion -> assertion.accept(actual));
   }
 

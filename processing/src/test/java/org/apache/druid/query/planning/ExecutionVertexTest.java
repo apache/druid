@@ -22,6 +22,7 @@ package org.apache.druid.query.planning;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.data.input.StringTuple;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
@@ -48,6 +49,7 @@ import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.query.policy.RowFilterPolicy;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
+import org.apache.druid.query.union.UnionQuery;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentMapFunction;
 import org.apache.druid.segment.VirtualColumn;
@@ -160,6 +162,16 @@ public class ExecutionVertexTest
     Assertions.assertThrows(DruidException.class, () -> ev.getBaseTableDataSource());
     Assertions.assertEquals(new MultipleIntervalSegmentSpec(MILLENIUM_INTERVALS), ev.getEffectiveQuerySegmentSpec());
     Assertions.assertFalse(ev.isSegmentMapFunctionExpensive());
+  }
+
+  @Test
+  public void testUnionQueryIsNotAnExecutionVertex()
+  {
+    final UnionQuery unionQuery = new UnionQuery(ImmutableList.of(makeScanQuery(TABLE_FOO), makeScanQuery(TABLE_BAR)));
+
+    DruidExceptionMatcher.defensive()
+                         .expectMessageContains("Can't traverse a query[")
+                         .assertThrowsAndMatches(() -> ExecutionVertex.of(unionQuery));
   }
 
   @Test

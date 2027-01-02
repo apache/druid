@@ -37,6 +37,7 @@ import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.spec.MultipleIntervalSegmentSpec;
 import org.apache.druid.query.spec.QuerySegmentSpec;
+import org.apache.druid.query.union.UnionQuery;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.segment.join.JoinConditionAnalysis;
@@ -360,6 +361,137 @@ public class RequireTimeConditionAnalyzerTest
   {
     final ScanQuery inner = scan(TABLE_FOO, ETERNITY);
     final ScanQuery outer = scan(new QueryDataSource(inner), BOUNDED);
+    final RequireTimeConditionAnalyzer.Result result = RequireTimeConditionAnalyzer.analyze(outer);
+    Assertions.assertFalse(result.isSatisfied());
+    Assertions.assertEquals("foo", result.getLeafName());
+    Assertions.assertEquals(RequireTimeConditionAnalyzer.Position.NESTED_SUBQUERY, result.getPosition());
+  }
+
+  // ---------------------------------------------------------------------
+  // UnionQuery coverage (Apache Druid #17407 / #20441 follow-up).
+  //
+  // Before the ExecutionVertexShuttle UnionQuery dispatch, any shape that
+  // produced `scan -> QueryDataSource -> UnionQuery{queries:[...]}` under
+  // the decoupled planner crashed in traverse(Query) with a defensive
+  // "Can't traverse a query[...]" because UnionQuery does not extend
+  // BaseQuery. These tests pin the traversal contract: the walker descends
+  // into each branch, enforces requireTimeCondition per branch, and does
+  // not throw.
+  // ---------------------------------------------------------------------
+
+  @Test
+  public void testUnionQueryWithAllBranchesBoundedIsSatisfied()
+  {
+    // scan(ETERNITY) -> QueryDataSource -> UnionQuery[ scan(foo, BOUNDED), scan(bar, BOUNDED) ].
+    // Decoupled-planner shape for `(SELECT ... WHERE time>...) UNION ALL (SELECT ... WHERE time>...) LIMIT n`.
+    // Before the shuttle fix the traversal threw DruidException.defensive. After the fix the walker
+    // descends into each branch, each branch's own query owns the physical scan at runtime, and both
+    // are bounded.
+    final ScanQuery branch1 = scan(TABLE_FOO, BOUNDED);
+    final ScanQuery branch2 = scan(TABLE_BAR, BOUNDED);
+    final UnionQuery union = new UnionQuery(ImmutableList.of(branch1, branch2));
+    final ScanQuery outer = scan(new QueryDataSource(union), ETERNITY);
+    Assertions.assertTrue(RequireTimeConditionAnalyzer.hasTimeFilterOnAllLegs(outer));
+  }
+
+  @Test
+  public void testUnionQueryWithOneUnboundedBranchIsNotSatisfied()
+  {
+    // Same shape as above but the second branch is unbounded. The walker must visit both branches
+    // (not short-circuit at the UnionQuery) and report the first offending branch's leaf.
+    final ScanQuery branch1 = scan(TABLE_FOO, BOUNDED);
+    final ScanQuery branch2 = scan(TABLE_BAR, ETERNITY);
+    final UnionQuery union = new UnionQuery(ImmutableList.of(branch1, branch2));
+    final ScanQuery outer = scan(new QueryDataSource(union), ETERNITY);
+    final RequireTimeConditionAnalyzer.Result result = RequireTimeConditionAnalyzer.analyze(outer);
+    Assertions.assertFalse(result.isSatisfied());
+    Assertions.assertEquals("bar", result.getLeafName());
+    Assertions.assertEquals(RequireTimeConditionAnalyzer.Position.NESTED_SUBQUERY, result.getPosition());
+  }
+
+  @Test
+  public void testNestedUnionQueryRecursesThroughBranches()
+  {
+    // Nested union: outer UnionQuery has one branch that is itself a UnionQuery.
+    // Walker must recurse via visitUnionQuery for the inner union too. One leaf is unbounded;
+    // the first offender encountered (TABLE_BAR) is reported.
+    final ScanQuery innerB1 = scan(TABLE_FOO, BOUNDED);
+    final ScanQuery innerB2 = scan(TABLE_BAR, ETERNITY);
+    final UnionQuery innerUnion = new UnionQuery(ImmutableList.of(innerB1, innerB2));
+    final ScanQuery outerBranch = scan(TABLE_FOO, BOUNDED);
+    final UnionQuery outerUnion = new UnionQuery(ImmutableList.of(outerBranch, innerUnion));
+    final ScanQuery outer = scan(new QueryDataSource(outerUnion), ETERNITY);
+    final RequireTimeConditionAnalyzer.Result result = RequireTimeConditionAnalyzer.analyze(outer);
+    Assertions.assertFalse(result.isSatisfied());
+    Assertions.assertEquals("bar", result.getLeafName());
+  }
+
+  @Test
+  public void testUnionQueryOnJoinRightLegWithAllBranchesBoundedIsSatisfied()
+  {
+    // Edge case 4: UNION ALL appears as the right side of a JOIN.
+    // Shape: outer(BOUNDED) -> Join( left=TABLE_FOO, right=QueryDataSource(UnionQuery[branch1, branch2]) ).
+    // Before the shuttle fix, descending into the right-side QueryDataSource hit the UnionQuery
+    // and threw. After the fix, the UnionQuery is descended; each branch's own bounded scan is
+    // the innermost query ancestor of its leaf, so the per-branch bound satisfies the check even
+    // though the right-leg boundary is crossed above. Mirrors
+    // testJoinRightLegHasOwnBoundedInnerQueryIsSatisfied but with a UnionQuery wrapper.
+    final ScanQuery branch1 = scan(TABLE_FOO, BOUNDED);
+    final ScanQuery branch2 = scan(TABLE_BAR, BOUNDED);
+    final UnionQuery union = new UnionQuery(ImmutableList.of(branch1, branch2));
+    final QueryDataSource rightLeg = new QueryDataSource(union);
+    final ScanQuery outer = scan(join(TABLE_FOO, rightLeg), BOUNDED);
+    Assertions.assertTrue(RequireTimeConditionAnalyzer.hasTimeFilterOnAllLegs(outer));
+  }
+
+  @Test
+  public void testUnionQueryOnJoinRightLegWithUnboundedBranchIsNotSatisfied()
+  {
+    // Negative variant of the JOIN-right-side UNION case: one branch has no time filter.
+    // The branch itself is the innermost query ancestor of its leaf; its ETERNITY spec
+    // makes it unbounded, so the leaf is rejected. Walker must reach the branch rather
+    // than crashing at the UnionQuery or short-circuiting at the join-right boundary.
+    final ScanQuery branch1 = scan(TABLE_FOO, BOUNDED);
+    final ScanQuery branch2 = scan(TABLE_BAR, ETERNITY);
+    final UnionQuery union = new UnionQuery(ImmutableList.of(branch1, branch2));
+    final QueryDataSource rightLeg = new QueryDataSource(union);
+    final ScanQuery outer = scan(join(TABLE_FOO, rightLeg), BOUNDED);
+    final RequireTimeConditionAnalyzer.Result result = RequireTimeConditionAnalyzer.analyze(outer);
+    Assertions.assertFalse(result.isSatisfied());
+    Assertions.assertEquals("bar", result.getLeafName());
+  }
+
+  @Test
+  public void testUnionQueryBranchWithInnerSubqueryBoundedAtInnermostIsSatisfied()
+  {
+    // Edge case 2: a subquery inside a union branch.
+    // Shape: scan(ETERNITY) -> QueryDataSource -> UnionQuery[
+    //           scan(ETERNITY) -> QueryDataSource -> scan(TABLE_FOO, BOUNDED),
+    //           scan(TABLE_BAR, BOUNDED)
+    //        ].
+    // Inside the first branch, the leaf's innermost query ancestor is the inner bounded scan
+    // (classical nested-subquery rule from testNestedSubqueryWithBoundedInnerIsSatisfied).
+    // Walker must traverse the union, then descend the branch's own QueryDataSource all the way
+    // to the inner bounded scan.
+    final ScanQuery innerBranchInner = scan(TABLE_FOO, BOUNDED);
+    final ScanQuery innerBranchOuter = scan(new QueryDataSource(innerBranchInner), ETERNITY);
+    final ScanQuery otherBranch = scan(TABLE_BAR, BOUNDED);
+    final UnionQuery union = new UnionQuery(ImmutableList.of(innerBranchOuter, otherBranch));
+    final ScanQuery outer = scan(new QueryDataSource(union), ETERNITY);
+    Assertions.assertTrue(RequireTimeConditionAnalyzer.hasTimeFilterOnAllLegs(outer));
+  }
+
+  @Test
+  public void testUnionQueryBranchWithInnerSubqueryUnboundedAtInnermostIsNotSatisfied()
+  {
+    // Mirror of the above: the inner scan is unbounded. The innermost-query-owns-the-scan rule
+    // (see testBoundedOuterOverUnboundedQueryDataSourceIsNotSatisfied) rejects the leaf even
+    // though the branch's own outer scan is bounded.
+    final ScanQuery innerBranchInner = scan(TABLE_FOO, ETERNITY);
+    final ScanQuery innerBranchOuter = scan(new QueryDataSource(innerBranchInner), BOUNDED);
+    final ScanQuery otherBranch = scan(TABLE_BAR, BOUNDED);
+    final UnionQuery union = new UnionQuery(ImmutableList.of(innerBranchOuter, otherBranch));
+    final ScanQuery outer = scan(new QueryDataSource(union), ETERNITY);
     final RequireTimeConditionAnalyzer.Result result = RequireTimeConditionAnalyzer.analyze(outer);
     Assertions.assertFalse(result.isSatisfied());
     Assertions.assertEquals("foo", result.getLeafName());

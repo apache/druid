@@ -25,6 +25,7 @@ import org.apache.druid.query.BaseQuery;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryDataSource;
+import org.apache.druid.query.union.UnionQuery;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -87,6 +88,8 @@ abstract class ExecutionVertexShuttle
         if (oldDataSource != newDataSource) {
           query = baseQuery.withDataSource(newDataSource);
         }
+      } else if (query instanceof UnionQuery) {
+        return visitUnionQuery((UnionQuery) query);
       } else {
         throw DruidException.defensive("Can't traverse a query[%s]!", query);
       }
@@ -141,4 +144,17 @@ abstract class ExecutionVertexShuttle
   protected abstract DataSource visit(DataSource dataSource, boolean leaf);
 
   protected abstract Query<?> visitQuery(Query<?> query);
+
+  /**
+   * Called when {@link #traverse(Query)} encounters a {@link UnionQuery}.
+   *
+   * <p>By default, rejects the union because it has no single base datasource or effective interval.
+   *
+   * <p>Subclasses that need to see the member queries must override this method
+   * and call {@link #traverse(Query)} on each of {@code query.getQueries()}.
+   */
+  protected Query<?> visitUnionQuery(UnionQuery query)
+  {
+    throw DruidException.defensive("Can't traverse a query[%s]!", query);
+  }
 }
