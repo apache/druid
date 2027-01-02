@@ -23,8 +23,17 @@ import org.apache.calcite.avatica.remote.TypedValue;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelShuttle;
 import org.apache.calcite.rel.RelVisitor;
+import org.apache.calcite.rel.core.Collect;
+import org.apache.calcite.rel.core.Combine;
+import org.apache.calcite.rel.core.ConditionalCorrelate;
+import org.apache.calcite.rel.core.Sample;
+import org.apache.calcite.rel.core.Snapshot;
+import org.apache.calcite.rel.core.SortExchange;
 import org.apache.calcite.rel.core.TableFunctionScan;
 import org.apache.calcite.rel.core.TableScan;
+import org.apache.calcite.rel.core.TableSpool;
+import org.apache.calcite.rel.core.Uncollect;
+import org.apache.calcite.rel.core.Window;
 import org.apache.calcite.rel.logical.LogicalAggregate;
 import org.apache.calcite.rel.logical.LogicalAsofJoin;
 import org.apache.calcite.rel.logical.LogicalCalc;
@@ -179,6 +188,60 @@ public class RelParameterizerShuttle implements RelShuttle
   public RelNode visit(LogicalRepeatUnion logicalRepeatUnion)
   {
     return bindRel(logicalRepeatUnion);
+  }
+
+  @Override
+  public RelNode visit(Window window)
+  {
+    return bindRel(window);
+  }
+
+  @Override
+  public RelNode visit(Snapshot snapshot)
+  {
+    return bindRel(snapshot);
+  }
+
+  @Override
+  public RelNode visit(Collect collect)
+  {
+    return bindRel(collect);
+  }
+
+  @Override
+  public RelNode visit(Sample sample)
+  {
+    return bindRel(sample);
+  }
+
+  @Override
+  public RelNode visit(Uncollect uncollect)
+  {
+    return bindRel(uncollect);
+  }
+
+  @Override
+  public RelNode visit(Combine combine)
+  {
+    return bindRel(combine);
+  }
+
+  @Override
+  public RelNode visit(ConditionalCorrelate conditionalCorrelate)
+  {
+    return bindRel(conditionalCorrelate);
+  }
+
+  @Override
+  public RelNode visit(SortExchange sortExchange)
+  {
+    return bindRel(sortExchange);
+  }
+
+  @Override
+  public RelNode visit(TableSpool tableSpool)
+  {
+    return bindRel(tableSpool);
   }
 
   @Override

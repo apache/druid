@@ -24,8 +24,10 @@ import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.type.BasicSqlType;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.druid.error.InvalidSqlInput;
 
 import javax.annotation.Nullable;
 import java.util.Objects;
@@ -56,9 +58,21 @@ public class OffsetLimit
 
   public static OffsetLimit fromSort(Sort sort)
   {
-    final long offset = sort.offset == null ? 0 : (long) RexLiteral.intValue(sort.offset);
-    final Long limit = sort.fetch == null ? null : (long) RexLiteral.intValue(sort.fetch);
+    final long offset = sort.offset == null ? 0 : (long) literalIntValue(sort.offset, "OFFSET");
+    final Long limit = sort.fetch == null ? null : (long) literalIntValue(sort.fetch, "LIMIT");
     return new OffsetLimit(offset, limit);
+  }
+
+  /**
+   * Returns the value of an OFFSET or LIMIT.
+   * The parser accepts expressions such as {@code OFFSET 1 + 1}, but Druid only supports literals.
+   */
+  private static int literalIntValue(final RexNode node, final String clause)
+  {
+    if (!RexUtil.isLiteral(node, true)) {
+      throw InvalidSqlInput.exception("%s must be a literal, got expression [%s]", clause, node);
+    }
+    return RexLiteral.intValue(node);
   }
 
   public boolean hasOffset()

@@ -31,6 +31,7 @@ import org.apache.calcite.util.TimeString;
 import org.apache.calcite.util.TimestampString;
 import org.apache.druid.error.DruidExceptionMatcher;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.sql.calcite.planner.DruidTypeFactory;
 import org.apache.druid.sql.calcite.planner.DruidTypeSystem;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.testing.InitializedNullHandlingTest;
@@ -94,11 +95,13 @@ public class DruidLogicalValuesRuleTest
 
     private static RexLiteral makeLiteral(Comparable<?> val, SqlTypeName typeName, Class<?> javaType)
     {
+      // The planner uses this type factory, which resolves REAL to DOUBLE.
+      final RelDataTypeFactory typeFactory = new DruidTypeFactory(DruidTypeSystem.INSTANCE);
       final RelDataType type =
           typeName == SqlTypeName.DECIMAL
-          ? DruidTypeSystem.TYPE_FACTORY.createSqlType(typeName, 10, 2)
-          : DruidTypeSystem.TYPE_FACTORY.createSqlType(typeName);
-      return (RexLiteral) new RexBuilder(DruidTypeSystem.TYPE_FACTORY).makeLiteral(
+          ? typeFactory.createSqlType(typeName, 10, 2)
+          : typeFactory.createSqlType(typeName);
+      return (RexLiteral) new RexBuilder(typeFactory).makeLiteral(
           typeName == SqlTypeName.DECIMAL && val != null ? new BigDecimal(String.valueOf(val)) : val,
           type,
           false

@@ -89,6 +89,12 @@ public class CastOperatorConversion implements SqlOperatorConversion
           Calcites.getColumnTypeForRelDataType(operand.getType()),
           rexNode.getType()
       );
+    } else if (SqlTypeName.INTERVAL_TYPES.contains(fromType) && SqlTypeName.EXACT_TYPES.contains(toType)) {
+      return castIntervalToExactNumeric(
+          operandExpression,
+          operand.getType(),
+          Calcites.getColumnTypeForRelDataType(rexNode.getType())
+      );
     } else {
       // Handle other casts. If either type is ANY, use the other type instead. If both are ANY, this means nulls
       // downstream, Druid will try its best
@@ -203,6 +209,46 @@ public class CastOperatorConversion implements SqlOperatorConversion
         },
         ImmutableList.of(operand)
     );
+  }
+
+  /**
+   * Returns an expression that converts the representation of an interval (milliseconds for day-time intervals and months
+   * for year-month intervals) to a number of the interval's end unit.
+   * This is the inverse of {@link #castNumericToInterval}.
+   *
+   * TIMESTAMPDIFF relies on this. Prior to Calcite 1.43, Calcite did the scaling itself when it created the cast.
+   */
+  private static DruidExpression castIntervalToExactNumeric(
+      final DruidExpression operand,
+      final RelDataType fromType,
+      final ColumnType toDruidType
+  )
+  {
+    final BigDecimal divider = fromType.getSqlTypeName().getEndUnit().multiplier;
+    final DruidExpression scaled;
+
+    if (divider.compareTo(BigDecimal.ONE) != 0) {
+      scaled = DruidExpression.ofFunctionCall(
+          ColumnType.LONG,
+          "div",
+          ImmutableList.of(
+              operand,
+              DruidExpression.ofLiteral(ColumnType.LONG, divider.toPlainString())
+          )
+      );
+    } else {
+      scaled = operand;
+    }
+
+    if (ColumnType.LONG.equals(toDruidType)) {
+      return scaled;
+    } else {
+      return scaled.map(
+          Function.identity(),
+          expression -> StringUtils.format("CAST(%s, '%s')", expression, ExpressionType.fromColumnType(toDruidType)),
+          toDruidType
+      );
+    }
   }
 
   private static DruidExpression castDateTimeToChar(

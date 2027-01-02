@@ -28,6 +28,7 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelRecordType;
 import org.apache.calcite.runtime.CalciteContextException;
 import org.apache.calcite.runtime.CalciteException;
+import org.apache.calcite.runtime.Resources;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlCharStringLiteral;
@@ -128,7 +129,12 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
   }
 
   @Override
-  public void validateWindow(SqlNode windowOrId, SqlValidatorScope scope, @Nullable SqlCall call)
+  public void validateWindow(
+      SqlNode windowOrId,
+      SqlValidatorScope scope,
+      @Nullable SqlCall call,
+      @Nullable SqlNodeList groupOrderList
+  )
   {
     if (isSqlCallDistinct(call)) {
       throw buildCalciteContextException("DISTINCT is not supported for window functions", windowOrId);
@@ -176,7 +182,7 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
       );
     }
 
-    super.validateWindow(windowOrId, scope, call);
+    super.validateWindow(windowOrId, scope, call, groupOrderList);
   }
 
   /**
@@ -965,6 +971,49 @@ public class DruidSqlValidator extends BaseDruidSqlValidator
     }
 
     return call;
+  }
+
+  /**
+   * Restores the names of complex types in error messages.
+   *
+   * Since Calcite 1.43, {@link SqlCall#getCallSignature} describes operands using {@link SqlTypeUtil#asSqlType}, which
+   * returns an empty string for {@link RowSignatures.ComplexSqlType}.
+   * Without this, messages would say "{@code SUM(<>)}" rather than "{@code SUM(<COMPLEX<HYPERUNIQUE>>)}".
+   */
+  @Override
+  public CalciteContextException newValidationError(
+      final SqlNode node,
+      final Resources.ExInst<SqlValidatorException> e
+  )
+  {
+    if (node instanceof SqlCall) {
+      final SqlCall call = (SqlCall) node;
+      final List<String> calciteTypes = new ArrayList<>();
+      final List<String> druidTypes = new ArrayList<>();
+
+      for (final SqlNode operand : call.getOperandList()) {
+        final RelDataType type = operand == null ? null : getValidatedNodeTypeIfKnown(operand);
+        if (type != null) {
+          final String calciteType = SqlTypeUtil.asSqlType(type, SqlTypeUtil.NullabilityDisplay.DoNotDisplay);
+          calciteTypes.add(calciteType);
+          druidTypes.add(type instanceof RowSignatures.ComplexSqlType ? type.toString() : calciteType);
+        }
+      }
+
+      if (!calciteTypes.equals(druidTypes)) {
+        final String message = e.str();
+        final String fixedMessage = StringUtils.replace(
+            message,
+            SqlUtil.getOperatorSignature(call.getOperator(), calciteTypes),
+            SqlUtil.getOperatorSignature(call.getOperator(), druidTypes)
+        );
+        if (!fixedMessage.equals(message)) {
+          return buildCalciteContextException(fixedMessage, node);
+        }
+      }
+    }
+
+    return super.newValidationError(node, e);
   }
 
   public static CalciteContextException buildCalciteContextException(String message, SqlNode call)

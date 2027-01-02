@@ -51,7 +51,6 @@ import org.apache.calcite.rel.rules.ProjectRemoveRule;
 import org.apache.calcite.rel.rules.PruneEmptyRules;
 import org.apache.calcite.sql.SqlExplainFormat;
 import org.apache.calcite.sql.SqlExplainLevel;
-import org.apache.calcite.sql2rel.RelDecorrelator;
 import org.apache.calcite.tools.Program;
 import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
@@ -64,6 +63,7 @@ import org.apache.druid.sql.calcite.rule.AggregatePullUpLookupRule;
 import org.apache.druid.sql.calcite.rule.CaseToCoalesceRule;
 import org.apache.druid.sql.calcite.rule.CoalesceLookupRule;
 import org.apache.druid.sql.calcite.rule.DruidAggregateCaseToFilterRule;
+import org.apache.druid.sql.calcite.rule.DruidAggregateExpandDistinctRule;
 import org.apache.druid.sql.calcite.rule.DruidLogicalValuesRule;
 import org.apache.druid.sql.calcite.rule.DruidRelToDruidRule;
 import org.apache.druid.sql.calcite.rule.DruidRules;
@@ -529,9 +529,9 @@ public class CalciteRulesManager
     if (!plannerConfig.isUseApproximateCountDistinct()) {
       if (plannerConfig.isUseGroupingSetForExactDistinct()
           && plannerContext.featureAvailable(EngineFeature.GROUPING_SETS)) {
-        rules.add(CoreRules.AGGREGATE_EXPAND_DISTINCT_AGGREGATES);
+        rules.add(DruidAggregateExpandDistinctRule.create(AggregateExpandDistinctAggregatesRule.Config.DEFAULT));
       } else {
-        rules.add(CoreRules.AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN);
+        rules.add(DruidAggregateExpandDistinctRule.create(AggregateExpandDistinctAggregatesRule.Config.JOIN));
         // AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN bails out on aggregates with more than one
         // grouping set and leaves the distinct call unexpanded. That prevents Druid conversion and
         // surfaces as "Query could not be planned" for GROUPING SETS combined with exact
@@ -576,7 +576,7 @@ public class CalciteRulesManager
     )
     {
       final RelBuilder relBuilder = RelFactories.LOGICAL_BUILDER.create(rel.getCluster(), null);
-      final RelNode decorrelatedRel = RelDecorrelator.decorrelateQuery(rel, relBuilder);
+      final RelNode decorrelatedRel = DruidRelDecorrelator.decorrelateQuery(rel, relBuilder);
       RelNode ret = new DruidRelFieldTrimmer(null, relBuilder).trim(decorrelatedRel);
       return ret;
     }

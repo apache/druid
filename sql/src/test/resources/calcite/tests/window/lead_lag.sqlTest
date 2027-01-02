@@ -31,18 +31,10 @@ expectedOperators:
         - type: "offset"
           inputColumn: "d0"
           outputColumn: "w2"
-          offset: 0
-        - type: "offset"
-          inputColumn: "d0"
-          outputColumn: "w3"
-          offset: 0
-        - type: "offset"
-          inputColumn: "d0"
-          outputColumn: "w4"
           offset: 1
         - type: "offset"
           inputColumn: "d0"
-          outputColumn: "w5"
+          outputColumn: "w3"
           offset: 2
 expectedResults:
   - ["10.1",null,null,"10.1","10.1","abc","def"]

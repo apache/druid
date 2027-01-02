@@ -950,7 +950,7 @@ public class MSQWindowTest extends MSQTestBase
                                             .add("m2", ColumnType.DOUBLE)
                                             .build();
 
-    final WindowFrame theFrame = WindowFrame.forOrderBy("m1");
+    final WindowFrame theFrame = WindowFrame.unbounded();
     final AggregatorFactory[] theAggs = {
         new DoubleSumAggregatorFactory("w0", "m1")
     };
@@ -1939,7 +1939,7 @@ public class MSQWindowTest extends MSQTestBase
             new WindowOperatorFactory(new WindowRowNumberProcessor("w0")),
             new NaiveSortOperatorFactory(ImmutableList.of(ColumnWithDirection.ascending("d1"), ColumnWithDirection.ascending("d0"), ColumnWithDirection.ascending("d2"))),
             new NaivePartitioningOperatorFactory(Collections.singletonList("d1")),
-            new WindowOperatorFactory(new WindowFramedAggregateProcessor(WindowFrame.forOrderBy("d0", "d1", "d2"), aggs))
+            new WindowOperatorFactory(new WindowFramedAggregateProcessor(WindowFrame.forOrderBy("d0", "d2"), aggs))
         ),
         ImmutableList.of()
     );

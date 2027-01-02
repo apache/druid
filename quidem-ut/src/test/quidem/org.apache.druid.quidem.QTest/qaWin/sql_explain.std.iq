@@ -119,16 +119,6 @@ WHERE client_ip IN ('107.13.54.103',
         "name" : "p1",
         "expression" : "timestamp_format(timestamp_floor(\"d3\",'PT12H',null,'UTC'),'yyyy-MM-dd HH:mm:ss','UTC')",
         "outputType" : "STRING"
-      }, {
-        "type" : "expression",
-        "name" : "p2",
-        "expression" : "strlen(\"d0\")",
-        "outputType" : "LONG"
-      }, {
-        "type" : "expression",
-        "name" : "p3",
-        "expression" : "(CAST(strlen(\"d0\"), 'DOUBLE') + 0.123)",
-        "outputType" : "DOUBLE"
       } ],
       "limitSpec" : {
         "type" : "NoopLimitSpec"
@@ -170,12 +160,6 @@ WHERE client_ip IN ('107.13.54.103',
       "column" : "d0",
       "direction" : "ASC"
     }, {
-      "column" : "p2",
-      "direction" : "ASC"
-    }, {
-      "column" : "p3",
-      "direction" : "ASC"
-    }, {
       "column" : "d2",
       "direction" : "ASC"
     }, {
@@ -197,7 +181,7 @@ WHERE client_ip IN ('107.13.54.103',
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p2", "p3", "d2", "p0" ]
+          "orderByColumns" : [ "d0", "d2", "p0" ]
         }
       }, {
         "type" : "offset",
@@ -210,7 +194,7 @@ WHERE client_ip IN ('107.13.54.103',
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p2", "p3", "d2", "p0" ]
+          "orderByColumns" : [ "d0", "d2", "p0" ]
         },
         "aggregations" : [ {
           "type" : "filtered",
@@ -340,16 +324,6 @@ WHERE client_ip IN ('107.13.54.103',
         "name" : "p1",
         "expression" : "timestamp_format(timestamp_floor(\"d3\",'PT12H',null,'UTC'),'yyyy-MM-dd HH:mm:ss','UTC')",
         "outputType" : "STRING"
-      }, {
-        "type" : "expression",
-        "name" : "p2",
-        "expression" : "strlen(\"d0\")",
-        "outputType" : "LONG"
-      }, {
-        "type" : "expression",
-        "name" : "p3",
-        "expression" : "(CAST(strlen(\"d0\"), 'DOUBLE') + 0.123)",
-        "outputType" : "DOUBLE"
       } ],
       "limitSpec" : {
         "type" : "NoopLimitSpec"
@@ -391,12 +365,6 @@ WHERE client_ip IN ('107.13.54.103',
       "column" : "d0",
       "direction" : "ASC"
     }, {
-      "column" : "p2",
-      "direction" : "ASC"
-    }, {
-      "column" : "p3",
-      "direction" : "ASC"
-    }, {
       "column" : "d2",
       "direction" : "ASC"
     }, {
@@ -418,7 +386,7 @@ WHERE client_ip IN ('107.13.54.103',
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p2", "p3", "d2", "p0" ]
+          "orderByColumns" : [ "d0", "d2", "p0" ]
         }
       }, {
         "type" : "offset",
@@ -431,7 +399,7 @@ WHERE client_ip IN ('107.13.54.103',
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p2", "p3", "d2", "p0" ]
+          "orderByColumns" : [ "d0", "d2", "p0" ]
         },
         "aggregations" : [ {
           "type" : "filtered",
@@ -550,16 +518,6 @@ GROUP BY server_ip,
         "name" : "p0",
         "expression" : "timestamp_format(\"d3\",'yyyy-MM-dd HH:mm:ss','UTC')",
         "outputType" : "STRING"
-      }, {
-        "type" : "expression",
-        "name" : "p1",
-        "expression" : "strlen(\"d0\")",
-        "outputType" : "LONG"
-      }, {
-        "type" : "expression",
-        "name" : "p2",
-        "expression" : "(CAST(strlen(\"d0\"), 'DOUBLE') + 0.123)",
-        "outputType" : "DOUBLE"
       } ],
       "limitSpec" : {
         "type" : "NoopLimitSpec"
@@ -601,12 +559,6 @@ GROUP BY server_ip,
       "column" : "d0",
       "direction" : "ASC"
     }, {
-      "column" : "p1",
-      "direction" : "ASC"
-    }, {
-      "column" : "p2",
-      "direction" : "ASC"
-    }, {
       "column" : "d2",
       "direction" : "ASC"
     }, {
@@ -628,7 +580,7 @@ GROUP BY server_ip,
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p1", "p2", "d2", "d3" ]
+          "orderByColumns" : [ "d0", "d2", "d3" ]
         }
       }, {
         "type" : "offset",
@@ -641,7 +593,7 @@ GROUP BY server_ip,
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p1", "p2", "d2", "d3" ]
+          "orderByColumns" : [ "d0", "d2", "d3" ]
         },
         "aggregations" : [ {
           "type" : "filtered",
@@ -761,16 +713,6 @@ GROUP BY server_ip,
         "name" : "p0",
         "expression" : "timestamp_format(\"d3\",'yyyy-MM-dd HH:mm:ss','UTC')",
         "outputType" : "STRING"
-      }, {
-        "type" : "expression",
-        "name" : "p1",
-        "expression" : "strlen(\"d0\")",
-        "outputType" : "LONG"
-      }, {
-        "type" : "expression",
-        "name" : "p2",
-        "expression" : "(CAST(strlen(\"d0\"), 'DOUBLE') + 0.123)",
-        "outputType" : "DOUBLE"
       } ],
       "limitSpec" : {
         "type" : "NoopLimitSpec"
@@ -812,12 +754,6 @@ GROUP BY server_ip,
       "column" : "d0",
       "direction" : "ASC"
     }, {
-      "column" : "p1",
-      "direction" : "ASC"
-    }, {
-      "column" : "p2",
-      "direction" : "ASC"
-    }, {
       "column" : "d2",
       "direction" : "ASC"
     }, {
@@ -839,7 +775,7 @@ GROUP BY server_ip,
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p1", "p2", "d2", "d3" ]
+          "orderByColumns" : [ "d0", "d2", "d3" ]
         }
       }, {
         "type" : "offset",
@@ -852,7 +788,7 @@ GROUP BY server_ip,
           "type" : "groups",
           "lowerOffset" : null,
           "upperOffset" : 0,
-          "orderByColumns" : [ "d0", "p1", "p2", "d2", "d3" ]
+          "orderByColumns" : [ "d0", "d2", "d3" ]
         },
         "aggregations" : [ {
           "type" : "filtered",

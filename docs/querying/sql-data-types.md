@@ -54,7 +54,7 @@ The following table describes how Druid maps SQL types onto native types when ru
 |VARCHAR|STRING|`''`|Druid STRING columns are reported as VARCHAR. Can include [multi-value strings](#multi-value-strings) as well.|
 |DECIMAL|DOUBLE|`0.0`|DECIMAL uses floating point, not fixed point math|
 |FLOAT|FLOAT|`0.0`|Druid FLOAT columns are reported as FLOAT|
-|REAL|DOUBLE|`0.0`||
+|REAL|DOUBLE|`0.0`|Handled as a 64-bit DOUBLE, unlike databases where REAL is a 32-bit type|
 |DOUBLE|DOUBLE|`0.0`|Druid DOUBLE columns are reported as DOUBLE|
 |BOOLEAN|LONG|`false`||
 |TINYINT|LONG|`0`||

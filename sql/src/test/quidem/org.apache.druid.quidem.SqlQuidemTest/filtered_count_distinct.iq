@@ -1,0 +1,267 @@
+!set outputformat mysql
+!set useApproximateCountDistinct false
+
+# Exact COUNT(DISTINCT x) FILTER (WHERE f) groups by CASE WHEN f THEN x END,
+# so that the inner query does not create a group for each value that the filter rejects.
+!set useGroupingSetForExactDistinct false
+!use druidtest://?numMergeBuffers=4
+
+SELECT COUNT(DISTINCT dim2) FILTER (WHERE m1 > 3) AS c FROM foo;
++---+
+| c |
++---+
+| 2 |
++---+
+(1 row)
+
+!ok
+{
+  "queryType" : "groupBy",
+  "dataSource" : {
+    "type" : "query",
+    "query" : {
+      "queryType" : "groupBy",
+      "dataSource" : {
+        "type" : "table",
+        "name" : "foo"
+      },
+      "intervals" : {
+        "type" : "intervals",
+        "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+      },
+      "virtualColumns" : [ {
+        "type" : "expression",
+        "name" : "v0",
+        "expression" : "case_searched((\"m1\" > 3.0),\"dim2\",null)",
+        "outputType" : "STRING"
+      } ],
+      "granularity" : {
+        "type" : "all"
+      },
+      "dimensions" : [ {
+        "type" : "default",
+        "dimension" : "v0",
+        "outputName" : "d0",
+        "outputType" : "STRING"
+      } ],
+      "limitSpec" : {
+        "type" : "NoopLimitSpec"
+      }
+    }
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "granularity" : {
+    "type" : "all"
+  },
+  "dimensions" : [ ],
+  "aggregations" : [ {
+    "type" : "filtered",
+    "aggregator" : {
+      "type" : "count",
+      "name" : "a0"
+    },
+    "filter" : {
+      "type" : "not",
+      "field" : {
+        "type" : "null",
+        "column" : "d0"
+      }
+    },
+    "name" : "a0"
+  } ],
+  "limitSpec" : {
+    "type" : "NoopLimitSpec"
+  }
+}
+!nativePlan
+
+SELECT COUNT(*) AS cnt, COUNT(DISTINCT dim2) FILTER (WHERE m1 > 3) AS c FROM foo;
++-----+---+
+| cnt | c |
++-----+---+
+|   6 | 2 |
++-----+---+
+(1 row)
+
+!ok
+{
+  "queryType" : "groupBy",
+  "dataSource" : {
+    "type" : "query",
+    "query" : {
+      "queryType" : "groupBy",
+      "dataSource" : {
+        "type" : "table",
+        "name" : "foo"
+      },
+      "intervals" : {
+        "type" : "intervals",
+        "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+      },
+      "virtualColumns" : [ {
+        "type" : "expression",
+        "name" : "v0",
+        "expression" : "case_searched((\"m1\" > 3.0),\"dim2\",null)",
+        "outputType" : "STRING"
+      } ],
+      "granularity" : {
+        "type" : "all"
+      },
+      "dimensions" : [ {
+        "type" : "default",
+        "dimension" : "v0",
+        "outputName" : "d0",
+        "outputType" : "STRING"
+      } ],
+      "aggregations" : [ {
+        "type" : "count",
+        "name" : "a0"
+      } ],
+      "limitSpec" : {
+        "type" : "NoopLimitSpec"
+      }
+    }
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "granularity" : {
+    "type" : "all"
+  },
+  "dimensions" : [ ],
+  "aggregations" : [ {
+    "type" : "longSum",
+    "name" : "_a0",
+    "fieldName" : "a0"
+  }, {
+    "type" : "filtered",
+    "aggregator" : {
+      "type" : "count",
+      "name" : "_a1"
+    },
+    "filter" : {
+      "type" : "not",
+      "field" : {
+        "type" : "null",
+        "column" : "d0"
+      }
+    },
+    "name" : "_a1"
+  } ],
+  "limitSpec" : {
+    "type" : "NoopLimitSpec"
+  }
+}
+!nativePlan
+
+SELECT COUNT(DISTINCT m1) FILTER (WHERE m1 > 3) AS c1, COUNT(DISTINCT dim2) FILTER (WHERE m1 < 3) AS c2 FROM foo;
++----+----+
+| c1 | c2 |
++----+----+
+|  3 |  1 |
++----+----+
+(1 row)
+
+!ok
+
+SELECT dim2, COUNT(DISTINCT m1) FILTER (WHERE m1 > 3) AS c FROM foo GROUP BY dim2 ORDER BY dim2;
++------+---+
+| dim2 | c |
++------+---+
+|      | 1 |
+|      | 0 |
+| a    | 1 |
+| abc  | 1 |
++------+---+
+(4 rows)
+
+!ok
+
+!set useGroupingSetForExactDistinct true
+!use druidtest://?numMergeBuffers=4
+
+SELECT COUNT(DISTINCT dim2) FILTER (WHERE m1 > 3) AS c FROM foo;
++---+
+| c |
++---+
+| 2 |
++---+
+(1 row)
+
+!ok
+{
+  "queryType" : "groupBy",
+  "dataSource" : {
+    "type" : "query",
+    "query" : {
+      "queryType" : "groupBy",
+      "dataSource" : {
+        "type" : "table",
+        "name" : "foo"
+      },
+      "intervals" : {
+        "type" : "intervals",
+        "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+      },
+      "virtualColumns" : [ {
+        "type" : "expression",
+        "name" : "v0",
+        "expression" : "case_searched((\"m1\" > 3.0),\"dim2\",null)",
+        "outputType" : "STRING"
+      } ],
+      "granularity" : {
+        "type" : "all"
+      },
+      "dimensions" : [ {
+        "type" : "default",
+        "dimension" : "v0",
+        "outputName" : "d0",
+        "outputType" : "STRING"
+      } ],
+      "limitSpec" : {
+        "type" : "NoopLimitSpec"
+      }
+    }
+  },
+  "intervals" : {
+    "type" : "intervals",
+    "intervals" : [ "-146136543-09-08T08:23:32.096Z/146140482-04-24T15:36:27.903Z" ]
+  },
+  "granularity" : {
+    "type" : "all"
+  },
+  "dimensions" : [ ],
+  "aggregations" : [ {
+    "type" : "filtered",
+    "aggregator" : {
+      "type" : "count",
+      "name" : "a0"
+    },
+    "filter" : {
+      "type" : "not",
+      "field" : {
+        "type" : "null",
+        "column" : "d0"
+      }
+    },
+    "name" : "a0"
+  } ],
+  "limitSpec" : {
+    "type" : "NoopLimitSpec"
+  }
+}
+!nativePlan
+
+SELECT COUNT(DISTINCT m1) FILTER (WHERE m1 > 3) AS c1, COUNT(DISTINCT dim2) FILTER (WHERE m1 < 3) AS c2, COUNT(*) AS cnt FROM foo;
++----+----+-----+
+| c1 | c2 | cnt |
++----+----+-----+
+|  3 |  1 |   6 |
++----+----+-----+
+(1 row)
+
+!ok

@@ -39,6 +39,19 @@ public class DruidTypeFactory extends JavaTypeFactoryImpl
     super(typeSystem);
   }
 
+  /**
+   * Resolves REAL to DOUBLE, because Druid runs REAL as a 64-bit DOUBLE, while Calcite defines it as a 32-bit type.
+   *
+   * Since version 1.43, Calcite rounds REAL literals to 32 bits.
+   * Without this, {@code CAST(0.1 AS REAL)} would return 0.10000000149011612,
+   * and would not match a DOUBLE column that contains 0.1.
+   */
+  @Override
+  public RelDataType createSqlType(final SqlTypeName typeName)
+  {
+    return super.createSqlType(typeName == SqlTypeName.REAL ? SqlTypeName.DOUBLE : typeName);
+  }
+
   @Nullable
   @Override
   public RelDataType leastRestrictive(final List<RelDataType> types, final SqlTypeMappingRule mappingRule)

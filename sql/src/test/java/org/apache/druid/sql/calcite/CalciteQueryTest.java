@@ -6346,8 +6346,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setDimensions(dimensions(new DefaultDimensionSpec("dim1", "d0")))
                         .setDimFilter(
                             and(
-                                not(istrue(in("dim1", ImmutableList.of("abc", "def", "ghi")))),
-                                range("dim1", ColumnType.STRING, null, "zzz", false, true)
+                                range("dim1", ColumnType.STRING, null, "zzz", false, true),
+                                not(in("dim1", ImmutableList.of("abc", "def", "ghi")))
                             )
                         )
                         .setAggregatorSpecs(
@@ -15066,6 +15066,23 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     );
   }
 
+  /**
+   * The parser accepts expressions in OFFSET and FETCH.
+   * They must fail with an invalid input error instead of a Calcite assertion.
+   */
+  @Test
+  public void testOffsetAndFetchMustBeLiterals()
+  {
+    testQueryThrows(
+        "SELECT m1 FROM foo ORDER BY m1 LIMIT 2 OFFSET 1 + 1",
+        invalidSqlContains("OFFSET must be a literal")
+    );
+    testQueryThrows(
+        "SELECT m1 FROM foo ORDER BY m1 OFFSET 1 ROWS FETCH NEXT (1 + 1) ROWS ONLY",
+        invalidSqlContains("LIMIT must be a literal")
+    );
+  }
+
   @Test
   public void testValidationErrorWrongTypeLiteral()
   {
@@ -16149,7 +16166,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     catch (DruidException e) {
       Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
       Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
-      Assertions.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
+      Assertions.assertTrue(e.getMessage().contains("Function [STRING_AGG] argument [3] must be numeric, got string literal ['abc']"));
     }
   }
 
@@ -16166,7 +16183,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     catch (DruidException e) {
       Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
       Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
-      Assertions.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
+      Assertions.assertTrue(e.getMessage().contains("Function [ARRAY_AGG] argument [2] must be numeric, got string literal ['abc']"));
     }
   }
 
@@ -16183,7 +16200,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
     catch (DruidException e) {
       Assertions.assertEquals(DruidException.Persona.USER, e.getTargetPersona());
       Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
-      Assertions.assertTrue(e.getMessage().contains("parameter `maxBytes` must be a numeric literal"));
+      Assertions.assertTrue(e.getMessage().contains("Function [ARRAY_CONCAT_AGG] argument [2] must be numeric, got string literal ['abc']"));
     }
   }
 
@@ -17157,7 +17174,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   public void testUnSupportedAggInSelectWindow()
   {
     assertEquals(
-        "1.42.0",
+        "1.43.0",
         RelNode.class.getPackage().getImplementationVersion(),
         "Calcite version changed; check if CALCITE-6500 is fixed and update:\n * method DruidSqlValidator#validateWindowClause"
     );
@@ -17598,7 +17615,7 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                                 .setOperators(
                                     OperatorFactoryBuilders.naivePartitionOperator("d0"),
                                     OperatorFactoryBuilders.windowOperators(
-                                        OperatorFactoryBuilders.rankProcessor("w0", "d0")
+                                        OperatorFactoryBuilders.rankProcessor("w0")
                                     )
                                 )
                                 .setSignature(

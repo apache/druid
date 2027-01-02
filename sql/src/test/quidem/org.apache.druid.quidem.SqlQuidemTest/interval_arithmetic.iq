@@ -264,3 +264,24 @@ ORDER BY __time;
   "legacy" : false
 }
 !nativePlan
+
+# Casting an interval to an exact numeric returns the number of units of the interval's end field,
+# not the underlying number of milliseconds.
+SELECT
+  CAST(INTERVAL '36' HOUR AS BIGINT) AS h36,
+  CAST(INTERVAL '2' DAY AS INTEGER) AS d2,
+  CAST((__time - TIMESTAMP '1999-12-31') DAY AS BIGINT) AS days,
+  TIMESTAMPDIFF(HOUR, TIMESTAMP '1999-12-31', __time) AS hours,
+  TIMESTAMPDIFF(YEAR, TIMESTAMP '1996-11-01', __time) AS years
+FROM foo
+WHERE __time < TIMESTAMP '2000-01-03'
+ORDER BY __time;
++-----+----+------+-------+-------+
+| h36 | d2 | days | hours | years |
++-----+----+------+-------+-------+
+|  36 |  2 |    1 |    24 |     3 |
+|  36 |  2 |    2 |    48 |     3 |
++-----+----+------+-------+-------+
+(2 rows)
+
+!ok
