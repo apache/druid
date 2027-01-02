@@ -77,7 +77,7 @@ public class StringAnyAggregator implements Aggregator
   @Override
   public Object get()
   {
-    return foundValue;
+    return StringUtils.chop(foundValue, maxStringBytes);
   }
 
   @Override
