@@ -93,6 +93,7 @@ org.apache.calcite.rel.logical.LogicalProject#create(org.apache.calcite.rel.RelN
 org.apache.calcite.schema.Schema#getTable(java.lang.String) @ Use tables().get(name) instead
 org.apache.calcite.schema.Schema#getTableNames() @ Use tables().getNames(LikePattern.any()) instead
 org.apache.calcite.schema.Schema#getSubSchema(java.lang.String) @ Use subSchemas().get(name) instead
+org.apache.calcite.schema.SchemaPlus#getSubSchema(java.lang.String) @ Use subSchemas().get(name) instead
 org.apache.calcite.schema.Schema#getSubSchemaNames() @ Use subSchemas().getNames(LikePattern.any()) instead
 org.apache.calcite.rex.RexUtil#sargRef(org.apache.calcite.rex.RexBuilder,org.apache.calcite.rex.RexNode,org.apache.calcite.util.Sarg,org.apache.calcite.rel.type.RelDataType,org.apache.calcite.rex.RexUnknownAs) @ Use the sargRef overload accepting SqlParserPos instead
 org.apache.calcite.sql.SqlLiteral#createTimestamp(org.apache.calcite.util.TimestampString,int,org.apache.calcite.sql.parser.SqlParserPos) @ Use the createTimestamp overload accepting SqlTypeName instead
