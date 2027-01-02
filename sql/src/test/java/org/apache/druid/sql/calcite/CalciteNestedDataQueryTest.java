@@ -85,6 +85,8 @@ import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.LinearShardSpec;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 import java.util.Arrays;
@@ -8361,6 +8363,32 @@ public abstract class CalciteNestedDataQueryTest extends BaseCalciteQueryTest
                     .add("EXPR$0", ColumnType.LONG)
                     .build()
     );
+  }
+
+  @CsvSource(delimiter = '|', value = {
+      // path with a mix of arrays and scalars, [100] is unwrapped to '100' and ["a", "b"] is null
+      "JSON_VALUE(obj, '$.c') IS NULL                 | 4",
+      "JSON_VALUE(obj, '$.c') IS NOT NULL             | 3",
+      "JSON_VALUE(obj, '$.c') = '100'                 | 1",
+      "JSON_VALUE(obj, '$.c') <> 'hello'              | 2",
+      "JSON_VALUE(obj, '$.c') < 'zzz'                 | 3",
+      "UPPER(JSON_VALUE(obj, '$.c')) = 'HELLO'        | 1",
+      "(JSON_VALUE(obj, '$.c') = 'hello') IS NULL     | 4",
+      // path with only arrays, none of which has a single element
+      "JSON_VALUE(obj, '$.b.z') IS NULL               | 7",
+      "UPPER(JSON_VALUE(obj, '$.b.z')) IS NULL        | 7",
+      // path with a mix of empty arrays and scalars
+      "JSON_VALUE(obj, '$.v') IS NULL                 | 5",
+      // arrays are values when read as an array
+      "JSON_VALUE(obj, '$.c' RETURNING VARCHAR ARRAY) IS NULL | 3"
+  })
+  @ParameterizedTest(name = "{0}")
+  public void testFilterPathWithArrays(String filter, long expectedCount)
+  {
+    testBuilder()
+        .sql("SELECT COUNT(*) FROM druid.all_auto WHERE " + filter)
+        .expectedResults(ImmutableList.of(new Object[]{expectedCount}))
+        .run();
   }
 }
 

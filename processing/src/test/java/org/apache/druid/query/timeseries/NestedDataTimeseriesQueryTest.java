@@ -36,9 +36,12 @@ import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameters;
+import org.apache.druid.query.expression.TestExprMacroTable;
 import org.apache.druid.query.filter.AndDimFilter;
+import org.apache.druid.query.filter.DimFilter;
 import org.apache.druid.query.filter.EqualityFilter;
 import org.apache.druid.query.filter.FilterTuning;
+import org.apache.druid.query.filter.NotDimFilter;
 import org.apache.druid.query.filter.NullFilter;
 import org.apache.druid.query.filter.OrDimFilter;
 import org.apache.druid.segment.CursorBuildSpec;
@@ -47,6 +50,7 @@ import org.apache.druid.segment.CursorHolder;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.segment.virtual.NestedFieldVirtualColumn;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.apache.druid.testing.TemporaryFolderExtension;
@@ -683,6 +687,81 @@ public class NestedDataTimeseriesQueryTest extends InitializedNullHandlingTest
                                 .put("count", 14L)
                                 .put("sumNestedVariantNumericArrayElement", 246L)
                                 .build()
+                )
+            )
+        )
+    );
+  }
+
+  @Test
+  public void testFilterPathWithArraysAsString()
+  {
+    /*
+      "obj":{... "c": [100], ...}
+      "obj":{... "c": ["a", "123"], ...}
+      "obj":{...}
+      "obj":{... "c": {"a": 1}, ...}
+      "obj":{... "c": "hello", ...}
+      "obj":{... "c": 12.3, ...}
+      "obj":{... "c": null, ...}
+     */
+    final NestedFieldVirtualColumn path = new NestedFieldVirtualColumn("obj", "$.c", "v0", ColumnType.STRING);
+    assertFilteredPathCount(path, NullFilter.forColumn("v0"), 8L);
+    assertFilteredPathCount(path, NotDimFilter.of(new EqualityFilter("v0", ColumnType.STRING, "hello", null)), 4L);
+    assertFilteredPathCount(path, new EqualityFilter("v1", ColumnType.STRING, "HELLO", null), 2L);
+  }
+
+  @Test
+  public void testFilterPathWithSingleNullElementArrayAsString()
+  {
+    /*
+      "complexObj":{... "z": {"a": [1.1, 2.2, 3.3], ...}}
+      "complexObj":{... "z": {"a": [5.5], ...}}
+      "complexObj":{... "z": {"a": [], ...}}
+      "complexObj":{... "z": {"a": [1.1, 2.2, 3.3], ...}}
+      "complexObj":{... "z": {"a": [null], ...}}
+
+      "complexObj":{... "z": {}}
+     */
+    final NestedFieldVirtualColumn path = new NestedFieldVirtualColumn(
+        "complexObj",
+        "$.z.a",
+        "v0",
+        ColumnType.STRING
+    );
+    assertFilteredPathCount(path, NullFilter.forColumn("v0"), 12L);
+    assertFilteredPathCount(path, new EqualityFilter("v0", ColumnType.STRING, "5.5", null), 2L);
+    assertFilteredPathCount(path, new EqualityFilter("v0", ColumnType.STRING, "null", null), 0L);
+  }
+
+  /**
+   * Counts the rows matching a filter on the nested field "v0", or on the uppercase of that field, "v1".
+   */
+  private void assertFilteredPathCount(NestedFieldVirtualColumn path, DimFilter filter, long expectedCount)
+  {
+    TimeseriesQuery query = Druids.newTimeseriesQueryBuilder()
+                                  .dataSource("test_datasource")
+                                  .intervals(Collections.singletonList(Intervals.ETERNITY))
+                                  .filters(filter)
+                                  .virtualColumns(
+                                      path,
+                                      new ExpressionVirtualColumn(
+                                          "v1",
+                                          "upper(\"v0\")",
+                                          ColumnType.STRING,
+                                          TestExprMacroTable.INSTANCE
+                                      )
+                                  )
+                                  .aggregators(new CountAggregatorFactory("count"))
+                                  .context(getContext())
+                                  .build();
+    runResults(
+        query,
+        ImmutableList.of(
+            new Result<>(
+                DateTimes.of("2023-01-01T00:00:00.000Z"),
+                new TimeseriesResultValue(
+                    ImmutableMap.of("count", expectedCount)
                 )
             )
         )

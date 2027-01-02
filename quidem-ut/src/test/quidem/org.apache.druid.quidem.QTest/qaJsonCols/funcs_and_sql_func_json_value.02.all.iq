@@ -53,7 +53,7 @@ WHERE json_value(c_empty_obj_nested, '$.o2') IS NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 4 |
 +---+
 (1 row)
 
@@ -68,7 +68,7 @@ WHERE json_value(c_empty_obj_nested, '$.o2') IS NOT NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 0 |
 +---+
 (1 row)
 
@@ -199,7 +199,7 @@ WHERE json_value(c_empty_array_nested, '$[1]') IS NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 4 |
 +---+
 (1 row)
 
@@ -214,7 +214,7 @@ WHERE json_value(c_empty_array_nested, '$[1]') IS NOT NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 0 |
 +---+
 (1 row)
 
@@ -519,7 +519,7 @@ WHERE json_value(c1, '$.a_empty_array') IS NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 4 |
 +---+
 (1 row)
 
@@ -549,7 +549,7 @@ WHERE json_value(c1, '$.a_empty_obj_nested.o2') IS NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 4 |
 +---+
 (1 row)
 
@@ -594,7 +594,7 @@ WHERE json_value(c1, '$.a_empty_array_nested[1]') IS NULL;
 +---+
 | c |
 +---+
-| 2 |
+| 4 |
 +---+
 (1 row)
 
