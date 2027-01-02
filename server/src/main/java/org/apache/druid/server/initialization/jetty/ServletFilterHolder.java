@@ -88,9 +88,12 @@ public interface ServletFilterHolder
   }
 
   /**
-   * The dispatcher type that this Filter should apply to
+   * The dispatcher types that this Filter should apply to, or {@code null} to use Jetty's default
+   * dispatcher behavior ({@link DispatcherType#REQUEST}, as applied by
+   * {@link JettyServerInitUtils#addFilters} via {@code FilterMapping.setDispatcherTypes(null)}).
    *
-   * @return the enumeration of DispatcherTypes that this Filter should apply to
+   * @return the enumeration of {@link DispatcherType} values that this Filter should apply to, or
+   * {@code null} for Jetty's default dispatcher types
    */
   @Nullable
   EnumSet<DispatcherType> getDispatcherType();
