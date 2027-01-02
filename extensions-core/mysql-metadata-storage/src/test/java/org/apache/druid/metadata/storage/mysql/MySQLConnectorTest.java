@@ -24,10 +24,14 @@ import org.apache.druid.metadata.MetadataStorageConnectorConfig;
 import org.apache.druid.metadata.MetadataStorageTablesConfig;
 import org.apache.druid.segment.metadata.CentralizedDatasourceSchemaConfig;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mariadb.jdbc.export.MaxAllowedPacketException;
+import org.mockito.Mockito;
 
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.sql.SQLTransientException;
@@ -213,5 +217,29 @@ public class MySQLConnectorTest
 
     Assertions.assertEquals(Integer.MIN_VALUE, mysqlConnector.getStreamingFetchSize());
     Assertions.assertEquals(1, mariaDbConnector.getStreamingFetchSize());
+  }
+
+  /**
+   * MySQL returns the indexes of all databases if the catalog is null.
+   * An index of another Druid cluster on the same server would then be mistaken for an index of this cluster.
+   */
+  @Test
+  public void testGetIndexInfoIsScopedToCurrentDatabase() throws SQLException
+  {
+    final MySQLConnector connector = new MySQLConnector(
+        CONNECTOR_CONFIG_SUPPLIER,
+        TABLES_CONFIG_SUPPLIER,
+        new MySQLConnectorSslConfig(),
+        MYSQL_DRIVER_CONFIG,
+        CentralizedDatasourceSchemaConfig.enabled(false)
+    );
+    final Connection connection = Mockito.mock(Connection.class);
+    final DatabaseMetaData databaseMetaData = Mockito.mock(DatabaseMetaData.class);
+    Mockito.when(databaseMetaData.getConnection()).thenReturn(connection);
+    Mockito.when(connection.getCatalog()).thenReturn("druid_a");
+
+    connector.getIndexInfo(databaseMetaData, "druid_tasks");
+
+    Mockito.verify(databaseMetaData).getIndexInfo("druid_a", null, "druid_tasks", false, false);
   }
 }

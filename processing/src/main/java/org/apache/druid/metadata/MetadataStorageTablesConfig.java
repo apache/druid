@@ -34,7 +34,7 @@ public class MetadataStorageTablesConfig
 
   public static MetadataStorageTablesConfig fromBase(String base)
   {
-    return new MetadataStorageTablesConfig(base, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    return new MetadataStorageTablesConfig(base, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
   }
 
   private static final String DEFAULT_BASE = "druid";
@@ -84,6 +84,9 @@ public class MetadataStorageTablesConfig
   @JsonProperty("migrateSegmentsUsedIndex")
   private final boolean migrateSegmentsUsedIndex;
 
+  @JsonProperty("migrateTasksDatasourceIndex")
+  private final boolean migrateTasksDatasourceIndex;
+
   @JsonCreator
   public MetadataStorageTablesConfig(
       @JsonProperty("base") String base,
@@ -100,7 +103,8 @@ public class MetadataStorageTablesConfig
       @JsonProperty("segmentSchemas") String segmentSchemasTable,
       @JsonProperty("useShortIndexNames") Boolean useShortIndexNames,
       @JsonProperty("indexingStates") String indexingStatesTable,
-      @JsonProperty("migrateSegmentsUsedIndex") @Nullable Boolean migrateSegmentsUsedIndex
+      @JsonProperty("migrateSegmentsUsedIndex") @Nullable Boolean migrateSegmentsUsedIndex,
+      @JsonProperty("migrateTasksDatasourceIndex") @Nullable Boolean migrateTasksDatasourceIndex
   )
   {
     this.base = (base == null) ? DEFAULT_BASE : base;
@@ -119,6 +123,7 @@ public class MetadataStorageTablesConfig
     this.useShortIndexNames = Configs.valueOrDefault(useShortIndexNames, false);
     this.indexingStatesTable = makeTableName(indexingStatesTable, "indexingStates");
     this.migrateSegmentsUsedIndex = Configs.valueOrDefault(migrateSegmentsUsedIndex, false);
+    this.migrateTasksDatasourceIndex = Configs.valueOrDefault(migrateTasksDatasourceIndex, false);
   }
 
   private String makeTableName(String explicitTableName, String defaultSuffix)
@@ -215,5 +220,16 @@ public class MetadataStorageTablesConfig
   public boolean isMigrateSegmentsUsedIndex()
   {
     return migrateSegmentsUsedIndex;
+  }
+
+  /**
+   * If enabled, an already existing tasks table is migrated on startup by creating the index
+   * {@code IDX_<table>_DATASOURCE_ACTIVE_CREATED_DATE} and then dropping the now-redundant
+   * {@code IDX_<table>_DATASOURCE_ACTIVE}.
+   * A newly created tasks table always gets the new index.
+   */
+  public boolean isMigrateTasksDatasourceIndex()
+  {
+    return migrateTasksDatasourceIndex;
   }
 }
