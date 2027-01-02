@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  */
@@ -188,6 +189,31 @@ public class MergeSequenceTest
     );
 
     SequenceTestHelper.testAll(mergeOne, Collections.singletonList(1));
+  }
+
+  @Test
+  public void testEarlyCloseDoesNotCompareRemainingInputs() throws Exception
+  {
+    final ImmutableList<TestSequence<Integer>> inputs = ImmutableList.of(
+        TestSequence.create(1),
+        TestSequence.create(2),
+        TestSequence.create(3),
+        TestSequence.create(4)
+    );
+    final AtomicBoolean cancelled = new AtomicBoolean();
+    final Ordering<Integer> ordering = Ordering.from((left, right) -> {
+      Assertions.assertFalse(cancelled.get(), "Compared rows after cancellation");
+      return Integer.compare(left, right);
+    });
+
+    try (Yielder<Integer> yielder = Yielders.each(new MergeSequence<>(ordering, Sequences.simple(inputs)))) {
+      Assertions.assertEquals(1, yielder.get());
+      cancelled.set(true);
+    }
+
+    for (final TestSequence<Integer> input : inputs) {
+      Assertions.assertTrue(input.isClosed());
+    }
   }
 
   @Test

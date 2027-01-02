@@ -190,14 +190,10 @@ public class MergeSequence<T> extends YieldingSequenceBase<T>
 
   private static <T> void closeAll(final PriorityQueue<Yielder<T>> pQueue) throws IOException
   {
-    Closer closer = Closer.create();
-    while (!pQueue.isEmpty()) {
-      final Yielder<T> yielder = pQueue.poll();
-      if (yielder != null) {
-        // Note: yielder can be null if our comparator threw an exception during queue.add.
-        closer.register(yielder);
-      }
-    }
+    final Closer closer = Closer.create();
+    // Polling would compare rows again, even when a comparison failure triggered cleanup.
+    closer.registerAll(pQueue);
+    pQueue.clear();
     closer.close();
   }
 }
