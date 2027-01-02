@@ -159,13 +159,7 @@ public class MemoryBoundLinkedBlockingQueueTest
     producer2.start();
     try {
       // Both offers must be waiting before the single removal makes room for both of them.
-      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-      for (final Thread producer : ImmutableList.of(producer1, producer2)) {
-        while (producer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
-          Thread.sleep(1);
-        }
-        Assertions.assertEquals(Thread.State.TIMED_WAITING, producer.getState());
-      }
+      awaitCapacityWait(producer1, producer2);
       Assertions.assertEquals("full", queue.take().getData());
       Assertions.assertTrue(first.get(5, TimeUnit.SECONDS));
       Assertions.assertTrue(second.get(5, TimeUnit.SECONDS));
@@ -192,11 +186,7 @@ public class MemoryBoundLinkedBlockingQueueTest
     producer.start();
     try {
       // Interrupt the capacity wait, before the underlying queue gets an offer.
-      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-      while (producer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
-        Thread.sleep(1);
-      }
-      Assertions.assertEquals(Thread.State.TIMED_WAITING, producer.getState());
+      awaitCapacityWait(producer);
     }
     finally {
       producer.interrupt();
@@ -273,6 +263,35 @@ public class MemoryBoundLinkedBlockingQueueTest
     Assertions.assertEquals(1, queue.size());
     Assertions.assertEquals(expectedByteSize, queue.byteSize());
     Assertions.assertEquals(byteCapacity - expectedByteSize, queue.remainingCapacity());
+  }
+
+  @Test
+  public void testDrainWakesProducerBeforeWaitingForNextItem() throws Exception
+  {
+    final MemoryBoundLinkedBlockingQueue<String> queue = new MemoryBoundLinkedBlockingQueue<>(10);
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> first =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("first", 10);
+    final MemoryBoundLinkedBlockingQueue.ObjectContainer<String> second =
+        new MemoryBoundLinkedBlockingQueue.ObjectContainer<>("second", 10);
+    Assertions.assertTrue(queue.offer(first));
+    final FutureTask<Boolean> offer = new FutureTask<>(() -> queue.offer(second, 1, TimeUnit.MINUTES));
+    final Thread producer = new Thread(offer);
+    producer.start();
+    try {
+      // The second record must be waiting for capacity before the drain starts.
+      awaitCapacityWait(producer);
+
+      final Collection<MemoryBoundLinkedBlockingQueue.ObjectContainer<String>> buffer = new ArrayList<>();
+      Assertions.assertEquals(2, queue.drain(buffer, 20, 5, TimeUnit.SECONDS));
+      Assertions.assertTrue(offer.get(5, TimeUnit.SECONDS));
+      Assertions.assertEquals(ImmutableList.of(first, second), buffer);
+      Assertions.assertEquals(0, queue.byteSize());
+      Assertions.assertEquals(10, queue.remainingCapacity());
+    }
+    finally {
+      producer.interrupt();
+      producer.join(5000);
+    }
   }
 
   @Test
@@ -353,6 +372,17 @@ public class MemoryBoundLinkedBlockingQueueTest
     Assertions.assertEquals(2, queue.size());
     Assertions.assertEquals(item2.length + item3.length, queue.byteSize());
     Assertions.assertEquals(byteCapacity - (item2.length + item3.length), queue.remainingCapacity());
+  }
+
+  private static void awaitCapacityWait(Thread... producers) throws InterruptedException
+  {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    for (final Thread producer : producers) {
+      while (producer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+        Thread.sleep(1);
+      }
+      Assertions.assertEquals(Thread.State.TIMED_WAITING, producer.getState());
+    }
   }
 
   private static <T> MemoryBoundLinkedBlockingQueue<T> setupQueue(
