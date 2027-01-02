@@ -191,3 +191,5 @@ jobs:
             **/target/ci-debug/**
             embedded-tests/target/failsafe-reports/**
             web-console/test-results/**
+            distribution/target/apache-druid-*/log/**
+            stability-results/**
