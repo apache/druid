@@ -48,79 +48,10 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String FINALIZE_KEY = "finalize";
   /**
-   * @deprecated Use {@link QueryContextParameters#USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY = "useNestedForUnknownTypeInSubquery";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENABLE_JOIN_FILTER_PUSH_DOWN} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String JOIN_FILTER_PUSH_DOWN_KEY = "enableJoinFilterPushDown";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENABLE_JOIN_FILTER_REWRITE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String JOIN_FILTER_REWRITE_ENABLE_KEY = "enableJoinFilterRewrite";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENABLE_JOIN_FILTER_REWRITE_VALUE_COLUMN_FILTERS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String JOIN_FILTER_REWRITE_VALUE_COLUMN_FILTERS_ENABLE_KEY = "enableJoinFilterRewriteValueColumnFilters";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENABLE_REWRITE_JOIN_TO_FILTER} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String REWRITE_JOIN_TO_FILTER_ENABLE_KEY = "enableRewriteJoinToFilter";
-  /**
-   * @deprecated Use {@link QueryContextParameters#JOIN_FILTER_REWRITE_MAX_SIZE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String JOIN_FILTER_REWRITE_MAX_SIZE_KEY = "joinFilterRewriteMaxSize";
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_NUMERIC_IN_FILTERS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String MAX_NUMERIC_IN_FILTERS = "maxNumericInFilters";
-  /**
-   * This flag controls whether a SQL join query with left scan should be attempted to be run as direct table access
-   * instead of being wrapped inside a query. With direct table access enabled, Druid can push down the join operation to
-   * data servers.
-   *
-   * @deprecated Use {@link QueryContextParameters#ENABLE_JOIN_LEFT_TABLE_SCAN_DIRECT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String SQL_JOIN_LEFT_SCAN_DIRECT = "enableJoinLeftTableScanDirect";
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_FILTER_CNF} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String USE_FILTER_CNF_KEY = "useFilterCNF";
-  /**
    * @deprecated Use {@link QueryContextParameters#BY_SEGMENT} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String BY_SEGMENT_KEY = "bySegment";
-  /**
-   * @deprecated Use {@link QueryContextParameters#IN_SUB_QUERY_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String IN_SUB_QUERY_THRESHOLD_KEY = "inSubQueryThreshold";
-  /**
-   * @deprecated Use {@link QueryContextParameters#IN_FUNCTION_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String IN_FUNCTION_THRESHOLD = "inFunctionThreshold";
-  /**
-   * @deprecated Use {@link QueryContextParameters#IN_FUNCTION_EXPR_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String IN_FUNCTION_EXPR_THRESHOLD = "inFunctionExprThreshold";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENABLE_TIME_BOUNDARY_PLANNING} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String TIME_BOUNDARY_PLANNING_KEY = "enableTimeBoundaryPlanning";
   /**
    * @deprecated Use {@link QueryContextParameters#SERIALIZE_DATE_TIME_AS_LONG} instead.
    */
@@ -136,25 +67,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String MIN_TOP_N_THRESHOLD = "minTopNThreshold";
-  /**
-   * Context parameter to enable/disable the extended filtered sum rewrite logic.
-   *
-   * Controls the rewrite of:
-   * <pre>
-   *    SUM(CASE WHEN COND THEN COL1 ELSE 0 END)
-   * to
-   *    SUM(COL1) FILTER (COND)
-   * </pre>
-   * managed by {@link DruidAggregateCaseToFilterRule}. Defaults to true for performance,
-   * but may produce incorrect results when the condition never matches (expected 0).
-   * This is for testing and can be removed once a correct and high-performance rewrite
-   * is implemented.
-   *
-   * @deprecated Use {@link QueryContextParameters#EXTENDED_FILTERED_SUM_REWRITE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String EXTENDED_FILTERED_SUM_REWRITE_ENABLED = "extendedFilteredSumRewrite";
-
   // SQL query context keys
   /**
    * @deprecated Use {@link QueryContextParameters#SQL_STRINGIFY_ARRAYS} instead.
@@ -187,72 +99,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_BY_SEGMENT = false;
   public static final long NO_TIMEOUT = 0;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_JOIN_FILTER_PUSH_DOWN} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_JOIN_FILTER_PUSH_DOWN = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_JOIN_FILTER_REWRITE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_JOIN_FILTER_REWRITE = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_JOIN_FILTER_REWRITE_VALUE_COLUMN_FILTERS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_JOIN_FILTER_REWRITE_VALUE_COLUMN_FILTERS = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_REWRITE_JOIN_TO_FILTER} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_REWRITE_JOIN_TO_FILTER = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#JOIN_FILTER_REWRITE_MAX_SIZE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final long DEFAULT_ENABLE_JOIN_FILTER_REWRITE_MAX_SIZE = 10000;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_JOIN_LEFT_TABLE_SCAN_DIRECT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_SQL_JOIN_LEFT_SCAN_DIRECT = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#USE_FILTER_CNF} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_USE_FILTER_CNF = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#IN_SUB_QUERY_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_IN_SUB_QUERY_THRESHOLD = Integer.MAX_VALUE;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#IN_FUNCTION_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_IN_FUNCTION_THRESHOLD = 100;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#IN_FUNCTION_EXPR_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_IN_FUNCTION_EXPR_THRESHOLD = 2;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_TIME_BOUNDARY_PLANNING} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_TIME_BOUNDARY_PLANNING = false;
-  /**
-   * @deprecated The default of {@link QueryContextParameters#USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY} is the value of the
-   * {@code druid.server.http.useNestedForUnknownTypeInSubquery} runtime property.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#EXTENDED_FILTERED_SUM_REWRITE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_EXTENDED_FILTERED_SUM_REWRITE_ENABLED = true;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#FULL_REPORT} instead.
    */

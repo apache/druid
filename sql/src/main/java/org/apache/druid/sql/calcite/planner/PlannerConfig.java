@@ -34,18 +34,6 @@ import java.util.Objects;
 
 public class PlannerConfig
 {
-  /**
-   * @deprecated Use {@link QueryContextParameters#COMPUTE_INNER_JOIN_COST_AS_FILTER} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_COMPUTE_INNER_JOIN_COST_AS_FILTER = "computeInnerJoinCostAsFilter";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_NUMERIC_IN_FILTERS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_MAX_NUMERIC_IN_FILTERS = "maxNumericInFilters";
-
   public static final int NUM_FILTER_NOT_USED = -1;
   /**
    * Sentinel value for {@link #maxPlanningTimeMs} meaning "no planning timeout".
