@@ -211,10 +211,10 @@ public class LocalIntermediaryDataManager implements IntermediaryDataManager
         }
       }
 
-      if (numDiscovered.getValue() > 0) {
+      if (numDiscovered.intValue() > 0) {
         LOG.info(
             "Discovered partitions for [%s] new supervisor tasks under location[%s]",
-            numDiscovered.getValue(),
+            numDiscovered.intValue(),
             location.getPath()
         );
       }

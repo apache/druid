@@ -20,7 +20,6 @@
 package org.apache.druid.k8s.overlord.common;
 
 import com.google.common.hash.Hashing;
-import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -35,7 +34,7 @@ public class KubernetesOverlordUtils
 
   public static String convertStringToK8sLabel(String rawString)
   {
-    String trimmedString = rawString == null ? "" : RegExUtils.replaceAll(rawString, K8S_LABEL_PATTERN, "");
+    final String trimmedString = rawString == null ? "" : K8S_LABEL_PATTERN.matcher(rawString).replaceAll("");
     String truncated = StringUtils.left(trimmedString, 63);
     // K8s labels must start and end with an alphanumeric character
     return StringUtils.strip(truncated, "_.-");
@@ -44,7 +43,7 @@ public class KubernetesOverlordUtils
 
   public static String convertTaskIdToK8sLabel(String taskId)
   {
-    return taskId == null ? "" : StringUtils.left(RegExUtils.replaceAll(taskId, K8S_TASK_ID_PATTERN, "")
+    return taskId == null ? "" : StringUtils.left(K8S_TASK_ID_PATTERN.matcher(taskId).replaceAll("")
         .toLowerCase(Locale.ENGLISH), 63);
   }
 
@@ -52,13 +51,13 @@ public class KubernetesOverlordUtils
   {
     return (k8sTaskPodNamePrefix == null || k8sTaskPodNamePrefix.isEmpty())
       ? convertTaskIdToJobName(taskId)
-      : StringUtils.left(RegExUtils.replaceAll(k8sTaskPodNamePrefix, K8S_TASK_ID_PATTERN, "")
+      : StringUtils.left(K8S_TASK_ID_PATTERN.matcher(k8sTaskPodNamePrefix).replaceAll("")
                .toLowerCase(Locale.ENGLISH), 30) + "-" + hashString(taskId);
   }
 
   public static String convertTaskIdToJobName(String taskId)
   {
-    return taskId == null ? "" : StringUtils.left(RegExUtils.replaceAll(taskId, K8S_TASK_ID_PATTERN, "")
+    return taskId == null ? "" : StringUtils.left(K8S_TASK_ID_PATTERN.matcher(taskId).replaceAll("")
         .toLowerCase(Locale.ENGLISH), 30) + "-" + hashString(taskId);
   }
 

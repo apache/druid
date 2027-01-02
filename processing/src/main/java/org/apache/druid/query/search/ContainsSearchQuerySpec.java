@@ -22,6 +22,7 @@ package org.apache.druid.query.search;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.Objects;
+import org.apache.commons.lang3.Strings;
 import org.apache.druid.java.util.common.StringUtils;
 
 import javax.annotation.Nullable;
@@ -69,7 +70,7 @@ public class ContainsSearchQuerySpec implements SearchQuerySpec
     if (caseSensitive) {
       return dimVal.contains(value);
     }
-    return org.apache.commons.lang3.StringUtils.containsIgnoreCase(dimVal, value);
+    return Strings.CI.contains(dimVal, value);
   }
 
   @Nullable

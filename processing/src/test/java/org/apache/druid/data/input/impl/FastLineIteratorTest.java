@@ -238,7 +238,7 @@ public class FastLineIteratorTest
    */
   private static String randomString(final int length)
   {
-    return RandomStringUtils.random(length)
+    return RandomStringUtils.secure().next(length)
                             .replace('\r', '?')
                             .replace('\n', '?');
   }

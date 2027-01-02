@@ -216,8 +216,10 @@ public class SerializablePairLongStringBufferStoreTest
 
     for (int i = 0; i < rowCount; i++) {
       long longValue = random.nextLong();
-      SerializablePairLongString value =
-          new SerializablePairLongString(longValue, RandomStringUtils.randomAlphabetic(minStringSize, maxStringSize));
+      final SerializablePairLongString value = new SerializablePairLongString(
+          longValue,
+          RandomStringUtils.secure().nextAlphabetic(minStringSize, maxStringSize)
+      );
 
       input.add(value);
 
@@ -239,7 +241,7 @@ public class SerializablePairLongStringBufferStoreTest
     // note: tests single element larger than 64k
     int stringSize = 128 * 1024;
     SerializablePairLongString value =
-        new SerializablePairLongString(Long.MAX_VALUE, RandomStringUtils.randomAlphabetic(stringSize));
+        new SerializablePairLongString(Long.MAX_VALUE, RandomStringUtils.secure().nextAlphabetic(stringSize));
 
     bufferStore.store(value);
 
