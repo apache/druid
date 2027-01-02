@@ -104,6 +104,12 @@ public class JSONFlattenerMaker implements ObjectFlatteners.FlattenerMaker<JsonN
   @Override
   public Function<JsonNode, Object> makeJsonPathExtractor(final String expr)
   {
+    if (expr.indexOf('?') >= 0) {
+      final Function<JsonNode, Object> filtered = FilteredJsonPath.compileIfNeeded(expr, JSONPATH_CONFIGURATION);
+      if (filtered != null) {
+        return node -> finalizeConversionForMap(filtered.apply(node));
+      }
+    }
     final JsonPath jsonPath = JsonPath.compile(expr);
     return node -> finalizeConversionForMap(jsonPath.read(node, JSONPATH_CONFIGURATION));
   }
