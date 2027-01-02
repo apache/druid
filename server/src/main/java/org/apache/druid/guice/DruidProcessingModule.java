@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.inject.Binder;
 import com.google.inject.Module;
@@ -34,8 +35,11 @@ import org.apache.druid.collections.BlockingPool;
 import org.apache.druid.collections.DefaultBlockingPool;
 import org.apache.druid.collections.NonBlockingPool;
 import org.apache.druid.collections.StupidPool;
+import org.apache.druid.discovery.NodeRole;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Global;
 import org.apache.druid.guice.annotations.Merging;
+import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.guice.annotations.Smile;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.ScheduledExecutors;
@@ -53,8 +57,10 @@ import org.apache.druid.server.metrics.MetricsModule;
 import org.apache.druid.utils.RuntimeInfo;
 
 import java.nio.ByteBuffer;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 
 /**
  */
@@ -95,9 +101,13 @@ public class DruidProcessingModule implements Module
   @Provides
   @LazySingleton
   @Global
-  public NonBlockingPool<ByteBuffer> getIntermediateResultsPool(DruidProcessingConfig config, RuntimeInfo runtimeInfo)
+  public NonBlockingPool<ByteBuffer> getIntermediateResultsPool(
+      DruidProcessingConfig config,
+      RuntimeInfo runtimeInfo,
+      @Self Set<NodeRole> nodeRoles
+  )
   {
-    return createIntermediateResultsPool(config, runtimeInfo);
+    return createIntermediateResultsPool(config, runtimeInfo, nodeRoles);
   }
 
   @Provides
@@ -165,13 +175,18 @@ public class DruidProcessingModule implements Module
 
   public static NonBlockingPool<ByteBuffer> createIntermediateResultsPool(
       final DruidProcessingConfig config,
-      final RuntimeInfo runtimeInfo
+      final RuntimeInfo runtimeInfo,
+      final Set<NodeRole> nodeRoles
   )
   {
     verifyDirectMemory(config, runtimeInfo);
     return new StupidPool<>(
         "intermediate processing pool",
-        new OffheapBufferGenerator("intermediate processing", config.intermediateComputeSizeBytes()),
+        new OffheapBufferGenerator(
+            "intermediate processing",
+            config.intermediateComputeSizeBytes(),
+            e -> processingBufferAllocationFailure(config, nodeRoles, e)
+        ),
         config.getNumThreads(),
         config.poolCacheMaxCount()
     );
@@ -188,6 +203,31 @@ public class DruidProcessingModule implements Module
         config.getNumMergeBuffers(),
         config.isParallelMemoryPoolInit()
     );
+  }
+
+  @VisibleForTesting
+  static DruidException processingBufferAllocationFailure(
+      final DruidProcessingConfig config,
+      final Set<NodeRole> nodeRoles,
+      final OutOfMemoryError e
+  )
+  {
+    // Command line tools have no role.
+    final String server = nodeRoles.isEmpty()
+                          ? "this process"
+                          : nodeRoles.stream().map(NodeRole::getJsonName).collect(Collectors.joining(", "));
+    return DruidException.forPersona(DruidException.Persona.OPERATOR)
+                         .ofCategory(DruidException.Category.CAPACITY_EXCEEDED)
+                         .build(
+                             e,
+                             "Not enough direct memory on %s to allocate a processing buffer of size[%,d]. "
+                             + "Increase -XX:MaxDirectMemorySize, or reduce druid.processing.buffer.sizeBytes, "
+                             + "druid.processing.numThreads, or druid.processing.numMergeBuffers. "
+                             + "Cause: %s",
+                             server,
+                             config.intermediateComputeSizeBytes(),
+                             e.getMessage()
+                         );
   }
 
   private static void verifyDirectMemory(final DruidProcessingConfig config, final RuntimeInfo runtimeInfo)

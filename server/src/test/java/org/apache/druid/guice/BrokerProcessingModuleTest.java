@@ -28,6 +28,9 @@ import com.google.inject.util.Modules;
 import org.apache.druid.client.cache.CacheConfig;
 import org.apache.druid.client.cache.CachePopulator;
 import org.apache.druid.client.cache.CachePopulatorStats;
+import org.apache.druid.collections.ReferenceCountingResourceHolder;
+import org.apache.druid.collections.ResourceHolder;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.initialization.ServerInjectorBuilder;
 import org.apache.druid.query.BrokerParallelMergeConfig;
 import org.apache.druid.query.DruidProcessingConfig;
@@ -42,6 +45,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import javax.annotation.Nullable;
+import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Properties;
 
 
@@ -114,6 +120,111 @@ public class BrokerProcessingModuleTest
       BrokerProcessingModule module = new BrokerProcessingModule();
       module.getMergeBufferPool(processingBufferConfig, new RuntimeInfo());
     });
+  }
+
+  @Test
+  public void testIntermediateSizeBytesOnlyAffectsIntermediatePool()
+  {
+    final DruidProcessingConfig config = makeInjector(makeBufferProperties("64KiB"))
+        .getInstance(DruidProcessingConfig.class);
+
+    try (ResourceHolder<ByteBuffer> holder =
+             target.getIntermediateResultsPool(config, new RuntimeInfo()).take()) {
+      Assertions.assertEquals(64 * 1024, holder.get().capacity());
+    }
+    assertMergeBufferSize(config, 1024 * 1024);
+  }
+
+  @Test
+  public void testIntermediatePoolUsesSizeBytesByDefault()
+  {
+    final DruidProcessingConfig config = makeInjector(makeBufferProperties(null))
+        .getInstance(DruidProcessingConfig.class);
+
+    try (ResourceHolder<ByteBuffer> holder =
+             target.getIntermediateResultsPool(config, new RuntimeInfo()).take()) {
+      Assertions.assertEquals(1024 * 1024, holder.get().capacity());
+    }
+    assertMergeBufferSize(config, 1024 * 1024);
+  }
+
+  /**
+   * Two merge buffers of 1 MiB and one intermediate buffer of 64 KiB must fit, and one byte less must not.
+   */
+  @Test
+  public void testMemoryCheckUsesIntermediateSizeBytes()
+  {
+    final DruidProcessingConfig config = makeInjector(makeBufferProperties("64KiB"))
+        .getInstance(DruidProcessingConfig.class);
+    final long memoryNeeded = 2 * 1024 * 1024 + 64 * 1024;
+
+    Assertions.assertNotNull(target.getIntermediateResultsPool(config, new DirectMemoryRuntimeInfo(memoryNeeded)));
+    final ProvisionException e = Assertions.assertThrows(
+        ProvisionException.class,
+        () -> target.getIntermediateResultsPool(config, new DirectMemoryRuntimeInfo(memoryNeeded - 1))
+    );
+    Assertions.assertTrue(
+        e.getMessage().contains("druid.processing.buffer.intermediateSizeBytes[65,536]"),
+        e.getMessage()
+    );
+  }
+
+  @Test
+  public void testAllocationFailureNamesServerAndSettings()
+  {
+    final DruidProcessingConfig config = makeInjector(makeBufferProperties("64KiB"))
+        .getInstance(DruidProcessingConfig.class);
+    final OutOfMemoryError oom = new OutOfMemoryError("Cannot reserve direct buffer memory");
+
+    final DruidException e = BrokerProcessingModule.processingBufferAllocationFailure(config, oom);
+    Assertions.assertEquals(
+        "Not enough direct memory on broker to allocate a processing buffer of size[65,536]. "
+        + "Increase -XX:MaxDirectMemorySize, or reduce druid.processing.buffer.intermediateSizeBytes, "
+        + "druid.processing.buffer.sizeBytes, or druid.processing.numMergeBuffers. "
+        + "Cause: Cannot reserve direct buffer memory",
+        e.getMessage()
+    );
+    Assertions.assertEquals(DruidException.Persona.OPERATOR, e.getTargetPersona());
+    Assertions.assertEquals(DruidException.Category.CAPACITY_EXCEEDED, e.getCategory());
+    Assertions.assertSame(oom, e.getCause());
+  }
+
+  private static Properties makeBufferProperties(@Nullable final String intermediateSizeBytes)
+  {
+    final Properties props = new Properties();
+    props.setProperty("druid.processing.buffer.sizeBytes", "1MiB");
+    props.setProperty("druid.processing.numMergeBuffers", "2");
+    if (intermediateSizeBytes != null) {
+      props.setProperty("druid.processing.buffer.intermediateSizeBytes", intermediateSizeBytes);
+    }
+    return props;
+  }
+
+  private void assertMergeBufferSize(final DruidProcessingConfig config, final int expectedSize)
+  {
+    final List<ReferenceCountingResourceHolder<ByteBuffer>> holders =
+        target.getMergeBufferPool(config, new RuntimeInfo()).takeBatch(2);
+    Assertions.assertEquals(2, holders.size());
+    for (final ReferenceCountingResourceHolder<ByteBuffer> holder : holders) {
+      Assertions.assertEquals(expectedSize, holder.get().capacity());
+      holder.close();
+    }
+  }
+
+  private static class DirectMemoryRuntimeInfo extends RuntimeInfo
+  {
+    private final long directMemorySizeBytes;
+
+    private DirectMemoryRuntimeInfo(final long directMemorySizeBytes)
+    {
+      this.directMemorySizeBytes = directMemorySizeBytes;
+    }
+
+    @Override
+    public long getDirectMemorySizeBytes()
+    {
+      return directMemorySizeBytes;
+    }
   }
 
   private Injector makeInjector(Properties props)

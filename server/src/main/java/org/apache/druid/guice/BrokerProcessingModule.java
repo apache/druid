@@ -20,6 +20,7 @@
 package org.apache.druid.guice;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.inject.Binder;
 import com.google.inject.Module;
 import com.google.inject.Provides;
@@ -31,6 +32,7 @@ import org.apache.druid.collections.BlockingPool;
 import org.apache.druid.collections.DefaultBlockingPool;
 import org.apache.druid.collections.NonBlockingPool;
 import org.apache.druid.collections.StupidPool;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.guice.annotations.Global;
 import org.apache.druid.guice.annotations.Merging;
 import org.apache.druid.guice.annotations.Smile;
@@ -95,7 +97,11 @@ public class BrokerProcessingModule implements Module
     verifyDirectMemory(config, runtimeInfo);
     return new StupidPool<>(
         "intermediate processing pool",
-        new OffheapBufferGenerator("intermediate processing", config.intermediateComputeSizeBytes()),
+        new OffheapBufferGenerator(
+            "intermediate processing",
+            config.getIntermediatePoolBufferSize(),
+            e -> processingBufferAllocationFailure(config, e)
+        ),
         config.getNumInitalBuffersForIntermediatePool(),
         config.poolCacheMaxCount()
     );
@@ -145,10 +151,29 @@ public class BrokerProcessingModule implements Module
     return poolProvider.getPool();
   }
 
+  @VisibleForTesting
+  static DruidException processingBufferAllocationFailure(
+      final DruidProcessingConfig config,
+      final OutOfMemoryError e
+  )
+  {
+    return DruidException.forPersona(DruidException.Persona.OPERATOR)
+                         .ofCategory(DruidException.Category.CAPACITY_EXCEEDED)
+                         .build(
+                             e,
+                             "Not enough direct memory on broker to allocate a processing buffer of size[%,d]. "
+                             + "Increase -XX:MaxDirectMemorySize, or reduce druid.processing.buffer.intermediateSizeBytes, "
+                             + "druid.processing.buffer.sizeBytes, or druid.processing.numMergeBuffers. "
+                             + "Cause: %s",
+                             config.getIntermediatePoolBufferSize(),
+                             e.getMessage()
+                         );
+  }
+
   private void verifyDirectMemory(DruidProcessingConfig config, RuntimeInfo runtimeInfo)
   {
-    final long memoryNeeded = (long) config.intermediateComputeSizeBytes() *
-                              (config.getNumMergeBuffers() + 1);
+    final long memoryNeeded = (long) config.intermediateComputeSizeBytes() * config.getNumMergeBuffers()
+                              + config.getIntermediatePoolBufferSize();
 
     try {
       final long maxDirectMemory = runtimeInfo.getDirectMemorySizeBytes();
@@ -156,12 +181,14 @@ public class BrokerProcessingModule implements Module
       if (maxDirectMemory < memoryNeeded) {
         throw new ProvisionException(
             StringUtils.format(
-                "Not enough direct memory.  Please adjust -XX:MaxDirectMemorySize, druid.processing.buffer.sizeBytes, or druid.processing.numMergeBuffers: "
-                + "maxDirectMemory[%,d], memoryNeeded[%,d] = druid.processing.buffer.sizeBytes[%,d] * (druid.processing.numMergeBuffers[%,d] + 1)",
+                "Not enough direct memory.  Please adjust -XX:MaxDirectMemorySize, druid.processing.buffer.sizeBytes, druid.processing.buffer.intermediateSizeBytes, or druid.processing.numMergeBuffers: "
+                + "maxDirectMemory[%,d], memoryNeeded[%,d] = druid.processing.buffer.sizeBytes[%,d] * druid.processing.numMergeBuffers[%,d] "
+                + "+ druid.processing.buffer.intermediateSizeBytes[%,d]",
                 maxDirectMemory,
                 memoryNeeded,
                 config.intermediateComputeSizeBytes(),
-                config.getNumMergeBuffers()
+                config.getNumMergeBuffers(),
+                config.getIntermediatePoolBufferSize()
             )
         );
       }
@@ -174,10 +201,12 @@ public class BrokerProcessingModule implements Module
           + "-XX:MaxDirectMemorySize parameter must be at least this high. "
           + "If it is, you may safely ignore this message. "
           + "Otherwise, consider adjusting your memory settings. "
-          + "Calculation: druid.processing.buffer.sizeBytes[%,d] * (druid.processing.numMergeBuffers[%,d] + 1).",
+          + "Calculation: druid.processing.buffer.sizeBytes[%,d] * druid.processing.numMergeBuffers[%,d] "
+          + "+ druid.processing.buffer.intermediateSizeBytes[%,d].",
           memoryNeeded,
           config.intermediateComputeSizeBytes(),
-          config.getNumMergeBuffers()
+          config.getNumMergeBuffers(),
+          config.getIntermediatePoolBufferSize()
       );
     }
   }
