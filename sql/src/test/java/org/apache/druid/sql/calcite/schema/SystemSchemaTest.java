@@ -593,7 +593,7 @@ public class SystemSchemaTest extends CalciteTestBase
             "server_properties",
             "query_context_parameters"
         ),
-        schema.getTableNames()
+        schema.tables().getNames(LikePattern.any())
     );
 
     Assertions.assertEquals(

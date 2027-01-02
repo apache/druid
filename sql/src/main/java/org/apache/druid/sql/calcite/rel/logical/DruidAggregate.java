@@ -51,7 +51,7 @@ public class DruidAggregate extends Aggregate implements DruidLogicalNode
       PlannerContext plannerContext
   )
   {
-    super(cluster, traitSet, input, groupSet, groupSets, aggCalls);
+    super(cluster, traitSet, List.of(), input, groupSet, groupSets, aggCalls);
     assert getConvention() instanceof DruidLogicalConvention;
     this.plannerContext = plannerContext;
   }

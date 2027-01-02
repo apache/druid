@@ -88,7 +88,7 @@ public class RowSignatures
    */
   public static RowSignature fromRelDataTypeWithUniqueFields(final RelDataType rowType)
   {
-    return fromRelDataType(SqlValidatorUtil.uniquify(rowType.getFieldNames()), rowType);
+    return fromRelDataType(SqlValidatorUtil.uniquify(rowType.getFieldNames(), true), rowType);
   }
 
   /**

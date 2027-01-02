@@ -274,7 +274,7 @@ public abstract class AggregateMergeRule<C extends RelRule.Config> extends RelRu
               aggCall.hasFilter() ? Mappings.apply(aggCallArgMapping, aggCall.filterArg) : -1,
               aggCall.distinctKeys == null ? null : aggCall.distinctKeys.permute(aggCallArgMapping),
               RelCollations.permute(aggCall.getCollation(), aggCallArgMapping),
-              newGroupSet.size(),
+              newGroupSet.isEmpty(),
               newProject,
               null,
               aggCall.getName()

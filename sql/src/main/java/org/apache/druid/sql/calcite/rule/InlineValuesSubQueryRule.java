@@ -45,6 +45,7 @@ import org.apache.calcite.rex.RexUnknownAs;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.tools.Program;
 import org.apache.calcite.util.Sarg;
 import org.apache.druid.error.DruidException;
@@ -250,7 +251,7 @@ public class InlineValuesSubQueryRule implements Program
       }
 
       final Sarg sarg = Sarg.of(RexUnknownAs.UNKNOWN, ImmutableRangeSet.copyOf(rangeSet));
-      return RexUtil.sargRef(rexBuilder, lhs, sarg, targetType, RexUnknownAs.UNKNOWN);
+      return RexUtil.sargRef(SqlParserPos.ZERO, rexBuilder, lhs, sarg, targetType, RexUnknownAs.UNKNOWN);
     }
   }
 }

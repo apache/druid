@@ -35,6 +35,7 @@ import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.util.RangeSets;
 import org.apache.calcite.util.Sarg;
 import org.apache.druid.query.filter.DimFilter;
@@ -186,7 +187,7 @@ public class SearchOperatorConversion implements SqlOperatorConversion
       if (!remainderRanges.encloses(Range.all()) && !remainderRanges.isEmpty()) {
         final Sarg<?> remainderSarg = Sarg.of(RexUnknownAs.UNKNOWN, remainderRanges);
         final RexNode remainderRexNode =
-            RexUtil.sargRef(rexBuilder, arg, remainderSarg, sargRex.getType(), RexUnknownAs.UNKNOWN);
+            RexUtil.sargRef(SqlParserPos.ZERO, rexBuilder, arg, remainderSarg, sargRex.getType(), RexUnknownAs.UNKNOWN);
         if (remainderRexNode.isA(SqlKind.OR)) {
           rangeRexNodes.addAll(((RexCall) remainderRexNode).getOperands());
         } else {

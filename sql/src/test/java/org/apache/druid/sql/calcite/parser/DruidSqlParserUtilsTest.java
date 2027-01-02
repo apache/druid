@@ -55,6 +55,7 @@ import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.Arrays;
+import java.util.List;
 
 public class DruidSqlParserUtilsTest
 {
@@ -209,12 +210,12 @@ public class DruidSqlParserUtilsTest
       final SqlNodeList args = new SqlNodeList(SqlParserPos.ZERO);
       args.add(new SqlIdentifier("__time", SqlParserPos.ZERO));
       args.add(new SqlIdentifier("FOO", new SqlParserPos(0, 2)));
-      SqlBasicCall sqlBasicCall1 = new SqlBasicCall(
+      final SqlBasicCall sqlBasicCall1 = new SqlBasicCall(
           new SqlAsOperator(),
-          new SqlNode[]{
+          List.of(
               new SqlIdentifier("DIM3", SqlParserPos.ZERO),
               new SqlIdentifier("DIM3_ALIAS", SqlParserPos.ZERO)
-          },
+          ),
           new SqlParserPos(0, 3)
       );
       args.add(sqlBasicCall1);
@@ -313,9 +314,9 @@ public class DruidSqlParserUtilsTest
 
       final SqlBasicCall sqlBasicCall = new SqlBasicCall(
           new SqlPostfixOperator("DESC", SqlKind.DESCENDING, 2, null, null, null),
-          new SqlNode[]{
+          List.of(
               new SqlIdentifier("DIM4", SqlParserPos.ZERO)
-          },
+          ),
           new SqlParserPos(0, 3)
       );
       clusteredByArgs.add(sqlBasicCall);

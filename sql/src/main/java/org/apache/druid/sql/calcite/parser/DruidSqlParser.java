@@ -22,6 +22,7 @@ package org.apache.druid.sql.calcite.parser;
 import com.google.common.base.Joiner;
 import org.apache.calcite.avatica.util.Casing;
 import org.apache.calcite.avatica.util.Quoting;
+import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
@@ -116,7 +117,7 @@ public class DruidSqlParser
             );
           }
           setContext.put(
-              sqlSetOption.getName().getSimple(),
+              ((SqlIdentifier) sqlSetOption.name()).getSimple(),
               sqlLiteralToContextValue((SqlLiteral) sqlSetOption.getValue())
           );
         } else if (i < nodeList.size() - 1) {

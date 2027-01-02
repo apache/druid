@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import org.apache.calcite.runtime.Hook;
+import org.apache.druid.annotations.SuppressForbidden;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.Query;
 import java.util.List;
@@ -68,6 +69,8 @@ public class QueryLogHook
     }
   }
 
+  // Retained to capture queries across threads; Hook.addThread only captures the current thread.
+  @SuppressForbidden(reason = "Hook#add")
   public void logQueriesForGlobal(Runnable r)
   {
     try (final Hook.Closeable unhook = Hook.QUERY_PLAN.add(this::accept)) {

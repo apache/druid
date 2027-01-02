@@ -83,7 +83,7 @@ public class DruidTypeSystem implements RelDataTypeSystem
   @Override
   public int getMaxNumericScale()
   {
-    return RelDataTypeSystem.DEFAULT.getMaxNumericScale();
+    return RelDataTypeSystem.DEFAULT.getMaxScale(SqlTypeName.DECIMAL);
   }
 
   @Override

@@ -231,12 +231,13 @@ public class DruidCorrelateUnnestRel extends DruidRel<DruidCorrelateUnnestRel>
             dimensionToUpdate
         );
         final List<RexNode> out = pus.visitList(leftProject.getProjects());
-        final RelDataType structType = RexUtil.createStructType(getCluster().getTypeFactory(), out, pus.getTypeNames());
+        final RelDataType structType = RexUtil.createStructType(getCluster().getTypeFactory(), out, pus.getTypeNames(), null);
         newProject = LogicalProject.create(
             leftProject.getInput(),
             leftProject.getHints(),
             out,
-            structType
+            structType,
+            Set.of()
         );
       }
 
@@ -262,12 +263,13 @@ public class DruidCorrelateUnnestRel extends DruidRel<DruidCorrelateUnnestRel>
             dimensionToUpdate
         );
         final List<RexNode> out = pus.visitList(sortProject.getProjects());
-        final RelDataType structType = RexUtil.createStructType(getCluster().getTypeFactory(), out, pus.getTypeNames());
+        final RelDataType structType = RexUtil.createStructType(getCluster().getTypeFactory(), out, pus.getTypeNames(), null);
         final Project newSortProject = LogicalProject.create(
             sortProject.getInput(),
             sortProject.getHints(),
             out,
-            structType
+            structType,
+            Set.of()
         );
         newLeftDruidRel = leftFinalRel.withPartialQuery(pq.withSortProject(newSortProject));
       } else {

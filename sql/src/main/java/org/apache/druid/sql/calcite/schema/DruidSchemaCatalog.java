@@ -21,6 +21,7 @@ package org.apache.druid.sql.calcite.schema;
 
 import com.google.common.base.Preconditions;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.schema.lookup.LikePattern;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.server.security.Resource;
 
@@ -71,7 +72,7 @@ public class DruidSchemaCatalog
    */
   public SchemaPlus getSubSchema(String name)
   {
-    return rootSchema.getSubSchema(name);
+    return rootSchema.subSchemas().get(name);
   }
 
   /**
@@ -79,7 +80,7 @@ public class DruidSchemaCatalog
    */
   public Set<String> getSubSchemaNames()
   {
-    return rootSchema.getSubSchemaNames();
+    return rootSchema.subSchemas().getNames(LikePattern.any());
   }
 
   /**
