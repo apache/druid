@@ -213,7 +213,7 @@ Congratulations! You've gone from downloading Druid to querying data with the MS
 
 ## Next steps
 
-See the following topics for more information:
+Follow the [Tutorials overview](./tutorials-overview.md) for a recommended learning sequence, or jump directly to any of the following topics:
 
 * [Druid SQL overview](../querying/sql.md) or the [Query tutorial](./tutorial-query.md) to learn about how to query the data you just ingested.
 * [Ingestion overview](../ingestion/index.md) to explore options for ingesting more data.
