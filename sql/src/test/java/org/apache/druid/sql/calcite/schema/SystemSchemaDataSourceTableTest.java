@@ -20,6 +20,7 @@
 package org.apache.druid.sql.calcite.schema;
 
 import org.apache.calcite.plan.RelOptTable;
+import org.apache.calcite.schema.Schema;
 import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.run.NativeSqlEngine;
@@ -91,6 +92,27 @@ public class SystemSchemaDataSourceTableTest
         TasksDataSourceTable.class,
         new SystemSchema.TasksTable(null, null, null, true).asDataSourceTable()
     );
+  }
+
+  /**
+   * {@code sys.threads} is read only through its native datasource,
+   * which it offers only when the Druid engine is enabled for system tables.
+   */
+  @Test
+  public void testThreadsTable()
+  {
+    final ThreadsDataSourceTable threads = new ThreadsDataSourceTable();
+    Assertions.assertEquals(
+        "threads",
+        ((SystemTableDataSource) threads.getDataSource()).getTable()
+    );
+    Assertions.assertFalse(threads.isJoinable());
+    Assertions.assertFalse(threads.isBroadcast());
+    Assertions.assertEquals(Schema.TableType.SYSTEM_TABLE, threads.getJdbcTableType());
+
+    final SystemThreadsTable systemThreads = new SystemThreadsTable(true);
+    Assertions.assertInstanceOf(ThreadsDataSourceTable.class, systemThreads.asDataSourceTable());
+    Assertions.assertNull(new SystemThreadsTable(false).asDataSourceTable());
   }
 
   /**

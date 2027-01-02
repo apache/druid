@@ -20,11 +20,14 @@
 package org.apache.druid.server.system.table;
 
 import org.apache.druid.discovery.NodeRole;
+import org.apache.druid.query.Query;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.server.DruidNode;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Describes a native system table and how its rows are distributed across Druid services.
@@ -81,6 +84,31 @@ public interface SystemTableDescriptor
   default SystemTableTargetNodes getTargetNodes()
   {
     return SystemTableTargetNodes.ALL_NODES;
+  }
+
+  /**
+   * Validates the Scan that the Broker sends to the services it queries to gather the table's rows, before it sends it.
+   * A table can reject a query here that would be too costly to run on those services.
+   *
+   * @throws org.apache.druid.error.DruidException if the query is invalid
+   */
+  default void validateNodeQuery(final Query<?> nodeQuery)
+  {
+  }
+
+  /**
+   * Returns the columns of the table that hold an attribute of the service that returned the row, such as its name,
+   * keyed by column name, with the function that reads the attribute.
+   * The Broker queries only the services whose attributes the filter allows,
+   * as read by {@link SystemTableStringFilters}.
+   * This doesn't change the rows returned, except that a service the filter rules out can no longer fail the query.
+   * Each column must be a STRING column.
+   * By default no column is declared,
+   * and every service with one of the table's {@link #getNodeRoles() roles} is queried.
+   */
+  default Map<String, Function<DruidNode, String>> getNodeColumns()
+  {
+    return Map.of();
   }
 
   /**

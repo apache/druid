@@ -168,6 +168,17 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 |**Engine**|Native|
 |**Since**|0.10.1|
 
+### `maxStackTraceFrameDepth`
+
+| | |
+|---|---|
+|**Description**|For queries on [`sys.threads`](../querying/sql-metadata-tables.md#threads-table), the maximum number of stack frames returned for each thread. Defaults to `100`; valid values are integers from `10` through `1000`. Has no effect unless `druid.query.enableDruidEngineForSystemTables` is set on all services.|
+|**Type**|Integer in [10, 1000]|
+|**Default**|`100`|
+|**Query**|JSON, SQL|
+|**Engine**|Native|
+|**Since**|41.0.0|
+
 ### `maxSubqueryBytes`
 
 | | |

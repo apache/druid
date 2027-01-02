@@ -25,6 +25,7 @@ import org.apache.druid.query.filter.Filter;
 import org.apache.druid.query.filter.InDimFilter;
 import org.apache.druid.query.filter.TypedInFilter;
 import org.apache.druid.segment.column.ColumnType;
+import org.apache.druid.segment.filter.AndFilter;
 import org.apache.druid.segment.filter.OrFilter;
 import org.apache.druid.segment.filter.SelectorFilter;
 
@@ -44,6 +45,17 @@ public final class SystemTableStringFilters
 {
   private SystemTableStringFilters()
   {
+  }
+
+  /**
+   * Like {@link #getStringValues(List)}, for a whole filter, whose {@code AND} is split into its children.
+   */
+  public static Map<String, Set<String>> getStringValues(@Nullable final Filter filter)
+  {
+    if (filter == null) {
+      return Map.of();
+    }
+    return getStringValues(filter instanceof AndFilter and ? List.copyOf(and.getFilters()) : List.of(filter));
   }
 
   /**

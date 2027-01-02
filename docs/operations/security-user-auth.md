@@ -180,6 +180,7 @@ Queries on the [system schema tables](../querying/sql-metadata-tables.md#system-
 - `server_segments`: The user requires STATE READ permissions. Druid filters segments according to DATASOURCE READ permissions.
 - `tasks`: Druid filters tasks according to DATASOURCE READ permissions.
 - `supervisors`: Druid filters supervisors according to DATASOURCE READ permissions.
+- `threads`: The user requires STATE READ permissions. The table can be queried only with the Druid engine, which requires `druid.query.enableDruidEngineForSystemTables` on all services. Thread names show other users' query activity, such as datasource names and query IDs, and each query takes thread dumps on the servers it reaches. We recommend that you enable `druid.auth.authorizeSystemTablesDirectly` and grant `SYSTEM_TABLE` READ on `threads` only to trusted users. Without that property, any user with STATE READ can query the table.
 - `query_context_parameters`: No additional permissions are required. The `effective_value` and `effective_source` columns require CONFIG READ permissions; without them, both show `UNAUTHORIZED`.
 
 When `druid.auth.authorizeSystemTablesDirectly` is true, users also require  `SYSTEM_TABLE` authorization on a system schema table to query it.
