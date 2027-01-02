@@ -79,23 +79,18 @@ final class LimitedSequence<T> extends YieldingSequenceBase<T>
     public Yielder<OutType> next(OutType initValue)
     {
       if (!limitedAccumulator.withinThreshold()) {
+        // The caller consumed the last yield. We won't call subYielder.next() to reset it.
+        limitedAccumulator.reset();
         return Yielders.done(initValue, subYielder);
       }
 
-      Yielder<OutType> next = subYielder.next(initValue);
-      if (!limitedAccumulator.withinThreshold() && (!limitedAccumulator.yielded()
-                                                    || limitedAccumulator.isInterruptYield())) {
-        next = Yielders.done(next.get(), next);
-      }
-      return new LimitedYielder<>(next, limitedAccumulator);
+      return new LimitedYielder<>(subYielder.next(initValue), limitedAccumulator);
     }
 
     @Override
     public boolean isDone()
     {
-      return subYielder.isDone() ||
-             (!limitedAccumulator.withinThreshold() &&
-              (!limitedAccumulator.yielded() || limitedAccumulator.isInterruptYield()));
+      return subYielder.isDone() || limitedAccumulator.isInterruptYield();
     }
 
     @Override
@@ -107,8 +102,7 @@ final class LimitedSequence<T> extends YieldingSequenceBase<T>
 
   private class LimitedYieldingAccumulator<OutType> extends DelegatingYieldingAccumulator<OutType, T>
   {
-    long count;
-    boolean interruptYield = false;
+    private long count;
 
     LimitedYieldingAccumulator(YieldingAccumulator<OutType, T> accumulator)
     {
@@ -119,28 +113,24 @@ final class LimitedSequence<T> extends YieldingSequenceBase<T>
     @Override
     public OutType accumulate(OutType accumulated, T in)
     {
-      ++count;
-
       if (!withinThreshold()) {
-        // yield to interrupt the sequence
-        interruptYield = true;
+        return accumulated;
       }
+      ++count;
+      return super.accumulate(accumulated, in);
+    }
 
-      // if delegate yields as well we need to distinguish between the two yields
-      final OutType retVal = super.accumulate(accumulated, in);
-      if (yielded() && interruptYield) {
-        interruptYield = false;
-      }
-      if (interruptYield) {
-        this.yield();
-      }
-
-      return retVal;
+    @Override
+    public boolean yielded()
+    {
+      // Stop only the base sequence. The delegate may be shared with later sequences in a concat.
+      return !withinThreshold() || super.yielded();
     }
 
     boolean isInterruptYield()
     {
-      return interruptYield;
+      // If the delegate yielded on the last row, the caller still needs to consume that value.
+      return !withinThreshold() && !super.yielded();
     }
 
     private boolean withinThreshold()

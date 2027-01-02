@@ -57,6 +57,35 @@ public class LimitedSequenceTest
   }
 
   @Test
+  public void testZeroLimit() throws Exception
+  {
+    SequenceTestHelper.testAll(Sequences.simple(NUMS).limit(0), List.of());
+    SequenceTestHelper.testAll(Sequences.concat(Sequences.of(1).limit(0), Sequences.of(2, 3)), List.of(2, 3));
+  }
+
+  @Test
+  public void testLimitInsideConcat() throws Exception
+  {
+    SequenceTestHelper.testAll(Sequences.concat(Sequences.of(1, 2).limit(1), Sequences.of(3)), List.of(1, 3));
+  }
+
+  @Test
+  public void testZeroLimitClosesWithoutReading()
+  {
+    final AtomicLong reads = new AtomicLong();
+    final AtomicLong closes = new AtomicLong();
+    final Sequence<Integer> sequence = Sequences.of(1).map(value -> {
+      reads.incrementAndGet();
+      return value;
+    });
+    final Sequence<Integer> limited = sequence.withBaggage(closes::incrementAndGet).limit(0);
+
+    Assertions.assertEquals(42, limited.accumulate(42, new IntAdditionAccumulator()).intValue());
+    Assertions.assertEquals(0, reads.get());
+    Assertions.assertEquals(1, closes.get());
+  }
+
+  @Test
   public void testOne() throws Exception
   {
     final int threshold = 1;
