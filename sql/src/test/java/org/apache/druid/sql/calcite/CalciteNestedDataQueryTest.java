@@ -4483,6 +4483,32 @@ public abstract class CalciteNestedDataQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testFilterOnDoublePathCastToLong()
+  {
+    testQuery(
+        "SELECT string FROM druid.nested WHERE CAST(JSON_VALUE(nest, '$.y' RETURNING DOUBLE) AS BIGINT) = 2",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(DATA_SOURCE)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "CAST(\"v1\", 'LONG')", ColumnType.LONG),
+                    new NestedFieldVirtualColumn("nest", "$.y", "v1", ColumnType.DOUBLE)
+                )
+                .filters(equality("v0", 2L, ColumnType.LONG))
+                .columns("string")
+                .columnTypes(ColumnType.STRING)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{"aaa"},
+            new Object[]{"aaa"}
+        )
+    );
+  }
+
+  @Test
   public void testReturningAndSumPath()
   {
     testQuery(

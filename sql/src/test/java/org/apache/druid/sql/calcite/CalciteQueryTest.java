@@ -2569,6 +2569,101 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testFilterOnDoubleCastToLong()
+  {
+    testQuery(
+        "SELECT dbl1 FROM druid.numfoo WHERE CAST(dbl1 AS BIGINT) = 1",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE3)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dbl1\", 'LONG')", ColumnType.LONG))
+                .filters(equality("v0", 1L, ColumnType.LONG))
+                .columns("dbl1")
+                .columnTypes(ColumnType.DOUBLE)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{1.0},
+            new Object[]{1.7}
+        )
+    );
+  }
+
+  @Test
+  public void testFilteredCountOnDoubleAndFloatCastToLong()
+  {
+    testQuery(
+        "SELECT\n"
+        + "  COUNT(*) FILTER (WHERE CAST(dbl1 AS BIGINT) <= 1),\n"
+        + "  COUNT(*) FILTER (WHERE CAST(f1 AS BIGINT) IN (0, 5)),\n"
+        + "  COUNT(*) FILTER (WHERE CAST(f1 AS BIGINT) NOT IN (0, 5)),\n"
+        + "  COUNT(*) FILTER (WHERE CAST(dbl1 AS TIMESTAMP) = TIMESTAMP '1970-01-01 00:00:00.001')\n"
+        + "FROM druid.numfoo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE3)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      expressionVirtualColumn("v0", "CAST(\"dbl1\", 'LONG')", ColumnType.LONG),
+                      expressionVirtualColumn("v1", "CAST(\"f1\", 'LONG')", ColumnType.LONG)
+                  )
+                  .aggregators(aggregators(
+                      new FilteredAggregatorFactory(
+                          new CountAggregatorFactory("a0"),
+                          range("v0", ColumnType.LONG, null, 1L, false, false)
+                      ),
+                      new FilteredAggregatorFactory(
+                          new CountAggregatorFactory("a1"),
+                          in("v1", ColumnType.LONG, ImmutableList.of(0L, 5L))
+                      ),
+                      new FilteredAggregatorFactory(
+                          new CountAggregatorFactory("a2"),
+                          not(in("v1", ColumnType.LONG, ImmutableList.of(0L, 5L)))
+                      ),
+                      new FilteredAggregatorFactory(
+                          new CountAggregatorFactory("a3"),
+                          equality("v0", 1L, ColumnType.LONG)
+                      )
+                  ))
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{3L, 2L, 1L, 2L}
+        )
+    );
+  }
+
+  @Test
+  public void testSelectDoubleCastToLongAndBack()
+  {
+    testQuery(
+        "SELECT CAST(CAST(dbl1 AS BIGINT) AS DOUBLE) FROM druid.numfoo WHERE dbl1 IS NOT NULL",
+        ImmutableList.of(
+            newScanQueryBuilder()
+                .dataSource(CalciteTests.DATASOURCE3)
+                .intervals(querySegmentSpec(Filtration.eternity()))
+                .virtualColumns(
+                    expressionVirtualColumn("v0", "CAST(CAST(\"dbl1\", 'LONG'), 'DOUBLE')", ColumnType.DOUBLE)
+                )
+                .filters(notNull("dbl1"))
+                .columns("v0")
+                .columnTypes(ColumnType.DOUBLE)
+                .context(QUERY_CONTEXT_DEFAULT)
+                .build()
+        ),
+        ImmutableList.of(
+            new Object[]{1.0},
+            new Object[]{1.0},
+            new Object[]{0.0}
+        )
+    );
+  }
+
+  @Test
   public void testHavingOnGrandTotal()
   {
     testQuery(
@@ -5266,7 +5361,8 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
                         .setDataSource(CalciteTests.DATASOURCE1)
                         .setInterval(querySegmentSpec(Filtration.eternity()))
                         .setGranularity(Granularities.ALL)
-                        .setDimensions(dimensions(new DefaultDimensionSpec("m1", "d0", ColumnType.LONG)))
+                        .setVirtualColumns(expressionVirtualColumn("v0", "CAST(\"m1\", 'LONG')", ColumnType.LONG))
+                        .setDimensions(dimensions(new DefaultDimensionSpec("v0", "d0", ColumnType.LONG)))
                         .setAggregatorSpecs(aggregators(new CountAggregatorFactory("a0")))
                         .setContext(QUERY_CONTEXT_DEFAULT)
                         .build()
@@ -5325,6 +5421,55 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
         ),
         ImmutableList.of(
             new Object[]{0.0, 1.7}
+        )
+    );
+  }
+
+  @Test
+  public void testAggregationsOnDoubleCastToLong()
+  {
+    testQuery(
+        "SELECT\n"
+        + "  SUM(CAST(dbl1 AS BIGINT)),\n"
+        + "  AVG(CAST(dbl1 AS BIGINT)),\n"
+        + "  APPROX_COUNT_DISTINCT(CAST(dbl1 AS BIGINT))\n"
+        + "FROM druid.numfoo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE3)
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(expressionVirtualColumn("v0", "CAST(\"dbl1\", 'LONG')", ColumnType.LONG))
+                  .aggregators(aggregators(
+                      new LongSumAggregatorFactory("a0", "v0"),
+                      new DoubleSumAggregatorFactory("a1:sum", "v0"),
+                      new FilteredAggregatorFactory(
+                          new CountAggregatorFactory("a1:count"),
+                          notNull("v0")
+                      ),
+                      new CardinalityAggregatorFactory(
+                          "a2",
+                          null,
+                          dimensions(new DefaultDimensionSpec("v0", "v0", ColumnType.LONG)),
+                          false,
+                          true
+                      )
+                  ))
+                  .postAggregators(
+                      new ArithmeticPostAggregator(
+                          "a1",
+                          "quotient",
+                          ImmutableList.of(
+                              new FieldAccessPostAggregator(null, "a1:sum"),
+                              new FieldAccessPostAggregator(null, "a1:count")
+                          )
+                      )
+                  )
+                  .context(QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{2L, 2.0 / 3, 2L}
         )
     );
   }

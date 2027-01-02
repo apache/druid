@@ -109,6 +109,7 @@ public class BloomFilterSqlAggregator implements SqlAggregator
                   input.getDirectColumn().equals(theFactory.getField().getDimension());
             } else {
               inputMatches =
+                  input.isSimpleExtraction() &&
                   input.getSimpleExtraction().getColumn().equals(theFactory.getField().getDimension()) &&
                   input.getSimpleExtraction().getExtractionFn().equals(theFactory.getField().getExtractionFn());
             }

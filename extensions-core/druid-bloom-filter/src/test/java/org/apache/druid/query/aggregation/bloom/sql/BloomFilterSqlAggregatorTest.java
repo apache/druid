@@ -221,6 +221,73 @@ public class BloomFilterSqlAggregatorTest extends BaseCalciteQueryTest
   }
 
   @Test
+  public void testBloomFilterTwoAggsDoubleCastToLong() throws Exception
+  {
+    cannotVectorize();
+
+    BloomKFilter expected1 = new BloomKFilter(TEST_NUM_ENTRIES);
+    BloomKFilter expected2 = new BloomKFilter(TEST_NUM_ENTRIES);
+    for (InputRow row : TestDataBuilder.ROWS1_WITH_NUMERIC_DIMS) {
+      Object rawLong = row.getRaw("l1");
+      if (rawLong == null) {
+        expected1.addBytes(null, 0, 0);
+      } else {
+        expected1.addLong(((Number) rawLong).longValue());
+      }
+      Object rawDouble = row.getRaw("dbl1");
+      if (rawDouble == null) {
+        expected2.addBytes(null, 0, 0);
+      } else {
+        expected2.addLong(((Number) rawDouble).longValue());
+      }
+    }
+
+    ObjectMapper jsonMapper = queryFramework().queryJsonMapper();
+    testQuery(
+        "SELECT\n"
+        + "BLOOM_FILTER(l1, 1000),\n"
+        + "BLOOM_FILTER(CAST(dbl1 AS BIGINT), 1000)\n"
+        + "FROM numfoo",
+        ImmutableList.of(
+            Druids.newTimeseriesQueryBuilder()
+                  .dataSource(CalciteTests.DATASOURCE3)
+                  .intervals(new MultipleIntervalSegmentSpec(ImmutableList.of(Filtration.eternity())))
+                  .granularity(Granularities.ALL)
+                  .virtualColumns(
+                      new ExpressionVirtualColumn(
+                          "v0",
+                          "CAST(\"dbl1\", 'LONG')",
+                          ColumnType.LONG,
+                          TestExprMacroTable.INSTANCE
+                      )
+                  )
+                  .aggregators(
+                      ImmutableList.of(
+                          new BloomFilterAggregatorFactory(
+                              "a0",
+                              new DefaultDimensionSpec("l1", "a0:l1", ColumnType.LONG),
+                              TEST_NUM_ENTRIES
+                          ),
+                          new BloomFilterAggregatorFactory(
+                              "a1",
+                              new DefaultDimensionSpec("v0", "a1:v0"),
+                              TEST_NUM_ENTRIES
+                          )
+                      )
+                  )
+                  .context(BaseCalciteQueryTest.QUERY_CONTEXT_DEFAULT)
+                  .build()
+        ),
+        ImmutableList.of(
+            new Object[]{
+                jsonMapper.writeValueAsString(expected1),
+                jsonMapper.writeValueAsString(expected2)
+            }
+        )
+    );
+  }
+
+  @Test
   public void testBloomFilterAggExtractionFn() throws Exception
   {
     cannotVectorize();
